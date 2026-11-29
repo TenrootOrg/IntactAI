@@ -325,10 +325,14 @@ def why_inactive(cfg=None) -> str:
 
 
 def min_confidence() -> float:
+    """The stored floor, or 0.2 when it is not a number in 0.1-0.99. The settings
+    route refuses new out-of-range values (QA F-072); one saved before that (0, or
+    5 meaning 5%) must not turn every suggestion on or off."""
     try:
-        return float(settings()["min_confidence"])
+        v = float(settings()["min_confidence"])
     except (TypeError, ValueError):
         return DEFAULTS["min_confidence"]
+    return v if 0.1 <= v <= 0.99 else 0.2
 
 
 def cached(d, name, cfg=None) -> dict:

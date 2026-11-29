@@ -297,5 +297,16 @@ class ChipThreshold(unittest.TestCase):
         self.assertIsNone(dm._answer_to_suggestion({"choice": "banana"}))
         self.assertIsNone(dm._answer_to_suggestion(None))
 
+
+class MinConfidenceStoredOutOfRange(unittest.TestCase):
+    """A floor saved before the settings route refused out-of-range values (QA
+    F-072): 0 or 5 must read as the default 0.2, not switch every chip on/off."""
+
+    def test_out_of_range_reads_as_the_default(self):
+        for stored, want in ((0.8, 0.8), (0.1, 0.1), (0.99, 0.99), (0, 0.2), (5, 0.2),
+                             (-1, 0.2), ("nan", 0.2), ("x", 0.2)):
+            with mock.patch.object(dm, "settings", return_value={"min_confidence": stored}):
+                self.assertEqual(dm.min_confidence(), want, stored)
+
 if __name__ == "__main__":
     unittest.main()
