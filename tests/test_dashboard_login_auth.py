@@ -881,6 +881,29 @@ class TwoStep(Base):
         self.assertEqual(auth.evaluate_session(op), auth.SESSION_CREDENTIALS_CHANGED, "their sessions end")
         self.assertEqual(call(lambda: uroutes.reset_mfa("boss"))[1], 403, "not your own / above")
 
+    def test_disable_with_a_recovery_code_and_refusals_are_audited(self):
+        # QA A-136: the dialog offers a recovery code but the route ignored it.
+        # A-169: refused tries left no audit line.
+        self.login("boss", GOOD)
+        self.enroll("boss")
+        body, _ = call(uroutes.create_user, {"username": "opr", "role": users.OPERATOR})
+        self.login("opr", body["temporary_password"])
+        call(routes.auth_change_password, {"current_password": body["temporary_password"],
+                                           "new_password": STRONG_PW, "confirm": STRONG_PW})
+        _, codes = self.enroll("opr", STRONG_PW)
+        auth._mfa_fail.clear()
+        self.assertEqual(call(routes.auth_mfa_disable, {"password": "wrong", "recovery_code": codes[0]})[1], 401)
+        self.assertEqual(call(routes.auth_mfa_disable, {"password": STRONG_PW, "recovery_code": "zzzz-zzzz-zz"})[1], 401)
+        with open(auth.AUDIT_LOG) as fh:
+            refused = [e for e in map(json.loads, fh) if e.get("action") == "mfa_disable" and e["user"] == "opr"]
+        self.assertEqual([(e["event"], e.get("reason")) for e in refused],
+                         [("reauth_failed", None), ("reauth_failed", "bad_mfa_code")])
+        self.assertTrue(users.by_name("opr")["mfa_enabled"], "a wrong recovery code changes nothing")
+        body, status = call(routes.auth_mfa_disable, {"password": STRONG_PW, "recovery_code": codes[0]})
+        self.assertEqual(status, 200, body)
+        self.assertFalse(users.by_name("opr")["mfa_enabled"])
+        auth._mfa_fail.clear()
+
     def test_code_guessing_locks_the_user_even_with_the_right_password(self):
         # Review finding: a correct password reset the per-address count, so a
         # password-holder could keep guessing codes. Now the count is per user.
