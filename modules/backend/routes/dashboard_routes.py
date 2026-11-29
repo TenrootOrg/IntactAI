@@ -64,7 +64,7 @@ def get_all_automations():
     System workspace then Workflows to see them. They must NOT leak into an
     investigation workspace like Default.
 
-    Summary rows, one page at a time (?limit=&offset=&type=), filtered in SQL.
+    Summary rows, one page at a time (?limit=&offset=&type=&q=), filtered in SQL.
     This used to load every run of every case WITH every log line, filter in
     Python and return it all -- once a second per open tab. Logs come from
     /automation/<id>/logs; `total` is the count before paging. Elasticsearch-only
@@ -92,7 +92,8 @@ def get_all_automations():
     runs, total = list_workflow_summaries(
         getattr(g, "case_id", None) or None, request.args.get("type") or None, limit, offset,
         exclude_types=excluded, linked_types=case_access.CASE_RUN_TYPES,
-        hidden_case_ids=case_access.hidden_case_ids(case_access.caller_row(session)))
+        hidden_case_ids=case_access.hidden_case_ids(case_access.caller_row(session)),
+        search=(request.args.get("q") or "")[:200] or None)
     transformed = []
     for run in runs:
         _reconcile_velociraptor_hunt(run)
@@ -599,6 +600,37 @@ def recollect(run_id):
     return jsonify({"success": True, "run_id": run_id,
                     "message": "Re-collecting from Velociraptor — follow the "
                                "run's log."}), 202
+
+
+# Only generated offline collectors: such a run holds no evidence (fusion skips
+# it as 'collector'), just a 20-30 MB file that sat on the box until the 7-day
+# sweep with no way to remove it from the UI (C-038). Every other run is a
+# case's history and goes with its case.
+_DELETABLE_RUN_TYPES = ("velociraptor_offline_collector", "offline_collector")
+
+
+@dashboard_bp.route('/api/dashboard/automation/<run_id>', methods=['DELETE'])
+def delete_automation(run_id):
+    """Delete a generated offline collector: its file, then its run row."""
+    run = get_automation_run(run_id, with_logs=False)
+    if not run or not _run_visible_in_active_workspace(run):
+        return jsonify({"error": f"Automation run {run_id} not found"}), 404
+    if run.get("automation_type") not in _DELETABLE_RUN_TYPES:
+        return jsonify({"error": "Only generated offline collectors can be deleted."}), 400
+    if run.get("status") in ("running", "pending"):
+        # The generator thread would write its ZIP and a 'completed' row after us.
+        return jsonify({"error": "The collector is still being generated. Stop it first."}), 409
+    from services.offline_collector import delete_collector_files
+    from services.storage import delete_workflow
+    removed = delete_collector_files((run.get("details") or {}).get("file_id"))
+    if not delete_workflow(run_id):
+        return jsonify({"error": "The run could not be deleted."}), 500
+    try:        # or get_all_automation_runs merges the ES copy back in
+        from services import elasticsearch_service as _es
+        _es.delete_workflow_run(run_id)
+    except Exception:       # noqa: BLE001
+        pass
+    return jsonify({"status": "deleted", "run_id": run_id, "files_removed": removed})
 
 
 @dashboard_bp.route('/api/dashboard/automation/<run_id>/stop', methods=['POST'])

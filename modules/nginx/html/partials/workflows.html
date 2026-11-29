@@ -7,6 +7,11 @@
                     <div class="flex flex-wrap items-center justify-between gap-4 mt-2">
                         <p class="text-gray-400 flex-1 min-w-0">View all workflow executions with status, dates, and logs. Reporting is done per case in Case Analysis.</p>
                         <div class="flex flex-wrap items-center gap-3 shrink-0">
+                            <input type="search" id="workflows-search" aria-label="Search runs by name, run ID or blueprint"
+                                   placeholder="Search name, ID, blueprint"
+                                   x-model="$store.workflows.searchText"
+                                   @input="$store.workflows.onSearchInput()"
+                                   style="width:16rem" class="h-10 bg-gray-800 border border-gray-600 rounded-lg px-3 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none">
                             <div class="flex items-center gap-2">
                                 <label class="text-sm text-gray-400 whitespace-nowrap" for="workflows-type-filter">Filter:</label>
                                 <select id="workflows-type-filter"
@@ -58,10 +63,10 @@
                                 <template x-if="$store.workflows.loading">
                                     <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">Loading workflows...</td></tr>
                                 </template>
-                                <template x-if="!$store.workflows.loading && $store.workflows.runs.length === 0 && !$store.workflows.typeFilter">
+                                <template x-if="!$store.workflows.loading && $store.workflows.runs.length === 0 && !$store.workflows.typeFilter && !$store.workflows.searchText.trim()">
                                     <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">No workflow runs yet. Start a Timesketch import or hunt to see them here.</td></tr>
                                 </template>
-                                <template x-if="!$store.workflows.loading && $store.workflows.runs.length === 0 && $store.workflows.typeFilter">
+                                <template x-if="!$store.workflows.loading && $store.workflows.runs.length === 0 && ($store.workflows.typeFilter || $store.workflows.searchText.trim())">
                                     <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">No workflows match the selected filter.</td></tr>
                                 </template>
                                 <template x-for="run in $store.workflows.runs" :key="run.id">
@@ -114,6 +119,12 @@
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                                                         Download
                                                     </a>
+                                                </template>
+                                                <template x-if="(run.type === 'velociraptor_offline_collector' || run.type === 'offline_collector') && !['running','pending'].includes(run.status)">
+                                                    <button data-needs="write" @click.stop="$store.workflows.deleteCollector(run.id)" class="bg-red-600 hover:bg-red-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" title="Delete this collector's file and run">
+                                                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                                                        Delete
+                                                    </button>
                                                 </template>
                                                 <template x-if="run.type === 'prepare_package' && run.status === 'completed'">
                                                     <button @click="$store.workflows.downloadPackage(run.id)" class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" title="Download Upgrade Package (expires after 24h)">

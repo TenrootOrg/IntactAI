@@ -179,6 +179,8 @@ POLICY = {
     "dashboard.rerun_spec": OPERATOR,
     "dashboard.recollect": OPERATOR,
     "dashboard.stop_automation": OPERATOR,
+    # Deletes a generated offline collector (file + run): who generates one.
+    "dashboard.delete_automation": OPERATOR,
 
     # --- Velociraptor: routes/velociraptor_routes.py, client_routes.py,
     #     velociraptor_offline_routes.py, agentic_routes.py -------------------

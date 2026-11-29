@@ -118,20 +118,6 @@ async function showBestPracticeStatus() {
 // Offline Collector Functions
 // ============================================================================
 
-const OFFLINE_ARTIFACTS = [
-    'Windows.NTFS.MFT', 'Windows.Sys.AllUsers', 'Generic.System.Pstree',
-    'Windows.Forensics.Usn', 'Windows.Analysis.EvidenceOfExecution',
-    'Windows.EventLogs.RDPAuth', 'Windows.Forensics.Timeline',
-    'Windows.Registry.RecentDocs', 'Windows.Forensics.SRUM',
-    'Windows.Forensics.Prefetch', 'Windows.System.Amcache',
-    'Windows.Network.Netstat', 'Windows.Forensics.Lnk',
-    'Windows.System.Pslist', 'Windows.Detection.BinaryRename',
-    'Windows.Forensics.RecycleBin', 'Windows.EventLogs.Evtx',
-    'Windows.Network.ArpCache', 'Windows.Sysinternals.Autoruns',
-    'Generic.Collectors.File', 'Windows.Registry.Sysinternals.Eulacheck',
-    'Windows.KapeFiles.Targets'
-];
-
 let offlineConfigs = [];
 let selectedImportFile = null;
 
@@ -182,11 +168,6 @@ async function loadOfflineBlueprints() {
     }
 }
 
-// Legacy function for compatibility (now uses blueprint API)
-async function loadOfflineConfigs() {
-    await loadOfflineBlueprints();
-}
-
 // #offline-gen-config has ONE loader: loadOfflineCollectorBlueprints (blueprints.js,
 // Velociraptor + Timesketch KAPE groups). This refilled the same select with a
 // forensics-only list and another default, so what the operator got depended on
@@ -194,109 +175,6 @@ async function loadOfflineConfigs() {
 // stays: the app store calls it on tab switch.
 function populateConfigDropdown() {
     return loadOfflineCollectorBlueprints();
-}
-
-function showNewConfigModal() {
-    document.getElementById('new-config-modal').classList.remove('hidden');
-    document.getElementById('config-modal-title').textContent = 'New Configuration';
-    document.getElementById('config-id').value = '';
-    document.getElementById('config-name').value = '';
-    document.getElementById('config-description').value = '';
-    populateOfflineArtifacts([]);
-}
-
-function closeConfigModal() {
-    document.getElementById('new-config-modal').classList.add('hidden');
-}
-
-function populateOfflineArtifacts(selectedArtifacts = []) {
-    const container = document.getElementById('offline-artifacts-list');
-    container.innerHTML = OFFLINE_ARTIFACTS.map(artifact => `
-        <label class="flex items-center gap-2 p-2 bg-gray-900 rounded hover:bg-gray-800 cursor-pointer">
-            <input type="checkbox" class="offline-artifact-checkbox" value="${artifact}" ${selectedArtifacts.includes(artifact) ? 'checked' : ''}>
-            <span class="text-sm">${artifact}</span>
-        </label>
-    `).join('');
-}
-
-function toggleAllOfflineArtifacts(checked) {
-    document.querySelectorAll('.offline-artifact-checkbox').forEach(cb => cb.checked = checked);
-}
-
-function getSelectedOfflineArtifacts() {
-    return Array.from(document.querySelectorAll('.offline-artifact-checkbox:checked')).map(cb => cb.value);
-}
-
-async function saveOfflineConfig() {
-    const configId = document.getElementById('config-id').value;
-    const configName = document.getElementById('config-name').value || 'Untitled';
-    const description = document.getElementById('config-description').value || '';
-    const artifacts = getSelectedOfflineArtifacts();
-
-    if (artifacts.length === 0) {
-        alert('Please select at least one artifact');
-        return;
-    }
-
-    const configData = {
-        config_name: configName,
-        description: description,
-        artifacts: artifacts,
-        parameters: {
-            CpuLimit: 50,
-            MaxExecutionTimeInSeconds: 3600
-        }
-    };
-
-    try {
-        const url = configId ? `/api/velociraptor/offline/configs/${configId}` : '/api/velociraptor/offline/configs';
-        const method = configId ? 'PUT' : 'POST';
-
-        const response = await fetch(url, {
-            method: method,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(configData)
-        });
-
-        if (response.ok) {
-            closeConfigModal();
-            loadOfflineConfigs();
-            alert('Configuration saved successfully');
-        } else {
-            const data = await response.json();
-            alert('Error: ' + (data.error || 'Failed to save configuration'));
-        }
-    } catch (error) {
-        alert('Error: ' + error.message);
-    }
-}
-
-async function editOfflineConfig(configId) {
-    const config = offlineConfigs.find(c => c.config_id === configId);
-    if (!config) return;
-
-    document.getElementById('new-config-modal').classList.remove('hidden');
-    document.getElementById('config-modal-title').textContent = 'Edit Configuration';
-    document.getElementById('config-id').value = configId;
-    document.getElementById('config-name').value = config.config_name || '';
-    document.getElementById('config-description').value = config.description || '';
-    populateOfflineArtifacts(config.artifacts || []);
-}
-
-async function deleteOfflineConfig(configId) {
-    if (!confirm('Are you sure you want to delete this configuration?')) return;
-
-    try {
-        const response = await fetch(`/api/velociraptor/offline/configs/${configId}`, { method: 'DELETE' });
-        if (response.ok) {
-            loadOfflineConfigs();
-        } else {
-            const data = await response.json();
-            alert('Error: ' + (data.error || 'Failed to delete configuration'));
-        }
-    } catch (error) {
-        alert('Error: ' + error.message);
-    }
 }
 
 // Toggle the encryption inputs + explainer based on the selected scheme.

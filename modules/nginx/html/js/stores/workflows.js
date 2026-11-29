@@ -49,17 +49,14 @@ document.addEventListener('alpine:init', () => {
             // Only show loading spinner on initial load
             if (this.initialLoad) this.loading = true;
 
-            const query = `limit=${this.limit}` +
-                (this.typeFilter ? `&type=${encodeURIComponent(this.typeFilter)}` : '');
+            const query = this._query();
             try {
                 const response = await fetch('/api/dashboard/automations?' + query);
                 if (!response.ok) throw new Error('HTTP ' + response.status);
                 const data = await response.json();
                 // The filter or page size changed while this was in flight: a
                 // newer load() owns the list.
-                const now = `limit=${this.limit}` +
-                    (this.typeFilter ? `&type=${encodeURIComponent(this.typeFilter)}` : '');
-                if (now !== query) return;
+                if (this._query() !== query) return;
                 const newRuns = data.runs || [];
                 this.total = data.total || newRuns.length;
 
@@ -84,6 +81,23 @@ document.addEventListener('alpine:init', () => {
                 if (this.initialLoad) { this.runs = []; this._sig = ''; }
             }
             this.loading = false;
+        },
+
+        _query() {
+            const q = this.searchText.trim();
+            return `limit=${this.limit}` +
+                (this.typeFilter ? `&type=${encodeURIComponent(this.typeFilter)}` : '') +
+                (q ? `&q=${encodeURIComponent(q)}` : '');
+        },
+
+        // Name / run id / blueprint search, in SQL like the type filter (B-034):
+        // the list is paged, so filtering the rows already here would miss runs.
+        // Debounced so typing a run id is one request, not one per key.
+        searchText: '',
+        _searchTimer: null,
+        onSearchInput() {
+            clearTimeout(this._searchTimer);
+            this._searchTimer = setTimeout(() => this.applyFilter(), 300);
         },
 
         // The type filter is applied server-side now; start again from page one.
@@ -378,6 +392,23 @@ document.addEventListener('alpine:init', () => {
             this.modalOpen = false;
             this.selectedRun = null;
             this.currentRunId = null;
+        },
+
+        // Generated offline collectors only (C-038): the server removes the
+        // ZIP and the run, and refuses one that is still being generated.
+        async deleteCollector(runId) {
+            if (!confirm('Delete this offline collector? Its file is removed from the server and the run leaves this list. Copies already downloaded keep working.')) return;
+            try {
+                const response = await fetch(`/api/dashboard/automation/${runId}`, { method: 'DELETE' });
+                if (!response.ok) {
+                    const data = await response.json().catch(() => ({}));
+                    alert('Failed to delete: ' + (data.error || data.message || response.status));
+                    return;
+                }
+                await this.load();
+            } catch (e) {
+                alert('Error deleting collector: ' + e.message);
+            }
         },
 
         async stopWorkflow(runId) {

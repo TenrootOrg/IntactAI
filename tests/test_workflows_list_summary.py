@@ -101,6 +101,32 @@ class Summaries(unittest.TestCase):
         created = [r["created_at"] for r in page1 + page2]
         self.assertEqual(created, sorted(created, reverse=True), "newest first")
 
+    def test_search_matches_name_run_id_and_blueprint_in_sql(self):
+        """B-034: the text search is part of the WHERE, so `total` counts the
+        matches and paging stays exact; LIKE wildcards in the text are literal."""
+        named = ws.create_automation_run("timesketch", "Nightly 50%_sweep", details={}, case_id="caseS")
+        bp = ws.create_automation_run("velociraptor_collection", "c",
+                                      details={"blueprint": "Ransomware Triage"}, case_id="caseS")
+        ws.create_automation_run("velociraptor_collection", "other", details={}, case_id="caseS")
+        ws.create_automation_run("timesketch", "nightly elsewhere", details={}, case_id="caseT")
+        ids = lambda q, **k: [r["run_id"] for r in list_workflow_summaries("caseS", search=q, **k)[0]]
+        self.assertEqual(ids("NIGHTLY"), [named], "case-insensitive, and scoped to the case")
+        self.assertEqual(ids("ransomware"), [bp])
+        self.assertEqual(ids(bp[-6:]), [bp], "part of the run id")
+        self.assertEqual(ids("50%_s"), [named])
+        self.assertEqual(ids("%"), [named], "a bare % is a literal, not match-all")
+        self.assertEqual(ids("ransomware", automation_type="timesketch"), [], "ANDed with the type")
+        self.assertEqual(list_workflow_summaries("caseS", search="   ")[1], 3, "blank = no search")
+        self.assertEqual(list_workflow_summaries("caseS", search="nightly", limit=1)[1], 1)
+
+    def test_the_route_passes_q_through(self):
+        flask_mod = sys.modules["flask"]
+        with mock.patch.object(flask_mod, "g", types.SimpleNamespace(case_id="caseA")), \
+                mock.patch.object(flask_mod, "request", types.SimpleNamespace(args={"q": "triage"})):
+            body = dashboard_routes.get_all_automations()
+        self.assertEqual([r["id"] for r in body["runs"]], [self.big])
+        self.assertEqual(body["total"], 1)
+
     def test_the_route_returns_a_page_of_summaries(self):
         flask_mod = sys.modules["flask"]
         with mock.patch.object(flask_mod, "g", types.SimpleNamespace(case_id="caseA")), \
@@ -140,6 +166,52 @@ class Summaries(unittest.TestCase):
                 mock.patch.object(flask_mod, "request", types.SimpleNamespace(args={})):
             body = dashboard_routes.get_all_automations()
         self.assertEqual(body["runs"][0]["status"], "running")
+
+
+class DeleteCollector(unittest.TestCase):
+    """C-038: a generated offline collector can be deleted from its Workflows
+    row -- its file and its run; nothing else can, and not while generating."""
+
+    def _delete(self, rid, case_id="caseD"):
+        flask_mod = sys.modules["flask"]
+        with mock.patch.object(flask_mod, "g", types.SimpleNamespace(case_id=case_id)):
+            out = dashboard_routes.delete_automation(rid)
+        return out if isinstance(out, tuple) else (out, 200)
+
+    def test_file_and_run_go_and_nothing_else(self):
+        import services.offline_collector.constants as oc
+        tmp = tempfile.mkdtemp(prefix="intact-oc-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mine, other = "Triage_windows_aaa", "Triage_windows_aaab"
+        for name in (f"OfflineCollector_{mine}.zip", f"OfflineCollector_{other}.zip",
+                     f"Collect_{mine}.ps1"):
+            with open(os.path.join(tmp, name), "w") as fh:
+                fh.write("x")
+        rid = _run("caseD", atype="velociraptor_offline_collector", details={"file_id": mine})
+        with mock.patch.object(oc, "COLLECTOR_OUTPUT_DIR", tmp):
+            body, code = self._delete(rid)
+        self.assertEqual((code, body["files_removed"]), (200, 1))
+        self.assertIsNone(ws.get_automation_run(rid))
+        self.assertEqual(sorted(os.listdir(tmp)), [f"Collect_{mine}.ps1", f"OfflineCollector_{other}.zip"],
+                         "exact name only: another run's ZIP and loose scripts stay")
+
+    def test_refusals(self):
+        running = _run("caseD", atype="velociraptor_offline_collector", status="running")
+        self.assertEqual(self._delete(running)[1], 409)
+        self.assertIsNotNone(ws.get_automation_run(running))
+        evidence = _run("caseD")
+        self.assertEqual(self._delete(evidence)[1], 400, "a collection is case evidence")
+        elsewhere = _run("caseE", atype="velociraptor_offline_collector")
+        self.assertEqual(self._delete(elsewhere)[1], 404, "another workspace's run")
+        self.assertEqual(self._delete("nope")[1], 404)
+
+    def test_a_failed_build_without_a_file_still_deletes(self):
+        rid = _run("caseD", atype="velociraptor_offline_collector", status="failed")
+        self.assertEqual(self._delete(rid), ({"status": "deleted", "run_id": rid, "files_removed": 0}, 200))
+
+    def test_operators_may_delete(self):
+        from services import access_policy, users
+        self.assertEqual(access_policy.POLICY["dashboard.delete_automation"], users.OPERATOR)
 
 
 class OrphanSweepIsThrottled(unittest.TestCase):
@@ -199,7 +271,14 @@ const w = stores.workflows;
   const changed = w.runs !== first && w.runs[0].status === 'completed';
   w.typeFilter = 'timesketch'; w.applyFilter(); await new Promise(r => setImmediate(r));
   w.showMore(); await new Promise(r => setImmediate(r));
-  console.log(JSON.stringify({ calls: calls.filter(c => c.startsWith('/api/dashboard')), same, changed,
+  // Search: debounced, back to page one, the text URL-encoded.
+  let timer = null;
+  global.setTimeout = (f) => { timer = f; return 1; };
+  w.searchText = ' H.1 &x'; w.onSearchInput();
+  const beforeTimer = calls.length;
+  timer(); await new Promise(r => setImmediate(r));
+  const debounced = calls.length === beforeTimer + 1;
+  console.log(JSON.stringify({ calls: calls.filter(c => c.startsWith('/api/dashboard')), same, changed, debounced,
                                total: w.total, limit: w.limit }));
 })();
 """
@@ -219,10 +298,12 @@ class Page(unittest.TestCase):
             "/api/dashboard/automations?limit=200",
             "/api/dashboard/automations?limit=200&type=timesketch",
             "/api/dashboard/automations?limit=400&type=timesketch",
+            "/api/dashboard/automations?limit=200&type=timesketch&q=H.1%20%26x",
         ])
+        self.assertTrue(got["debounced"], "no request until the debounce timer fires")
         self.assertTrue(got["same"], "an unchanged poll must not re-render the table")
         self.assertTrue(got["changed"])
-        self.assertEqual((got["total"], got["limit"]), (450, 400))
+        self.assertEqual((got["total"], got["limit"]), (450, 200), "a new search starts at page one")
 
     def test_the_list_polls_every_5s_not_every_second(self):
         with open(APP_JS, encoding="utf-8") as fh:

@@ -168,7 +168,7 @@ _SUMMARY_DETAIL_KEYS = ("blueprint", "blueprint_id", "file_id", "bundle_path",
 
 def list_workflow_summaries(case_id: Optional[str] = None, automation_type: Optional[str] = None,
                             limit: int = 200, offset: int = 0, exclude_types=(),
-                            linked_types=(), hidden_case_ids=()):
+                            linked_types=(), hidden_case_ids=(), search: Optional[str] = None):
     """One page of runs for the Workflows list, newest first, without logs and
     with only the details keys the list shows. Returns (runs, total).
 
@@ -178,7 +178,10 @@ def list_workflow_summaries(case_id: Optional[str] = None, automation_type: Opti
     case it made once done (it used to be listed in every case, with a possibly
     restricted bundle's file name and log). hidden_case_ids:
     restricted cases the caller may not see -- their runs, and the runs about
-    them, are left out. Both in SQL, so paging and `total` stay exact."""
+    them, are left out. Both in SQL, so paging and `total` stay exact.
+    search: case-insensitive substring of the name, run id or blueprint (B-034:
+    a fleet list paged at 200 had no way to find one run) -- also in SQL, for
+    the same reason."""
     where, params = [], []
     linked = list(linked_types)
     lph = ",".join("?" * len(linked))
@@ -206,6 +209,13 @@ def list_workflow_summaries(case_id: Optional[str] = None, automation_type: Opti
     if automation_type:
         where.append("automation_type = ?")
         params.append(automation_type)
+    if search and search.strip():
+        # The operator's text is a literal: escape LIKE's own wildcards.
+        like = "%" + search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where.append("(name LIKE ? ESCAPE '\\' OR run_id LIKE ? ESCAPE '\\' OR (json_valid(details) AND "
+                     "(json_extract(details, '$.blueprint') LIKE ? ESCAPE '\\' "
+                     "OR json_extract(details, '$.blueprint_id') LIKE ? ESCAPE '\\')))")
+        params += [like] * 4
     w = ("WHERE " + " AND ".join(where)) if where else ""
     pairs = ", ".join(f"'{k}', json_extract(details, '$.{k}')" for k in _SUMMARY_DETAIL_KEYS)
     try:
