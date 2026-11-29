@@ -188,6 +188,7 @@ def run_worker(*, rows=None, artifacts=None, client_info=None, kind="flow",
           "traceback": quiet_tb,
           "print": lambda *a, **k: None}
     ns["__builtins__"]["__import__"] = fake_import
+    exec(compile(func_source(ROUTES, "_adopt_not_found_message"), ROUTES, "exec"), ns)
     exec(compile(func_source(ROUTES, "_adopt_worker"), ROUTES, "exec"), ns)
     ns["_adopt_worker"]("run_1", kind, ident)
     calls["final"] = calls["status"][-1][0] if calls["status"] else None
@@ -387,6 +388,75 @@ class TestValidationHappensBeforeAnythingElse(unittest.TestCase):
     def test_duplicate_returns_409_and_names_the_run(self):
         self.assertIn("409", self.src)
         self.assertIn('"duplicate": True', self.src)
+
+
+def run_exists(kind, ident, answers, connect=True, raises=None):
+    """EXECUTE _adopt_id_exists against a fake gRPC stub. `answers` maps a
+    substring of the VQL to the rows the server returns for it."""
+    import json as _json
+    sent = []
+
+    class Resp:
+        def __init__(self, rows):
+            self.Response = _json.dumps(rows)
+
+    class Stub:
+        def __init__(self, channel):
+            pass
+
+        def Query(self, req, timeout=None):
+            vql = req.Query[0].VQL
+            sent.append(vql)
+            if raises:
+                raise raises
+            rows = next((r for k, r in answers.items() if k in vql), [])
+            return iter([Resp(rows)])
+
+    class Req:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    class Chan:
+        def close(self):
+            pass
+    ns = {"setup_velociraptor_connection": lambda: Chan() if connect else None,
+          "api_pb2_grpc": type("m", (), {"APIStub": Stub}),
+          "api_pb2": type("m", (), {"VQLCollectorArgs": Req, "VQLRequest": Req}),
+          "json": _json, "print": lambda *a, **k: None}
+    exec(compile(func_source(ROUTES, "_adopt_id_exists"), ROUTES, "exec"), ns)
+    return ns["_adopt_id_exists"](kind, ident), sent
+
+
+class TestAnUnknownIdIsRefusedBeforeARunExists(unittest.TestCase):
+    """C-043: a well-formed id the server does not hold was accepted (202) and
+    left a failed run in the case each time. These EXECUTE the lookup."""
+
+    def test_a_missing_flow_or_hunt_reads_false(self):
+        self.assertIs(run_exists("flow", "F.QAC0", {})[0], False)
+        self.assertIs(run_exists("hunt", "H.QAC0", {})[0], False)
+
+    def test_a_flow_is_found_on_any_client(self):
+        got, sent = run_exists("flow", "F.ABC", {"flow_id='F.ABC'": [{"C": "C.1"}]})
+        self.assertIs(got, True)
+        self.assertNotIn("hunts()", sent[0])
+
+    def test_a_hunt_derived_flow_id_is_looked_up_as_its_hunt_then_as_a_flow(self):
+        got, sent = run_exists("hunt", "F.ABC.H", {"hunt_id = 'H.ABC'": [{"hunt_id": "H.ABC"}]})
+        self.assertIs(got, True)
+        # An offline-collector import's F.xxx.H has no hunt: it is a flow.
+        got, sent = run_exists("hunt", "F.ABC.H", {"flow_id='F.ABC.H'": [{"C": "C.1"}]})
+        self.assertIs(got, True)
+        self.assertEqual(len(sent), 2)
+
+    def test_a_lookup_that_cannot_be_made_does_not_refuse(self):
+        self.assertIsNone(run_exists("flow", "F.ABC", {}, connect=False)[0])
+        self.assertIsNone(run_exists("hunt", "H.ABC", {}, raises=RuntimeError("deadline"))[0])
+
+    def test_the_route_answers_404_before_creating_the_run(self):
+        src = func_source(ROUTES, "adopt_velociraptor_collection")
+        check = src.index("_adopt_id_exists(kind, ident) is False")
+        self.assertLess(check, src.index("create_automation_run("))
+        self.assertIn("404", src[check:check + 120])
 
 
 class TestOnlySupportedArtifactsAreRead(unittest.TestCase):

@@ -1054,6 +1054,60 @@ def _adopt_existing_run(case_id, ident):
     return None
 
 
+def _adopt_not_found_message(ident):
+    # It is looked up in ONE org -- the one selected when Add by ID was
+    # clicked -- so a right id in another org reads exactly like a typo.
+    try:
+        from services import velo_org
+        org = velo_org.current() or "root"
+    except ImportError:
+        org = "root"
+    return (f"{ident} was not found on the Velociraptor server in org {org}. "
+            f"If it was collected in another org, add it from a case in that org "
+            f"(the org is set on the case). Otherwise check the id: a flow looks like "
+            f"F.XXXXXXXX, a hunt like H.XXXXXXXX, and a hunt's per-client "
+            f"flow like F.XXXXXXXX.H.")
+
+
+def _adopt_id_exists(kind, ident):
+    """True/False once Velociraptor answered whether it holds `ident`; None when
+    it could not be asked (down, slow) -- the run is then created as before and
+    its worker reports the outcome, so a lookup blip never refuses a real id.
+
+    The same lookups the worker makes, minus the reads: hunts() for a hunt (a
+    hunt-derived F.xxx.H as H.xxx), and the flow on any client for a flow -- and
+    for F.xxx.H too, which an offline-collector import also produces."""
+    queries = []
+    if kind == "hunt":
+        hid = "H." + ident[2:-2] if ident.startswith("F.") else ident
+        queries.append(f"SELECT hunt_id FROM hunts() WHERE hunt_id = '{hid}' LIMIT 1")
+    if ident.startswith("F."):
+        queries.append("SELECT * FROM foreach(row={SELECT client_id AS C FROM clients()}, "
+                       f"query={{SELECT C FROM flows(client_id=C, flow_id='{ident}')}}) LIMIT 1")
+    channel = None
+    try:
+        channel = setup_velociraptor_connection()
+        if not channel:
+            return None
+        stub = api_pb2_grpc.APIStub(channel)
+        for vql in queries:
+            req = api_pb2.VQLCollectorArgs(max_wait=10, max_row=1,
+                                           Query=[api_pb2.VQLRequest(VQL=vql)])
+            for resp in stub.Query(req, timeout=30):
+                if resp.Response and json.loads(resp.Response):
+                    return True
+        return False
+    except Exception as e:  # noqa: BLE001
+        print(f"[ADOPT] existence check for {ident} failed: {e}", flush=True)
+        return None
+    finally:
+        if channel:
+            try:
+                channel.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def _adopt_worker(run_id, kind, ident):
     """Read the flow/hunt's supported rows and persist them where fusion looks.
 
@@ -1112,18 +1166,7 @@ def _adopt_worker(run_id, kind, ident):
             # Reporting "no supported artifacts" for a mistyped id sends someone
             # to argue about the allowlist over a transposed character.
             if not client_info:
-                # It is looked up in ONE org -- the one selected when Add by ID was
-                # clicked -- so a right id in another org reads exactly like a typo.
-                try:
-                    from services import velo_org
-                    org = velo_org.current() or "root"
-                except ImportError:
-                    org = "root"
-                msg = (f"{ident} was not found on the Velociraptor server in org {org}. "
-                       f"If it was collected in another org, add it from a case in that org "
-                       f"(the org is set on the case). Otherwise check the id: a flow looks like "
-                       f"F.XXXXXXXX, a hunt like H.XXXXXXXX, and a hunt's per-client "
-                       f"flow like F.XXXXXXXX.H.")
+                msg = _adopt_not_found_message(ident)
             else:
                 where = ", ".join(sorted(
                     ((info or {}).get("hostname") or cid)
@@ -1250,6 +1293,11 @@ def adopt_velociraptor_collection():
                 "duplicate": True,
                 "run_id": existing.get("run_id"),
             }), 409
+
+        # A typo used to be accepted (202) and leave a failed run in the case
+        # each time, the "not found" only showing in Workflows (C-043).
+        if _adopt_id_exists(kind, ident) is False:
+            return jsonify({"error": _adopt_not_found_message(ident)}), 404
 
         run_id = create_automation_run(
             automation_type="velociraptor_adopt",
