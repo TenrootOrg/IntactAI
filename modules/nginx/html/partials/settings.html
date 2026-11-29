@@ -1538,8 +1538,8 @@
                                 <span x-text="$store.settings.updatingCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
                             <button @click="$store.settings.saveLlmSettings()" :disabled="$store.settings.saving || $store.settings.llmTesting" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
-                                    title="Tests the AI model first; if it does not answer you are told why and asked before saving">
-                                <span x-text="$store.settings.llmTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : 'Save AI Model Settings')"></span>
+                                    title="Makes one small test call to the AI model first (a few tokens on your account); if it does not answer you are told why and asked before saving">
+                                <span x-text="$store.settings.llmTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : 'Save (makes a test call)')"></span>
                             </button>
                         </div>
                     </div>
@@ -1666,8 +1666,8 @@
                                 <span x-text="$store.settings.updatingDecisionCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
                             <button @click="$store.settings.saveDecisionModel()" :disabled="$store.settings.saving || $store.settings.decisionTesting" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
-                                    title="Tests the model first; if it does not answer you are told why and asked before saving">
-                                <span x-text="$store.settings.decisionTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : 'Save Decision Model Settings')"></span>
+                                    title="Makes one small test call to the decision model first (when it is on); if it does not answer you are told why and asked before saving">
+                                <span x-text="$store.settings.decisionTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : ($store.settings.config.agentic.decision_model.enabled ? 'Save (makes a test call)' : 'Save Decision Model Settings'))"></span>
                             </button>
                         </div>
                     </div>
@@ -2181,7 +2181,11 @@
                                     <tbody>
                                         <template x-for="c in $store.settings.velo.clients" :key="c.client_id">
                                             <tr class="border-b border-gray-700/50">
-                                                <td class="py-1.5 text-white" :title="c.client_id + (c.release ? ' — ' + c.release : '')" x-text="c.hostname || c.client_id"></td>
+                                                <td class="py-1.5 text-white" :title="c.client_id + (c.release ? ' — ' + c.release : '')">
+                                                    <!-- The client id under the name: many hosts share one name (QA F-066). -->
+                                                    <div x-text="c.hostname || c.client_id"></div>
+                                                    <div x-show="c.hostname" class="text-xs text-gray-500" x-text="c.client_id"></div>
+                                                </td>
                                                 <td class="text-gray-400" :title="'Velociraptor org ' + (c.org || 'root')" x-text="c.org_name || 'root'"></td>
                                                 <td class="text-gray-400" x-text="c.os || '—'"></td>
                                                 <td class="text-gray-300" x-text="c.version || '—'"></td>

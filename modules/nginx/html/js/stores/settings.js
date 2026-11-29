@@ -352,6 +352,9 @@ document.addEventListener('alpine:init', () => {
 
 
         async refreshVeloClientInfo() {
+            // A hunt on the whole fleet from one small link (QA C-093 / F-067): ask first.
+            if (!confirm('Ask every Velociraptor client to report again?\n\nThis starts a Generic.Client.Info hunt on ALL clients ' +
+                         '(read-only; it stays open for days so offline clients answer when next seen).')) return;
             this.veloRefreshing = true;
             try {
                 const r = await fetch('/api/velociraptor/clients/refresh-info', { method: 'POST' });
@@ -463,6 +466,12 @@ document.addEventListener('alpine:init', () => {
         // every fuse then got nothing. Not working -> say why, and save only if the
         // operator confirms. Switched off -> nothing to test.
         async saveDecisionModel() {
+            // The input's min/max are not applied on Save (QA F-072): a 5 hid every suggestion.
+            const mc = Number(this.config.agentic.decision_model.min_confidence);
+            if (!(mc >= 0.1 && mc <= 0.99)) {
+                this.showMessage('Not saved: "Show suggestions from" must be between 0.1 and 0.99', 'error');
+                return;
+            }
             if (this.config.agentic.decision_model.enabled) {
                 await this.testDecisionModel();
                 const t = this.decisionTestResult || {};
@@ -484,6 +493,28 @@ document.addEventListener('alpine:init', () => {
         async saveLlmSettings() {
             const a = this.config.agentic;
             const on = a.online_llm || {};
+            // A half-filled Azure form is refused before saving (QA F-071): it is not
+            // "no AI set up" (that skips the test below), it switches the box to a
+            // provider that cannot work.
+            if (a.llm_mode !== 'offline' && on.provider === 'azure-openai') {
+                const missing = [];
+                const ep = (on.azure_endpoint || '').trim();
+                const entra = on.azure_auth === 'entra';
+                const fields = entra ? [ep, on.azure_tenant_id, on.azure_client_id, on.azure_client_secret] : [ep, on.api_key];
+                if (fields.some(v => (v || '').trim())) {
+                    if (!ep) missing.push('the endpoint');
+                    else if (!/^https?:\/\/[^\s/]+/i.test(ep)) missing.push('an endpoint that is a URL (https://<resource>.openai.azure.com)');
+                    if (entra) {
+                        if (!(on.azure_tenant_id || '').trim()) missing.push('the tenant ID');
+                        if (!(on.azure_client_id || '').trim()) missing.push('the client ID');
+                        if (!(on.azure_client_secret || '').trim()) missing.push('the client secret');
+                    } else if (!(on.api_key || '').trim()) missing.push('the API key');
+                }
+                if (missing.length) {
+                    this.showMessage('AI model settings not saved: Azure OpenAI needs ' + missing.join(', '), 'error');
+                    return;
+                }
+            }
             const setUp = a.llm_mode === 'offline'
                 ? !!(a.offline_llm.url || '').trim()
                 : on.provider === 'azure-openai'
@@ -611,7 +642,10 @@ document.addEventListener('alpine:init', () => {
             // 1-token call each): the picker marks and orders them once it is done.
             // Never blocks the update or fails it -- it is a separate job.
             let testing = '';
-            if (ok.some(s => s.startsWith('OpenRouter'))) {
+            // Paid: one call per model on the OpenRouter key, so ask (QA F-056, decision 6).
+            if (ok.some(s => s.startsWith('OpenRouter')) &&
+                confirm('Also test the big vendors\' OpenRouter models now?\n\nOne paid 1-token call per model on your OpenRouter key ' +
+                        '(it runs in Settings → Actions). The model picker then marks which ones answer.')) {
                 try {
                     const t = await fetch('/api/maintenance/test-openrouter-models', { method: 'POST' });
                     const td = await t.json().catch(() => ({}));
