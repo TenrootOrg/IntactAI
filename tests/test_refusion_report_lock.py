@@ -34,7 +34,7 @@ CASE = "case_report_lock_1"
 
 class OneReportRunPerCase(unittest.TestCase):
 
-    def _fuse(self, d):
+    def _fuse(self, d, force_report=True, trigger=store.TRIGGER_MANUAL_REFUSION):
         calls = []
         ws = mock.MagicMock()
         ws.update_run_status.side_effect = lambda cid, st, details=None: d.update(details or {})
@@ -50,7 +50,9 @@ class OneReportRunPerCase(unittest.TestCase):
             mock.patch.object(store, "_report_watchdog"),
             mock.patch.object(store.correlate, "assemble", return_value=_g()),
             mock.patch.object(store.llm_sim, "generate_report",
-                              side_effect=lambda *a, **k: calls.append(k.get("prefer_llm")) or "# new AI report\n"),
+                              side_effect=lambda *a, **k: (calls.append(k.get("prefer_llm")),
+                                                           setattr(self, "report_window", k.get("window")))
+                              and "# new AI report\n"),
             mock.patch.object(store.llm_sim, "generate_disposition_checklist",
                               side_effect=lambda *a, **k: calls.append("checklist") or []),
             mock.patch.object(store.llm_sim, "_use_real", return_value=True),
@@ -62,8 +64,8 @@ class OneReportRunPerCase(unittest.TestCase):
         for p in patches:
             p.start()
         try:
-            store.fuse_case(CASE, contributions_override=[], force_report=True,
-                            trigger=store.TRIGGER_MANUAL_REFUSION)
+            store.fuse_case(CASE, contributions_override=[], force_report=force_report,
+                            trigger=trigger)
         finally:
             for p in patches:
                 p.stop()
@@ -93,6 +95,35 @@ class OneReportRunPerCase(unittest.TestCase):
         lock = store._report_gen_lock(CASE)
         self.assertTrue(lock.acquire(blocking=False), "released with the fuse lock")
         lock.release()
+
+    # NEW-R3-002: a Timeline verdict re-fuses the case with its report kept. With
+    # Auto report OFF that re-fuse called the model for the checklist (15k tokens).
+    def test_a_verdict_refuse_with_auto_report_off_makes_no_model_call(self):
+        d = {"name": "QA", "report_md": "# template\n", "auto_report": False}
+        calls = self._fuse(d, force_report=False, trigger=store.TRIGGER_DISPOSITION)
+        self.assertEqual(calls, [], "no narration and no checklist")
+        self.assertNotIn("disposition_checklist", d)
+
+    def test_a_verdict_refuse_with_auto_report_on_still_writes_the_checklist(self):
+        d = {"name": "QA", "report_md": "# template\n"}      # auto_report defaults on
+        calls = self._fuse(d, force_report=False, trigger=store.TRIGGER_DISPOSITION)
+        self.assertEqual(calls, ["checklist"])
+
+    def test_an_explicit_regenerate_with_auto_report_off_writes_the_checklist(self):
+        d = {"name": "QA", "report_md": "# template\n", "auto_report": False}
+        calls = self._fuse(d)                                 # force_report: Rescan
+        self.assertIn("checklist", calls)
+
+    # NEW-R3-010: the first fuse of a case read the stored default window, which
+    # ends at the case's creation, so evidence collected later was not in the
+    # first report ("0 findings") while the header counted it.
+    def test_the_first_report_reads_the_activity_of_the_graph_just_built(self):
+        d = {"name": "QA", "time_window_auto": True,
+             "time_window": {"start": "1990-01-01T00:00:00", "end": "2000-01-01T00:00:00"}}
+        self._fuse(d, force_report=False, trigger=store.TRIGGER_AUTOMATIC_FIRST_VIEW)
+        self.assertEqual(self.report_window, d["activity_window"])
+        self.assertGreater(self.report_window["start"], "2000")
+        self.assertNotIn("1990", store._full_scope_label(d), "named by its activity, too")
 
 
 if __name__ == "__main__":
