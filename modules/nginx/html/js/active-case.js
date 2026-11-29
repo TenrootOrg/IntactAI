@@ -246,7 +246,7 @@
   // works on the case in its URL, not the active one).
   let _defaultWarnedAt = 0;
   function warnIfDefault() {
-    if (window.top !== window || Date.now() - _defaultWarnedAt < 60000) return;
+    if (window.top !== window || Date.now() - _defaultWarnedAt < 60000) return;   // local-clock-ok: a toast's own throttle, both ends this browser's clock
     _ensureDefaultCaseId().then(function (def) {
       if (!def || get() !== def) return;
       _defaultWarnedAt = Date.now();

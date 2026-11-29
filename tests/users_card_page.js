@@ -103,7 +103,7 @@ const type = (w, el, value) => { el.value = value; el.dispatchEvent(new w.Event(
                          'role change offers only grantable roles');
   assert.ok(/one-time password pending/.test(ad.row('carol').textContent));
   assert.deepStrictEqual([...ad.card.querySelectorAll('thead th')].map(t => t.textContent.trim()),
-                         ['Name', 'Role', 'Status', 'MFA', 'Last login', '']);
+                         ['Name', 'Role', 'Status', 'MFA', 'Tool accounts', 'Last login', '']);
   assert.strictEqual(ad.mfa('root'), 'On');
   assert.strictEqual(ad.mfa('bob'), 'Off · required', 'an Admin without two-step login: required');
   assert.strictEqual(ad.mfa('carol'), 'On');

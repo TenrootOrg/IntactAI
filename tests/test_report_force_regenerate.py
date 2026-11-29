@@ -21,6 +21,7 @@ def route(store, body):
                       for d in n.decorator_list))
     fn.decorator_list = []
     ns = {"store": store, "jsonify": lambda d: d,
+          "_caller_name": lambda: "tester",      # who started the report (multi-user work)
           "request": type("R", (), {"get_json": staticmethod(lambda silent=True: body)})()}
     exec(compile(ast.Module(body=[fn], type_ignores=[]), "case_routes.py", "exec"), ns)
     return ns["regenerate_report"]("case_1")

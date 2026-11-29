@@ -114,7 +114,8 @@ const tick = () => new Promise(r => setTimeout(r, 0));
       ClientManager: class { getSelected() { return ['C.1']; } confirmMany() { return true; } load() { return Promise.resolve(); } },
       getBlueprintById: async () => blueprint, loadBlueprints: async () => [blueprint],
       fetch: async (url) => { sent.push(url); await gate; return { ok: true, json: async () => ({ run_id: 'r1' }) }; },
-      alert: () => {}, setTimeout: () => 0, window: { addEventListener() {} }, Alpine: undefined, console,
+      alert: () => {}, setTimeout: () => 0, window: { addEventListener() {}, confirm: () => true }, Alpine: undefined, console,
+      escapeHtml: s => String(s),   // the page's global from js/stores/app.js (loaded first by index.html)
     };
     const names = Object.keys(ctx);
     const api = new Function(...names, read('js/blueprints-forensics.js') + '; return { startForensicsCollection };')(...names.map(n => ctx[n]));
