@@ -492,7 +492,9 @@ def set_disposition(case_id, target, *, verdict="benign", attribution="it_admin"
     None = no watermark (e.g. chat entity dispositions), which stay broad as before."""
     ws = _ws()
     disp = {"target": target, "verdict": verdict, "attribution": attribution,
-            "reason": reason, "scope": scope, "by": by}
+            "reason": reason, "scope": scope,
+            # "operator" was the placeholder before verdicts said who gave them
+            **_attrib(by if by and by != "operator" else None)}
     if watermark:
         disp["watermark"] = watermark
 
@@ -521,30 +523,38 @@ def set_disposition(case_id, target, *, verdict="benign", attribution="it_admin"
     return disp
 
 
-def _set_pending_disposition(case_id, proposal) -> None:
+def _set_pending_disposition(case_id, proposal, user="system") -> None:
     """Park (or clear) a triage verdict awaiting the operator's yes.
 
     Kept on the case row rather than in memory so the offer survives a backend
-    restart and cannot leak between cases.
+    restart and cannot leak between cases. Per USER: with several analysts on
+    one case, a colleague's "confirm" applied the offer the model made to
+    someone else. The single pre-multi-user "pending_disposition" belongs to
+    nobody now and is dropped by the next offer.
     """
     def _mutate(details):
+        offers = dict(details.get("pending_dispositions") or {})
+        details.pop("pending_disposition", None)
         if proposal:
-            details["pending_disposition"] = proposal
+            offers[user] = proposal
         else:
-            details.pop("pending_disposition", None)
+            offers.pop(user, None)
+        details["pending_dispositions"] = offers
     try:
         _ws().mutate_run_details(case_id, _mutate)
     except Exception as e:  # noqa: BLE001 — never break the chat over this
         print(f"[FUSION] pending disposition not saved for {case_id}: {e}", flush=True)
 
 
-def _take_pending_disposition(case_id):
-    """Pop the parked offer under the run lock and return it (None when another turn
-    already took it), so exactly one turn acts on it."""
+def _take_pending_disposition(case_id, user="system"):
+    """Pop `user`'s parked offer under the run lock and return it (None when another
+    turn already took it), so exactly one turn acts on it."""
     taken = {}
 
     def _mutate(details):
-        taken["p"] = details.pop("pending_disposition", None)
+        offers = dict(details.get("pending_dispositions") or {})
+        taken["p"] = offers.pop(user, None)
+        details["pending_dispositions"] = offers
     try:
         _ws().mutate_run_details(case_id, _mutate)
     except Exception as e:  # noqa: BLE001 — never break the chat over this
@@ -3796,7 +3806,7 @@ def _window_label(w) -> str:
 # The live case fields a scope owns. Everything else on the case row — the graph,
 # the verdicts, the identities, the configuration, the log — is the case's.
 _SCOPE_FIELDS = ("report_md", "report_written_at", "report_config_id", "report_dirty",
-                 "report_run_ids", "chat_messages", "token_ab", "report_llm_calls",
+                 "report_run_ids", "chat_messages", "chat_threads", "token_ab", "report_llm_calls",
                  "scope_counts", "report_counts", "report_engine")
 
 
@@ -3810,6 +3820,7 @@ def _scope_restore_patch(entry) -> dict:
     out = {k: entry.get(k) for k in _SCOPE_FIELDS}
     out["report_md"] = entry.get("report_md") or ""
     out["chat_messages"] = list(entry.get("chat_messages") or [])
+    out["chat_threads"] = dict(entry.get("chat_threads") or {})
     out["report_dirty"] = bool(entry.get("report_dirty"))
     return out
 
@@ -3882,7 +3893,7 @@ def create_scope(case_id, label, window, name=None) -> str:
         entry["name"] = str(name).strip()[:120]
     if not known:                                    # a fresh window starts empty
         entry.update({k: None for k in _SCOPE_FIELDS})
-        entry["report_md"], entry["chat_messages"] = "", []
+        entry["report_md"], entry["chat_messages"], entry["chat_threads"] = "", [], {}
     _upsert_scope(case_id, entry, active=sid)
     _merge_case_details(case_id, _scope_restore_patch(entry))
     log_case_event(case_id, f"Scope · {entry['label']}"
@@ -4463,6 +4474,93 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
+# ---- who did it (several analysts work one case at once) ----------------------
+def _actor() -> str:
+    """The signed-in user making this change, or "system": a background thread
+    (auto-fuse, a report worker) or the box itself over loopback. Read from the
+    request, so every writer below records it without each route passing it on."""
+    try:
+        from flask import has_request_context, session
+        if not has_request_context():
+            return "system"
+        from services import users
+        return users.caller_name(session) or "system"
+    except Exception:                      # noqa: BLE001 — attribution never breaks a write
+        return "system"
+
+
+def _attrib(by=None) -> dict:
+    """{by, at} for a record on shared case data. `at` is UTC, like every other
+    stamp on the case; the page shows it in the viewer's time."""
+    return {"by": by or _actor(), "at": _now_iso()}
+
+
+class EditConflict(Exception):
+    """A form was saved over a newer version than the one it loaded."""
+    def __init__(self, stamp):
+        super().__init__("conflict")
+        self.by, self.at = (stamp or {}).get("by"), (stamp or {}).get("at")
+
+
+def bump_case_version(case_id, by=None) -> dict:
+    """One more change to the case, and who made it: the open pages poll this
+    (GET /api/cases/<id>/version) and refresh, or say who changed it."""
+    out = {}
+
+    def _m(det):
+        cur = det.get("case_version") if isinstance(det.get("case_version"), dict) else {}
+        out.update(v=int(cur.get("v") or 0) + 1, **_attrib(by))
+        det["case_version"] = dict(out)
+    _ws().mutate_run_details(case_id, _m)
+    return out
+
+
+def claim_edit(case_id, section, base, by=None) -> dict:
+    """Check-and-take a form's version in ONE locked write: the form sends the
+    version it loaded, and a save over a newer one raises EditConflict(by, at)
+    instead of silently overwriting a colleague's. `base` None = an API caller
+    that sent no version: no check (older clients keep working). Returns the
+    new stamp {v, by, at}; release_edit() puts the old one back when the save
+    itself then fails, so a refused save does not look like a change."""
+    out, clash, prev = {}, {}, {}
+
+    def _m(det):
+        evs = dict(det.get("edit_versions") or {}) if isinstance(det.get("edit_versions"), dict) else {}
+        cur = evs.get(section) if isinstance(evs.get(section), dict) else {}
+        if base is not None and str(base) != str(int(cur.get("v") or 0)):
+            clash.update(cur)
+            return
+        prev.update(cur)
+        out.update(v=int(cur.get("v") or 0) + 1, **_attrib(by))
+        evs[section] = dict(out)
+        det["edit_versions"] = evs
+        cv = det.get("case_version") if isinstance(det.get("case_version"), dict) else {}
+        det["case_version"] = {"v": int(cv.get("v") or 0) + 1, "by": out["by"], "at": out["at"]}
+    if not _ws().mutate_run_details(case_id, _m):
+        raise RuntimeError(f"case details write failed for {case_id}")
+    if clash:
+        raise EditConflict(clash)
+    out["_prev"] = prev
+    return out
+
+
+def release_edit(case_id, section, stamp) -> None:
+    """Undo claim_edit() for a save that did not happen -- only while the stamp
+    is still ours, so a colleague's later save is never rolled back."""
+    def _m(det):
+        evs = det.get("edit_versions") if isinstance(det.get("edit_versions"), dict) else {}
+        cur = evs.get(section) or {}
+        if cur.get("v") == stamp.get("v") and cur.get("by") == stamp.get("by"):
+            if stamp.get("_prev"):
+                evs[section] = stamp["_prev"]
+            else:
+                evs.pop(section, None)
+    try:
+        _ws().mutate_run_details(case_id, _m)
+    except Exception:                      # noqa: BLE001 — at worst one spurious conflict
+        pass
+
+
 # ---- Case Analysis activity log (audit trail — the case has no workflow row) ----
 _CASE_LOG_CAP = 500
 
@@ -4515,6 +4613,9 @@ def log_case_event(case_id, action, status="ok", detail="", detail_max=500, **me
         entry = {"ts": _now_iso() + "Z", "action": act[:180],
                  "status": lvl, "detail": str(detail)[:max(1, int(detail_max or 500))],
                  "scope": sid or _active_scope_id(_d)}
+        _who = _actor()
+        if _who != "system":               # who did it: a delete leaves only this line
+            entry["by"] = _who
         for k, v in (meta or {}).items():
             entry[k] = v
 
@@ -4586,7 +4687,16 @@ def set_branding(case_id, *, customer_name=None, customer_logo_b64=None, tlp=Non
 
 def set_master_prompt(case_id, text) -> None:
     """Hand-set the operator steering brief (works without an LLM)."""
-    _merge_case_details(case_id, {"master_prompt": (text or "").strip()})
+    patch = {"master_prompt": (text or "").strip()}
+    _steering_stamp(case_id, patch)
+    _merge_case_details(case_id, patch)
+
+
+def _steering_stamp(case_id, patch) -> None:
+    """Who last changed the steering (master prompt), when it really changed."""
+    if "master_prompt" in patch and patch["master_prompt"] != (get_case(case_id) or {}).get("master_prompt"):
+        a = _attrib()
+        patch["master_prompt_by"], patch["master_prompt_at"] = a["by"], a["at"]
 
 
 def synthesize_master_prompt(case_id) -> str:
@@ -4595,7 +4705,8 @@ def synthesize_master_prompt(case_id) -> str:
     (which may echo attacker-written evidence) only counts once an analyst has read
     it and pressed Save. Raises on no-chat / LLM failure (route surfaces the error)."""
     d = get_case(case_id)
-    msgs = d.get("chat_messages") or []
+    # The case's whole conversation: the steering brief is the case's, not one analyst's.
+    msgs = [m for t in chat_threads(d).values() for m in t]
     if not msgs:
         raise ValueError("no chat history to synthesise — chat about the case first")
     from services.agentic.analyzers import call_llm
@@ -4931,12 +5042,24 @@ def seconds_since(iso):
 _GEN_SCOPE: dict = {}
 
 
+# case_id -> who started the report run in flight (the Regenerate click), for the
+# kept report's "by" and the colleagues' "Report being generated by X". Same
+# lifetime as _GEN_SCOPE.
+_GEN_BY: dict = {}
+
+
+def report_author(case_id) -> str:
+    """Who a report written now is by: the run's starter, else this request's user."""
+    return _GEN_BY.get(case_id) or _actor()
+
+
 def _release_report_run(case_id, lock) -> None:
     _GEN_SCOPE.pop(case_id, None)
+    _GEN_BY.pop(case_id, None)
     lock.release()
 
 
-def regenerate_report_async(case_id, *, audience=None, use_llm=False) -> dict:
+def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None) -> dict:
     """Kick off regenerate_report() on a background thread and return immediately.
 
     An LLM-narrated report used to be one synchronous request start to finish.
@@ -4970,6 +5093,7 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False) -> dict:
     lock = _report_gen_lock(case_id)
     if not lock.acquire(blocking=False):
         raise ReportGenerationBusy("a report is already being generated for this case")
+    _GEN_BY[case_id] = by or _actor()
 
     if not use_llm:
         # Fast (no model call) — answer from this thread rather than paying for a
@@ -4998,6 +5122,7 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False) -> dict:
     try:
         _merge_case_details(case_id, {"report_generating": True,
                                       "report_generating_started_at": started,
+                                      "report_generating_by": _GEN_BY.get(case_id),
                                       "report_phase": "narrative",
                                       "report_phase_started_at": started,
                                       "report_generation_id": gen_id,
@@ -5031,6 +5156,7 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False) -> dict:
                 if _generation_is_current(case_id, gen_id):
                     _merge_case_details(case_id, {"report_generating": False,
                                                   "report_generating_started_at": None,
+                                                  "report_generating_by": None,
                                                   "report_phase": None,
                                                   "report_phase_started_at": None,
                                                   "report_generation_id": None})
@@ -5410,6 +5536,7 @@ def set_analysis_config(case_id, cfg) -> dict:
               "customer_logo_b64", "master_prompt", "report_altitude"):
         if cfg.get(k) is not None:
             patch[k] = cfg[k]
+    _steering_stamp(case_id, patch)
     if "masking" in cfg:
         mk = cfg.get("masking") or {}
         patch["masking"] = {"enabled": bool(mk.get("enabled")),
@@ -5820,7 +5947,7 @@ def set_identity_verdict(case_id, account_ids, verdict, name="") -> dict:
         kept = [r for r in recs if not (set(ids) & set(r.get("accounts") or []))]
         if verdict:
             kept.append({"accounts": ids, "name": name or ids[0], "verdict": verdict,
-                         "ts": _now_iso()})
+                         "ts": _now_iso(), "by": _actor()})
         return kept
 
     _mutate_list_field(case_id, "identity_verdicts", _mutate)
@@ -5961,6 +6088,7 @@ def identity_view(case_id, d=None) -> dict:
             it["decision_by"] = _dm.shown(d, "compromise")[1] or None   # an earlier model's, until this one answers
         v = _identity_verdict_for(d.get("identity_verdicts"), [a["id"] for a in it["accounts"]])
         it["verdict"] = v["verdict"] if v else None
+        it["verdict_by"], it["verdict_at"] = (v.get("by"), v.get("ts")) if v else (None, None)
         it["findings"] = [{"id": f.id, "title": f.title, "severity": f.severity} for f in fs[:12]]
         it["finding_rows"] = len(fs)
         it["detections"] = len({_detection_name(f) for f in fs})
@@ -6244,8 +6372,9 @@ def validate_timeline_many(case_id, finding_ids, status, notes="", *, fuse=True,
         kept = [v for v in vals if v.get("finding_id") not in set(ids) | drop] + push_v
         if status != "pending":
             kept += [{"finding_id": i, "status": status, "notes": notes,
-                      "watermark": wms.get(i)} for i in ids]
+                      "watermark": wms.get(i), **who} for i in ids]
         return kept
+    who = _attrib()
 
     _mutate_list_field(case_id, "timeline_validations", _mutate)
     # Logged once SAVED (2026-10-21): written before the write, a failed save still
@@ -6285,7 +6414,7 @@ def validate_timeline_many(case_id, finding_ids, status, notes="", *, fuse=True,
                 for i in ids:
                     d = {"target": i, "verdict": "benign", "attribution": attr,
                          "reason": why + (f" — {notes}" if notes else ""), "scope": "case",
-                         "by": "operator"}
+                         **who}
                     if wms.get(i):
                         d["watermark"] = wms[i]
                     rest.append(d)
@@ -6383,7 +6512,7 @@ def add_manual_timeline_event(case_id, event) -> dict:
                       if _TL_LEGACY.get(event.get("status"), event.get("status")) in _TL_STATES
                       else "true_positive"),
            "notes": (event.get("notes") or event.get("description") or "").strip(),
-           "created_at": _now_iso()}
+           "created_at": _now_iso(), **_attrib()}
     _mutate_list_field(case_id, "manual_timeline_events", lambda evs: list(evs) + [row])
     _report_behind(case_id)
     log_case_event(case_id, "Timeline · manual event added", "info",
@@ -6406,6 +6535,7 @@ def _set_manual_event_status(case_id, event_id, status, notes="") -> dict:
         hit = next((e for e in evs if e.get("finding_id") == event_id), None)
         if hit:
             hit["status"] = status
+            hit.update(_attrib())          # by/at = who set the row's verdict last
             if notes:
                 hit["notes"] = notes
             found["hit"] = hit
@@ -6535,8 +6665,15 @@ def _part_rows(r, f, row_v, vrec, row_wm, stale) -> list:
                     "hits": int(p.get("hits") or 1), "host": r.get("host"), "phase": r.get("phase"),
                     "severity": p.get("severity") or r.get("severity"),
                     "artifacts": r.get("artifacts"), "validation": st, "reopened": reopened,
-                    "kind": p.get("kind"), "source": "fusion"})
+                    "kind": p.get("kind"), "source": "fusion", **_verdict_who(v, st)})
     return out
+
+
+def _verdict_who(v, st) -> dict:
+    """Who gave a row's verdict and when; nothing for Pending or an old record."""
+    if not v or st == "pending" or v.get("by") in (None, "", "operator"):
+        return {}
+    return {"verdict_by": v.get("by"), "verdict_at": v.get("at")}
 
 
 def get_timeline(case_id) -> list:
@@ -6587,6 +6724,7 @@ def get_timeline(case_id) -> list:
                 r["reopened"] = True
             else:
                 r["validation"] = st
+            r.update(_verdict_who(v, r["validation"]))
         else:
             r["validation"] = "pending"
         f = fmap.get(fid)
@@ -6623,6 +6761,8 @@ def get_timeline(case_id) -> list:
         row = dict(e)
         row["ts"] = render.fmt_ts(e.get("ts"))     # same display format as findings
         row["validation"] = e.get("status", "true_positive")
+        if e.get("by"):
+            row["verdict_by"], row["verdict_at"] = e["by"], e.get("at")
         row.setdefault("mitre", [])
         rows.append(row)
     rows.sort(key=lambda r: (r.get("ts") or "9999"))
@@ -6719,8 +6859,43 @@ def get_finding_detail(case_id, finding_id) -> dict | None:
 # 50 exchanges (user + assistant per exchange) — see _append_msgs below.
 _CHAT_HISTORY_CAP = 100
 
+# The conversation from before chat was per user: one list nobody owns, shown as a
+# read-only tab. Never written to again, never lost (the owner or an Admin may clear it).
+EARLIER_CHAT = "__earlier__"
 
-def chat_case(case_id, question) -> str:
+
+def chat_threads(d) -> dict:
+    """{thread: [messages]} for the scope on screen: one thread per analyst (keyed
+    by user name) plus EARLIER_CHAT when the case has a pre-multi-user chat."""
+    raw = (d or {}).get("chat_threads")
+    out = {str(k): list(v) for k, v in (raw.items() if isinstance(raw, dict) else ())
+           if isinstance(v, list) and v}
+    if (d or {}).get("chat_messages"):
+        out[EARLIER_CHAT] = list(d["chat_messages"])
+    return out
+
+
+def _append_to_thread(target, thread, msgs) -> None:
+    """Add an exchange to one thread of `target` (the case row or a scope entry), capped."""
+    threads = dict(target.get("chat_threads") or {}) if isinstance(target.get("chat_threads"), dict) else {}
+    cur = list(threads.get(thread) or []) + msgs
+    # Cap retained history: llm_sim.chat() resends the ENTIRE thread verbatim on
+    # every turn (no budget/truncation there, unlike the graph payload) — an
+    # unbounded conversation eventually pushes the prompt past the model's
+    # context window and linearly increases cost/latency per turn with no
+    # warning. Keep the most recent exchanges, per thread.
+    threads[thread] = cur[-_CHAT_HISTORY_CAP:] if len(cur) > _CHAT_HISTORY_CAP else cur
+    target["chat_threads"] = threads
+
+
+def chat_case(case_id, question, *, user="system", thread=None) -> str:
+    """One chat turn. `user` typed it; `thread` is the tab it was asked in (the
+    user's own unless the case owner / an Admin continues a colleague's — the
+    route decides who may). The model's history is THAT thread only."""
+    thread = str(thread or user)
+    if thread == EARLIER_CHAT:
+        raise ValueError("the earlier chat is read-only — ask in your own chat")
+    asked_at = _now_iso()
     d = get_case(case_id)
     g = view_graph(case_id, d)
     # Log the ACTION only (never the message content) so the audit trail stays useful
@@ -6745,7 +6920,8 @@ def chat_case(case_id, question) -> str:
     # Every branch below ends the offer, so take it under the lock first: read from
     # the snapshot, two concurrent "confirm"s both applied it, and a FusionBusy
     # raised before the clear left it armed for the next "yes".
-    pending = _take_pending_disposition(case_id) if d.get("pending_disposition") else None
+    pending = (_take_pending_disposition(case_id, user)
+               if (d.get("pending_dispositions") or {}).get(user) else None)
     if pending:
         if llm_sim.is_affirmative(question):
             log_case_event(case_id, "Chat · disposition confirmed", "info",
@@ -6789,7 +6965,7 @@ def chat_case(case_id, question) -> str:
     # enabled, leaking real hostnames/usernames/IPs to the LLM.
     mask = _case_mask(case_id, d)
     try:
-        ans = llm_sim.chat(g, question, history=d.get("chat_messages") or [],
+        ans = llm_sim.chat(g, question, history=chat_threads(d).get(thread) or [],
                            window=view_window(d),
                            min_severity=d.get("min_severity", "informational"),
                            run_id=case_id, dispositions=d.get("dispositions") or None,
@@ -6811,7 +6987,7 @@ def chat_case(case_id, question) -> str:
         # for a misread is one extra sentence the operator ignores — never a
         # blocked answer, never a silent mutation.
         if proposal:
-            _set_pending_disposition(case_id, proposal)
+            _set_pending_disposition(case_id, proposal, user)
             log_case_event(case_id, "Chat · disposition proposed", "info",
                            f"{proposal.get('label')} → {proposal.get('verdict')} "
                            f"({proposal.get('attribution')}) — awaiting confirmation")
@@ -6835,39 +7011,35 @@ def chat_case(case_id, question) -> str:
             target = next((s for s in _scopes(details) if s["id"] == turn_scope), None)
             if target is None:
                 return                   # that scope was deleted meanwhile
-        msgs = list(target.get("chat_messages") or [])
-        msgs += [{"role": "user", "content": question},
-                 {"role": "assistant", "content": ans}]
-        # Cap retained history: llm_sim.chat() resends the ENTIRE history
-        # verbatim on every turn (no budget/truncation there, unlike the
-        # graph payload) — an unbounded conversation eventually pushes the
-        # prompt past the model's context window and linearly increases
-        # cost/latency per turn with no warning. Keep the most recent
-        # exchanges; older turns are dropped from what gets resent (the
-        # trimmed history is what's persisted, matching activity_log's cap).
-        target["chat_messages"] = msgs[-_CHAT_HISTORY_CAP:] if len(msgs) > _CHAT_HISTORY_CAP else msgs
+        _append_to_thread(target, thread, _exchange(question, ans, user, asked_at))
     _ws().mutate_run_details(case_id, _append_msgs)
     return ans
 
 
-def append_chat_exchange(case_id, question, answer):
+def _exchange(question, answer, user, asked_at=None) -> list:
+    return [{"role": "user", "content": question, "author": user, "ts": asked_at or _now_iso()},
+            {"role": "assistant", "content": answer, "ts": _now_iso()}]
+
+
+def append_chat_exchange(case_id, question, answer, user="system", thread=None):
     """Persist a Q&A produced OUTSIDE llm_sim.chat (e.g. an agentic investigation)
-    into the same capped chat history, so it survives reloads like any chat turn
-    and gives later chat turns the context. Same atomic append + cap as chat()."""
-    def _append(details):
-        msgs = list(details.get("chat_messages") or [])
-        msgs += [{"role": "user", "content": question},
-                 {"role": "assistant", "content": answer}]
-        details["chat_messages"] = (msgs[-_CHAT_HISTORY_CAP:]
-                                    if len(msgs) > _CHAT_HISTORY_CAP else msgs)
-    _ws().mutate_run_details(case_id, _append)
+    into the same capped thread, so it survives reloads like any chat turn and
+    gives later chat turns the context. Same atomic append + cap as chat()."""
+    _ws().mutate_run_details(case_id, lambda details: _append_to_thread(
+        details, str(thread or user), _exchange(question, answer, user)))
 
 
-def get_chat(case_id) -> list:
-    """The persisted conversation for a case (survives page refreshes)."""
-    return list((get_case(case_id) or {}).get("chat_messages") or [])
+def get_chat(case_id) -> dict:
+    """The persisted conversation for a case, by thread (survives page refreshes)."""
+    return chat_threads(get_case(case_id) or {})
 
 
-def clear_chat(case_id) -> dict:
-    _merge_case_details(case_id, {"chat_messages": []})
-    return {"cleared": True}
+def clear_chat(case_id, thread) -> dict:
+    """Empty one thread (the route decides who may clear whose)."""
+    def _m(details):
+        if thread == EARLIER_CHAT:
+            details["chat_messages"] = []
+        elif isinstance(details.get("chat_threads"), dict):
+            details["chat_threads"] = {k: v for k, v in details["chat_threads"].items() if k != thread}
+    _ws().mutate_run_details(case_id, _m)
+    return {"cleared": True, "thread": thread}

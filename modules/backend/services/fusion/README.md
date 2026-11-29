@@ -32,7 +32,9 @@ POST /api/cases                 create {name, time_window, initial_access, min_s
 POST /api/cases/quick           0->1: create + attach + fuse + report in one call
 POST /api/cases/<id>/attach     {run_ids, fuse|watch}
 POST /api/cases/<id>/fuse       (re)build graph + report
-POST /api/cases/<id>/chat       {question} -> grounded answer
+POST /api/cases/<id>/chat       {question, thread?} -> grounded answer (thread: a colleague's, owner/Admin+ only)
+GET  /api/cases/<id>/chat       every analyst's thread {user,label,messages,asking,can_write}, me, version, here
+GET  /api/cases/<id>/version    case_version {v,by,at}, edit_versions, me, here (the open page's live poll)
 GET  /api/cases[/<id>]          list / detail
 GET  /api/cases/runs            attachable module runs (UI picker)
 GET  /api/cases/<id>/report|graph|timeline

@@ -26,6 +26,76 @@ def _caller_name():
     return users.caller_name(session)
 
 
+# ---- several analysts on one case (in memory: one backend process) -----------
+# Who has the case open, and whose chat turn is running. Neither is worth a
+# database write: both are about the last minute, and a restart empties them.
+import threading
+import time as _time
+_LIVE_LOCK = threading.Lock()
+_PRESENCE: dict = {}           # case_id -> {user: monotonic last seen}
+_ASKING: dict = {}             # case_id -> {(thread, user): monotonic started}
+PRESENCE_TTL_S = 60
+# The longest a chat turn can honestly run: the model call's own timeout, three
+# deep (tool calls fetch data between answers). A turn whose thread died without
+# its finally is forgotten after this.
+from services.agentic.constants import ONLINE_LLM_TIMEOUT_SECONDS as _LLM_T
+ASKING_TTL_S = 3 * _LLM_T
+
+
+def _seen(case_id, user) -> list:
+    """Note `user` on the case and return who ELSE has it open (sorted)."""
+    now = _time.monotonic()
+    with _LIVE_LOCK:
+        m = _PRESENCE.setdefault(case_id, {})
+        if user and user != "system":
+            m[user] = now
+        for u in [u for u, t in m.items() if now - t > PRESENCE_TTL_S]:
+            del m[u]
+        return sorted(u for u in m if u != user)
+
+
+def _asking_now(case_id) -> dict:
+    """{thread: [users asking in it]} for the turns still running."""
+    now, out = _time.monotonic(), {}
+    with _LIVE_LOCK:
+        m = _ASKING.get(case_id) or {}
+        for k in [k for k, t in m.items() if now - t > ASKING_TTL_S]:
+            del m[k]
+        for (thread, user) in m:
+            out.setdefault(thread, []).append(user)
+    return out
+
+
+def _chat_rights(d):
+    """(me, may_ask, may_take_over): an Operator asks in their own chat; the case
+    owner (who created it) and an Admin+ may also continue a colleague's."""
+    from services import case_access, users
+    me = _caller_name()
+    row = case_access.caller_row(session)
+    if case_access.sees_all(row):
+        return me, True, True
+    rank = users.rank(row.get("role"))
+    may_ask = rank >= users.rank(users.OPERATOR)
+    owner = bool(me) and str(d.get("created_by") or "").lower() == me.lower()
+    return me, may_ask, may_ask and (owner or rank >= users.rank(users.ADMIN))
+
+
+def _claim_edit(case_id, section, body):
+    """(stamp, None) or (None, 409 reply): refuse a form saved over a newer version
+    (store.claim_edit). Sets case_version itself, so the audit hook does not."""
+    try:
+        stamp = store.claim_edit(case_id, section, (body or {}).get("version"), by=_caller_name())
+    except store.EditConflict as e:
+        store.log_case_event(case_id, "Edit refused", "warning",
+                             f"{section}: changed by {e.by or 'someone'} at {e.at or '?'} since "
+                             f"this form was loaded — nothing overwritten; reload to see it", code=409)
+        flask_g.case_logged = True
+        return None, (jsonify({"error": "conflict", "section": section, "by": e.by, "at": e.at,
+                               "hint": f"Changed by {e.by or 'someone'} — reload to see it"}), 409)
+    flask_g.case_version_bumped = True
+    return stamp, None
+
+
 def _report_filename(d, ext):
     """A professional download name: 'IntactAI Incident Report - <Case> - <date>.<ext>'
     (the case/customer name sanitised to a filesystem-safe string)."""
@@ -188,6 +258,7 @@ def _audit_case_activity(resp):
             # this had broken when it was just still working.
             if resp.status_code == 409 and _safe_json(resp).get("busy"):
                 return resp
+            _bump_after(cid, action, resp)
             if getattr(flask_g, "case_logged", False):
                 return resp                    # the handler already wrote this request's line
             if request.method in ("POST", "PUT", "DELETE", "PATCH") or is_err:
@@ -198,6 +269,23 @@ def _audit_case_activity(resp):
     except Exception:
         pass
     return resp
+
+
+# Writes that do not change what a colleague sees of the case: the chat has its own
+# live poll, the log is not case data, an export or investigation only reads it.
+_NO_VERSION_BUMP = ("chat", "log", "export", "investigate")
+
+
+def _bump_after(cid, action, resp):
+    """Every successful change to a case moves its version (GET .../version), so the
+    other analysts' pages refresh, or say who changed it. One place, not one per route."""
+    if (request.method in ("POST", "PUT", "DELETE", "PATCH") and resp.status_code < 400
+            and action.split("/")[0] not in _NO_VERSION_BUMP
+            and not getattr(flask_g, "case_version_bumped", False)):
+        try:
+            store.bump_case_version(cid, _caller_name())
+        except Exception:                    # noqa: BLE001 — a refresh hint, never a failure
+            pass
 
 
 @case_bp.errorhandler(store.FusionBusy)
@@ -478,6 +566,8 @@ def list_cases():
                       "members": tagged.get(cid, 0) or len(det.get("member_run_ids") or []),
                       "created_at": r.get("created_at"), "ai_cost_usd": spent.get(cid, 0.0),
                       "restricted": det.get("restricted") is True,
+                      # the details form sends it back with its save (claim_edit)
+                      "details_version": ((det.get("edit_versions") or {}).get("details") or {}).get("v", 0),
                       **store.case_info(det)})
     # Default first, then System, then newest-first among the rest (stable passes)
     cases.sort(key=lambda c: c.get("created_at") or "", reverse=True)
@@ -542,6 +632,9 @@ def get_case(case_id):
     data_stale = store.stale_member_runs(case_id, d)
     report_stale = store.report_behind_runs(case_id, d)   # per scope, not per run
     return jsonify({"case_id": case_id, "name": d.get("name"),
+                    # several analysts at once: who is asking, what changed last
+                    # and by whom, who else has the case open (the page polls this)
+                    **_live_fields(case_id, d),
                     "time_window": d.get("time_window"),
                     # The window every tab actually narrows to: the selected scope's,
                     # or — for a case whose window the operator never chose — the
@@ -664,6 +757,9 @@ def get_case(case_id):
                     # two sequential calls — the frontend polls this to know
                     # when to stop showing "generating…" and refresh on its own.
                     "report_generating": store.report_generation_active(d),
+                    # who clicked Regenerate: colleagues see "being generated by X"
+                    "report_generating_by": (d.get("report_generating_by")
+                                             if store.report_generation_active(d) else None),
                     # WHICH call is in flight. "advisory" means the narrative is
                     # already written and readable -- the page can say so, and
                     # refresh the body, instead of showing one undifferentiated
@@ -675,6 +771,28 @@ def get_case(case_id):
                     # the viewer's clock (see store.seconds_since).
                     "report_generating_elapsed_s": store.seconds_since(d.get("report_generating_started_at")),
                     "report_phase_elapsed_s": store.seconds_since(d.get("report_phase_started_at"))})
+
+
+def _live_fields(case_id, d) -> dict:
+    me = _caller_name()
+    return {"me": me, "here": _seen(case_id, me),
+            "case_version": d.get("case_version") or {"v": 0},
+            # each case form's version (case details, configuration, one evidence
+            # item): the form sends back the one it loaded (store.claim_edit)
+            "edit_versions": d.get("edit_versions") or {},
+            "master_prompt_by": d.get("master_prompt_by"), "master_prompt_at": d.get("master_prompt_at")}
+
+
+@case_bp.route("/api/cases/<case_id>/version", methods=["GET"])
+def case_version(case_id):
+    """Cheap: has the case changed since the page loaded it, and who did it; who
+    else has it open. Restricted cases: the blueprint-wide case_access gate."""
+    d = store.get_case(case_id)
+    if not d:
+        return jsonify({"error": "case not found"}), 404
+    return jsonify({"case_id": case_id, **_live_fields(case_id, d),
+                    "report_generating_by": (d.get("report_generating_by")
+                                             if store.report_generation_active(d) else None)})
 
 
 def _llm_status_for(d):
@@ -803,8 +921,20 @@ def case_file_facts(case_id, file_id):
 
 @case_bp.route("/api/cases/<case_id>/files/<file_id>", methods=["PATCH"])
 def update_case_file(case_id, file_id):
-    """{name?, description?, host?, time?, source?, source_other?, ai?, finding_id: "" to unlink}"""
-    return _cf_reply(_case_files.update(case_id, file_id, request.get_json(silent=True) or {}))
+    """{name?, description?, host?, time?, source?, source_other?, ai?, finding_id: "" to unlink,
+    version?: the item's version the edit form loaded}"""
+    b = request.get_json(silent=True) or {}
+    if not store.get_case(case_id):
+        return jsonify({"error": "case not found"}), 404
+    stamp, refused = _claim_edit(case_id, "file:" + str(file_id), b)
+    if refused:
+        return refused
+    res = _case_files.update(case_id, file_id, b)
+    if res.get("error"):
+        store.release_edit(case_id, "file:" + str(file_id), stamp)
+    else:
+        res["version"] = stamp["v"]
+    return _cf_reply(res)
 
 
 @case_bp.route("/api/cases/<case_id>/files/<file_id>", methods=["DELETE"])
@@ -962,7 +1092,7 @@ def investigate_case(case_id):
             f"\n\n---\n_🔧 investigated via: {trace}"
             + (" · step budget reached" if res.get("truncated") else "") + "_"
             if trace else "")
-        store.append_chat_exchange(case_id, q, content)
+        store.append_chat_exchange(case_id, q, content, user=_caller_name())
     except Exception:
         pass                                  # persistence is a convenience, never a 500
     return jsonify({"case_id": case_id, "question": q, **res})
@@ -988,7 +1118,16 @@ def update_case(case_id):
     if bad_org:
         return jsonify({"error": bad_org}), 400
     old_name = (store.get_case(case_id) or {}).get("name")
+    if not old_name and not store.get_case(case_id):
+        return jsonify({"error": "case not found"}), 404
+    stamp, refused = _claim_edit(case_id, "details", b)
+    if refused:
+        return refused
     res = store.update_case_info(case_id, b)
+    if res.get("error"):
+        store.release_edit(case_id, "details", stamp)
+    else:
+        res["version"] = stamp["v"]
     if res.get("error") == "case not found":
         return jsonify(res), 404
     new_name = (store.get_case(case_id) or {}).get("name")
@@ -1318,12 +1457,22 @@ def rescan(case_id):
     # The UI names the button it came from; anything else is an API caller.
     _trigs = {"refusion": store.TRIGGER_MANUAL_REFUSION,
               "rescan_llm": store.TRIGGER_MANUAL_RESCAN}
+    # The rail's settings are saved first: refused, if a colleague saved them since.
+    # A Refusion pressed with the rail not on screen posts no settings: nothing to claim.
+    stamp = None
+    if set(cfg) - {"trigger", "version"}:
+        stamp, refused = _claim_edit(case_id, "config", cfg)
+        if refused:
+            return refused
     try:
         res = store.rescan(case_id, cfg,
                            trigger=_trigs.get(cfg.get("trigger"), store.TRIGGER_API_FUSE))
     except ValueError as e:
+        if stamp:
+            store.release_edit(case_id, "config", stamp)
         return jsonify({"error": str(e)}), 400
-    return jsonify({"case_id": case_id, "status": "rescanned", **res})
+    return jsonify({"case_id": case_id, "status": "rescanned", **res,
+                    **({"version": stamp["v"]} if stamp else {})})
 
 
 @case_bp.route("/api/cases/<case_id>/config", methods=["POST"])
@@ -1333,8 +1482,12 @@ def save_config(case_id):
     if not store.get_case(case_id):
         return jsonify({"error": "case not found"}), 404
     cfg = request.get_json(silent=True) or {}
+    stamp, refused = _claim_edit(case_id, "config", cfg)
+    if refused:
+        return refused
     saved = store.set_analysis_config(case_id, cfg)
-    return jsonify({"case_id": case_id, "status": "saved", "saved": list(saved.keys())})
+    return jsonify({"case_id": case_id, "status": "saved", "saved": list(saved.keys()),
+                    "version": stamp["v"]})
 
 
 @case_bp.route("/api/cases/<case_id>/members", methods=["GET"])
@@ -1662,7 +1815,8 @@ def regenerate_report(case_id):
             "stopped waiting for the attempt in progress — its answer is thrown away "
             "if it ever arrives; a new report is being generated")
     try:
-        res = store.regenerate_report_async(case_id, audience=b.get("audience"), use_llm=True)
+        res = store.regenerate_report_async(case_id, audience=b.get("audience"), use_llm=True,
+                                            by=_caller_name())
     except store.ReportGenerationBusy as e:
         # A NORMAL collision (a double-click, or the operator switching tabs and
         # clicking again) — not a failure, so it's logged as one, matching
@@ -1672,7 +1826,8 @@ def regenerate_report(case_id):
                              "deferred — a report is already being generated for "
                              "this case; it will refresh on its own when ready",
                              code=409)
-        return jsonify({"error": str(e), "busy": True}), 409
+        return jsonify({"error": str(e), "busy": True,
+                        "by": (store.get_case(case_id) or {}).get("report_generating_by")}), 409
     except ValueError as e:
         return jsonify({"error": str(e)}), 404
     # "offline": no route to the provider, so the report was already written here
@@ -1855,27 +2010,82 @@ def finding_detail(case_id, finding_id):
 
 @case_bp.route("/api/cases/<case_id>/chat", methods=["POST"])
 def chat(case_id):
+    """{question, thread?}: ask in your own chat, or -- the case owner and Admins --
+    in a colleague's (stored with your name; the model's history is that thread)."""
     d = request.get_json(silent=True) or {}
     q = (d.get("question") or d.get("message") or "").strip()
     if not q:
         return jsonify({"error": "question required"}), 400
-    ans = store.chat_case(case_id, q)
-    return jsonify({"case_id": case_id, "answer": ans})
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    me, may_ask, may_take_over = _chat_rights(det)
+    thread = str(d.get("thread") or me)
+    if thread == store.EARLIER_CHAT:
+        return jsonify({"error": "the earlier chat is read-only — ask in your own chat"}), 400
+    if not may_ask or (thread != me and not may_take_over):
+        return jsonify({"error": "only the case owner or an Admin can continue a colleague's chat"}), 403
+    key = (thread, me)
+    with _LIVE_LOCK:
+        _ASKING.setdefault(case_id, {})[key] = _time.monotonic()
+    try:
+        ans = store.chat_case(case_id, q, user=me, thread=thread)
+    finally:
+        with _LIVE_LOCK:
+            (_ASKING.get(case_id) or {}).pop(key, None)
+    return jsonify({"case_id": case_id, "answer": ans, "thread": thread})
+
+
+def _chat_payload(case_id, det):
+    """Every thread of the case, read-only except where the caller may write."""
+    import hashlib
+    import json as _json
+    me, may_ask, may_take_over = _chat_rights(det)
+    threads, asking = store.get_chat(case_id), _asking_now(case_id)
+    early = store.EARLIER_CHAT
+    others = sorted((set(threads) | set(asking)) - {me, early}, key=str.lower)
+    order = [me] + others + ([early] if early in threads else [])
+    out = [{"user": t,
+            "label": "My chat" if t == me else ("Earlier chat" if t == early else t),
+            "messages": threads.get(t) or [],
+            "asking": bool(asking.get(t)), "asking_by": asking.get(t) or [],
+            "can_write": t != early and may_ask and (t == me or may_take_over),
+            "can_clear": may_ask and (t == me or may_take_over)}
+           for t in order]
+    # The page redraws only when this changes (it polls every few seconds).
+    version = hashlib.sha256(_json.dumps(out, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return {"case_id": case_id, "threads": out, "me": me, "version": version,
+            "here": _seen(case_id, me),
+            # the shape before chat was per user: the caller's own conversation
+            "messages": threads.get(me) or []}
 
 
 @case_bp.route("/api/cases/<case_id>/chat", methods=["GET"])
 def chat_history(case_id):
-    """The persisted conversation, so the chat survives a refresh."""
-    if not store.get_case(case_id):
+    """The persisted conversation, so the chat survives a refresh -- every analyst's
+    thread, and whose turn is running. `?since=<version>` answers {unchanged} when
+    nothing moved, so the poll costs nothing to draw."""
+    det = store.get_case(case_id)
+    if not det:
         return jsonify({"error": "case not found"}), 404
-    return jsonify({"case_id": case_id, "messages": store.get_chat(case_id)})
+    out = _chat_payload(case_id, det)
+    if request.args.get("since") and request.args.get("since") == out["version"]:
+        return jsonify({"case_id": case_id, "unchanged": True, "version": out["version"],
+                        "here": out["here"], "me": out["me"]})
+    return jsonify(out)
 
 
 @case_bp.route("/api/cases/<case_id>/chat", methods=["DELETE"])
 def chat_clear(case_id):
-    if not store.get_case(case_id):
+    """{thread?}: your own chat; the case owner and Admins may clear any."""
+    det = store.get_case(case_id)
+    if not det:
         return jsonify({"error": "case not found"}), 404
-    return jsonify({"case_id": case_id, **store.clear_chat(case_id)})
+    me, may_ask, may_take_over = _chat_rights(det)
+    thread = str((request.get_json(silent=True) or {}).get("thread") or request.args.get("thread") or me)
+    if not may_ask or (thread != me and not may_take_over):
+        return jsonify({"error": "only the case owner or an Admin can clear a colleague's chat"}), 403
+    return jsonify({"case_id": case_id, **store.clear_chat(case_id, thread)})
 
 
 @case_bp.route("/api/cases/<case_id>/dispositions", methods=["GET"])

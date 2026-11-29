@@ -480,7 +480,7 @@ def export_case_bundle(case_id, *, run_id=None, cancel=None) -> dict:
             inventory.append(_zip_doc(zf, "case.json",
                                       {**plan["case_run"], "details": det}))
             prog.log(f"Added case.json — settings, report ({len(det.get('report_md') or '')} "
-                     f"chars), {len(det.get('chat_messages') or [])} chat message(s), "
+                     f"chars), {len(det.get('chat_messages') or []) + sum(len(t) for t in (det.get('chat_threads') or {}).values() if isinstance(t, list))} chat message(s), "
                      f"{len(det.get('dispositions') or [])} disposition(s), "
                      f"{len(det.get('timeline_validations') or [])} timeline validation(s), "
                      f"{len(det.get('manual_timeline_events') or [])} manual event(s)")

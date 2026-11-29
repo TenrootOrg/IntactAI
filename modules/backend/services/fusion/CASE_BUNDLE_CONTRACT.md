@@ -91,8 +91,11 @@ A bundle carries **one case and nothing else**. No credentials, no appliance
 settings, no users, no other cases, and not the source case's activity log — an
 audit trail of who did what on the customer's appliance belongs to the customer.
 For the same reason `case.json` drops `created_by` (the importer becomes the
-creator). It does keep the case's chat (`chat_messages`): the questions asked and
-the answers given are part of the case's analysis, and travel with it. A
+creator). It does keep the case's chat: the questions asked and the answers given
+are part of the case's analysis, and travel with it -- `chat_threads` ({user:
+[messages]}, one thread per analyst, each question with its `author` and `ts`) and,
+from cases older than per-user chat, `chat_messages` (shown as "Earlier chat").
+An importer on an older version shows only `chat_messages`. A
 restricted case's `allowed_users` names travel too, and the importer keeps only
 the ones its own box has.
 The imported case starts a fresh log whose first entry records the import.

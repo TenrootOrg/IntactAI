@@ -114,8 +114,8 @@ class ChecklistDecisions(_Base):
 
 class ChatPendingOffer(_Base):
     def details(self):
-        return {"pending_disposition": {"target": "f1", "label": "PsExec", "verdict": "benign",
-                                        "attribution": "it_admin", "scope": "case"}}
+        return {"pending_dispositions": {"system": {"target": "f1", "label": "PsExec", "verdict": "benign",
+                                                    "attribution": "it_admin", "scope": "case"}}}
 
     def test_a_busy_fuse_is_saved_queued_and_not_reapplied(self):
         with mock.patch.object(store, "view_graph"), \
@@ -123,7 +123,7 @@ class ChatPendingOffer(_Base):
             ans = store.chat_case(CASE, "confirm")
         self.assertIn("saved", ans)
         self.assertIn("queued", ans)
-        self.assertNotIn("pending_disposition", self.d)
+        self.assertEqual(self.d["pending_dispositions"], {})
         self.assertEqual([x["target"] for x in self.d["dispositions"]], ["f1"])
         self.assertIn(CASE, store._FUSE_OWED)                       # the "queued" is true
         store._FUSE_OWED.discard(CASE)
@@ -159,9 +159,11 @@ class ChatScopeSwitchMidTurn(_Base):
             store.chat_case(CASE, "what happened?")
         self.assertEqual(self.d["active_scope"], "w1")
         self.assertEqual(self.d["chat_messages"], [])               # w1's own chat, untouched
+        self.assertEqual(self.d.get("chat_threads"), {})
         full = next(s for s in self.d["scopes"] if s["id"] == "full")
-        self.assertEqual([m["content"] for m in full["chat_messages"]],
-                         ["old", "what happened?", "the answer"])
+        self.assertEqual([m["content"] for m in full["chat_messages"]], ["old"])   # earlier chat kept
+        self.assertEqual([m["content"] for m in full["chat_threads"]["system"]],
+                         ["what happened?", "the answer"])
 
 
 class ReportBehindEveryScope(_Base):

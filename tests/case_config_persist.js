@@ -46,6 +46,7 @@ function run({ railMounted = true, rescanReply = {} } = {}) {
     _hostList: [],              // host picker not loaded yet
     _noHostSelected: () => false,   // at least one host ticked (the guard is tested in the page)
     curInfo: { case_id: 'case_1' },   // what every tab redraws from
+    _cfgBase: 0,                // the configuration version the rail loaded (edit conflicts)
     console,
   };
   const names = Object.keys(ctx);

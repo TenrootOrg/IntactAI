@@ -34,6 +34,8 @@ function grab(name){
 
 const QUESTION = 'who is the most malicious user';
 let chatHist = [], _pendingQ = null, _asking = false;
+let _chatThreads = [], _chatMe = '', _chatSel = null, _askThread = null, _chatVer = '', _chatCase = null, _askCase = null;
+const _chatDrawTabs = () => {}, _hereSet = () => {};
 let serverHistory = [];
 
 const drawMsgs = () => {};
@@ -44,6 +46,8 @@ global.fetch = () => Promise.resolve({
   ok: true, status: 200, text: async () => JSON.stringify({answer: 'THE ANSWER'})});
 
 eval(grab('reattachPendingTurn'));
+eval(grab('_chatThread'));
+eval(grab('_chatAdopt'));
 eval(grab('ask'));
 
 const shape = () => chatHist.map(m => m.role + ':' + (m.pending ? 'PENDING' : m.content));

@@ -172,7 +172,8 @@ def listing(d) -> list:
                     "source_other": _s(x.get("source_other"), 100) if x.get("source") not in SOURCES
                     or x.get("source") == "other" else "",
                     "finding_id": _s(x.get("finding_id"), 100), "finding_title": _s(x.get("finding_title"), 300),
-                    "added_at": x.get("added_at"),
+                    "added_at": x.get("added_at"), "added_by": x.get("added_by"),
+                    "edited_by": x.get("edited_by"), "edited_at": x.get("edited_at"),
                     "data_type": x.get("data_type") or "", "run_id": _s(x.get("run_id"), 100),
                     # False: a collection uploaded straight into Velociraptor; no copy here.
                     "stored": x.get("stored") is not False})
@@ -290,7 +291,7 @@ def add(case_id, stream, file_name, *, name, description, host="", time="", sour
             "source": "timeline" if link else (source if source in SOURCES else "other"),
             "source_other": "" if link or source in SOURCES and source != "other" else _s(source_other, 100),
             "finding_id": link.get("finding_id", ""), "finding_title": link.get("finding_title", ""),
-            "added_at": st._now_iso()}
+            "added_at": st._now_iso(), "added_by": st._actor()}
     if data_type and data_type != external_logs.NOTES and is_velociraptor_collection(dest):
         # Whatever log type was picked: a Velociraptor collection is not a log export.
         item.update(data_type=VELOCIRAPTOR, source="velociraptor", source_other="")
@@ -340,6 +341,8 @@ def update(case_id, file_id, fields) -> dict:
                     v["ai"] = bool(fields.get("ai"))
                 if "finding_id" in fields and not _s(fields.get("finding_id"), 100):
                     v["finding_id"], v["finding_title"] = "", ""
+                a = st._attrib()
+                v["edited_by"], v["edited_at"] = a["by"], a["at"]
                 found.update(v)
         return vals
 

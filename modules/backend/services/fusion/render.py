@@ -669,10 +669,11 @@ def analyst_verdicts(dispositions=None, validations=None, graph=None) -> dict:
             out[x["target"]] = {"status": ("true_positive" if v == "malicious" else
                                            "known" if x.get("attribution") == "it_admin"
                                            else "false_positive"),
-                                "watermark": x.get("watermark")}
+                                "watermark": x.get("watermark"), "by": x.get("by"), "at": x.get("at")}
     for v in validations or []:
         if v.get("finding_id") and v.get("status") in ("true_positive", "false_positive", "known"):
-            out[v["finding_id"]] = {"status": v["status"], "watermark": v.get("watermark")}
+            out[v["finding_id"]] = {"status": v["status"], "watermark": v.get("watermark"),
+                                    "by": v.get("by"), "at": v.get("at")}
     if graph is not None:
         out = {k: r for k, r in out.items()
                if not (r["status"] in ("known", "false_positive")
