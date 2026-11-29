@@ -189,6 +189,8 @@
                             </div>
                             <div :class="$store.services.getStatusClass('iris')"></div>
                         </div>
+                        <!-- IRIS has no single sign-on with Intact (G-049): say so before the click. -->
+                        <p class="text-xs text-gray-400 mb-2">IRIS uses its own login, not your Intact account.</p>
                         <button data-needs="tool:iris" onclick="openService('iris')" class="w-full bg-blue-600 hover:bg-blue-700 py-2.5 rounded-lg font-medium transition-all shadow hover:shadow-lg">
                             Open IRIS
                         </button>
