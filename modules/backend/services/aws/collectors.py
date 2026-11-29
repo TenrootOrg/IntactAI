@@ -572,9 +572,9 @@ def parse_uploaded_logs(
     by sigma_prefix, mirroring `services.azure.collectors.parse_uploaded_logs`.
 
     The auto-detection is keyed by filename (e.g. `cloudtrail*.json` →
-    `AWS.CloudTrail`) and by sniffing the first record's shape
+    `AWS.CloudTrail`) and by sniffing the records' shape
     (`EventName` + `EventSource` ⇒ CloudTrail; `Service` + `Severity` ⇒
-    GuardDuty; etc.).
+    GuardDuty; etc.). A file matching neither is left out.
     """
 
     def log(msg: str, level: str = "info") -> None:
@@ -594,8 +594,15 @@ def parse_uploaded_logs(
         if not records:
             continue
         prefix = _detect_prefix_from_filename(os.path.basename(path)) \
-            or detect_source_type(records[0]) \
-            or 'AWS.Unknown'
+            or next((src for src in map(detect_source_type, records) if src), None)
+        if not prefix:
+            # Nothing in the file looks like an AWS log. It used to be kept as
+            # 'AWS.Unknown', so {"not":"cloudtrail"} became a green run over
+            # 0 CloudTrail events; skipped, an upload of only such files is
+            # refused by the route's no-records check (NEW-R2-004).
+            log(f"[AWS] Skipped {os.path.basename(path)}: no record looks like "
+                f"CloudTrail, GuardDuty or Access Analyzer", "warning")
+            continue
         for r in records:
             r.setdefault('EventSource', prefix)
         grouped.setdefault(prefix, []).extend(records)

@@ -478,6 +478,32 @@ class DemoDataCanNeverPassAsEvidence(unittest.TestCase):
         self.assertTrue(all(r.get(collectors.SYNTHETIC_KEY) for r in out))
 
 
+class AnUploadThatIsNotAnAwsLogIsNotEvidence(unittest.TestCase):
+    """{"not":"cloudtrail"} was kept as 1 'AWS.Unknown' record and the run went
+    green over 0 CloudTrail events (NEW-R2-004). Such a file is now left out, so
+    an upload of only that is refused by the route's no-records check."""
+
+    def _parse(self, name, text):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, name)
+            with open(path, "w") as fh:
+                fh.write(text)
+            logs = []
+            return collectors.parse_uploaded_logs([path], log_func=lambda m, lvl: logs.append(lvl)), logs
+
+    def test_json_that_is_no_aws_log_parses_to_nothing(self):
+        out, logs = self._parse("upload.json", '{"not":"cloudtrail"}')
+        self.assertEqual(out, {})
+        self.assertIn("warning", logs)
+
+    def test_cloudtrail_is_still_recognised_by_shape_even_after_a_junk_line(self):
+        out, _ = self._parse("upload.jsonl", '{"junk":1}\n{"eventName":"ConsoleLogin","eventSource":"signin.amazonaws.com"}')
+        self.assertEqual(list(out), ["AWS.CloudTrail"])
+        out, _ = self._parse("x.json", '{"Records":[{"eventName":"GetObject","eventSource":"s3.amazonaws.com"}]}')
+        self.assertEqual(len(out["AWS.CloudTrail"]), 1)
+
+
 class EveryImportedSdkIsDeclared(unittest.TestCase):
     """boto3 was imported by four runners and declared by no requirements file.
 
