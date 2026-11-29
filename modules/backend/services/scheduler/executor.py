@@ -81,7 +81,9 @@ def _run_scheduled_blueprint(job_id: str):
         print(f"[SCHEDULER] Job not found: {job_id}", flush=True)
         return
 
-    if not job_meta.get('enabled', True):
+    # A row toggled with the STRING "false" before the route checked it holds
+    # 'false', which is truthy: it is disabled all the same (GUI audit B-091).
+    if str(job_meta.get('enabled', True)).strip().lower() in ('0', 'false', 'none', ''):
         print(f"[SCHEDULER] Job disabled, skipping: {job_id}", flush=True)
         return
 
