@@ -197,6 +197,17 @@ def data_location_get():
     return jsonify(dl.overview())
 
 
+@system_bp.route('/api/system/disk-level', methods=['GET'])
+def disk_level():
+    """How full the data disk is, for the dashboard banner EVERY role sees: only
+    the Super-admin could read data-location, so Admins and Operators were never
+    warned the evidence disk was filling (B-009). Level and percent only -- no
+    paths, no sizes."""
+    from services import data_location as dl
+    d = dl.disk()
+    return jsonify({"level": d["level"], "pct": d["pct"]} if d else {"level": "unknown", "pct": None})
+
+
 @system_bp.route('/api/system/data-location/disks', methods=['GET'])
 def data_location_disks():
     """Mounted disks the data could move to (the Settings picker)."""

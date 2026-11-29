@@ -6,12 +6,16 @@
 
                 <!-- Data disk filling up (80% warning, 90% critical): running out mid-collection
                      is what actually loses evidence. Checked when the dashboard opens and every 5 min. -->
-                <div x-data="{ d: null, async get() { try { const r = await fetch('/api/system/data-location'); if (r.ok) this.d = (await r.json()).disk; } catch (e) {} } }"
+                <!-- Every role sees it (B-009): /api/system/disk-level is open to Read-only and
+                     answers a level and a percent only; data-location (paths) stays Super-admin. -->
+                <div x-data="{ d: null, async get() { try { const r = await fetch('/api/system/disk-level'); if (r.ok) this.d = await r.json(); } catch (e) {} } }"
                      x-init="get(); setInterval(() => get(), 300000)"
-                     x-show="d && d.level !== 'ok'" class="mb-6 rounded-lg px-4 py-3 text-sm border"
+                     x-show="d && (d.level === 'warning' || d.level === 'critical')" class="mb-6 rounded-lg px-4 py-3 text-sm border"
                      :class="d && d.level === 'critical' ? 'bg-red-900/40 border-red-700 text-red-200' : 'bg-yellow-900/30 border-yellow-700 text-yellow-200'">
-                    <span x-text="d ? ('Data disk ' + d.pct + '% full (' + (d.free / 1073741824).toFixed(1) + ' GB free). ' + (d.level === 'critical' ? 'Collections and uploads may fail soon: ' : '') + 'Purge old data or move it to a bigger drive in ') : ''"></span>
-                    <button data-needs="host" @click="$store.app.switchTab('settings')" class="underline">Settings → General → Data storage</button>.
+                    <span x-text="d ? ('Data disk ' + d.pct + '% full. ' + (d.level === 'critical' ? 'Collections and uploads may fail soon. ' : '')) : ''"></span>
+                    <span data-needs="host">Purge old data or move it to a bigger drive in
+                        <button @click="$store.app.switchTab('settings')" class="underline">Settings → General → Data storage</button>.</span>
+                    <span x-show="d && document.documentElement.getAttribute('data-can-host') === '0'">Tell the Super-admin: they can purge old data or move it to a bigger drive.</span>
                 </div>
 
                 <!-- Unacknowledged security alerts, Admins and up (js/components/security-panel.js):
