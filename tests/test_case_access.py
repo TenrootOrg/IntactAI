@@ -168,7 +168,17 @@ class Visibility(Fixture):
         self.assertTrue(may(self.secret, users.get(self.olga)), "an Operator on the list")
         self.assertFalse(may(self.secret, users.get(self.adam)), "an Admin not on the list")
         self.assertFalse(may(self.secret, users.get(self.rita)), "Read-only never")
-        self.assertTrue(may(self.open, users.get(self.otto)), "any Operator may restrict an open case")
+        # An open case: an Admin, or an Operator who created it or is on its list
+        # (owner decision 1, QA F-023/G-039) -- not any Operator who can see it.
+        theirs = store.create_case("Olga's case", created_by="olga")
+        self.assertTrue(may(theirs, users.get(self.adam)), "an Admin may restrict an open case")
+        self.assertFalse(may(theirs, users.get(self.otto)), "an Operator who did not create it")
+        mine = store.create_case("Otto's case", created_by="otto")
+        self.assertTrue(may(mine, users.get(self.otto)), "the creator may")
+        self.assertFalse(may(mine, users.get(self.olga)), "another Operator may not")
+        store._merge_case_details(mine, {"allowed_users": ["olga"]})   # left from an earlier restriction
+        self.assertTrue(may(mine, users.get(self.olga)), "someone on its list may")
+        self.assertFalse(may(mine, users.get(self.rita)), "Read-only never")
 
     def test_set_access_validates_and_keeps_the_actor(self):
         self.assertIn("no such user", case_access.set_access(self.open, True, ["nobody"], None)["error"])

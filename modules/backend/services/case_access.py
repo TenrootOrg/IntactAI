@@ -159,11 +159,26 @@ def run_visible(run, row, hidden=None) -> bool:
 
 
 def may_change(case_id, row) -> bool:
-    """Restricting a case, or changing its list: the Super-admin, or an Admin or
-    Operator who may see the case (on its list, or it is not restricted yet)."""
+    """Restricting a case, or changing its list: the Super-admin; for a
+    restricted case, an Admin or Operator on its list; for an open case, an
+    Admin, or an Operator who created it or is on its (earlier) list.
+
+    Any Operator used to be allowed to restrict an open case, and set_access
+    keeps only the creator and the actor, so an Operator could hide a colleague's
+    case from every other Admin and Operator working it (QA F-023/G-039; owner
+    decision 2026-11-29)."""
     if sees_all(row):
         return True
-    return users.rank(row.get("role")) >= users.rank(users.OPERATOR) and can_see(case_id, row)
+    rank = users.rank(row.get("role"))
+    if rank < users.rank(users.OPERATOR) or not can_see(case_id, row):
+        return False
+    if case_id in _load() or rank >= users.rank(users.ADMIN):
+        return True                     # restricted: can_see means on its list
+    from services.fusion import store
+    d = store.get_case(case_id) or {}
+    name = (row.get("username") or "").lower()
+    listed = {str(n).lower() for n in d.get("allowed_users") or [] if isinstance(n, str)}
+    return bool(name) and (name == str(d.get("created_by") or "").lower() or name in listed)
 
 
 def request_refusal(case_id, session, run_id=None) -> Optional[str]:
