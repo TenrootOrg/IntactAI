@@ -427,16 +427,39 @@ def _collect_real_log_files(container: str, dest_dir: str, logger: Callable,
     return n
 
 
+# Case content a support file must not carry (owner decision 8, QA F-037): the
+# report, the AI chat and the fused graph are the investigation itself, of
+# restricted cases too. Dropped at any depth, so each case scope's own copy goes.
+_CASE_CONTENT_KEYS = frozenset({'report_md', 'chat_messages', 'fusion_graph'})
+
+
+def _for_bundle(value, values):
+    """The run without case content, every string through redact_line. Per
+    string, not per dumped line: a pattern that eats to the end of a line would
+    take the JSON's closing quote with it."""
+    if isinstance(value, dict):
+        return {k: ('[left out of the support bundle]' if k in _CASE_CONTENT_KEYS
+                    else _for_bundle(v, values)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_for_bundle(v, values) for v in value]
+    if isinstance(value, str):
+        return redact_line(value, values)
+    return value
+
+
 def _dump_workflow_runs(dest_dir: str, logger: Callable) -> int:
     """Iterate every workflow run via the same service the dashboard uses
     and dump each as a self-contained JSON. Logs the count for the
-    manifest."""
+    manifest. Case content is left out and every line goes through
+    redact_line like the logs: a secret that landed in a run's details or log
+    must not ship either."""
     try:
         from services.workflow_service import get_all_automation_runs
     except Exception as e:
         logger(f"workflow_service import failed: {e}", 'error')
         return 0
     runs = get_all_automation_runs() or []
+    values = known_secret_values()
     written = 0
     for run in runs:
         rid = run.get('run_id') or run.get('id')
@@ -445,7 +468,7 @@ def _dump_workflow_runs(dest_dir: str, logger: Callable) -> int:
         try:
             out_path = os.path.join(dest_dir, f"{rid}.json")
             with open(out_path, 'w', encoding='utf-8') as f:
-                json.dump(run, f, indent=2, default=str)
+                json.dump(_for_bundle(run, values), f, indent=2, default=str)
             written += 1
         except Exception as e:
             logger(f"  could not serialise run {rid}: {e}", 'warning')
@@ -462,6 +485,7 @@ def _dump_case_logs(dest_dir: str, logger: Callable) -> int:
         logger(f"workflow_service import failed (case logs): {e}", 'error')
         return 0
     written = 0
+    values = known_secret_values()
     for run in (get_all_automation_runs() or []):
         try:
             if run.get('automation_type') != 'case':
@@ -483,7 +507,7 @@ def _dump_case_logs(dest_dir: str, logger: Callable) -> int:
                         line += f" — {e.get('detail')}"
                     if e.get('code'):
                         line += f" (HTTP {e.get('code')})"
-                    f.write(line + "\n")
+                    f.write(redact_line(line, values) + "\n")
             written += 1
         except Exception as e:
             logger(f"  could not write case log for {run.get('run_id')}: {e}", 'warning')

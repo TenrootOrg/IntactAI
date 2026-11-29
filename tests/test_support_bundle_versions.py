@@ -178,6 +178,39 @@ class ConfigYaml(unittest.TestCase):
         self.assertFalse(res["included"])
 
 
+class WorkflowRows(unittest.TestCase):
+    """Decision 8 (QA F-037): case content stays on the box, the rest is redacted."""
+
+    def test_case_content_is_left_out_and_secrets_redacted(self):
+        import types
+        run = {"run_id": "c1", "automation_type": "case",
+               "details": {"name": "Case A", "report_md": "# evil.example found",
+                           "chat_messages": [{"content": "who is bob"}],
+                           "fusion_graph": {"entities": ["bob"]},
+                           "scopes": [{"id": "s1", "report_md": "scope report", "chat_messages": ["x"]}],
+                           "note": "password: hunter2", "token": "kept-literal-secret"}}
+        fake = types.ModuleType("services.workflow_service")
+        fake.get_all_automation_runs = lambda: [run]
+        saved = sys.modules.get("services.workflow_service")
+        sys.modules["services.workflow_service"] = fake
+        real_values = sb.known_secret_values
+        sb.known_secret_values = lambda *a: ["kept-literal-secret"]
+        try:
+            out = tempfile.mkdtemp()
+            self.assertEqual(sb._dump_workflow_runs(out, lambda *a, **k: None), 1)
+            with open(os.path.join(out, "c1.json")) as fh:
+                body = fh.read()
+        finally:
+            sb.known_secret_values = real_values
+            if saved is None:
+                sys.modules.pop("services.workflow_service", None)
+            else:
+                sys.modules["services.workflow_service"] = saved
+        for gone in ("evil.example", "who is bob", '"bob"', "scope report", "hunter2", "kept-literal-secret"):
+            self.assertNotIn(gone, body)
+        self.assertEqual(json.loads(body)["details"]["name"], "Case A", "still valid JSON")
+
+
 class TheManifestNamesTheRelease(unittest.TestCase):
     """manifest.json is what a support engineer opens first."""
 
