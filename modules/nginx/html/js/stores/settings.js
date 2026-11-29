@@ -467,8 +467,8 @@ document.addEventListener('alpine:init', () => {
         // operator confirms. Switched off -> nothing to test.
         async saveDecisionModel() {
             // The input's min/max are not applied on Save (QA F-072): a 5 hid every suggestion.
-            const mc = Number(this.config.agentic.decision_model.min_confidence);
-            if (!(mc >= 0.1 && mc <= 0.99)) {
+            const mc = this.config.agentic.decision_model.min_confidence;
+            if (mc != null && !(typeof mc === 'number' && mc >= 0.1 && mc <= 0.99)) {
                 this.showMessage('Not saved: "Show suggestions from" must be between 0.1 and 0.99', 'error');
                 return;
             }
@@ -852,10 +852,10 @@ document.addEventListener('alpine:init', () => {
         // --- Settings → Actions (system-operation run history) ----------------
         actionsInitialLoad: true,
         async loadActions() {
-            // The 1 s tick doesn't wait for a slow reply; don't stack them.
+            // The 5 s tick doesn't wait for a slow reply; don't stack them.
             if (this._actionsBusy) return;
             this._actionsBusy = true;
-            // Only show the loading spinner on the very first load — the 1s
+            // Only show the loading spinner on the very first load — the 5 s
             // auto-refresh poll otherwise flips actionsLoading true/false
             // every tick, which flashed the spinner and made the whole
             // panel look like it was "ticking"/jittering constantly.
@@ -863,7 +863,10 @@ document.addEventListener('alpine:init', () => {
             try {
                 const r = await fetch('/api/system/actions');
                 const d = await r.json();
-                const newActions = (d && d.actions) || [];
+                // Without the logs (QA F-040): every action came with its whole log,
+                // ~0.5 MB a poll, and nothing here shows it -- the Logs button reads
+                // it on demand ($store.workflows.viewLogs). Polled every 5 s.
+                const newActions = ((d && d.actions) || []).map(({ logs, ...a }) => a);
                 // Same guard as $store.workflows.load(): only reassign (and
                 // trigger a re-render) when the data actually changed, so a
                 // no-op poll doesn't visibly redraw/jitter the whole table.
