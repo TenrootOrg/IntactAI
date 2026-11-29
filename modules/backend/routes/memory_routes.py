@@ -19,7 +19,7 @@ from typing import Any
 
 from flask import Blueprint, jsonify, request
 
-from routes.blueprint_routes import _refuse_default_write
+from routes.blueprint_routes import _clean_blueprint, _refuse_default_write
 from services.file_storage_service import get_workflow as file_get_workflow
 from services.memory import pipeline as memory_pipeline
 from services.memory.upload_extract import (
@@ -1052,9 +1052,9 @@ def list_memory_blueprints():
 
 @memory_bp.route("/api/memory/blueprints", methods=["POST"])
 def create_memory_blueprint():
-    data = request.get_json(silent=True) or {}
-    if not data.get("name"):
-        return jsonify({"error": "name is required"}), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON body is required"}), 400
     # Every write must have a real id — without this, save_blueprint()
     # inserts (id=NULL, ...), the follow-up get-by-id lookup finds nothing,
     # and the route returns {"blueprint": null} with a 201 while silently
@@ -1070,7 +1070,12 @@ def create_memory_blueprint():
     refused = _refuse_default_write(get_blueprint(_BLUEPRINT_TYPE, data["id"]))
     if refused:
         return refused
-    data["is_default"] = False
+    # The same rules as /api/blueprints/memory: this door stored the body as it
+    # came, so a cpu_limit of 500 or a text max_bytes reached the acquisition VQL.
+    fields, refused = _clean_blueprint(data, 'memory', lambda: list_blueprints(_BLUEPRINT_TYPE), data["id"])
+    if refused:
+        return refused
+    data = {"id": data["id"], "is_default": False, **fields}
     bp = save_blueprint(_BLUEPRINT_TYPE, data)
     # A failed save must not report 201. save_blueprint swallows storage errors
     # and returns falsy (it logs "[STORAGE] Error saving ..."), so this returned
@@ -1094,10 +1099,17 @@ def update_memory_blueprint(bp_id):
     refused = _refuse_default_write(existing)
     if refused:
         return refused
-    data = request.get_json(silent=True) or {}
-    data["id"] = bp_id
-    data["is_default"] = False
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON body is required"}), 400
+    fields, refused = _clean_blueprint(data, 'memory', lambda: list_blueprints(_BLUEPRINT_TYPE),
+                                       bp_id, existing.get("name") or "")
+    if refused:
+        return refused
+    data = {"id": bp_id, "is_default": False, "created_at": existing.get("created_at"), **fields}
     bp = save_blueprint(_BLUEPRINT_TYPE, data)
+    if not bp:
+        return jsonify({"error": "Failed to save blueprint"}), 500
     return jsonify({"blueprint": bp})
 
 

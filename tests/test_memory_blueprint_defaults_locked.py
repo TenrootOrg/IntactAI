@@ -43,7 +43,13 @@ def _load():
     ns = {"jsonify": lambda d: d, "request": req, "_BLUEPRINT_TYPE": "memory",
           "get_blueprint": lambda t, i: dict(store[i]) if i in store else None,
           "save_blueprint": lambda t, d: store.__setitem__(d["id"], dict(d)) or dict(d),
-          "delete_blueprint": lambda t, i: store.pop(i, None) is not None}
+          "delete_blueprint": lambda t, i: store.pop(i, None) is not None,
+          "list_blueprints": lambda t: list(store.values()),
+          # blueprint_routes._clean_blueprint (fix/velo) has its own suite: here only
+          # the fields it hands back matter.
+          "_clean_blueprint": lambda d, kind, load_fn, own_id=None, old_name=None: (
+              {"name": d.get("name"), "description": d.get("description") or "",
+               "settings": d.get("settings") or {}}, None)}
     exec(_segments(BPR, {"DEFAULT_READONLY_ERROR", "_refuse_default_write"}), ns)
     exec(_segments(MEM, {"create_memory_blueprint", "update_memory_blueprint",
                          "delete_memory_blueprint"}), ns)
