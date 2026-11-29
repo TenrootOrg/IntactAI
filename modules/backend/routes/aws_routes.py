@@ -912,12 +912,14 @@ def delete_run(run_id):
     try:
         if not _run_visible_in_active_workspace(run_id):
             return jsonify({'error': 'Run not found'}), 404
-        if run_id in _aws_runs:
-            del _aws_runs[run_id]
+        found = _aws_runs.pop(run_id, None) is not None
         run_dir = _safe_run_dir(run_id)
         if run_dir and os.path.exists(run_dir):
             import shutil
             shutil.rmtree(run_dir)
+            found = True
+        if not found:               # it answered "deleted" for any id (G-072)
+            return jsonify({'error': 'Run not found'}), 404
         return jsonify({'status': 'deleted', 'run_id': run_id})
     except Exception as e:
         return jsonify({'error': str(e)}), 500

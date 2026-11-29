@@ -1106,7 +1106,9 @@ def delete_memory_blueprint(bp_id):
     # Mirrors /api/blueprints/memory/<id>: a default re-seeds on boot, so a
     # delete would only "work" until the next restart.
     existing = get_blueprint(_BLUEPRINT_TYPE, bp_id)
-    if existing and existing.get("is_default"):
+    if not existing:                # the store's DELETE says True for no row at all (G-072)
+        return jsonify({"error": "blueprint not found"}), 404
+    if existing.get("is_default"):
         return jsonify({"error": "Cannot delete default blueprints"}), 400
     ok = delete_blueprint(_BLUEPRINT_TYPE, bp_id)
     if not ok:
