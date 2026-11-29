@@ -124,9 +124,11 @@ def evaluate(entry, now=None):
             out.append(("superadmin_setup", "high", user, dict(base, role=entry.get("role"))))
         elif ev in ("user_mfa_reset", "mfa_disabled"):
             target = entry.get("target") or user
-            # Once per target per window: a user toggling their own optional
-            # two-step login must not flood the list.
-            if _once(("mfa", target), now):
+            # Once per target AND actor per window: a user toggling their own
+            # optional two-step login must not flood the list, but an Admin's
+            # reset right after the user's own turn-off is a different act
+            # and must still raise one (QA A-168).
+            if _once(("mfa", target, user), now):
                 out.append(("mfa_removed", "medium", user, dict(base, target=target)))
         elif ev == "audit_forward_changed":
             old, new = entry.get("old") or {}, entry.get("new") or {}

@@ -171,6 +171,8 @@ class SingleRules(Base):
             ({"event": "mfa_disabled", "user": "erin"}, ["mfa_removed"]),
             # once per target per window: toggling one's own two-step login cannot flood
             ({"event": "mfa_disabled", "user": "erin"}, []),
+            # ...but an Admin resetting it inside the window is another act (QA A-168)
+            ({"event": "user_mfa_reset", "user": "sa", "target": "erin"}, ["mfa_removed"]),
             ({"event": "audit_forward_changed", "user": "adm",
               "old": {"enabled": True, "host": "siem", "port": 514},
               "new": {"enabled": False, "host": "siem", "port": 514}}, ["audit_forward_changed"]),
