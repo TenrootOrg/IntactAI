@@ -1,6 +1,8 @@
 /**
  * Settings -> Security -> API tokens (SIEM / SOAR): list, create and revoke
  * (routes/api_token_routes.py). An Admin may also open another user's list.
+ * Below Admin only list and revoke your own (tokens made before creating became
+ * Admin-only, QA G-033): open() from the user menu shows no create form then.
  *
  * A new token is shown once, here; the backend keeps only its hash. Creating
  * one needs a recent password: the fetch hook (js/active-case.js) asks for it
@@ -114,7 +116,8 @@
     async function load() {
       fail('');
       var mine = !who || who === s.user;
-      form.style.display = mine ? 'flex' : 'none';
+      // Creating is Admin and up (access_policy.py); below that, list and revoke only.
+      form.style.display = mine && s.can && s.can.users ? 'flex' : 'none';
       var res = await call('/api/tokens' + (mine ? '' : '?user=' + encodeURIComponent(who)));
       list.textContent = '';
       if (!res.ok) { fail(res.msg); return; }
@@ -122,10 +125,13 @@
       list.appendChild(el('div', 'color:#9ca3af;font-size:12px;margin-bottom:6px',
         mine ? 'Your tokens' : 'Tokens of ' + res.d.user));
       if (!toks.length) { list.appendChild(el('div', 'color:#9ca3af;font-size:13px', 'No tokens.')); return; }
+      // Scrolls inside the card rather than pushing Revoke past its edge (QA A-165).
+      var wrap = el('div', 'overflow-x:auto');
       var t = el('table', 'width:100%;border-collapse:collapse;font-size:13px');
+      wrap.appendChild(t);
       var head = el('tr');
       ['Name', 'Starts with', 'Scope', 'Created', 'Expires', 'Last used', ''].forEach(function (h) {
-        head.appendChild(el('th', 'text-align:left;color:#9ca3af;font-weight:500;padding:4px 6px;border-bottom:1px solid #374151', h));
+        head.appendChild(el('th', 'text-align:left;color:#9ca3af;font-weight:500;padding:4px 6px;border-bottom:1px solid #374151;white-space:nowrap', h));
       });
       t.appendChild(head);
       toks.forEach(function (k) {
@@ -139,10 +145,10 @@
         tr.appendChild(nm);
         tr.appendChild(el('td', td + ';font-family:monospace', 'intact_' + k.prefix + '_...'));
         tr.appendChild(el('td', td, k.scope === 'write' ? 'Read and write' : 'Read only'));
-        tr.appendChild(el('td', td, when(k.created_at)));
-        tr.appendChild(el('td', td, when(k.expires_at)));
-        tr.appendChild(el('td', td, when(k.last_used_at)));
-        var act = el('td', td + ';text-align:right');
+        tr.appendChild(el('td', td + ';white-space:nowrap', when(k.created_at)));
+        tr.appendChild(el('td', td + ';white-space:nowrap', when(k.expires_at)));
+        tr.appendChild(el('td', td + ';white-space:nowrap', when(k.last_used_at)));
+        var act = el('td', td + ';text-align:right;white-space:nowrap');
         var rv = el('button', BTN + 'background:#7f1d1d', 'Revoke');
         rv.type = 'button';
         rv.setAttribute('aria-label', 'Revoke token ' + k.name);
@@ -156,7 +162,7 @@
         tr.appendChild(act);
         t.appendChild(tr);
       });
-      list.appendChild(t);
+      list.appendChild(wrap);
     }
 
     function showOnce(token) {
@@ -182,6 +188,10 @@
       out.select();
     }
 
+    // The browser's own checks (days 1-365) stop a submit before the handler
+    // runs, so an old error stayed up giving the wrong reason (QA A-076).
+    form.addEventListener('input', function () { fail(''); });
+    form.addEventListener('invalid', function () { fail(''); }, true);
     form.addEventListener('submit', async function (e) {
       e.preventDefault();
       fail('');
