@@ -2267,6 +2267,10 @@ function regenReport(id, force){
      if(curInfo && curInfo.case_id===id){
        curInfo.report_generating=true;
        curInfo.report_generating_started_at=(r&&r.started_at)||null;
+       // This run's own phase, not one left by an earlier fuse's checklist: the
+       // banner read "finishing the confirmation checklist" the moment Regenerate
+       // was clicked (NEW-R3-010). The first poll tick brings the server's.
+       if(!(r&&r.busy)){ curInfo.report_phase='narrative'; curInfo.report_phase_elapsed_s=0; curInfo.report_generating_elapsed_s=0; }
        // Full redraw ONCE here — this is the transition into the generating
        // state (the button needs to flip to disabled/"Generating…", which
        // only happens at draw time), unlike the poll ticks above which must
