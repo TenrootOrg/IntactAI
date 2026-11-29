@@ -62,12 +62,13 @@ def _load():
     svc.get_scheduled_job = lambda i: jobs.get(i)
     svc.list_scheduled_jobs = lambda: list(jobs.values())
     svc.update_scheduled_job = lambda i, d: calls["update"].append((i, dict(d))) or dict(jobs[i], **d)
-    svc.delete_scheduled_job = lambda i: True
+    svc.delete_scheduled_job = lambda i, v=None: True
     svc.toggle_scheduled_job = lambda i, e: calls["toggle"].append((i, e)) or dict(jobs[i], enabled=e)
     svc.run_job_now = lambda i: True
     sj = types.ModuleType("services.scheduler.jobs")
     sj.INTERVAL_UNITS = ("days", "weeks", "months", "years")
     sj.JobBusy = type("JobBusy", (Exception,), {})
+    sj.JobConflict = type("JobConflict", (Exception,), {})
     sj.parse_start_date = _jobs_functions("parse_start_date")["parse_start_date"]
     fss = types.ModuleType("services.file_storage_service")
     fss.get_velociraptor_blueprint = lambda i: {"id": i} if i in ("bp_velo", "custom_1") else None

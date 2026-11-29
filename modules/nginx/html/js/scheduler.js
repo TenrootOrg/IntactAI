@@ -155,6 +155,7 @@ function renderScheduleCard(job) {
                     <span title="Run Count">Runs: ${job.run_count || 0}</span>
                     <span title="Clients">${clientCount} client(s)</span>
                     <span title="Runs are filed in this case">Case: ${escapeHtml(scheduleCaseName(job.case_id))}</span>
+                    ${job.updated_by ? `<span title="Last saved by">edited by ${escapeHtml(job.updated_by)}</span>` : ''}
                 </div>
             </div>
             <div data-needs="write" class="flex gap-2 ml-4">
@@ -168,7 +169,7 @@ function renderScheduleCard(job) {
                     ${isEnabled ? 'Pause' : 'Resume'}
                 </button>
                 <button onclick="editSchedule('${job.id}')" class="text-xs bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded">Edit</button>
-                <button onclick="deleteSchedule('${job.id}')" class="text-xs bg-red-700 hover:bg-red-600 px-3 py-1.5 rounded">Delete</button>
+                <button onclick="deleteSchedule('${job.id}', ${Number(job.version) || 0})" class="text-xs bg-red-700 hover:bg-red-600 px-3 py-1.5 rounded">Delete</button>
             </div>
         </div>
     </div>`;
@@ -355,6 +356,7 @@ async function editSchedule(jobId) {
         }
 
         const job = await response.json();
+        _scheduleEditVersion = Number(job.version) || 0;
 
         document.getElementById('schedule-modal').classList.remove('hidden');
         document.getElementById('schedule-modal-title').textContent = 'Edit Scheduled Job';
@@ -408,6 +410,15 @@ async function editSchedule(jobId) {
 // A double-click on Save (or a second click during a slow save) POSTed twice,
 // and the duplicate job ran every collection or hunt twice (QA F13).
 let _scheduleSaving = false;
+// The version the edit form loaded: a save over a colleague's newer one is
+// refused (409) instead of silently throwing their change away.
+let _scheduleEditVersion = 0;
+
+// 409 {error:'conflict', by, at}: someone saved this schedule after it was opened.
+function scheduleConflictMessage(r, tail = 'Your changes are still in the form.') {
+    const at = String(r.at || '').slice(11, 16);
+    return `Changed by ${r.by || 'another user'}${at ? ` at ${at} UTC` : ''} — reload to see it. ${tail}`;
+}
 
 // Save schedule from modal
 async function saveScheduleFromModal() {
@@ -502,6 +513,8 @@ async function saveScheduleFromModal() {
         case_id: (document.getElementById('schedule-case') || {}).value || ''   // where its runs are filed
     };
 
+    if (editId) payload.version = _scheduleEditVersion;
+
     // Agentic runs are collection-only — no LLM report at the module level.
     if (blueprintType === 'agentic') {
         payload.report_types = [];
@@ -523,6 +536,11 @@ async function saveScheduleFromModal() {
         if (response.ok) {
             closeScheduleModal();
             await loadSchedulerJobs();
+        } else if (response.status === 409 && result.error === 'conflict') {
+            // The modal stays open with the analyst's input; the list behind it
+            // shows the colleague's version.
+            alert(scheduleConflictMessage(result));
+            loadSchedulerJobs();
         } else {
             alert('Error: ' + (result.error || 'Failed to save'));
         }
@@ -579,19 +597,24 @@ async function runScheduleNow(jobId) {
 }
 
 // Delete schedule
-async function deleteSchedule(jobId) {
+async function deleteSchedule(jobId, version) {
     if (!confirm('Are you sure you want to delete this scheduled job?')) return;
 
     try {
         const response = await fetch(`/api/scheduler/jobs/${jobId}`, {
-            method: 'DELETE'
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(version === undefined ? {} : { version })
         });
 
         if (response.ok) {
             await loadSchedulerJobs();
         } else {
             const data = await response.json();
-            alert('Error: ' + (data.error || 'Failed to delete'));
+            alert(response.status === 409 && data.error === 'conflict'
+                ? scheduleConflictMessage(data, 'Nothing was deleted.')
+                : 'Error: ' + (data.error || 'Failed to delete'));
+            if (response.status === 409) loadSchedulerJobs();
         }
 
     } catch (error) {

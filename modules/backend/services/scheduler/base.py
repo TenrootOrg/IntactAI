@@ -145,6 +145,11 @@ def init_scheduled_jobs_table():
         # The Velociraptor org the schedule's clients belong to (NULL = root, as
         # every schedule from before orgs were supported behaves).
         ("velo_org", "TEXT"),
+        # Edit conflicts: a form save sends the version it loaded and is refused
+        # (409) when a colleague saved first; updated_by says who that was. Old
+        # rows read as version 0, which the first save from a form claims.
+        ("version", "INTEGER DEFAULT 0"),
+        ("updated_by", "TEXT"),
     ]
     for col_name, col_def in time_filter_columns:
         try:

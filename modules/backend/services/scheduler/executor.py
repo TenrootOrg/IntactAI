@@ -544,15 +544,17 @@ def run_timesketch_pipeline(job_meta: dict, client_ids: list, options: dict = No
 def update_job_run_stats(job_id: str):
     """Stamp last_run_at when a run is dispatched. run_count is NOT bumped here:
     it counted dispatches, so a schedule failing every night still read
-    "Runs: 30". count_if_completed() bumps it when a run ends well."""
+    "Runs: 30". count_if_completed() bumps it when a run ends well. updated_at
+    is left alone: it is when an analyst last changed the schedule, which an
+    edit conflict reports ("Changed by X at HH:MM")."""
     conn = get_db_connection()
     cursor = conn.cursor()
     now = datetime.utcnow().isoformat()
     cursor.execute("""
         UPDATE scheduled_jobs
-        SET last_run_at = ?, updated_at = ?
+        SET last_run_at = ?
         WHERE id = ?
-    """, (now, now, job_id))
+    """, (now, job_id))
     conn.commit()
     conn.close()
 
