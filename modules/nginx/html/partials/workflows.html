@@ -49,14 +49,17 @@
                         <table class="w-full">
                             <thead class="bg-gray-900">
                                 <tr class="text-left text-gray-400 text-sm">
-                                    <th class="px-6 py-4 font-medium">Type</th>
-                                    <th class="px-6 py-4 font-medium">Name</th>
-                                    <th class="px-6 py-4 font-medium">Status</th>
-                                    <th class="px-6 py-4 font-medium">Progress</th>
-                                    <th class="px-6 py-4 font-medium">Started</th>
+                                    <!-- px-4 cells, a breakable run ID and a nowrap Started keep the table inside
+                                         its box at 1440 px: once it overflowed, the sticky Actions cell sat on top
+                                         of Started ("Sta", cut times; NEW-R2-002). -->
+                                    <th class="px-4 py-4 font-medium">Type</th>
+                                    <th class="px-4 py-4 font-medium" style="min-width:12rem">Name</th>
+                                    <th class="px-4 py-4 font-medium">Status</th>
+                                    <th class="px-4 py-4 font-medium">Progress</th>
+                                    <th class="px-4 py-4 font-medium whitespace-nowrap">Started</th>
                                     <!-- Sticky right: at 1024-1440 px Stop / View Logs sat off-screen behind the
                                          table's own scrollbar (B-061, C-105). -->
-                                    <th class="px-6 py-4 font-medium bg-gray-900" style="position:sticky;right:0">Actions</th>
+                                    <th class="px-4 py-4 font-medium bg-gray-900" style="position:sticky;right:0">Actions</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-gray-700 text-sm">
@@ -71,15 +74,15 @@
                                 </template>
                                 <template x-for="run in $store.workflows.runs" :key="run.id">
                                     <tr class="hover:bg-gray-700/40 transition-colors">
-                                        <td class="px-6 py-4">
-                                            <span :class="$store.workflows.getTypeColor(run.type) + ' px-3 py-1 rounded-full text-xs font-semibold uppercase'" x-text="(run.type || 'system').replace(/_/g, ' ')"></span>
+                                        <td class="px-4 py-4">
+                                            <span :class="$store.workflows.getTypeColor(run.type) + ' inline-block text-center px-3 py-1 rounded-full text-xs font-semibold uppercase'" x-text="(run.type || 'system').replace(/_/g, ' ')"></span>
                                         </td>
-                                        <td class="px-6 py-4">
+                                        <td class="px-4 py-4">
                                             <div class="font-medium text-white" x-text="run.name || 'Unnamed'"></div>
-                                            <div class="text-xs text-gray-400 mt-1" x-text="'ID: ' + (run.id || 'N/A')"></div>
+                                            <div class="text-xs text-gray-400 mt-1 break-all" x-text="'ID: ' + (run.id || 'N/A')"></div>
                                             <div x-show="run.details?.blueprint || run.details?.blueprint_id" class="text-xs text-purple-400 mt-1" x-text="'Blueprint: ' + (run.details?.blueprint || run.details?.blueprint_id || '')"></div>
                                         </td>
-                                        <td class="px-6 py-4">
+                                        <td class="px-4 py-4">
                                             <span :class="$store.workflows.getStatusColor(run.status) + ' px-3 py-1 rounded-full text-xs font-semibold uppercase'" x-text="run.status || 'unknown'"></span>
                                             <!-- Error-count chip: only show on COMPLETED runs (where it's actual signal —
                                                  "this finished green but had errors logged"). On FAILED runs the status pill
@@ -89,7 +92,7 @@
                                                       x-text="'(' + run.error_count + ' err)'"></span>
                                             </template>
                                         </td>
-                                        <td class="px-6 py-4">
+                                        <td class="px-4 py-4">
                                             <div class="flex items-center gap-3">
                                                 <div class="flex-1 bg-gray-700 rounded-full h-2 overflow-hidden">
                                                     <div class="h-full transition-all" :class="['cancelled', 'failed'].includes(run.status) ? 'bg-gray-500' : 'bg-blue-500'" :style="'width: ' + (run.progress || 0) + '%'"></div>
@@ -97,8 +100,8 @@
                                                 <span class="text-xs text-gray-400 w-12 text-right" x-text="(run.progress || 0) + '%'"></span>
                                             </div>
                                         </td>
-                                        <td class="px-6 py-4 text-gray-300 text-xs" x-text="$store.workflows.formatTime(run.started_at)"></td>
-                                        <td class="px-6 py-4 whitespace-nowrap bg-gray-800" style="position:sticky;right:0">
+                                        <td class="px-4 py-4 text-gray-300 text-xs whitespace-nowrap" x-text="$store.workflows.formatTime(run.started_at)"></td>
+                                        <td class="px-4 py-4 whitespace-nowrap bg-gray-800" style="position:sticky;right:0">
                                             <div class="flex items-center gap-2">
                                                 <!-- Azure scan: raw findings ZIP (analysis/report is done at the case level) -->
                                                 <template x-if="run.type === 'azure_scan' && run.status === 'completed'">
