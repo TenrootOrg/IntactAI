@@ -363,7 +363,7 @@
 
   /**
    * Render a compact "Active case ▾" dropdown into `el`. Changing it persists the
-   * selection and reloads so every case-scoped view refreshes. A "＋ New case" entry
+   * selection and reloads so every case-scoped view refreshes. A "+ New case" entry
    * quick-creates one; "Manage…" opens the management page.
    */
   async function renderCaseSelector(el, opts) {
@@ -375,7 +375,7 @@
     el.innerHTML =
       `<span style="font-size:12px;color:var(--muted,#8b949e)">Case</span>
        <select class="ac-select" style="width:auto;min-width:160px">${options}
-         <option value="__new__" data-needs="write">＋ New case…</option></select>
+         <option value="__new__" data-needs="write">+ New case…</option></select>
        ${opts.manageLink === false ? '' :
         '<a href="/cases.html" title="Manage cases" style="font-size:12px">Manage</a>'}
        <span class="ac-org" style="font-size:12px;color:var(--muted,#8b949e)" title="The case's Velociraptor org: everything this case does in Velociraptor runs there. Change it by editing the case.">Org <b style="color:inherit;font-weight:600">${escapeHtml((cases.find(c => c.case_id === id) || {}).velo_org || 'root')}</b></span>`;
