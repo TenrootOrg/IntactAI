@@ -237,18 +237,109 @@ def validate_run_settings(data, *, allow_expiry: bool):
         raw = data.get(key)
         if raw is None or raw == "":
             continue
-        if isinstance(raw, bool):
-            return None, f"{key} must be a whole number"
-        if isinstance(raw, str) and raw.strip().isdigit():
-            raw = int(raw.strip())
-        if isinstance(raw, float) and raw.is_integer():
-            raw = int(raw)
-        if not isinstance(raw, int):
-            return None, f"{key} must be a whole number"
-        if not lo <= raw <= hi:
-            return None, f"{key} must be between {lo} and {hi}"
-        out[key] = raw
+        n, err = whole_number(raw, key, lo, hi)
+        if err:
+            return None, err
+        out[key] = n
     return out, None
+
+
+def _as_int(raw):
+    """`raw` as an int when it is a whole number (int, integral float, digit
+    string), else None. Booleans are not numbers here."""
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, str) and raw.strip().isdigit():
+        return int(raw.strip())
+    if isinstance(raw, float) and raw.is_integer():
+        return int(raw)
+    return raw if isinstance(raw, int) else None
+
+
+def whole_number(raw, key, lo, hi):
+    """(int, None) when `raw` is a whole number in [lo, hi], else (None, message)."""
+    n = _as_int(raw)
+    if n is None:
+        return None, f"{key} must be a whole number"
+    if not lo <= n <= hi:
+        return None, f"{key} must be between {lo} and {hi}"
+    return n, None
+
+
+# Blueprint settings that are written into VQL (hunt / collect_client) or a
+# worker's command line as numbers. They were stored exactly as POSTed, so
+# cpu_limit 500, timeout -5 or a string reached the query (GUI audit D-014/D-020,
+# C-026). Ranges are wide enough for every shipped default.
+BLUEPRINT_NUMBER_RANGES = {
+    "hunt_expiry": RUN_SETTING_RANGES["expire_minutes"],
+    "timeout": RUN_SETTING_RANGES["timeout_seconds"],
+    "cpu_limit": RUN_SETTING_RANGES["cpu_limit"],
+    "flow_max_rows": (1000, 10**12),
+    "flow_max_logs": (1000, 10**12),
+    "flow_max_upload_mb": (100, 10**8),                  # 100 MB .. 100 TB
+    "collection_timeout": (60, 2592000),                 # KAPE collection: up to 30 days
+    "timesketch_processing_timeout": (60, 2592000),
+    "plaso_workers": (1, 8),
+    "plaso_hasher_size": (1, 10000),
+    "kape_max_file_size": (1, 2**50),
+    "kape_max_hash_size": (0, 2**50),
+    "max_bytes": (1, 2**50),
+}
+
+# Blueprint settings that are short words (a KAPE target, a Plaso parser list,
+# a collection policy, the memory compression). Some go between quotes in VQL,
+# so no quote, space or bracket may appear.
+BLUEPRINT_WORD_KEYS = ("kape_target", "plaso_parser", "plaso_hasher",
+                       "kape_collection_policy", "compression", "mode", "min_severity")
+_SETTING_WORD_RE = re.compile(r'^[A-Za-z0-9_.,!/:\-]{1,256}$')
+
+
+def validate_blueprint_settings(settings):
+    """Check a blueprint's `settings` before it is stored. Returns
+    (cleaned_dict, None) -- numbers come back as ints -- or (None, message).
+    Keys this does not know are kept as they are; null means "not set"."""
+    if settings is None:
+        return {}, None
+    if not isinstance(settings, dict):
+        return None, "settings must be an object"
+    out = dict(settings)
+    for key, (lo, hi) in BLUEPRINT_NUMBER_RANGES.items():
+        if out.get(key) is None:
+            continue
+        n, err = whole_number(out[key], f"settings.{key}", lo, hi)
+        if err:
+            return None, err
+        out[key] = n
+    for key in BLUEPRINT_WORD_KEYS:
+        v = out.get(key)
+        if v is None:
+            continue
+        if not isinstance(v, str) or not _SETTING_WORD_RE.match(v):
+            return None, f"settings.{key} must be a single word (letters, digits, _ . , ! / : -)"
+    for key in ("yara_rulesets", "yara_categories"):
+        v = out.get(key)
+        if v is None:
+            continue
+        if not isinstance(v, list) or not all(isinstance(x, str) and _SETTING_WORD_RE.match(x) for x in v):
+            return None, f"settings.{key} must be a list of names"
+    return out, None
+
+
+def stored_number(settings, key, default):
+    """A STORED blueprint number on its way into VQL. Rows saved before
+    validate_blueprint_settings existed can hold anything: a whole number is
+    clamped into range, anything else becomes `default`. Never raises (an odd
+    old row must not crash a run) and never returns text."""
+    lo, hi = BLUEPRINT_NUMBER_RANGES[key]
+    n = _as_int((settings or {}).get(key))
+    return default if n is None else min(max(n, lo), hi)
+
+
+def stored_word(settings, key, default):
+    """A STORED blueprint word (see BLUEPRINT_WORD_KEYS) on its way into VQL:
+    the value when it is a plain word, else `default`."""
+    v = (settings or {}).get(key)
+    return v if isinstance(v, str) and _SETTING_WORD_RE.match(v) else default
 
 
 def escape_vql_string(value: str) -> str:

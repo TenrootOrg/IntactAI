@@ -400,15 +400,19 @@ def create_collections(run_id, artifacts, settings, client_ids):
         return []
 
     stub = api_pb2_grpc.APIStub(channel)
-    timeout_seconds = settings.get('timeout', 3600)
-    cpu_limit = settings.get('cpu_limit', 50)
+    # The blueprint's stored values go into collect_client's VQL below. A row
+    # saved before blueprint writes were checked may hold text ("cpu_limit 'x'")
+    # or 500: forced to a whole number in range, or the default (GUI audit D-020).
+    from services.vql_safety import stored_number
+    timeout_seconds = stored_number(settings, 'timeout', 3600)
+    cpu_limit = stored_number(settings, 'cpu_limit', 50)
     # Flow-level resource limits — without these the agentic per-client
     # collection inherits Velociraptor's daemon defaults (1 GiB upload, 1M rows)
     # and can be cancelled mid-flow on a real KAPE-class collection. Defaults
     # match the conservative ceilings shipped in default_blueprints.yaml.
-    flow_max_rows      = settings.get('flow_max_rows', 10000000)
-    flow_max_upload_mb = settings.get('flow_max_upload_mb', 51200)
-    flow_max_bytes     = int(flow_max_upload_mb) * 1024 * 1024
+    flow_max_rows      = stored_number(settings, 'flow_max_rows', 10000000)
+    flow_max_upload_mb = stored_number(settings, 'flow_max_upload_mb', 51200)
+    flow_max_bytes     = flow_max_upload_mb * 1024 * 1024
     # `flow_max_logs` is in the blueprint for forward-compat but the current
     # Velociraptor `collect_client` rejects it ("Unexpected arg max_logs"),
     # so we deliberately don't pass it into the VQL.

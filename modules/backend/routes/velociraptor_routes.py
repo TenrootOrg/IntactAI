@@ -35,9 +35,17 @@ def run_timesketch_collection():
         client_id = data.get('client_id')
         client_name = data.get('client_name', 'Unknown')  # Get client name (hostname)
         kape_target = data.get('kape_target', '_KapeTriage')  # Default to _KapeTriage
-        timeout_seconds = data.get('timeout_seconds', 10000)  # Default ~2.8 hours
-        # Written into the collection's VQL, so a whole number in range only.
-        from services.vql_safety import validate_run_settings
+        # Written into the collection's VQL, so a whole number in range only. The
+        # timeout used to go in unchecked (GUI audit C-026); its range is the
+        # blueprint's collection_timeout one (the default is 100000 s).
+        from services.vql_safety import (validate_run_settings, whole_number, stored_number,
+                                         stored_word, BLUEPRINT_NUMBER_RANGES)
+        timeout_seconds = 10000  # Default ~2.8 hours
+        if data.get('timeout_seconds') is not None:
+            timeout_seconds, _to_err = whole_number(data['timeout_seconds'], 'timeout_seconds',
+                                                    *BLUEPRINT_NUMBER_RANGES['collection_timeout'])
+            if _to_err:
+                return jsonify({"error": _to_err}), 400
         _rs, _rs_err = validate_run_settings({'cpu_limit': data.get('cpu_limit')}, allow_expiry=False)
         if _rs_err:
             return jsonify({"error": _rs_err}), 400
@@ -78,13 +86,15 @@ def run_timesketch_collection():
             from services.file_storage_service import get_timesketch_blueprint
             bp = get_timesketch_blueprint(blueprint_id)
             if bp:
+                # Stored values go into the KAPE VQL: numbers and a plain word
+                # only, whatever an older row holds.
                 bp_settings = bp.get('settings', {}) or {}
-                kape_max_file_size     = bp_settings.get('kape_max_file_size', kape_max_file_size)
-                kape_max_hash_size     = bp_settings.get('kape_max_hash_size', kape_max_hash_size)
-                kape_collection_policy = bp_settings.get('kape_collection_policy', kape_collection_policy)
-                flow_max_rows          = bp_settings.get('flow_max_rows', flow_max_rows)
-                flow_max_logs          = bp_settings.get('flow_max_logs', flow_max_logs)
-                flow_max_upload_mb     = bp_settings.get('flow_max_upload_mb', flow_max_upload_mb)
+                kape_max_file_size     = stored_number(bp_settings, 'kape_max_file_size', kape_max_file_size)
+                kape_max_hash_size     = stored_number(bp_settings, 'kape_max_hash_size', kape_max_hash_size)
+                kape_collection_policy = stored_word(bp_settings, 'kape_collection_policy', kape_collection_policy)
+                flow_max_rows          = stored_number(bp_settings, 'flow_max_rows', flow_max_rows)
+                flow_max_logs          = stored_number(bp_settings, 'flow_max_logs', flow_max_logs)
+                flow_max_upload_mb     = stored_number(bp_settings, 'flow_max_upload_mb', flow_max_upload_mb)
 
         print(f"\n{'='*80}", flush=True)
         print(f"[API] Timesketch collection request received", flush=True)
@@ -382,23 +392,30 @@ def run_bestpractice_hunts():
         # blueprint settings (instead of inheriting old hardcoded defaults).
         # When absent, the request body can override directly via flow_max_*
         # keys, otherwise we apply the new conservative defaults.
+        #
+        # All three end up in the hunt's VQL as max_rows=/max_bytes=. They were
+        # taken from the body unchecked, so a string was server-side VQL run as
+        # the Velociraptor admin API user (GUI audit C-026): a whole number in
+        # range from the body, and a stored blueprint's value is forced to one.
+        from services.vql_safety import stored_number, whole_number, BLUEPRINT_NUMBER_RANGES
         blueprint_id = data.get('blueprint_id')
-        flow_max_rows      = 10000000
-        flow_max_logs      = 1000000
-        flow_max_upload_mb = 51200
+        bps = {}
         if blueprint_id:
             from services.file_storage_service import get_velociraptor_blueprint
             bp = get_velociraptor_blueprint(blueprint_id)
             if bp:
                 bps = bp.get('settings', {}) or {}
-                flow_max_rows      = bps.get('flow_max_rows', flow_max_rows)
-                flow_max_logs      = bps.get('flow_max_logs', flow_max_logs)
-                flow_max_upload_mb = bps.get('flow_max_upload_mb', flow_max_upload_mb)
+        caps = {key: stored_number(bps, key, default) for key, default in
+                (('flow_max_rows', 10000000), ('flow_max_logs', 1000000), ('flow_max_upload_mb', 51200))}
         # Caller-supplied values take final priority
-        flow_max_rows      = data.get('flow_max_rows', flow_max_rows)
-        flow_max_logs      = data.get('flow_max_logs', flow_max_logs)
-        flow_max_upload_mb = data.get('flow_max_upload_mb', flow_max_upload_mb)
-        flow_max_bytes     = int(flow_max_upload_mb) * 1024 * 1024
+        for key in caps:
+            if data.get(key) is not None:
+                caps[key], _cap_err = whole_number(data[key], key, *BLUEPRINT_NUMBER_RANGES[key])
+                if _cap_err:
+                    return jsonify({"error": _cap_err}), 400
+        flow_max_rows, flow_max_logs, flow_max_upload_mb = (
+            caps['flow_max_rows'], caps['flow_max_logs'], caps['flow_max_upload_mb'])
+        flow_max_bytes     = flow_max_upload_mb * 1024 * 1024
 
         if not artifacts:
             return jsonify({"error": "artifacts list is required"}), 400
