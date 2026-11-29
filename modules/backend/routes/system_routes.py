@@ -153,6 +153,10 @@ def get_system_actions():
     actions = [_transform_run(r) for r in runs
                if r.get("automation_type") not in ("case", "fusion_baseline")
                and case_access.run_visible(r, me, hidden)]     # a restricted case's export
+    # No logs in the list: every run's whole log rode on each poll, and the
+    # Settings tab loads a log only when its viewer opens (F-040).
+    for a in actions:
+        a.pop("logs", None)
     # There used to be a block here that flagged which prepare_package run's
     # tarball was still on disk, so the UI could show a working "Package"
     # download button instead of a dead one. Prepare-package was part of the
