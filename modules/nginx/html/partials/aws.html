@@ -4,37 +4,14 @@
                      awsStatus: null,
                      awsBlueprints: [],
                      awsBlueprint: 'aws_quick_triage',
-                     // Regions: picked here only (Settings has none) and saved on the box on
-                     // every change, so a refresh (any browser) shows what was left -- even none.
+                     // Regions and the time window are box-wide (Settings has none), saved by
+                     // the scan request when a scan STARTS -- never on page load or a chip click:
+                     // the $watch that saved them PUT the box's regions on every page load by
+                     // every user, and one Admin browsing changed them for everyone (B-012, C-079).
                      awsRegions: [],
                      awsRegionsLoaded: false,
                      awsTimeWindowLoaded: false,
-                     awsTimeWindowSaved: '',     // the last window sent to the box
-                     async saveAwsTimeWindow() {
-                         // the operator changed the window: remember it on the box
-                         const tw = cloudTimeWindowToSave('aws');
-                         if (!tw || !this.awsTimeWindowLoaded) return;    // not before the saved one is shown
-                         const key = JSON.stringify(tw);
-                         if (key === this.awsTimeWindowSaved) return;      // blur + close fire for one edit
-                         this.awsTimeWindowSaved = key;
-                         try {
-                             const r = await fetch('/api/aws/time-window', { method: 'PUT',
-                                 headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tw) });
-                             if (!r.ok) console.warn('time window not saved', (await r.json()).error);
-                         } catch (e) { console.error(e); }
-                     },
                      awsRegionsOpen: false,
-                     async saveAwsRegions(regions) {
-                         // Blueprint defaults set the regions on open (the $watch below):
-                         // a role without write would send a refused PUT on every visit.
-                         if (document.documentElement.getAttribute('data-can-write') === '0') return;
-                         try {
-                             const r = await fetch('/api/aws/regions', { method: 'PUT',
-                                 headers: { 'Content-Type': 'application/json' },
-                                 body: JSON.stringify({ regions }) });
-                             if (!r.ok) alert('Could not save the regions: ' + ((await r.json()).error || r.status));
-                         } catch (e) { console.error(e); }
-                     },
                      awsRegionList: [
                          ['us-east-1', 'N. Virginia'],
                          ['us-east-2', 'Ohio'],
@@ -88,7 +65,6 @@
                              // The time window saved on the box (a month until the operator changes it).
                              if (!this.awsTimeWindowLoaded) {
                                  setCloudTimeWindow('aws', (this.awsStatus.aws_credentials || {}).time_window || { hours: 89 * 24 });   // CloudTrail keeps 90 days
-                                 this.awsTimeWindowSaved = JSON.stringify(cloudTimeWindowToSave('aws'));
                                  this.awsTimeWindowLoaded = true;
                              }
                          } catch(e) { console.error(e); }
@@ -164,6 +140,8 @@
                                      enable_llm: false,
                                      min_severity: this.awsMinSeverity,
                                      max_events_per_region: (!isNaN(mepr) && mepr > 0) ? mepr : null,
+                                     // remembered on the box for the next scan: {hours} for "last N days"
+                                     time_window: cloudTimeWindowToSave('aws'),
                                  }),
                              });
                              const d = await r.json();
@@ -211,7 +189,7 @@
                          this.$store.app.switchTab('workflows');
                      }
                  }"
-                 x-init="TabReset.arm($data, 'cloud-aws', { keep: ['awsBlueprints', 'awsStatus', 'awsRunning', 'awsRegions', 'awsRegionList', 'awsRegionsLoaded', 'awsTimeWindowLoaded', 'awsTimeWindowSaved'] }); checkAwsStatus(); $watch('awsRegions', v => awsRegionsLoaded && saveAwsRegions([...v])); window.addEventListener('automation-tab-entered', e => e.detail === 'cloud-aws' && $nextTick(() => applyBlueprintDefaults()))">
+                 x-init="TabReset.arm($data, 'cloud-aws', { keep: ['awsBlueprints', 'awsStatus', 'awsRunning', 'awsRegions', 'awsRegionList', 'awsRegionsLoaded', 'awsTimeWindowLoaded'] }); checkAwsStatus(); window.addEventListener('automation-tab-entered', e => e.detail === 'cloud-aws' && $nextTick(() => applyBlueprintDefaults()))">
 
                 <h2 class="text-3xl font-bold text-white mb-2">AWS Security Automation</h2>
                 <p class="text-gray-400 mb-6">Collect AWS events &amp; state (CloudTrail, IAM principals, GuardDuty, AccessAnalyzer) and run SIGMA detection. Findings feed the case for analysis.</p>
@@ -309,8 +287,17 @@
                         </div>
 
                         <!-- Time window: the same two date+time fields as Case Analysis (UTC) -->
-                        <div x-init="$nextTick(() => initCloudTimeWindow('aws', 720, () => saveAwsTimeWindow()))" class="space-y-2">
-                            <label class="block text-sm font-medium text-gray-300">Time window — start <span class="text-xs text-gray-500">(UTC — applies to CloudTrail · remembered for the next scan)</span></label>
+                        <div x-init="$nextTick(() => initCloudTimeWindow('aws', 89 * 24))" class="space-y-2">
+                            <div class="flex flex-wrap items-center gap-2 text-xs">
+                                <span class="text-gray-400">Last:</span>
+                                <template x-for="d in [1, 7, 30, 89]" :key="d">
+                                    <button type="button" @click="setCloudTimeWindow('aws', { hours: d * 24 })"
+                                            class="px-2 py-0.5 rounded border border-gray-600 text-gray-300 hover:bg-gray-700"
+                                            x-text="d + (d === 1 ? ' day' : ' days')"></button>
+                                </template>
+                                <span class="text-gray-500">— stays rolling for the next scan until a date is edited</span>
+                            </div>
+                            <label class="block text-sm font-medium text-gray-300">Time window — start <span class="text-xs text-gray-500">(UTC — applies to CloudTrail · remembered when a scan starts)</span></label>
                             <input type="text" id="aws-tw-start" data-keep placeholder="pick date + time…"
                                    class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white font-mono">
                             <label class="block text-sm font-medium text-gray-300">Time window — end <span class="text-xs text-gray-500">(UTC, empty = up to now)</span></label>

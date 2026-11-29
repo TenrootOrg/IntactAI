@@ -49,6 +49,12 @@ function makePage(parts) {           // a fresh page load = a refresh
     }
     if (method !== 'GET') {
       sent.push({ path: p, body: JSON.parse(opt.body || '{}') });
+      // The scan request is what saves the regions and the window now (decision 10).
+      const b = sent[sent.length - 1].body;
+      if (p === '/api/aws/scan') {
+        if ((b.regions || []).length) { boxRegions = b.regions; saves.push(boxRegions); }
+        if (b.time_window) { boxTW = b.time_window; twSaves.push(boxTW); }
+      }
       return { ok: true, status: 200, json: async () => ({ run_id: 'test_run' }) };
     }
     const r = get(p);
@@ -132,8 +138,8 @@ async function start(label) {
       check(!chips().includes('ap-southeast-2') && !boxes.find(b => b.value === 'ap-southeast-2').checked, 'the × removes a region (and unticks it): ' + chips());
       const xb = [...dd.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Remove us-east-1');
       check(xb && xb.style.width === '24px' && xb.style.height === '24px', 'the × is a 24×24 click target');
-      await waitFor(() => saves.length && JSON.stringify(saves[saves.length - 1]) === JSON.stringify(chips()));
-      check(JSON.stringify(saves[saves.length - 1]) === JSON.stringify(chips()), 'every change is saved on the box at once: ' + JSON.stringify(saves[saves.length - 1]));
+      await sleep(200);
+      check(saves.length === 0, 'chip clicks save nothing on the box (only a scan does): ' + JSON.stringify(saves));
       // Alpine ignores an outside click on an element with no size, and jsdom has no layout
       // (every offsetWidth is 0): give the dropdown the size a browser would.
       Object.defineProperty(dd, 'offsetWidth', { get: () => 400 });
@@ -146,17 +152,18 @@ async function start(label) {
       check(JSON.stringify(chips()) === JSON.stringify(picked), 'a tab switch keeps the picked regions: ' + chips());
       const r0 = await start(label);
       check(r0.body && JSON.stringify([...r0.body.regions].sort()) === JSON.stringify([...picked].sort()), 'the scan sends them: ' + JSON.stringify(r0.body && r0.body.regions));
+      check(JSON.stringify(boxRegions) === JSON.stringify(r0.body && r0.body.regions), 'and the scan is what saves them: ' + JSON.stringify(boxRegions));
       for (const r of chips()) { [...dd.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Remove ' + r).click(); await sleep(20); }
       check(chips().length === 0 && /Select regions/.test(dd.textContent), 'all removed: shows "Select regions…"');
-      await waitFor(() => JSON.stringify(saves[saves.length - 1]) === '[]');
-      check(JSON.stringify(saves[saves.length - 1]) === '[]', 'removing all is saved too: ' + JSON.stringify(saves[saves.length - 1]));
-      // Refresh: a new page load must show what was left -- nothing -- not the old regions.
+      await sleep(200);
+      check(saves.length === 1, 'removing them all saves nothing either: ' + JSON.stringify(saves));
+      // Refresh: a new page load shows what the last SCAN ran with, not the unsaved edit.
       const w2 = makePage(['aws']);
       await waitFor(() => w2.Alpine && w2.Alpine.$data && w2.document.querySelector('#aws-regions-dd') &&
                           w2.Alpine.$data(w2.document.querySelector('[data-automation-tab="cloud-aws"]')).awsRegionsLoaded);
       const dd2 = w2.document.querySelector('#aws-regions-dd');
-      check(dd2.querySelectorAll('span.inline-flex').length === 0 && /Select regions/.test(dd2.textContent),
-            'after a refresh the removed regions stay removed');
+      check(dd2.querySelectorAll('span.inline-flex').length === picked.length,
+            'after a refresh the last scan\'s regions are back');
       boxRegions = ['eu-west-2', 'us-west-2'];
       const w3 = makePage(['aws']);
       await waitFor(() => w3.document.querySelectorAll('#aws-regions-dd span.inline-flex').length === 2);
@@ -184,10 +191,13 @@ async function start(label) {
       check(comp.awsCloudTrailMode === 'light' && comp.awsMinSeverity === 'low' && $('#aws-tw-start').value === before,
             `back to Quick Triage: ${comp.awsCloudTrailMode} / ${comp.awsMinSeverity} / ${$('#aws-tw-start').value}`);
       check(twSaves.length === 0, 'opening the page and switching blueprints saved no window: ' + JSON.stringify(twSaves));
-      // The operator changes the window: remembered, and a refresh shows it.
+      // The operator changes the window: nothing saved until a scan starts, then remembered.
+      const nBefore = twSaves.length;
       $('#aws-tw-start')._flatpickr.setDate('2026-09-01T00:00:00', true);
       $('#aws-tw-end')._flatpickr.setDate('2026-10-01T12:00:00', true);
-      await waitFor(() => twSaves.length && twSaves[twSaves.length - 1].end);
+      await sleep(200);
+      check(twSaves.length === nBefore, 'editing the window saves nothing by itself');
+      await start(label);
       check(JSON.stringify(boxTW) === JSON.stringify({ start: '2026-09-01T00:00:00', end: '2026-10-01T12:00:00' }),
             'a fixed window is saved as its dates: ' + JSON.stringify(boxTW));
       const wf = makePage(['aws']);
@@ -196,13 +206,17 @@ async function start(label) {
             wf.document.querySelector('#aws-tw-end').value === '2026-10-01T12:00:00', 'after a refresh the fixed window is back');
       $('#aws-tw-end')._flatpickr.clear(true);
       $('#aws-tw-start')._flatpickr.setDate('2025-09-01T10:49:00', true);
-      await waitFor(() => twSaves.length && twSaves[twSaves.length - 1].start === '2025-09-01T10:49:00' && !twSaves[twSaves.length - 1].end);
+      await start(label);
       check(JSON.stringify(boxTW) === JSON.stringify({ start: '2025-09-01T10:49:00', end: '' }),
             'an open end is saved exactly as set (start kept, end = up to now): ' + JSON.stringify(boxTW));
       const wr = makePage(['aws']);
       await waitFor(() => wr.document.querySelector('#aws-tw-start') && wr.document.querySelector('#aws-tw-start').value === '2025-09-01T10:49:00');
       check(wr.document.querySelector('#aws-tw-start').value === '2025-09-01T10:49:00' && wr.document.querySelector('#aws-tw-end').value === '',
             'after a refresh the exact start is back: ' + wr.document.querySelector('#aws-tw-start').value);
+      // "Last 7 days" stays rolling: saved as {hours}, not as today's dates.
+      button('7 days').click(); await sleep(50);
+      await start(label);
+      check(JSON.stringify(boxTW) === JSON.stringify({ hours: 168 }), 'a "Last 7 days" window is saved rolling: ' + JSON.stringify(boxTW));
       const txt = $('[data-automation-tab="cloud-aws"]').textContent;
       check(!/Custom SIGMA Rules|Upload rule/.test(txt), 'no Custom SIGMA Rules panel');
       check(!/Default region/.test(txt), 'no "Default region" from the old Settings field');

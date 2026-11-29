@@ -36,6 +36,9 @@ function initCloudTimeWindow(prefix, defaultHours, onUserChange) {
     end.addEventListener('blur', changed);
 }
 
+/* prefix -> {hours, start}: the rolling window last shown, while the fields still hold it. */
+const _cloudTwRolling = {};
+
 /* Show a saved window: {hours} = the last N hours (end open), {start, end} = fixed. */
 function setCloudTimeWindow(prefix, tw) {
     const start = document.getElementById(prefix + '-tw-start');
@@ -45,19 +48,26 @@ function setCloudTimeWindow(prefix, tw) {
             : String(tw.start || '').replace(/Z$/, '');
     const e = tw.hours > 0 ? '' : String(tw.end || '').replace(/Z$/, '');   // '' = up to now
     if (!s) return;
+    _cloudTwRolling[prefix] = tw.hours > 0 ? { hours: tw.hours, start: s } : null;
     if (start._flatpickr) start._flatpickr.setDate(s, false); else start.value = s;
     if (end._flatpickr) { if (e) end._flatpickr.setDate(e, false); else end._flatpickr.clear(false); } else end.value = e;
 }
 
 /* What to remember: exactly what the operator set (an empty end stays "up to now").
-   Only the untouched default rolls ({hours}). Turning a typed start into "the last N
-   hours" moved it forward every day -- not what was typed (2026-10-26).
+   A rolling window ({hours}: a "Last N days" button or the saved rolling one) stays
+   rolling while its fields are untouched -- this used to always answer a fixed
+   {start, end}, so the box's rolling window turned fixed for everyone on the first
+   edit with no way back (C-081). A typed start never becomes "the last N hours":
+   that moved it forward every day (2026-10-26).
    null while the fields do not hold a valid window. */
 function cloudTimeWindowToSave(prefix) {
     const tw = cloudTimeFilter(prefix);
     if (tw.error) return null;
     const f = tw.filter;
-    return { start: f.start_datetime.replace(/Z$/, ''), end: f.end_datetime.replace(/Z$/, '') };
+    const start = f.start_datetime.replace(/Z$/, ''), end = f.end_datetime.replace(/Z$/, '');
+    const roll = _cloudTwRolling[prefix];
+    if (roll && !end && start === roll.start) return { hours: roll.hours };
+    return { start, end };
 }
 
 const _CLOUD_TW_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;

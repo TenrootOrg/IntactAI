@@ -192,8 +192,8 @@ def _remember_regions(regions):
 
 @aws_bp.route('/api/aws/regions', methods=['PUT'])
 def save_aws_regions():
-    """The AWS page saves the picked regions on every change, so a refresh shows
-    what the operator left -- not only what the last scan used."""
+    """Set the box's AWS regions directly (API callers). The page no longer calls
+    it on every change: a scan saves the regions it ran with."""
     regions, err = _clean_regions((request.json or {}).get('regions'))
     if err:
         return jsonify({"error": err}), 400
@@ -245,13 +245,7 @@ def _clean_time_window(raw):
     return {"start": s, "end": e}, None
 
 
-@aws_bp.route('/api/aws/time-window', methods=['PUT'])
-def save_aws_time_window():
-    """The AWS page saves its time window on every change (one month until then),
-    so the next scan -- any browser -- starts from what the operator last set."""
-    tw, err = _clean_time_window(request.json or {})
-    if err:
-        return jsonify({"error": err}), 400
+def _remember_time_window(tw):
     import copy
     from routes.config_routes import _save_cloud_config
     cloud = copy.deepcopy(_load_cloud_config())
@@ -259,6 +253,16 @@ def save_aws_time_window():
     if aws.get('time_window') != tw:
         aws['time_window'] = tw
         _save_cloud_config(cloud)
+
+
+@aws_bp.route('/api/aws/time-window', methods=['PUT'])
+def save_aws_time_window():
+    """Set the box's AWS time window directly (API callers). The page no longer
+    calls it: the scan request carries the window and it is saved then."""
+    tw, err = _clean_time_window(request.json or {})
+    if err:
+        return jsonify({"error": err}), 400
+    _remember_time_window(tw)
     return jsonify({"time_window": tw})
 
 
@@ -316,8 +320,17 @@ def start_scan():
     if err:
         return jsonify({"error": err}), 400
     data['regions'] = regions
+    # The page's regions and time window are box-wide and saved HERE, when a scan
+    # starts -- never on page load or a chip click (B-012, C-079, C-081).
+    tw = None
+    if data.get('time_window') is not None:
+        tw, err = _clean_time_window(data.get('time_window'))
+        if err:
+            return jsonify({"error": f"time_window: {err}"}), 400
     if regions:
         _remember_regions(regions)
+    if tw:
+        _remember_time_window(tw)
 
     run_id = create_automation_run(
         automation_type='aws_scan',
