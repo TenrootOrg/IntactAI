@@ -110,8 +110,11 @@ _CHUNK = 4 * 1024 * 1024
 #   velo_org            — a Velociraptor org id of the SOURCE server; here it is
 #                         another org or none (the imported case starts in root,
 #                         and its runs lose theirs on import too)
+#   created_by          — a user name on the SOURCE box, i.e. who did what there
+#                         (QA E-061, owner decision 8: the chat goes, the name
+#                         does not); the importer becomes the creator here
 _STRIP_FROM_CASE = ("fusion_graph", "activity_log", "is_default", "is_system",
-                    "auto_fuse_incomplete", "velo_org")
+                    "auto_fuse_incomplete", "velo_org", "created_by")
 
 
 def _system_types():
