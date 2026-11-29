@@ -52,12 +52,16 @@ Chat resolves the host/account named in a question (case-insensitive, partial �
 accepts "both"); likely typo → "did you mean…?"; partial hash/IP → ignored (exact only). A
 name that matches nothing just answers normally — **the user is never blocked.**
 
-> ⚠️ **`agentic.chat_send_full_context` (default `false`) — COST WARNING.** Set `true` in
-> `frontend_config` to BYPASS resolution/clarify entirely and send the **full distilled graph
-> on every chat message**. Guarantees no question is ever gated, but it is **much more
-> expensive** — each message jumps from the ~20-entity/12k-char question-scoped subgraph to the
-> full ~60-entity/32k-char payload, re-sent every turn. Leave OFF unless maximum recall is
-> worth the per-message token cost.
+> ⚠️ **`chat_send_full_context` is LOCKED ON per case — COST NOTE.** Chat bypasses
+> resolution/clarify and sends the **full distilled graph on every chat message**: no question
+> is ever gated, at a higher per-message token cost than the ~20-entity question-scoped
+> subgraph. It used to be an opt-in (`agentic.chat_send_full_context`, default `false`);
+> host-resolution mode made chat robotic, so `store.set_analysis_config` now writes it `True`
+> on every Configuration save, with `llm_use_full_context=True`, `report_detail="explicit"`
+> and `llm_max_output_tokens=None` (the model's max). That is why a first Refusion logs
+> "Configuration saved — N setting(s)" with these four among them, and why
+> `POST /api/cases/<id>/config` with one key answers with them too: they are the locked
+> values, not settings the request changed.
 Any LLM failure → deterministic fallback. Default `simulated` (airgap-safe, no key).
 
 ## Cross-module / cross-host "combining" (the join points)

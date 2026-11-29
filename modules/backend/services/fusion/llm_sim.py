@@ -295,7 +295,7 @@ def _ungrounded_hashes(text, src):
 # 3-host/14-finding case to 30k chars). Validated 20 vs 17 on a narrow case.
 REPORT_SYSTEM_PROMPT_FOCUSED = (
     "You are a senior DFIR consultant writing the analytical body of an incident report "
-    "from a CORRELATED incident graph for a CONTAINED case — few hosts, short window. "
+    "from a CORRELATED incident graph for a NARROW-SCOPE case — few hosts, short window. "
     "Give ONE explicit, well-grounded theory of what happened, in concrete detail, and "
     "stop. This is the DEEP view — you were zoomed into a narrow scope precisely to go "
     "further than the macro triage map: reconstruct the actual sequence, do not summarise "

@@ -2235,6 +2235,9 @@ def fuse_case(case_id, *, contributions_override=None, log=None, _record=True,
                            pct=phase["pct"])
         raise
     finally:
+        _rl = phase.pop("report_lock", None)    # taken by the narration (_take_report_lock)
+        if _rl is not None:
+            _release_report_run(case_id, _rl)
         lock.release()
         _run_owed_fuse(case_id)
     try:
@@ -2694,6 +2697,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
     # case's runs come from fused 0 entities and a Refusion then paid the model to
     # overwrite a 51,852-char report with "nothing to analyse" — measured live.
     _empty_keep = bool(d.get("report_md") and force_report and not g.entities)
+    _report_elsewhere = False    # a report run already in flight owns the report (below)
     if _empty_keep:
         _plog("Refusion · report kept", "warning",
               "the fused graph is empty (no run in this case matches the selected "
@@ -2734,6 +2738,20 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
         report_members, report_dirty = [], True
         _plog("Refusion · report follows", "info",
               "the AI report is written right after this fuse — no offline report first", pct=88)
+    elif allow_llm and llm_sim._use_real() and not _take_report_lock(case_id, _phase):
+        # ONE REPORT RUN PER CASE. This narration held only the fuse lock, while the
+        # automatic report (regenerate_report_async) runs under the report lock and
+        # outside the fuse lock -- so data landing and a Refusion 3 s later paid for
+        # two model runs on the same case at once, and the last to save won (QA
+        # E-007). The run already in flight owns the report: this fuse rebuilds the
+        # graph only, leaves report_md and the checklist to that run, and marks the
+        # report behind so the operator sees it may not reflect this fuse.
+        report, _report_is_new, _narrate = d.get("report_md") or "", False, False
+        report_members, report_dirty = d.get("report_run_ids"), True
+        _report_elsewhere = True
+        _plog("Refusion · report already being generated", "info",
+              "a report run is in progress for this case — this Refusion rebuilt the "
+              "graph and leaves the report to that run (no second model call)", pct=88)
     else:
         # Decided BEFORE the log line so the progress message describes what is
         # actually about to happen. It used to read "deterministic report" in
@@ -2918,7 +2936,8 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                        "ago — not calling it again in this run; the next Refusion "
                        "will try afresh")
     # Offline (no route found up front): the deterministic checklist, no model call.
-    if allow_llm and (not _no_route or _offline) and not d.get("disposition_checklist"):
+    if allow_llm and (not _no_route or _offline) and not d.get("disposition_checklist") \
+            and not _report_elsewhere:      # that run writes the checklist too
         _cmdl, _cprov, _ = _configured_fusion_model()
         try:
             _cnarrate = bool(not _offline and llm_sim._use_real())   # generate_disposition_checklist's own rule
@@ -3049,6 +3068,9 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                                   # True when this fuse left the report frozen (triage/
                                   # disposition re-fuse) → UI shows "report not up to date".
                                   "report_dirty": report_dirty}
+    if _report_elsewhere:                # never write over the in-flight run's report
+        for _k in _report_keys_owned_by_run:
+            _details.pop(_k, None)
     if _report_is_new:
         _details["report_ai_kept"] = None    # a new report: the "AI report kept" note is done
     # The detected-activity span: what a case with an auto (unchosen) window
@@ -4239,14 +4261,16 @@ def case_info(d) -> dict:
 
 
 def _ai_budget(v):
-    """(ok, budget): empty or 0 = no limit (None); not a number = not ok."""
+    """(ok, budget): empty or 0 = no limit (None); not a number, or below zero,
+    = not ok. A negative budget used to save as "no limit" with "Case details
+    saved." -- an analyst who typed a limit got an unlimited case (QA F-015)."""
     if v in (None, ""):
         return True, None
     try:
         f = float(v)
     except (TypeError, ValueError):
         return False, None
-    return (f == f), (round(f, 2) if f > 0 and f != float("inf") else None)
+    return (f == f and f >= 0), (round(f, 2) if f > 0 and f != float("inf") else None)
 
 
 # case_id -> its org ('' = root), for the request hook (app.py), which runs on every
@@ -4319,7 +4343,7 @@ def update_case_info(case_id, fields) -> dict:
     if "ai_budget_usd" in fields:          # Case Management's edit form
         ok, budget = _ai_budget(fields.get("ai_budget_usd"))
         if not ok:
-            return {"error": "the AI budget must be a number of US dollars (empty = no limit)"}
+            return {"error": "the AI budget must be a number of US dollars, 0 or more (empty = no limit)"}
         patch["ai_budget_usd"] = budget
     if not patch:
         return {"error": "nothing to save"}
@@ -4598,6 +4622,23 @@ _REPORT_GEN_LOCKS_GUARD = threading.Lock()
 def _report_gen_lock(case_id):
     with _REPORT_GEN_LOCKS_GUARD:
         return _REPORT_GEN_LOCKS.setdefault(case_id, threading.Lock())
+
+
+def _take_report_lock(case_id, phase) -> bool:
+    """Take the case's report lock for a fuse's own narration, without waiting.
+    Held in `phase` so fuse_case releases it with the fuse lock, after the report
+    is saved. False: a report run already holds it."""
+    lock = _report_gen_lock(case_id)
+    if not lock.acquire(blocking=False):
+        return False
+    phase["report_lock"] = lock
+    return True
+
+
+# Report fields a fuse leaves alone while another run owns the report. report_dirty
+# is not among them: the fuse sets it so the page says the report may be behind.
+_report_keys_owned_by_run = ("report_md", "report_config_id", "report_written_at",
+                             "report_llm_calls", "report_run_ids")
 
 
 def _generation_is_current(case_id, gen_id) -> bool:
@@ -5589,8 +5630,10 @@ def _grow_scopes(case_id, old_bound, new_bound) -> None:
 def rescan(case_id, cfg=None, trigger=None) -> dict:
     """THE config-driven action: persist the rail's variables then re-correlate +
     regenerate. Replaces the bare re-fuse for the UI. Rescan is an explicit rebuild,
-    so it DOES refresh the report (deterministically — reflecting the new masking /
-    host-exclusion / severity); the premium LLM narrative is the Regenerate button."""
+    so it DOES refresh the report (reflecting the new masking / host-exclusion /
+    severity). When a model is configured and reachable that refresh is the AI
+    report (fuse_case narrates: tokens, up to a minute); without one it is the
+    deterministic report. auto_report is not read here — it governs autofuse only."""
     if "fusion_modules" in (cfg or {}):
         _have = modules_with_runs(case_id)
         if _have and not set(normalize_modules(cfg.get("fusion_modules") or [])) & set(_have):

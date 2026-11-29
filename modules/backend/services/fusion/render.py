@@ -2909,9 +2909,11 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
     out = []
     tally = _sev_tally(findings)
     out.append(heading + "\n")
-    out.append("_" + (note or (", ".join(f"{tally[lv]} {lv}"
-               for lv in reversed(sev.LEVELS) if tally[lv])
-               + " — high/critical events in chronological order (host in each entry)"))
+    # An empty tally used to leave "_ — high/critical …_": the line opened on a
+    # dash and the italics did not render (QA E-020).
+    counts = ", ".join(f"{tally[lv]} {lv}" for lv in reversed(sev.LEVELS) if tally[lv])
+    out.append("_" + (note or ((counts + " — h" if counts else "H")
+                               + "igh/critical events in chronological order (host in each entry)"))
                + "._\n")
     tl = sorted((f for f in findings
                  if f.ts and finding_in_window(f, window)
