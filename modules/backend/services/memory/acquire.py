@@ -197,6 +197,28 @@ def _client_hostname(client_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", str(host))
 
 
+def acquisition_refusal(client_id: str) -> str | None:
+    """Why ``client_id`` cannot be acquired from, or None to go ahead.
+
+    Windows.Memory.Acquisition runs on Windows only. The page refused a Linux
+    client but the route did not, so an API caller started a run that came
+    back empty (C-064). An unknown OS (no answer, Velociraptor slow) is let
+    through: the run itself then says what went wrong.
+    """
+    try:
+        rows = _velo_query(
+            f"SELECT os_info.hostname AS hostname, os_info.system AS os "
+            f"FROM clients(client_id='{client_id}')", timeout=15)
+    except Exception:
+        return None
+    row = rows[0] if rows else {}
+    os_name = str(row.get("os") or "").strip()
+    if not os_name or "windows" in os_name.lower():
+        return None
+    return (f"{row.get('hostname') or client_id} runs {os_name}: memory acquisition is "
+            f"Windows-only. Upload an image taken on that host instead.")
+
+
 def _client_total_ram(client_id: str) -> int | None:
     """Best-effort total physical RAM of the client (bytes), read from its CACHED
     interrogation (no new collection). None if unavailable (e.g. non-Windows or no

@@ -154,15 +154,12 @@ def _upload_plaso_direct(api, sketch, plaso_file_path, timeline_name, logger=Non
 
     try:
         # Create importer streamer for direct .plaso upload.
-        # Synthetic "command" log line for forensic reproducibility —
-        # the importer is a Python SDK call rather than a subprocess,
-        # so we document the equivalent operation in the same `$`-prefixed
-        # style as the log2timeline / pinfo command lines logged earlier
-        # in the pipeline.
-        log(f"$ timesketch_import_client.ImportStreamer().add_file("
-            f"'{plaso_file_path}') → sketch_id={sketch.id} "
-            f"timeline_name='{timeline_name}' data_label='plaso' "
-            f"size={plaso_size / (1024*1024):.2f} MB")
+        # The SDK call goes to the backend's stdout for support; the analyst's
+        # run log gets a sentence, not a `$ ...` pseudo-command (C-058).
+        print(f"[TIMESKETCH] ImportStreamer().add_file('{plaso_file_path}') sketch_id={sketch.id} "
+              f"timeline_name='{timeline_name}' data_label='plaso'", flush=True)
+        log(f"Sending the timeline to Timesketch as '{timeline_name}' "
+            f"({plaso_size / (1024*1024):.2f} MB)")
         with ts_importer.ImportStreamer() as streamer:
             streamer.set_sketch(sketch)
             streamer.set_timeline_name(timeline_name)

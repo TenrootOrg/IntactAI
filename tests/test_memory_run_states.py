@@ -223,5 +223,37 @@ class StopRouteLeavesFinishedRunsAlone(unittest.TestCase):
             self.assertEqual(stopped, ["m1"])
 
 
+class AcquisitionIsWindowsOnly(unittest.TestCase):
+    """The page refused a Linux client; the route did not (C-064). Nothing is
+    dispatched here: only the one-row OS lookup is faked."""
+
+    def _refusal(self, rows=None, raises=None):
+        def q(vql, timeout=30):
+            if raises:
+                raise raises
+            return rows
+        with mock.patch.object(acq, "_velo_query", q):
+            return acq.acquisition_refusal("C.f52ca961f76bd24b")
+
+    def test_a_linux_client_is_refused_by_name(self):
+        msg = self._refusal([{"hostname": "qa-audit-endpoint", "os": "linux"}])
+        self.assertIn("qa-audit-endpoint runs linux", msg)
+        self.assertIn("Windows-only", msg)
+
+    def test_windows_or_an_unknown_os_goes_ahead(self):
+        self.assertIsNone(self._refusal([{"hostname": "w", "os": "windows"}]))
+        self.assertIsNone(self._refusal([{"hostname": "w", "os": ""}]))
+        self.assertIsNone(self._refusal([]))
+        self.assertIsNone(self._refusal(raises=acq.AcquisitionError("velociraptor down")))
+
+    def test_the_route_refuses_before_dispatching(self):
+        with open(ROUTES) as fh:
+            src = fh.read()
+        body = src[src.index("def start_memory_run"):src.index("def upload_memory_dump")]
+        check = body.index("refusal = acquisition_refusal(client_id)")
+        self.assertLess(check, body.index("_spawn_pipeline("))
+        self.assertIn('return jsonify({"error": refusal}), 400', body)
+
+
 if __name__ == "__main__":
     unittest.main()

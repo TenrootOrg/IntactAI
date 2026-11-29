@@ -226,7 +226,9 @@
                         <label class="flex items-center gap-2 cursor-pointer">
                             <input type="radio" name="aws-mode" value="online" x-model="awsMode" class="text-blue-500">
                             <span class="text-white">Online Collection</span>
-                            <span class="text-xs text-gray-500">(live boto3, falls back to demo fixtures without credentials)</span>
+                            <!-- Demo data is used only when an operator turns it on (collectors.demo_fixtures_enabled); the old
+                                 "falls back to demo fixtures" text made analysts fear fake evidence (NEW-R2-003). -->
+                            <span class="text-xs text-gray-500">(live AWS API, using the configured AWS credentials)</span>
                         </label>
                         <label class="flex items-center gap-2 cursor-pointer">
                             <input type="radio" name="aws-mode" value="offline" x-model="awsMode" class="text-blue-500">
