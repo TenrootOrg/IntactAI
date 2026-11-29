@@ -401,7 +401,38 @@
 <div class="fdback" id="fdback" onclick="closeFindingDetail()"></div>
 <div class="fdetail" id="fdetail"></div>
 <script>
-const $=s=>document.querySelector(s), api=(p,o)=>fetch(p,o).then(r=>r.json());
+const $=s=>document.querySelector(s);
+// One request per URL at a time (QA E-002): opening Case Analysis fired GET
+// /api/cases/<id> ~13x in 4 s, because init, active-case-changed, refreshOnEntry
+// and the poll each open the case. Identical GETs share the request in flight and
+// its answer for 1.5 s. Any write clears the memo (send and answer), and so does
+// a case payload whose state stamp moved, so a refresh a change triggered never
+// reads an older /report. Each caller gets its own copy: they mutate what they get.
+const _getMemo=new Map(), _caseStamp=new Map();
+const _memoClear=()=>_getMemo.clear();
+const _rawFetch=window.fetch;
+window.fetch=function(p,o){
+  if(!(o&&o.method&&String(o.method).toUpperCase()!=='GET')) return _rawFetch.call(this,p,o);
+  _memoClear();
+  return _rawFetch.call(this,p,o).finally(_memoClear);
+};
+function _noteCaseStamp(p,d){
+  if(!/^\/api\/cases\/[^/?]+$/.test(p) || !d || typeof d!=='object') return;
+  const s=JSON.stringify([d.fused_at,d.report_written_at,(d.case_version||{}).v,d.report_generating,d.report_phase]);
+  const was=_caseStamp.get(p); _caseStamp.set(p,s);
+  if(was!==undefined && was!==s){ const keep=_getMemo.get(p); _memoClear(); if(keep) _getMemo.set(p,keep); }
+}
+const api=(p,o)=>{
+  if(o&&o.method&&String(o.method).toUpperCase()!=='GET') return fetch(p,o).then(r=>r.json());
+  let e=_getMemo.get(p);
+  if(!e){
+    e={p:fetch(p,o).then(r=>r.json())};
+    _getMemo.set(p,e);
+    const drop=()=>{ if(_getMemo.get(p)===e) _getMemo.delete(p); };
+    e.p.then(d=>{ _noteCaseStamp(p,d); setTimeout(drop,1500); }, drop);
+  }
+  return e.p.then(d=>d===undefined?d:JSON.parse(JSON.stringify(d)));
+};
 let sel=null, tab='report';
 const VIEW=new URLSearchParams(location.search).get('view')||'';
 // In manage mode a row click switches the active case (no fusion panel here);
@@ -2267,6 +2298,10 @@ function regenReport(id, force){
      if(curInfo && curInfo.case_id===id){
        curInfo.report_generating=true;
        curInfo.report_generating_started_at=(r&&r.started_at)||null;
+       // This run's own phase, not one left by an earlier fuse's checklist: the
+       // banner read "finishing the confirmation checklist" the moment Regenerate
+       // was clicked (NEW-R3-010). The first poll tick brings the server's.
+       if(!(r&&r.busy)){ curInfo.report_phase='narrative'; curInfo.report_phase_elapsed_s=0; curInfo.report_generating_elapsed_s=0; }
        // Full redraw ONCE here — this is the transition into the generating
        // state (the button needs to flip to disabled/"Generating…", which
        // only happens at draw time), unlike the poll ticks above which must

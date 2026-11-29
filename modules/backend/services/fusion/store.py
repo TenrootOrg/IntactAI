@@ -2682,6 +2682,17 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
     # the one before the host was hidden. The checklist stays case-level (gv).
     _gen_scope = _active_scope_id(d)
     _rwindow = view_window(d)
+    # An unchosen window: the report reads the activity span of the graph JUST
+    # BUILT, as the page will. view_window(d) is the previous fuse's span or, on a
+    # first fuse, the stored default that ends at the case's creation -- so the
+    # first report of a case whose evidence came later said "0 findings ... No
+    # adversary activity" over a header of 3 (NEW-R3-010).
+    if not active_scope_window(d) and _window_is_auto(d) \
+            and not d.get("is_default") and not d.get("is_system"):
+        try:
+            _rwindow = _activity_window_from_graph(g) or _fuse_bound(d)
+        except Exception:                                     # noqa: BLE001 — keep view_window's
+            pass
     try:
         gr = _filter_graph_by_window(_filter_graph_by_hosts(gv, active_scope_hidden_hosts(d)),
                                      active_scope_window(d))
@@ -2937,16 +2948,24 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
     # after the fuse (services/fusion/autofuse.py). Every model call now happens
     # in the narration step, which is the one allowed to be slow and billed.
     fresh_checklist = None
+    # With the case's Auto report OFF, a re-fuse that keeps the report (a Timeline
+    # verdict, a disposition) must not spend a model call on the checklist either:
+    # the first False Positive on such a case sent 15,566 tokens unasked
+    # (NEW-R3-002). It runs when a report is being written now (first fuse, Rescan)
+    # or the case allows automatic report work; regenerate_report fills it later.
+    _checklist_now = bool(force_report or not d.get("report_md")
+                          or d.get("auto_report") is not False)
     # The report's attempt just proved there is no route to the provider, and the
     # checklist would call the SAME provider — one more full timeout to learn the
     # same thing. Skip it for this run and say so; the next Refusion tries again.
-    if _no_route and allow_llm and not _offline and not d.get("disposition_checklist"):
+    if _no_route and allow_llm and _checklist_now and not _offline and not d.get("disposition_checklist"):
         log_case_event(case_id, "Checklist · skipped", "info",
                        "the provider could not be reached for the report a moment "
                        "ago — not calling it again in this run; the next Refusion "
                        "will try afresh")
     # Offline (no route found up front): the deterministic checklist, no model call.
-    if allow_llm and (not _no_route or _offline) and not d.get("disposition_checklist") \
+    if allow_llm and (not _no_route or _offline) and _checklist_now \
+            and not d.get("disposition_checklist") \
             and not _report_elsewhere:      # that run writes the checklist too
         _cmdl, _cprov, _ = _configured_fusion_model()
         try:
@@ -2970,6 +2989,10 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
             log_case_event(case_id, "Checklist", "warning",
                            f"could not be generated ({type(e).__name__}); "
                            f"the report is unaffected")
+        # Done: the phase must not outlive it. Left set, the next Regenerate showed
+        # "finishing the confirmation checklist" from this fuse (NEW-R3-010).
+        if _cnarrate and not report_generation_active(get_case(case_id) or {}):
+            _merge_case_details(case_id, {"report_phase": None, "report_phase_started_at": None})
 
     # Token A/B: raw rows a normal run would feed vs the distilled payload the LLM
     # actually sees. raw_approx is necessarily an estimate (we never send raw), so
@@ -3042,7 +3065,8 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
         except Exception as e:                               # noqa: BLE001 — history, never a failed fuse
             print(f"[FUSION] report not kept in history for {case_id}: {e}", flush=True)
     _details = {"fusion_graph": {},
-                                  "graph_counts": _counts_from_graph_dict(pruned),
+                                  "graph_counts": {**_counts_from_graph_dict(pruned),
+                                                   "rule": _COUNTS_RULE},
                                   "report_md": report,
                                   "report_config_id": _report_cfg_id,
                                   "report_written_at": _report_written_at,
@@ -3360,7 +3384,10 @@ def _counts_from_graph_dict(fg) -> dict:
     return {"hosts": sum(1 for e in ents.values() if (e or {}).get("type") == "asset"),
             "entities": len(ents),
             "links": len(fg.get("relationships") or []),
-            "findings": len(findings),
+            # Active findings only, the set the Risk tab counts: a False Positive /
+            # Known verdict re-fuses the row into kind "dispositioned", and counting
+            # it kept the header at "3 findings" after two were cleared (E-032).
+            "findings": sum(1 for f in findings if (f or {}).get("kind") != "dispositioned"),
             "cross_host": sum(1 for f in findings if (f or {}).get("kind") == "cross_host"),
             "evidence_first": ts[0] if ts else None,
             "evidence_last": ts[-1] if ts else None,
@@ -3691,8 +3718,13 @@ def _full_scope_label(d) -> str:
     when no window is set. Derived, never stored, so changing the case's window in
     Configuration re-labels it instead of leaving a stale name behind."""
     tw = d.get("time_window") or {}
-    if tw.get("start"):
+    if tw.get("start") and not _window_is_auto(d):
         return _window_label(tw)
+    # An unchosen window is the ten-year default; the case shows the activity span
+    # instead, and so does its name ("Report saved · 2016-… → 2026-…", NEW-R3-010).
+    aw = d.get("activity_window") or {}
+    if aw.get("start"):
+        return _window_label(aw)
     gc = d.get("graph_counts") or {}
     if gc.get("evidence_first"):
         return _window_label({"start": gc["evidence_first"], "end": gc.get("evidence_last")})
@@ -3973,7 +4005,8 @@ def delete_scope(case_id, scope_id) -> dict:
 # scope's entity count fell (342 -> 120 on a live case) under the same fused_at.
 # 4: profile folders in paths name users too (120 -> 127).
 # 5: a name matches an account only on the machine where it was named.
-_COUNTS_RULE = 5
+# 6: findings count active rows only, not False Positive / Known ones (E-032).
+_COUNTS_RULE = 6
 
 
 def _active_hosts(g) -> int:
@@ -4008,7 +4041,7 @@ def _counts_from_graph(g) -> dict:
             span = (hi - lo).days
     return {"hosts": _active_hosts(g),
             "entities": len(g.entities), "links": len(g.relationships),
-            "findings": len(g.findings),
+            "findings": sum(1 for f in g.findings if f.kind != "dispositioned"),   # as above
             "cross_host": sum(1 for f in g.findings if f.kind == "cross_host"),
             "evidence_first": ts[0] if ts else None,
             "evidence_last": ts[-1] if ts else None,
@@ -4641,16 +4674,20 @@ def graph_counts(case_id) -> dict:
     counts were precomputed."""
     d = get_case(case_id) or {}
     gc = d.get("graph_counts")
-    if gc:
-        return gc
+    if gc and gc.get("rule") == _COUNTS_RULE:
+        return {k: v for k, v in gc.items() if k != "rule"}
+    # Counts stored under an older definition (findings included False Positive
+    # rows, E-032) or none at all: recount once from the graph and keep the result,
+    # so a case need not be re-fused for its header to be right.
     fg = d.get("fusion_graph") or _read_graph_sidecar(case_id) or {}
-    ents = fg.get("entities") or {}
-    findings = fg.get("findings") or []
-    return {"hosts": sum(1 for e in ents.values() if (e or {}).get("type") == "asset"),
-            "entities": len(ents),
-            "links": len(fg.get("relationships") or []),
-            "findings": len(findings),
-            "cross_host": sum(1 for f in findings if (f or {}).get("kind") == "cross_host")}
+    if not fg.get("entities") and gc:
+        return gc
+    counts = _counts_from_graph_dict(fg)
+    try:
+        _merge_case_details(case_id, {"graph_counts": {**counts, "rule": _COUNTS_RULE}})
+    except Exception:                                # noqa: BLE001 — a cache, never fatal
+        pass
+    return counts
 
 
 def get_case_log(case_id) -> list:

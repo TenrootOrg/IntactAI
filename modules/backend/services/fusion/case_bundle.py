@@ -116,6 +116,26 @@ _CHUNK = 4 * 1024 * 1024
 _STRIP_FROM_CASE = ("fusion_graph", "activity_log", "is_default", "is_system",
                     "auto_fuse_incomplete", "velo_org", "created_by")
 
+# Same rule for the per-record attribution the multi-user work added (QA
+# NEW-R3-008): case_files[].added_by/edited_by, case_version.by,
+# edit_versions.*.by, dispositions[].by, timeline_validations[].by,
+# report_history[].by, master_prompt_by, report_generating_by … are user names on
+# the source box. The chat keeps its authors (decision 8: the chat travels);
+# decision_by / detected_by name a model or a detector, not a person.
+_KEEP_ATTRIBUTION_IN = ("chat_threads", "chat_messages")
+_NOT_A_PERSON = ("decision_by", "detected_by")
+
+
+def _drop_attribution(x):
+    """`x` without any `by` / `*_by` key, at any depth (chat excepted)."""
+    if isinstance(x, list):
+        return [_drop_attribution(v) for v in x]
+    if not isinstance(x, dict):
+        return x
+    return {k: (v if k in _KEEP_ATTRIBUTION_IN else _drop_attribution(v))
+            for k, v in x.items()
+            if not ((k == "by" or k.endswith("_by")) and k not in _NOT_A_PERSON)}
+
 
 def _system_types():
     from services.workflow_service import SYSTEM_TYPES
@@ -477,6 +497,7 @@ def export_case_bundle(case_id, *, run_id=None, cancel=None) -> dict:
             det = dict(plan["case_run"].get("details") or {})
             for k in _STRIP_FROM_CASE:
                 det.pop(k, None)
+            det = _drop_attribution(det)
             inventory.append(_zip_doc(zf, "case.json",
                                       {**plan["case_run"], "details": det}))
             prog.log(f"Added case.json — settings, report ({len(det.get('report_md') or '')} "
@@ -948,6 +969,7 @@ def import_case_bundle(zip_path, *, run_id=None, name=None, cancel=None, importe
             new_det = json.loads(_remap(json.dumps(src_det, default=str), id_map))
             for k in _STRIP_FROM_CASE:
                 new_det.pop(k, None)
+            new_det = _drop_attribution(new_det)   # a bundle from a build that kept them
             new_det["name"] = disp
             new_det["member_run_ids"] = new_members
             # User names on the list are the SOURCE box's people; here the same

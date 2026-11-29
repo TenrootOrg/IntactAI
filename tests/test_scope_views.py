@@ -260,6 +260,7 @@ class WhatTheOperatorReadsBack(unittest.TestCase):
     def setUp(self):
         self.d = {"name": "QA", "report_md": "# whole case\n", "chat_messages": [],
                   "time_window": {"start": "2016-09-22T10:00:23", "end": "2026-09-22T10:00:23"},
+                  "activity_window": {"start": "2026-06-16T09:58:00", "end": "2026-06-16T10:02:00"},
                   "fused_at": "t0"}
         patches = [
             mock.patch.object(store, "get_case", side_effect=lambda cid: dict(self.d)),
@@ -285,11 +286,12 @@ class WhatTheOperatorReadsBack(unittest.TestCase):
 
     def test_there_is_no_full_case_entry_only_the_whole_timeframe(self):
         """No parent sitting above the others: the default entry is named by the
-        case's own dates, like every other entry in the list."""
+        case's own dates, like every other entry in the list -- for an unchosen
+        (ten-year default) window, the activity span the case shows (NEW-R3-010)."""
         store.create_scope(CASE, None, PHASE_WIN)
         rows = store.scopes_for_payload(self.d)
         full = next(r for r in rows if r["id"] == "full")
-        self.assertEqual("2016-09-22 10:00:23 → 2026-09-22 10:00:23", full["label"])
+        self.assertEqual("2026-06-16 09:58:00 → 2026-06-16 10:02:00", full["label"])
         self.assertFalse(any(r["label"] == "Full case" for r in rows))
 
     def test_the_whole_timeframe_relabels_when_the_case_window_changes(self):
@@ -425,6 +427,7 @@ class TheLogAndTheBannerDescribeTheRightScope(unittest.TestCase):
     def setUp(self):
         self.d = {"name": "QA", "report_md": "# r\n", "chat_messages": [],
                   "time_window": {"start": "2016-09-22T11:08:10", "end": "2026-09-22T11:08:10"},
+                  "activity_window": {"start": "2026-06-16T09:58:00", "end": "2026-06-16T10:02:00"},
                   "activity_log": []}
         self.logged = []
         def _mutate(cid, f, m):
@@ -458,13 +461,14 @@ class TheLogAndTheBannerDescribeTheRightScope(unittest.TestCase):
         store._GEN_SCOPE[CASE] = "full"              # the run belongs to the whole case
         self.d["active_scope"] = self.sid            # ...the operator reads the phase
         store.log_case_event(CASE, "Report · phase 3 of 6 — answered", "info", "")
-        self.assertIn("2016-09-22 11:08:10 → 2026-09-22 11:08:10", self._last())
+        self.assertIn("2026-06-16 09:58:00 → 2026-06-16 10:02:00", self._last())
         self.assertNotIn("2026-06-14", self._last())
 
     def test_the_whole_case_is_stamped_once_a_case_has_scopes(self):
         self.d["active_scope"] = "full"
         store.log_case_event(CASE, "Report saved", "success", "")
-        self.assertIn("· 2016-09-22 11:08:10 → 2026-09-22 11:08:10", self._last())
+        self.assertIn("· 2026-06-16 09:58:00 → 2026-06-16 10:02:00", self._last())
+        self.assertNotIn("2016", self._last(), "not the ten-year default (NEW-R3-010)")
 
     def test_a_chat_turn_uses_the_scope_on_screen(self):
         store._GEN_SCOPE[CASE] = "full"              # a report runs for the whole case
@@ -859,6 +863,32 @@ class ARefusionReportIsTheTimeframes(unittest.TestCase):
         entry = next(s for s in d["scopes"] if s["id"] == sid)
         self.assertEqual("# the report\n", entry["report_md"])
         self.assertEqual("# whole case\n", d["report_md"], "the whole case keeps its own")
+
+
+class TheHeaderCountsActiveFindingsOnly(unittest.TestCase):
+    """E-032: two findings set False Positive (re-fused to kind "dispositioned")
+    left the header at "3 findings" while the Risk tab dropped them."""
+
+    def test_a_dispositioned_finding_is_not_counted(self):
+        g = _g()
+        n = len(g.findings)
+        g.findings[0].kind = "dispositioned"
+        self.assertEqual(n - 1, store._counts_from_graph(g)["findings"])
+        self.assertEqual(n - 1, store._counts_from_graph_dict(g.to_dict())["findings"])
+
+    def test_counts_stored_under_the_old_rule_are_recounted_once(self):
+        g = _g()
+        g.findings[0].kind = "dispositioned"
+        d = {"graph_counts": {"hosts": 1, "entities": 9, "findings": len(g.findings)}}
+        with mock.patch.object(store, "get_case", side_effect=lambda cid: dict(d)), \
+             mock.patch.object(store, "_read_graph_sidecar", return_value=g.to_dict()), \
+             mock.patch.object(store, "_merge_case_details",
+                               side_effect=lambda cid, patch: d.update(patch)):
+            self.assertEqual(len(g.findings) - 1, store.graph_counts(CASE)["findings"])
+            self.assertEqual(store._COUNTS_RULE, d["graph_counts"]["rule"], "kept")
+            with mock.patch.object(store, "_read_graph_sidecar",
+                                   side_effect=AssertionError("no second graph read")):
+                self.assertNotIn("rule", store.graph_counts(CASE))
 
 
 if __name__ == "__main__":
