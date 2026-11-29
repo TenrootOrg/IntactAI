@@ -906,6 +906,11 @@ def upload_memory_symbol():
     # changes the appliance's symbol library, not a case. Created BEFORE the body
     # is read (nginx streams this route), so the run shows while the file is still
     # arriving; the page sends the name and size in the query for that.
+    # An empty POST left a failed "Symbol table upload" run behind (G-074). Only an
+    # explicit 0: a streamed body may arrive without a length at all.
+    if request.content_length == 0:
+        return jsonify({"error": "No file arrived — choose a file and upload again."}), 400
+
     def _mb(n):
         return f"{int(n or 0) / 1048576:.1f} MB"
     hint = os.path.basename((request.args.get("name") or "").strip())[:200]

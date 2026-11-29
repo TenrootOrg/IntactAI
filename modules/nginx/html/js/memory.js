@@ -351,10 +351,26 @@ document.addEventListener('alpine:init', () => {
                 this.lastStatus = 'CPU (%) must be a whole number between 1 and 100';
                 return;
             }
+            // Out-of-range timeouts were dropped (-5) or sent as typed (999999) past the
+            // field's own 60..86400 (C-065): refuse them like the CPU.
+            for (const [v, what] of [[this.acquireTimeoutS, 'Acquire timeout'], [this.pluginTimeoutS, 'Plugin timeout'],
+                                     [this.yarascanTimeoutS, 'YARA scan timeout']]) {
+                if (v === null || v === undefined || v === '') continue;
+                if (!Number.isInteger(Number(v)) || Number(v) < 60 || Number(v) > 86400) {
+                    this.lastStatus = `${what} must be a whole number of seconds between 60 and 86400 (or empty for the default)`;
+                    return;
+                }
+            }
+            const c = (memoryClientManager && memoryClientManager.getClient(this.selectedClient)) || {};
+            // Windows.Memory.Acquisition runs on Windows only: a Linux client was sent
+            // the flow without a word and the run came back empty (C-064).
+            if (c.os && !/windows/i.test(c.os)) {
+                this.lastStatus = `${c.hostname || this.selectedClient} runs ${c.os}: memory acquisition is Windows-only. Upload an image taken on that host instead.`;
+                return;
+            }
             this.dispatching = true;
             this.lastStatus = '';
             try {
-                const c = (memoryClientManager && memoryClientManager.getClient(this.selectedClient)) || {};
                 // The selected row carries its hostname too — the lookup above came
                 // back empty once and the run was named after the client id.
                 const row = document.querySelector('#memory-client-list input:checked');
@@ -370,12 +386,9 @@ document.addEventListener('alpine:init', () => {
                 // Only send timeouts the operator actually overrode —
                 // sending nulls / zeros would defeat the server-side
                 // "fall back to default" path.
-                if (this.acquireTimeoutS && this.acquireTimeoutS > 0)
-                    body.acquire_flow_timeout_s = this.acquireTimeoutS;
-                if (this.pluginTimeoutS && this.pluginTimeoutS > 0)
-                    body.plugin_timeout_s = this.pluginTimeoutS;
-                if (this.yarascanTimeoutS && this.yarascanTimeoutS > 0)
-                    body.yarascan_timeout_s = this.yarascanTimeoutS;
+                if (this.acquireTimeoutS) body.acquire_flow_timeout_s = Number(this.acquireTimeoutS);
+                if (this.pluginTimeoutS) body.plugin_timeout_s = Number(this.pluginTimeoutS);
+                if (this.yarascanTimeoutS) body.yarascan_timeout_s = Number(this.yarascanTimeoutS);
 
                 const r = await fetch('/api/memory/run', {
                     method: 'POST',
