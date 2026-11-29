@@ -437,6 +437,32 @@ class TestWhatMustNotTravel(BundleTestBase):
         self.assertTrue(d["restricted"])
         self.assertEqual((d["allowed_users"], d["created_by"]), (["olga"], "olga"))
 
+    def test_analysts_names_stay_on_the_source_box_but_the_chat_keeps_its_authors(self):
+        # QA NEW-R3-008: the per-record attribution carried user names out in
+        # nine places of case.json. Decision 8 keeps the chat, with its authors.
+        case_id, _ = self.make_case()
+        thread = [{"role": "user", "content": "q", "author": "olga", "ts": "t"}]
+        self.ws.rows[case_id]["details"].update(
+            case_files=[{"id": "f1", "name": "a.png", "added_by": "olga", "edited_by": "ivan"}],
+            case_version={"v": 3, "by": "olga", "at": "t"},
+            edit_versions={"config": {"v": 1, "by": "ivan", "at": "t"}},
+            dispositions=[{"target": "x", "verdict": "benign", "by": "olga"}],
+            timeline_validations=[{"finding_id": "x", "status": "known", "by": "ivan"}],
+            report_history=[{"id": "r1", "at": "t", "by": "olga"}],
+            master_prompt_by="olga", report_generating_by="ivan",
+            decision_by={"identity": "model-x"},
+            chat_threads={"olga": thread})
+        path, _ = self.export(case_id)
+        with zipfile.ZipFile(path) as zf:
+            raw = zf.read("case.json").decode("utf-8")
+            det = json.loads(raw)["details"]
+        self.assertNotIn("ivan", raw)
+        self.assertEqual(det["case_version"], {"v": 3, "at": "t"})
+        self.assertEqual(det["case_files"][0], {"id": "f1", "name": "a.png"})
+        self.assertNotIn("master_prompt_by", det)
+        self.assertEqual(det["decision_by"], {"identity": "model-x"}, "a model, not a person")
+        self.assertEqual(det["chat_threads"], {"olga": thread}, "the chat travels as it was")
+
     def test_the_system_workspace_cannot_be_exported(self):
         case_id = self.ws.create_automation_run("case", "Case — System",
                                                 details={"name": "System",

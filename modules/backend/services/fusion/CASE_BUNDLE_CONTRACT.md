@@ -91,7 +91,12 @@ A bundle carries **one case and nothing else**. No credentials, no appliance
 settings, no users, no other cases, and not the source case's activity log — an
 audit trail of who did what on the customer's appliance belongs to the customer.
 For the same reason `case.json` drops `created_by` (the importer becomes the
-creator). It does keep the case's chat: the questions asked and the answers given
+creator) and every per-record attribution: no `by` or `*_by` key travels, at any
+depth (`case_files[].added_by`/`edited_by`, `case_version.by`, `edit_versions.*.by`,
+`dispositions[].by`, `timeline_validations[].by`, `report_history[].by`,
+`master_prompt_by`, `report_generating_by`, ...). The records stay, without the
+name; `decision_by` (a model) is kept. An importer drops them too, from a bundle
+written before this rule. It does keep the case's chat: the questions asked and the answers given
 are part of the case's analysis, and travel with it -- `chat_threads` ({user:
 [messages]}, one thread per analyst, each question with its `author` and `ts`) and,
 from cases older than per-user chat, `chat_messages` (shown as "Earlier chat").
