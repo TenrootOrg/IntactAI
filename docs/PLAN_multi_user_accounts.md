@@ -25,7 +25,7 @@ and may grant only roles below their own. Nobody edits their own role.
 | Download raw evidence | yes | yes | yes | no (reports yes) |
 | Create or edit blueprints, collector configs, custom rules | yes | yes | yes | no |
 | Delete a case | yes | yes | yes | no |
-| Case export, import, relevance scoring (progress is in Settings) | yes | yes | no | no |
+| Case export, import, relevance scoring (progress is in Settings) | yes | yes | yes | no |
 | The Settings page (LLM keys, cloud credentials, tools, network) | yes | yes | no | no |
 | Host-level: upgrade, restore, data move, purge, Docker, Portainer | yes | no | no | no |
 | Manage users | everyone below | Operators, Read-only | no | no |
@@ -161,7 +161,12 @@ reading the code installed on the box.
 - **API tokens** (Settings → Security, Admins and up create them; for SIEM/SOAR
   hookups): read or write, at most the user's own role, never
   for Super-admin-only or password-again actions; they stop working when the
-  user's role, password or two-step login changes.
+  user's role, password or two-step login changes. Anyone lists and revokes
+  their own; another user's are Admins and up only (an Operator outranks
+  Read-only but manages no users).
+- **Tool accounts** are made for a new user at once (a per-user reconcile on
+  create, role change, enable or disable) besides the full background pass;
+  Settings → Users shows each tool as ready / preparing / error / disabled.
 - **Windows.EventLogs.CondensedAccountUsage** now returns one row per logon
   shape (account, source, logon type, logon process) with Count, EventTime
   (first) and LastSeen, and leaves logoff and lock/unlock events out. A
