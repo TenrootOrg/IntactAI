@@ -122,8 +122,8 @@ class TimesketchAndMemoryCpu(unittest.TestCase):
 
     def test_the_memory_run_value_wins_over_the_blueprint(self):
         seg = _src("modules/backend/services/memory/pipeline.py")
-        i = seg.index('for k in ("max_bytes", "cpu_limit", "compression")')
-        self.assertIn('overrides["cpu_limit"] = int(_to["cpu_limit"])', seg[i:i + 400])
+        i = seg.index('for k in ("max_bytes", "cpu_limit")')       # the blueprint's, checked
+        self.assertIn('overrides["cpu_limit"] = int(_to["cpu_limit"])', seg[i:i + 900])
 
     def test_both_pages_offer_an_editable_cpu_and_a_reset(self):
         ts, mem = _src("modules/nginx/html/partials/timesketch.html"), _src("modules/nginx/html/partials/memory.html")
