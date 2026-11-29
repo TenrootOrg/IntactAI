@@ -107,5 +107,30 @@ class StopReachesVelociraptor(unittest.TestCase):
         q.assert_not_called()
 
 
+class RerunOfACollection(unittest.TestCase):
+    """D-047: a rerun keeps the run's own timeout / CPU. D-048: a run whose
+    blueprint was deleted is not offered (the launch answers 404)."""
+
+    def _run(self):
+        return ws.create_automation_run("velociraptor_collection", "c", case_id="caseH", details={
+            "blueprint_id": "bp1", "client_ids": ["C.1"], "collection_minutes": 20,
+            "run_settings": {"timeout_seconds": 900, "cpu_limit": 30}})
+
+    def test_the_run_settings_ride_along(self):
+        import services.file_storage_service as fss
+        with mock.patch.object(fss, "get_agentic_blueprint", return_value={"id": "bp1"}):
+            body = dr.rerun_spec(self._run())
+        self.assertTrue(body["supported"])
+        self.assertEqual((body["payload"]["timeout_seconds"], body["payload"]["cpu_limit"]), (900, 30))
+
+    def test_a_deleted_blueprint_is_not_offered(self):
+        import services.file_storage_service as fss
+        with mock.patch.object(fss, "get_agentic_blueprint", return_value=None), \
+                mock.patch.object(fss, "get_velociraptor_blueprint", return_value=None):
+            body = dr.rerun_spec(self._run())
+        self.assertFalse(body["supported"])
+        self.assertIn("no longer exists", body["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()

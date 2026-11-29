@@ -250,6 +250,10 @@ _RERUN_SPECS = {
         'blueprint_id': d.get('blueprint_id'),
         'client_ids': d.get('client_ids') or [],
         'collection_minutes': d.get('collection_minutes') or 30,
+        # The run's own timeout / CPU overrides, or the rerun used the
+        # blueprint's defaults instead (D-047).
+        **{k: v for k, v in (d.get('run_settings') or {}).items()
+           if k in ('timeout_seconds', 'cpu_limit')},
     }),
     'velociraptor_hunt': ('/api/velociraptor/bestpractice', lambda d: {
         'artifacts': d.get('artifacts') or ([d['artifact']] if d.get('artifact') else []),
@@ -321,6 +325,15 @@ def rerun_spec(run_id):
                        + ", ".join(missing) + "), so it cannot be reproduced. "
                        "Launch it from its own page instead."),
         })
+
+    if atype == 'velociraptor_collection':
+        # A deleted blueprint: the launch answers 404, so do not offer it (D-048).
+        from services.file_storage_service import get_agentic_blueprint, get_velociraptor_blueprint
+        bp_id = details.get('blueprint_id')
+        if not (get_agentic_blueprint(bp_id) or get_velociraptor_blueprint(bp_id)):
+            return jsonify({"supported": False,
+                            "reason": "The blueprint this run used no longer exists. "
+                                      "Start a new collection with another blueprint."})
 
     endpoint, build = spec
     try:
@@ -484,9 +497,13 @@ def _recollect_worker(run_id, run):
         rows = sum(len(v or []) for v in merged.values())
         before = int(details.get("total_rows") or 0)
         if not merged:
-            add_log_to_run(run_id, "[Fetch] Velociraptor returned nothing for this "
-                                   "run. Its results may have expired on the server, or "
-                                   "no client has reported yet.", "warning")
+            # Not "may have expired": the usual cause is that every source the
+            # flow holds is one Case Analysis does not read, and those were
+            # skipped (named in the line above), D-046.
+            add_log_to_run(run_id, "[Fetch] Velociraptor returned nothing Case Analysis "
+                                   "reads for this run: the source(s) it does not read "
+                                   "were skipped (they stay in Velociraptor), or no client "
+                                   "has reported yet.", "warning")
             return
 
         persist_pipeline_artifacts(run_id, merged)

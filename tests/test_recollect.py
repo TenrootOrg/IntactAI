@@ -114,9 +114,11 @@ class TestItRefusesWhatItCannotDo(unittest.TestCase):
         self.assertIn('"busy": True', self.src)
 
     def test_an_empty_result_says_why_rather_than_looking_successful(self):
-        # Velociraptor expires flow data. Returning zero rows silently makes a
-        # run look like it collected nothing.
-        self.assertIn("may have expired on the server", self.src)
+        # Returning zero rows silently makes a run look like it collected nothing.
+        # The usual cause is that its sources are ones Case Analysis does not read
+        # (skipped by the fetch), not expiry (D-046).
+        self.assertIn("Velociraptor returned nothing Case Analysis", self.src)
+        self.assertIn("were skipped", self.src)
 
     def test_it_starts_no_collection(self):
         # The guarantee that separates this from Rerun. Nothing in the route may
