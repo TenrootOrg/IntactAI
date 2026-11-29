@@ -119,7 +119,7 @@
                          class="service-card bg-gray-800 rounded-lg p-6 border border-gray-700">
                         <div class="flex justify-between items-start mb-4">
                             <div class="flex items-center gap-3">
-                                <div class="rounded-lg" style="background:#f3f4f6;padding:8px;line-height:0">
+                                <div class="rounded-lg flex-shrink-0" style="background:#f3f4f6;padding:8px;line-height:0">
                                     <img src="img/modules/velociraptor.svg" alt="Velociraptor" style="width:32px;height:32px;object-fit:contain">
                                 </div>
                                 <div>
@@ -139,7 +139,7 @@
                          class="service-card bg-gray-800 rounded-lg p-6 border border-gray-700">
                         <div class="flex justify-between items-start mb-4">
                             <div class="flex items-center gap-3">
-                                <div class="rounded-lg" style="background:#f3f4f6;padding:8px;line-height:0">
+                                <div class="rounded-lg flex-shrink-0" style="background:#f3f4f6;padding:8px;line-height:0">
                                     <img src="img/modules/timesketch.svg" alt="TimeSketch" style="width:32px;height:32px;object-fit:contain">
                                 </div>
                                 <div>
@@ -159,7 +159,7 @@
                          class="service-card bg-gray-800 rounded-lg p-6 border border-gray-700">
                         <div class="flex justify-between items-start mb-4">
                             <div class="flex items-center gap-3">
-                                <div class="rounded-lg" style="background:#f3f4f6;padding:8px;line-height:0">
+                                <div class="rounded-lg flex-shrink-0" style="background:#f3f4f6;padding:8px;line-height:0">
                                     <img src="img/modules/kibana.svg" alt="Kibana" style="width:32px;height:32px;object-fit:contain">
                                 </div>
                                 <div>
@@ -179,7 +179,7 @@
                          class="service-card bg-gray-800 rounded-lg p-6 border border-gray-700">
                         <div class="flex justify-between items-start mb-4">
                             <div class="flex items-center gap-3">
-                                <div class="rounded-lg" style="background:#f3f4f6;padding:8px;line-height:0">
+                                <div class="rounded-lg flex-shrink-0" style="background:#f3f4f6;padding:8px;line-height:0">
                                     <img src="img/modules/iris.png" alt="IRIS" style="width:32px;height:32px;object-fit:contain">
                                 </div>
                                 <div>
@@ -201,7 +201,7 @@
                          class="service-card bg-gray-800 rounded-lg p-6 border border-gray-700">
                         <div class="flex justify-between items-start mb-4">
                             <div class="flex items-center gap-3">
-                                <div class="rounded-lg" style="background:#f3f4f6;padding:8px;line-height:0">
+                                <div class="rounded-lg flex-shrink-0" style="background:#f3f4f6;padding:8px;line-height:0">
                                     <img src="img/modules/portainer.svg" alt="Portainer" style="width:32px;height:32px;object-fit:contain">
                                 </div>
                                 <div>
@@ -213,6 +213,12 @@
                         </div>
                         <button data-needs="tool:portainer" onclick="openService('portainer')" class="w-full bg-blue-600 hover:bg-blue-700 py-2.5 rounded-lg font-medium transition-all shadow hover:shadow-lg">
                             Open Portainer
+                        </button>
+                        <!-- Without the tool the card had no button and no word, and looked broken (B-007). -->
+                        <button disabled x-data="{ no: false }" x-show="no"
+                                x-init="window.IntactAccess && IntactAccess.ready.then(s => { no = !!(s && s.can) && !((s.can.tools || []).includes('portainer')); })"
+                                class="w-full bg-gray-700 text-gray-400 py-2.5 rounded-lg font-medium cursor-not-allowed">
+                            Super-admin only
                         </button>
                     </div>
 
@@ -256,7 +262,7 @@
                              class="service-card bg-gray-800 rounded-lg p-6 border border-gray-700">
                             <div class="flex justify-between items-start mb-4">
                                 <div class="flex items-center gap-3">
-                                    <div class="rounded-lg" style="background:#f3f4f6;padding:8px;line-height:0">
+                                    <div class="rounded-lg flex-shrink-0" style="background:#f3f4f6;padding:8px;line-height:0">
                                         <img src="img/modules/cloudtrail.png" alt="AWS CloudTrail" style="width:32px;height:32px;object-fit:contain">
                                     </div>
                                     <div>
@@ -279,7 +285,7 @@
                              class="service-card bg-gray-800 rounded-lg p-6 border border-gray-700">
                             <div class="flex justify-between items-start mb-4">
                                 <div class="flex items-center gap-3">
-                                    <div class="rounded-lg" style="background:#f3f4f6;padding:8px;line-height:0">
+                                    <div class="rounded-lg flex-shrink-0" style="background:#f3f4f6;padding:8px;line-height:0">
                                         <img src="img/modules/o365rc.png" alt="DFIR-O365RC" style="width:32px;height:32px;object-fit:contain">
                                     </div>
                                     <div>
@@ -300,7 +306,7 @@
                              class="service-card bg-gray-800 rounded-lg p-6 border border-gray-700">
                             <div class="flex justify-between items-start mb-4">
                                 <div class="flex items-center gap-3">
-                                    <div class="rounded-lg" style="background:#f3f4f6;padding:8px;line-height:0">
+                                    <div class="rounded-lg flex-shrink-0" style="background:#f3f4f6;padding:8px;line-height:0">
                                         <img src="img/modules/plaso.jpg" alt="Plaso" style="width:32px;height:32px;object-fit:contain">
                                     </div>
                                     <div>
@@ -322,7 +328,7 @@
                              class="service-card bg-gray-800 rounded-lg p-6 border border-gray-700">
                             <div class="flex justify-between items-start mb-4">
                                 <div class="flex items-center gap-3">
-                                    <div class="rounded-lg" style="background:#f3f4f6;padding:8px;line-height:0">
+                                    <div class="rounded-lg flex-shrink-0" style="background:#f3f4f6;padding:8px;line-height:0">
                                         <img src="img/modules/presidio.svg" alt="Presidio" style="width:32px;height:32px;object-fit:contain">
                                     </div>
                                     <div>

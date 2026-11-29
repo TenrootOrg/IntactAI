@@ -1,5 +1,9 @@
 // Services status store — registered on Alpine init.
 document.addEventListener('alpine:init', () => {
+    // A poll cut off by a reload or navigation is not an error worth a console
+    // line ("Failed to fetch" on every reload, C-031).
+    let leaving = false;
+    if (window.addEventListener) window.addEventListener('beforeunload', () => { leaving = true; });
     // Services status store
     Alpine.store('services', {
         statuses: {},
@@ -46,7 +50,7 @@ document.addEventListener('alpine:init', () => {
                     console.error('Failed to fetch system container status');
                 }
             } catch (e) {
-                console.error('Error checking service status:', e);
+                if (!leaving && !(e && e.name === 'AbortError')) console.error('Error checking service status:', e);
                 // Unreachable (Wi-Fi/VPN drop, laptop wake, nginx restarting)
                 // says nothing about the containers. Overwriting with
                 // 'not_installed' hid every module's sidebar entry and Settings
