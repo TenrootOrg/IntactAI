@@ -56,7 +56,8 @@ def history(d, scope=None) -> list:
         out.append((str(x.get("at") or ""), i, {
             "id": x["id"], "label": label_of(x), "at": x.get("at"),
             "chars": int(x.get("chars") or 0), "kind": "ai" if x.get("kind") == "ai" else "template",
-            "sha256": str(x.get("sha256") or ""), "scope_label": str(x.get("scope_label") or "")}))
+            "sha256": str(x.get("sha256") or ""), "scope_label": str(x.get("scope_label") or ""),
+            "by": x.get("by") if isinstance(x.get("by"), str) else None}))
     # newest first; two written in the same second: the later-kept one first
     out.sort(key=lambda t: (t[0], t[1]), reverse=True)
     return [t[2] for t in out]
@@ -95,7 +96,7 @@ def archive(case_id, md, scope=None, scope_label=None) -> dict | None:
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(md)
     os.replace(tmp, os.path.join(_dir(case_id), rid + ".md"))
-    item = {"id": rid, "at": store._now_iso(),
+    item = {"id": rid, "at": store._now_iso(), "by": store.report_author(case_id),
             "sha256": sha, "chars": len(md), "kind": "template" if _TEMPLATE_FOOTER in md else "ai"}
     if scope:
         item.update(scope=str(scope), scope_label=str(scope_label or ""))

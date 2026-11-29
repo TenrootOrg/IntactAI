@@ -111,6 +111,7 @@ POLICY = {
     "case.graph": READONLY,
     "case.timeline": READONLY,
     "case.chat_history": READONLY,
+    "case.case_version": READONLY,          # stage 2 `collab`: the open case's live poll
     "case.dispositions": READONLY,
     "case.metrics": READONLY,
     "case.create_case": OPERATOR,

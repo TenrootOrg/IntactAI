@@ -8,6 +8,10 @@ Real SQLite in a temp dir, the real store, users and case routes with a stand-in
   "X is asking…" while a turn runs, and its expiry; the GET payload and its
   unchanged-since answer.
 - presence: who else has the case open, dropped after PRESENCE_TTL_S.
+- versions: a form saved over a newer version is refused (409 {by, at}), a failed
+  save gives its claim back, any successful change moves the case version.
+- attribution {by, at} on verdicts, identity verdicts, manual events, evidence,
+  steering, kept reports and log lines.
 - restricted cases: the new endpoint is behind the same case gate.
 """
 import os
@@ -142,6 +146,7 @@ class Fixture(unittest.TestCase):
     def setUp(self):
         self.case = store.create_case(f"Case {self.id()[-40:]}", created_by="olga")
         self.patches = [mock.patch.object(case_routes, "session", _Session()),
+                        mock.patch.object(store, "_actor", _actor),
                         mock.patch.object(store, "fuse_case"),
                         mock.patch.object(case_routes, "flask_g", types.SimpleNamespace())]
         for p in self.patches + _quiet_chat_patches():
@@ -331,14 +336,142 @@ class AskingAndPresence(Fixture):
                                return_value=100.0 + 30 + case_routes.PRESENCE_TTL_S + 1):
             self.assertEqual(case_routes._seen(self.case, "adam"), [], "both silent past the TTL")
 
+    def test_the_version_endpoint_is_presence_too(self):
+        as_user(self.otto)
+        case_routes.case_version(self.case)
+        as_user(self.olga)
+        out = _body(case_routes.case_version(self.case))
+        self.assertEqual((out["me"], out["here"]), ("olga", ["otto"]))
+
+
+class Versions(Fixture):
+    def patch_case(self, uid, body):
+        as_user(uid)
+        with self.req(body, method="PATCH"):
+            return case_routes.update_case(self.case)
+
+    def test_a_save_over_a_newer_version_is_refused_with_who_and_when(self):
+        v0 = (store.get_case(self.case).get("edit_versions") or {}).get("details", {}).get("v", 0)
+        r1 = self.patch_case(self.olga, {"case_owner": "Olga", "version": v0})
+        self.assertEqual(_status(r1), 200)
+        r2 = self.patch_case(self.otto, {"case_owner": "Otto", "version": v0})
+        self.assertEqual(_status(r2), 409)
+        self.assertEqual((_body(r2)["error"], _body(r2)["by"]), ("conflict", "olga"))
+        self.assertTrue(_body(r2)["at"])
+        self.assertEqual(store.get_case(self.case)["case_owner"], "Olga", "nothing overwritten")
+        r3 = self.patch_case(self.otto, {"case_owner": "Otto", "version": _body(r1)["version"]})
+        self.assertEqual(_status(r3), 200, "after a reload the save goes through")
+
+    def test_a_client_without_a_version_is_not_checked(self):
+        self.assertEqual(_status(self.patch_case(self.olga, {"case_owner": "A"})), 200)
+        self.assertEqual(_status(self.patch_case(self.otto, {"case_owner": "B"})), 200)
+
+    def test_a_refused_save_gives_its_claim_back(self):
+        r = self.patch_case(self.olga, {"case_status": "finished", "version": 0})
+        self.assertEqual(_status(r), 400)
+        self.assertEqual(_status(self.patch_case(self.otto, {"case_owner": "Otto", "version": 0})), 200,
+                         "a failed save is not a change a colleague must reload for")
+
+    def test_sections_are_independent(self):
+        self.patch_case(self.olga, {"case_owner": "Olga", "version": 0})
+        as_user(self.otto)
+        with self.req({"min_severity": "high", "version": 0}):
+            self.assertEqual(_status(case_routes.save_config(self.case)), 200)
+
+    def test_claims_move_the_case_version_with_who(self):
+        self.patch_case(self.olga, {"case_owner": "Olga"})
+        cv = store.get_case(self.case)["case_version"]
+        self.assertEqual((cv["v"], cv["by"]), (1, "olga"))
+        store.bump_case_version(self.case, "otto")
+        self.assertEqual(store.get_case(self.case)["case_version"]["v"], 2)
+
+    def test_any_successful_change_moves_the_case_version_once(self):
+        resp = types.SimpleNamespace(status_code=200)
+        as_user(self.otto)
+        with mock.patch.object(case_routes, "request", _Req(method="POST")):
+            case_routes._bump_after(self.case, "timeline/validate", resp)
+            case_routes._bump_after(self.case, "chat", resp)                 # has its own poll
+            case_routes._bump_after(self.case, "fuse", types.SimpleNamespace(status_code=500))
+        cv = store.get_case(self.case)["case_version"]
+        self.assertEqual((cv["v"], cv["by"]), (1, "otto"))
+        with mock.patch.object(case_routes, "request", _Req(method="GET")):
+            case_routes._bump_after(self.case, "timeline", resp)
+        self.assertEqual(store.get_case(self.case)["case_version"]["v"], 1, "a read is no change")
+
+
+class Attribution(Fixture):
+    def test_timeline_verdict_records_by_and_at_and_the_row_shows_them(self):
+        as_user(self.otto)
+        with mock.patch.object(store, "load_graph", side_effect=RuntimeError), \
+             mock.patch.object(store, "ack_rows"):
+            store.validate_timeline_many(self.case, ["f1"], "false_positive")
+        d = store.get_case(self.case)
+        v = d["timeline_validations"][0]
+        self.assertEqual(v["by"], "otto")
+        self.assertTrue(v["at"])
+        self.assertEqual(d["dispositions"][0]["by"], "otto", "not the old 'operator' placeholder")
+        self.assertEqual(store._verdict_who({"by": "otto", "at": "t"}, "false_positive"),
+                         {"verdict_by": "otto", "verdict_at": "t"})
+        self.assertEqual(store._verdict_who({"by": "operator"}, "known"), {}, "old records show nothing")
+        self.assertEqual(store._verdict_who({"by": "otto"}, "pending"), {})
+
+    def test_a_disposition_records_when(self):
+        as_user(self.adam)
+        store.set_disposition(self.case, "f2", by="adam")
+        disp = store.get_case(self.case)["dispositions"][0]
+        self.assertEqual(disp["by"], "adam")
+        self.assertTrue(disp["at"])
+
+    def test_identity_verdict_and_manual_event_and_evidence(self):
+        as_user(self.olga)
+        store.set_identity_verdict(self.case, ["acct:1"], "compromised", name="bob")
+        self.assertEqual(store.get_case(self.case)["identity_verdicts"][0]["by"], "olga")
+        ev = store.add_manual_timeline_event(self.case, {"title": "GPO push", "ts": "2026-01-01T00:00:00"})
+        self.assertEqual(ev["by"], "olga")
+        as_user(self.otto)
+        store.validate_timeline(self.case, ev["finding_id"], "known")
+        row = store.get_case(self.case)["manual_timeline_events"][0]
+        self.assertEqual(row["by"], "otto", "who set the row's verdict last")
+        import io
+        from services.fusion import case_files
+        mock.patch.object(case_files, "DATA_DIR", os.path.join(_BASE, "case_files")).start()
+        self.addCleanup(mock.patch.stopall)
+        item = case_files.add(self.case, io.BytesIO(b"hello"), "a.txt", name="note", description="d")
+        self.assertEqual(item["added_by"], "otto")
+        as_user(self.adam)
+        item = case_files.update(self.case, item["id"], {"description": "better"})
+        self.assertEqual((item["edited_by"], bool(item["edited_at"])), ("adam", True))
+
+    def test_steering_records_who_changed_it_only_on_a_change(self):
+        as_user(self.otto)
+        store.set_master_prompt(self.case, "focus on the DC")
+        d = store.get_case(self.case)
+        self.assertEqual(d["master_prompt_by"], "otto")
+        as_user(self.adam)
+        store.set_analysis_config(self.case, {"master_prompt": "focus on the DC"})
+        self.assertEqual(store.get_case(self.case)["master_prompt_by"], "otto", "same text: no new author")
+
+    def test_log_lines_name_the_user_and_a_kept_report_its_author(self):
+        as_user(self.otto)
+        store.log_case_event(self.case, "Evidence deleted", "info", "x")
+        self.assertEqual(store.get_case(self.case)["activity_log"][-1]["by"], "otto")
+        as_user(None)
+        store.log_case_event(self.case, "Auto-fuse", "info", "x")
+        self.assertNotIn("by", store.get_case(self.case)["activity_log"][-1])
+        store._GEN_BY[self.case] = "adam"
+        try:
+            self.assertEqual(store.report_author(self.case), "adam", "the Regenerate click, not the worker")
+        finally:
+            store._GEN_BY.pop(self.case, None)
+
 
 class RestrictedCasesStayHidden(Fixture):
-    def test_the_chat_endpoints_go_through_the_case_gate(self):
+    def test_the_new_endpoint_goes_through_the_case_gate(self):
         secret = store.create_case("Secret multi", created_by="olga")
         with mock.patch("services.tool_accounts.request_reconcile"):
             case_access.set_access(secret, True, [], users.get(self.olga))
         try:
-            req = types.SimpleNamespace(endpoint="case.chat_history", view_args={"case_id": secret},
+            req = types.SimpleNamespace(endpoint="case.case_version", view_args={"case_id": secret},
                                         headers={}, cookies={})
             sess = {"uid": self.otto, "user": "otto"}
             self.assertEqual(case_access.check_request(req, sess), "case not found")
@@ -349,7 +482,7 @@ class RestrictedCasesStayHidden(Fixture):
 
     def test_every_new_route_has_a_policy_rule(self):
         from services import access_policy
-        for ep in ("case.chat", "case.chat_history", "case.chat_clear"):
+        for ep in ("case.case_version", "case.chat", "case.chat_history", "case.chat_clear"):
             self.assertIn(ep, access_policy.POLICY)
 
 

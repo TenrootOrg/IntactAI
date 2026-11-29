@@ -492,7 +492,9 @@ def set_disposition(case_id, target, *, verdict="benign", attribution="it_admin"
     None = no watermark (e.g. chat entity dispositions), which stay broad as before."""
     ws = _ws()
     disp = {"target": target, "verdict": verdict, "attribution": attribution,
-            "reason": reason, "scope": scope, "by": by}
+            "reason": reason, "scope": scope,
+            # "operator" was the placeholder before verdicts said who gave them
+            **_attrib(by if by and by != "operator" else None)}
     if watermark:
         disp["watermark"] = watermark
 
@@ -4472,6 +4474,93 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
+# ---- who did it (several analysts work one case at once) ----------------------
+def _actor() -> str:
+    """The signed-in user making this change, or "system": a background thread
+    (auto-fuse, a report worker) or the box itself over loopback. Read from the
+    request, so every writer below records it without each route passing it on."""
+    try:
+        from flask import has_request_context, session
+        if not has_request_context():
+            return "system"
+        from services import users
+        return users.caller_name(session) or "system"
+    except Exception:                      # noqa: BLE001 — attribution never breaks a write
+        return "system"
+
+
+def _attrib(by=None) -> dict:
+    """{by, at} for a record on shared case data. `at` is UTC, like every other
+    stamp on the case; the page shows it in the viewer's time."""
+    return {"by": by or _actor(), "at": _now_iso()}
+
+
+class EditConflict(Exception):
+    """A form was saved over a newer version than the one it loaded."""
+    def __init__(self, stamp):
+        super().__init__("conflict")
+        self.by, self.at = (stamp or {}).get("by"), (stamp or {}).get("at")
+
+
+def bump_case_version(case_id, by=None) -> dict:
+    """One more change to the case, and who made it: the open pages poll this
+    (GET /api/cases/<id>/version) and refresh, or say who changed it."""
+    out = {}
+
+    def _m(det):
+        cur = det.get("case_version") if isinstance(det.get("case_version"), dict) else {}
+        out.update(v=int(cur.get("v") or 0) + 1, **_attrib(by))
+        det["case_version"] = dict(out)
+    _ws().mutate_run_details(case_id, _m)
+    return out
+
+
+def claim_edit(case_id, section, base, by=None) -> dict:
+    """Check-and-take a form's version in ONE locked write: the form sends the
+    version it loaded, and a save over a newer one raises EditConflict(by, at)
+    instead of silently overwriting a colleague's. `base` None = an API caller
+    that sent no version: no check (older clients keep working). Returns the
+    new stamp {v, by, at}; release_edit() puts the old one back when the save
+    itself then fails, so a refused save does not look like a change."""
+    out, clash, prev = {}, {}, {}
+
+    def _m(det):
+        evs = dict(det.get("edit_versions") or {}) if isinstance(det.get("edit_versions"), dict) else {}
+        cur = evs.get(section) if isinstance(evs.get(section), dict) else {}
+        if base is not None and str(base) != str(int(cur.get("v") or 0)):
+            clash.update(cur)
+            return
+        prev.update(cur)
+        out.update(v=int(cur.get("v") or 0) + 1, **_attrib(by))
+        evs[section] = dict(out)
+        det["edit_versions"] = evs
+        cv = det.get("case_version") if isinstance(det.get("case_version"), dict) else {}
+        det["case_version"] = {"v": int(cv.get("v") or 0) + 1, "by": out["by"], "at": out["at"]}
+    if not _ws().mutate_run_details(case_id, _m):
+        raise RuntimeError(f"case details write failed for {case_id}")
+    if clash:
+        raise EditConflict(clash)
+    out["_prev"] = prev
+    return out
+
+
+def release_edit(case_id, section, stamp) -> None:
+    """Undo claim_edit() for a save that did not happen -- only while the stamp
+    is still ours, so a colleague's later save is never rolled back."""
+    def _m(det):
+        evs = det.get("edit_versions") if isinstance(det.get("edit_versions"), dict) else {}
+        cur = evs.get(section) or {}
+        if cur.get("v") == stamp.get("v") and cur.get("by") == stamp.get("by"):
+            if stamp.get("_prev"):
+                evs[section] = stamp["_prev"]
+            else:
+                evs.pop(section, None)
+    try:
+        _ws().mutate_run_details(case_id, _m)
+    except Exception:                      # noqa: BLE001 — at worst one spurious conflict
+        pass
+
+
 # ---- Case Analysis activity log (audit trail — the case has no workflow row) ----
 _CASE_LOG_CAP = 500
 
@@ -4524,6 +4613,9 @@ def log_case_event(case_id, action, status="ok", detail="", detail_max=500, **me
         entry = {"ts": _now_iso() + "Z", "action": act[:180],
                  "status": lvl, "detail": str(detail)[:max(1, int(detail_max or 500))],
                  "scope": sid or _active_scope_id(_d)}
+        _who = _actor()
+        if _who != "system":               # who did it: a delete leaves only this line
+            entry["by"] = _who
         for k, v in (meta or {}).items():
             entry[k] = v
 
@@ -4595,7 +4687,16 @@ def set_branding(case_id, *, customer_name=None, customer_logo_b64=None, tlp=Non
 
 def set_master_prompt(case_id, text) -> None:
     """Hand-set the operator steering brief (works without an LLM)."""
-    _merge_case_details(case_id, {"master_prompt": (text or "").strip()})
+    patch = {"master_prompt": (text or "").strip()}
+    _steering_stamp(case_id, patch)
+    _merge_case_details(case_id, patch)
+
+
+def _steering_stamp(case_id, patch) -> None:
+    """Who last changed the steering (master prompt), when it really changed."""
+    if "master_prompt" in patch and patch["master_prompt"] != (get_case(case_id) or {}).get("master_prompt"):
+        a = _attrib()
+        patch["master_prompt_by"], patch["master_prompt_at"] = a["by"], a["at"]
 
 
 def synthesize_master_prompt(case_id) -> str:
@@ -4941,12 +5042,24 @@ def seconds_since(iso):
 _GEN_SCOPE: dict = {}
 
 
+# case_id -> who started the report run in flight (the Regenerate click), for the
+# kept report's "by" and the colleagues' "Report being generated by X". Same
+# lifetime as _GEN_SCOPE.
+_GEN_BY: dict = {}
+
+
+def report_author(case_id) -> str:
+    """Who a report written now is by: the run's starter, else this request's user."""
+    return _GEN_BY.get(case_id) or _actor()
+
+
 def _release_report_run(case_id, lock) -> None:
     _GEN_SCOPE.pop(case_id, None)
+    _GEN_BY.pop(case_id, None)
     lock.release()
 
 
-def regenerate_report_async(case_id, *, audience=None, use_llm=False) -> dict:
+def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None) -> dict:
     """Kick off regenerate_report() on a background thread and return immediately.
 
     An LLM-narrated report used to be one synchronous request start to finish.
@@ -4980,6 +5093,7 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False) -> dict:
     lock = _report_gen_lock(case_id)
     if not lock.acquire(blocking=False):
         raise ReportGenerationBusy("a report is already being generated for this case")
+    _GEN_BY[case_id] = by or _actor()
 
     if not use_llm:
         # Fast (no model call) — answer from this thread rather than paying for a
@@ -5008,6 +5122,7 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False) -> dict:
     try:
         _merge_case_details(case_id, {"report_generating": True,
                                       "report_generating_started_at": started,
+                                      "report_generating_by": _GEN_BY.get(case_id),
                                       "report_phase": "narrative",
                                       "report_phase_started_at": started,
                                       "report_generation_id": gen_id,
@@ -5041,6 +5156,7 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False) -> dict:
                 if _generation_is_current(case_id, gen_id):
                     _merge_case_details(case_id, {"report_generating": False,
                                                   "report_generating_started_at": None,
+                                                  "report_generating_by": None,
                                                   "report_phase": None,
                                                   "report_phase_started_at": None,
                                                   "report_generation_id": None})
@@ -5420,6 +5536,7 @@ def set_analysis_config(case_id, cfg) -> dict:
               "customer_logo_b64", "master_prompt", "report_altitude"):
         if cfg.get(k) is not None:
             patch[k] = cfg[k]
+    _steering_stamp(case_id, patch)
     if "masking" in cfg:
         mk = cfg.get("masking") or {}
         patch["masking"] = {"enabled": bool(mk.get("enabled")),
@@ -5830,7 +5947,7 @@ def set_identity_verdict(case_id, account_ids, verdict, name="") -> dict:
         kept = [r for r in recs if not (set(ids) & set(r.get("accounts") or []))]
         if verdict:
             kept.append({"accounts": ids, "name": name or ids[0], "verdict": verdict,
-                         "ts": _now_iso()})
+                         "ts": _now_iso(), "by": _actor()})
         return kept
 
     _mutate_list_field(case_id, "identity_verdicts", _mutate)
@@ -5971,6 +6088,7 @@ def identity_view(case_id, d=None) -> dict:
             it["decision_by"] = _dm.shown(d, "compromise")[1] or None   # an earlier model's, until this one answers
         v = _identity_verdict_for(d.get("identity_verdicts"), [a["id"] for a in it["accounts"]])
         it["verdict"] = v["verdict"] if v else None
+        it["verdict_by"], it["verdict_at"] = (v.get("by"), v.get("ts")) if v else (None, None)
         it["findings"] = [{"id": f.id, "title": f.title, "severity": f.severity} for f in fs[:12]]
         it["finding_rows"] = len(fs)
         it["detections"] = len({_detection_name(f) for f in fs})
@@ -6254,8 +6372,9 @@ def validate_timeline_many(case_id, finding_ids, status, notes="", *, fuse=True,
         kept = [v for v in vals if v.get("finding_id") not in set(ids) | drop] + push_v
         if status != "pending":
             kept += [{"finding_id": i, "status": status, "notes": notes,
-                      "watermark": wms.get(i)} for i in ids]
+                      "watermark": wms.get(i), **who} for i in ids]
         return kept
+    who = _attrib()
 
     _mutate_list_field(case_id, "timeline_validations", _mutate)
     # Logged once SAVED (2026-10-21): written before the write, a failed save still
@@ -6295,7 +6414,7 @@ def validate_timeline_many(case_id, finding_ids, status, notes="", *, fuse=True,
                 for i in ids:
                     d = {"target": i, "verdict": "benign", "attribution": attr,
                          "reason": why + (f" — {notes}" if notes else ""), "scope": "case",
-                         "by": "operator"}
+                         **who}
                     if wms.get(i):
                         d["watermark"] = wms[i]
                     rest.append(d)
@@ -6393,7 +6512,7 @@ def add_manual_timeline_event(case_id, event) -> dict:
                       if _TL_LEGACY.get(event.get("status"), event.get("status")) in _TL_STATES
                       else "true_positive"),
            "notes": (event.get("notes") or event.get("description") or "").strip(),
-           "created_at": _now_iso()}
+           "created_at": _now_iso(), **_attrib()}
     _mutate_list_field(case_id, "manual_timeline_events", lambda evs: list(evs) + [row])
     _report_behind(case_id)
     log_case_event(case_id, "Timeline · manual event added", "info",
@@ -6416,6 +6535,7 @@ def _set_manual_event_status(case_id, event_id, status, notes="") -> dict:
         hit = next((e for e in evs if e.get("finding_id") == event_id), None)
         if hit:
             hit["status"] = status
+            hit.update(_attrib())          # by/at = who set the row's verdict last
             if notes:
                 hit["notes"] = notes
             found["hit"] = hit
@@ -6545,8 +6665,15 @@ def _part_rows(r, f, row_v, vrec, row_wm, stale) -> list:
                     "hits": int(p.get("hits") or 1), "host": r.get("host"), "phase": r.get("phase"),
                     "severity": p.get("severity") or r.get("severity"),
                     "artifacts": r.get("artifacts"), "validation": st, "reopened": reopened,
-                    "kind": p.get("kind"), "source": "fusion"})
+                    "kind": p.get("kind"), "source": "fusion", **_verdict_who(v, st)})
     return out
+
+
+def _verdict_who(v, st) -> dict:
+    """Who gave a row's verdict and when; nothing for Pending or an old record."""
+    if not v or st == "pending" or v.get("by") in (None, "", "operator"):
+        return {}
+    return {"verdict_by": v.get("by"), "verdict_at": v.get("at")}
 
 
 def get_timeline(case_id) -> list:
@@ -6597,6 +6724,7 @@ def get_timeline(case_id) -> list:
                 r["reopened"] = True
             else:
                 r["validation"] = st
+            r.update(_verdict_who(v, r["validation"]))
         else:
             r["validation"] = "pending"
         f = fmap.get(fid)
@@ -6633,6 +6761,8 @@ def get_timeline(case_id) -> list:
         row = dict(e)
         row["ts"] = render.fmt_ts(e.get("ts"))     # same display format as findings
         row["validation"] = e.get("status", "true_positive")
+        if e.get("by"):
+            row["verdict_by"], row["verdict_at"] = e["by"], e.get("at")
         row.setdefault("mitre", [])
         rows.append(row)
     rows.sort(key=lambda r: (r.get("ts") or "9999"))
