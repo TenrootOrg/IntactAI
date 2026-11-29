@@ -204,6 +204,9 @@ class EntraId(unittest.TestCase):
         self.assertIn("AADSTS7000215", str(cm.exception))
         self.assertNotIn(SECRET, str(cm.exception))
         self.assertNotIn("Trace ID", str(cm.exception), "first line only")
+        # Reported as a rejected credential, not "no internet" (the word "refused").
+        from services.fusion import llm_sim
+        self.assertEqual(llm_sim._classify_llm_error(cm.exception), "invalid_key")
 
     def test_missing_or_bad_ids_are_refused_before_any_request(self):
         for bad in ({"azure_tenant_id": ""}, {"azure_client_secret": ""},

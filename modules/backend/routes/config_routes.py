@@ -658,6 +658,9 @@ def test_llm_connection():
         from services.fusion import llm_sim
         cls = llm_sim.classify_llm_failure(e)
         friendly = cls["reason"] + (f" {cls['fix']}" if cls["fix"] else "")
+        from services import azure_openai
+        if isinstance(e, (azure_openai.AzureConfigError, azure_openai.EntraRefused)):
+            friendly = str(e)        # what to set, or Microsoft's AADSTS reason: more exact
         return jsonify({
             "success": False, "stage": "prompt", "provider": provider, "mode": mode,
             "elapsed_ms": int((_time.time() - started) * 1000),

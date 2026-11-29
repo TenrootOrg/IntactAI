@@ -50,6 +50,13 @@ class AzureConfigError(ValueError):
     """What the operator has to fix in Settings -> AI (shown as is)."""
 
 
+class EntraRefused(RuntimeError):
+    """Entra ID turned the service principal down. `reason` is read by
+    llm_sim._classify_llm_error: the word "refused" otherwise reads as a
+    connection refused, i.e. "no internet"."""
+    reason = "invalid_key"
+
+
 def base_url(endpoint: str) -> str:
     """The OpenAI-SDK base URL for an Azure OpenAI resource. Accepts what the
     portal shows (https://x.openai.azure.com/), the same with /openai or
@@ -147,7 +154,7 @@ def entra_token(tenant, client_id, secret) -> str:
     if r.status_code != 200 or not body.get("access_token"):
         # Microsoft's own words (AADSTS... codes say exactly what is wrong).
         why = str(body.get("error_description") or body.get("error") or f"HTTP {r.status_code}")
-        raise RuntimeError("Entra ID refused the service principal: " + why.splitlines()[0][:300])
+        raise EntraRefused("Entra ID refused the service principal: " + why.splitlines()[0][:300])
     token = body["access_token"]
     try:
         life = int(body.get("expires_in") or 3600)
