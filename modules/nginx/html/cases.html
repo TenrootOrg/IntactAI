@@ -395,6 +395,9 @@
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<!-- "Changed by X at HH:MM — Refresh": a colleague changed the case while this
+     page holds unsaved input (see _caseChanged). Outside #main: redraws keep it. -->
+<div id="changedbar" style="display:none;position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:9000;background:var(--panel2);border:1px solid var(--acc);border-radius:8px;padding:6px 12px;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.35)"></div>
 <div class="fdback" id="fdback" onclick="closeFindingDetail()"></div>
 <div class="fdetail" id="fdetail"></div>
 <script>
@@ -435,6 +438,44 @@ function _fullTime(ts){
 function whoAt(by, at, verb){
   if(!by && !at) return '';
   return `<span class="whoat" title="${esc((verb||'')+(by?' by '+by:'')+(at?' — '+_fullTime(at):''))}">${by?'by '+esc(by):''}${by&&at?' · ':''}${at?esc(_hhmm(at)):''}</span>`;
+}
+// --- several analysts on one case: live refresh and edit conflicts ---------
+// Has the page anything typed and not saved? Then a colleague's change must not
+// redraw over it: say so instead (banner), and refresh when asked.
+function hasUnsavedInput(){
+  return !!(_cfgDirty || operatorIsTyping() || window._evEdit || window._evAdd || window._dtAdd);
+}
+// What a case-version change means for this page (pure, tested): null nothing
+// new, 'mine' my own save, else {by, at} -- someone else's change.
+function caseVersionChange(cur, info, me){
+  const a=((cur||{}).case_version||{}).v||0, b=((info||{}).case_version||{}).v||0;
+  if(!b || a===b) return null;
+  const by=(info.case_version||{}).by;
+  return (!by || by===me) ? 'mine' : {by, at:(info.case_version||{}).at};
+}
+function changedBanner(id, ch){
+  const bar=document.getElementById('changedbar'); if(!bar) return;
+  if(!ch){ bar.style.display='none'; return; }
+  bar.innerHTML=`Changed by <b>${esc(ch.by)}</b>${ch.at?' at '+esc(_hhmm(ch.at)):''} — <button style="font-size:12px;padding:2px 10px" onclick="refreshChanged('${jsa(id)}')">Refresh</button> <span class="elink" style="margin-left:6px" title="Keep working; refresh later" onclick="changedBanner(null,null)">✕</span>`;
+  bar.style.display='';
+}
+// One tick of the case poll: another analyst changed the case (a verdict,
+// evidence, a setting...). A read-only view refreshes itself; a page with
+// unsaved input says who changed it and waits. Chat and Log follow on their own
+// polls. True = handled (the caller stops there).
+function _caseChangedTick(id, info){
+  const ch=caseVersionChange(curInfo, info, info.me);
+  if(!ch) return false;
+  curInfo.case_version=info.case_version;
+  if(ch==='mine' || ['chat','log'].includes(tab)) return false;
+  if(hasUnsavedInput() || !backgroundRefresh(id, null)) changedBanner(id, ch);
+  return true;
+}
+// The analyst chose to see the colleague's change: what they had typed goes.
+function refreshChanged(id){
+  changedBanner(null,null);
+  _cfgDirty=false; window._evEdit=null; window._evAdd=null; window._dtAdd=null;
+  openCase(id);
 }
 // Who else has the case open (the chat poll and the case poll both report it).
 function _hereSet(list){
@@ -2071,7 +2112,7 @@ function pollReportGen(id){
       // another tab) arrives here as {error}. With no report_written_at in it,
       // that read as "the report changed": a reload and a toast every 5 s.
       if(!info || info.error) return;
-      if(curInfo && curInfo.case_id===id) _hereSet(info.here);
+      _hereSet(info.here);
       // AI settings changed while this case is open — on ANY tab. The Analysis
       // tab used to be the only place a newly working model was noticed, so an
       // operator on the Log saw nothing until they clicked back. The payload
@@ -2092,6 +2133,7 @@ function pollReportGen(id){
         // Not looking at this case any more: a background fuse finishing must
         // not yank the operator off whatever they switched to.
         if(!(curInfo && curInfo.case_id===id)) return;
+        if(_caseChangedTick(id, info)) return;
         const reportWritten = (info.report_written_at||'')!==(curInfo.report_written_at||'');
         // A new report, or a generation that just ended: reload the case (toast
         // only when there is a new report to read). A run that was stopped or

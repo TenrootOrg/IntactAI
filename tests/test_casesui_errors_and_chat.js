@@ -43,7 +43,7 @@ const flush = () => new Promise(r => setTimeout(r, 10));
 
 // doRefusion / regenReport / pollReportGen
 let curInfo = null, tab = 'report', refreshed = [], intervals = [];
-let _genPoll = null, _genPollCase = null, _genPhase = null, _cfgDirty = false;
+let _genPoll = null, _genPollCase = null, _genPhase = null, _cfgDirty = false, _cfgBase = 0;
 const _noHostSelected = () => false, _railCfg = async () => ({});
 const _applyCfgLocally = () => {}, setTab = () => {}, logRefresh = () => {};
 const openCase = () => {}, drawTab = () => {}, patchReportStatus = () => {};
@@ -57,7 +57,7 @@ let chatHist = [], _pendingQ = null, _asking = false, _askCase = null, _chatCase
 // one thread per analyst (stage 2): the old {messages} reply reads as My chat
 let _chatThreads = [], _chatMe = '', _chatSel = null, _chatVer = '', _askThread = null, _chatPoll = null;
 const EARLIER_CHAT = '__earlier__', esc = s => String(s), jsa = s => String(s), _hhmm = s => s;
-const _hereSet = () => {};
+const _hereSet = () => {}, _caseChangedTick = () => false;   // the version tick: case_chat_threads.js
 const SHOW_INVESTIGATE = false;
 const _acInit = () => {};   // the chat autocomplete: tests/case_chat_autocomplete.js
 const loadAiCost = () => {};   // the header's AI spend: tests/case_ai_cost.js
