@@ -57,6 +57,7 @@ def _fake_flask():
     mod.jsonify = lambda body=None, **k: body if body is not None else k
     mod.send_file = lambda *a, **k: None
     mod.request = types.SimpleNamespace(args=_Args())
+    mod.session = {}            # no session: the box itself (case_access.caller_row -> None)
     sys.modules["flask"] = mod
     return mod
 
@@ -169,6 +170,17 @@ class Summary(FleetRouteCase):
         self.assertEqual((4, 6), (body["online"], body["total"]))
         self.assertEqual([("root", 2, 3), ("intact-test", 2, 3)],
                          [(o["name"], o["online"], o["total"]) for o in body["by_org"]])
+
+    def test_a_restricted_cases_org_is_not_listed(self):
+        # G-040: its org name and client count are need-to-know, as in /api/velociraptor/orgs.
+        from unittest import mock
+        from services import case_access
+        cr._org_names = lambda: [("root", "root"), ("OFM5G", "secret-customer")]
+        with mock.patch.object(case_access, "caller_row", return_value={"username": "ann", "role": "operator"}), \
+                mock.patch.object(case_access, "denied_orgs", return_value={"OFM5G"}):
+            body = cr.get_clients_summary()
+        self.assertEqual(["root"], [o["name"] for o in body["by_org"]])
+        self.assertEqual((2, 3), (body["online"], body["total"]))
 
     def test_cached_for_30s_then_refetched(self):
         cr.get_clients_summary()

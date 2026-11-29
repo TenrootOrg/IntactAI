@@ -73,8 +73,11 @@ def get_azure_status():
             azure_config.get('client_secret')
         )
 
+        # The module off (o365rc not installed): the page said Ready and offered
+        # Offline Analysis while every upload was refused as disabled (C-089).
+        enabled = is_module_enabled('o365rc')
         return jsonify({
-            'status': 'ready' if rules_valid else 'partial',
+            'status': 'disabled' if not enabled else 'ready' if rules_valid else 'partial',
             'sigma_rules': {
                 'available': rules_valid,
                 'message': rules_msg
@@ -84,8 +87,8 @@ def get_azure_status():
                 'tenant_id': azure_config.get('tenant_id', '')[:8] + '...' if azure_config.get('tenant_id') else None
             },
             'capabilities': {
-                'online_mode': has_credentials,
-                'offline_mode': True  # Always available
+                'online_mode': enabled and has_credentials,
+                'offline_mode': enabled
             }
         })
     except Exception as e:
@@ -160,12 +163,20 @@ def upload_custom_azure_rule():
             f = request.files['file']
             filename = f.filename or 'custom_rule.yml'
             content = f.read().decode('utf-8', errors='replace')
+            overwrite = request.form.get('overwrite') == '1'
         else:
             data = request.get_json(silent=True) or {}
             filename = data.get('filename') or 'custom_rule.yml'
             content = data.get('content') or ''
+            overwrite = data.get('overwrite') is True
         if not content.strip():
             return jsonify({'error': 'No rule content provided'}), 400
+        # A file of the same name replaced the existing rule silently -- maybe a
+        # colleague's (C-090). Ask first: 409 unless the upload says overwrite.
+        from services.azure.sigma_runner import _custom_rules_path
+        safe = secure_filename(filename) or ''
+        if safe and not overwrite and os.path.exists(os.path.join(_custom_rules_path('azure'), safe)):
+            return jsonify({'error': f"A custom rule named {safe} already exists.", 'exists': safe}), 409
         success, msg = save_custom_rule('azure', filename, content)
         if not success:
             return jsonify({'error': msg}), 400
@@ -396,7 +407,7 @@ def upload_logs():
     Returns run_id for subsequent analysis.
     """
     if not is_module_enabled('o365rc'):
-        return jsonify({"error": "Azure module is not enabled. Enable it in config.yaml and rebuild the backend."}), 400
+        return jsonify({"error": "The Microsoft 365 module is not installed on this appliance."}), 400
     try:
         if 'files' not in request.files and 'file' not in request.files:
             return jsonify({'error': 'No files provided'}), 400
@@ -585,7 +596,9 @@ def analyze_offline():
     }
     """
     try:
-        data = request.json or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):      # a non-JSON body was a 500 (G-069)
+            return jsonify({'error': 'A JSON body is required'}), 400
         run_id = data.get('run_id')
         from flask import session
         from services import case_access

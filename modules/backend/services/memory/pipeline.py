@@ -1058,10 +1058,19 @@ def run_memory_pipeline(
             log("pipeline: acquire — dispatching Windows.Memory.Acquisition", "info")
             overrides: dict[str, Any] = {}
             if blueprint:
+                # Stored values go into the acquisition VQL (Compression='...'): a
+                # row saved before blueprint validation can hold anything, so read
+                # them as clamped whole numbers / a plain word; an unusable number
+                # leaves the acquire's own default.
+                from services.vql_safety import stored_number, stored_word
                 bp_settings = (blueprint.get("settings") or {})
-                for k in ("max_bytes", "cpu_limit", "compression"):
+                for k in ("max_bytes", "cpu_limit"):
                     if bp_settings.get(k) is not None:
-                        overrides[k] = bp_settings[k]
+                        n = stored_number(bp_settings, k, None)
+                        if n is not None:
+                            overrides[k] = n
+                if bp_settings.get("compression") is not None:
+                    overrides["compression"] = stored_word(bp_settings, "compression", "None")
             if _to.get("cpu_limit"):
                 overrides["cpu_limit"] = int(_to["cpu_limit"])   # the run's own value wins
             def _on_dispatched(fid: str, dst: str) -> None:

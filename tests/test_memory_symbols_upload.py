@@ -259,14 +259,14 @@ class TheUploadIsLogged(unittest.TestCase):
             with open(path, "wb") as fh:
                 fh.write(self._d)
 
-    def post(self, file=None, add=None, args=None, enabled=True):
+    def post(self, file=None, add=None, args=None, enabled=True, length=None):
         ev, test = [], self
         runs = {"n": 0}
 
         query = args if args is not None else {"name": "windows.zip", "size": "880803840"}
 
         class Req:
-            args, content_length = query, 0
+            args, content_length = query, length       # None: a streamed body, no length
 
             @property
             def files(self):
@@ -285,6 +285,12 @@ class TheUploadIsLogged(unittest.TestCase):
             exec(self.FN, ns)
             out = ns["upload_memory_symbol"]()
         return out, ev
+
+    def test_an_empty_post_is_refused_without_a_run(self):
+        # G-074: an empty POST left a failed "Symbol table upload" run behind.
+        out, ev = self.post(length=0)
+        self.assertEqual(out[1], 400)
+        self.assertFalse([e for e in ev if e[0] == "create"])
 
     def test_a_run_is_created_before_the_file_is_read_and_ends_completed(self):
         def add(tmp, name, dumps, log=None):

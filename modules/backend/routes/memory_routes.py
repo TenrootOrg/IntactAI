@@ -19,7 +19,7 @@ from typing import Any
 
 from flask import Blueprint, jsonify, request
 
-from routes.blueprint_routes import _refuse_default_write
+from routes.blueprint_routes import _clean_blueprint, _refuse_default_write
 from services.file_storage_service import get_workflow as file_get_workflow
 from services.memory import pipeline as memory_pipeline
 from services.memory.upload_extract import (
@@ -100,6 +100,10 @@ def _resolve_dump_path(raw: str) -> tuple[bool, str]:
     import os
     if not raw:
         return False, "dump_path is required"
+    if os.sep not in raw:
+        # A kept image's bare name: the listing no longer sends the browser the
+        # volume's internal path (G-076). A full path still works for API callers.
+        raw = os.path.join(_DUMPS_DIR, "raw_memory", raw)
     real = os.path.realpath(raw)
     root = os.path.realpath(_DUMPS_DIR)
     if real != root and not real.startswith(root + os.sep):
@@ -740,6 +744,22 @@ def _hidden_cases() -> set:
     return case_access.hidden_case_ids(case_access.caller_row(session))
 
 
+def _active_case_id():
+    """The case the page is working in: every /api fetch sends it as X-Case-Id,
+    a plain link carries the intact_case cookie (js/active-case.js)."""
+    return (request.headers.get("X-Case-Id") or request.cookies.get("intact_case") or "").strip() or None
+
+
+def _case_names() -> dict:
+    """case_id → case name, for saying WHICH case kept an image."""
+    try:
+        from services.storage.workflow_store import load_workflows
+        return {w.get("run_id"): w.get("name") for w in load_workflows() or []
+                if w.get("automation_type") == "case"}
+    except Exception:                        # noqa: BLE001 — labels are a nicety
+        return {}
+
+
 def _dump_origins() -> dict:
     """Map dump path → the run that produced it, for the listing's labels."""
     origins = {}
@@ -840,10 +860,18 @@ def list_memory_dumps():
     except Exception as e:                   # noqa: BLE001 — never hide the list over it
         print(f"[MEMORY] legacy image move failed: {e}", flush=True)
     hidden = _hidden_cases()
+    names = _case_names()
     out = []
     for d in raw_store.listing(_DUMPS_DIR):
-        d["origin"] = d.get("origin") or origins.get(d["path"])
-        if (d["origin"] or {}).get("case_id") not in hidden:     # a restricted case's image
+        # The image's own record says which host/run; only the run row knows the
+        # CASE. Merged, because the record alone (every image since raw_memory/)
+        # carries no case_id -- so a restricted case's image was listed to all.
+        o = dict(origins.get(d.pop("path")) or {})
+        o.update(d.get("origin") or {})
+        if o.get("case_id"):
+            o["case_name"] = names.get(o["case_id"]) or o["case_id"]
+        d["origin"] = o or None
+        if o.get("case_id") not in hidden:     # a restricted case's image
             out.append(d)
     total = sum(d["size_bytes"] for d in out)
     return jsonify({"dumps": out, "count": len(out), "total_bytes": total})
@@ -878,6 +906,11 @@ def upload_memory_symbol():
     # changes the appliance's symbol library, not a case. Created BEFORE the body
     # is read (nginx streams this route), so the run shows while the file is still
     # arriving; the page sends the name and size in the query for that.
+    # An empty POST left a failed "Symbol table upload" run behind (G-074). Only an
+    # explicit 0: a streamed body may arrive without a length at all.
+    if request.content_length == 0:
+        return jsonify({"error": "No file arrived — choose a file and upload again."}), 400
+
     def _mb(n):
         return f"{int(n or 0) / 1048576:.1f} MB"
     hint = os.path.basename((request.args.get("name") or "").strip())[:200]
@@ -947,6 +980,16 @@ def remove_memory_dump(name):
                                  "or stop it, then remove the image."}), 409
     from flask import session
     from services import users as _users
+    # The volume is shared: an Operator in one case could delete the image
+    # another case kept as evidence (C-069). Only the case that kept it, or an
+    # Admin, may. An image whose case is unknown counts as another case's.
+    owner = next((o.get("case_id") for p, o in _dump_origins().items()
+                  if os.path.basename(p) == os.path.basename(target) and o.get("case_id")), None)
+    if (owner is None or owner != _active_case_id()) and not _users.caller_has(session, _users.ADMIN):
+        kept_by = _case_names().get(owner) or owner
+        return jsonify({"error": (f"This image was kept by case \"{kept_by}\"" if kept_by
+                                  else "This image's case is not known")
+                                 + " — only an Admin can remove it from another case."}), 403
     # caller_name: the signed-in user, or an API token's user (no session then).
     who = (_users.caller_name(session) if (session.get("user") or _users.request_identity()) else None) \
         or request.headers.get("X-Forwarded-For") or request.remote_addr
@@ -1014,9 +1057,9 @@ def list_memory_blueprints():
 
 @memory_bp.route("/api/memory/blueprints", methods=["POST"])
 def create_memory_blueprint():
-    data = request.get_json(silent=True) or {}
-    if not data.get("name"):
-        return jsonify({"error": "name is required"}), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON body is required"}), 400
     # Every write must have a real id — without this, save_blueprint()
     # inserts (id=NULL, ...), the follow-up get-by-id lookup finds nothing,
     # and the route returns {"blueprint": null} with a 201 while silently
@@ -1032,7 +1075,12 @@ def create_memory_blueprint():
     refused = _refuse_default_write(get_blueprint(_BLUEPRINT_TYPE, data["id"]))
     if refused:
         return refused
-    data["is_default"] = False
+    # The same rules as /api/blueprints/memory: this door stored the body as it
+    # came, so a cpu_limit of 500 or a text max_bytes reached the acquisition VQL.
+    fields, refused = _clean_blueprint(data, 'memory', lambda: list_blueprints(_BLUEPRINT_TYPE), data["id"])
+    if refused:
+        return refused
+    data = {"id": data["id"], "is_default": False, **fields}
     bp = save_blueprint(_BLUEPRINT_TYPE, data)
     # A failed save must not report 201. save_blueprint swallows storage errors
     # and returns falsy (it logs "[STORAGE] Error saving ..."), so this returned
@@ -1056,10 +1104,17 @@ def update_memory_blueprint(bp_id):
     refused = _refuse_default_write(existing)
     if refused:
         return refused
-    data = request.get_json(silent=True) or {}
-    data["id"] = bp_id
-    data["is_default"] = False
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "A JSON body is required"}), 400
+    fields, refused = _clean_blueprint(data, 'memory', lambda: list_blueprints(_BLUEPRINT_TYPE),
+                                       bp_id, existing.get("name") or "")
+    if refused:
+        return refused
+    data = {"id": bp_id, "is_default": False, "created_at": existing.get("created_at"), **fields}
     bp = save_blueprint(_BLUEPRINT_TYPE, data)
+    if not bp:
+        return jsonify({"error": "Failed to save blueprint"}), 500
     return jsonify({"blueprint": bp})
 
 
@@ -1068,7 +1123,9 @@ def delete_memory_blueprint(bp_id):
     # Mirrors /api/blueprints/memory/<id>: a default re-seeds on boot, so a
     # delete would only "work" until the next restart.
     existing = get_blueprint(_BLUEPRINT_TYPE, bp_id)
-    if existing and existing.get("is_default"):
+    if not existing:                # the store's DELETE says True for no row at all (G-072)
+        return jsonify({"error": "blueprint not found"}), 404
+    if existing.get("is_default"):
         return jsonify({"error": "Cannot delete default blueprints"}), 400
     ok = delete_blueprint(_BLUEPRINT_TYPE, bp_id)
     if not ok:

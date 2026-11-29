@@ -21,6 +21,7 @@ class TusUploader {
      * @param {Function} options.onProgress - Progress callback: (info) => {}
      * @param {Function} options.onSuccess - Success callback: (upload) => {}
      * @param {Function} options.onError - Error callback: (error) => {}
+     * @param {Function} options.onAccepted - The server accepted the upload (tusd gave it an id): () => {}
      */
     constructor(options = {}) {
         this.endpoint = '/api/uploads/';
@@ -38,6 +39,10 @@ class TusUploader {
         // blocked it, or Stop aborted it. Without it callers' busy flags stayed
         // set (memory "Uploading…" button greyed out until a reload).
         this.onCancel = options.onCancel || (() => {});
+        // Callers that leave the page once the upload is going wait for this, not
+        // for upload() to return: a refused file (wrong type) used to say "Upload
+        // started" and switch tabs, leaving the refusal on the page left behind (C-074).
+        this.onAccepted = options.onAccepted || (() => {});
 
         this.currentUpload = null;
         this._startTime = null;
@@ -120,13 +125,26 @@ class TusUploader {
             onError: (error) => {
                 if (this._registeredId) TusUploader._active.delete(this._registeredId);
                 console.error('[TusUploader] Upload error:', error);
+                // The server's own words ("Memory images must be one of: .raw, ..."),
+                // not tus's "unexpected response while creating upload, ... url: ...".
+                const res = error && error.originalResponse;
+                let body = res && res.getBody ? String(res.getBody() || '').trim() : '';
+                try { body = JSON.parse(body).error || body; } catch (e) { /* plain text */ }
+                if (body && res.getStatus() >= 400 && res.getStatus() < 500 && body.length < 500 && !body.startsWith('<')) {
+                    try { error.message = body; } catch (e) { /* read-only: keep tus's */ }
+                }
                 this.onError(error);
             },
 
             // Register as soon as tusd assigns the id, not on the first progress
             // event: a Stop in the gap between the POST and the first chunk
             // otherwise found nothing to abort.
-            onUploadUrlAvailable: () => this._registerActive(upload),
+            onUploadUrlAvailable: () => {
+                this._registerActive(upload);
+                // Case work filed in Default: say so (D-051), like a fetch launch.
+                if (this.systemGuard && window.ActiveCase && window.ActiveCase.warnIfDefault) window.ActiveCase.warnIfDefault();
+                this.onAccepted();
+            },
 
             onProgress: (bytesUploaded, bytesTotal) => {
                 // Register by tus upload id the first time the server has
@@ -168,7 +186,12 @@ class TusUploader {
                 const status = err && err.originalResponse && err.originalResponse.getStatus
                     ? err.originalResponse.getStatus() : 0;
                 if (status === 401 || status === 403) return false;
-                // Retry on network errors
+                // A refusal (400 wrong file type, 413 too big, ...) answers the same
+                // every time: retrying it 5 times kept the operator waiting ~19 s for
+                // the error and the Upload button disabled meanwhile (C-071, C-072).
+                // 409/423 are tus's own "try again" answers (tus-js-client's default).
+                if (status >= 400 && status < 500 && status !== 409 && status !== 423) return false;
+                // Retry on network errors and 5xx
                 return true;
             },
 

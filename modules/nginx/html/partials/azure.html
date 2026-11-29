@@ -50,11 +50,23 @@
                          const file = event.target.files[0];
                          if (!file) return;
                          this.customRulesUploading = true;
-                         const formData = new FormData();
-                         formData.append('file', file);
+                         const send = (overwrite) => {
+                             const formData = new FormData();
+                             formData.append('file', file);
+                             if (overwrite) formData.append('overwrite', '1');
+                             return fetch('/api/azure/rules/custom', { method: 'POST', body: formData });
+                         };
                          try {
-                             const r = await fetch('/api/azure/rules/custom', { method: 'POST', body: formData });
-                             const d = await r.json();
+                             let r = await send(false);
+                             let d = await r.json();
+                             // Same name as an existing rule (maybe a colleague's): ask, never replace silently.
+                             if (r.status === 409 && d.exists) {
+                                 if (!confirm(`A custom rule named ${d.exists} already exists. Replace it?`)) {
+                                     this.customRulesUploading = false; event.target.value = ''; return;
+                                 }
+                                 r = await send(true);
+                                 d = await r.json();
+                             }
                              if (!r.ok) {
                                  alert('Rule upload failed: ' + (d.error || 'unknown error'));
                              } else {
@@ -195,7 +207,7 @@
                      :class="azureStatus?.status === 'ready' ? 'bg-green-900/30 border border-green-700' : 'bg-yellow-900/30 border border-yellow-700'">
                     <div class="flex items-center gap-2 text-sm">
                         <span :class="azureStatus?.status === 'ready' ? 'text-green-400' : 'text-yellow-400'"
-                              x-text="azureStatus?.status === 'ready' ? 'Ready' : 'Partial Setup'"></span>
+                              x-text="azureStatus?.status === 'ready' ? 'Ready' : azureStatus?.status === 'disabled' ? 'Not installed on this appliance' : 'Partial Setup'"></span>
                         <span class="text-gray-400">|</span>
                         <span class="text-gray-400">SIGMA Rules: <span :class="azureStatus?.sigma_rules?.available ? 'text-green-400' : 'text-red-400'" x-text="azureStatus?.sigma_rules?.available ? 'Available' : 'Not Found'"></span></span>
                         <span class="text-gray-400">|</span>
@@ -266,7 +278,7 @@
                             <label class="block text-sm font-medium text-gray-300 mb-2">Blueprint</label>
                             <select x-model="azureBlueprint" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white">
                                 <template x-for="bp in azureBlueprints" :key="bp.id">
-                                    <option :value="bp.id" x-text="bp.name"></option>
+                                    <option :value="bp.id" x-text="bp.name" :selected="bp.id === azureBlueprint"></option>
                                 </template>
                             </select>
 

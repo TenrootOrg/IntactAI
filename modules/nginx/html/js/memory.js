@@ -160,7 +160,7 @@ document.addEventListener('alpine:init', () => {
                 this.dumps = (j && j.dumps) || [];
                 // A dump can be purged between loads — don't leave a stale
                 // selection pointing at a file that is gone.
-                if (!this.dumps.some(d => d.path === this.selectedDump)) this.selectedDump = '';
+                if (!this.dumps.some(d => d.name === this.selectedDump)) this.selectedDump = '';
             } catch (_) {
                 this.dumps = [];
             } finally {
@@ -246,16 +246,29 @@ document.addEventListener('alpine:init', () => {
                     this.symMsg = 'Upload failed: ' + ((error && error.message) || error);
                 },
                 onCancel: () => { this.symUploading = false; this.symMsgOk = false; this.symMsg = 'Upload stopped.'; },
+                // Only once the server took it: a refused file used to say "Upload
+                // started" and leave for Settings, its refusal left behind (C-074).
+                onAccepted: () => {
+                    this.symMsgOk = true;
+                    this.symMsg = 'Upload started — follow it in Settings → Actions.';
+                    setTimeout(() => { try { window.ActiveCase.gotoSystemWorkflows(); } catch (e) { /* stay here */ } }, 600);
+                },
             });
             uploader.upload(f);
             input.value = '';
             this.symMsgOk = true;
-            this.symMsg = 'Upload started — follow it in Settings → Actions.';
-            setTimeout(() => { try { window.ActiveCase.gotoSystemWorkflows(); } catch (e) { /* stay here */ } }, 600);
+            this.symMsg = 'Sending…';
         },
 
         async removeDump(d) {
-            if (!confirm(`Delete ${d.name} (${this.dumpLabel(d)})?\n\nThe image is removed from the appliance. `
+            // Say WHICH case kept it: the volume is shared, and 19 images all named
+            // kcore-slice.raw looked alike from every case (C-069).
+            const o = d.origin || {};
+            const active = (window.ActiveCase && window.ActiveCase.get()) || '';
+            const owner = o.case_id ? `Kept by case "${o.case_name || o.case_id}"`
+                                       + (o.case_id === active ? ' (the active case).' : ' — NOT the active case; only an Admin can remove it.')
+                                    : 'The case that kept it is not known; only an Admin can remove it.';
+            if (!confirm(`Delete ${d.name} (${this.dumpLabel(d)})?\n\n${owner}\n\nThe image is removed from the appliance. `
                          + 'Analyses already done keep their results.')) return;
             try {
                 const r = await fetch('/api/memory/dumps/' + encodeURIComponent(d.name), { method: 'DELETE' });
@@ -338,10 +351,26 @@ document.addEventListener('alpine:init', () => {
                 this.lastStatus = 'CPU (%) must be a whole number between 1 and 100';
                 return;
             }
+            // Out-of-range timeouts were dropped (-5) or sent as typed (999999) past the
+            // field's own 60..86400 (C-065): refuse them like the CPU.
+            for (const [v, what] of [[this.acquireTimeoutS, 'Acquire timeout'], [this.pluginTimeoutS, 'Plugin timeout'],
+                                     [this.yarascanTimeoutS, 'YARA scan timeout']]) {
+                if (v === null || v === undefined || v === '') continue;
+                if (!Number.isInteger(Number(v)) || Number(v) < 60 || Number(v) > 86400) {
+                    this.lastStatus = `${what} must be a whole number of seconds between 60 and 86400 (or empty for the default)`;
+                    return;
+                }
+            }
+            const c = (memoryClientManager && memoryClientManager.getClient(this.selectedClient)) || {};
+            // Windows.Memory.Acquisition runs on Windows only: a Linux client was sent
+            // the flow without a word and the run came back empty (C-064).
+            if (c.os && !/windows/i.test(c.os)) {
+                this.lastStatus = `${c.hostname || this.selectedClient} runs ${c.os}: memory acquisition is Windows-only. Upload an image taken on that host instead.`;
+                return;
+            }
             this.dispatching = true;
             this.lastStatus = '';
             try {
-                const c = (memoryClientManager && memoryClientManager.getClient(this.selectedClient)) || {};
                 // The selected row carries its hostname too — the lookup above came
                 // back empty once and the run was named after the client id.
                 const row = document.querySelector('#memory-client-list input:checked');
@@ -357,12 +386,9 @@ document.addEventListener('alpine:init', () => {
                 // Only send timeouts the operator actually overrode —
                 // sending nulls / zeros would defeat the server-side
                 // "fall back to default" path.
-                if (this.acquireTimeoutS && this.acquireTimeoutS > 0)
-                    body.acquire_flow_timeout_s = this.acquireTimeoutS;
-                if (this.pluginTimeoutS && this.pluginTimeoutS > 0)
-                    body.plugin_timeout_s = this.pluginTimeoutS;
-                if (this.yarascanTimeoutS && this.yarascanTimeoutS > 0)
-                    body.yarascan_timeout_s = this.yarascanTimeoutS;
+                if (this.acquireTimeoutS) body.acquire_flow_timeout_s = Number(this.acquireTimeoutS);
+                if (this.pluginTimeoutS) body.plugin_timeout_s = Number(this.pluginTimeoutS);
+                if (this.yarascanTimeoutS) body.yarascan_timeout_s = Number(this.yarascanTimeoutS);
 
                 const r = await fetch('/api/memory/run', {
                     method: 'POST',
@@ -456,23 +482,25 @@ document.addEventListener('alpine:init', () => {
                     Alpine.store('workflows')?.load?.();
                 },
                 onError: (error) => {
-                    // The operator is on the Workflows tab by now — an alert is
-                    // the only thing that reaches them there. Same as the
-                    // Velociraptor import.
+                    // A refusal (wrong file type) arrives before onAccepted, while the
+                    // operator is still here; a later failure finds them on Workflows,
+                    // where an alert is what reaches them. Same as the Velociraptor import.
                     this.uploading = false;
                     alert(`Memory upload failed: ${(error && error.message) || error}`);
                 },
                 // System-guard block or Workflows Stop: neither reaches onError.
                 onCancel: () => { this.uploading = false; },
+                // Follow the work, like the Velociraptor import does -- once the
+                // server accepted it (C-071: a refused .txt switched to Workflows and
+                // the refusal came ~19 s later, after five retries). The upload keeps
+                // running after the tab switch; the tusd hook's run row carries the
+                // progress, the log and the terminal state.
+                onAccepted: () => {
+                    this.uploadFile = null;
+                    if (Alpine.store('app')?.switchTab) Alpine.store('app').switchTab('workflows');
+                },
             });
             uploader.upload(this.uploadFile);
-
-            // Follow the work, like the Velociraptor import does. The upload
-            // keeps running after the tab switch — the run row is created by
-            // the tusd hook before the first chunk lands, and carries the
-            // progress, the log and the terminal state.
-            this.uploadFile = null;
-            if (Alpine.store('app')?.switchTab) Alpine.store('app').switchTab('workflows');
         },
 
     });

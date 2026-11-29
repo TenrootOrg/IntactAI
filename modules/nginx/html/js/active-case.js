@@ -54,7 +54,13 @@
     const go = function (reason) {
       if (_redirecting) return;
       _redirecting = true;
-      const q = reason ? ('?reason=' + encodeURIComponent(reason)) : '';
+      // A page that WAS signed in lost its session: "signed out", not a bare
+      // first-visit form; and come back to the tab it was on (A-166/B-065).
+      const acc = window.IntactAccess;
+      if ((!reason || reason === 'none') && acc && acc.status && acc.status.authenticated) reason = 'signed_out';
+      let q = reason ? ('?reason=' + encodeURIComponent(reason)) : '';
+      const h = location.hash || '';
+      if (/^#[A-Za-z0-9_-]{1,64}$/.test(h)) q += (q ? '&' : '?') + 'next=' + encodeURIComponent(h);
       try { location.replace('/login.html' + q); }
       catch (e) { location.href = '/login.html' + q; }
     };
@@ -188,6 +194,14 @@
         var sw = resp.headers.get('X-Active-Case');
         if (sw && get() !== sw) set(sw);
       } catch (e) { /* header unreadable — ignore */ }
+      // A launch that made a run while the active case is Default: say so. The
+      // active case is per browser, so a second machine starts in Default and its
+      // collections landed there unnoticed (D-051, decision 12).
+      if (resp.ok && _isPost(input, init)) {
+        resp.clone().json().then(function (d) {
+          if (d && (d.run_id || (d.run_ids && d.run_ids.length))) warnIfDefault();
+        }).catch(function () { /* not JSON: not a launch */ });
+      }
 
       if (resp.status !== 409) return resp;
       // FALLBACK: a route that still lets the WorkspaceError 409 through (e.g.
@@ -223,6 +237,24 @@
     });
   };
 
+  function _isPost(input, init) {
+    var m = (init && init.method) || (typeof input !== 'string' && input && input.method) || 'GET';
+    return String(m).toUpperCase() === 'POST';
+  }
+
+  // Warn once a minute at most; only in the dashboard (the Case Analysis iframe
+  // works on the case in its URL, not the active one).
+  let _defaultWarnedAt = 0;
+  function warnIfDefault() {
+    if (window.top !== window || Date.now() - _defaultWarnedAt < 60000) return;
+    _ensureDefaultCaseId().then(function (def) {
+      if (!def || get() !== def) return;
+      _defaultWarnedAt = Date.now();
+      window.dispatchEvent(new CustomEvent('show-toast', { detail: { type: 'warning', title: 'Filed in the Default case',
+        message: 'This run went to Default. To file runs in an investigation, pick its case in the top bar first.' } }));
+    }).catch(function () {});
+  }
+
   // --- helpers --------------------------------------------------------------
   // These three use the PRISTINE `_fetch` deliberately (bootstrap runs before
   // an active case exists, and the 409 retry must not re-enter itself), which
@@ -234,14 +266,20 @@
     return false;
   }
 
+  // The last list the server gave: a failed or aborted /api/cases (busy box,
+  // a 499 on navigation) turned into [] and the top bar said "Case: —" with no
+  // retry (B-063). On failure the last good list stands in.
+  let _lastCases = null;
   async function listCases() {
     try {
       const r = await _fetch('/api/cases');
       if (await _guard401(r)) return [];
+      if (!r.ok) return _lastCases || [];
       const d = await r.json();
+      if (Array.isArray(d.cases)) _lastCases = d.cases;
       return d.cases || [];
     }
-    catch (e) { return []; }
+    catch (e) { return _lastCases || []; }
   }
 
   // Cache the System workspace id so the proactive guard below is cheap on repeat
@@ -309,8 +347,10 @@
 
   // On load: make sure we have a valid active case. If unset/stale, pick the Default.
   async function ensureActiveCase() {
-    let id = get();
     const cases = await listCases();
+    // Read AFTER the await: a case picked while /api/cases was slow was
+    // overwritten with Default (B-080: a schedule filed in Default).
+    let id = get();
     const ids = cases.map(c => c.case_id);
     if (!id || ids.indexOf(id) === -1) {
       const def = cases.find(c => c.is_default) || cases[0];
@@ -323,7 +363,7 @@
 
   /**
    * Render a compact "Active case ▾" dropdown into `el`. Changing it persists the
-   * selection and reloads so every case-scoped view refreshes. A "＋ New case" entry
+   * selection and reloads so every case-scoped view refreshes. A "+ New case" entry
    * quick-creates one; "Manage…" opens the management page.
    */
   async function renderCaseSelector(el, opts) {
@@ -335,7 +375,7 @@
     el.innerHTML =
       `<span style="font-size:12px;color:var(--muted,#8b949e)">Case</span>
        <select class="ac-select" style="width:auto;min-width:160px">${options}
-         <option value="__new__" data-needs="write">＋ New case…</option></select>
+         <option value="__new__" data-needs="write">+ New case…</option></select>
        ${opts.manageLink === false ? '' :
         '<a href="/cases.html" title="Manage cases" style="font-size:12px">Manage</a>'}
        <span class="ac-org" style="font-size:12px;color:var(--muted,#8b949e)" title="The case's Velociraptor org: everything this case does in Velociraptor runs there. Change it by editing the case.">Org <b style="color:inherit;font-weight:600">${escapeHtml((cases.find(c => c.case_id === id) || {}).velo_org || 'root')}</b></span>`;
@@ -417,7 +457,7 @@
     setTimeout(fire, 400);
   }
 
-  window.ActiveCase = { get, set, listCases, createCase, deleteCase, ensureActiveCase,
+  window.ActiveCase = { get, set, listCases, createCase, deleteCase, ensureActiveCase, warnIfDefault,
                         renderCaseSelector, gotoSystemWorkflows, blockIfSystem };
 })();
 

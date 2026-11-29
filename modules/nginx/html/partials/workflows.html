@@ -14,17 +14,24 @@
                                         @change="$store.workflows.applyFilter()"
                                         class="h-10 bg-gray-800 border border-gray-600 rounded-lg px-3 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     <option value="">All Types</option>
-                                    <option value="aws_scan">AWS Scan</option>
-                                    <option value="azure_scan">Microsoft 365 Scan</option>
-                                    <option value="agentic">Agentic</option>
-                                    <option value="timesketch">TimeSketch</option>
+                                    <!-- Every type a case's list holds (B-033): Agentic matched only the
+                                         pre-migration alias (0 runs) and Maintenance is a System run, so
+                                         collector, memory and upload runs could not be filtered at all. -->
+                                    <option value="velociraptor_collection">Velociraptor Collection</option>
                                     <option value="velociraptor_hunt">Velociraptor Hunt</option>
+                                    <option value="velociraptor_upload">Velociraptor Upload</option>
                                     <option value="velociraptor_offline_collector">Offline Collector</option>
                                     <option value="velociraptor_offline_import">Offline Import</option>
                                     <option value="velociraptor_adopt">Adopted Collection</option>
+                                    <option value="memory">Memory</option>
+                                    <option value="memory_batch">Memory Batch</option>
+                                    <option value="timesketch">TimeSketch</option>
+                                    <option value="timesketch_upload">TimeSketch Upload</option>
+                                    <option value="aws_scan">AWS Scan</option>
+                                    <option value="azure_scan">Microsoft 365 Scan</option>
+                                    <option value="external_log">External Log</option>
                                     <option value="case_export">Case Export</option>
                                     <option value="case_import">Case Import</option>
-                                    <option value="maintenance">Maintenance</option>
                                 </select>
                             </div>
                         </div>
@@ -42,7 +49,9 @@
                                     <th class="px-6 py-4 font-medium">Status</th>
                                     <th class="px-6 py-4 font-medium">Progress</th>
                                     <th class="px-6 py-4 font-medium">Started</th>
-                                    <th class="px-6 py-4 font-medium">Actions</th>
+                                    <!-- Sticky right: at 1024-1440 px Stop / View Logs sat off-screen behind the
+                                         table's own scrollbar (B-061, C-105). -->
+                                    <th class="px-6 py-4 font-medium bg-gray-900" style="position:sticky;right:0">Actions</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-gray-700 text-sm">
@@ -58,7 +67,7 @@
                                 <template x-for="run in $store.workflows.runs" :key="run.id">
                                     <tr class="hover:bg-gray-700/40 transition-colors">
                                         <td class="px-6 py-4">
-                                            <span :class="$store.workflows.getTypeColor(run.type) + ' px-3 py-1 rounded-full text-xs font-semibold uppercase'" x-text="run.type || 'system'"></span>
+                                            <span :class="$store.workflows.getTypeColor(run.type) + ' px-3 py-1 rounded-full text-xs font-semibold uppercase'" x-text="(run.type || 'system').replace(/_/g, ' ')"></span>
                                         </td>
                                         <td class="px-6 py-4">
                                             <div class="font-medium text-white" x-text="run.name || 'Unnamed'"></div>
@@ -78,30 +87,30 @@
                                         <td class="px-6 py-4">
                                             <div class="flex items-center gap-3">
                                                 <div class="flex-1 bg-gray-700 rounded-full h-2 overflow-hidden">
-                                                    <div class="bg-blue-500 h-full transition-all" :style="'width: ' + (run.progress || 0) + '%'"></div>
+                                                    <div class="h-full transition-all" :class="['cancelled', 'failed'].includes(run.status) ? 'bg-gray-500' : 'bg-blue-500'" :style="'width: ' + (run.progress || 0) + '%'"></div>
                                                 </div>
                                                 <span class="text-xs text-gray-400 w-12 text-right" x-text="(run.progress || 0) + '%'"></span>
                                             </div>
                                         </td>
                                         <td class="px-6 py-4 text-gray-300 text-xs" x-text="$store.workflows.formatTime(run.started_at)"></td>
-                                        <td class="px-6 py-4 whitespace-nowrap">
+                                        <td class="px-6 py-4 whitespace-nowrap bg-gray-800" style="position:sticky;right:0">
                                             <div class="flex items-center gap-2">
                                                 <!-- Azure scan: raw findings ZIP (analysis/report is done at the case level) -->
                                                 <template x-if="run.type === 'azure_scan' && run.status === 'completed'">
-                                                    <a :href="'/api/azure/data/' + run.id + '/download'" download style="color:#fff;background-color:#64748b;" class="px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1" title="Download Raw Data (ZIP)">
+                                                    <a data-needs="write" :href="'/api/azure/data/' + run.id + '/download'" download style="color:#fff;background-color:#64748b;" class="px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1" title="Download Raw Data (ZIP)">
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                                                         Data
                                                     </a>
                                                 </template>
                                                 <!-- AWS scan: raw findings ZIP (analysis/report is done at the case level) -->
                                                 <template x-if="run.type === 'aws_scan' && run.status === 'completed'">
-                                                    <a :href="'/api/aws/data/' + run.id + '/download'" download style="color:#fff;background-color:#64748b;" class="px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1" title="Download Raw Data (ZIP)">
+                                                    <a data-needs="write" :href="'/api/aws/data/' + run.id + '/download'" download style="color:#fff;background-color:#64748b;" class="px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1" title="Download Raw Data (ZIP)">
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                                                         Data
                                                     </a>
                                                 </template>
                                                 <template x-if="(run.type === 'velociraptor_offline_collector' || run.type === 'offline_collector') && run.status === 'completed' && run.details?.file_id">
-                                                    <a :href="'/api/velociraptor/offline/download/' + run.details.file_id" download class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" title="Download Offline Collector">
+                                                    <a data-needs="write" :href="'/api/velociraptor/offline/download/' + run.details.file_id" download class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" title="Download Offline Collector">
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                                                         Download
                                                     </a>
@@ -113,13 +122,13 @@
                                                     </button>
                                                 </template>
                                                 <template x-if="run.type === 'support_bundle' && run.status === 'completed' && run.details?.bundle_path">
-                                                    <a :href="'/api/support-bundle/' + run.id + '/download'" download class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" :title="'Download support bundle (' + (run.details?.bundle_size_mb || '?') + ' MB)'">
+                                                    <a data-needs="host" :href="'/api/support-bundle/' + run.id + '/download'" download class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" :title="'Download support bundle (' + (run.details?.bundle_size_mb || '?') + ' MB)'">
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                                                         Bundle (<span x-text="run.details?.bundle_size_mb || '?'"></span> MB)
                                                     </a>
                                                 </template>
                                                 <template x-if="run.type === 'case_export' && run.status === 'completed' && run.details?.bundle_path">
-                                                    <a :href="'/api/cases/export/' + run.id + '/download'" download class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" :title="'Download the case bundle for ' + (run.details?.case_name || 'this case')">
+                                                    <a data-needs="write" :href="'/api/cases/export/' + run.id + '/download'" download class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" :title="'Download the case bundle for ' + (run.details?.case_name || 'this case')">
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                                                         Case bundle (<span x-text="run.details?.bundle_size_mb || '?'"></span> MB)
                                                     </a>
@@ -139,7 +148,7 @@
                                                      decided server-side from what it persisted, so the
                                                      button reports honestly instead of silently relaunching
                                                      with defaults. -->
-                                                <template x-if="['completed','failed','cancelled'].includes(run.status)">
+                                                <template x-if="['completed','failed','cancelled'].includes(run.status) &amp;&amp; ['velociraptor_collection','velociraptor_hunt','memory'].includes(run.type)">
                                                     <button data-needs="write" @click.stop="$store.workflows.rerun(run.id)"
                                                             :disabled="$store.workflows.rerunning === run.id"
                                                             style="color:#fff;background-color:#7c3aed;"

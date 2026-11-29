@@ -513,7 +513,9 @@ def legacy_status() -> Dict:
     def _probe(version, plat_tag):
         p = os.path.join(DOWNLOADS_DIR, _binary_filename(version, plat_tag))
         if os.path.exists(p):
-            return {"available": True, "size": os.path.getsize(p), "path": p}
+            # The file name, not its host path: that told every Operator the host's
+            # user name and install layout (B-054). The UI reads .available only.
+            return {"available": True, "size": os.path.getsize(p), "file": os.path.basename(p)}
         return None
 
     # Legacy: Windows (only platform tag), Linux (prefer musl else plain),

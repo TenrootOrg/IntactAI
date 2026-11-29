@@ -263,11 +263,11 @@
                                 No kept images. Tick <span class="text-gray-400">Keep the memory image after analysis</span>
                                 above before a run, and it will be listed here afterwards.
                             </p>
-                            <template x-for="d in $store.memory.dumps" :key="d.path">
+                            <template x-for="d in $store.memory.dumps" :key="d.name">
                                 <label class="flex items-start gap-3 cursor-pointer p-2 rounded hover:bg-gray-800"
-                                       :class="$store.memory.selectedDump === d.path ? 'bg-gray-800 ring-1 ring-purple-500' : ''">
+                                       :class="$store.memory.selectedDump === d.name ? 'bg-gray-800 ring-1 ring-purple-500' : ''">
                                     <input type="radio" name="memory-dump" class="mt-1 w-4 h-4 text-blue-600 bg-gray-900 border-gray-600"
-                                           :value="d.path" x-model="$store.memory.selectedDump">
+                                           :value="d.name" x-model="$store.memory.selectedDump">
                                     <div class="min-w-0 flex-1">
                                         <div class="text-sm text-gray-200 font-mono truncate" x-text="d.name"></div>
                                         <div class="text-xs text-gray-500"

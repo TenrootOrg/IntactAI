@@ -138,6 +138,8 @@ stores.app = { switchTab: t => out.tabs.push(t) };
 const m = stores.memory;
 m.uploadFile = { size: 1 };
 m.startUpload();
+out.tabsBeforeAccept = out.tabs.slice();   // C-071: a refused file must not leave the page
+tusOpts.onAccepted();
 out.afterStart = out.loads;
 tusOpts.onSuccess();
 out.afterSuccess = out.loads;
@@ -159,6 +161,7 @@ class TestMemoryWorkflowsReload(unittest.TestCase):
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)
         out = json.loads(p.stdout)
+        self.assertEqual(out["tabsBeforeAccept"], [])
         self.assertEqual(out["tabs"], ["workflows"])
         self.assertEqual(out["afterSuccess"], out["afterStart"] + 1, out)
 

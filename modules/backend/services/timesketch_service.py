@@ -453,6 +453,41 @@ def find_sketch_by_name(sketch_name, timesketch_config, logger=None):
         return None
 
 
+def _share_with_team(sketch, sketch_name, log):
+    """Give the team group read+write on a case's NEW sketch at once, unless the
+    case is restricted. The account pass grants it too, but nothing asked for a
+    pass when the backend made a sketch, so an analyst could not find the case's
+    sketch until the nightly one (C-101, decision 9). A restricted case's sketch
+    gets no team grant: the pass gives one per person on its list."""
+    from services import case_access
+    if sketch_name in case_access.restricted_sketches():
+        return
+    try:
+        from services.tool_accounts.timesketch import GROUP
+        sketch.add_to_acl(group_list=[GROUP], permissions=["read", "write"])
+        log(f"Shared the sketch with the team ({GROUP})")
+    except Exception as e:                   # noqa: BLE001 — the account pass grants it later
+        log(f"Could not share the sketch with the team yet ({e}) — the next account pass will", "warning")
+        try:
+            from services import tool_accounts
+            tool_accounts.request_reconcile()
+        except Exception:                    # noqa: BLE001
+            pass
+
+
+def _timeline_event_count(api, sketch_id, timeline_id):
+    """How many events one timeline holds, or None when the count cannot be read."""
+    try:
+        from timesketch_api_client import search as ts_search
+        search_obj = ts_search.Search(sketch=api.get_sketch(int(sketch_id)))
+        search_obj.from_manual(query_string="*", max_entries=1)
+        search_obj.indices = [int(timeline_id)]
+        total = ((search_obj.to_dict() or {}).get("meta") or {}).get("es_total_count")
+        return int(total) if total is not None else None
+    except Exception:                        # noqa: BLE001 — a label, never fail the import over it
+        return None
+
+
 def fetch_sketch_events(sketch_id, timesketch_config, *, limit=2000, logger=None, timeline_ids=None):
     """Pull the analyst-relevant events from a sketch — those an analyzer TAGGED
     (SIGMA / threat-intel hits) or an analyst STARRED/commented — so the fusion
@@ -597,6 +632,7 @@ def import_to_timesketch(plaso_file, sketch_name, timeline_name, timesketch_conf
                 sketch = api.create_sketch(sketch_name)
                 sketch_id = sketch.id
                 log(f"✓ Created new sketch with ID: {sketch_id}")
+                _share_with_team(sketch, sketch_name, log)
 
         log("=" * 40)
 
@@ -662,7 +698,16 @@ def import_to_timesketch(plaso_file, sketch_name, timeline_name, timesketch_conf
             return None
 
         log("=" * 40)
-        log("✓ Import completed successfully!", "success")
+        # A ready timeline can hold nothing: a Windows KAPE target on a Linux
+        # client logged a green "Import completed successfully!" over 0 events
+        # (C-102). Unknown (the count query failed) keeps the success line.
+        events = _timeline_event_count(api, sketch_id, timeline_id)
+        if events == 0:
+            log("⚠ Import finished, but the timeline holds 0 events: nothing was collected. "
+                "Check the triage targets fit the client's OS (KAPE targets are Windows-only).", "warning")
+        else:
+            log("✓ Import completed successfully!"
+                + (f" ({events:,} events)" if events is not None else ""), "success")
         log(f"Sketch ID: {sketch_id}", "success")
         log(f"Timeline ID: {timeline_id}", "success")
 

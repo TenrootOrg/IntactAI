@@ -137,7 +137,7 @@
                     <!-- Parent item -->
                     <div class="nav-item flex items-center gap-3"
                          :class="{ 'justify-center': $store.app.sidebarCollapsed, 'bg-gray-800/50': ($store.app.currentTab === 'modules-forensics' || $store.app.currentTab === 'modules-timesketch' || $store.app.currentTab === 'cloud-aws' || $store.app.currentTab === 'cloud-azure') && !automationOpen }"
-                         @click="$store.app.sidebarCollapsed ? $store.app.switchTab('modules-forensics') : automationOpen = !automationOpen"
+                         @click="if ($store.app.sidebarCollapsed) { $store.app.toggleSidebar(); automationOpen = true; } else automationOpen = !automationOpen"
                          :title="$store.app.sidebarCollapsed ? 'Automation' : ''">
                         <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
@@ -255,7 +255,9 @@
                     </div>
                 </div>
 
-                <div class="nav-item flex items-center gap-3" :class="{ 'active': $store.app.currentTab === 'blueprints', 'justify-center': $store.app.sidebarCollapsed }" @click="$store.app.switchTab('blueprints')" :title="$store.app.sidebarCollapsed ? 'Blueprints' : ''">
+                <!-- Operator and up (G-056): GET /api/blueprints/* is refused below that, and
+                     Read-only saw "No blueprints found" over 20+ blueprints. -->
+                <div data-needs="write" class="nav-item flex items-center gap-3" :class="{ 'active': $store.app.currentTab === 'blueprints', 'justify-center': $store.app.sidebarCollapsed }" @click="$store.app.switchTab('blueprints')" :title="$store.app.sidebarCollapsed ? 'Blueprints' : ''">
                     <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path>
                     </svg>
@@ -271,8 +273,9 @@
 
                 <!-- Downloads page distributes Velociraptor client installers
                      (MSI, EXE, Linux binary, legacy builds). Without Velociraptor
-                     installed there's nothing to download from here, so hide it. -->
-                <div x-show="$store.services.statuses['velociraptor'] !== 'not_installed'"
+                     installed there's nothing to download from here, so hide it. Operator and
+                     up: an installer carries the enrolment config (G-057, the route refuses). -->
+                <div data-needs="write" x-show="$store.services.statuses['velociraptor'] !== 'not_installed'"
                      class="nav-item flex items-center gap-3"
                      :class="{ 'active': $store.app.currentTab === 'downloads', 'justify-center': $store.app.sidebarCollapsed }"
                      @click="$store.app.switchTab('downloads')"
@@ -337,6 +340,8 @@
                     <button x-show="me && me.mfa_enabled && !me.mfa_required" type="button" role="menuitem"
                             @click="open = false; IntactAccess.mfaOff()"
                             class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Turn off two-step login</button>
+                    <!-- Every role: below Admin the dialog lists and revokes only the user's own (G-033). -->
+                    <button type="button" role="menuitem" @click="open = false; IntactApiTokens.open()" class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">My API tokens</button>
                     <button type="button" role="menuitem" @click="IntactAccess.logout()"
                             class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Log out</button>
                 </div>

@@ -430,7 +430,9 @@ def start_multi_client_timesketch():
         return jsonify(err), status
 
     try:
-        data = request.get_json() or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):          # a non-JSON body was a 500 (G-069)
+            return jsonify({"error": "A JSON body is required"}), 400
         clients_in = data.get('clients') or []
         if not isinstance(clients_in, list) or not clients_in:
             return jsonify({"error": "clients (non-empty array) is required"}), 400
@@ -474,13 +476,17 @@ def start_multi_client_timesketch():
             from services.file_storage_service import get_timesketch_blueprint
             bp = get_timesketch_blueprint(blueprint_id)
             if bp:
+                # Stored values go into the KAPE VQL: a row saved before blueprint
+                # validation can hold anything, so each is read as a clamped whole
+                # number / a plain word, else the default (G-069).
+                from services.vql_safety import stored_number, stored_word
                 bp_s = bp.get('settings', {}) or {}
-                kape_max_file_size     = bp_s.get('kape_max_file_size', kape_max_file_size)
-                kape_max_hash_size     = bp_s.get('kape_max_hash_size', kape_max_hash_size)
-                kape_collection_policy = bp_s.get('kape_collection_policy', kape_collection_policy)
-                flow_max_rows          = bp_s.get('flow_max_rows', flow_max_rows)
-                flow_max_logs          = bp_s.get('flow_max_logs', flow_max_logs)
-                flow_max_upload_mb     = bp_s.get('flow_max_upload_mb', flow_max_upload_mb)
+                kape_max_file_size     = stored_number(bp_s, 'kape_max_file_size', kape_max_file_size)
+                kape_max_hash_size     = stored_number(bp_s, 'kape_max_hash_size', kape_max_hash_size)
+                kape_collection_policy = stored_word(bp_s, 'kape_collection_policy', kape_collection_policy)
+                flow_max_rows          = stored_number(bp_s, 'flow_max_rows', flow_max_rows)
+                flow_max_logs          = stored_number(bp_s, 'flow_max_logs', flow_max_logs)
+                flow_max_upload_mb     = stored_number(bp_s, 'flow_max_upload_mb', flow_max_upload_mb)
 
         # Timesketch + Plaso settings
         sketch_name      = data.get('sketch_name', f'Investigation_{datetime.now().strftime("%Y%m%d")}')

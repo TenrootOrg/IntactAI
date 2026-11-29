@@ -7,9 +7,18 @@ function escWs(s) {
     return (s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+let _wsRenderSeq = 0, _wsRetry = null;
 async function renderTopWorkspace(bar) {
+    // Three listeners can start overlapping renders: a slower earlier /api/cases
+    // finishing last named the previous case (B-029). Only the newest one writes.
+    const seq = ++_wsRenderSeq;
     const { id, cases } = await window.ActiveCase.ensureActiveCase();
+    if (seq !== _wsRenderSeq) return;
     const active = (cases || []).find(c => c.case_id === id);
+    // The case list could not be read (busy box): try again rather than leave
+    // "Case: —" up for the rest of the visit (B-063).
+    clearTimeout(_wsRetry);
+    if (!active && id) _wsRetry = setTimeout(() => renderTopWorkspace(bar), 10000);
     const name = active ? (active.name || active.case_id) : '—';
     const org = (active && active.velo_org) || 'root';
     bar.innerHTML =

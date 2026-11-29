@@ -12,6 +12,18 @@ from services import get_automation_run
 dashboard_bp = Blueprint('dashboard', __name__)
 
 
+def _no_paths(v, key=""):
+    """Run details with every absolute *_path value cut to its file name: they
+    carried container paths (a case export's bundle_path, a memory run's
+    host_path) to the browser, which only tests them for truth (B-042)."""
+    import os
+    if isinstance(v, dict):
+        return {k: _no_paths(x, k) for k, x in v.items()}
+    if key.endswith("_path") and isinstance(v, str) and v.startswith("/"):
+        return os.path.basename(v)
+    return v
+
+
 def _transform_run(run):
     """Transform backend run data to frontend format."""
     if not run:
@@ -25,7 +37,7 @@ def _transform_run(run):
         "started_at": run.get("created_at", run.get("started_at")),
         "updated_at": run.get("updated_at"),
         "logs": run.get("logs", []),
-        "details": run.get("details", {}),
+        "details": _no_paths(run.get("details") or {}),
         "error": run.get("error"),
         # Auto-incremented by add_log_to_run() whenever level='error'.
         # Drives the small "N errors" badge in the Workflows tab so
@@ -160,26 +172,66 @@ def _hunt_registered_cached(hunt_id):
     return False
 
 
+def _hunt_ends_at(run):
+    """When the hunt's expire window closes (naive local, like created_at), or
+    None for a row that did not record it (older releases)."""
+    from datetime import datetime, timedelta
+    d = run.get("details") or {}
+    try:
+        minutes = float(d.get("expire_minutes"))
+        return datetime.fromisoformat(str(run.get("created_at"))) + timedelta(minutes=minutes)
+    except (TypeError, ValueError):
+        return None
+
+
 def _reconcile_velociraptor_hunt(run):
-    """A velociraptor_hunt run is marked 'running' at dispatch time (the hunt
-    object itself stays RUNNING for its whole expire window, so Velociraptor
-    never tells us "done" the way a single flow does). On each poll of this
-    endpoint, check whether every scheduled client has actually finished and
-    flip the run to 'completed' — this is what makes the dashboard converge
-    to an accurate status without a background poller."""
+    """A velociraptor_hunt run stays 'running' -- with Stop on its row -- for
+    the hunt's whole expire window, and turns 'completed' when it closes.
+
+    It used to turn completed as soon as Velociraptor HELD the hunt, seconds
+    after dispatch (C-103: H.DC5VM17G95HIA was COMPLETED 100% in ~8 s while the
+    hunt ran 10 more minutes). The row then had no Stop, so the hunt had to be
+    stopped in the Velociraptor GUI, and the case fused before the clients that
+    reported later. A row without its expire window keeps the old rule.
+    shortcut: a hunt stopped in the Velociraptor GUI shows running until its
+    window ends; ask hunts() for its state if that matters."""
     if run.get("status") != "running" or run.get("automation_type") != "velociraptor_hunt":
         return
     hunt_id = (run.get("details") or {}).get("hunt_id")
     if not hunt_id:
         return
+    from datetime import datetime
     from services.workflow_service import update_run_status
     from services import velo_org        # the run's org, not the polling browser's
+    ends = _hunt_ends_at(run)
+    if ends is not None and datetime.now() < ends:
+        return
     with velo_org.use(velo_org.of_run(run)):
         registered = _hunt_registered_cached(hunt_id)
     if registered:
         update_run_status(run.get("run_id", run.get("id")), "completed", progress=100)
         run["status"] = "completed"
         run["progress"] = 100
+
+
+def _stop_velociraptor_hunt(run):
+    """Stop the hunt itself when its run is stopped: the run now stays running
+    for the hunt's window, and its Stop must reach Velociraptor (C-103)."""
+    from services.vql_safety import is_valid_hunt_id
+    from services.workflow_service import add_log_to_run
+    rid = run.get("run_id", run.get("id"))
+    hunt_id = (run.get("details") or {}).get("hunt_id") or ""
+    if not is_valid_hunt_id(hunt_id):
+        return
+    from services import velo_org
+    from services.velociraptor_clients import _query
+    try:
+        with velo_org.use(velo_org.of_run(run)):
+            _query(f"SELECT hunt_update(hunt_id='{hunt_id}', stop=TRUE) FROM scope()", timeout=30)
+        add_log_to_run(rid, f"Hunt {hunt_id} stopped in Velociraptor", "warning", force=True)
+    except Exception as e:                   # noqa: BLE001 — the run is stopped either way
+        add_log_to_run(rid, f"Could not stop hunt {hunt_id} in Velociraptor ({e}) — stop it there",
+                       "error", force=True)
 
 # How to replay each run type: the dispatch endpoint, plus how to rebuild the
 # request body from what the run persisted.
@@ -198,6 +250,10 @@ _RERUN_SPECS = {
         'blueprint_id': d.get('blueprint_id'),
         'client_ids': d.get('client_ids') or [],
         'collection_minutes': d.get('collection_minutes') or 30,
+        # The run's own timeout / CPU overrides, or the rerun used the
+        # blueprint's defaults instead (D-047).
+        **{k: v for k, v in (d.get('run_settings') or {}).items()
+           if k in ('timeout_seconds', 'cpu_limit')},
     }),
     'velociraptor_hunt': ('/api/velociraptor/bestpractice', lambda d: {
         'artifacts': d.get('artifacts') or ([d['artifact']] if d.get('artifact') else []),
@@ -270,6 +326,15 @@ def rerun_spec(run_id):
                        "Launch it from its own page instead."),
         })
 
+    if atype == 'velociraptor_collection':
+        # A deleted blueprint: the launch answers 404, so do not offer it (D-048).
+        from services.file_storage_service import get_agentic_blueprint, get_velociraptor_blueprint
+        bp_id = details.get('blueprint_id')
+        if not (get_agentic_blueprint(bp_id) or get_velociraptor_blueprint(bp_id)):
+            return jsonify({"supported": False,
+                            "reason": "The blueprint this run used no longer exists. "
+                                      "Start a new collection with another blueprint."})
+
     endpoint, build = spec
     try:
         payload = build(details)
@@ -293,9 +358,9 @@ def rerun_spec(run_id):
 #     2026-08-26 on DESKTOP-566AT85: a 10-minute BestPractice run ended with
 #     "Some flows had not finished yet — they keep running in Velociraptor".
 #     The operator set 10 minutes and the work needed longer. Nothing to fix.
-#   * a hunt collects over its whole expire window, but its run is marked
-#     completed as soon as Velociraptor HOLDS the hunt — seconds after dispatch.
-#     Clients reporting over the next two hours arrive long after.
+#   * a hunt collects over its whole expire window; its run now stays running
+#     for that window (C-103), but a client that checks in only after it closed
+#     (or a hunt row from before that) still reports late.
 #   * runs collected before the errored-flow fix stopped at the first error.
 #
 # What it must never become is a second copy of the launch path. It re-uses the
@@ -432,9 +497,13 @@ def _recollect_worker(run_id, run):
         rows = sum(len(v or []) for v in merged.values())
         before = int(details.get("total_rows") or 0)
         if not merged:
-            add_log_to_run(run_id, "[Fetch] Velociraptor returned nothing for this "
-                                   "run. Its results may have expired on the server, or "
-                                   "no client has reported yet.", "warning")
+            # Not "may have expired": the usual cause is that every source the
+            # flow holds is one Case Analysis does not read, and those were
+            # skipped (named in the line above), D-046.
+            add_log_to_run(run_id, "[Fetch] Velociraptor returned nothing Case Analysis "
+                                   "reads for this run: the source(s) it does not read "
+                                   "were skipped (they stay in Velociraptor), or no client "
+                                   "has reported yet.", "warning")
             return
 
         persist_pipeline_artifacts(run_id, merged)
@@ -584,6 +653,8 @@ def stop_automation(run_id):
         # It finished between the check above and the Stop; its result stands.
         run = get_automation_run(run_id) or {}
         return jsonify({"error": f"Cannot stop workflow in '{run.get('status')}' state"}), 409
+    if run.get("automation_type") == "velociraptor_hunt":
+        _stop_velociraptor_hunt(run)
     return jsonify({"status": "cancelled", "run_id": run_id})
 
 

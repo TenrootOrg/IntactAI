@@ -192,8 +192,8 @@ def _remember_regions(regions):
 
 @aws_bp.route('/api/aws/regions', methods=['PUT'])
 def save_aws_regions():
-    """The AWS page saves the picked regions on every change, so a refresh shows
-    what the operator left -- not only what the last scan used."""
+    """Set the box's AWS regions directly (API callers). The page no longer calls
+    it on every change: a scan saves the regions it ran with."""
     regions, err = _clean_regions((request.json or {}).get('regions'))
     if err:
         return jsonify({"error": err}), 400
@@ -245,13 +245,7 @@ def _clean_time_window(raw):
     return {"start": s, "end": e}, None
 
 
-@aws_bp.route('/api/aws/time-window', methods=['PUT'])
-def save_aws_time_window():
-    """The AWS page saves its time window on every change (one month until then),
-    so the next scan -- any browser -- starts from what the operator last set."""
-    tw, err = _clean_time_window(request.json or {})
-    if err:
-        return jsonify({"error": err}), 400
+def _remember_time_window(tw):
     import copy
     from routes.config_routes import _save_cloud_config
     cloud = copy.deepcopy(_load_cloud_config())
@@ -259,6 +253,16 @@ def save_aws_time_window():
     if aws.get('time_window') != tw:
         aws['time_window'] = tw
         _save_cloud_config(cloud)
+
+
+@aws_bp.route('/api/aws/time-window', methods=['PUT'])
+def save_aws_time_window():
+    """Set the box's AWS time window directly (API callers). The page no longer
+    calls it: the scan request carries the window and it is saved then."""
+    tw, err = _clean_time_window(request.json or {})
+    if err:
+        return jsonify({"error": err}), 400
+    _remember_time_window(tw)
     return jsonify({"time_window": tw})
 
 
@@ -316,8 +320,17 @@ def start_scan():
     if err:
         return jsonify({"error": err}), 400
     data['regions'] = regions
+    # The page's regions and time window are box-wide and saved HERE, when a scan
+    # starts -- never on page load or a chip click (B-012, C-079, C-081).
+    tw = None
+    if data.get('time_window') is not None:
+        tw, err = _clean_time_window(data.get('time_window'))
+        if err:
+            return jsonify({"error": f"time_window: {err}"}), 400
     if regions:
         _remember_regions(regions)
+    if tw:
+        _remember_time_window(tw)
 
     run_id = create_automation_run(
         automation_type='aws_scan',
@@ -522,6 +535,16 @@ def upload_logs():
 
         parsed_data = parse_uploaded_logs(saved_paths)
         total_records = sum(len(v) for v in parsed_data.values())
+        if not total_records:
+            # Nothing parsed: no run. It used to create one ('0 sources, 0 records')
+            # that stayed 'uploaded' for ever, and the analyze call then failed with
+            # 'No data found for this run_id' (C-084).
+            import shutil
+            shutil.rmtree(run_dir, ignore_errors=True)
+            bad = [f"{u['filename']}: {u['error']}" for u in uploaded_files if u.get('error')]
+            return jsonify({'error': "No AWS log records found in the upload: expected CloudTrail JSON "
+                                     "(Records), GuardDuty findings or a ZIP of them."
+                                     + (" " + "; ".join(bad) if bad else "")}), 400
 
         upload_record = {
             'status': 'uploaded',
@@ -599,7 +622,9 @@ def analyze_offline():
         update_run_status,
     )
     try:
-        data = request.json or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):      # a non-JSON body was a 500 (G-069)
+            return jsonify({'error': 'A JSON body is required'}), 400
         run_id = data.get('run_id')
         from flask import session
         from services import case_access
@@ -844,10 +869,13 @@ def list_runs():
                 'end_time': run_data.get('end_time'),
                 'findings_count': run_data.get('phases', {}).get('detection', {}).get('total_findings', 0),
             })
-        runs.sort(key=lambda x: x.get('start_time', ''), reverse=True)
+        # `or ''`: an upload-only run has start_time None, and None < str made
+        # this a 500 with the Python error as its text (C-085).
+        runs.sort(key=lambda x: x.get('start_time') or '', reverse=True)
         return jsonify({'runs': runs})
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        print(f"[AWS] list_runs failed: {e}", flush=True)
+        return jsonify({'error': 'Could not list the AWS runs'}), 500
 
 
 @aws_bp.route('/api/aws/data/<run_id>/download', methods=['GET'])
@@ -899,12 +927,14 @@ def delete_run(run_id):
     try:
         if not _run_visible_in_active_workspace(run_id):
             return jsonify({'error': 'Run not found'}), 404
-        if run_id in _aws_runs:
-            del _aws_runs[run_id]
+        found = _aws_runs.pop(run_id, None) is not None
         run_dir = _safe_run_dir(run_id)
         if run_dir and os.path.exists(run_dir):
             import shutil
             shutil.rmtree(run_dir)
+            found = True
+        if not found:               # it answered "deleted" for any id (G-072)
+            return jsonify({'error': 'Run not found'}), 404
         return jsonify({'status': 'deleted', 'run_id': run_id})
     except Exception as e:
         return jsonify({'error': str(e)}), 500

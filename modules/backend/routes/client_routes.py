@@ -224,8 +224,16 @@ def get_clients_summary():
             orgs = _org_names()
         except Exception:  # noqa: BLE001 -- Velociraptor down: the selected org's cached count
             orgs = [(velo_org.current() or "root", velo_org.current() or "root")]
+        # A restricted case's org (name and client count) is need-to-know, as in
+        # /api/velociraptor/orgs (G-040). The box and the Super-admin see all.
+        from flask import session
+        from services import case_access
+        me = case_access.caller_row(session)
+        denied = set() if case_access.sees_all(me) else case_access.denied_orgs(me["username"])
         by_org, as_of = [], []
         for org, name in orgs:
+            if org in denied:
+                continue
             with velo_org.use("" if org == "root" else org):
                 clients = [c for c in _cached_fleet() if not c.get('imported')]
                 as_of.append(_fleet_as_of())
@@ -237,12 +245,6 @@ def get_clients_summary():
         print(f"API Error: {e}")
         return jsonify({"error": str(e), "online": 0, "total": 0}), 500
 
-
-@client_bp.route('/api/client/<client_id>')
-def get_client(client_id):
-    """Get specific client details"""
-    # This endpoint would require VQL query implementation
-    return jsonify({"error": "Not implemented yet"}), 501
 
 def _org_named(filename):
     """An installer built for a non-root Velociraptor org says so in its name."""

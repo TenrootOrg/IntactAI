@@ -221,19 +221,41 @@ document.addEventListener('alpine:initialized', () => {
     {
         // Initial load
         loadServicePorts();
-        Alpine.store('services').checkAll();
+        const firstCheck = Alpine.store('services').checkAll();
         Alpine.store('services').loadClients();
 
         // Handle URL hash on initial load + on any subsequent change
         // (manual edit in URL bar, browser back/forward between hashes).
         // switchTab() writes the same hash value (line 54) so this never
         // loops.
+        // A tab the page has, and this user may open: an unknown hash (#bogus-tab)
+        // gave a blank page (B-022), a module that is not installed opened anyway
+        // (B-023), a role without the tab got an empty panel (G-055). Its sidebar
+        // item hidden -- by data-needs or by "not installed" -- means not reachable.
+        const tabOk = (tab) => {
+            if (tab === 'dashboard') return true;
+            const want = `'${tab}'`;
+            const panel = [...document.querySelectorAll('.tab-panel')]
+                .find(p => (p.getAttribute('x-show') || '').includes(want));
+            if (!panel) return false;
+            if (panel.hasAttribute('data-automation-tab')
+                && document.documentElement.getAttribute('data-can-write') === '0') return false;
+            const nav = [...document.querySelectorAll('.nav-item')].find(n =>
+                ((n.getAttribute('@click') || '') + (n.getAttribute('@click.stop') || '')).includes(`switchTab(${want})`));
+            return !nav || getComputedStyle(nav).display !== 'none';
+        };
         const applyHash = () => {
             const tab = window.location.hash.replace('#', '') || 'dashboard';
-            Alpine.store('app').switchTab(tab);
+            Alpine.store('app').switchTab(tabOk(tab) ? tab : 'dashboard');
         };
         if (window.location.hash) applyHash();
         window.addEventListener('hashchange', applyHash);
+        // The role and the installed modules arrive after the first applyHash:
+        // check the open tab again once both are known.
+        Promise.all([window.IntactAccess && window.IntactAccess.ready, firstCheck]).then(() => {
+            const cur = Alpine.store('app').currentTab;
+            if (!tabOk(cur)) Alpine.store('app').switchTab('dashboard');
+        }).catch(() => {});
 
         // Load blueprints for all modules
         loadBlueprints('velociraptor').then(() => {
@@ -264,6 +286,7 @@ document.addEventListener('alpine:initialized', () => {
         // redraw every 10 s jumped the operator's scroll and selection. It loads
         // when the tab opens; its ↻ button reloads it on demand.
         setInterval(() => {
+            if (document.hidden) return;      // a hidden browser tab polls nothing (B-013)
             Alpine.store('services').checkAll();
             Alpine.store('services').loadClients();
         }, 10000);

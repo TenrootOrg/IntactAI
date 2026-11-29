@@ -76,7 +76,7 @@ class PagesHaveOneRegionControl(unittest.TestCase):
         self.assertIn('id="aws-regions-dd"', html)
         self.assertNotIn('x-model="awsRegions" placeholder', html)
         self.assertIn("aws_credentials || {}).regions", html)
-        self.assertIn("saveAwsRegions([...v])", html)
+        self.assertNotIn("saveAwsRegions", html)          # saved by the scan, not on change (B-012)
         self.assertIn("'awsRunning', 'awsRegions',", html)
 
 
