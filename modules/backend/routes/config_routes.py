@@ -107,8 +107,10 @@ def _load_cloud_config():
 # means "keep the stored one" on every PUT. GET /api/config returned them in
 # clear (QA 2026-11-08: the full AWS secret access key) while GET
 # /api/config/cloud masked them -- one rule now serves both endpoints.
-_CLOUD_SECRETS = (("aws", "secret_access_key", True), ("aws", "session_token", False),
-                  ("azure", "client_secret", False))
+# The access key id too (QA F-051): it is half of the credential (cloud_secrets
+# encrypts it at rest), so it is shown like the secret, by its last 4.
+_CLOUD_SECRETS = (("aws", "access_key_id", True), ("aws", "secret_access_key", True),
+                  ("aws", "session_token", False), ("azure", "client_secret", False))
 
 
 def _mask_cloud(cloud):
@@ -133,6 +135,15 @@ def _keep_masked_cloud(incoming, stored):
         if isinstance(sec, dict) and str(sec.get(field) or '').startswith(_API_KEY_MASK_PREFIX):
             sec[field] = (stored.get(section) or {}).get(field, '')
     return incoming
+
+
+def _min_confidence_ok(value, stored) -> bool:
+    """decision_model.min_confidence is a 0-1 confidence: a saved 5 hid every
+    suggestion (QA F-072). Only a NEW value is checked: a box that already
+    stores an odd one can still save its other settings."""
+    if value == stored:
+        return True
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and 0.1 <= value <= 0.99
 
 
 def _keep_azure_secret(on, stored):
@@ -887,6 +898,14 @@ def save_config():
                 dmc['api_key'] = ''
             elif str(dmc.get('api_key') or '').startswith('••••'):
                 dmc['api_key'] = _stored_decision_key(dmc, config.get('agentic'))
+            # Confidence is 0-1: a stored 5 hid every decision-model suggestion
+            # (QA F-072). Only a NEW value is checked, so a box that already
+            # stores an odd one can still save its other settings.
+            if 'min_confidence' in dmc and not _min_confidence_ok(
+                    dmc['min_confidence'],
+                    ((_load_config().get('agentic') or {}).get('decision_model') or {}).get('min_confidence')):
+                return jsonify({"error": "decision_model.min_confidence must be a number "
+                                         "from 0.1 to 0.99"}), 400
         # A caller that reads this config and saves it back whole now gets the
         # cloud secrets masked: keep the stored ones rather than store the mask.
         if isinstance(config.get('cloud'), dict):
@@ -955,7 +974,14 @@ def save_cloud_config_endpoint():
         # Don't overwrite with masked values
         _keep_masked_cloud(config, existing)
         # Shown, not stored: the expiry date is derived from saved-at + days.
+        # Saved-at and expired-at are the server's own (QA F-073: a no-op Save
+        # sent GET's '' back and stored a new key): saved-at is re-stamped by
+        # cloud_secrets.protect, expired-at stays what is stored.
         config.pop('credentials_expire_at', None)
+        config.pop('credentials_saved_at', None)
+        config.pop('credentials_expired_at', None)
+        if existing.get('credentials_expired_at'):
+            config['credentials_expired_at'] = existing['credentials_expired_at']
         # The AWS region is chosen on the AWS page and remembered by the scan --
         # a Settings save (maybe from a page opened before that scan) keeps it.
         if isinstance(config.get('aws'), dict):

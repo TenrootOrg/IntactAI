@@ -14,7 +14,7 @@
 
                 <!-- Settings Tabs -->
                 <div x-data="{ settingsTab: 'general' }" @show-system-actions.window="settingsTab = 'actions'; $store.settings.loadActions()"
-                     x-init="setInterval(() => { if (settingsTab === 'actions' && $store.app.currentTab === 'settings' && !document.hidden) $store.settings.loadActions() }, 1000)" class="space-y-4">
+                     x-init="setInterval(() => { if (settingsTab === 'actions' && $store.app.currentTab === 'settings' && !document.hidden) $store.settings.loadActions() }, 5000)" class="space-y-4">
                     <!-- Tab Navigation -->
                     <div class="flex border-b border-gray-700">
                         <button @click="settingsTab = 'general'" :class="settingsTab === 'general' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
@@ -41,7 +41,8 @@
                         <button data-needs="settings" @click="settingsTab = 'security'" :class="settingsTab === 'security' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
                             Security
                         </button>
-                        <button @click="settingsTab = 'logs'; $store.settings.loadSystemLogs()" :class="settingsTab === 'logs' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
+                        <!-- Super-admin only, like GET /api/system/logs (QA A-159): an Admin got a tab that only said "forbidden". -->
+                        <button data-needs="host" @click="settingsTab = 'logs'; $store.settings.loadSystemLogs()" :class="settingsTab === 'logs' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
                             Logs
                         </button>
                     </div>
@@ -98,8 +99,9 @@
                                                 </div>
                                             </td>
                                             <td class="px-4 py-3 text-gray-300 text-xs" x-text="$store.workflows.formatTime(a.started_at)"></td>
-                                            <td class="px-4 py-3 whitespace-nowrap">
-                                                <div class="flex items-center gap-2">
+                                            <td class="px-4 py-3">
+                                                <!-- Wraps: with a Bundle button the row ran past the box and cut Logs off (QA F-041). -->
+                                                <div class="flex flex-wrap items-center gap-2">
                                                     <template x-if="a.type === 'prepare_package' && a.status === 'completed' && a.details?.package_available">
                                                         <button @click="$store.workflows.downloadPackage(a.id)" class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" title="Download Upgrade Package (only the most recently prepared package is kept)">
                                                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
@@ -107,7 +109,7 @@
                                                         </button>
                                                     </template>
                                                     <template x-if="a.type === 'support_bundle' && a.status === 'completed' && a.details?.bundle_path">
-                                                        <a :href="'/api/support-bundle/' + a.id + '/download'" download class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" :title="'Download support bundle (' + (a.details?.bundle_size_mb || '?') + ' MB)'">
+                                                        <a data-needs="host" :href="'/api/support-bundle/' + a.id + '/download'" download class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" :title="'Download support bundle (' + (a.details?.bundle_size_mb || '?') + ' MB)'">
                                                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                                                             Bundle (<span x-text="a.details?.bundle_size_mb || '?'"></span> MB)
                                                         </a>
@@ -175,6 +177,7 @@
                                         <th class="py-2 px-2">Role</th>
                                         <th class="py-2 px-2">Status</th>
                                         <th class="py-2 px-2">MFA</th>
+                                        <th class="py-2 px-2">Tool accounts</th>
                                         <th class="py-2 px-2">Last login</th>
                                         <th class="py-2 px-2"></th>
                                     </tr>
@@ -208,6 +211,14 @@
                                                 <span :class="u.mfa_enabled ? 'text-green-400' : 'text-gray-400'" x-text="u.mfa_enabled ? 'On' : 'Off'"></span>
                                                 <span x-show="!u.mfa_enabled && mfaRequired(u)" class="text-xs text-yellow-300"
                                                       title="This role must set up two-step login at its next sign-in">· required</span>
+                                            </td>
+                                            <td class="py-2 px-2 text-xs">
+                                                <template x-for="x in toolsOf(u)" :key="x.tool">
+                                                    <div class="whitespace-nowrap" :title="toolTitle(x)">
+                                                        <span class="text-gray-400" x-text="x.label + ':'"></span>
+                                                        <span :class="toolClass(x)" x-text="toolText(x)"></span>
+                                                    </div>
+                                                </template>
                                             </td>
                                             <td class="py-2 px-2 text-gray-400 whitespace-nowrap" x-text="when(u.last_login)"></td>
                                             <td class="py-2 px-2 text-right whitespace-nowrap">
@@ -373,7 +384,7 @@
 
                     <!-- Logs Tab — each container's log. Listed on entry / Refresh only; a log is
                          read only while its viewer is open, new lines only (services/live_logs.py). -->
-                    <div x-show="settingsTab === 'logs'" x-transition class="bg-gray-800 rounded-lg p-5 border border-gray-700">
+                    <div x-show="settingsTab === 'logs'" data-needs="host" x-transition class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                         <div class="flex items-center justify-between mb-4">
                             <div>
                                 <h3 class="text-lg font-semibold text-white">Logs</h3>
@@ -424,11 +435,11 @@
 
                         <!-- System Operations -->
                         <div class="space-y-4">
-                            <!-- Generate Support Bundle -->
-                            <div class="flex items-center justify-between p-4 bg-gray-900 rounded-lg border border-gray-700">
+                            <!-- Generate Support Bundle (Super-admin only, like its routes: QA F-035) -->
+                            <div data-needs="host" class="flex items-center justify-between p-4 bg-gray-900 rounded-lg border border-gray-700">
                                 <div>
                                     <h4 class="text-white font-medium">Generate Support Bundle</h4>
-                                    <p class="text-gray-400 text-sm">Collect docker logs, nginx access/error files, every workflow run, and compose configs into a single ZIP for support. Sensitive .env values are redacted.</p>
+                                    <p class="text-gray-400 text-sm">Collect docker logs, nginx access/error files, every workflow run, and compose configs into a single ZIP for support. Case reports, chat and fused graphs are left out; passwords, keys and tokens are redacted.</p>
                                 </div>
                                 <button @click="$store.settings.generateSupportBundle()" :disabled="$store.settings.saving" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm flex items-center justify-center gap-2 w-44">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1528,8 +1539,8 @@
                                 <span x-text="$store.settings.updatingCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
                             <button @click="$store.settings.saveLlmSettings()" :disabled="$store.settings.saving || $store.settings.llmTesting" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
-                                    title="Tests the AI model first; if it does not answer you are told why and asked before saving">
-                                <span x-text="$store.settings.llmTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : 'Save AI Model Settings')"></span>
+                                    title="Makes one small test call to the AI model first (a few tokens on your account); if it does not answer you are told why and asked before saving">
+                                <span x-text="$store.settings.llmTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : 'Save (makes a test call)')"></span>
                             </button>
                         </div>
                     </div>
@@ -1656,8 +1667,8 @@
                                 <span x-text="$store.settings.updatingDecisionCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
                             <button @click="$store.settings.saveDecisionModel()" :disabled="$store.settings.saving || $store.settings.decisionTesting" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
-                                    title="Tests the model first; if it does not answer you are told why and asked before saving">
-                                <span x-text="$store.settings.decisionTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : 'Save Decision Model Settings')"></span>
+                                    title="Makes one small test call to the decision model first (when it is on); if it does not answer you are told why and asked before saving">
+                                <span x-text="$store.settings.decisionTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : ($store.settings.config.agentic.decision_model.enabled ? 'Save (makes a test call)' : 'Save Decision Model Settings'))"></span>
                             </button>
                         </div>
                     </div>
@@ -2068,9 +2079,13 @@
                                     title="Fetch the current model lists (OpenRouter's included — the same catalog Settings → Agentic uses). The existing catalog is kept if the fetch fails or returns nothing.">
                                 <span x-text="$store.settings.updatingCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
-                            <button @click="$store.settings.saveTimesketch()" :disabled="$store.settings.saving" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium">
+                            <!-- Saving restarts the Timesketch containers: Super-admin only
+                                 (access_policy.py). An Admin got a Save that answered 403 (QA F-061). -->
+                            <button data-needs="host" @click="$store.settings.saveTimesketch()" :disabled="$store.settings.saving" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium">
                                 <span x-text="$store.settings.saving ? 'Saving...' : 'Save Timesketch Settings'"></span>
                             </button>
+                            <span x-data="{ host: true }" x-init="window.IntactAccess && IntactAccess.ready.then(s => host = !!(s && s.can && s.can.host))"
+                                  x-show="!host" class="text-xs text-gray-400">Saving restarts Timesketch, so only the Super-admin can save these.</span>
                         </div>
                     </div>
 
@@ -2171,7 +2186,11 @@
                                     <tbody>
                                         <template x-for="c in $store.settings.velo.clients" :key="c.client_id">
                                             <tr class="border-b border-gray-700/50">
-                                                <td class="py-1.5 text-white" :title="c.client_id + (c.release ? ' — ' + c.release : '')" x-text="c.hostname || c.client_id"></td>
+                                                <td class="py-1.5 text-white" :title="c.client_id + (c.release ? ' — ' + c.release : '')">
+                                                    <!-- The client id under the name: many hosts share one name (QA F-066). -->
+                                                    <div x-text="c.hostname || c.client_id"></div>
+                                                    <div x-show="c.hostname" class="text-xs text-gray-500" x-text="c.client_id"></div>
+                                                </td>
                                                 <td class="text-gray-400" :title="'Velociraptor org ' + (c.org || 'root')" x-text="c.org_name || 'root'"></td>
                                                 <td class="text-gray-400" x-text="c.os || '—'"></td>
                                                 <td class="text-gray-300" x-text="c.version || '—'"></td>

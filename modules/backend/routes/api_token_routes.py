@@ -5,7 +5,8 @@ Session only: auth_service refuses every api_tokens.* endpoint to a token, so
 a leaked token cannot mint another. Creating one needs a recent password
 (step_up in access_policy.POLICY). Everyone manages their own; an Admin may
 also list and revoke the tokens of users below them (users.may_manage), the
-Super-admin everyone's.
+Super-admin everyone's. Below Admin, only your own: an Operator outranks a
+Read-only user but manages no users (QA G-032, docs/PLAN_multi_user_accounts.md).
 """
 
 from flask import Blueprint, jsonify, request, session
@@ -17,8 +18,18 @@ from services import users
 api_tokens_bp = Blueprint('api_tokens', __name__)
 
 
+# The error code follows the status (QA A-170): an API client must tell a bad
+# request from a refusal. The UI only looks at 403 + forbidden.
+_ERRORS = {400: 'invalid', 401: 'unauthenticated', 404: 'not_found', 409: 'conflict'}
+
+
 def _refuse(message, status=403):
-    return jsonify({'success': False, 'error': 'forbidden', 'message': message}), status
+    return jsonify({'success': False, 'error': _ERRORS.get(status, 'forbidden'),
+                    'message': message}), status
+
+
+def _may_manage_tokens(actor, target):
+    return users.rank(actor['role']) >= users.rank(users.ADMIN) and users.may_manage(actor, target)
 
 
 def _actor():
@@ -37,7 +48,7 @@ def list_tokens():
         return _refuse('No such user.', 404)
     # Below Admin, a missing name answers like a forbidden one: no probing
     # which user names exist (only Admins may list users).
-    if target is None or (target['id'] != actor['id'] and not users.may_manage(actor, target)):
+    if target is None or (target['id'] != actor['id'] and not _may_manage_tokens(actor, target)):
         return _refuse('You can only see the tokens of users with a role below your own.')
     return jsonify({'user': target['username'], 'tokens': api_tokens.list_for(target['id']),
                     'max_days': api_tokens.MAX_DAYS})
@@ -74,7 +85,7 @@ def revoke_token(token_id):
     tok = api_tokens.get(token_id)
     owner = users.get(tok['user_id']) if tok else None
     # One answer for "no such token" and "not yours": ids must not be probeable.
-    if tok is None or (tok['user_id'] != actor['id'] and not users.may_manage(actor, owner)):
+    if tok is None or (tok['user_id'] != actor['id'] and not _may_manage_tokens(actor, owner)):
         return _refuse('No such token.', 404)
     api_tokens.delete(token_id)
     auth.audit('token_revoked', request, username_value=actor['username'],

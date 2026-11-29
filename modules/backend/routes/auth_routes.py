@@ -87,7 +87,10 @@ def auth_status():
         'locked': locked > 0,
         'lock_remaining_seconds': locked,
         'recovery_hint': auth.recovery_hint(),
-        'password_rule': auth.PASSWORD_RULE,    # not secret: the setup page shows it
+        # Not secret: the setup page shows it. On a lab box (allow_weak_passwords)
+        # the rule is not applied, so it must not be what the screen says (QA A-109).
+        'password_rule': ('lab mode (allow_weak_passwords is on): any password is accepted'
+                          if auth.weak_passwords_allowed() else auth.PASSWORD_RULE),
         # The code screens compare it with the browser's clock: an air-gapped
         # box drifts, and a few minutes off makes every code look wrong.
         'server_time': int(time.time()),
@@ -298,7 +301,16 @@ def auth_login():
             'recovery_hint': auth.recovery_hint(),
         }), 403
 
-    row = auth.authenticate(user, password)
+    row, why = auth.authenticate_why(user, password)
+    if why == 'disabled':
+        auth.audit('login_failed', request, username_value=user, reason='account_disabled')
+        return jsonify({
+            'success': False,
+            'error': 'invalid_credentials',
+            'attempts_before_lock': auth.failures_before_lock(client),
+            'message': 'Incorrect username or password.',
+            'recovery_hint': auth.recovery_hint(),
+        }), 401
     if row is None:
         lock_seconds = auth.register_failure(client)
         remaining = auth.failures_before_lock(client)
@@ -423,6 +435,9 @@ def auth_mfa_confirm():
     # authenticator of its own and lock the owner out.
     if not auth.verify_password(row['username'], data.get('password') or ''):
         password_guess_result(False)
+        # Audited as reauth_failed (QA A-169): a stolen session probing the
+        # password here must leave a trace and count toward the burst alert.
+        auth.audit('reauth_failed', request, username_value=row['username'], action='mfa_confirm')
         return jsonify({'success': False, 'error': 'invalid_credentials',
                         'message': 'Password is incorrect.'}), 401
     try:
@@ -432,6 +447,8 @@ def auth_mfa_confirm():
                         'message': 'Start the setup again.'}), 400
     password_guess_result(codes is not None)
     if codes is None:
+        auth.audit('reauth_failed', request, username_value=row['username'],
+                   action='mfa_confirm', reason='bad_mfa_code')
         return jsonify({'success': False, 'error': 'invalid_code',
                         'message': 'That code is not right. Check the time on your device.'}), 401
     auth.audit('mfa_enabled', request, username_value=row['username'])
@@ -449,17 +466,24 @@ def auth_mfa_disable():
     if auth.mfa_required(row):
         return jsonify({'success': False, 'error': 'mfa_required_for_role',
                         'message': 'Your role requires two-step login.'}), 403
-    refused = password_guess_guard()
+    refused = password_guess_guard() or _mfa_lock_refusal(row)
     if refused:
         return refused
     data = request.get_json(silent=True) or {}
     ok = auth.verify_password(row['username'], data.get('password') or '')
-    if ok and not auth.mfa_check(row, code=str(data.get('code') or '')):
+    code = str(data.get('code') or '')
+    # A recovery code too (QA A-136): the dialog offers one, and a user who lost
+    # the phone must be able to turn two-step off with the codes they kept.
+    # Refusals are audited like a failed step-up (A-169), so probing the second
+    # factor with a stolen session shows in the audit trail and burst alerts.
+    if ok and not auth.mfa_check(row, code=code, recovery_code=str(data.get('recovery_code') or '')):
         password_guess_result(False)
-        return jsonify({'success': False, 'error': 'invalid_code',
-                        'message': 'That code is not right.'}), 401
+        auth.audit('reauth_failed', request, username_value=row['username'],
+                   action='mfa_disable', reason='bad_mfa_code')
+        return _bad_code(row, code)
     password_guess_result(ok)
     if not ok:
+        auth.audit('reauth_failed', request, username_value=row['username'], action='mfa_disable')
         return jsonify({'success': False, 'error': 'invalid_credentials',
                         'message': 'Password is incorrect.'}), 401
     users.clear_mfa(row['id'])

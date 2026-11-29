@@ -378,6 +378,12 @@ class MustChange(Base):
 
 
 class PasswordRule(Base):
+    def test_status_says_when_the_rule_is_off(self):
+        # QA A-109: a lab box accepted "short" while the screen said 15 characters.
+        self.assertEqual(call(routes.auth_status)[0]["password_rule"], auth.PASSWORD_RULE)
+        os.environ["INTACT_ALLOW_WEAK_PASSWORDS"] = "1"
+        self.assertIn("any password is accepted", call(routes.auth_status)[0]["password_rule"])
+
     def test_setup_refuses_weak_without_spending_the_token(self):
         tok = write_token()
         for weak in ("123123", "Short1Aa", "fourteen chars", "aaaaaaaaaaaaaaaaaaaa",
@@ -545,7 +551,14 @@ class Roles(Base):
             call(lambda: uroutes.update_user("op"), {"enabled": False})
             self.assertEqual(auth.evaluate_session(op), auth.SESSION_DISABLED)
             SESSION.clear()
-            self.assertEqual(call(routes.auth_login, {"username": "op", "password": STRONG})[1], 401)
+            left = auth.failures_before_lock("10.0.0.1")
+            body, status = call(routes.auth_login, {"username": "op", "password": STRONG})
+            self.assertEqual((status, body["message"]), (401, "Incorrect username or password."),
+                             "generic: no enumeration")
+            # Decision 13 (QA A-146): the right password for a disabled account is no strike.
+            self.assertEqual(auth.failures_before_lock("10.0.0.1"), left)
+            call(routes.auth_login, {"username": "op", "password": "wrong one"})
+            self.assertEqual(auth.failures_before_lock("10.0.0.1"), left - 1, "a wrong one still is")
         finally:
             auth.access_policy.POLICY.pop("test.write")
 
@@ -880,6 +893,29 @@ class TwoStep(Base):
         self.assertFalse(users.by_name("opx")["mfa_enabled"])
         self.assertEqual(auth.evaluate_session(op), auth.SESSION_CREDENTIALS_CHANGED, "their sessions end")
         self.assertEqual(call(lambda: uroutes.reset_mfa("boss"))[1], 403, "not your own / above")
+
+    def test_disable_with_a_recovery_code_and_refusals_are_audited(self):
+        # QA A-136: the dialog offers a recovery code but the route ignored it.
+        # A-169: refused tries left no audit line.
+        self.login("boss", GOOD)
+        self.enroll("boss")
+        body, _ = call(uroutes.create_user, {"username": "opr", "role": users.OPERATOR})
+        self.login("opr", body["temporary_password"])
+        call(routes.auth_change_password, {"current_password": body["temporary_password"],
+                                           "new_password": STRONG_PW, "confirm": STRONG_PW})
+        _, codes = self.enroll("opr", STRONG_PW)
+        auth._mfa_fail.clear()
+        self.assertEqual(call(routes.auth_mfa_disable, {"password": "wrong", "recovery_code": codes[0]})[1], 401)
+        self.assertEqual(call(routes.auth_mfa_disable, {"password": STRONG_PW, "recovery_code": "zzzz-zzzz-zz"})[1], 401)
+        with open(auth.AUDIT_LOG) as fh:
+            refused = [e for e in map(json.loads, fh) if e.get("action") == "mfa_disable" and e["user"] == "opr"]
+        self.assertEqual([(e["event"], e.get("reason")) for e in refused],
+                         [("reauth_failed", None), ("reauth_failed", "bad_mfa_code")])
+        self.assertTrue(users.by_name("opr")["mfa_enabled"], "a wrong recovery code changes nothing")
+        body, status = call(routes.auth_mfa_disable, {"password": STRONG_PW, "recovery_code": codes[0]})
+        self.assertEqual(status, 200, body)
+        self.assertFalse(users.by_name("opr")["mfa_enabled"])
+        auth._mfa_fail.clear()
 
     def test_code_guessing_locks_the_user_even_with_the_right_password(self):
         # Review finding: a correct password reset the per-address count, so a

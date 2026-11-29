@@ -54,8 +54,9 @@ class Mask(unittest.TestCase):
         self.assertEqual("••••••••EKEY", m["aws"]["secret_access_key"])
         self.assertEqual("••••••••", m["aws"]["session_token"])
         self.assertEqual("••••••••", m["azure"]["client_secret"])
-        self.assertEqual(STORED["aws"]["access_key_id"], m["aws"]["access_key_id"])   # an id, not a secret
-        for v in ("wJalrXUtnFEMI", "FwoGZXIv", "azure-secret-value"):
+        # Half of the credential (QA F-051): masked like the secret, last 4 shown.
+        self.assertEqual("••••••••0001", m["aws"]["access_key_id"])
+        for v in ("AKIAEXAMPLE", "wJalrXUtnFEMI", "FwoGZXIv", "azure-secret-value"):
             self.assertNotIn(v, repr(m))
 
     def test_the_stored_config_is_never_changed_by_masking(self):
@@ -72,6 +73,7 @@ class Mask(unittest.TestCase):
 class KeepOnSave(unittest.TestCase):
     def test_a_masked_value_sent_back_keeps_the_stored_secret(self):
         back = cr._keep_masked_cloud(cr._mask_cloud(STORED), STORED)
+        self.assertEqual(STORED["aws"]["access_key_id"], back["aws"]["access_key_id"])
         self.assertEqual(STORED["aws"]["secret_access_key"], back["aws"]["secret_access_key"])
         self.assertEqual(STORED["aws"]["session_token"], back["aws"]["session_token"])
         self.assertEqual(STORED["azure"]["client_secret"], back["azure"]["client_secret"])
@@ -99,6 +101,20 @@ class Endpoints(unittest.TestCase):
         self.assertIn("out = _mask_cloud(cfg)", get_cloud)
         self.assertIn("return jsonify(out)", get_cloud)
         self.assertIn("_keep_masked_cloud(config, existing)", self.body("save_cloud_config_endpoint"))
+        # QA F-073: the GET-only status fields never come back from the page.
+        for k in ("credentials_expire_at", "credentials_saved_at", "credentials_expired_at"):
+            self.assertIn(f"config.pop('{k}', None)", self.body("save_cloud_config_endpoint"))
+        self.assertIn("_min_confidence_ok(", self.body("save_config"))
+
+
+class MinConfidence(unittest.TestCase):
+    def test_only_a_new_value_out_of_range_is_refused(self):
+        # QA F-072: a stored 5 hid every decision-model suggestion.
+        for ok in (0.1, 0.2, 0.99, 0.5):
+            self.assertTrue(cr._min_confidence_ok(ok, 0.2), ok)
+        for bad in (5, 0, 0.05, 1, "0.5", True, None):
+            self.assertFalse(cr._min_confidence_ok(bad, 0.2), bad)
+        self.assertTrue(cr._min_confidence_ok(5, 5), "an odd stored value does not block other saves")
 
 
 class DefaultsStayClean(unittest.TestCase):

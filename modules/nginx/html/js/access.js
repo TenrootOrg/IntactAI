@@ -169,7 +169,7 @@
     return ask({
       id: 'mfa-off-dialog', url: '/api/auth/mfa/disable', code: true, button: 'Turn off',
       title: 'Turn off two-step login',
-      text: 'Enter your password and a code from your authenticator app. After this, signing in needs only your password.'
+      text: 'Enter your password and a code from your authenticator app (or one of your recovery codes). After this, signing in needs only your password.'
     }).then(function (ok) { if (ok) location.reload(); return ok; });
   };
 

@@ -417,24 +417,32 @@ def authenticate(user: str, password: str) -> Optional[dict]:
     and a temporary password has not expired; else None. Fails CLOSED when no
     user exists (reachable after a DB export/import, since the users table is
     not in export_db) — never "nothing configured" as "anything goes"."""
+    return authenticate_why(user, password)[0]
+
+
+def authenticate_why(user: str, password: str):
+    """(row, None) when authenticate() would pass, else (None, reason).
+    reason "disabled" means the password was RIGHT for a disabled account: the
+    login answers like a wrong password (no user enumeration) but does not
+    count a strike (owner decision 13, QA A-146): that user is not guessing."""
     global _DUMMY_HASH
     row = users.by_name(user)
     if not row:
         if _DUMMY_HASH is None:
             _DUMMY_HASH = generate_password_hash(os.urandom(8).hex())
         check_password_hash(_DUMMY_HASH, password or "")
-        return None
+        return None, "wrong"
     try:
         ok = check_password_hash(row["pw_hash"], password or "")
     except (ValueError, TypeError):
         ok = False          # a redacted or foreign hash: refuse, never crash
     if not ok:
-        return None
+        return None, "wrong"
     if not row["enabled"]:
-        return None
+        return None, "disabled"
     if row.get("temp_expires") and time.time() > row["temp_expires"]:
-        return None
-    return row
+        return None, "expired"
+    return row, None
 
 
 def verify_password(user: str, password: str) -> bool:

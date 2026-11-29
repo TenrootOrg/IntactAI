@@ -67,6 +67,9 @@ POLICY = {
     "auth.auth_mfa_confirm": READONLY,
     "auth.auth_mfa_disable": READONLY,
     "users.list_users": ADMIN,
+    # Settings -> Users: each user's tool accounts, ready or still being made
+    # (decision 11). No secrets: states and the last error only.
+    "users.tool_accounts_status": ADMIN,
     "users.create_user": step_up(ADMIN),
     "users.update_user": step_up(ADMIN),
     "users.reset_password": step_up(ADMIN),
@@ -255,6 +258,9 @@ POLICY = {
     "memory.list_memory_dumps": OPERATOR,
     "memory.memory_symbol_library": OPERATOR,
     "memory.upload_memory_symbol": OPERATOR,
+    # An image ANOTHER case kept: Admin and up only (owner decision 2, QA C-069).
+    # One endpoint serves both, so that check is in the route itself
+    # (routes/memory_routes.py), not here.
     "memory.remove_memory_dump": OPERATOR,
     "memory.stop_memory_run": OPERATOR,
 
@@ -368,6 +374,9 @@ POLICY = {
     "system.get_intact_version": READONLY,
     # The sidebar hides modules that are not installed; states only.
     "system.get_container_status": READONLY,
+    # The data disk's fill level only (no paths, no sizes of anything): every
+    # role is warned before it fills (owner decision 3, QA B-009).
+    "system.disk_level": READONLY,
     # Tool tiles: Read-only opens no tool.
     "system.get_service_ports": OPERATOR,
     # Tells whoever reads it which public default password still works.

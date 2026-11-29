@@ -96,5 +96,36 @@ class AiModelSaveTestsFirst(SaveTestsFirst):
         self.assertFalse(r["tested"]); self.assertTrue(r["saved"])
 
 
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RefusedBeforeSaving(unittest.TestCase):
+    """QA F-071 / F-072: a form that cannot work is refused before any call."""
+    run_store = SaveTestsFirst.run_store
+
+    def test_half_filled_azure_is_refused(self):
+        for online in ({"provider": "azure-openai", "azure_auth": "entra", "azure_endpoint": "not a url"},
+                       {"provider": "azure-openai", "azure_auth": "entra", "azure_endpoint": "https://x.openai.azure.com",
+                        "azure_tenant_id": "t"},
+                       {"provider": "azure-openai", "api_key": "k"}):
+            r = self.run_store(fn="saveLlmSettings", confirm=True, test={"success": True},
+                               agentic={"llm_mode": "online", "online_llm": online, "offline_llm": {"url": ""}})
+            self.assertFalse(r["saved"] or r["tested"], online)
+
+    def test_complete_azure_still_saves(self):
+        r = self.run_store(fn="saveLlmSettings", confirm=False, test={"success": True},
+                           agentic={"llm_mode": "online", "offline_llm": {"url": ""},
+                                    "online_llm": {"provider": "azure-openai", "api_key": "k",
+                                                   "azure_endpoint": "https://x.openai.azure.com"}})
+        self.assertTrue(r["saved"])
+
+    def test_min_confidence_out_of_range_is_refused(self):
+        for bad in (5, 0, ""):
+            r = self.run_store(confirm=True, test={"success": True},
+                               agentic={"decision_model": {"enabled": True, "min_confidence": bad}, "online_llm": {}})
+            self.assertFalse(r["saved"], bad)
+        r = self.run_store(confirm=True, test={"success": True},
+                           agentic={"decision_model": {"enabled": True, "min_confidence": 0.3}, "online_llm": {}})
+        self.assertTrue(r["saved"])
+
+
 if __name__ == "__main__":
     unittest.main()
