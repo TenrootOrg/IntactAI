@@ -87,7 +87,10 @@ def auth_status():
         'locked': locked > 0,
         'lock_remaining_seconds': locked,
         'recovery_hint': auth.recovery_hint(),
-        'password_rule': auth.PASSWORD_RULE,    # not secret: the setup page shows it
+        # Not secret: the setup page shows it. On a lab box (allow_weak_passwords)
+        # the rule is not applied, so it must not be what the screen says (QA A-109).
+        'password_rule': ('lab mode (allow_weak_passwords is on): any password is accepted'
+                          if auth.weak_passwords_allowed() else auth.PASSWORD_RULE),
         # The code screens compare it with the browser's clock: an air-gapped
         # box drifts, and a few minutes off makes every code look wrong.
         'server_time': int(time.time()),

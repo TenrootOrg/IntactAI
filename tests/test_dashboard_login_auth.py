@@ -378,6 +378,12 @@ class MustChange(Base):
 
 
 class PasswordRule(Base):
+    def test_status_says_when_the_rule_is_off(self):
+        # QA A-109: a lab box accepted "short" while the screen said 15 characters.
+        self.assertEqual(call(routes.auth_status)[0]["password_rule"], auth.PASSWORD_RULE)
+        os.environ["INTACT_ALLOW_WEAK_PASSWORDS"] = "1"
+        self.assertIn("any password is accepted", call(routes.auth_status)[0]["password_rule"])
+
     def test_setup_refuses_weak_without_spending_the_token(self):
         tok = write_token()
         for weak in ("123123", "Short1Aa", "fourteen chars", "aaaaaaaaaaaaaaaaaaaa",

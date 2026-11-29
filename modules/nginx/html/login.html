@@ -272,8 +272,19 @@
     credentials_changed: 'The password was changed, so all existing sessions were signed out.',
     disabled: 'Your account was disabled, so you have been signed out. Ask an Admin if you need access again.',
     logged_out: 'You have been signed out.',
+    // The session ended elsewhere (another tab signed out): js/active-case.js
+    // sends it instead of "none" when the page had been signed in (QA A-166).
+    signed_out: 'You have been signed out. Sign in again to continue.',
     none: ''
   };
+
+  // ?next=#tab from the fetch hook: back to the tab that was asked for (QA
+  // B-065). A bare #hash only, so it can only ever point into this dashboard.
+  function nextHash() {
+    var m = /[?&]next=([^&]+)/.exec(location.search), h = '';
+    try { h = m ? decodeURIComponent(m[1]) : ''; } catch (e) { h = ''; }
+    return /^#[A-Za-z0-9_-]{1,64}$/.test(h) ? h : '';
+  }
 
   function reasonFromQuery() {
     var m = /[?&]reason=([^&]+)/.exec(location.search);
@@ -321,13 +332,14 @@
     if (s.authenticated && s.must_enroll) { showSetup(s, true); return; }
     if (s.authenticated && !afterSignIn && /[?&]change=1(&|$)/.test(location.search)) { showChange('', false); return; }
     if (s.authenticated && !afterSignIn && !s.mfa_enabled && /[?&]mfa=setup(&|$)/.test(location.search)) { showSetup(s, false); return; }
-    if (s.authenticated)    { location.replace('/'); return; }
+    if (s.authenticated)    { location.replace('/' + nextHash()); return; }
     if (s.mode === 'error') {
       show(notice, s.message || 'config.yaml could not be read on the appliance.');
       return;
     }
     var reason = reasonFromQuery() || s.session_state || '';
-    if (REASONS[reason]) show(notice, REASONS[reason]);
+    // Own keys only: ?reason=constructor showed "function Object() { [native code] }" (QA A-015).
+    if (Object.prototype.hasOwnProperty.call(REASONS, reason) && REASONS[reason]) show(notice, REASONS[reason]);
     if (s.locked) renderLock(s.lock_remaining_seconds);
   }
   // Signed in: the dashboard, unless something must be done first. A full
@@ -496,6 +508,11 @@
     hide(clockBox);
     codesEl.textContent = codes.join('\n');
     document.getElementById('codesStep').style.display = 'block';
+    // Shown once: closing the tab before "I have saved these codes" loses them (QA A-140).
+    window.addEventListener('beforeunload', warnUnsaved);
+  }
+  function warnUnsaved(ev) {
+    if (codes.length && !saved.checked) { ev.preventDefault(); ev.returnValue = ''; }
   }
   document.getElementById('copyCodes').addEventListener('click', function () {
     copyText(codes.join('\n'), codesEl, this);
@@ -519,7 +536,8 @@
   codesDone.addEventListener('click', function () {
     codesEl.textContent = '';
     codes = [];
-    location.replace('/');
+    window.removeEventListener('beforeunload', warnUnsaved);
+    location.replace('/' + nextHash());
   });
   document.getElementById('setupLogout').addEventListener('click', function (ev) {
     ev.preventDefault();
@@ -565,7 +583,9 @@
                     : ' attempts left before a temporary lockout.');
         }
         show(errorBox, msg);
-        document.getElementById('password').value = '';
+        // A throttle (too_fast) is not a wrong password: on a shared address it
+        // follows a right one, so keep what was typed (QA A-009).
+        if (res.body.error !== 'too_fast') document.getElementById('password').value = '';
         document.getElementById('password').focus();
       })
       .catch(function () {
