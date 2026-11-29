@@ -841,7 +841,9 @@ def cleanup_flow_export(client_id: str, flow_id: str, logger=None) -> None:
     cleanup_cmd = [
         "docker", "exec", VELOCIRAPTOR_CONTAINER, "sh", "-c", script,
     ]
-    log(f"$ {shlex.join(cleanup_cmd)}")
+    # Not the command itself: it printed the container's shell script into the
+    # analyst's run log (GUI audit C-058).
+    log("Removing the temporary collector files from the Velociraptor container")
     try:
         subprocess.run(
             cleanup_cmd,

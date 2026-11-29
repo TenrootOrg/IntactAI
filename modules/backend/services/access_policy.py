@@ -183,7 +183,6 @@ POLICY = {
     #     velociraptor_offline_routes.py, agentic_routes.py -------------------
     "client.get_clients": READONLY,
     "client.get_clients_summary": READONLY,
-    "client.get_client": READONLY,
     # The top-bar org dropdown on every page.
     "velociraptor.list_orgs": READONLY,
     # An installer carries the enrolment config: whoever has it adds clients.

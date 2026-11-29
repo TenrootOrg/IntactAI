@@ -296,7 +296,7 @@
                                 <div class="bg-gray-900/60 border border-gray-700 rounded-lg p-3">
                                     <label class="block text-sm font-medium text-gray-300 mb-1">No-progress timeout <span class="text-xs text-gray-500 font-normal">(seconds, optional)</span></label>
                                     <input type="number" id="offline-progress-timeout" min="60" max="86400" placeholder="1800 (default)"
-                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2.5 text-sm focus:border-blue-500 focus:outline-none">
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
                                     <p class="text-xs text-gray-500 mt-1">A single artifact that produces no output for this long is terminated, so one stuck artifact (e.g. a glob wedged on a dead mount) can't hang the whole collection. Blank = 1800s (30 min).</p>
                                 </div>
 
@@ -304,7 +304,7 @@
                                 <div class="bg-gray-900/60 border border-gray-700 rounded-lg p-3 space-y-3">
                                     <label class="block text-sm font-medium text-gray-300">Encryption <span class="text-xs text-gray-500 font-normal">(optional — protects the collected data)</span></label>
                                     <select id="offline-enc-scheme" onchange="onOfflineEncSchemeChange(this.value)"
-                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2.5 text-sm focus:border-blue-500 focus:outline-none">
+                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
                                         <option value="none">None — unencrypted ZIP (default)</option>
                                         <option value="password">Password — one shared secret locks &amp; unlocks (portable across servers)</option>
                                         <option value="x509">X509 — this server's certificate; auto-decrypts on import (no password)</option>
@@ -313,7 +313,7 @@
                                     <!-- Password field -->
                                     <div id="offline-enc-password-wrap" class="hidden">
                                         <input type="password" id="offline-enc-password" placeholder="Encryption password"
-                                               class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2.5 text-sm focus:border-blue-500 focus:outline-none">
+                                               class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
                                         <p class="text-xs text-gray-500 mt-1">You'll need this same password at import. Portable: import on any server with the password.</p>
                                     </div>
 
@@ -354,7 +354,7 @@
                                 <!-- Optional decryption password (only for encrypted collections) -->
                                 <div class="mb-1">
                                     <input type="password" id="offline-import-password" placeholder="Decryption password (only if the collection is encrypted)"
-                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2.5 text-sm focus:border-blue-500 focus:outline-none">
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
                                     <p class="text-xs text-gray-500 mt-1">Leave blank for unencrypted collections. For X509/PGP, enter the session password recovered with your private key.</p>
                                 </div>
                                 <!-- Upload Progress -->
@@ -398,7 +398,7 @@
                             <div>
                                 <label class="block text-sm font-medium text-gray-300 mb-1">Flow ID, Hunt ID or Workflow ID</label>
                                 <input type="text" id="adopt-id" placeholder="F.CVJ8K2M4NQ1P0, H.CVJ8K2M4NQ1P0 or velociraptor_collection_1789045831972"
-                                       class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2.5 text-sm font-mono focus:border-blue-500 focus:outline-none"
+                                       class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm font-mono focus:border-blue-500 focus:outline-none"
                                        @keydown.enter="adoptVelociraptorId()">
                                 <p class="text-xs text-gray-500 mt-1">Copy a flow or hunt id from the Velociraptor GUI, or a workflow id from the Workflows page. A hunt pulls every client that reported; a flow pulls one host; a workflow pulls whatever that run collected from Velociraptor.</p>
                             </div>

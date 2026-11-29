@@ -626,7 +626,7 @@ def get_aws_blueprints() -> List[Dict]:
             'name': 'Quick Triage',
             'description': 'Fast pulse on the account: recent CloudTrail console logins, IAM events, GuardDuty findings.',
             'use_case': 'Morning SOC check, fast pulse on account health',
-            'duration': '~30 sec - 1 min (stub: instant)',
+            'duration': '~30 sec - 1 min',
             'volume': 'Low',
             'settings': {
                 'sources': ['cloudtrail_console', 'cloudtrail_iam', 'guardduty_findings', 'iam_principals', 'exposure'],
@@ -672,7 +672,7 @@ def get_aws_blueprints() -> List[Dict]:
             'name': 'Full Investigation',
             'description': 'Comprehensive account audit — every source including full CloudTrail and IAM posture.',
             'use_case': 'Annual review, post-breach forensics, deep audit',
-            'duration': '~5-10 min (stub: instant)',
+            'duration': '~5-10 min',
             'volume': 'HIGH',
             'settings': {
                 'sources': ['all'],

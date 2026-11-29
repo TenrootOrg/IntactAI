@@ -245,6 +245,8 @@
   /* Read-only: the verdicts are shown, not offered -- a click was a refused write (QA G-062). */
   html[data-can-write="0"] .seg button{pointer-events:none;cursor:default}
   html[data-can-write="0"] .xdel{display:none}
+  /* G-063: Read-only sees a person's verdict but cannot change it (the API refuses it anyway) */
+  html[data-can-write="0"] select.vsel{pointer-events:none;opacity:.75}
   .seg button.on.s-true_positive{background:var(--ok);color:#0d1117} .seg button.on.s-false_positive{background:var(--sev-high,#db6d28);color:#0d1117}
   .seg button.on.s-known{background:var(--info);color:#0d1117} .seg button.on.s-pending{background:var(--panel2);color:var(--tx)}
   /* Hosts & People: one tab, two lists, the same table grammar */
@@ -325,9 +327,9 @@
         display:inline-flex;align-items:center;justify-content:center;font-size:10px}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-<script src="js/active-case.js?v=22"></script>
+<script src="js/active-case.js?v=23"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
-<script src="js/access.js?v=3"></script>
+<script src="js/access.js?v=4"></script>
 <!-- set embed + view mode before body renders (no flash) -->
 <script>(function(){var q=new URLSearchParams(location.search);
   if(q.get('embed')==='1')document.documentElement.classList.add('embed');
@@ -338,7 +340,7 @@
 <script src="vendor/flatpickr/flatpickr.min.js"></script>
 <!-- resumable chunked upload, for importing a case bundle (multi-GB) -->
 <script src="vendor/tus/tus.min.js"></script>
-<script src="js/upload.js?v=6"></script>
+<script src="js/upload.js?v=7"></script>
 </head>
 <body>
 <header>

@@ -12,7 +12,6 @@ module.exports = {
   content: [
     'html/index.html',
     'html/cases.html',
-    'html/downloads.html',
     'html/partials/**/*.html',
     'html/js/**/*.js',
   ],
