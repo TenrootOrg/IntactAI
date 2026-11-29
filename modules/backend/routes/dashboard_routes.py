@@ -602,6 +602,37 @@ def recollect(run_id):
                                "run's log."}), 202
 
 
+# Only generated offline collectors: such a run holds no evidence (fusion skips
+# it as 'collector'), just a 20-30 MB file that sat on the box until the 7-day
+# sweep with no way to remove it from the UI (C-038). Every other run is a
+# case's history and goes with its case.
+_DELETABLE_RUN_TYPES = ("velociraptor_offline_collector", "offline_collector")
+
+
+@dashboard_bp.route('/api/dashboard/automation/<run_id>', methods=['DELETE'])
+def delete_automation(run_id):
+    """Delete a generated offline collector: its file, then its run row."""
+    run = get_automation_run(run_id, with_logs=False)
+    if not run or not _run_visible_in_active_workspace(run):
+        return jsonify({"error": f"Automation run {run_id} not found"}), 404
+    if run.get("automation_type") not in _DELETABLE_RUN_TYPES:
+        return jsonify({"error": "Only generated offline collectors can be deleted."}), 400
+    if run.get("status") in ("running", "pending"):
+        # The generator thread would write its ZIP and a 'completed' row after us.
+        return jsonify({"error": "The collector is still being generated. Stop it first."}), 409
+    from services.offline_collector import delete_collector_files
+    from services.storage import delete_workflow
+    removed = delete_collector_files((run.get("details") or {}).get("file_id"))
+    if not delete_workflow(run_id):
+        return jsonify({"error": "The run could not be deleted."}), 500
+    try:        # or get_all_automation_runs merges the ES copy back in
+        from services import elasticsearch_service as _es
+        _es.delete_workflow_run(run_id)
+    except Exception:       # noqa: BLE001
+        pass
+    return jsonify({"status": "deleted", "run_id": run_id, "files_removed": removed})
+
+
 @dashboard_bp.route('/api/dashboard/automation/<run_id>/stop', methods=['POST'])
 def stop_automation(run_id):
     """Stop a running workflow and clean up its resources"""

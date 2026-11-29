@@ -168,6 +168,52 @@ class Summaries(unittest.TestCase):
         self.assertEqual(body["runs"][0]["status"], "running")
 
 
+class DeleteCollector(unittest.TestCase):
+    """C-038: a generated offline collector can be deleted from its Workflows
+    row -- its file and its run; nothing else can, and not while generating."""
+
+    def _delete(self, rid, case_id="caseD"):
+        flask_mod = sys.modules["flask"]
+        with mock.patch.object(flask_mod, "g", types.SimpleNamespace(case_id=case_id)):
+            out = dashboard_routes.delete_automation(rid)
+        return out if isinstance(out, tuple) else (out, 200)
+
+    def test_file_and_run_go_and_nothing_else(self):
+        import services.offline_collector.constants as oc
+        tmp = tempfile.mkdtemp(prefix="intact-oc-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        mine, other = "Triage_windows_aaa", "Triage_windows_aaab"
+        for name in (f"OfflineCollector_{mine}.zip", f"OfflineCollector_{other}.zip",
+                     f"Collect_{mine}.ps1"):
+            with open(os.path.join(tmp, name), "w") as fh:
+                fh.write("x")
+        rid = _run("caseD", atype="velociraptor_offline_collector", details={"file_id": mine})
+        with mock.patch.object(oc, "COLLECTOR_OUTPUT_DIR", tmp):
+            body, code = self._delete(rid)
+        self.assertEqual((code, body["files_removed"]), (200, 1))
+        self.assertIsNone(ws.get_automation_run(rid))
+        self.assertEqual(sorted(os.listdir(tmp)), [f"Collect_{mine}.ps1", f"OfflineCollector_{other}.zip"],
+                         "exact name only: another run's ZIP and loose scripts stay")
+
+    def test_refusals(self):
+        running = _run("caseD", atype="velociraptor_offline_collector", status="running")
+        self.assertEqual(self._delete(running)[1], 409)
+        self.assertIsNotNone(ws.get_automation_run(running))
+        evidence = _run("caseD")
+        self.assertEqual(self._delete(evidence)[1], 400, "a collection is case evidence")
+        elsewhere = _run("caseE", atype="velociraptor_offline_collector")
+        self.assertEqual(self._delete(elsewhere)[1], 404, "another workspace's run")
+        self.assertEqual(self._delete("nope")[1], 404)
+
+    def test_a_failed_build_without_a_file_still_deletes(self):
+        rid = _run("caseD", atype="velociraptor_offline_collector", status="failed")
+        self.assertEqual(self._delete(rid), ({"status": "deleted", "run_id": rid, "files_removed": 0}, 200))
+
+    def test_operators_may_delete(self):
+        from services import access_policy, users
+        self.assertEqual(access_policy.POLICY["dashboard.delete_automation"], users.OPERATOR)
+
+
 class OrphanSweepIsThrottled(unittest.TestCase):
 
     def test_a_hunt_inside_its_window_is_not_swept_as_idle(self):

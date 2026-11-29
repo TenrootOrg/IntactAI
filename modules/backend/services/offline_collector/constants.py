@@ -430,6 +430,23 @@ def get_collector_file(file_id):
     return None
 
 
+def delete_collector_files(file_id):
+    """Remove the files one generated collector left: the ZIP (or the .exe /
+    bare binary of an official build). Returns how many were removed.
+
+    EXACT names only, unlike get_collector_file's .ps1/.sh substring lookup,
+    which could match another run's script and delete the wrong collector."""
+    if not file_id or os.path.basename(file_id) != file_id:
+        return 0
+    removed = 0
+    for suffix in (".zip", ".exe", ""):
+        path = os.path.join(COLLECTOR_OUTPUT_DIR, f"OfflineCollector_{file_id}{suffix}")
+        if os.path.isfile(path):
+            os.remove(path)
+            removed += 1
+    return removed
+
+
 def cleanup_old_collectors(days=7):
     """Clean up collector files and bundle directories older than specified days.
 

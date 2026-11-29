@@ -39,6 +39,7 @@ from services.offline_collector.constants import (
     artifacts_for_os,
     QUICK_TRIAGE_ARTIFACTS,
     get_collector_file,
+    delete_collector_files,
     cleanup_old_collectors
 )
 
@@ -67,5 +68,6 @@ __all__ = [
     'artifacts_for_os',
     'QUICK_TRIAGE_ARTIFACTS',
     'get_collector_file',
+    'delete_collector_files',
     'cleanup_old_collectors',
 ]
