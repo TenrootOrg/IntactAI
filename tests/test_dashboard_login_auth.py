@@ -545,7 +545,14 @@ class Roles(Base):
             call(lambda: uroutes.update_user("op"), {"enabled": False})
             self.assertEqual(auth.evaluate_session(op), auth.SESSION_DISABLED)
             SESSION.clear()
-            self.assertEqual(call(routes.auth_login, {"username": "op", "password": STRONG})[1], 401)
+            left = auth.failures_before_lock("10.0.0.1")
+            body, status = call(routes.auth_login, {"username": "op", "password": STRONG})
+            self.assertEqual((status, body["message"]), (401, "Incorrect username or password."),
+                             "generic: no enumeration")
+            # Decision 13 (QA A-146): the right password for a disabled account is no strike.
+            self.assertEqual(auth.failures_before_lock("10.0.0.1"), left)
+            call(routes.auth_login, {"username": "op", "password": "wrong one"})
+            self.assertEqual(auth.failures_before_lock("10.0.0.1"), left - 1, "a wrong one still is")
         finally:
             auth.access_policy.POLICY.pop("test.write")
 

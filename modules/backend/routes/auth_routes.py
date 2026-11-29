@@ -298,7 +298,16 @@ def auth_login():
             'recovery_hint': auth.recovery_hint(),
         }), 403
 
-    row = auth.authenticate(user, password)
+    row, why = auth.authenticate_why(user, password)
+    if why == 'disabled':
+        auth.audit('login_failed', request, username_value=user, reason='account_disabled')
+        return jsonify({
+            'success': False,
+            'error': 'invalid_credentials',
+            'attempts_before_lock': auth.failures_before_lock(client),
+            'message': 'Incorrect username or password.',
+            'recovery_hint': auth.recovery_hint(),
+        }), 401
     if row is None:
         lock_seconds = auth.register_failure(client)
         remaining = auth.failures_before_lock(client)
