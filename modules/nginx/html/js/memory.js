@@ -246,12 +246,18 @@ document.addEventListener('alpine:init', () => {
                     this.symMsg = 'Upload failed: ' + ((error && error.message) || error);
                 },
                 onCancel: () => { this.symUploading = false; this.symMsgOk = false; this.symMsg = 'Upload stopped.'; },
+                // Only once the server took it: a refused file used to say "Upload
+                // started" and leave for Settings, its refusal left behind (C-074).
+                onAccepted: () => {
+                    this.symMsgOk = true;
+                    this.symMsg = 'Upload started — follow it in Settings → Actions.';
+                    setTimeout(() => { try { window.ActiveCase.gotoSystemWorkflows(); } catch (e) { /* stay here */ } }, 600);
+                },
             });
             uploader.upload(f);
             input.value = '';
             this.symMsgOk = true;
-            this.symMsg = 'Upload started — follow it in Settings → Actions.';
-            setTimeout(() => { try { window.ActiveCase.gotoSystemWorkflows(); } catch (e) { /* stay here */ } }, 600);
+            this.symMsg = 'Sending…';
         },
 
         async removeDump(d) {
@@ -463,23 +469,25 @@ document.addEventListener('alpine:init', () => {
                     Alpine.store('workflows')?.load?.();
                 },
                 onError: (error) => {
-                    // The operator is on the Workflows tab by now — an alert is
-                    // the only thing that reaches them there. Same as the
-                    // Velociraptor import.
+                    // A refusal (wrong file type) arrives before onAccepted, while the
+                    // operator is still here; a later failure finds them on Workflows,
+                    // where an alert is what reaches them. Same as the Velociraptor import.
                     this.uploading = false;
                     alert(`Memory upload failed: ${(error && error.message) || error}`);
                 },
                 // System-guard block or Workflows Stop: neither reaches onError.
                 onCancel: () => { this.uploading = false; },
+                // Follow the work, like the Velociraptor import does -- once the
+                // server accepted it (C-071: a refused .txt switched to Workflows and
+                // the refusal came ~19 s later, after five retries). The upload keeps
+                // running after the tab switch; the tusd hook's run row carries the
+                // progress, the log and the terminal state.
+                onAccepted: () => {
+                    this.uploadFile = null;
+                    if (Alpine.store('app')?.switchTab) Alpine.store('app').switchTab('workflows');
+                },
             });
             uploader.upload(this.uploadFile);
-
-            // Follow the work, like the Velociraptor import does. The upload
-            // keeps running after the tab switch — the run row is created by
-            // the tusd hook before the first chunk lands, and carries the
-            // progress, the log and the terminal state.
-            this.uploadFile = null;
-            if (Alpine.store('app')?.switchTab) Alpine.store('app').switchTab('workflows');
         },
 
     });

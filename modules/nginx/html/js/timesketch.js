@@ -440,15 +440,16 @@ function uploadKapeToTimesketch() {
             // Error will be logged in workflow, but show alert for immediate feedback
             alert(`Upload failed: ${error.message}`);
             resetTimesketchUpload();
+        },
+        // Switch to Workflows to watch progress once the server took the file:
+        // a refusal then shows here, not after the page has moved on (C-071).
+        onAccepted: () => {
+            resetTimesketchUpload();
+            switchTab('workflows');
         }
     });
 
-    // Start upload
     uploader.upload(tsSelectedFile);
-
-    // Immediately switch to Workflows tab to watch progress there
-    resetTimesketchUpload();
-    switchTab('workflows');
 }
 
 // Reset upload UI
