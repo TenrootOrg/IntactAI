@@ -43,6 +43,7 @@ import threading
 _export_lock = threading.Lock()
 _import_lock = threading.Lock()
 _relevance_lock = threading.Lock()      # one decision-model relevance run at a time
+_create_lock = threading.Lock()         # duplicate-name check + create, one at a time
 
 _BOOTSTRAP_DONE = False
 
@@ -368,29 +369,32 @@ def _visible_runs(run_ids):
 @case_bp.route("/api/cases/<case_id>/access", methods=["GET"])
 def get_case_access(case_id):
     """The case's restriction and the users the picker offers (enabled users,
-    name and role label only: GET /api/users is Admin-only)."""
+    name and role label only: GET /api/users is Admin-only). A caller who may
+    not change it gets only the people already on it: the whole list was every
+    account and its role, to anyone who could open a case (QA G-035)."""
     from services import case_access, users
     d = store.get_case(case_id)
     if not d:
         return jsonify({"error": "case not found"}), 404
+    may = case_access.may_change(case_id, case_access.caller_row(session))
+    on_it = set(d.get("allowed_users") or []) | {d.get("created_by")}
     people = [{"username": u["username"], "role": u["role"], "role_label": users.ROLE_LABELS.get(u["role"], u["role"])}
-              for u in users.list_all() if u["enabled"]]
+              for u in users.list_all() if u["enabled"] and (may or u["username"] in on_it)]
     return jsonify({"case_id": case_id, "restricted": d.get("restricted") is True,
                     "allowed_users": sorted(d.get("allowed_users") or []),
                     "created_by": d.get("created_by"), "velo_org": store.case_info(d)["velo_org"],
-                    "may_change": case_access.may_change(case_id, case_access.caller_row(session)),
-                    "users": people})
+                    "may_change": may, "users": people})
 
 
 @case_bp.route("/api/cases/<case_id>/access", methods=["PUT"])
 def set_case_access(case_id):
-    """Body {restricted: bool, allowed_users: [name, ...]}. The Super-admin, or an
-    Admin/Operator on the case's list (or any of them while it is open)."""
+    """Body {restricted: bool, allowed_users: [name, ...]}. Who may: see
+    case_access.may_change (creator, someone on its list, or Admin+)."""
     from services import auth_service, case_access
     me = case_access.caller_row(session)
     if not case_access.may_change(case_id, me):
-        return jsonify({"error": "forbidden", "message": "Only the Super-admin or someone on this "
-                        "case's list may change who sees it."}), 403
+        return jsonify({"error": "forbidden", "message": "Only the case's creator, someone on its "
+                        "list, or an Admin may change who sees it."}), 403
     b = request.get_json(silent=True) or {}
     res = case_access.set_access(case_id, b.get("restricted") is True, b.get("allowed_users") or [], me)
     if res.get("error"):
@@ -404,29 +408,39 @@ def set_case_access(case_id):
 @case_bp.route("/api/cases", methods=["POST"])
 def create_case():
     d = request.get_json(silent=True) or {}
-    name = (d.get("name") or "").strip()
+    # Capped like a rename (update_case_info): a 300-char name sent to the API
+    # pushed the card's edit/Export/delete buttons out of reach (QA F-010).
+    name = (d.get("name") or "").strip()[:100].strip()
     if not name:
         return jsonify({"error": "name is required"}), 400
     bad_org = _velo_org_error(d)
     if bad_org:
         return jsonify({"error": bad_org}), 400
-    dup = store.duplicate_name_error(name)
-    if dup:
-        return jsonify({"error": dup, "duplicate": True}), 409
     # Asked for at creation (the New Case pop-up): owner and an optional
     # description. A new case is always Open; its status is changed by editing it.
     info = {k: d[k] for k in ("case_owner", "case_description", "velo_org", "case_mode") if d.get(k)}
     tw = d.get("time_window") or {}
     from services import case_access
     me = case_access.caller_row(session)
-    rid = store.create_case(
-        name, time_window={"start": tw.get("start"), "end": tw.get("end")} if tw else {},
-        initial_access=d.get("initial_access_estimate") or d.get("initial_access"),
-        min_severity=(d.get("min_severity") or "medium"),
-        member_run_ids=_visible_runs(d.get("member_run_ids") or []),
-        created_by=(me or {}).get("username") or None)
+    # The name check and the create under one lock: a double-click on Create sent
+    # two POSTs that both passed the check and made two identical cases (QA F-008).
+    with _create_lock:
+        dup = store.duplicate_name_error(name)
+        if dup:
+            return jsonify({"error": dup, "duplicate": True}), 409
+        rid = store.create_case(
+            name, time_window={"start": tw.get("start"), "end": tw.get("end")} if tw else {},
+            initial_access=d.get("initial_access_estimate") or d.get("initial_access"),
+            min_severity=(d.get("min_severity") or "medium"),
+            member_run_ids=_visible_runs(d.get("member_run_ids") or []),
+            created_by=(me or {}).get("username") or None)
     if info:
         store.update_case_info(rid, info)
+    # The New Case dialog's "Auto report" box. Unset (an API caller) keeps the
+    # default, ON; unticked, the first collection that lands does not spend a
+    # model run on its own (QA E-005, owner decision 5).
+    if d.get("auto_report") is False:
+        store.set_analysis_config(rid, {"auto_report": False})
     return jsonify({"case_id": rid, "status": "created"})
 
 
@@ -437,6 +451,12 @@ def list_cases():
     spent = llm_usage.costs_by_case()
     runs = ws.get_all_automation_runs() if hasattr(ws, "get_all_automation_runs") else []
     hidden = case_access.hidden_case_ids(case_access.caller_row(session))
+    # Member counts from the rows already loaded: one get_automation_runs_by_case
+    # per case (every run and its logs, again) made this list 3-12 s under load
+    # (QA F-031). Same count: by_case reads the SQLite case_id column, and only
+    # SQLite rows carry it (ES-only rows are not case-scoped).
+    from collections import Counter
+    tagged = Counter(r.get("case_id") for r in runs if r.get("case_id"))
     cases = []
     for r in runs:
         if r.get("automation_type") != store.CASE_TYPE or r.get("run_id") in hidden:
@@ -452,11 +472,10 @@ def list_cases():
             # system runs still uses the internal System case_id (unchanged).
             continue
         # member count = runs tagged to this workspace (+ legacy explicit members)
-        members = ws.get_automation_runs_by_case(cid) if hasattr(ws, "get_automation_runs_by_case") else []
         cases.append({"case_id": cid, "name": det.get("name"),
                       "status": r.get("status"), "is_default": is_default,
                       "is_system": is_system, "builtin": is_default or is_system,
-                      "members": len(members) or len(det.get("member_run_ids") or []),
+                      "members": tagged.get(cid, 0) or len(det.get("member_run_ids") or []),
                       "created_at": r.get("created_at"), "ai_cost_usd": spent.get(cid, 0.0),
                       "restricted": det.get("restricted") is True,
                       **store.case_info(det)})
@@ -1272,6 +1291,8 @@ def quick_case():
 
 @case_bp.route("/api/cases/<case_id>/fuse", methods=["POST"])
 def fuse(case_id):
+    if not store.get_case(case_id):            # as every sibling route: nothing is attempted
+        return jsonify({"error": "case not found"}), 404
     logs = []
     g = store.fuse_case(case_id, log=lambda m, l="info": logs.append((l, m)),
                         trigger=store.TRIGGER_API_FUSE)
@@ -1504,6 +1525,18 @@ def timeline_seen(case_id):
     return jsonify({"case_id": case_id, **store.ack_rows(case_id, ids)})
 
 
+_MANUAL_SEVERITIES = ("informational", "low", "medium", "high", "critical")
+
+
+def _iso_time_ok(ts):
+    from datetime import datetime
+    try:
+        datetime.fromisoformat(ts[:-1] + "+00:00" if ts.endswith(("Z", "z")) else ts)
+        return True
+    except ValueError:
+        return False
+
+
 @case_bp.route("/api/cases/<case_id>/timeline/event", methods=["POST"])
 def timeline_add_event(case_id):
     """Add a manual timeline event (IT-known activity, an out-of-band fact, etc.)."""
@@ -1512,7 +1545,16 @@ def timeline_add_event(case_id):
     b = request.get_json(silent=True) or {}
     if not (b.get("title") or "").strip():
         return jsonify({"error": "title required"}), 400
-    res = store.add_manual_timeline_event(case_id, b)
+    # Severity lands in a class="chip c-<severity>" on every page that shows the
+    # event: anything but the five levels was a stored-markup vector (E-029).
+    sev = str(b.get("severity") or "informational").strip().lower()
+    if sev not in _MANUAL_SEVERITIES:
+        return jsonify({"error": "severity must be one of: " + ", ".join(_MANUAL_SEVERITIES)}), 400
+    # A free-text time ('not-a-date') was stored as-is and drawn as 'not-a-dateZ'.
+    ts = str(b.get("ts") or "").strip()
+    if ts and not _iso_time_ok(ts):
+        return jsonify({"error": "time must be ISO-8601, e.g. 2026-06-20T14:05"}), 400
+    res = store.add_manual_timeline_event(case_id, {**b, "severity": sev, "ts": ts})
     return jsonify({"case_id": case_id, "event": res})
 
 
@@ -1749,6 +1791,8 @@ def report_download_pdf(case_id):
 @case_bp.route("/api/cases/<case_id>/graph", methods=["GET"])
 def graph(case_id):
     d = store.get_case(case_id)
+    if not d:                                  # was 200 with an empty graph (QA G-071)
+        return jsonify({"error": "case not found"}), 404
     g = store.load_graph(case_id)   # reads the sidecar (falls back to legacy inline)
     # Is a member still importing? An offline-collector upload / live hunt runs
     # ASYNChronously and can take minutes to pull its rows. Before this flag the
