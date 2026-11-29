@@ -4523,12 +4523,17 @@ def claim_edit(case_id, section, base, by=None) -> dict:
     new stamp {v, by, at}; release_edit() puts the old one back when the save
     itself then fails, so a refused save does not look like a change."""
     out, clash, prev = {}, {}, {}
+    refused = []
 
     def _m(det):
         evs = dict(det.get("edit_versions") or {}) if isinstance(det.get("edit_versions"), dict) else {}
         cur = evs.get(section) if isinstance(evs.get(section), dict) else {}
         if base is not None and str(base) != str(int(cur.get("v") or 0)):
+            # A flag, not `if clash:` -- a section never saved has no {by, at}, so
+            # the clash dict was empty, nothing was raised and the route read a
+            # missing out["v"]: a 500 instead of a 409 (re-test NEW-R3-006).
             clash.update(cur)
+            refused.append(True)
             return
         prev.update(cur)
         out.update(v=int(cur.get("v") or 0) + 1, **_attrib(by))
@@ -4538,7 +4543,7 @@ def claim_edit(case_id, section, base, by=None) -> dict:
         det["case_version"] = {"v": int(cv.get("v") or 0) + 1, "by": out["by"], "at": out["at"]}
     if not _ws().mutate_run_details(case_id, _m):
         raise RuntimeError(f"case details write failed for {case_id}")
-    if clash:
+    if refused:
         raise EditConflict(clash)
     out["_prev"] = prev
     return out

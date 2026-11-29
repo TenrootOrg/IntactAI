@@ -621,7 +621,12 @@ function loadCases(cb){
 // (QA F-002): a filter over the rendered rows (name, owner, status, description).
 function filterCases(){
   const q=(($('#casefind')||{}).value||'').trim().toLowerCase();
-  document.querySelectorAll('#caselist .caseitem').forEach(el=>{ el.style.display=!q||el.textContent.toLowerCase().includes(q)?'':'none'; });
+  let shown=0;
+  document.querySelectorAll('#caselist .caseitem').forEach(el=>{ const on=!q||el.textContent.toLowerCase().includes(q); el.style.display=on?'':'none'; if(on) shown++; });
+  // A search with no match used to leave an empty list, which read as "no cases" (re-test NEW-R3-009).
+  let none=$('#casefind-none'); const list=$('#caselist');
+  if(!none && list){ none=document.createElement('p'); none.id='casefind-none'; none.style.cssText='color:var(--muted);font-size:12px;margin:4px 0'; list.parentNode.insertBefore(none, list.nextSibling); }
+  if(none){ none.textContent=q?'No case matches "'+q+'".':''; none.style.display=(q&&!shown)?'':'none'; }
 }
 
 async function refreshSelector(){
@@ -3096,7 +3101,9 @@ function idCard(cid,it,dm){
 const ID_VERDICTS=[['','Not reviewed'],['compromised','Compromised'],['not_compromised','Not compromised']];
 function idVerdictSel(cid,it){
   const v=it.verdict||'';
-  return `<select class="vsel v-${v||'none'}" title="Your verdict on this person — kept across re-fusion, and given to the report and chat" onchange="idVerdict('${jsa(cid)}','${jsa(it.key)}',this.value)">${ID_VERDICTS.map(([k,l])=>`<option value="${k}"${v===k?' selected':''}>${l}</option>`).join('')}</select>`;
+  // disabled for Read-only: the CSS made it mouse-proof, but Tab + arrows still sent a refused verdict (G-063)
+  const ro=document.documentElement.getAttribute('data-can-write')==='0';
+  return `<select ${ro?'disabled ':''}class="vsel v-${v||'none'}" title="Your verdict on this person — kept across re-fusion, and given to the report and chat" onchange="idVerdict('${jsa(cid)}','${jsa(it.key)}',this.value)">${ID_VERDICTS.map(([k,l])=>`<option value="${k}"${v===k?' selected':''}>${l}</option>`).join('')}</select>`;
 }
 // The decision model's estimate that this person is compromised — a meter beside the analyst's
 // verdict, never a verdict. "—" when this person has no findings (not asked).

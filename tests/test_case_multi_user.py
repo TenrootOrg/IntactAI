@@ -273,6 +273,17 @@ class ChatThreads(Fixture):
         self.assertNotEqual(out["version"], v)
 
 
+class FirstSaveOfASection(Fixture):
+    def test_a_stale_version_on_a_never_saved_section_is_a_conflict_not_a_crash(self):
+        """Re-test NEW-R3-006: the section had no {by, at} yet, so the clash was
+        empty and nothing was raised -- the route then read a missing 'v' (500)."""
+        cid = self.case["case_id"] if isinstance(self.case, dict) else self.case
+        with self.assertRaises(store.EditConflict):
+            store.claim_edit(cid, "details", 1, by="olga")
+        stamp = store.claim_edit(cid, "details", 0, by="olga")      # the right base still saves
+        self.assertEqual(stamp["v"], 1)
+
+
 class PendingConfirmIsPerUser(Fixture):
     def test_a_colleagues_confirm_does_not_apply_my_offer(self):
         offer = {"target": "f1", "label": "PsExec", "verdict": "benign", "attribution": "it_admin",

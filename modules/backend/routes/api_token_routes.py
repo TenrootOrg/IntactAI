@@ -49,7 +49,7 @@ def list_tokens():
     # Below Admin, a missing name answers like a forbidden one: no probing
     # which user names exist (only Admins may list users).
     if target is None or (target['id'] != actor['id'] and not _may_manage_tokens(actor, target)):
-        return _refuse('You can only see the tokens of users with a role below your own.')
+        return _refuse("Only an Admin can see another user's API tokens.")   # the rule since G-032 (re-test NEW-R1-002)
     return jsonify({'user': target['username'], 'tokens': api_tokens.list_for(target['id']),
                     'max_days': api_tokens.MAX_DAYS})
 
