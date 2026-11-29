@@ -430,7 +430,10 @@ def _collect_real_log_files(container: str, dest_dir: str, logger: Callable,
 # Case content a support file must not carry (owner decision 8, QA F-037): the
 # report, the AI chat and the fused graph are the investigation itself, of
 # restricted cases too. Dropped at any depth, so each case scope's own copy goes.
-_CASE_CONTENT_KEYS = frozenset({'report_md', 'chat_messages', 'fusion_graph'})
+# chat_threads / pending_dispositions: the per-analyst chat (multi-user case work)
+# is case content too -- without them a bundle carried every analyst's chat in clear.
+_CASE_CONTENT_KEYS = frozenset({'report_md', 'chat_messages', 'chat_threads', 'pending_dispositions',
+                                'fusion_graph'})
 
 
 def _for_bundle(value, values):

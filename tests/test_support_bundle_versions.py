@@ -186,6 +186,7 @@ class WorkflowRows(unittest.TestCase):
         run = {"run_id": "c1", "automation_type": "case",
                "details": {"name": "Case A", "report_md": "# evil.example found",
                            "chat_messages": [{"content": "who is bob"}],
+                           "chat_threads": {"ana": [{"role": "user", "content": "ana asked about carol"}]},
                            "fusion_graph": {"entities": ["bob"]},
                            "scopes": [{"id": "s1", "report_md": "scope report", "chat_messages": ["x"]}],
                            "note": "password: hunter2", "token": "kept-literal-secret"}}
@@ -206,7 +207,8 @@ class WorkflowRows(unittest.TestCase):
                 sys.modules.pop("services.workflow_service", None)
             else:
                 sys.modules["services.workflow_service"] = saved
-        for gone in ("evil.example", "who is bob", '"bob"', "scope report", "hunter2", "kept-literal-secret"):
+        for gone in ("evil.example", "who is bob", '"bob"', "scope report", "hunter2", "kept-literal-secret",
+                     "ana asked about carol"):
             self.assertNotIn(gone, body)
         self.assertEqual(json.loads(body)["details"]["name"], "Case A", "still valid JSON")
 
