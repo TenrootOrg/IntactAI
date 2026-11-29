@@ -45,7 +45,9 @@ def list_offline_configs():
 def create_offline_config():
     """Create a new offline collector configuration"""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON body is required"}), 400
 
         if not data.get('config_name'):
             return jsonify({"error": "config_name is required"}), 400
@@ -80,7 +82,9 @@ def get_offline_config(config_id):
 def update_offline_config(config_id):
     """Update an existing configuration"""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON body is required"}), 400
 
         # Check if config exists
         existing = get_config(config_id)
@@ -104,9 +108,12 @@ def update_offline_config(config_id):
 def delete_offline_config(config_id):
     """Delete a configuration"""
     try:
-        # Don't allow deleting templates
+        # Don't allow deleting templates. An id that does not exist was answered
+        # with success, as if something had been deleted (GUI audit G-072).
         config = get_config(config_id)
-        if config and config.get('is_template'):
+        if not config:
+            return jsonify({"error": "Configuration not found"}), 404
+        if config.get('is_template'):
             return jsonify({"error": "Cannot delete default templates"}), 400
 
         result = delete_config(config_id)
@@ -120,7 +127,9 @@ def delete_offline_config(config_id):
 def generate_offline_collector():
     """Generate an offline collector binary with workflow logging"""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON body is required"}), 400
         config_id = data.get('config_id')
         os_type = data.get('os', 'windows')
         # Binary variant — three mutually-exclusive modes:
