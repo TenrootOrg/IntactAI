@@ -54,7 +54,13 @@
     const go = function (reason) {
       if (_redirecting) return;
       _redirecting = true;
-      const q = reason ? ('?reason=' + encodeURIComponent(reason)) : '';
+      // A page that WAS signed in lost its session: "signed out", not a bare
+      // first-visit form; and come back to the tab it was on (A-166/B-065).
+      const acc = window.IntactAccess;
+      if ((!reason || reason === 'none') && acc && acc.status && acc.status.authenticated) reason = 'signed_out';
+      let q = reason ? ('?reason=' + encodeURIComponent(reason)) : '';
+      const h = location.hash || '';
+      if (/^#[A-Za-z0-9_-]{1,64}$/.test(h)) q += (q ? '&' : '?') + 'next=' + encodeURIComponent(h);
       try { location.replace('/login.html' + q); }
       catch (e) { location.href = '/login.html' + q; }
     };
