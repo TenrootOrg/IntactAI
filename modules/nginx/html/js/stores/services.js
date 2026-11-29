@@ -16,12 +16,16 @@ document.addEventListener('alpine:init', () => {
         staticInstalledCount: 0,  // the "Static Modules" section shows when > 0
         onlineClientCount: 0,
         clientsByOrg: "",       // "root 1/2 · intact-test 1/1" when there is more than one org
+        // The first /api/system/containers reply has arrived: until then the
+        // dashboard says "Loading services…", not "No services installed" (G-054).
+        loaded: false,
 
         async checkAll() {
             try {
                 const response = await fetch('/api/system/containers');
                 if (response.ok) {
                     const containerStatuses = await response.json();
+                    this.loaded = true;
                     
                     // Update statuses based on backend container info
                     for (const serviceId in containerStatuses) {
