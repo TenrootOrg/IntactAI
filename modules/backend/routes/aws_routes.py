@@ -535,6 +535,16 @@ def upload_logs():
 
         parsed_data = parse_uploaded_logs(saved_paths)
         total_records = sum(len(v) for v in parsed_data.values())
+        if not total_records:
+            # Nothing parsed: no run. It used to create one ('0 sources, 0 records')
+            # that stayed 'uploaded' for ever, and the analyze call then failed with
+            # 'No data found for this run_id' (C-084).
+            import shutil
+            shutil.rmtree(run_dir, ignore_errors=True)
+            bad = [f"{u['filename']}: {u['error']}" for u in uploaded_files if u.get('error')]
+            return jsonify({'error': "No AWS log records found in the upload: expected CloudTrail JSON "
+                                     "(Records), GuardDuty findings or a ZIP of them."
+                                     + (" " + "; ".join(bad) if bad else "")}), 400
 
         upload_record = {
             'status': 'uploaded',
@@ -859,10 +869,13 @@ def list_runs():
                 'end_time': run_data.get('end_time'),
                 'findings_count': run_data.get('phases', {}).get('detection', {}).get('total_findings', 0),
             })
-        runs.sort(key=lambda x: x.get('start_time', ''), reverse=True)
+        # `or ''`: an upload-only run has start_time None, and None < str made
+        # this a 500 with the Python error as its text (C-085).
+        runs.sort(key=lambda x: x.get('start_time') or '', reverse=True)
         return jsonify({'runs': runs})
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        print(f"[AWS] list_runs failed: {e}", flush=True)
+        return jsonify({'error': 'Could not list the AWS runs'}), 500
 
 
 @aws_bp.route('/api/aws/data/<run_id>/download', methods=['GET'])

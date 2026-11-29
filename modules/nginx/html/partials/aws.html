@@ -127,6 +127,12 @@
                                  return (isNaN(n) || n < 0) ? null : n;
                              };
                              const mepr = parseInt(this.awsMaxEventsPerRegion, 10);
+                             // An entry below the field's min was sent as null and the blueprint's cap
+                             // used without a word (C-082): refuse it here.
+                             if (String(this.awsMaxEventsPerRegion).trim() !== '' && !(mepr >= 50)) {
+                                 alert('Max CloudTrail events per region must be a whole number of at least 50 (or empty for the blueprint default).');
+                                 this.awsRunning = false; return;
+                             }
                              const r = await fetch('/api/aws/scan', {
                                  method: 'POST',
                                  headers: { 'Content-Type': 'application/json' },
