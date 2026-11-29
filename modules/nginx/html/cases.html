@@ -103,7 +103,15 @@
   .c-medium{background:rgba(210,153,34,.18);color:var(--med)} .c-low{background:rgba(63,185,80,.16);color:var(--low)}
   .c-informational{background:rgba(88,166,255,.15);color:var(--info)}
   .chat{display:flex;flex-direction:column;height:calc(100vh - 200px)}
-  .chathead{display:flex;justify-content:flex-end;gap:6px;margin-bottom:4px}
+  .chathead{display:flex;justify-content:flex-end;gap:6px;margin-bottom:4px;align-items:center}
+  /* one tab per analyst (stage 2: several analysts on one case) */
+  .chattabs{display:flex;gap:4px;flex-wrap:wrap;margin-right:auto}
+  .chattab{font-size:12px;padding:3px 10px;border:1px solid var(--bd);border-radius:12px;cursor:pointer;color:var(--muted)}
+  .chattab.on{background:var(--acc);border-color:var(--acc);color:#fff}
+  .chatwho{font-size:10.5px;opacity:.8;margin-bottom:3px}
+  .chatro{font-size:12px;color:var(--muted);margin:4px 0}
+  .chatasking{font-size:12px;color:var(--muted);font-style:italic;margin:4px 2px}
+  .whoat{font-size:11px;color:var(--muted);white-space:nowrap}
   .chatfs{font-size:11px;padding:3px 9px}
   /* full-screen chat — native Fullscreen API (Esc exits) + CSS fallback.
      chatwrap becomes a flex column filling the screen: header takes its height,
@@ -413,6 +421,26 @@ function esc(s){return String(s==null||s===false?'':s).replace(/&/g,'&amp;').rep
 // "could not be drawn", which is what the operator then stares at.
 // tests/case_ui_stress.js drives exactly this, one mutilated field at a time.
 function asList(v){ return Array.isArray(v) ? v : []; }
+// A server UTC stamp ("2026-11-29T14:05:00", Z or not) as the viewer's HH:MM. A
+// time of day, never a duration (see test_no_browser_clock_durations).
+function _hhmm(ts){
+  const d=new Date(String(ts||'').replace(/(Z|[+-]\d\d:?\d\d)?$/,m=>m||'Z'));
+  return isNaN(d) ? String(ts||'').slice(11,16) : d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
+}
+function _fullTime(ts){
+  const d=new Date(String(ts||'').replace(/(Z|[+-]\d\d:?\d\d)?$/,m=>m||'Z'));
+  return isNaN(d) ? String(ts||'') : d.toLocaleString();
+}
+// "by X · HH:MM" next to anything shared on the case; nothing for an old record.
+function whoAt(by, at, verb){
+  if(!by && !at) return '';
+  return `<span class="whoat" title="${esc((verb||'')+(by?' by '+by:'')+(at?' — '+_fullTime(at):''))}">${by?'by '+esc(by):''}${by&&at?' · ':''}${at?esc(_hhmm(at)):''}</span>`;
+}
+// Who else has the case open (the chat poll and the case poll both report it).
+function _hereSet(list){
+  const el=document.getElementById('case-here'); if(!el || !Array.isArray(list)) return;
+  el.textContent=list.length?'Also here: '+list.join(', '):'';
+}
 // safe value for a single-quoted JS string literal inside a double-quoted HTML on* attribute.
 // esc() only handles &<> — ids can contain backslashes (adatumlab\nofl) which the JS parser
 // reads as escapes (\n -> newline), and quotes; JS-escape first, then HTML-encode for the attr.
@@ -774,6 +802,7 @@ function render(info,md,g){
       <div class="row" style="justify-content:space-between">
         <div><h1 id="case-name" style="margin:0;font-size:19px">${esc(info.name||info.case_id)}</h1>
           <div id="case-meta">${caseMetaHtml(info,true)}</div>
+          <div id="case-here" class="whoat" title="Signed-in analysts who have this case open now">${asList(info.here).length?'Also here: '+esc(asList(info.here).join(', ')):''}</div>
           <div id="case-since" style="color:var(--muted);font-size:12px">${scopeSinceHtml(info, tw)}</div>
           <div id="aibudget-warn"></div></div>
       </div>
@@ -2042,6 +2071,7 @@ function pollReportGen(id){
       // another tab) arrives here as {error}. With no report_written_at in it,
       // that read as "the report changed": a reload and a toast every 5 s.
       if(!info || info.error) return;
+      if(curInfo && curInfo.case_id===id) _hereSet(info.here);
       // AI settings changed while this case is open — on ANY tab. The Analysis
       // tab used to be the only place a newly working model was noticed, so an
       // operator on the Log saw nothing until they clicked back. The payload
@@ -3098,6 +3128,11 @@ let _pendingQ=null;
 // Both used to be implied: switch from A to B mid-answer and B showed A's
 // "thinking…", then A's answer, then A's whole history after the re-sync.
 let _askCase=null, _chatCase=null;
+// Several analysts on one case: one thread per user (GET .../chat threads).
+// _chatSel is the tab on screen (a user name, or the read-only "__earlier__"),
+// _askThread the tab the turn in flight was asked in.
+let _chatThreads=[], _chatMe='', _chatSel=null, _chatVer='', _askThread=null, _chatPoll=null;
+const EARLIER_CHAT='__earlier__';
 // Investigate is HIDDEN for now, by request. Nothing about it is broken and
 // nothing has been deleted: the /investigate route, the agentic tool loop and
 // investigateAsk() below are all intact and still tested. It is hidden because
@@ -3105,10 +3140,12 @@ let _askCase=null, _chatCase=null;
 // model that is minutes per question. Flip this to true to bring it back.
 const SHOW_INVESTIGATE = false;
 function renderChat(id){
+  if(_chatCase!==id) _chatSel=null;                 // another case: start on My chat
   _chatCase=id;
   $('#tabc').innerHTML=`<div id="chatwrap">
-    <div class="chathead"><button data-needs="write" class="ghost chatfs" onclick="clearChat('${id}')" title="Clear the conversation">Clear</button><button class="ghost chatfs" id="chatfsbtn" onclick="toggleChatFull()" title="Full screen (Esc to exit)">⛶ Full screen</button></div>
-    <div class="chat"><div class="msgs" id="msgs"></div>
+    <div class="chathead"><div class="chattabs" id="chattabs"></div><button data-needs="write" class="ghost chatfs" id="chatclear" onclick="clearChat('${id}')" title="Clear this conversation">Clear</button><button class="ghost chatfs" id="chatfsbtn" onclick="toggleChatFull()" title="Full screen (Esc to exit)">⛶ Full screen</button></div>
+    <div id="chatro" class="chatro" style="display:none"></div>
+    <div class="chat"><div class="msgs" id="msgs"></div><div id="chatasking" class="chatasking"></div>
     <div class="chatbar" data-needs="write"><div class="qwrap"><input id="q" autocomplete="off" placeholder="ask anything about this case — risk, attack path, a host/account/IP, what to do next…"/><div id="qghost" aria-hidden="true"></div></div>
     <button id="askbtn" onclick="ask('${id}')">Ask</button>
     ${SHOW_INVESTIGATE ? `<button id="invbtn" class="ghost" onclick="investigateAsk('${id}')" title="Agentic deep-dive: the model looks up the RAW evidence to answer, grounding every claim (slower — a few model calls)">🔬 Investigate</button>` : ''}</div></div></div>`;
@@ -3117,16 +3154,77 @@ function renderChat(id){
   // load the persisted conversation so it survives a page refresh
   $('#msgs').innerHTML='<i style="color:var(--muted)">loading…</i>';
   // A slow GET for the previous case must not land on the one now open.
+  _chatVer='';
   api('/api/cases/'+id+'/chat').then(d=>{
     if(_chatCase!==id) return;
-    chatHist=(d.messages||[]).map(m=>({role:m.role,content:m.content}));
-    reattachPendingTurn();
-    drawMsgs();
-  }).catch(_=>{if(_chatCase!==id) return; chatHist=[];reattachPendingTurn();drawMsgs();});
+    _chatAdopt(d, true);
+  }).catch(_=>{if(_chatCase!==id) return; _chatThreads=[]; chatHist=[];reattachPendingTurn();drawMsgs();});
+  _chatStartPoll(id);
   // Leaving the tab does not cancel the request, so coming back to a fresh
   // Ask button that silently does nothing (because _asking is still true) is
   // worse than showing the truth: a turn is running.
   if(_asking && _askCase===id){ const b=$('#askbtn'); if(b){b.disabled=true; b.textContent='Asking…';} }
+}
+// The thread on screen, from the last GET. Pure enough to test: the payload in,
+// the selected thread's messages out.
+function _chatThread(key){ return _chatThreads.find(t=>t.user===key)||null; }
+// Take a GET .../chat answer. `first`: the tab was just opened. Only the
+// messages and the tab strip are redrawn -- never the input, never its focus.
+function _chatAdopt(d, first){
+  if(!d || d.error) return;
+  _hereSet(d.here);
+  if(d.unchanged) return;
+  _chatVer=d.version||''; _chatMe=d.me||_chatMe;
+  _chatThreads=Array.isArray(d.threads)?d.threads:[{user:_chatMe,label:'My chat',messages:d.messages||[],can_write:true,can_clear:true}];
+  if(!_chatSel || !_chatThread(_chatSel)) _chatSel=_chatMe;
+  const t=_chatThread(_chatSel)||{messages:[]};
+  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts}));
+  reattachPendingTurn();
+  _chatDrawTabs();
+  drawMsgs(!first);
+}
+function _chatDrawTabs(){
+  const box=$('#chattabs'); if(!box) return;
+  box.innerHTML=_chatThreads.filter(t=>t.user===_chatMe||t.user===_chatSel||(t.messages||[]).length||t.asking)
+    .map(t=>`<span class="chattab ${t.user===_chatSel?'on':''}" onclick="chatSelect('${jsa(t.user)}')" title="${t.user===_chatMe?'Your conversation with the case':t.user===EARLIER_CHAT?'The conversation from before chat was per analyst — read-only':esc(t.user)+'\'s conversation'+(t.can_write?' — you can continue it (case owner / Admin)':' — read-only')}">${esc(t.label||t.user)}${t.asking?' …':''}</span>`).join('');
+  const t=_chatThread(_chatSel)||{};
+  const ro=$('#chatro'), mine=_chatSel===_chatMe;
+  if(ro){ ro.style.display=mine?'none':'';
+    ro.innerHTML=mine?'':(t.can_write?`You are continuing <b>${esc(t.label||t.user)}</b>'s conversation — your questions are saved under your name, and the AI reads this conversation only.`
+      :'<b>read-only</b> — ask in <span class="elink" onclick="chatSelect(\''+jsa(_chatMe)+'\')">My chat</span>.'); }
+  const q=$('#q'), b=$('#askbtn'), c=$('#chatclear');
+  // Disabled, not cleared: whatever the analyst typed is still there on their own tab.
+  if(q){ q.disabled=!t.can_write; q.placeholder=t.can_write?'ask anything about this case — risk, attack path, a host/account/IP, what to do next…':'read-only — switch to My chat to ask'; }
+  if(b && !(_asking && _askCase===_chatCase)) b.disabled=!t.can_write;
+  if(c) c.style.display=t.can_clear&&(t.messages||[]).length?'':'none';
+  const ak=$('#chatasking');
+  if(ak){ const who=(t.asking_by||[]).filter(u=>u!==_chatMe);
+    ak.textContent=who.length?who.join(', ')+(who.length>1?' are':' is')+' asking…':''; }
+}
+function chatSelect(key){
+  if(key===_chatSel) return;
+  _chatSel=key;
+  const t=_chatThread(key)||{messages:[]};
+  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts}));
+  reattachPendingTurn();
+  _chatDrawTabs(); drawMsgs();
+}
+// A question from a read-only tab, into My chat's input -- not sent.
+function chatCopyQ(i){
+  const m=chatHist[i]; if(!m) return;
+  chatSelect(_chatMe);
+  const q=$('#q'); if(q){ q.value=m.content||''; q.focus(); }
+}
+// Live: while the chat is on screen, ask every ~4 s whether any thread moved.
+// The server answers {unchanged} for the version we hold, so an idle poll draws nothing.
+function _chatStartPoll(id){
+  if(_chatPoll) clearInterval(_chatPoll);
+  _chatPoll=setInterval(()=>{
+    if(tab!=='chat' || _chatCase!==id || !$('#msgs')){ clearInterval(_chatPoll); _chatPoll=null; return; }
+    api('/api/cases/'+id+'/chat?since='+encodeURIComponent(_chatVer)).then(d=>{
+      if(_chatCase===id && tab==='chat') _chatAdopt(d, false);
+    }).catch(()=>{});
+  }, 4000);
 }
 // Agentic deep-dive: routes the question through /investigate — the model calls
 // retrieval tools (list_findings / search / evidence / clusters) over the raw
@@ -3157,8 +3255,12 @@ function investigateAsk(id){
    }).catch(e=>done('⚠️ '+((e&&e.message)||e)));
 }
 function clearChat(id){
-  if(!confirm('Clear this conversation?'))return;
-  api('/api/cases/'+id+'/chat',{method:'DELETE'}).then(_=>{chatHist=[];drawMsgs();toast('Conversation cleared.');});
+  const t=_chatThread(_chatSel)||{}, mine=_chatSel===_chatMe;
+  if(!confirm(mine?'Clear your conversation?':`Clear ${t.label||_chatSel}'s conversation? It is gone for everyone.`))return;
+  fetch('/api/cases/'+id+'/chat',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:_chatSel})})
+    .then(r=>r.json().then(d=>{ if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
+      chatHist=[]; t.messages=[]; drawMsgs(); _chatDrawTabs(); toast('Conversation cleared.'); }))
+    .catch(e=>toast('Not cleared: '+e.message));
 }
 function toggleChatFull(){
   const w=document.getElementById('chatwrap'); if(!w)return;
@@ -3181,8 +3283,16 @@ document.addEventListener('fullscreenchange',()=>{const w=document.getElementByI
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){const w=document.getElementById('chatwrap');if(w&&w.classList.contains('chat-max')){w.classList.remove('chat-max');_chatFsLabel(false);}}});
 // Null-safe: an answer can land while another tab (no #msgs) is drawn, and the
 // throw used to fall into ask()'s .catch as a fake "Could not reach the server".
-function drawMsgs(){if(!$('#msgs'))return; $('#msgs').innerHTML=chatHist.map(m=>`<div class="msg ${m.role==='user'?'u':'a md'}">${m.role==='user'?escape(m.content):mdToHtml(m.content)}</div>`).join('');
-  const m=$('#msgs'); if(m)m.scrollTop=m.scrollHeight;}
+// `keepScroll`: a live redraw (a colleague's turn) leaves a reader scrolled up where they are.
+function drawMsgs(keepScroll){const m=$('#msgs'); if(!m)return;
+  const atEnd=m.scrollHeight-m.scrollTop-m.clientHeight<40, top=m.scrollTop;
+  const ro=_chatSel && _chatSel!==_chatMe && !((_chatThread(_chatSel)||{}).can_write);
+  m.innerHTML=chatHist.map((x,i)=>{
+    const who=x.role==='user' && (x.author||x.ts) && _chatSel!==EARLIER_CHAT
+      ? `<div class="chatwho">${esc(x.author||'')}${x.author&&x.ts?' · ':''}${x.ts?esc(_hhmm(x.ts)):''}${ro?` · <span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span>`:''}</div>`
+      : (x.role==='user' && ro ? `<div class="chatwho"><span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span></div>` : '');
+    return `<div class="msg ${x.role==='user'?'u':'a md'}">${who}${x.role==='user'?escape(x.content):mdToHtml(x.content)}</div>`;}).join('');
+  m.scrollTop=(keepScroll && !atEnd) ? top : m.scrollHeight;}
 // A chat turn is a 10s+ round-trip to a model, so this must show that it is
 // working and, above all, must never fail silently: the previous version had no
 // .catch(), so a 502/504 (or any non-JSON body — api() does r.json()) left the
@@ -3196,6 +3306,7 @@ let _asking=false;
 // an answer to a question that was no longer there.
 function reattachPendingTurn(){
   if(!_asking || !_pendingQ || _chatCase!==_askCase) return;
+  if(_askThread && _chatSel && _askThread!==_chatSel) return;    // asked in another tab
   chatHist.push({role:'user',content:_pendingQ});
   chatHist.push({role:'assistant',content:'_thinking…_',pending:true});
 }
@@ -3285,9 +3396,12 @@ function ask(id){
   // One turn at a time. From another case, say so: B's button is enabled (the
   // turn is not B's), and a click that silently did nothing read as broken.
   if(_asking){ if(_askCase!==id) toast('Still answering a question in another case. Ask again once it is done.'); return; }
+  const t0=_chatThread(_chatSel);
+  if(t0 && !t0.can_write){ toast('This conversation is read-only. Ask in My chat.'); return; }
   const q=$('#q').value.trim(); if(!q)return; $('#q').value='';
   // The input typed into is this case's chat, so chatHist is this case's too.
   _asking=true; _pendingQ=q; _askCase=_chatCase=id;
+  const thread=_chatSel||_chatMe||null; _askThread=thread;
   chatHist.push({role:'user',content:q});
   chatHist.push({role:'assistant',content:'_thinking…_',pending:true});
   drawMsgs();
@@ -3295,9 +3409,9 @@ function ask(id){
   // while the model was thinking, in which case the reference captured now is a
   // detached node -- re-enabling THAT left the visible button dead forever.
   const done=(content)=>{
-    // Another case's chat is on screen: leave it alone. The server saved this
-    // pair under its own case, which shows it when reopened.
-    const here=_chatCase===id;
+    // Another case's chat (or another tab of this one) is on screen: leave it
+    // alone. The server saved this pair under its own case and thread.
+    const here=_chatCase===id && (!_chatSel || _chatSel===thread);
     if(here){
       const i=chatHist.findIndex(m=>m.pending);
       if(i>=0) chatHist.splice(i,1,{role:'assistant',content});
@@ -3308,9 +3422,10 @@ function ask(id){
         chatHist.push({role:'assistant',content});
       }
     }
-    _asking=false; _pendingQ=null; _askCase=null;
+    _asking=false; _pendingQ=null; _askCase=null; _askThread=null;
     const b=$('#askbtn'); if(b){b.disabled=false; b.textContent='Ask';}
     if(here) drawMsgs();
+    if(_chatCase===id) _chatDrawTabs();
   };
   // On success the server has persisted the pair atomically -- adopt that as the
   // truth rather than trusting a locally reconstructed list. Only on success:
@@ -3325,16 +3440,14 @@ function ask(id){
     done(content);
     loadAiCost(id);                        // the answer's cost, in the header
     api('/api/cases/'+id+'/chat').then(d=>{
-      const ms=(d&&d.messages)||[], lastQ=[...ms].reverse().find(m=>m.role==='user');
-      if(_chatCase===id && lastQ && lastQ.content===q){
-        chatHist=ms.map(m=>({role:m.role,content:m.content}));
-        drawMsgs();
-      }
+      const th=((d&&d.threads)||[]).find(t=>t.user===thread);
+      const ms=th?(th.messages||[]):((d&&d.messages)||[]), lastQ=[...ms].reverse().find(m=>m.role==='user'&&m.content===q);
+      if(_chatCase===id && lastQ) _chatAdopt(d, false);
     }).catch(()=>{});
   };
   const btn=$('#askbtn'); if(btn){btn.disabled=true; btn.textContent='Asking…';}
   fetch('/api/cases/'+id+'/chat',{method:'POST',headers:{'Content-Type':'application/json'},
-                                  body:JSON.stringify({question:q})})
+                                  body:JSON.stringify(thread&&thread!==_chatMe?{question:q,thread}:{question:q})})
    .then(async r=>{
      const body=await r.text();
      let d=null; try{ d=JSON.parse(body); }catch(e){ d=null; }

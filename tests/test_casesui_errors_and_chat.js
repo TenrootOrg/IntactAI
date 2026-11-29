@@ -54,12 +54,17 @@ const clearInterval = () => {};
 
 // chat
 let chatHist = [], _pendingQ = null, _asking = false, _askCase = null, _chatCase = null;
+// one thread per analyst (stage 2): the old {messages} reply reads as My chat
+let _chatThreads = [], _chatMe = '', _chatSel = null, _chatVer = '', _askThread = null, _chatPoll = null;
+const EARLIER_CHAT = '__earlier__', esc = s => String(s), jsa = s => String(s), _hhmm = s => s;
+const _hereSet = () => {};
 const SHOW_INVESTIGATE = false;
 const _acInit = () => {};   // the chat autocomplete: tests/case_chat_autocomplete.js
 const loadAiCost = () => {};   // the header's AI spend: tests/case_ai_cost.js
 
 for (const f of ['doRefusion', 'regenReport', 'stopReportGenPoll', 'pollReportGen',
-                 'renderChat', 'reattachPendingTurn', 'ask', 'drawMsgs'])
+                 'renderChat', 'reattachPendingTurn', 'ask', 'drawMsgs',
+                 '_chatThread', '_chatAdopt', '_chatDrawTabs', '_chatStartPoll'])
   eval((f === 'doRefusion' ? 'async ' : '') + grab(f));
 
 (async () => {
