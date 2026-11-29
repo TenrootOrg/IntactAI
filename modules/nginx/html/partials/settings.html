@@ -1080,6 +1080,7 @@
                                     <select x-model="$store.settings.config.agentic.online_llm.provider" @change="$store.settings.onProviderChange()" class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                         <option value="openrouter">OpenRouter (API)</option>
                                         <option value="openai">OpenAI (API)</option>
+                                        <option value="azure-openai">Azure OpenAI (API)</option>
                                         <option value="claude">Anthropic (API)</option>
                                         <option value="gemini">Google (API)</option>
                                         <option value="ollama-cloud">Ollama Cloud (API)</option>
@@ -1094,7 +1095,16 @@
                                         <option value="codex-subscription">OpenAI (Subscription)</option>
                                     </select>
                                 </div>
-                                <div>
+                                <!-- Azure OpenAI: the deployment name the operator created in
+                                     Azure stands where a model id would (services/azure_openai.py). -->
+                                <div x-show="$store.settings.config.agentic.online_llm.provider === 'azure-openai'">
+                                    <label class="block text-xs text-gray-400 mb-1">Deployment name</label>
+                                    <input type="text" x-model="$store.settings.config.agentic.online_llm.model"
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                           placeholder="e.g. gpt-4-1-prod" autocomplete="off">
+                                    <p class="text-[11px] text-gray-500 mt-1">As named in Azure AI Foundry → Deployments.</p>
+                                </div>
+                                <div x-show="$store.settings.config.agentic.online_llm.provider !== 'azure-openai'">
                                     <label class="block text-xs text-gray-400 mb-1">Model</label>
                                     <!-- Unified per-provider combobox.
                                          Each provider has its own persisted
@@ -1132,6 +1142,7 @@
                                              },
                                              async query() {
                                                  const p = $store.settings.config.agentic.online_llm.provider;
+                                                 if (p === 'azure-openai') { this.results = []; this.total = 0; return; }  // no catalog: a deployment name
                                                  const q = $store.settings.config.agentic.online_llm.model || '';
                                                  // NOTE: never use a double quote anywhere in this block
                                                  // — it lives inside an x-data attribute and one would
@@ -1153,7 +1164,7 @@
                                              async loadSelected() {
                                                  const p = $store.settings.config.agentic.online_llm.provider;
                                                  const id = $store.settings.config.agentic.online_llm.model;
-                                                 if (!id) { this.selectedModel = null; return; }
+                                                 if (!id || p === 'azure-openai') { this.selectedModel = null; return; }
                                                  try {
                                                      const url = '/api/config/' + this.routeFor(p) + '/models?limit=10&q=' + encodeURIComponent(id);
                                                      const resp = await fetch(url);
@@ -1285,7 +1296,7 @@
                                         </div>
                                     </div>
                                 </div>
-                                <div x-show="!$store.settings.isSubscription()">
+                                <div x-show="!$store.settings.isSubscription() && !($store.settings.config.agentic.online_llm.provider === 'azure-openai' && $store.settings.config.agentic.online_llm.azure_auth === 'entra')">
                                     <label class="block text-xs text-gray-400 mb-1">API Key</label>
                                     <input type="password" x-model="$store.settings.config.agentic.online_llm.api_key"
                                            @input="$store.settings.shareOpenrouterKey($event.target.value, 'agentic')"
@@ -1302,6 +1313,58 @@
                                     plan default.
                                 </div>
                             </div>
+
+                            <!-- Azure OpenAI: endpoint, the model behind the deployment (for
+                                 cost and limits), and how to sign in -- an API key, or an
+                                 Entra ID service principal with the "Cognitive Services
+                                 OpenAI User" role on the resource. -->
+                            <div x-show="$store.settings.config.agentic.online_llm.provider === 'azure-openai'" class="grid grid-cols-4 gap-3 mt-3">
+                                <div class="col-span-2">
+                                    <label class="block text-xs text-gray-400 mb-1">Azure OpenAI endpoint</label>
+                                    <input type="text" x-model="$store.settings.config.agentic.online_llm.azure_endpoint"
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                           placeholder="https://my-resource.openai.azure.com/" autocomplete="off">
+                                    <p class="text-[11px] text-gray-500 mt-1">Keys and Endpoint in the Azure portal.</p>
+                                </div>
+                                <div>
+                                    <label class="block text-xs text-gray-400 mb-1">Model behind the deployment</label>
+                                    <input type="text" x-model="$store.settings.config.agentic.online_llm.azure_price_model"
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                           placeholder="e.g. gpt-4.1" autocomplete="off">
+                                    <p class="text-[11px] text-gray-500 mt-1">Used for the case's AI cost and limits.</p>
+                                </div>
+                                <div>
+                                    <label class="block text-xs text-gray-400 mb-1">Sign in with</label>
+                                    <select x-model="$store.settings.config.agentic.online_llm.azure_auth"
+                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
+                                        <option value="key">API key</option>
+                                        <option value="entra">Entra ID (service principal)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <template x-if="$store.settings.config.agentic.online_llm.provider === 'azure-openai' && $store.settings.config.agentic.online_llm.azure_auth === 'entra'">
+                                    <div class="grid grid-cols-3 gap-3 mt-3">
+                                        <div>
+                                            <label class="block text-xs text-gray-400 mb-1">Tenant ID</label>
+                                            <input type="text" x-model="$store.settings.config.agentic.online_llm.azure_tenant_id"
+                                                   class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                                   placeholder="GUID or contoso.onmicrosoft.com" autocomplete="off">
+                                        </div>
+                                        <div>
+                                            <label class="block text-xs text-gray-400 mb-1">Client (application) ID</label>
+                                            <input type="text" x-model="$store.settings.config.agentic.online_llm.azure_client_id"
+                                                   class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                                   placeholder="GUID" autocomplete="off">
+                                        </div>
+                                        <div>
+                                            <label class="block text-xs text-gray-400 mb-1">Client secret</label>
+                                            <input type="password" x-model="$store.settings.config.agentic.online_llm.azure_client_secret"
+                                                   class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                                   autocomplete="new-password">
+                                            <p class="text-[11px] text-gray-500 mt-1">The app needs the "Cognitive Services OpenAI User" role on the resource.</p>
+                                        </div>
+                                    </div>
+                            </template>
 
                             <!-- Subscription (CLI) provider panel.
                                  The appliance does NOT install or sign in to codex —

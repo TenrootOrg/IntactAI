@@ -160,7 +160,7 @@ OPENAI_COMPATIBLE_BASE_URLS = {
 
 # Token accounting is identical for all of them (prompt_tokens /
 # completion_tokens), including the offline OpenAI-compatible endpoint.
-_OPENAI_SHAPED = set(OPENAI_COMPATIBLE_BASE_URLS) | {'openai-compatible'}
+_OPENAI_SHAPED = set(OPENAI_COMPATIBLE_BASE_URLS) | {'openai-compatible', 'azure-openai'}
 
 # What a model call was for ("report", "chat", ...), for the AI-call ledger
 # (services/llm_usage.py). Set by call_llm for the call it makes; the recorder
@@ -203,7 +203,7 @@ def _no_answer(label, response):
 
 def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
                             max_tokens, base_url=None, timeout=None, run_id=None,
-                            reasoning_effort=None):
+                            reasoning_effort=None, price_model=None):
     """One request path for every OpenAI chat-completions endpoint.
 
     `api_key` may be a placeholder for self-hosted servers that ignore auth —
@@ -244,7 +244,10 @@ def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
     # 'reasoning'") locally, which analyze() then swallowed into the deterministic
     # fallback -- a silent downgrade that looked exactly like the empty advisory
     # it was meant to fix. extra_body is the documented way through.
-    if reasoning_effort:
+    if reasoning_effort and provider == 'azure-openai':
+        # Azure speaks OpenAI's own parameter, not OpenRouter's extension.
+        body["reasoning_effort"] = reasoning_effort
+    elif reasoning_effort:
         body["extra_body"] = {"reasoning": {"effort": reasoning_effort}}
     if provider == 'openrouter':
         # OpenRouter's own charge for THIS call, in the answer's usage.cost: the
@@ -261,31 +264,44 @@ def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
     # request was not. Retry once without it instead of maintaining a hardcoded
     # list of which models accept what: the error itself says so, and the list
     # would be stale the week after it was written.
-    def _create(with_temperature, with_reasoning=True):
+    def _create(with_temperature, with_reasoning=True, completion_tokens=False):
         kw = dict(body)
         if with_temperature:
             kw["temperature"] = 0.1
         if not with_reasoning:
+            kw.pop("reasoning_effort", None)
             eb = {k: v for k, v in (kw.get("extra_body") or {}).items() if k != "reasoning"}
             if eb:
                 kw["extra_body"] = eb
             else:
                 kw.pop("extra_body", None)
+        if completion_tokens:
+            # Reasoning models (GPT-5, o-series -- on OpenAI and on Azure) refuse
+            # max_tokens and take max_completion_tokens: same allowance, new name.
+            kw["max_completion_tokens"] = kw.pop("max_tokens")
         return client.chat.completions.create(**kw)
 
-    try:
-        response = _wrap_decode_errors(label, lambda: _create(True))
-    except Exception as e:                           # noqa: BLE001
-        # Same narrow, error-text-driven retry as temperature: not every provider
-        # on a routed catalog accepts `reasoning`, and a model must not be
-        # reported as broken because of a parameter we chose to send.
-        if _rejects_temperature(e):
-            response = _wrap_decode_errors(label, lambda: _create(False))
-        elif _rejects_reasoning(e):
-            response = _wrap_decode_errors(label, lambda: _create(True, False))
-        else:
-            raise
-    _record_llm_usage(run_id, provider, model, response)
+    # Each refused parameter is dropped or renamed once, only when the error names
+    # it (narrow, like _rejects_temperature: a blanket retry re-sends prompts that
+    # failed for real and bills each twice). A reasoning model can refuse two of
+    # them in turn -- max_tokens, then temperature -- hence a short loop.
+    flags = {"with_temperature": True, "with_reasoning": True, "completion_tokens": False}
+    for _attempt in range(4):
+        try:
+            response = _wrap_decode_errors(label, lambda: _create(**flags))
+            break
+        except Exception as e:                       # noqa: BLE001
+            if flags["with_temperature"] and _rejects_temperature(e):
+                flags["with_temperature"] = False
+            elif flags["with_reasoning"] and _rejects_reasoning(e):
+                flags["with_reasoning"] = False
+            elif not flags["completion_tokens"] and provider in ("openai", "azure-openai") \
+                    and _rejects_max_tokens(e):
+                flags["completion_tokens"] = True
+            else:
+                raise
+    # Azure's `model` is a deployment name; its cost is the model behind it's.
+    _record_llm_usage(run_id, provider, price_model or model, response)
     # `content` is None, not "", when a reasoning model spends its entire output
     # allowance thinking and never writes an answer. Callers reasonably treat the
     # return as a string; handing them None turned that into an AttributeError
@@ -315,6 +331,15 @@ def _rejects_reasoning(exc) -> bool:
         # trigger the same retry -- missing it turned an optional optimisation
         # into a hard failure of the whole advisory.
         "unexpected keyword"))
+
+
+def _rejects_max_tokens(exc) -> bool:
+    """Does this error say the model wants max_completion_tokens instead of
+    max_tokens? ("Unsupported parameter: 'max_tokens' is not supported with this
+    model. Use 'max_completion_tokens' instead." -- OpenAI and Azure alike.)"""
+    text = str(getattr(exc, "message", "") or exc).lower()
+    return "max_tokens" in text and ("max_completion_tokens" in text or any(
+        w in text for w in ("unsupported", "not supported", "does not support")))
 
 
 def _rejects_temperature(exc) -> bool:
@@ -476,6 +501,9 @@ def get_model_max_output_tokens(model_input: str, provider: str):
     Used by the resolver to honor the user's "just always use the max"
     directive when the operator hasn't explicitly overridden it.
     """
+    if provider == "azure-openai":
+        # A deployment name says nothing; the model behind it does.
+        model_input, provider = _azure_price_model() or "", "openai"
     if not model_input:
         return None
     # Step 1: alias table
@@ -540,6 +568,18 @@ def get_model_max_output_tokens(model_input: str, provider: str):
 
     return None
 
+def _azure_price_model():
+    """The model behind the saved Azure deployment (Settings -> AI), or None.
+    Callers of the catalog lookups pass the configured `model`, which for Azure
+    is a deployment name the catalogs cannot know."""
+    try:
+        from services.file_storage_service import load_frontend_config
+        on = ((load_frontend_config() or {}).get("agentic") or {}).get("online_llm") or {}
+        return str(on.get("azure_price_model") or "").strip() or None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
 def get_model_context_length(model_input: str, provider: str):
     """Resolve the model's CONTEXT WINDOW (input+output ceiling), or None.
 
@@ -548,6 +588,8 @@ def get_model_context_length(model_input: str, provider: str):
     the payload budget can be derived from the model actually selected instead of
     a constant written for a hypothetical one (services/fusion/budget.py).
     """
+    if provider == "azure-openai":
+        model_input, provider = _azure_price_model() or "", "openai"
     if not model_input:
         return None
     alias_entry = MODEL_ALIASES.get(model_input)
@@ -649,6 +691,9 @@ def is_llm_configured(config) -> bool:
         # credential is stored.
         if subscription_provider_ready(online.get('provider')):
             return True
+        if online.get('provider') == 'azure-openai':
+            from services import azure_openai
+            return azure_openai.configured(online)
         return bool(online.get('api_key'))
     return bool((agentic_config.get('offline_llm') or {}).get('url'))
 
@@ -741,6 +786,19 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
     provider = provider_config.get('provider', 'claude')
     api_key = provider_config.get('api_key', '')
     model_input = provider_config.get('model', 'claude-sonnet')
+
+    if provider == 'azure-openai':
+        # Its own sign-in (API key or Entra ID) and a deployment name, not a model
+        # id: neither the alias table nor the api_key gate below applies.
+        from services import azure_openai as _az
+        deployment = str(model_input or '').strip()
+        if not deployment:
+            raise _az.AzureConfigError("Set the Azure OpenAI deployment name.")
+        return _call_openai_compatible(
+            'azure-openai', prompt, system_prompt, _az.credential(provider_config), deployment,
+            max_tokens, base_url=_az.base_url(provider_config.get('azure_endpoint')),
+            run_id=run_id, reasoning_effort=reasoning_effort,
+            price_model=_az.price_model(provider_config))
 
     # Handle custom model for OpenRouter
     if model_input == 'custom':

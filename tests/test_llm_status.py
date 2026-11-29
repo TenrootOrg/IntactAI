@@ -31,7 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LLM_SIM = os.path.join(ROOT, "modules/backend/services/fusion/llm_sim.py")
 
 WANTED = ("llm_status", "_classify_llm_error", "_sim_tag", "_llm_reason_text",
-          "_subscription_gap", "llm_status_known", "_reach_fingerprint", "_config_id")
+          "_subscription_gap", "llm_status_known", "_reach_fingerprint", "_config_id", "_has_credential")
 CONSTS = ("LLM_OK", "LLM_PINNED", "LLM_NO_MODEL", "LLM_MISSING_KEY",
           "_LLM_CONFIG_REASONS", "_LLM_ERR_MESSAGES", "_SIM_TAG_PREFIX", "_REACH_LAST")
 

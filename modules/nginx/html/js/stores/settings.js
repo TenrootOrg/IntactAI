@@ -483,9 +483,14 @@ document.addEventListener('alpine:init', () => {
         // way to use the appliance, not a mistake to warn about on every save.
         async saveLlmSettings() {
             const a = this.config.agentic;
+            const on = a.online_llm || {};
             const setUp = a.llm_mode === 'offline'
                 ? !!(a.offline_llm.url || '').trim()
-                : !!(a.online_llm.api_key || this.isSubscription());
+                : on.provider === 'azure-openai'
+                    ? !!((on.azure_endpoint || '').trim() && (on.azure_auth === 'entra'
+                        ? (on.azure_tenant_id && on.azure_client_id && on.azure_client_secret)
+                        : on.api_key))
+                    : !!(on.api_key || this.isSubscription());
             if (setUp) {
                 await this.testLlmConnection();
                 const t = this.llmTestResult || {};
@@ -2306,6 +2311,16 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
             this.cliStopPolling();
+
+            // Azure OpenAI: the "model" is the operator's own deployment name in
+            // Azure -- nothing to fetch. Default to API-key sign-in.
+            if (provider === 'azure-openai') {
+                const on = this.config.agentic.online_llm;
+                if (!on.azure_auth) on.azure_auth = 'key';
+                // Another provider's model id is not a deployment name: show the saved one or nothing.
+                on.model = this._savedOnline.provider === 'azure-openai' ? (this._savedOnline.model || '') : '';
+                return;
+            }
 
             const route = provider === 'claude' ? 'anthropic' : provider;
             // No entry for `ollama-cloud` on purpose: its line-up is set by

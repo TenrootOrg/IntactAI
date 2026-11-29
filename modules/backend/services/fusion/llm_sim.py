@@ -214,7 +214,15 @@ def _use_real() -> bool:
     online = cfg.get("online_llm") or {}
     if _subscription_ready(online.get("provider")):
         return True
-    return bool(online.get("api_key"))
+    return _has_credential(online)
+
+
+def _has_credential(online) -> bool:
+    """A key -- or, for Azure OpenAI signing in with Entra ID, the service principal."""
+    if (online or {}).get("provider") == "azure-openai":
+        from services import azure_openai
+        return azure_openai.configured(online)
+    return bool((online or {}).get("api_key"))
 
 
 def _subscription_ready(provider) -> bool:
@@ -532,7 +540,7 @@ def llm_status() -> dict:
             code = _subscription_gap(provider)    # not installed / not signed in
         elif not (online.get("model") or cfg.get("model")):
             code = LLM_NO_MODEL
-        elif online.get("api_key"):
+        elif _has_credential(online):
             code = LLM_OK
         else:
             code = LLM_MISSING_KEY
@@ -574,10 +582,18 @@ def _reach_fingerprint(cfg) -> str:
     # the stale "rejected" answer survived exactly the change this promises to
     # notice. The digest never leaves this process and is not the key.
     import hashlib
-    key = str(on.get("api_key") or "")
-    return "|".join([mode, str(on.get("provider")),
-                     str(on.get("model") or cfg.get("model")),
-                     hashlib.sha256(key.encode()).hexdigest()[:16] if key else "-"])
+    def digest(v):
+        v = str(v or "")
+        return hashlib.sha256(v.encode()).hexdigest()[:16] if v else "-"
+    parts = [mode, str(on.get("provider")), str(on.get("model") or cfg.get("model")),
+             digest(on.get("api_key"))]
+    # Azure OpenAI: where it goes and how it signs in. Only for Azure: _config_id
+    # hashes this, and a changed id regenerates every case's report once.
+    if on.get("provider") == "azure-openai":
+        parts += [str(on.get(k) or "") for k in ("azure_endpoint", "azure_auth",
+                                                 "azure_tenant_id", "azure_client_id")]
+        parts.append(digest(on.get("azure_client_secret")))
+    return "|".join(parts)
 
 
 def _config_id(cfg) -> str:
@@ -678,7 +694,9 @@ def provider_route(timeout: float = _ROUTE_TIMEOUT) -> dict:
                 return ok                    # the proxy decides the route, not us
             prov = str((cfg.get("online_llm") or {}).get("provider") or "claude")
             from services.agentic.analyzers._llm import OPENAI_COMPATIBLE_BASE_URLS as _oai
-            url = _oai.get(prov) or _PROVIDER_HOSTS.get(prov)
+            from services import azure_openai
+            url = (azure_openai.route_url(cfg.get("online_llm")) if prov == azure_openai.PROVIDER
+                   else _oai.get(prov) or _PROVIDER_HOSTS.get(prov))
             if not url:
                 return ok
         u = urlparse(url if "://" in url else f"http://{url}")
@@ -2849,7 +2867,7 @@ def _llm_unavailable_reason():
             return None if _sub.has_credentials(provider) else "cli_not_authenticated"
     except Exception:  # noqa: BLE001
         pass
-    return None if online.get("api_key") else "missing_key"
+    return None if _has_credential(online) else "missing_key"
 
 
 def _classify_llm_error(exc) -> str:

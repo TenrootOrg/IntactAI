@@ -68,9 +68,10 @@ def _make_redacted_backup_copy(src_path: str) -> str:
                     value['azure']['client_secret'] = '[REDACTED]'
                     changed = True
             elif key == 'agentic' and isinstance(value, dict):
-                if value.get('online_llm', {}).get('api_key'):
-                    value['online_llm']['api_key'] = '[REDACTED]'
-                    changed = True
+                for fld in ('api_key', 'azure_client_secret'):    # Azure OpenAI's Entra ID secret too
+                    if value.get('online_llm', {}).get(fld):
+                        value['online_llm'][fld] = '[REDACTED]'
+                        changed = True
                 # The decision model's own key, under its new name and the pre-2026-10
                 # one: raw rows keep `jev` until the operator's next Save.
                 for blk in ('decision_model', 'jev'):

@@ -28,8 +28,9 @@ def _redact_frontend_config_secrets(config: Dict[str, Any]) -> Dict[str, Any]:
         if cloud.get("azure", {}).get("client_secret"):
             cloud["azure"]["client_secret"] = "[REDACTED]"
     agentic = redacted.get("agentic")
-    if isinstance(agentic, dict) and agentic.get("online_llm", {}).get("api_key"):
-        agentic["online_llm"]["api_key"] = "[REDACTED]"
+    for k in ("api_key", "azure_client_secret"):
+        if isinstance(agentic, dict) and agentic.get("online_llm", {}).get(k):
+            agentic["online_llm"][k] = "[REDACTED]"
     for blk in ("decision_model", "jev"):                 # the decision model's own key
         if isinstance(agentic, dict) and (agentic.get(blk) or {}).get("api_key"):
             agentic[blk]["api_key"] = "[REDACTED]"
@@ -67,7 +68,10 @@ def _protect_frontend_config_credentials(config: Dict[str, Any]) -> Dict[str, An
     if isinstance(agentic, dict) and isinstance(agentic.get("online_llm"), dict):
         existing_agentic = existing.get("agentic") if isinstance(existing.get("agentic"), dict) else {}
         existing_llm = existing_agentic.get("online_llm", {}) if isinstance(existing_agentic.get("online_llm"), dict) else {}
-        agentic["online_llm"]["api_key"] = existing_llm.get("api_key", "")
+        # Azure's endpoint, tenant and client id decide where the key/secret go,
+        # so they are kept too.
+        for k in ("api_key", "azure_client_secret", "azure_endpoint", "azure_tenant_id", "azure_client_id"):
+            agentic["online_llm"][k] = existing_llm.get(k, "")
     # An export made before the rename (2026-10) carries agentic.jev: migrate it
     # first, so the key protection below covers it under its new name.
     from services.storage.config_store import _legacy_agentic

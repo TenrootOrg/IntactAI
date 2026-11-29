@@ -135,6 +135,18 @@ def _keep_masked_cloud(incoming, stored):
     return incoming
 
 
+def _keep_azure_secret(on, stored):
+    """In place: a masked online_llm.azure_client_secret (Entra ID sign-in for
+    Azure OpenAI) becomes the stored one -- only while endpoint, tenant and
+    client id are the saved ones, or the saved secret would sign in to (and its
+    token go to) wherever the edited form points."""
+    if isinstance(on, dict) and str(on.get('azure_client_secret') or '').startswith(_API_KEY_MASK_PREFIX):
+        from services import azure_openai
+        on['azure_client_secret'] = ((stored or {}).get('azure_client_secret', '')
+                                     if azure_openai.same_resource(on, stored, principal=True) else '')
+    return on
+
+
 def _stored_online_key(incoming, stored):
     """The real key behind a masked online_llm.api_key.
 
@@ -149,7 +161,14 @@ def _stored_online_key(incoming, stored):
     if openrouter_key.for_agentic(provider):
         return openrouter_key.get(openrouter_key.for_agentic(provider))
     stored = stored or {}
-    return stored.get('api_key', '') if stored.get('provider') == provider else ''
+    if stored.get('provider') != provider:
+        return ''
+    if provider == 'azure-openai':
+        # The key belongs to one Azure resource: an edited endpoint gets none.
+        from services import azure_openai
+        if not azure_openai.same_resource(incoming, stored):
+            return ''
+    return stored.get('api_key', '')
 
 
 def _save_cloud_config(config):
@@ -613,6 +632,8 @@ def test_llm_connection():
         on = dict(on)
         on['api_key'] = _stored_online_key(on, (cfg.get('agentic') or {}).get('online_llm'))
         agentic['online_llm'] = on
+    agentic['online_llm'] = _keep_azure_secret(dict(agentic.get('online_llm') or {}),
+                                               (cfg.get('agentic') or {}).get('online_llm'))
 
     # One token is all this needs; the saved cap would otherwise let a test
     # bill like a real report.
@@ -775,6 +796,12 @@ def get_config():
             config = json.loads(json.dumps(config))  # cheap deep copy
             key = config['agentic']['online_llm']['api_key']
             config['agentic']['online_llm']['api_key'] = '••••••••' + key[-4:] if len(key) > 4 else '••••••••'
+        # Azure OpenAI's Entra ID client secret: masked the same way, never sent back.
+        if config.get('agentic', {}).get('online_llm', {}).get('azure_client_secret'):
+            config = json.loads(json.dumps(config))
+            sec = config['agentic']['online_llm']['azure_client_secret']
+            config['agentic']['online_llm']['azure_client_secret'] = \
+                '••••••••' + sec[-4:] if len(sec) > 8 else '••••••••'
         # The decision model on OpenRouter uses the box's one OpenRouter key: show it.
         _dmc = (config.get('agentic') or {}).get('decision_model')
         if isinstance(_dmc, dict) and not _dmc.get('api_key'):
@@ -826,6 +853,7 @@ def save_config():
             elif str(on.get('api_key') or '').startswith(_API_KEY_MASK_PREFIX):
                 on['api_key'] = _stored_online_key(
                     on, (_load_config().get('agentic') or {}).get('online_llm'))
+            _keep_azure_secret(on, (_load_config().get('agentic') or {}).get('online_llm'))
         # A Settings page cached from before the rename (2026-10) sends a `jev`
         # block filled with its own defaults (enabled: false): saving it would switch
         # the decision model off. Ignore it and keep what is stored. (An export
