@@ -12,6 +12,18 @@ from services import get_automation_run
 dashboard_bp = Blueprint('dashboard', __name__)
 
 
+def _no_paths(v, key=""):
+    """Run details with every absolute *_path value cut to its file name: they
+    carried container paths (a case export's bundle_path, a memory run's
+    host_path) to the browser, which only tests them for truth (B-042)."""
+    import os
+    if isinstance(v, dict):
+        return {k: _no_paths(x, k) for k, x in v.items()}
+    if key.endswith("_path") and isinstance(v, str) and v.startswith("/"):
+        return os.path.basename(v)
+    return v
+
+
 def _transform_run(run):
     """Transform backend run data to frontend format."""
     if not run:
@@ -25,7 +37,7 @@ def _transform_run(run):
         "started_at": run.get("created_at", run.get("started_at")),
         "updated_at": run.get("updated_at"),
         "logs": run.get("logs", []),
-        "details": run.get("details", {}),
+        "details": _no_paths(run.get("details") or {}),
         "error": run.get("error"),
         # Auto-incremented by add_log_to_run() whenever level='error'.
         # Drives the small "N errors" badge in the Workflows tab so

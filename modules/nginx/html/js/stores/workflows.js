@@ -496,7 +496,10 @@ document.addEventListener('alpine:init', () => {
         },
 
         formatTime(timestamp) {
-            return timestamp ? new Date(timestamp).toLocaleString() : 'Unknown';
+            // Naive UTC from the backend: new Date() read it as LOCAL, so a UTC+2
+            // browser showed 12:37 for a run started 14:37 local (B-036).
+            const d = this._asUtc(timestamp);
+            return isNaN(d) ? 'Unknown' : d.toLocaleString();
         },
 
         // Workflow log timestamps are stored NAIVE but in UTC (the backend runs
