@@ -72,6 +72,13 @@ def _distinct_artifacts(sources):
     return set(str(a).split('/')[0] for a in (sources or []))
 
 
+def _names_preview(names, limit=10):
+    """'a, b, c (+N more)' for a log line."""
+    names = list(names)
+    head = ", ".join(str(n) for n in names[:limit])
+    return head + (f" (+{len(names) - limit} more)" if len(names) > limit else "")
+
+
 def check_flow_status(stub, client_id, flow_id):
     """Check the status of a Velociraptor flow.
 
@@ -127,6 +134,10 @@ def check_flow_status(stub, client_id, flow_id):
                                         break
 
                             error_info = {
+                                # The flow's own error message (e.g. "Query
+                                # failed: max_rows exceeded"); the backtrace is
+                                # only a Go stack.
+                                'status_text': str(row.get('status') or '').strip()[:300] or None,
                                 'backtrace': backtrace[:500] if backtrace else None,
                                 'context': context,
                                 'artifacts_completed': len(done_set),
@@ -1059,8 +1070,11 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
                 # sources, 713,520 rows). Both loops honour it.
                 _skipped = [x for x in flow_sources if not _wanted_source(x, only_artifacts)]
                 if _skipped:
+                    # Named, not only counted (GUI audit C-017/C-104): otherwise the
+                    # analyst reads "0 artifacts" as nothing collected.
                     add_log_to_run(run_id, f"[Velociraptor] Skipping {len(_skipped)} source(s) "
-                                           f"this consumer does not use", "info")
+                                           f"Case Analysis does not read (the rows stay in "
+                                           f"Velociraptor): {_names_preview(_skipped)}", "info")
                 _n_want = sum(1 for x in flow_sources if _wanted_source(x, only_artifacts))
                 _done = 0
                 for source in flow_sources:
@@ -1261,7 +1275,8 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
                                    f"source(s)", "info")
             if len(wanted) < len(union):
                 add_log_to_run(run_id, f"[Velociraptor] Skipping {len(union) - len(wanted)} source(s) "
-                                       f"this consumer does not use", "info")
+                                       f"Case Analysis does not read (the rows stay in Velociraptor): "
+                                       f"{_names_preview([x for x in union if x not in wanted])}", "info")
 
             fetched = {}                 # (client_id, flow_id, source) -> rows
             for _done, source_name in enumerate(wanted, 1):

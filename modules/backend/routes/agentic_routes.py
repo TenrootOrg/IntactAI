@@ -19,13 +19,18 @@ def start_agentic_run():
     """Start a Velociraptor collection (pure collect-only — analysis + reporting
     happen at Case Analysis / fusion)."""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON body is required"}), 400
         blueprint_id = data.get('blueprint_id')
-        # Look up blueprint name from database if not provided (check both agentic and velociraptor tables)
-        blueprint_name = data.get('blueprint')
-        if not blueprint_name:
-            bp = get_agentic_blueprint(blueprint_id) or get_velociraptor_blueprint(blueprint_id)
-            blueprint_name = bp.get('name', 'Unknown') if bp else 'Unknown'
+        if not blueprint_id:
+            return jsonify({"error": "blueprint_id is required"}), 400
+        # A deleted blueprint used to become 'Unknown' and start a run that then
+        # failed with "Blueprint not found" (a Rerun after the delete, D-048).
+        bp = get_agentic_blueprint(blueprint_id) or get_velociraptor_blueprint(blueprint_id)
+        if not bp:
+            return jsonify({"error": f"Blueprint {blueprint_id} no longer exists - pick another one"}), 404
+        blueprint_name = data.get('blueprint') or bp.get('name', 'Unknown')
         # SHAPE VALIDATION (Mythos #2 extended): every `client_ids`
         # element flows into `services/agentic/collectors.py` VQL
         # strings via f-string concat (`get_flow(client_id='{cid}',
@@ -37,6 +42,8 @@ def start_agentic_run():
         if _cid_err:
             return jsonify({"error": _cid_err}), 400
         collection_minutes = data.get('collection_minutes', 30)
+        if isinstance(collection_minutes, bool) or not isinstance(collection_minutes, int):
+            return jsonify({"error": "collection_minutes must be a whole number between 1 and 1440"}), 400
         # Optional per-run timeout / CPU chosen on the Collection page (defaults
         # come from the blueprint). A collection has no expiry; that is a hunt
         # setting, so it is not accepted here.

@@ -44,7 +44,7 @@ def _keep_source(name, only_artifacts):
 
 def stream_collect_and_analyze(run_id, collection_results, artifacts, collection_minutes,
                                update_phase_func=None, cancel_event=None,
-                               only_artifacts=None):
+                               only_artifacts=None, flow_errors=None):
     """Monitor a collection: poll artifact sources, retrieve/merge rows as flows
     complete. Returns (all_results, timed_out).
 
@@ -60,7 +60,11 @@ def stream_collect_and_analyze(run_id, collection_results, artifacts, collection
     1,158 MB) was artifacts fusion excludes and always will — a 403 MB
     Windows.NTFS.MFT dump of 354,831 rows, and a run that was almost entirely
     NTFS.MFT + Forensics.Usn. Retrieving them cost collection time, disk, and the
-    json.load that OOM-killed the backend, to produce exactly zero entities."""
+    json.load that OOM-killed the backend, to produce exactly zero entities.
+
+    `flow_errors`, when given, is a list this appends (host, reason) to for
+    every flow Velociraptor reported in ERROR, so the caller can name the real
+    failure instead of guessing at causes."""
     total_seconds = collection_minutes * 60
     # WALL CLOCK, not a tally of intervals.
     #
@@ -154,6 +158,10 @@ def stream_collect_and_analyze(run_id, collection_results, artifacts, collection
 
     # Track discovered sources (including sub-artifacts)
     discovered_sources = {}  # flow_id -> set of source names
+    # Sources skipped because Case Analysis has no mapper for them, already
+    # named in the log. They were dropped without a word, so an analyst read
+    # "1 row across 1 artifact" as Users/Client.Info returning nothing (C-017).
+    skipped_logged = set()
     # Rows already retrieved, keyed (client_id, source). The next poll asks
     # Velociraptor to skip exactly this many.
     #
@@ -255,6 +263,15 @@ def stream_collect_and_analyze(run_id, collection_results, artifacts, collection
                 client_id = col.get('client_id')
                 flow_id = col.get('flow_id')
                 discovered_sources.setdefault(flow_id, set()).update(listed)
+                if only_artifacts:
+                    new_skips = sorted({sn.split("/")[0] for sn in listed
+                                        if not _keep_source(sn, only_artifacts)} - skipped_logged)
+                    if new_skips:
+                        skipped_logged.update(new_skips)
+                        add_log_to_run(
+                            run_id,
+                            f"[Velociraptor] Collected but not kept for Case Analysis (no mapper reads "
+                            f"them; the rows stay in Velociraptor): {', '.join(new_skips)}", "info")
                 _merge(client_id, got)
                 if flow_id in was_done:
                     drained.add(flow_id)
@@ -289,6 +306,14 @@ def stream_collect_and_analyze(run_id, collection_results, artifacts, collection
                         add_log_to_run(run_id, msg, "warning")
                     else:
                         add_log_to_run(run_id, f"[Velociraptor] (Error) Flow failed on {host} - no data collected", "error")
+                    # The flow's own error text went only to backend stdout (a Go
+                    # stack trace's first line), and the run then listed generic
+                    # causes that were not true (GUI audit D-045).
+                    reason = (error_info or {}).get('status_text') or (error_info or {}).get('error_reason')
+                    if reason:
+                        add_log_to_run(run_id, f"[Velociraptor] {host}: Velociraptor reported: {reason}", "error")
+                    if flow_errors is not None:
+                        flow_errors.append((host, reason or "flow in ERROR state"))
                     if error_info and error_info.get('backtrace'):
                         # Log first line of backtrace for debugging
                         bt_first_line = error_info['backtrace'].split('\n')[0][:100]

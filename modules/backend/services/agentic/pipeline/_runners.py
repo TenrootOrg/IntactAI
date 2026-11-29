@@ -149,9 +149,10 @@ def run_agentic_pipeline(run_id, blueprint_id, client_ids, collection_minutes, c
         # (581 MB of 1,158 MB) was such artifacts, including a 403 MB
         # Windows.NTFS.MFT dump of 354,831 rows that maps to zero entities.
         from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS
+        flow_errors = []
         all_results, timed_out = stream_collect_and_analyze(
             run_id, success_collections, artifacts, collection_minutes, _update_phase, cancel_event,
-            only_artifacts=SUPPORTED_ARTIFACTS,
+            only_artifacts=SUPPORTED_ARTIFACTS, flow_errors=flow_errors,
         )
 
         # SNAPSHOT IMMEDIATELY. Not after the next check, not after the one after
@@ -228,10 +229,21 @@ def run_agentic_pipeline(run_id, blueprint_id, client_ids, collection_minutes, c
             # auto-flip in workflow_service picks it up AND the operator sees
             # red, AND set status to 'failed' explicitly so future readers
             # don't have to chase through the auto-flip logic.
+            if flow_errors:
+                # Velociraptor said why: the generic guesses below were all
+                # untrue for a flow that errored (GUI audit D-045).
+                why = "; ".join(f"{h}: {r}" for h, r in flow_errors[:3])
+                add_log_to_run(run_id, f"[Pipeline] No data was returned: Velociraptor reported an "
+                                       f"error on {len(flow_errors)} flow(s) - {why}", "error")
+                update_run_status(run_id, "failed", progress=0,
+                                  error=f"Velociraptor flow error: {why}"[:500])
+                return
             add_log_to_run(run_id, "[Pipeline] No data was returned from the selected clients. Possible causes:", "error")
             add_log_to_run(run_id, "  - Collection time too short - try increasing it", "error")
             add_log_to_run(run_id, "  - Artifacts not applicable to this system - try a different blueprint", "error")
             add_log_to_run(run_id, "  - Clients may be offline - verify client status in Velociraptor", "error")
+            add_log_to_run(run_id, "  - The blueprint's artifacts are not ones Case Analysis reads (see the "
+                                   "'not kept' line above)", "error")
             update_run_status(
                 run_id, "failed", progress=0,
                 error="No data returned from selected clients during collection window",
