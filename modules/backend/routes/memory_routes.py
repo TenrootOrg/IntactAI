@@ -100,6 +100,10 @@ def _resolve_dump_path(raw: str) -> tuple[bool, str]:
     import os
     if not raw:
         return False, "dump_path is required"
+    if os.sep not in raw:
+        # A kept image's bare name: the listing no longer sends the browser the
+        # volume's internal path (G-076). A full path still works for API callers.
+        raw = os.path.join(_DUMPS_DIR, "raw_memory", raw)
     real = os.path.realpath(raw)
     root = os.path.realpath(_DUMPS_DIR)
     if real != root and not real.startswith(root + os.sep):
@@ -740,6 +744,22 @@ def _hidden_cases() -> set:
     return case_access.hidden_case_ids(case_access.caller_row(session))
 
 
+def _active_case_id():
+    """The case the page is working in: every /api fetch sends it as X-Case-Id,
+    a plain link carries the intact_case cookie (js/active-case.js)."""
+    return (request.headers.get("X-Case-Id") or request.cookies.get("intact_case") or "").strip() or None
+
+
+def _case_names() -> dict:
+    """case_id → case name, for saying WHICH case kept an image."""
+    try:
+        from services.storage.workflow_store import load_workflows
+        return {w.get("run_id"): w.get("name") for w in load_workflows() or []
+                if w.get("automation_type") == "case"}
+    except Exception:                        # noqa: BLE001 — labels are a nicety
+        return {}
+
+
 def _dump_origins() -> dict:
     """Map dump path → the run that produced it, for the listing's labels."""
     origins = {}
@@ -840,10 +860,18 @@ def list_memory_dumps():
     except Exception as e:                   # noqa: BLE001 — never hide the list over it
         print(f"[MEMORY] legacy image move failed: {e}", flush=True)
     hidden = _hidden_cases()
+    names = _case_names()
     out = []
     for d in raw_store.listing(_DUMPS_DIR):
-        d["origin"] = d.get("origin") or origins.get(d["path"])
-        if (d["origin"] or {}).get("case_id") not in hidden:     # a restricted case's image
+        # The image's own record says which host/run; only the run row knows the
+        # CASE. Merged, because the record alone (every image since raw_memory/)
+        # carries no case_id -- so a restricted case's image was listed to all.
+        o = dict(origins.get(d.pop("path")) or {})
+        o.update(d.get("origin") or {})
+        if o.get("case_id"):
+            o["case_name"] = names.get(o["case_id"]) or o["case_id"]
+        d["origin"] = o or None
+        if o.get("case_id") not in hidden:     # a restricted case's image
             out.append(d)
     total = sum(d["size_bytes"] for d in out)
     return jsonify({"dumps": out, "count": len(out), "total_bytes": total})
@@ -947,6 +975,16 @@ def remove_memory_dump(name):
                                  "or stop it, then remove the image."}), 409
     from flask import session
     from services import users as _users
+    # The volume is shared: an Operator in one case could delete the image
+    # another case kept as evidence (C-069). Only the case that kept it, or an
+    # Admin, may. An image whose case is unknown counts as another case's.
+    owner = next((o.get("case_id") for p, o in _dump_origins().items()
+                  if os.path.basename(p) == os.path.basename(target) and o.get("case_id")), None)
+    if (owner is None or owner != _active_case_id()) and not _users.caller_has(session, _users.ADMIN):
+        kept_by = _case_names().get(owner) or owner
+        return jsonify({"error": (f"This image was kept by case \"{kept_by}\"" if kept_by
+                                  else "This image's case is not known")
+                                 + " — only an Admin can remove it from another case."}), 403
     # caller_name: the signed-in user, or an API token's user (no session then).
     who = (_users.caller_name(session) if (session.get("user") or _users.request_identity()) else None) \
         or request.headers.get("X-Forwarded-For") or request.remote_addr

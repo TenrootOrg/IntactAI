@@ -282,7 +282,7 @@ const shown = (win, el) => {
     const d = store.dumps[0];
     check(typeof store.dumpLabel(d) === 'string' && store.dumpLabel(d).length > 0,
           `each row renders a label ("${store.dumpLabel(d)}")`);
-    store.selectedDump = d.path;
+    store.selectedDump = d.name;
     store.includeYara = true;
     await sleep(100);
     dispatched.length = 0;
@@ -291,7 +291,7 @@ const shown = (win, el) => {
     const re = dispatched.find(x => x.url.endsWith('/api/memory/run'));
     check(!!re, 'pressing Analyze this image POSTs /api/memory/run');
     if (re) {
-      check(re.body.dump_path === d.path, 'it sends the picked dump_path');
+      check(re.body.dump_path === d.name, 'it sends the picked dump_path');
       check(!re.body.client_id, 'it does NOT also send a client_id (the server refuses both)');
       check(re.body.mode === 'layered', `it sends the derived mode (${re.body.mode})`);
     }

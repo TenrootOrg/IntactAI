@@ -160,7 +160,7 @@ document.addEventListener('alpine:init', () => {
                 this.dumps = (j && j.dumps) || [];
                 // A dump can be purged between loads — don't leave a stale
                 // selection pointing at a file that is gone.
-                if (!this.dumps.some(d => d.path === this.selectedDump)) this.selectedDump = '';
+                if (!this.dumps.some(d => d.name === this.selectedDump)) this.selectedDump = '';
             } catch (_) {
                 this.dumps = [];
             } finally {
@@ -255,7 +255,14 @@ document.addEventListener('alpine:init', () => {
         },
 
         async removeDump(d) {
-            if (!confirm(`Delete ${d.name} (${this.dumpLabel(d)})?\n\nThe image is removed from the appliance. `
+            // Say WHICH case kept it: the volume is shared, and 19 images all named
+            // kcore-slice.raw looked alike from every case (C-069).
+            const o = d.origin || {};
+            const active = (window.ActiveCase && window.ActiveCase.get()) || '';
+            const owner = o.case_id ? `Kept by case "${o.case_name || o.case_id}"`
+                                       + (o.case_id === active ? ' (the active case).' : ' — NOT the active case; only an Admin can remove it.')
+                                    : 'The case that kept it is not known; only an Admin can remove it.';
+            if (!confirm(`Delete ${d.name} (${this.dumpLabel(d)})?\n\n${owner}\n\nThe image is removed from the appliance. `
                          + 'Analyses already done keep their results.')) return;
             try {
                 const r = await fetch('/api/memory/dumps/' + encodeURIComponent(d.name), { method: 'DELETE' });
