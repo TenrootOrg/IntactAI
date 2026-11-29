@@ -20,8 +20,14 @@ def _actor():
     return auth.session_user(session)
 
 
+# The error code follows the status (QA A-170): an API client must tell a bad
+# request or an unknown user from a refusal. The UI only looks at 403 + forbidden.
+_ERRORS = {400: 'invalid', 401: 'invalid_credentials', 404: 'not_found', 409: 'conflict'}
+
+
 def _refuse(message, status=403):
-    return jsonify({'success': False, 'error': 'forbidden', 'message': message}), status
+    return jsonify({'success': False, 'error': _ERRORS.get(status, 'forbidden'),
+                    'message': message}), status
 
 
 @users_bp.route('/api/users', methods=['GET'])

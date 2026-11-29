@@ -184,6 +184,22 @@ class TokenStorage(unittest.TestCase):
         self.assertNotIn("token_hash", dumped)
         self.assertEqual(listed["tokens"][0]["status"], "active")
 
+    def test_others_tokens_are_admin_and_up(self):
+        # QA G-032: an Operator outranks Read-only but manages no users.
+        ro, op, adm = (make_user(uname("ro"), users.READONLY), make_user(uname("op"), users.OPERATOR),
+                       make_user(uname("adm"), users.ADMIN))
+        new_token(ro, scope="read")
+        tid = api_tokens.list_for(ro["id"])[0]["id"]
+        as_session(op)
+        self.assertEqual(call(routes.list_tokens, query={"user": ro["username"]})[1], 403)
+        body, code = call(routes.revoke_token, tid)
+        self.assertEqual((code, body["error"]), (404, "not_found"), "A-170: code follows the status")
+        as_session(adm)
+        self.assertEqual(call(routes.list_tokens, query={"user": ro["username"]})[1], 200)
+        self.assertEqual(call(routes.revoke_token, tid)[1], 200)
+        body, code = call(routes.create_token, body={"name": "", "scope": "read", "days": 7})
+        self.assertEqual((code, body["error"]), (400, "invalid"))
+
     def test_fields_are_validated(self):
         for name, scope, days in (("", "read", 30), ("x" * 65, "read", 30), ("a", "admin", 30),
                                   ("a", "read", 0), ("a", "read", 366), ("a", "read", "30"),
