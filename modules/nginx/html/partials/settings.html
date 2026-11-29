@@ -99,8 +99,9 @@
                                                 </div>
                                             </td>
                                             <td class="px-4 py-3 text-gray-300 text-xs" x-text="$store.workflows.formatTime(a.started_at)"></td>
-                                            <td class="px-4 py-3 whitespace-nowrap">
-                                                <div class="flex items-center gap-2">
+                                            <td class="px-4 py-3">
+                                                <!-- Wraps: with a Bundle button the row ran past the box and cut Logs off (QA F-041). -->
+                                                <div class="flex flex-wrap items-center gap-2">
                                                     <template x-if="a.type === 'prepare_package' && a.status === 'completed' && a.details?.package_available">
                                                         <button @click="$store.workflows.downloadPackage(a.id)" class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" title="Download Upgrade Package (only the most recently prepared package is kept)">
                                                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
@@ -2078,9 +2079,13 @@
                                     title="Fetch the current model lists (OpenRouter's included — the same catalog Settings → Agentic uses). The existing catalog is kept if the fetch fails or returns nothing.">
                                 <span x-text="$store.settings.updatingCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
-                            <button @click="$store.settings.saveTimesketch()" :disabled="$store.settings.saving" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium">
+                            <!-- Saving restarts the Timesketch containers: Super-admin only
+                                 (access_policy.py). An Admin got a Save that answered 403 (QA F-061). -->
+                            <button data-needs="host" @click="$store.settings.saveTimesketch()" :disabled="$store.settings.saving" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium">
                                 <span x-text="$store.settings.saving ? 'Saving...' : 'Save Timesketch Settings'"></span>
                             </button>
+                            <span x-data="{ host: true }" x-init="window.IntactAccess && IntactAccess.ready.then(s => host = !!(s && s.can && s.can.host))"
+                                  x-show="!host" class="text-xs text-gray-400">Saving restarts Timesketch, so only the Super-admin can save these.</span>
                         </div>
                     </div>
 
