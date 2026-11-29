@@ -15,7 +15,7 @@ velociraptor:
 
   - id: velociraptor_best_practice
     name: "Velociraptor: BestPractice"
-    description: "Curated best-practice artifact collection for thorough IR triage (37 artifacts)"
+    description: "Curated best-practice artifact collection for thorough IR triage"
     is_default: true
     settings:
       hunt_expiry: 720
@@ -92,7 +92,7 @@ velociraptor:
 
   - id: velociraptor_full_collection
     name: "Velociraptor: Full Collection"
-    description: "Maximum artifact collection for deep forensic analysis (57 artifacts)"
+    description: "Maximum artifact collection for deep forensic analysis"
     is_default: true
     settings:
       hunt_expiry: 1080
@@ -182,7 +182,7 @@ velociraptor:
 
   - id: agentic_quick_wins
     name: "Velociraptor Agentic QuickWins Windows"
-    description: "The agentic detection set — program execution, C2, defense-evasion, persistence & identity (18 artifacts)"
+    description: "The agentic detection set — program execution, C2, defense-evasion, persistence & identity"
     is_default: true
     settings:
       hunt_expiry: 720
@@ -229,7 +229,7 @@ velociraptor:
   # EvtxHunter at its defaults would return every event from every log.
   - id: agentic_proactive_windows
     name: "Velociraptor Proactive Agentic Windows (Experimental)"
-    description: "The agentic detection set plus proactive exposure checks: RMM tools, vulnerable drivers, stopped security services, hosts file, WDigest, hidden tasks (27 artifacts)"
+    description: "The agentic detection set plus proactive exposure checks: RMM tools, vulnerable drivers, stopped security services, hosts file, WDigest, hidden tasks"
     is_default: true
     settings:
       hunt_expiry: 720
@@ -285,7 +285,7 @@ velociraptor:
   # against the shipped velociraptor binary) and avoid the filesystem-wide scanners.
   - id: agentic_linux_triage
     name: "Velociraptor Agentic QuickWins Linux"
-    description: "Linux endpoint triage — processes, persistence, accounts, logs (24 artifacts)"
+    description: "Linux endpoint triage — processes, network, persistence, SSH logins, privileged accounts and fileless-execution detections"
     is_default: true
     os: linux
     settings:
@@ -297,30 +297,27 @@ velociraptor:
       flow_max_logs: 1000000
       flow_max_upload_mb: 51200
     artifacts:
+      # Only artefacts Case Analysis reads (SUPPORTED_ARTIFACTS in
+      # services/fusion/mappers/agentic.py). The raw inventories this list
+      # used to carry -- Linux.Sys.Users, LastUserLogin, Groups, BashHistory,
+      # KnownHosts, Proc.Arp, Proc.Modules, Forensics.Journal,
+      # Debian.Packages -- were collected off the endpoint and then dropped
+      # before the case, so an analyst read "no identities" for accounts that
+      # were collected (GUI audit E-004, owner decision 7). They are still
+      # one Duplicate away for a hand-run hunt; tests/test_linux_triage_alignment.py
+      # keeps this list inside the fused set.
       # Processes / network
       - Linux.Sys.Pslist
       - Generic.System.Pstree
       - Linux.Network.NetstatEnriched
-      - Linux.Proc.Arp
       # Persistence
       - Linux.Sys.Services
       - Linux.Sys.Crontab
       - Linux.Ssh.AuthorizedKeys
-      - Linux.Ssh.KnownHosts
-      # Execution evidence
-      - Linux.Sys.BashHistory
-      - Linux.Sys.LastUserLogin
-      # Accounts / privilege
-      - Linux.Sys.Users
-      - Linux.Sys.Groups
+      # Privilege
       - Linux.Sys.SUID
-      # Kernel / rootkits
-      - Linux.Proc.Modules
       # Logs
       - Linux.Syslog.SSHLogin
-      - Linux.Forensics.Journal
-      # Packages
-      - Linux.Debian.Packages
       # ----------------------------------------------------------------
       # Artefacts the FUSION engine already knows how to map, which nothing
       # was collecting.
@@ -558,7 +555,7 @@ memory:
 
   - id: memory_quick_wins
     name: "Memory Analysis: Quick Wins (fast triage)"
-    description: "5 fastest-signal plugins — catches process injection + live network state in under a minute. Triage tool when fanning out across many hosts. Misses persistence + credentials by design."
+    description: "The fastest-signal plugins — catch process injection + live network state in under a minute. Triage tool when fanning out across many hosts. Misses persistence + credentials by design."
     is_default: true
     settings:
       mode: plugin

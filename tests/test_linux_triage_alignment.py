@@ -122,5 +122,14 @@ class TestLinuxTriageAlignment(unittest.TestCase):
             "scoring branches can never fire: " + ", ".join(orphaned))
 
 
+    def test_every_collected_linux_artifact_reaches_the_case(self):
+        """The other direction (GUI audit E-004, owner decision 7): an artefact
+        the default triage collects but fusion does not read is collected off
+        the endpoint and dropped -- Linux.Sys.Users gave "0 identities" for
+        accounts that were collected. The default list holds fused ones only."""
+        unread = sorted(a for a in self.blueprint if a.lower() not in self.supported)
+        self.assertFalse(unread, "collected but never read by Case Analysis: " + ", ".join(unread))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
