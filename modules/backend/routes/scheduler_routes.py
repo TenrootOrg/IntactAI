@@ -103,6 +103,32 @@ def _check_fields(data, stored=None):
     return None
 
 
+def _caller():
+    """Who is saving: the signed-in user or an API token's user."""
+    try:
+        from flask import session
+        from services import users
+        return users.caller_name(session)
+    except Exception:   # outside a request or a stubbed test app
+        return None
+
+
+def _version(data):
+    """(version, error) from a PUT/DELETE body. The edit form sends the version
+    it loaded, so a save over a colleague's newer one is refused (409); a body
+    without one (an API script, a page from before the check) saves as before."""
+    v = (data or {}).get('version') if isinstance(data, dict) else None
+    if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v < 0):
+        return None, "version must be the job's version number as loaded"
+    return v, None
+
+
+def _conflict(exc):
+    job = exc.job
+    return jsonify({"error": "conflict", "by": job.get('updated_by'), "at": job.get('updated_at'),
+                    "version": job.get('version') or 0}), 409
+
+
 def _hidden_cases():
     from flask import session
     from services import case_access
@@ -273,7 +299,8 @@ def create_job():
             time_filter_mode=time_filter_mode,
             time_filter_relative_range=time_filter_relative_range,
             time_filter_start=time_filter_start,
-            time_filter_end=time_filter_end
+            time_filter_end=time_filter_end,
+            updated_by=_caller()
         )
 
         return jsonify(job), 201
@@ -298,10 +325,15 @@ def get_job(job_id):
 @scheduler_bp.route('/api/scheduler/jobs/<job_id>', methods=['PUT'])
 def update_job(job_id):
     """Update a scheduled job."""
+    from services.scheduler.jobs import JobConflict
     try:
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
             return jsonify({"error": "A JSON body is required"}), 400
+        _v, version_err = _version(data)
+        if version_err:
+            return jsonify({"error": version_err}), 400
+        data['updated_by'] = _caller()
         stored = get_scheduled_job(job_id)
         if not stored:
             return jsonify({"error": "Job not found"}), 404
@@ -379,6 +411,8 @@ def update_job(job_id):
 
         return jsonify(job)
 
+    except JobConflict as c:
+        return _conflict(c)
     except Exception as e:
         print(f"[SCHEDULER] Error updating job: {e}", flush=True)
         return jsonify({"error": str(e)}), 500
@@ -387,11 +421,17 @@ def update_job(job_id):
 @scheduler_bp.route('/api/scheduler/jobs/<job_id>', methods=['DELETE'])
 def delete_job(job_id):
     """Delete a scheduled job."""
+    from services.scheduler.jobs import JobConflict
     try:
-        success = delete_scheduled_job(job_id)
+        version, version_err = _version(request.get_json(silent=True))
+        if version_err:
+            return jsonify({"error": version_err}), 400
+        success = delete_scheduled_job(job_id, version)
         if not success:
             return jsonify({"error": "Job not found"}), 404
         return jsonify({"success": True, "message": "Job deleted"})
+    except JobConflict as c:
+        return _conflict(c)
     except Exception as e:
         print(f"[SCHEDULER] Error deleting job: {e}", flush=True)
         return jsonify({"error": str(e)}), 500

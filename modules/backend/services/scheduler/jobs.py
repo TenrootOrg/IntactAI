@@ -191,7 +191,8 @@ def create_scheduled_job(
     time_filter_relative_range: str = "7d",
     time_filter_start: str = None,
     time_filter_end: str = None,
-    case_id: str = None
+    case_id: str = None,
+    updated_by: str = None
 ) -> dict:
     """
     Create a new scheduled job.
@@ -240,8 +241,8 @@ def create_scheduled_job(
          interval_type, interval_value, interval_unit, start_at, run_time, options, next_run_at, enabled,
          report_types, anonymize_data, custom_patterns,
          time_filter_enabled, time_filter_mode, time_filter_relative_range,
-         time_filter_start, time_filter_end, created_at, updated_at, case_id, velo_org)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         time_filter_start, time_filter_end, created_at, updated_at, case_id, velo_org, updated_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         job_id,
         name,
@@ -269,6 +270,7 @@ def create_scheduled_job(
         now.isoformat(),
         case_id or None,
         _velo_org_now(case_id),
+        updated_by,
     ))
     conn.commit()
     conn.close()
@@ -343,6 +345,24 @@ def update_scheduled_job(job_id: str, updates: dict) -> Optional[dict]:
     cursor = conn.cursor()
     now = datetime.utcnow().isoformat()
 
+    # An edit from the form (it carries updated_by, and the version it loaded)
+    # claims the next version in the same transaction as its field writes: of
+    # two saves of one version exactly one matches, the other writes nothing and
+    # gets 409. The pause toggle shares this function but sends neither, so it
+    # never bumps or refuses a colleague's open edit (the form has no "enabled").
+    if 'updated_by' in updates or 'version' in updates:
+        sql = ("UPDATE scheduled_jobs SET version = COALESCE(version, 0) + 1, updated_by = ?, "
+               "updated_at = ? WHERE id = ?")
+        args = [updates.get('updated_by'), now, job_id]
+        if updates.get('version') is not None:
+            sql += " AND COALESCE(version, 0) = ?"
+            args.append(int(updates['version']))
+        cursor.execute(sql, args)
+        if cursor.rowcount == 0:
+            conn.rollback()
+            conn.close()
+            raise JobConflict(get_scheduled_job(job_id) or job)
+
     for field in allowed_fields:
         if field in updates:
             value = updates[field]
@@ -401,10 +421,29 @@ def update_scheduled_job(job_id: str, updates: dict) -> Optional[dict]:
     return get_scheduled_job(job_id)
 
 
-def delete_scheduled_job(job_id: str) -> bool:
-    """Delete a scheduled job."""
+def delete_scheduled_job(job_id: str, version=None) -> bool:
+    """Delete a scheduled job. With `version` (what the page loaded) the delete is
+    refused with JobConflict when a colleague has edited the job since."""
     job = get_scheduled_job(job_id)
     if not job:
+        return False
+
+    # The row first, in one statement with the version check: a refused delete
+    # must leave the APScheduler trigger armed.
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    if version is None:
+        cursor.execute("DELETE FROM scheduled_jobs WHERE id = ?", (job_id,))
+    else:
+        cursor.execute("DELETE FROM scheduled_jobs WHERE id = ? AND COALESCE(version, 0) = ?",
+                       (job_id, int(version)))
+    deleted = cursor.rowcount
+    conn.commit()
+    conn.close()
+    if not deleted:
+        current = get_scheduled_job(job_id)
+        if current:
+            raise JobConflict(current)
         return False
 
     # Remove from APScheduler
@@ -415,13 +454,6 @@ def delete_scheduled_job(job_id: str) -> bool:
         except Exception:
             pass  # Job might not exist in scheduler
 
-    # Remove from metadata table
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM scheduled_jobs WHERE id = ?", (job_id,))
-    conn.commit()
-    conn.close()
-
     print(f"[SCHEDULER] Deleted job: {job_id}", flush=True)
     return True
 
@@ -429,6 +461,14 @@ def delete_scheduled_job(job_id: str) -> bool:
 def toggle_scheduled_job(job_id: str, enabled: bool) -> Optional[dict]:
     """Enable or disable a scheduled job."""
     return update_scheduled_job(job_id, {'enabled': enabled})
+
+
+class JobConflict(Exception):
+    """An edit or delete loaded an older version of the job: a colleague saved
+    it since. `job` is the stored row (version, updated_by, updated_at)."""
+    def __init__(self, job):
+        super().__init__("conflict")
+        self.job = job or {}
 
 
 class JobBusy(Exception):

@@ -330,6 +330,7 @@ function renderBlueprintCard(bp) {
                 <p class="text-sm text-gray-400 mb-3">${escapeHtml(bp.description || 'No description')}</p>
                 <div class="flex gap-4 text-xs text-gray-500">
                     ${settingsHtml}
+                    ${bp.updated_by ? `<span title="Last saved by">edited by ${escapeHtml(bp.updated_by)}</span>` : ''}
                 </div>
             </div>
             <div data-needs="write" class="flex gap-2 ml-4">
@@ -475,7 +476,11 @@ if (!window._blueprintModalEscBound) {
 
 async function editBlueprint(blueprintId, type, duplicate = false) {
     window.currentBlueprintEditType = type || 'velociraptor';
-    const bp = await getBlueprintById(blueprintId, type);
+    // Edit opens what is stored now, not the list as it loaded minutes ago: a
+    // colleague may have saved since, and the form's version must be theirs.
+    const fresh = duplicate ? null : await fetch(`/api/blueprints/${type}/${encodeURIComponent(blueprintId)}`)
+        .then(r => (r.ok ? r.json() : null)).catch(() => null);
+    const bp = (fresh && fresh.id === blueprintId) ? fresh : await getBlueprintById(blueprintId, type);
     if (!bp) return;
 
     // Duplicate = the same pre-filled form with no edit id, so Save POSTs a new
@@ -483,6 +488,7 @@ async function editBlueprint(blueprintId, type, duplicate = false) {
     document.getElementById('blueprint-modal').classList.remove('hidden');
     document.getElementById('blueprint-modal-title').textContent = (duplicate ? 'Duplicate Blueprint: ' : 'Edit Blueprint: ') + bp.name;
     document.getElementById('blueprint-edit-id').value = duplicate ? '' : bp.id;
+    _blueprintEditVersion = bp.updated_at ?? null;
     document.getElementById('blueprint-name').value = duplicate ? `${bp.name || ''} (copy)` : (bp.name || '');
     document.getElementById('blueprint-description').value = bp.description || '';
 
@@ -760,6 +766,15 @@ function toggleHasherSize() {
 // A double-click on Save (or a second click during a slow save) POSTed twice
 // and created two identical blueprints (QA F13).
 let _blueprintSaving = false;
+// The version (updated_at) the edit form loaded: a save over a colleague's
+// newer one is refused (409) instead of silently throwing their change away.
+let _blueprintEditVersion = null;
+
+// 409 {error:'conflict', by, at}: someone saved this blueprint after it was opened.
+function blueprintConflictMessage(r, tail = 'Your changes are still in the form.') {
+    const at = String(r.at || '').slice(11, 16);
+    return `Changed by ${r.by || 'another user'}${at ? ` at ${at}` : ''} — reload to see it. ${tail}`;
+}
 
 async function saveBlueprintFromModal() {
     if (_blueprintSaving) return;
@@ -853,6 +868,7 @@ async function saveBlueprintFromModal() {
         };
         data = { name, description, artifacts, settings };
     }
+    if (editId) data.version = _blueprintEditVersion;
 
     _blueprintSaving = true;
     try {
@@ -876,6 +892,12 @@ async function saveBlueprintFromModal() {
             populateBlueprintDropdown('timesketch-blueprint-select', null, 'timesketch');
             // Refresh forensics tab blueprints
             initForensicsTab();
+        } else if (response.status === 409 && result.error === 'conflict') {
+            // The modal stays open with the analyst's input. The cache held the
+            // old version: drop it, so Edit after closing loads the new one.
+            alert(blueprintConflictMessage(result));
+            clearAllBlueprintCaches();
+            renderBlueprintsList();
         } else {
             alert('Error: ' + (result.error || 'Failed to save'));
         }
@@ -890,7 +912,12 @@ async function deleteBlueprintById(blueprintId, type) {
     if (!confirm('Are you sure you want to delete this blueprint?')) return;
 
     try {
-        const response = await fetch(`/api/blueprints/${type}/${blueprintId}`, { method: 'DELETE' });
+        const shown = allBlueprintsCache.find(bp => bp.id === blueprintId);
+        const response = await fetch(`/api/blueprints/${type}/${blueprintId}`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(shown ? { version: shown.updated_at ?? null } : {}),
+        });
         const data = await response.json();
         if (response.ok && data.success) {
             clearAllBlueprintCaches();
@@ -900,6 +927,10 @@ async function deleteBlueprintById(blueprintId, type) {
             populateBlueprintDropdown('agentic-blueprint-select', null, 'agentic');
             // Refresh forensics tab blueprints
             initForensicsTab();
+        } else if (response.status === 409 && data.error === 'conflict') {
+            alert(blueprintConflictMessage(data, 'Nothing was deleted.'));
+            clearAllBlueprintCaches();
+            renderBlueprintsList();
         } else {
             alert('Error: ' + (data.error || 'Cannot delete blueprint'));
         }

@@ -8,6 +8,7 @@ Blueprint definitions are loaded from YAML files:
 - /app/data/blueprints/*.yaml - User overrides (optional, persists)
 """
 
+import threading
 import time
 from flask import Blueprint, jsonify, request
 
@@ -52,6 +53,56 @@ MEMORY_MODES = ('plugin', 'yara', 'layered')
 
 def _bad(msg, code=400):
     return jsonify({"error": msg}), code
+
+
+# Several analysts edit blueprints at once: a save over a colleague's newer one
+# silently threw the colleague's edit away. The edit form sends the version it
+# loaded (the row's updated_at, which every store write sets); the check and the
+# write run under this lock -- the backend is one process -- so of two saves of
+# one version exactly one lands and the other gets 409.
+_WRITE_LOCK = threading.Lock()
+_TABLES = {'velociraptor': 'blueprints_velociraptor', 'timesketch': 'blueprints_timesketch',
+           'memory': 'blueprints_memory'}
+
+
+def _refuse_stale(existing, data):
+    """409 {error:'conflict', by, at, version} when the body's `version` is not
+    the stored one, else None. A body without `version` (an API script, a page
+    from before this check) saves as it always did; a row from before updated_at
+    was set reads as version null, which a null version matches."""
+    if not isinstance(data, dict) or 'version' not in data:
+        return None
+    current = existing.get('updated_at') or None
+    if (data.get('version') or None) == current:
+        return None
+    return jsonify({"error": "conflict", "by": existing.get('updated_by'),
+                    "at": current, "version": current}), 409
+
+
+def _caller():
+    """Who is saving: the signed-in user or an API token's user."""
+    try:
+        from flask import session
+        from services import users
+        return users.caller_name(session)
+    except Exception:   # outside a request (seeding) or a stubbed test app
+        return None
+
+
+def _stamp_editor(kind, blueprint_id, by):
+    """Record who saved a blueprint last. blueprint_store writes INSERT OR
+    REPLACE over its own fixed columns, so updated_by is set beside it, right
+    after the save. Attribution only: a failure here never fails the save."""
+    if not by:
+        return
+    try:
+        from services.storage.base import get_connection, _ensure_column
+        conn = get_connection()
+        _ensure_column(conn, _TABLES[kind], 'updated_by', 'TEXT')
+        conn.execute(f"UPDATE {_TABLES[kind]} SET updated_by = ? WHERE id = ?", (by, blueprint_id))
+        conn.commit()
+    except Exception as e:
+        print(f"[BLUEPRINTS] could not record the editor of {blueprint_id}: {e}", flush=True)
 
 
 def _refuse_existing_id(existing):
@@ -113,6 +164,52 @@ def _clean_blueprint(data, kind, load_fn, own_id=None, old_name=None):
                     isinstance(p, str) and p in known for p in plugins)):
                 return None, _bad("settings.plugin_set must be ['*'] or a list of known Volatility 3 plugins")
     return fields, None
+
+
+def _update_route(kind, blueprint_id, get_fn, save_fn, load_fn):
+    """PUT for every blueprint type (agentic ones live in the velociraptor store)."""
+    try:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not data:
+            return jsonify({"error": "No data provided"}), 400
+        by = _caller()
+        with _WRITE_LOCK:
+            existing = get_fn(blueprint_id)
+            if not existing:
+                return jsonify({"error": "Blueprint not found"}), 404
+            refused = _refuse_default_write(existing) or _refuse_stale(existing, data)
+            if refused:
+                return refused
+            fields, refused = _clean_blueprint(data, kind, load_fn, blueprint_id, existing.get('name') or '')
+            if refused:
+                return refused
+            data = {"id": blueprint_id, "is_default": False, "created_at": existing.get('created_at'), **fields}
+            if not save_fn(data):
+                return jsonify({"error": "Failed to update blueprint"}), 500
+            _stamp_editor(kind, blueprint_id, by)
+            return jsonify({"success": True, "blueprint": get_fn(blueprint_id) or data})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+def _delete_route(blueprint_id, get_fn, delete_fn):
+    """DELETE for every blueprint type (defaults cannot be deleted). The body may
+    carry the version the page loaded, like a PUT."""
+    try:
+        with _WRITE_LOCK:
+            bp = get_fn(blueprint_id)
+            if not bp:
+                return jsonify({"error": "Blueprint not found"}), 404
+            if bp.get('is_default'):
+                return jsonify({"error": "Cannot delete default blueprints"}), 400
+            refused = _refuse_stale(bp, request.get_json(silent=True))
+            if refused:
+                return refused
+            if delete_fn(blueprint_id):
+                return jsonify({"success": True})
+            return jsonify({"error": "Failed to delete blueprint"}), 500
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 
 # ============================================================================
@@ -433,7 +530,8 @@ def create_velociraptor_blueprint():
 
         result = save_velociraptor_blueprint(blueprint)
         if result:
-            return jsonify({"success": True, "blueprint": blueprint}), 201
+            _stamp_editor('velociraptor', blueprint_id, _caller())
+            return jsonify({"success": True, "blueprint": get_velociraptor_blueprint(blueprint_id) or blueprint}), 201
         else:
             return jsonify({"error": "Failed to save blueprint"}), 500
     except Exception as e:
@@ -455,49 +553,14 @@ def get_velociraptor_blueprint_by_id(blueprint_id):
 @blueprint_bp.route('/api/blueprints/velociraptor/<blueprint_id>', methods=['PUT'])
 def update_velociraptor_blueprint_route(blueprint_id):
     """Update a velociraptor blueprint"""
-    try:
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict) or not data:
-            return jsonify({"error": "No data provided"}), 400
-
-        existing = get_velociraptor_blueprint(blueprint_id)
-        if not existing:
-            return jsonify({"error": "Blueprint not found"}), 404
-        refused = _refuse_default_write(existing)
-        if refused:
-            return refused
-        fields, refused = _clean_blueprint(data, 'velociraptor', load_velociraptor_blueprints,
-                                           blueprint_id, existing.get('name') or '')
-        if refused:
-            return refused
-
-        data = {"id": blueprint_id, "is_default": False, "created_at": existing.get('created_at'), **fields}
-        result = save_velociraptor_blueprint(data)
-        if result:
-            return jsonify({"success": True, "blueprint": data})
-        else:
-            return jsonify({"error": "Failed to update blueprint"}), 500
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    return _update_route('velociraptor', blueprint_id, get_velociraptor_blueprint,
+                         save_velociraptor_blueprint, load_velociraptor_blueprints)
 
 
 @blueprint_bp.route('/api/blueprints/velociraptor/<blueprint_id>', methods=['DELETE'])
 def delete_velociraptor_blueprint_route(blueprint_id):
     """Delete a velociraptor blueprint (defaults cannot be deleted)"""
-    try:
-        bp = get_velociraptor_blueprint(blueprint_id)
-        if not bp:
-            return jsonify({"error": "Blueprint not found"}), 404
-        if bp.get('is_default'):
-            return jsonify({"error": "Cannot delete default blueprints"}), 400
-
-        result = delete_velociraptor_blueprint(blueprint_id)
-        if result:
-            return jsonify({"success": True})
-        else:
-            return jsonify({"error": "Failed to delete blueprint"}), 500
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    return _delete_route(blueprint_id, get_velociraptor_blueprint, delete_velociraptor_blueprint)
 
 
 # ============================================================================
@@ -584,7 +647,8 @@ def create_timesketch_blueprint():
 
         result = save_timesketch_blueprint(blueprint)
         if result:
-            return jsonify({"success": True, "blueprint": blueprint}), 201
+            _stamp_editor('timesketch', blueprint_id, _caller())
+            return jsonify({"success": True, "blueprint": get_timesketch_blueprint(blueprint_id) or blueprint}), 201
         else:
             return jsonify({"error": "Failed to save blueprint"}), 500
     except Exception as e:
@@ -606,49 +670,14 @@ def get_timesketch_blueprint_by_id(blueprint_id):
 @blueprint_bp.route('/api/blueprints/timesketch/<blueprint_id>', methods=['PUT'])
 def update_timesketch_blueprint_route(blueprint_id):
     """Update a timesketch blueprint"""
-    try:
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict) or not data:
-            return jsonify({"error": "No data provided"}), 400
-
-        existing = get_timesketch_blueprint(blueprint_id)
-        if not existing:
-            return jsonify({"error": "Blueprint not found"}), 404
-        refused = _refuse_default_write(existing)
-        if refused:
-            return refused
-        fields, refused = _clean_blueprint(data, 'timesketch', load_timesketch_blueprints,
-                                           blueprint_id, existing.get('name') or '')
-        if refused:
-            return refused
-
-        data = {"id": blueprint_id, "is_default": False, "created_at": existing.get('created_at'), **fields}
-        result = save_timesketch_blueprint(data)
-        if result:
-            return jsonify({"success": True, "blueprint": data})
-        else:
-            return jsonify({"error": "Failed to update blueprint"}), 500
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    return _update_route('timesketch', blueprint_id, get_timesketch_blueprint,
+                         save_timesketch_blueprint, load_timesketch_blueprints)
 
 
 @blueprint_bp.route('/api/blueprints/timesketch/<blueprint_id>', methods=['DELETE'])
 def delete_timesketch_blueprint_route(blueprint_id):
     """Delete a timesketch blueprint (defaults cannot be deleted)"""
-    try:
-        bp = get_timesketch_blueprint(blueprint_id)
-        if not bp:
-            return jsonify({"error": "Blueprint not found"}), 404
-        if bp.get('is_default'):
-            return jsonify({"error": "Cannot delete default blueprints"}), 400
-
-        result = delete_timesketch_blueprint(blueprint_id)
-        if result:
-            return jsonify({"success": True})
-        else:
-            return jsonify({"error": "Failed to delete blueprint"}), 500
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    return _delete_route(blueprint_id, get_timesketch_blueprint, delete_timesketch_blueprint)
 
 
 # ============================================================================
@@ -693,7 +722,8 @@ def create_memory_blueprint():
 
         result = save_memory_blueprint(blueprint)
         if result:
-            return jsonify({"success": True, "blueprint": blueprint}), 201
+            _stamp_editor('memory', blueprint_id, _caller())
+            return jsonify({"success": True, "blueprint": get_memory_blueprint(blueprint_id) or blueprint}), 201
         return jsonify({"error": "Failed to save blueprint"}), 500
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -714,44 +744,11 @@ def get_memory_blueprint_by_id(blueprint_id):
 @blueprint_bp.route('/api/blueprints/memory/<blueprint_id>', methods=['PUT'])
 def update_memory_blueprint_route(blueprint_id):
     """Update a memory blueprint"""
-    try:
-        data = request.get_json(silent=True)
-        if not isinstance(data, dict) or not data:
-            return jsonify({"error": "No data provided"}), 400
-
-        existing = get_memory_blueprint(blueprint_id)
-        if not existing:
-            return jsonify({"error": "Blueprint not found"}), 404
-        refused = _refuse_default_write(existing)
-        if refused:
-            return refused
-        fields, refused = _clean_blueprint(data, 'memory', load_memory_blueprints,
-                                           blueprint_id, existing.get('name') or '')
-        if refused:
-            return refused
-
-        data = {"id": blueprint_id, "is_default": False, "created_at": existing.get('created_at'), **fields}
-        result = save_memory_blueprint(data)
-        if result:
-            return jsonify({"success": True, "blueprint": data})
-        return jsonify({"error": "Failed to update blueprint"}), 500
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    return _update_route('memory', blueprint_id, get_memory_blueprint,
+                         save_memory_blueprint, load_memory_blueprints)
 
 
 @blueprint_bp.route('/api/blueprints/memory/<blueprint_id>', methods=['DELETE'])
 def delete_memory_blueprint_route(blueprint_id):
     """Delete a memory blueprint (defaults cannot be deleted)"""
-    try:
-        bp = get_memory_blueprint(blueprint_id)
-        if not bp:
-            return jsonify({"error": "Blueprint not found"}), 404
-        if bp.get('is_default'):
-            return jsonify({"error": "Cannot delete default blueprints"}), 400
-
-        result = delete_memory_blueprint(blueprint_id)
-        if result:
-            return jsonify({"success": True})
-        return jsonify({"error": "Failed to delete blueprint"}), 500
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    return _delete_route(blueprint_id, get_memory_blueprint, delete_memory_blueprint)
