@@ -10,7 +10,7 @@ import subprocess
 import time
 import threading
 import weakref
-from datetime import datetime
+from datetime import datetime, timedelta
 from services.file_storage_service import (
     save_workflow,
     load_workflows,
@@ -856,6 +856,20 @@ _last_orphan_sweep = [0.0]
 _orphan_sweep_lock = threading.Lock()
 
 
+def _hunt_window_open(workflow, now) -> bool:
+    """Is this hunt run still inside created_at + expire_minutes? Same rule as
+    dashboard_routes._hunt_ends_at; a row without the window is not spared."""
+    d = workflow.get('details') or {}
+    if not d.get('hunt_id'):
+        return False
+    try:
+        ends = (datetime.fromisoformat(str(workflow.get('created_at')).replace('Z', '+00:00')).replace(tzinfo=None)
+                + timedelta(minutes=float(d.get('expire_minutes'))))
+    except (TypeError, ValueError):
+        return False
+    return now < ends
+
+
 def cleanup_orphan_workflows(force=False):
     """Mark workflows as failed if they look orphaned — `running`/`pending`
     with no activity (no log lines, no status updates) for more than the
@@ -915,6 +929,11 @@ def cleanup_orphan_workflows(force=False):
         # every system-run's visibility (case_id pointed at a now-"failed"
         # workspace) — not the workflow's fault, the reaper's.
         if workflow.get('automation_type') in INTERNAL_CASE_TYPES:
+            continue
+        # A hunt run now stays 'running' for its whole expire window (C-103), and
+        # nothing writes to it while clients trickle in: a 12 h hunt nobody watches
+        # must not be failed as idle at 10 h. Its window closing ends it instead.
+        if workflow.get('automation_type') == 'velociraptor_hunt' and _hunt_window_open(workflow, now):
             continue
         if workflow.get('status') in ['running', 'pending']:
             last_active = _last_activity(workflow)

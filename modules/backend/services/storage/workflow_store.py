@@ -156,11 +156,14 @@ def get_workflows_by_case(case_id: str, with_logs: bool = True) -> List[Dict[str
 
 
 # The only `details` keys the Workflows list reads (partials/workflows.html,
-# js/stores/workflows.js stopWorkflow) plus hunt_id for the hunt reconcile.
+# js/stores/workflows.js stopWorkflow) plus hunt_id and expire_minutes for the
+# hunt reconcile (a hunt run stays running until its window closes -- without
+# expire_minutes the list fell back to "completed once registered", C-103).
 # details can be huge (a fleet run's client_ids, a case's whole state), so the
 # list pulls just these out in SQL instead of shipping the blob.
 _SUMMARY_DETAIL_KEYS = ("blueprint", "blueprint_id", "file_id", "bundle_path",
-                        "bundle_size_mb", "case_name", "upload_id", "hunt_id")
+                        "bundle_size_mb", "case_name", "upload_id", "hunt_id",
+                        "expire_minutes")
 
 
 def list_workflow_summaries(case_id: Optional[str] = None, automation_type: Optional[str] = None,

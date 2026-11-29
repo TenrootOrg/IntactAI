@@ -124,8 +124,44 @@ class Summaries(unittest.TestCase):
             body = dashboard_routes.get_all_automations()
         self.assertEqual(body["runs"][0]["status"], "completed")
 
+    def test_a_hunt_inside_its_window_stays_running_in_the_list(self):
+        """C-103 through the LIST: the summary row must carry expire_minutes,
+        or the reconcile falls back to 'completed once registered'."""
+        hunt = ws.create_automation_run("velociraptor_hunt", "h",
+                                        details={"hunt_id": "H.10", "expire_minutes": 600},
+                                        case_id="caseW")
+        ws.update_run_status(hunt, "running")
+        runs, _ = list_workflow_summaries("caseW")
+        self.assertEqual(runs[0]["details"].get("expire_minutes"), 600)
+        import services.velociraptor_service as vs
+        flask_mod = sys.modules["flask"]
+        with mock.patch.object(vs, "is_hunt_registered", return_value=True), \
+                mock.patch.object(flask_mod, "g", types.SimpleNamespace(case_id="caseW")), \
+                mock.patch.object(flask_mod, "request", types.SimpleNamespace(args={})):
+            body = dashboard_routes.get_all_automations()
+        self.assertEqual(body["runs"][0]["status"], "running")
+
 
 class OrphanSweepIsThrottled(unittest.TestCase):
+
+    def test_a_hunt_inside_its_window_is_not_swept_as_idle(self):
+        from datetime import datetime, timedelta
+        old = (datetime.now() - timedelta(hours=11)).isoformat()
+        row = {"run_id": "hX", "automation_type": "velociraptor_hunt", "status": "running",
+               "created_at": old, "updated_at": old,
+               "details": {"hunt_id": "H.11", "expire_minutes": 24 * 60}}
+        expired = dict(row, run_id="hY", details={"hunt_id": "H.12", "expire_minutes": 60})
+        with mock.patch.object(ws, "load_workflows", return_value=[row, expired]), \
+                mock.patch.object(ws, "save_workflow") as save, \
+                mock.patch.object(ws, "append_workflow_log"), \
+                mock.patch.object(ws, "_load_es_workflows", return_value=[], create=True):
+            try:
+                ws.cleanup_orphan_workflows(force=True)
+            except Exception:
+                pass
+        saved = [c.args[0]["run_id"] for c in save.call_args_list]
+        self.assertNotIn("hX", saved, "a 24 h hunt 11 h in must not be failed as idle")
+        self.assertIn("hY", saved, "a hunt whose window closed is swept like any run")
 
     def test_once_a_minute_not_once_a_request(self):
         ws._last_orphan_sweep[0] = 0.0
