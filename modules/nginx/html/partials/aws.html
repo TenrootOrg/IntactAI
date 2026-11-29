@@ -140,7 +140,7 @@
                                      enable_llm: false,
                                      min_severity: this.awsMinSeverity,
                                      max_events_per_region: (!isNaN(mepr) && mepr > 0) ? mepr : null,
-                                     // remembered on the box for the next scan: {hours} for "last N days"
+                                     // remembered on the box for the next scan: {hours} for a Last N days window
                                      time_window: cloudTimeWindowToSave('aws'),
                                  }),
                              });
