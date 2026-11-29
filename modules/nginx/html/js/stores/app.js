@@ -208,7 +208,13 @@ document.addEventListener('alpine:init', () => {
                         // is not ready to take it.
                         try {
                             const w = frame.contentWindow;
-                            if (typeof w.refreshOnEntry === 'function') w.refreshOnEntry();
+                            // Still about:blank = its page is not loaded yet (the Case
+                            // Analysis frame loads lazily, B-014). One sidebar click runs
+                            // switchTab twice (the click, then hashchange -> applyHash), and
+                            // reloading about:blank here aborted the real load: the tab
+                            // stayed a blank panel (re-test NEW-R1-001). Leave it loading.
+                            if (w.location.href === 'about:blank') { /* loading */ }
+                            else if (typeof w.refreshOnEntry === 'function') w.refreshOnEntry();
                             else w.location.reload();
                         }
                         catch (e) { frame.src = frame.src; }   // cross-origin fallback
