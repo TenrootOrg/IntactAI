@@ -440,6 +440,8 @@ function whoAt(by, at, verb){
   return `<span class="whoat" title="${esc((verb||'')+(by?' by '+by:'')+(at?' — '+_fullTime(at):''))}">${by?'by '+esc(by):''}${by&&at?' · ':''}${at?esc(_hhmm(at)):''}</span>`;
 }
 // --- several analysts on one case: live refresh and edit conflicts ---------
+// A 409 {error:"conflict", by, at} from a form save: say who, keep the input.
+function conflictMsg(d){ d=d||{}; return `Changed by ${d.by||'someone else'}${d.at?' at '+_hhmm(d.at):''} — reload to see it. Your changes are still in the form.`; }
 // Has the page anything typed and not saved? Then a colleague's change must not
 // redraw over it: say so instead (banner), and refresh when asked.
 function hasUnsavedInput(){
@@ -909,6 +911,10 @@ function setTab(t){
 // next Refusion posted the values that were on screen BEFORE the edit -- which is
 // exactly how a changed window "did not persist": the backend never saw it.
 let _cfgDirty=false;
+// The configuration's version when the rail was drawn: a save sends it back, and a
+// colleague's newer save refuses it (409, store.claim_edit). Same for the case
+// details form (_cdBase) and an evidence item's edit form (_evBase).
+let _cfgBase=0, _cdBase=null, _evBase=0;
 function _cfgTouched(){ _cfgDirty=true; }
 // Mounted AND edited: skip the redraw, keep what the operator typed. Not dirty ->
 // redraw freely (that is how the rail shows values saved by anything else).
@@ -1023,7 +1029,7 @@ function caseMetaHtml(info, link){
 // Edited in CASE MANAGEMENT, under the case's row (not in the Analysis rail):
 // the form keeps what was typed (_cdDraft) if the list redraws meanwhile.
 let _cdEdit=null, _cdDraft={};
-function cdEdit(id){ _cdEdit=(_cdEdit===id)?null:id; _cdDraft={}; _cdAccess=null; loadCases(()=>loadCaseAccess(_cdEdit)); }
+function cdEdit(id){ _cdEdit=(_cdEdit===id)?null:id; _cdDraft={}; _cdAccess=null; _cdBase=null; loadCases(()=>loadCaseAccess(_cdEdit)); }
 // --- Restricted cases (services/case_access.py) --------------------------------
 // Who sees the case: everyone, or only the people ticked here plus the
 // Super-admin. Saved on its own (PUT /access), not with the details above.
@@ -1077,6 +1083,7 @@ function saveCaseAccess(id){
 function cdDraft(){ ['cdf-name','cdf-status','cdf-mode','cdf-owner','cdf-org','cdf-aibudget','cdf-desc'].forEach(k=>{ const el=document.getElementById(k); if(el) _cdDraft[k]=el.value; }); }
 function caseEditForm(c){
   const i=c||{}, builtin=!!(i.is_default||i.is_system), d=_cdDraft;
+  if(_cdBase==null) _cdBase=i.details_version||0;     // the version this form loaded
   const val=(k,v)=>(k in d)?d[k]:v;
   const o=(v,l,cur)=>`<option value="${v}" ${cur===v?'selected':''}>${l}</option>`;
   const st=val('cdf-status', CASE_STATUS_LABEL[String(i.case_status||'').toLowerCase()]?String(i.case_status).toLowerCase():'open');
@@ -1099,7 +1106,8 @@ function saveCaseDetails(id){
   const v=x=>(document.getElementById(x)||{}).value;
   const body={case_status:v('cdf-status'),case_owner:v('cdf-owner'),case_description:v('cdf-desc'),
               case_mode:v('cdf-mode')||'ir',
-              ai_budget_usd:(v('cdf-aibudget')??'')===''?null:v('cdf-aibudget')};   // the backend refuses a non-number
+              ai_budget_usd:(v('cdf-aibudget')??'')===''?null:v('cdf-aibudget'),   // the backend refuses a non-number
+              version:_cdBase||0};
   const nm=document.getElementById('cdf-name'); if(nm && !nm.disabled) body.name=nm.value;
   const og=document.getElementById('cdf-org');
   if(og && og.value!==og.dataset.was){   // only when changed: an org deleted in Velociraptor since must not block a status save
@@ -1109,8 +1117,9 @@ function saveCaseDetails(id){
   fetch('/api/cases/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
    .then(r=>r.json().catch(()=>({error:'the server did not answer (HTTP '+r.status+')'})))
    .then(d=>{
+     if(d && d.error==='conflict'){ toast(conflictMsg(d), 8000); return; }     // the form stays as typed
      if(!d || d.error){ toast('Not saved: '+((d&&d.error)||'unknown error')); return; }
-     _cdEdit=null; _cdDraft={};
+     _cdEdit=null; _cdDraft={}; _cdBase=null;
      if(curInfo && curInfo.case_id===id) Object.assign(curInfo,d);
      loadCases(); refreshSelector();
      toast('Case details saved.');
@@ -1152,6 +1161,8 @@ function loadAiCost(id){
 
 function renderConfig(info){
   const alt=info.report_altitude||'auto', mk=info.masking||{};
+  // Drawn = loaded: a save sends this back (a dirty rail is never redrawn, see drawTab).
+  _cfgBase=((info.edit_versions||{}).config||{}).v||0;
   // The window in the rail is the TIMEFRAME BEING READ — the selected scope's, or
   // the case's whole span when none is selected. Editing it and pressing Refusion
   // reads a new timeframe (it becomes a scope); leaving it alone re-fuses the case
@@ -1463,7 +1474,7 @@ function _evLog(x){
 }
 function evUseInAnalysis(id, on){
   fetch('/api/cases/'+encodeURIComponent(curInfo.case_id)+'/files/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({ai:!!on})})
-    .then(_evJson).then(()=>{ _evRefresh(L=>L.map(x=>x.id===id?{...x,ai:!!on}:x)); toast(on?'Log data in — run Refusion to add it.':'Log data out — run Refusion to take it out.'); })
+    .then(_evJson).then(it=>{ _evVer(id,it); _evRefresh(L=>L.map(x=>x.id===id?{...x,ai:!!on}:x)); toast(on?'Log data in — run Refusion to add it.':'Log data out — run Refusion to take it out.'); })
     .catch(e=>toast('Not saved: '+e.message));
 }
 // While a log file is being read, follow it: only the attachment list is
@@ -1588,7 +1599,9 @@ function _evPickers(){
   document.querySelectorAll('#tabc .ev-time').forEach(el=>flatpickr(el,
     {enableTime:true,enableSeconds:true,time_24hr:true,dateFormat:'Y-m-d\\TH:i:S\\Z',allowInput:true}));
 }
-function evEditToggle(id){ window._evEdit=(window._evEdit===id)?null:id; _evRerender(); }
+function evEditToggle(id){ window._evEdit=(window._evEdit===id)?null:id;
+  _evBase=(((curInfo||{}).edit_versions||{})['file:'+id]||{}).v||0;      // the version the form loaded
+  _evRerender(); }
 // Evidence and External data share the item card: redraw the tab that is open.
 function _evRerender(){ if(tab==='data') renderData(curInfo); else renderEvidence(curInfo); }
 function _evJson(r){ return r.json().catch(()=>({error:'the server did not answer (HTTP '+r.status+')'})).then(d=>{ if(!d||d.error) throw new Error((d&&d.error)||'unknown error'); return d; }); }
@@ -1707,14 +1720,23 @@ function _evSendForm(fd){
 }
 function evPatch(id, body){
   return fetch('/api/cases/'+encodeURIComponent(curInfo.case_id)+'/files/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
-    .then(_evJson).then(item=>{ _evRefresh(L=>L.map(x=>x.id===id?item:x)); return item; })
+    // A colleague edited this item since the form opened: nothing saved, and no
+    // re-render either -- that would put the stored values over what was typed.
+    .then(r=>r.status===409 ? r.json().then(d=>{ if(d&&d.error==='conflict'){ toast(conflictMsg(d), 8000); return {_conflict:true}; } return _evJson({json:()=>Promise.resolve(d),status:409}); }) : _evJson(r))
+    .then(item=>{ if(item&&item._conflict) return null; _evVer(id,item); _evRefresh(L=>L.map(x=>x.id===id?item:x)); return item; })
     .catch(e=>{ toast('Not saved: '+e.message); _evRefresh(L=>L); });
+}
+// My own save moved the item's version: the next edit form must load that one.
+function _evVer(id, item){
+  if(!curInfo || !item || !item.version) return;
+  curInfo.edit_versions=Object.assign({}, curInfo.edit_versions, {['file:'+id]:{v:item.version}});
 }
 function evSaveEdit(id){
   const v=k=>{ const el=document.getElementById('eve-'+k); return el?el.value:undefined; };
   const body={name:v('name'),description:v('desc')};
   if(v('host')!==undefined){ body.host=v('host'); body.time=v('time'); body.source=v('src'); body.source_other=String(v('srcother')||'').trim(); }
   const un=document.getElementById('eve-unlink'); if(un&&un.checked) body.finding_id='';
+  body.version=_evBase||0;
   if(!String(body.name||'').trim()){ toast('The name cannot be empty.'); return; }
   evPatch(id, body).then(it=>{ if(it){ window._evEdit=null; _evRerender(); toast('Saved.'); } });
 }
@@ -2379,6 +2401,7 @@ async function doRefusion(id){
   // A Refusion costs ~33s; "Refusion · starting" with no attribution left the
   // operator unable to tell their own click from a colleague's or from anything
   // running on its own.
+  if(Object.keys(cfg).length) cfg.version = _cfgBase||0;   // only settings that came from the rail
   cfg.trigger = 'refusion';
   _cfgDirty=false;          // saved: the redraw below may show the stored values
   _applyCfgLocally(cfg);    // ...and the stored values are these, from this moment on
@@ -2393,7 +2416,9 @@ async function doRefusion(id){
     const r = await api('/api/cases/'+id+'/rescan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});
     // A crashed rescan is a 500 with a JSON {error}; it used to toast "Refusion
     // complete" while the Log said it crashed. Busy carries `error` too (below).
+    if(r && r.error==='conflict'){ _cfgConflict(r); return; }
     if(r && r.error && !r.busy) throw new Error(r.error);
+    if(r && r.version) _cfgBase=r.version;
     // 409 from the backend's FusionBusy handler: a fuse is already running for this
     // case. Not a failure — the config posted above IS persisted and a retry re-fuses
     // with it — so say so instead of showing the red "failed" toast.
@@ -2412,12 +2437,21 @@ async function doRefusion(id){
   if(typeof logRefresh==='function') logRefresh();   // pull the final rows at once
 }
 // Rescan (LLM) = SAVE config → re-fuse → regenerate report + chat narrative with the LLM.
+// A colleague saved the configuration since this rail was drawn: nothing was
+// saved. Back on the rail with what the analyst set (curInfo holds it, see
+// _applyCfgLocally), kept as unsaved, and say who changed it.
+function _cfgConflict(r){
+  setTab('config'); _cfgDirty=true;
+  toast(conflictMsg(r), 8000);
+}
 async function doRescanLLM(id){
   toast('Saving the configuration and rescanning the case…');
-  const cfg = await _railCfg(); cfg.trigger = 'rescan_llm';
+  const cfg = await _railCfg(); if(Object.keys(cfg).length) cfg.version = _cfgBase||0; cfg.trigger = 'rescan_llm';
   _cfgDirty=false;
   _applyCfgLocally(cfg);    // an LLM rescan is minutes long — show the save now
   const r = await api('/api/cases/'+id+'/rescan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});
+  if(r && r.error==='conflict'){ _cfgConflict(r); return; }
+  if(r && r.version) _cfgBase=r.version;
   if(r && r.busy){ toast('This case is already being re-fused. Please try again shortly.'); return; }
   const g = await api('/api/cases/'+id+'/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({use_llm:true})});
   toast(g && g.status==='offline'

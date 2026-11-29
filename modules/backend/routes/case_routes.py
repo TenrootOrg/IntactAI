@@ -1458,16 +1458,21 @@ def rescan(case_id):
     _trigs = {"refusion": store.TRIGGER_MANUAL_REFUSION,
               "rescan_llm": store.TRIGGER_MANUAL_RESCAN}
     # The rail's settings are saved first: refused, if a colleague saved them since.
-    stamp, refused = _claim_edit(case_id, "config", cfg)
-    if refused:
-        return refused
+    # A Refusion pressed with the rail not on screen posts no settings: nothing to claim.
+    stamp = None
+    if set(cfg) - {"trigger", "version"}:
+        stamp, refused = _claim_edit(case_id, "config", cfg)
+        if refused:
+            return refused
     try:
         res = store.rescan(case_id, cfg,
                            trigger=_trigs.get(cfg.get("trigger"), store.TRIGGER_API_FUSE))
     except ValueError as e:
-        store.release_edit(case_id, "config", stamp)
+        if stamp:
+            store.release_edit(case_id, "config", stamp)
         return jsonify({"error": str(e)}), 400
-    return jsonify({"case_id": case_id, "status": "rescanned", **res, "version": stamp["v"]})
+    return jsonify({"case_id": case_id, "status": "rescanned", **res,
+                    **({"version": stamp["v"]} if stamp else {})})
 
 
 @case_bp.route("/api/cases/<case_id>/config", methods=["POST"])
