@@ -176,6 +176,8 @@ class Page(unittest.TestCase):
         self.assertIn("case_mode:$('#cf-mode')?.value||'ir',", src)                     # Configuration
         parts = [re.search(r"const CASE_STATUS_LABEL=\{.*?\};", src).group(0),
                  "let _cdEdit=null, _cdDraft={};",
+                 # the versions a form loaded at (multi-user edit conflicts); caseEditForm sets _cdBase
+                 re.search(r"let _cfgBase=0, _cdBase=null, _evBase=0;", src).group(0),
                  re.search(r"function orgName\([^\n]*", src).group(0),
                  re.search(r"function orgLabel\([^\n]*", src).group(0),
                  re.search(r"function _usd\([^\n]*", src).group(0)] + \

@@ -128,6 +128,8 @@ class Page(unittest.TestCase):
             src = fh.read()
         parts = [re.search(r"const CASE_STATUS_LABEL=\{.*?\};", src).group(0),
                  re.search(r"let _cdEdit=null, _cdDraft=\{\};", src).group(0),
+                 # the versions a form loaded at (multi-user edit conflicts); caseEditForm sets _cdBase
+                 re.search(r"let _cfgBase=0, _cdBase=null, _evBase=0;", src).group(0),
                  re.search(r"function orgLabel\([^\n]*", src).group(0),
                  re.search(r"function orgName\([^\n]*", src).group(0),
                  re.search(r"function _usd\([^\n]*", src).group(0)] + \
