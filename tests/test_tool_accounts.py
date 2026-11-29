@@ -158,5 +158,73 @@ class Reconciler(unittest.TestCase):
             users.on_change.pop()
 
 
+class PerUser(unittest.TestCase):
+    """Decision 11 (QA A-167, C-046..049): one user is provisioned right away,
+    and Settings -> Users can show each user's state per tool."""
+    setUp = Reconciler.setUp
+
+    def tearDown(self):
+        ta._started = False
+        ta._soon.clear()
+        ta._busy.clear()
+
+    def test_queued_user_is_reconciled_alone(self):
+        ta.reconcile_soon("anna")
+        self.assertEqual(ta._soon, set(), "a no-op until the threads run")
+        ta._started = True
+        ta.reconcile_soon(" Anna ")
+        self.assertEqual(ta.user_status()["anna"]["fake"]["state"], "preparing")
+        ta._drain_soon()
+        self.assertEqual(set(self.tool.accounts), {"anna"}, "only the queued user")
+        st = ta.user_status()
+        self.assertEqual(st["anna"]["fake"], {"state": "ready", "error": None})
+        self.assertEqual(st["rita"]["fake"]["state"], "none", "Read-only: no account")
+        self.assertEqual(st["tenroot"]["fake"]["state"], "preparing", "not made yet")
+        self.assertNotIn(self.tool.accounts["anna"]["pw"], str(st), "no secret")
+        users.set_enabled(self.op, False)
+        self.assertEqual(ta.user_status()["anna"]["fake"]["state"], "disabled")
+
+    def test_errors_show_with_their_message(self):
+        ta._providers = {"fake": fake(fail=True)}
+        ta.reconcile_user(users.get(self.op))
+        self.assertEqual(ta.user_status()["anna"]["fake"],
+                         {"state": "error", "error": "RuntimeError: tool down"})
+
+    def test_a_stale_row_cannot_undo_a_newer_change(self):
+        # A full pass loads every row at its start and reaches a user minutes
+        # later; by then the per-user thread may have disabled them.
+        ta.reconcile_all()
+        stale = dict(users.get(self.op))
+        users.set_enabled(self.op, False)
+        ta.reconcile_user(stale)
+        self.assertFalse(self.tool.accounts["anna"]["enabled"])
+
+    def test_one_tool_is_never_driven_by_both_threads_at_once(self):
+        import threading
+        inside, peak, gate = [0], [0], threading.Lock()
+        slow = fake()
+        real = slow.ensure
+
+        def ensure(*a, **k):
+            with gate:
+                inside[0] += 1
+                peak[0] = max(peak[0], inside[0])
+            import time
+            time.sleep(0.05)
+            real(*a, **k)
+            with gate:
+                inside[0] -= 1
+        slow.ensure = ensure
+        ta._providers = {"fake": slow}
+        threads = [threading.Thread(target=ta.reconcile_all),
+                   threading.Thread(target=ta.reconcile_user, args=(users.get(self.op),))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(peak[0], 1)
+        self.assertEqual(set(slow.accounts), {"tenroot-intact", "anna"})
+
+
 if __name__ == "__main__":
     unittest.main()

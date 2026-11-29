@@ -25,6 +25,18 @@ def _actor():
 _ERRORS = {400: 'invalid', 401: 'invalid_credentials', 404: 'not_found', 409: 'conflict'}
 
 
+def _provision_soon(*names):
+    """Make these users' tool accounts now, not at the next full pass (owner
+    decision 11, QA A-167): a pass over every user takes minutes and a new user
+    met "Not authorized" in every tool meanwhile. Never fails the user write."""
+    try:
+        from services import tool_accounts
+        for name in names:
+            tool_accounts.reconcile_soon(name)
+    except Exception as exc:                # noqa: BLE001
+        print(f"[TOOL-ACCOUNTS] could not queue {names}: {exc}", flush=True)
+
+
 def _refuse(message, status=403):
     return jsonify({'success': False, 'error': _ERRORS.get(status, 'forbidden'),
                     'message': message}), status
@@ -36,6 +48,14 @@ def list_users():
     return jsonify({'users': users.list_all(), 'me': actor['username'],
                     'roles': [{'role': r, 'label': users.ROLE_LABELS[r],
                                'grantable': users.may_grant(actor, r)} for r in users.ROLES]})
+
+
+@users_bp.route('/api/users/tool-accounts', methods=['GET'])
+def tool_accounts_status():
+    """Per user, per tool: ready / preparing / error / disabled / none
+    (services/tool_accounts.user_status). Read-only, no secrets."""
+    from services import tool_accounts
+    return jsonify({'accounts': tool_accounts.user_status()})
 
 
 @users_bp.route('/api/users', methods=['POST'])
@@ -54,6 +74,7 @@ def create_user():
     temp = auth.create_user(name, role, actor['username'])
     auth.audit('user_created', request, username_value=actor['username'],
                target=name, role=role)
+    _provision_soon(name)
     # Shown once. Only its hash is stored, and it works only to choose a password.
     return jsonify({'success': True, 'username': name, 'temporary_password': temp,
                     'expires_hours': users.TEMP_PASSWORD_HOURS})
@@ -82,6 +103,8 @@ def update_user(username):
             users.set_enabled(target['id'], enabled)
             auth.audit('user_enabled' if enabled else 'user_disabled', request,
                        username_value=actor['username'], target=target['username'])
+    # Role or enabled changed: their tool accounts follow now (a disable too).
+    _provision_soon(target['username'])
     return jsonify({'success': True, 'user': users.public(users.by_name(username))})
 
 
@@ -136,6 +159,7 @@ def transfer_superadmin():
     if target is None or target['role'] != users.ADMIN or not target['enabled']:
         return _refuse('The new Super-admin must be an enabled Admin.', 400)
     auth.transfer_superadmin(actor, target)
+    _provision_soon(actor['username'], target['username'])
     auth.audit('superadmin_transferred', request, username_value=actor['username'],
                target=target['username'])
     # Our own generation moved too: re-issue this session as the Admin we now are.

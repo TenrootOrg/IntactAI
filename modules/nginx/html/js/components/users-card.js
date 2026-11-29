@@ -15,6 +15,9 @@ window.usersCard = function () {
     addName: '', addRole: '',
     otp: null, copied: false,
     transferTo: '', transferPw: '',
+    // Tool accounts per user (GET /api/users/tool-accounts, decision 11): a new
+    // user's are made in the background, so say "preparing" until they work.
+    tools: {}, toolTries: 0, _toolTimer: null,
 
     init() {
       const acc = window.IntactAccess;
@@ -34,6 +37,8 @@ window.usersCard = function () {
         this.users = d.users || [];
         this.roles = d.roles || [];
         this.me = d.me || '';
+        this.toolTries = 0;
+        this.loadTools();
         if (!this.grantable().some(x => x.role === this.addRole)) {
           const g = this.grantable();
           this.addRole = g.length ? g[g.length - 1].role : '';   // the highest role you may give
@@ -43,6 +48,37 @@ window.usersCard = function () {
       } finally {
         this.loading = false;
       }
+    },
+
+    async loadTools() {
+      clearTimeout(this._toolTimer);
+      try {
+        const r = await fetch('/api/users/tool-accounts', { credentials: 'same-origin' });
+        if (!r.ok) return;                       // an older backend: no column content
+        this.tools = (await r.json()).accounts || {};
+      } catch (e) { return; }
+      // While one is being made, look again (bounded: ~5 minutes).
+      const busy = Object.values(this.tools).some(t => Object.values(t).some(x => x.state === 'preparing'));
+      if (busy && this.toolTries++ < 60) this._toolTimer = setTimeout(() => this.loadTools(), 5000);
+    },
+    TOOL_LABELS: { velociraptor: 'Velociraptor', timesketch: 'Timesketch', kibana: 'Kibana', volweb: 'VolWeb' },
+    // Installed tools only: a tool that is not on this box would only ever say "error".
+    toolsOf(u) {
+      const has = t => !window.Alpine || !Alpine.store('services') || Alpine.store('services').has(t);
+      return Object.entries(this.tools[u.username] || {}).filter(([t]) => has(t))
+        .map(([t, x]) => ({ tool: t, label: this.TOOL_LABELS[t] || t, state: x.state, error: x.error }));
+    },
+    toolText(x) {
+      return { ready: 'ready', preparing: 'preparing…', error: 'error', disabled: 'disabled', none: 'no access' }[x.state] || x.state;
+    },
+    toolClass(x) {
+      return { ready: 'text-green-400', preparing: 'text-yellow-300', error: 'text-red-400' }[x.state] || 'text-gray-400';
+    },
+    toolTitle(x) {
+      if (x.state === 'preparing') return x.label + ': the account is being made. Opening ' + x.label + ' signs them in once it is ready.';
+      if (x.state === 'error') return x.label + ': ' + (x.error || 'the last try failed') + ' (tried again automatically)';
+      if (x.state === 'none') return 'This role does not open ' + x.label + '.';
+      return x.label + ': ' + this.toolText(x);
     },
 
     grantable() { return this.roles.filter(r => r.grantable); },

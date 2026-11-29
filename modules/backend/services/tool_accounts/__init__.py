@@ -13,6 +13,17 @@ repairs a wiped tool volume, a restored DB, a new Velociraptor org, and a role
 somebody raised by hand inside a tool (drift). It runs at boot, after every
 users-table write, and nightly, on one background thread.
 
+A full pass re-checks every user in every tool (~17 s a user: 3-4 minutes on
+a box with a dozen users), and a user created during one waited for it and the
+next (QA A-167, C-046..049: ~11 minutes of "Not authorized" in every tool).
+So creating, re-roling or enabling a user (routes/user_routes.py) also queues
+that ONE user on a second thread (reconcile_soon), and Settings -> Users shows
+each user's state per tool (user_status). The two threads share one lock per
+tool: a tool is never driven by both at once (Timesketch's group and sketch
+ACL writes are not safe to interleave), and each reads the user's row fresh
+under that lock, so a pass that loaded its rows minutes ago cannot undo a
+change the per-user thread already made.
+
 A provider is a module in this package exposing (see kibana.py etc.):
 
     TOOL            the access_policy.TOOLS name ("kibana")
@@ -59,6 +70,16 @@ _wake = threading.Event()
 _started = False
 _run_lock = threading.Lock()
 _last_run: Dict[str, object] = {"at": None, "seconds": None, "errors": 0}
+_tool_locks: Dict[str, threading.Lock] = {}
+_soon_lock = threading.Lock()        # guards _soon, _busy and _tool_locks
+_soon: set = set()                   # user names waiting for their own reconcile
+_busy: set = set()                   # ... and the one being reconciled now
+_soon_wake = threading.Event()
+
+
+def _tool_lock(tool: str) -> threading.Lock:
+    with _soon_lock:
+        return _tool_locks.setdefault(tool, threading.Lock())
 
 
 def providers() -> Dict[str, object]:
@@ -91,42 +112,48 @@ def reconcile_user(row: dict) -> Dict[str, str]:
     Returns {tool: "ok" | "disabled" | "none" | "error: ..."}."""
     out = {}
     for tool, prov in providers().items():
-        username = row["username"]
-        stored = vault.get(username, tool)
-        tool_user = stored["tool_user"] if stored else tool_user_for(prov, username)
-        role = prov.tool_role(row["role"]) if row["enabled"] else None
-        try:
-            if role is None:
-                if stored:
-                    prov.disable(tool_user)
-                    # A re-enabled user gets a fresh password, never the old one.
-                    vault.forget(username, tool)
-                out[tool] = "disabled" if stored else "none"
-                continue
-            password = (stored or {}).get("password") if prov.NEEDS_PASSWORD else None
-            if prov.NEEDS_PASSWORD and not password:
-                password = _new_password()
-            working = bool(stored) and stored.get("state") == "ok" and \
-                (password == stored.get("password"))
-            if not working:
-                # Store BEFORE setting it in the tool: a crash in between leaves
-                # a password we can set again, never an account nobody can use.
-                vault.put(username, tool, tool_user, password, state="pending")
-            # A working account stays "ok" while it is re-checked: the verify
-            # injects nothing for a row that is not ok, so flipping every row
-            # to pending on each pass would blank everyone's sign-in meanwhile.
-            prov.ensure(tool_user, password, role, set_password=not working)
-            vault.mark(username, tool, "ok", None)
-            out[tool] = "ok"
-        except Exception as exc:            # noqa: BLE001
-            msg = f"{type(exc).__name__}: {str(exc)[:200]}"
-            # A re-check of a working account that fails (the tool is down) does
-            # not take that account away: its password still works there.
-            state = "ok" if (stored and stored.get("state") == "ok") else "error"
-            vault.mark(username, tool, state, msg)
-            print(f"[TOOL-ACCOUNTS] {tool} / {username}: {msg}", flush=True)
-            out[tool] = "error: " + msg
+        with _tool_lock(tool):
+            out[tool] = _reconcile_tool(tool, prov, row)
     return out
+
+
+def _reconcile_tool(tool: str, prov, row: dict) -> str:
+    users.invalidate()
+    row = users.get(row["id"]) or row       # fresh: see the module docstring
+    username = row["username"]
+    stored = vault.get(username, tool)
+    tool_user = stored["tool_user"] if stored else tool_user_for(prov, username)
+    role = prov.tool_role(row["role"]) if row["enabled"] else None
+    try:
+        if role is None:
+            if stored:
+                prov.disable(tool_user)
+                # A re-enabled user gets a fresh password, never the old one.
+                vault.forget(username, tool)
+            return "disabled" if stored else "none"
+        password = (stored or {}).get("password") if prov.NEEDS_PASSWORD else None
+        if prov.NEEDS_PASSWORD and not password:
+            password = _new_password()
+        working = bool(stored) and stored.get("state") == "ok" and \
+            (password == stored.get("password"))
+        if not working:
+            # Store BEFORE setting it in the tool: a crash in between leaves
+            # a password we can set again, never an account nobody can use.
+            vault.put(username, tool, tool_user, password, state="pending")
+        # A working account stays "ok" while it is re-checked: the verify
+        # injects nothing for a row that is not ok, so flipping every row
+        # to pending on each pass would blank everyone's sign-in meanwhile.
+        prov.ensure(tool_user, password, role, set_password=not working)
+        vault.mark(username, tool, "ok", None)
+        return "ok"
+    except Exception as exc:            # noqa: BLE001
+        msg = f"{type(exc).__name__}: {str(exc)[:200]}"
+        # A re-check of a working account that fails (the tool is down) does
+        # not take that account away: its password still works there.
+        state = "ok" if (stored and stored.get("state") == "ok") else "error"
+        vault.mark(username, tool, state, msg)
+        print(f"[TOOL-ACCOUNTS] {tool} / {username}: {msg}", flush=True)
+        return "error: " + msg
 
 
 def reconcile_all() -> Dict[str, Dict[str, str]]:
@@ -142,8 +169,9 @@ def reconcile_all() -> Dict[str, Dict[str, str]]:
         for username, tool, tool_user in vault.all_keys():
             if username not in known and tool in providers():
                 try:
-                    providers()[tool].disable(tool_user)
-                    vault.forget(username, tool)
+                    with _tool_lock(tool):
+                        providers()[tool].disable(tool_user)
+                        vault.forget(username, tool)
                 except Exception as exc:    # noqa: BLE001
                     print(f"[TOOL-ACCOUNTS] {tool} / {username} (removed user): {exc}", flush=True)
         for tool, prov in providers().items():
@@ -180,9 +208,75 @@ def status() -> dict:
     return {"last_run": dict(_last_run), "accounts": vault.summary()}
 
 
+def user_status() -> Dict[str, Dict[str, dict]]:
+    """{username: {tool: {"state", "error"}}} for Settings -> Users, no secrets.
+    state: "ready" (nginx signs them in), "preparing" (queued, being made, or
+    not made yet), "error" (the last try failed; retried), "disabled" (the
+    user is disabled) or "none" (their role gets no account in that tool)."""
+    summary = vault.summary()
+    with _soon_lock:
+        queued = _soon | _busy
+    out: Dict[str, Dict[str, dict]] = {}
+    for row in users._load().values():      # noqa: SLF001 -- disabled users too
+        name = row["username"]
+        per = {}
+        for tool, prov in providers().items():
+            v = (summary.get(name) or {}).get(tool) or {}
+            if not row["enabled"]:
+                state = "disabled"
+            elif prov.tool_role(row["role"]) is None:
+                state = "none"
+            elif name in queued or v.get("state") not in ("ok", "error"):
+                state = "preparing"
+            else:
+                state = "ready" if v["state"] == "ok" else "error"
+            per[tool] = {"state": state, "error": v.get("error") if state == "error" else None}
+        out[name] = per
+    return out
+
+
 def request_reconcile() -> None:
     """Ask the background thread for a pass soon (debounced)."""
     _wake.set()
+
+
+def reconcile_soon(username: str) -> None:
+    """Provision this one user now, on the per-user thread, instead of waiting
+    for a full pass (QA A-167). A no-op until start() ran: tests and scripts
+    that import the routes never reach a live tool."""
+    if not _started:
+        return
+    with _soon_lock:
+        _soon.add(username.strip().lower())
+    _soon_wake.set()
+
+
+def _drain_soon() -> None:
+    """Reconcile every queued user once. Called by the per-user thread."""
+    while True:
+        with _soon_lock:
+            if not _soon:
+                return
+            name = _soon.pop()
+            _busy.add(name)
+        try:
+            users.invalidate()
+            row = users.by_name(name)
+            if row:
+                out = reconcile_user(row)
+                print(f"[TOOL-ACCOUNTS] {name}: {out}", flush=True)
+        except Exception as exc:            # noqa: BLE001
+            print(f"[TOOL-ACCOUNTS] {name} (per-user): {exc}", flush=True)
+        finally:
+            with _soon_lock:
+                _busy.discard(name)
+
+
+def _soon_loop() -> None:
+    while True:
+        _soon_wake.wait()
+        _soon_wake.clear()
+        _drain_soon()
 
 
 def _loop() -> None:
@@ -210,3 +304,4 @@ def start() -> None:
     _started = True
     users.on_change.append(request_reconcile)
     threading.Thread(target=_loop, name="tool-accounts", daemon=True).start()
+    threading.Thread(target=_soon_loop, name="tool-accounts-user", daemon=True).start()

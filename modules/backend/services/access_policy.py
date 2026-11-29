@@ -67,6 +67,9 @@ POLICY = {
     "auth.auth_mfa_confirm": READONLY,
     "auth.auth_mfa_disable": READONLY,
     "users.list_users": ADMIN,
+    # Settings -> Users: each user's tool accounts, ready or still being made
+    # (decision 11). No secrets: states and the last error only.
+    "users.tool_accounts_status": ADMIN,
     "users.create_user": step_up(ADMIN),
     "users.update_user": step_up(ADMIN),
     "users.reset_password": step_up(ADMIN),
