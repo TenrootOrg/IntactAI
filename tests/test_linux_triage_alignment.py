@@ -122,13 +122,23 @@ class TestLinuxTriageAlignment(unittest.TestCase):
             "scoring branches can never fire: " + ", ".join(orphaned))
 
 
+    # Collected although Case Analysis does not read them -- on purpose: an
+    # analyst reads them in Velociraptor (owner decision, 2026-11-29).
+    KEPT_FOR_ANALYSTS = {"linux.proc.arp", "linux.ssh.knownhosts", "linux.sys.bashhistory",
+                         "linux.sys.groups", "linux.proc.modules", "linux.forensics.journal",
+                         "linux.debian.packages"}
+
     def test_every_collected_linux_artifact_reaches_the_case(self):
         """The other direction (GUI audit E-004, owner decision 7): an artefact
         the default triage collects but fusion does not read is collected off
         the endpoint and dropped -- Linux.Sys.Users gave "0 identities" for
-        accounts that were collected. The default list holds fused ones only."""
-        unread = sorted(a for a in self.blueprint if a.lower() not in self.supported)
+        accounts that were collected. Only the named analyst-facing ones may
+        stay unread; a new unread one must be a decision, not an accident."""
+        unread = sorted(a for a in self.blueprint
+                        if a.lower() not in self.supported and a.lower() not in self.KEPT_FOR_ANALYSTS)
         self.assertFalse(unread, "collected but never read by Case Analysis: " + ", ".join(unread))
+        for gone in ("Linux.Sys.Users", "Linux.Sys.LastUserLogin"):
+            self.assertNotIn(gone, self.blueprint)
 
 
 if __name__ == "__main__":

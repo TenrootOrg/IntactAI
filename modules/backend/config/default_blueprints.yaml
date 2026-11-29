@@ -285,7 +285,7 @@ velociraptor:
   # against the shipped velociraptor binary) and avoid the filesystem-wide scanners.
   - id: agentic_linux_triage
     name: "Velociraptor Agentic QuickWins Linux"
-    description: "Linux endpoint triage — processes, network, persistence, SSH logins, privileged accounts and fileless-execution detections"
+    description: "Linux endpoint triage — processes, network, persistence, SSH logins, kernel modules, logs and fileless-execution detections"
     is_default: true
     os: linux
     settings:
@@ -297,27 +297,36 @@ velociraptor:
       flow_max_logs: 1000000
       flow_max_upload_mb: 51200
     artifacts:
-      # Only artefacts Case Analysis reads (SUPPORTED_ARTIFACTS in
-      # services/fusion/mappers/agentic.py). The raw inventories this list
-      # used to carry -- Linux.Sys.Users, LastUserLogin, Groups, BashHistory,
-      # KnownHosts, Proc.Arp, Proc.Modules, Forensics.Journal,
-      # Debian.Packages -- were collected off the endpoint and then dropped
-      # before the case, so an analyst read "no identities" for accounts that
-      # were collected (GUI audit E-004, owner decision 7). They are still
-      # one Duplicate away for a hand-run hunt; tests/test_linux_triage_alignment.py
-      # keeps this list inside the fused set.
+      # Linux.Sys.Users and Linux.Sys.LastUserLogin are gone: plain account
+      # inventories Case Analysis never read, so an analyst saw "no identities"
+      # for accounts that were collected (GUI audit E-004, owner decision 7).
+      # The other artefacts below that Case Analysis does not read (Arp,
+      # KnownHosts, BashHistory, Groups, Modules, Journal, Debian.Packages) stay
+      # on purpose: cheap to collect, no AI cost (fusion skips them before the
+      # model), and an analyst reads them in Velociraptor -- Proc.Modules is the
+      # rootkit check. tests/test_linux_triage_alignment.py lists them by name.
       # Processes / network
       - Linux.Sys.Pslist
       - Generic.System.Pstree
       - Linux.Network.NetstatEnriched
+      - Linux.Proc.Arp
       # Persistence
       - Linux.Sys.Services
       - Linux.Sys.Crontab
       - Linux.Ssh.AuthorizedKeys
-      # Privilege
+      - Linux.Ssh.KnownHosts
+      # Execution evidence
+      - Linux.Sys.BashHistory
+      # Accounts / privilege
+      - Linux.Sys.Groups
       - Linux.Sys.SUID
+      # Kernel / rootkits
+      - Linux.Proc.Modules
       # Logs
       - Linux.Syslog.SSHLogin
+      - Linux.Forensics.Journal
+      # Packages
+      - Linux.Debian.Packages
       # ----------------------------------------------------------------
       # Artefacts the FUSION engine already knows how to map, which nothing
       # was collecting.
