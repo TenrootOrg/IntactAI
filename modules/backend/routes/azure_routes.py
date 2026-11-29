@@ -163,12 +163,20 @@ def upload_custom_azure_rule():
             f = request.files['file']
             filename = f.filename or 'custom_rule.yml'
             content = f.read().decode('utf-8', errors='replace')
+            overwrite = request.form.get('overwrite') == '1'
         else:
             data = request.get_json(silent=True) or {}
             filename = data.get('filename') or 'custom_rule.yml'
             content = data.get('content') or ''
+            overwrite = data.get('overwrite') is True
         if not content.strip():
             return jsonify({'error': 'No rule content provided'}), 400
+        # A file of the same name replaced the existing rule silently -- maybe a
+        # colleague's (C-090). Ask first: 409 unless the upload says overwrite.
+        from services.azure.sigma_runner import _custom_rules_path
+        safe = secure_filename(filename) or ''
+        if safe and not overwrite and os.path.exists(os.path.join(_custom_rules_path('azure'), safe)):
+            return jsonify({'error': f"A custom rule named {safe} already exists.", 'exists': safe}), 409
         success, msg = save_custom_rule('azure', filename, content)
         if not success:
             return jsonify({'error': msg}), 400

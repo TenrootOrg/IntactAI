@@ -50,11 +50,23 @@
                          const file = event.target.files[0];
                          if (!file) return;
                          this.customRulesUploading = true;
-                         const formData = new FormData();
-                         formData.append('file', file);
+                         const send = (overwrite) => {
+                             const formData = new FormData();
+                             formData.append('file', file);
+                             if (overwrite) formData.append('overwrite', '1');
+                             return fetch('/api/azure/rules/custom', { method: 'POST', body: formData });
+                         };
                          try {
-                             const r = await fetch('/api/azure/rules/custom', { method: 'POST', body: formData });
-                             const d = await r.json();
+                             let r = await send(false);
+                             let d = await r.json();
+                             // Same name as an existing rule (maybe a colleague's): ask, never replace silently.
+                             if (r.status === 409 && d.exists) {
+                                 if (!confirm(`A custom rule named ${d.exists} already exists. Replace it?`)) {
+                                     this.customRulesUploading = false; event.target.value = ''; return;
+                                 }
+                                 r = await send(true);
+                                 d = await r.json();
+                             }
                              if (!r.ok) {
                                  alert('Rule upload failed: ' + (d.error || 'unknown error'));
                              } else {
