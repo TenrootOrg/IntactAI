@@ -407,7 +407,7 @@ def _recollect_worker(run_id, run):
     # logs on a cancelled run (race residue from subprocess wrap-up), which
     # silently swallowed this worker's entire narrative and made the button
     # look dead. force=True says "this is deliberate, not residue".
-    def add_log_to_run(rid, msg, level="info"):
+    def _log(rid, msg, level="info"):
         return _add_log(rid, msg, level, force=True)
 
     from services.agentic.collectors import (get_existing_collection_results,
@@ -446,7 +446,7 @@ def _recollect_worker(run_id, run):
         _hb = _th.Thread(target=_heartbeat, args=(run.get("case_id"), _what),
                          daemon=True, name=f"fetch-hb-{run_id}")
         _hb.start()
-        add_log_to_run(run_id, f"[Fetch] Asking Velociraptor for this run's results "
+        _log(run_id, f"[Fetch] Asking Velociraptor for this run's results "
                                f"({_what}) — no new collection is being started.", "info")
         # And say it on the CASE, immediately. Re-reading a large collection takes
         # MINUTES (36 artifacts / 21,323 rows measured), and until now the case's
@@ -486,7 +486,7 @@ def _recollect_worker(run_id, run):
             # as the original collection did.
             for _i, fid in enumerate(flows, 1):
                 if len(flows) > 1:
-                    add_log_to_run(run_id, f"[Fetch] Flow {_i}/{len(flows)}: {fid}", "info")
+                    _log(run_id, f"[Fetch] Flow {_i}/{len(flows)}: {fid}", "info")
                 got, _arts, _ci = get_existing_collection_results(
                     run_id, flow_id=fid, client_ids=client_ids, progress_log=True,
                     only_artifacts=SUPPORTED_ARTIFACTS)
@@ -500,7 +500,7 @@ def _recollect_worker(run_id, run):
             # Not "may have expired": the usual cause is that every source the
             # flow holds is one Case Analysis does not read, and those were
             # skipped (named in the line above), D-046.
-            add_log_to_run(run_id, "[Fetch] Velociraptor returned nothing Case Analysis "
+            _log(run_id, "[Fetch] Velociraptor returned nothing Case Analysis "
                                    "reads for this run: the source(s) it does not read "
                                    "were skipped (they stay in Velociraptor), or no client "
                                    "has reported yet.", "warning")
@@ -511,7 +511,7 @@ def _recollect_worker(run_id, run):
             {"total_rows": rows, "artifact_count": len(merged),
              "last_recollected_rows": rows}))
         gained = rows - before
-        add_log_to_run(
+        _log(
             run_id,
             f"[Fetch] Fetch finished — {rows:,} row(s) across {len(merged)} artifact(s)"
             + (f", {gained:+,} vs the last fetch." if before else ".")
@@ -546,16 +546,16 @@ def _recollect_worker(run_id, run):
                         f"{int(autofuse.QUIET_SECONDS)}s; it is not finished yet")
                 except Exception:
                     pass
-                add_log_to_run(run_id, "[Fetch] Rows saved. The CASE is not updated "
+                _log(run_id, "[Fetch] Rows saved. The CASE is not updated "
                                        "yet — a fuse is queued and starts in about "
                                        f"{int(autofuse.QUIET_SECONDS)}s; follow "
                                        "it in the case's Log tab.", "info")
             except Exception as e:      # noqa: BLE001 — the rows are saved either way
-                add_log_to_run(run_id, f"[Fetch] Saved, but the case could not be "
+                _log(run_id, f"[Fetch] Saved, but the case could not be "
                                        f"re-armed ({e}). Press Refusion on the case.",
                                "warning")
     except Exception as e:              # noqa: BLE001 — a worker thread must not die loudly
-        add_log_to_run(run_id, f"[Fetch] Failed: {type(e).__name__}: {e}", "error")
+        _log(run_id, f"[Fetch] Failed: {type(e).__name__}: {e}", "error")
     finally:
         _hb_stop.set()                      # the fetch is over — stop ticking
         with _recollect_lock:
