@@ -81,7 +81,9 @@ def _run_scheduled_blueprint(job_id: str):
         print(f"[SCHEDULER] Job not found: {job_id}", flush=True)
         return
 
-    if not job_meta.get('enabled', True):
+    # A row toggled with the STRING "false" before the route checked it holds
+    # 'false', which is truthy: it is disabled all the same (GUI audit B-091).
+    if str(job_meta.get('enabled', True)).strip().lower() in ('0', 'false', 'none', ''):
         print(f"[SCHEDULER] Job disabled, skipping: {job_id}", flush=True)
         return
 
@@ -210,18 +212,23 @@ def run_velociraptor_hunt(job_name: str, blueprint_id: str, client_ids: list, op
     artifacts = [a for a in blueprint.get('artifacts', []) if isinstance(a, str) and re.fullmatch(r"[\w.\-]+", a)]
     if len(artifacts) != len(blueprint.get('artifacts', [])):
         print(f"[SCHEDULER] Skipped invalid artifact name(s) in blueprint {blueprint_id}", flush=True)
-    settings = blueprint.get('settings', {})
-    expire_minutes = settings.get('hunt_expiry', 120)
-    timeout_seconds = settings.get('timeout', 3600)
-    cpu_limit = _job_cpu(options, settings.get('cpu_limit', 50))
+    settings = blueprint.get('settings', {}) or {}
+    # Stored values go into the hunt VQL. A row saved before blueprint writes were
+    # checked may hold text or an absurd number: stored_number forces a whole
+    # number in range (or the default), so it neither crashes the run on int()
+    # nor reaches the query as text (GUI audit D-014/D-020).
+    from services.vql_safety import stored_number
+    expire_minutes = stored_number(settings, 'hunt_expiry', 120)
+    timeout_seconds = stored_number(settings, 'timeout', 3600)
+    cpu_limit = _job_cpu(options, stored_number(settings, 'cpu_limit', 50))
     # Flow-level resource limits — bumped from the historical hardcoded values
     # (1M rows / 100K logs / 1 GiB) to defaults that fit real KAPE-class
     # collections. Existing blueprints that don't carry these keys inherit
-    # the new ceilings via the .get() fallback.
-    flow_max_rows      = settings.get('flow_max_rows', 10000000)
-    flow_max_logs      = settings.get('flow_max_logs', 1000000)
-    flow_max_upload_mb = settings.get('flow_max_upload_mb', 51200)
-    flow_max_bytes     = int(flow_max_upload_mb) * 1024 * 1024
+    # the new ceilings via the default.
+    flow_max_rows      = stored_number(settings, 'flow_max_rows', 10000000)
+    flow_max_logs      = stored_number(settings, 'flow_max_logs', 1000000)
+    flow_max_upload_mb = stored_number(settings, 'flow_max_upload_mb', 51200)
+    flow_max_bytes     = flow_max_upload_mb * 1024 * 1024
 
     if not artifacts:
         print(f"[SCHEDULER] No artifacts in blueprint: {blueprint_id}", flush=True)
@@ -437,23 +444,29 @@ def run_timesketch_pipeline(job_meta: dict, client_ids: list, options: dict = No
 
     # Load blueprint settings
     blueprint = get_timesketch_blueprint(blueprint_id) if blueprint_id else None
-    settings = blueprint.get('settings', {}) if blueprint else {}
+    settings = (blueprint.get('settings') or {}) if blueprint else {}
     blueprint_name = blueprint.get('name', blueprint_id) if blueprint else blueprint_id
-    timeout_seconds = settings.get('collection_timeout', 10000)
+    # Every KAPE value below is written into the collection's VQL: numbers and
+    # plain words only, whatever an older stored row holds (GUI audit D-020).
+    from services.vql_safety import stored_number, stored_word, is_valid_artifact_name
+    timeout_seconds = stored_number(settings, 'collection_timeout', 10000)
+    kape_target = settings.get('kape_target')
+    if not (isinstance(kape_target, str) and is_valid_artifact_name(kape_target)):
+        kape_target = '_KapeTriage'
 
     # KAPE artifact env params and flow-level limits. Defaults match
     # default_blueprints.yaml so even legacy DB rows that predate these keys
     # still get the bumped ceilings.
     kape_args = dict(
-        kape_target=settings.get('kape_target', '_KapeTriage'),
+        kape_target=kape_target,
         timeout_seconds=timeout_seconds,
-        cpu_limit=_job_cpu(options, settings.get('cpu_limit', 50)),
-        max_rows=settings.get('flow_max_rows', 10000000),
-        max_logs=settings.get('flow_max_logs', 1000000),
-        max_upload_mb=settings.get('flow_max_upload_mb', 51200),
-        max_file_size=settings.get('kape_max_file_size', 10737418240),
-        max_hash_size=settings.get('kape_max_hash_size', 0),
-        collection_policy=settings.get('kape_collection_policy', 'ExcludeSigned'),
+        cpu_limit=_job_cpu(options, stored_number(settings, 'cpu_limit', 50)),
+        max_rows=stored_number(settings, 'flow_max_rows', 10000000),
+        max_logs=stored_number(settings, 'flow_max_logs', 1000000),
+        max_upload_mb=stored_number(settings, 'flow_max_upload_mb', 51200),
+        max_file_size=stored_number(settings, 'kape_max_file_size', 10737418240),
+        max_hash_size=stored_number(settings, 'kape_max_hash_size', 0),
+        collection_policy=stored_word(settings, 'kape_collection_policy', 'ExcludeSigned'),
     )
     ts_settings = {
         'sketch_name': sketch_name,

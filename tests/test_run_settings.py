@@ -165,7 +165,7 @@ class SchedulerCpu(unittest.TestCase):
 
     def test_every_endpoint_run_type_uses_it(self):
         src = _src("modules/backend/services/scheduler/executor.py")
-        self.assertEqual(2, src.count("_job_cpu(options, settings.get('cpu_limit', 50))"))   # hunt, timesketch
+        self.assertEqual(2, src.count("_job_cpu(options, stored_number(settings, 'cpu_limit', 50))"))   # hunt, timesketch
         self.assertIn('run_settings={"cpu_limit": _cpu}', src)                              # collection
         self.assertIn('timeouts["cpu_limit"] = _job_cpu(options, None)', src)               # memory
         self.assertIn("run_timesketch_pipeline(job_meta, client_ids, options)", src)

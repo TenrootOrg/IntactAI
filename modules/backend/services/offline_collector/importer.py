@@ -441,6 +441,7 @@ def import_results(zip_file_path, original_filename="import.zip", run_id=None, p
         flow_id = None
         total_rows = 0
         artifacts = []
+        server_flow_error = False
 
         # Execute import with timeout
         add_log_to_run(run_id, "Sending import request to Velociraptor (this may take a while)...")
@@ -625,6 +626,7 @@ def import_results(zip_file_path, original_filename="import.zip", run_id=None, p
                             flow_state = flow_info.get("state") or flow_info.get("State") or ""
                             print(f"[OFFLINE] Flow state: {flow_state}", flush=True)
                             add_log_to_run(run_id, f"Server flow state: {flow_state}")
+                            server_flow_error = str(flow_state).upper() == "ERROR"
 
                 # Query for the imported client by hostname or client_id
                 add_log_to_run(run_id, "Verifying imported client...")
@@ -670,6 +672,16 @@ def import_results(zip_file_path, original_filename="import.zip", run_id=None, p
             pass
 
         update_run_status(run_id, "running", progress=95)
+
+        # The import flow ended in ERROR with nothing in it: a ZIP that is not a
+        # Velociraptor collection. The log used to go on to "Import complete:
+        # Collection imported" / "Check Velociraptor UI" (GUI audit C-040).
+        if server_flow_error and not total_rows and not artifacts:
+            err = ("Not a Velociraptor offline collection: Velociraptor's import of this "
+                   "file ended in ERROR and imported nothing")
+            add_log_to_run(run_id, err, "error")
+            update_run_status(run_id, "failed", error=err)
+            return {"success": False, "run_id": run_id, "error": err}
 
         # Final summary
         if client_id and flow_id:

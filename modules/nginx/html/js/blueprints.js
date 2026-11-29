@@ -217,7 +217,9 @@ function filterBlueprints() {
     // Filter blueprints based on selected type
     const filteredBlueprints = filterType === 'all'
         ? allBlueprintsCache
-        : allBlueprintsCache.filter(bp => bp._type === filterType);
+        : filterType === 'agentic'
+            ? allBlueprintsCache.filter(isAgenticBlueprint)
+            : allBlueprintsCache.filter(bp => bp._type === filterType);
 
     if (filteredBlueprints.length === 0) {
         container.innerHTML = '<p class="text-gray-500">No blueprints found.</p>';
@@ -243,6 +245,13 @@ function escapeJsAttr(value) {
         .replace(/"/g, '&quot;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;');
+}
+
+// An agentic (collection) blueprint: the same rule as the backend's
+// /api/blueprints/agentic. The old "[Agentic]" name prefix is gone, so the
+// card and the filter could not tell them apart (GUI audit D-003).
+function isAgenticBlueprint(bp) {
+    return bp._type === 'velociraptor' && `${bp.name || ''} ${bp.id || ''}`.toLowerCase().includes('agentic');
 }
 
 function renderBlueprintCard(bp) {
@@ -274,9 +283,12 @@ function renderBlueprintCard(bp) {
     if (displayType === 'timesketch') {
         const kape = bp.settings?.kape_target || '_KapeTriage';
         const plaso = bp.settings?.plaso_parser || 'win7';
+        // Every settings value is escaped like the name: the API accepted any
+        // string here, and markup in kape_target ran in an Admin's session
+        // (GUI audit D-019). The backend now refuses it; old rows may hold it.
         settingsHtml = `
-            <span>Triage: ${kape}</span>
-            <span>Plaso: ${plaso}</span>
+            <span>Triage: ${escapeHtml(kape)}</span>
+            <span>Plaso: ${escapeHtml(plaso)}</span>
         `;
     } else if (displayType === 'memory') {
         const ps = bp.settings?.plugin_set || [];
@@ -290,8 +302,8 @@ function renderBlueprintCard(bp) {
         }
         const cpu = bp.settings?.cpu_limit ?? 50;
         settingsHtml = `
-            <span>${pluginLabel}</span>
-            <span>CPU: ${cpu}%</span>
+            <span>${escapeHtml(pluginLabel)}</span>
+            <span>CPU: ${escapeHtml(cpu)}%</span>
         `;
     } else {
         const expiry = bp.settings?.hunt_expiry || 120;
@@ -299,19 +311,20 @@ function renderBlueprintCard(bp) {
         const cpu = bp.settings?.cpu_limit || 50;
         settingsHtml = `
             <span>${artifactCount} artifacts</span>
-            <span>Expiry: ${expiry}m</span>
-            <span>Timeout: ${timeout}s</span>
-            <span>CPU: ${cpu}%</span>
+            <span>Expiry: ${escapeHtml(expiry)}m</span>
+            <span>Timeout: ${escapeHtml(timeout)}s</span>
+            <span>CPU: ${escapeHtml(cpu)}%</span>
         `;
     }
 
     return `
     <div class="bg-gray-800 rounded-lg p-5 border ${borderColor} mb-3">
         <div class="flex items-start justify-between">
-            <div class="flex-1">
+            <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-2 mb-1">
-                    <h4 class="text-lg font-semibold text-white">${escapeHtml(bp.name)}</h4>
+                    <h4 class="text-lg font-semibold text-white break-all min-w-0">${escapeHtml(bp.name)}</h4>
                     <span class="text-xs ${badgeColor} px-2 py-0.5 rounded">${badgeLabel}</span>
+                    ${isAgenticBlueprint(bp) ? '<span class="text-xs bg-purple-900 text-purple-300 px-2 py-0.5 rounded">Agentic</span>' : ''}
                     ${isDefault ? '<span class="text-xs bg-green-900 text-green-300 px-2 py-0.5 rounded">Default</span>' : ''}
                 </div>
                 <p class="text-sm text-gray-400 mb-3">${escapeHtml(bp.description || 'No description')}</p>
@@ -362,11 +375,39 @@ function showNewBlueprintModal() {
     // Show hunt settings, hide offline settings
     showSettingsForType('velociraptor');
 
-    document.getElementById('blueprint-expiry').value = 120;
-    document.getElementById('blueprint-timeout').value = 3600;
-    document.getElementById('blueprint-cpu').value = 50;
+    // Every field back to the markup's default. Only expiry/timeout/CPU were
+    // reset, so the previous blueprint's Max Rows=1 or Timesketch target
+    // silently went into the next new one (GUI audit D-015).
+    document.querySelectorAll('#blueprint-modal input[type="number"], #blueprint-modal select').forEach(el => {
+        if (el.tagName === 'SELECT') {
+            el.querySelectorAll('option[data-added]').forEach(o => o.remove());
+            const d = Array.from(el.options).findIndex(o => o.defaultSelected);
+            el.selectedIndex = d < 0 ? 0 : d;
+        } else {
+            el.value = el.defaultValue;
+        }
+    });
+    document.getElementById('blueprint-type').value = 'velociraptor';
+    toggleHasherSize();
 
     populateModalArtifacts([]);
+}
+
+// Set a select to a stored value even when it is not one of the options: the
+// select showed blank and Save silently replaced it with the first choice
+// (GUI audit D-026). The extra option is removed on the next open.
+function setBlueprintSelect(id, value, fallback) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.querySelectorAll('option[data-added]').forEach(o => o.remove());
+    if (value && !Array.from(el.options).some(o => o.value === value)) {
+        const o = document.createElement('option');
+        o.value = value;
+        o.textContent = value;
+        o.dataset.added = '1';
+        el.appendChild(o);
+    }
+    el.value = value || fallback;
 }
 
 function showSettingsForType(type) {
@@ -423,6 +464,15 @@ function closeBlueprintModal() {
     document.getElementById('blueprint-modal').classList.add('hidden');
 }
 
+// Escape closes the modal like Cancel (the backdrop click is on the modal div).
+if (!window._blueprintModalEscBound) {
+    window._blueprintModalEscBound = true;
+    document.addEventListener('keydown', (e) => {
+        const m = document.getElementById('blueprint-modal');
+        if (e.key === 'Escape' && m && !m.classList.contains('hidden')) closeBlueprintModal();
+    });
+}
+
 async function editBlueprint(blueprintId, type, duplicate = false) {
     window.currentBlueprintEditType = type || 'velociraptor';
     const bp = await getBlueprintById(blueprintId, type);
@@ -454,12 +504,12 @@ async function editBlueprint(blueprintId, type, duplicate = false) {
     showSettingsForType(type);
 
     if (type === 'timesketch') {
-        document.getElementById('blueprint-ts-kape').value = bp.settings?.kape_target || '_KapeTriage';
-        document.getElementById('blueprint-ts-plaso').value = bp.settings?.plaso_parser || 'win7';
+        setBlueprintSelect('blueprint-ts-kape', bp.settings?.kape_target, '_KapeTriage');
+        setBlueprintSelect('blueprint-ts-plaso', bp.settings?.plaso_parser, 'win7');
         document.getElementById('blueprint-ts-workers').value = bp.settings?.plaso_workers || 2;
         document.getElementById('blueprint-ts-timeout').value = bp.settings?.collection_timeout || 10000;
         document.getElementById('blueprint-ts-cpu').value = bp.settings?.cpu_limit || 50;
-        document.getElementById('blueprint-ts-hasher').value = bp.settings?.plaso_hasher || 'none';
+        setBlueprintSelect('blueprint-ts-hasher', bp.settings?.plaso_hasher, 'none');
         document.getElementById('blueprint-ts-maxsize').value = bp.settings?.plaso_hasher_size || 100;
         // Flow resource limits (TS path uses collect_client). Defaults match the
         // backend's settings.get(...) fallbacks so the UI surfaces the real values.
@@ -469,7 +519,7 @@ async function editBlueprint(blueprintId, type, duplicate = false) {
         // KAPE artifact env params (env=dict() in the VQL).
         document.getElementById('blueprint-ts-kape-max-file-size').value = bp.settings?.kape_max_file_size ?? 10737418240;
         document.getElementById('blueprint-ts-kape-max-hash-size').value = bp.settings?.kape_max_hash_size ?? 0;
-        document.getElementById('blueprint-ts-kape-collection-policy').value = bp.settings?.kape_collection_policy || 'ExcludeSigned';
+        setBlueprintSelect('blueprint-ts-kape-collection-policy', bp.settings?.kape_collection_policy, 'ExcludeSigned');
         toggleHasherSize();
     } else if (type === 'memory') {
         const pluginSet = bp.settings?.plugin_set || [];
@@ -719,6 +769,22 @@ async function saveBlueprintFromModal() {
     const type = window.currentBlueprintEditType;
 
     if (!name) { alert('Please enter a blueprint name.'); return; }
+    // The number inputs declare min/max but nothing enforced them, and
+    // parseInt(...) || default turned 0 into the default (GUI audit D-014/D-027).
+    const badField = Array.from(document.querySelectorAll('#blueprint-modal input[type="number"]'))
+        .find(el => !el.closest('.hidden') && !el.checkValidity());
+    if (badField) {
+        const label = document.querySelector(`label[for="${badField.id}"]`)?.textContent.trim() || badField.id;
+        alert(`${label}: ${badField.validationMessage || 'value out of range'}`);
+        return;
+    }
+    // A field's number, its default when empty. Anything else goes to the server
+    // as typed, which refuses it with a message.
+    const num = (id, d) => {
+        const v = String(document.getElementById(id).value ?? '').trim();
+        if (v === '') return d;
+        return Number.isFinite(Number(v)) ? Number(v) : v;
+    };
 
     let settings;
     let data;
@@ -728,19 +794,19 @@ async function saveBlueprintFromModal() {
         settings = {
             kape_target: document.getElementById('blueprint-ts-kape').value || '_KapeTriage',
             plaso_parser: document.getElementById('blueprint-ts-plaso').value || 'win7',
-            plaso_workers: parseInt(document.getElementById('blueprint-ts-workers').value) || 2,
-            collection_timeout: parseInt(document.getElementById('blueprint-ts-timeout').value) || 10000,
-            cpu_limit: parseInt(document.getElementById('blueprint-ts-cpu').value) || 50,
+            plaso_workers: num('blueprint-ts-workers', 2),
+            collection_timeout: num('blueprint-ts-timeout', 10000),
+            cpu_limit: num('blueprint-ts-cpu', 50),
             plaso_hasher: hasher,
-            plaso_hasher_size: hasher !== 'none' ? parseInt(document.getElementById('blueprint-ts-maxsize').value) || 100 : null,
+            plaso_hasher_size: hasher !== 'none' ? num('blueprint-ts-maxsize', 100) : null,
             // Flow resource limits — backend reads these via settings.get(...) in
             // run_kape_collection_grpc / executor.run_timesketch_pipeline.
-            flow_max_rows: parseInt(document.getElementById('blueprint-ts-flow-max-rows').value) || 10000000,
-            flow_max_logs: parseInt(document.getElementById('blueprint-ts-flow-max-logs').value) || 1000000,
-            flow_max_upload_mb: parseInt(document.getElementById('blueprint-ts-flow-max-upload-mb').value) || 51200,
+            flow_max_rows: num('blueprint-ts-flow-max-rows', 10000000),
+            flow_max_logs: num('blueprint-ts-flow-max-logs', 1000000),
+            flow_max_upload_mb: num('blueprint-ts-flow-max-upload-mb', 51200),
             // KAPE artifact env params (env=dict()).
-            kape_max_file_size: parseInt(document.getElementById('blueprint-ts-kape-max-file-size').value) || 10737418240,
-            kape_max_hash_size: parseInt(document.getElementById('blueprint-ts-kape-max-hash-size').value) || 0,
+            kape_max_file_size: num('blueprint-ts-kape-max-file-size', 10737418240),
+            kape_max_hash_size: num('blueprint-ts-kape-max-hash-size', 0),
             kape_collection_policy: document.getElementById('blueprint-ts-kape-collection-policy').value || 'ExcludeSigned'
         };
         data = { name, description, settings };  // No artifacts for timesketch
@@ -768,22 +834,22 @@ async function saveBlueprintFromModal() {
             plugin_set: pluginSet,
             yara_rulesets: [],
             compression: 'None',
-            max_bytes: parseInt(document.getElementById('blueprint-memory-max-bytes').value) || 68719476736,
-            cpu_limit: parseInt(document.getElementById('blueprint-memory-cpu').value) || 50,
+            max_bytes: num('blueprint-memory-max-bytes', 68719476736),
+            cpu_limit: num('blueprint-memory-cpu', 50),
         };
         data = { name, description, settings };
     } else {
         const artifacts = Array.from(document.querySelectorAll('.blueprint-artifact-cb:checked')).map(cb => cb.value);
         if (artifacts.length === 0) { alert('Please select at least one artifact.'); return; }
         settings = {
-            hunt_expiry: parseInt(document.getElementById('blueprint-expiry').value) || 120,
-            timeout: parseInt(document.getElementById('blueprint-timeout').value) || 3600,
-            cpu_limit: parseInt(document.getElementById('blueprint-cpu').value) || 50,
+            hunt_expiry: num('blueprint-expiry', 120),
+            timeout: num('blueprint-timeout', 3600),
+            cpu_limit: num('blueprint-cpu', 50),
             // Flow resource limits — backend reads these via settings.get(...) in
             // executor.run_velociraptor_hunt and routes/velociraptor_routes.run_bestpractice_hunts.
-            flow_max_rows: parseInt(document.getElementById('blueprint-flow-max-rows').value) || 10000000,
-            flow_max_logs: parseInt(document.getElementById('blueprint-flow-max-logs').value) || 1000000,
-            flow_max_upload_mb: parseInt(document.getElementById('blueprint-flow-max-upload-mb').value) || 51200
+            flow_max_rows: num('blueprint-flow-max-rows', 10000000),
+            flow_max_logs: num('blueprint-flow-max-logs', 1000000),
+            flow_max_upload_mb: num('blueprint-flow-max-upload-mb', 51200)
         };
         data = { name, description, artifacts, settings };
     }
@@ -897,7 +963,8 @@ async function loadOfflineCollectorBlueprints() {
         opt.dataset.type = bp.blueprint_type;
         forensicsGroup.appendChild(opt);
         if (!firstBpId) firstBpId = bp.id;
-        if (bp.name && bp.name.includes('[Agentic] Full Triage')) defaultBpId = bp.id;
+        // By id: the old match on '[Agentic] Full Triage' fit no current name (C-005).
+        if (bp.id === 'agentic_quick_wins') defaultBpId = bp.id;
     });
     select.appendChild(forensicsGroup);
 
@@ -916,7 +983,7 @@ async function loadOfflineCollectorBlueprints() {
         select.appendChild(tsGroup);
     }
 
-    // Default selection: prefer Agentic Full Triage, fall back to first
+    // Default selection: prefer Agentic QuickWins, fall back to first
     if (defaultBpId) select.value = defaultBpId;
     else if (firstBpId) select.value = firstBpId;
 }

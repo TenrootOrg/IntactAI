@@ -27,6 +27,82 @@ NO_CLIENT_ERROR = ("Choose at least one client, online or offline: this schedule
                    "on the clients you pick.")
 
 
+# Every type the executor runs ('velociraptor' is the legacy name of 'hunt').
+SCHEDULE_TYPES = ("velociraptor", "hunt", "agentic", "timesketch", "memory", "aws")
+NAME_MAX = 200
+
+
+def _blueprint_exists(kind, blueprint_id):
+    """True when `blueprint_id` is a blueprint of the store this schedule type
+    runs from. A typo used to be stored and fail only when the job fired."""
+    if kind == "aws":
+        from services.aws.pipeline import get_aws_blueprints
+        return any(b.get("id") == blueprint_id for b in get_aws_blueprints())
+    from services import file_storage_service as fss
+    get = {"timesketch": fss.get_timesketch_blueprint,
+           "memory": fss.get_memory_blueprint}.get(kind, fss.get_velociraptor_blueprint)
+    return bool(get(blueprint_id))
+
+
+def _as_bool(value):
+    """True/False for a real boolean (or 0/1), else None. bool('false') is True:
+    {"enabled": "false"} armed a job the card showed as Paused (GUI audit B-091)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    return None
+
+
+def _check_fields(data, stored=None):
+    """Error message for the fields of a create (stored=None) or an edit (only
+    the keys present, checked against the stored job), else None. Runs before
+    anything is written: an edit with run_time 99:99 used to be saved and then
+    fail building the trigger, leaving the job half-updated (GUI audit B-090)."""
+    creating = stored is None
+    if creating or 'name' in data:
+        name = data.get('name')
+        if not isinstance(name, str) or not name.strip():
+            return "name is required"
+        if len(name) > NAME_MAX:
+            return f"name is too long ({NAME_MAX} characters at most)"
+    if creating or 'run_time' in data:
+        run_time = data.get('run_time', '02:00') if creating else data['run_time']
+        try:
+            parts = run_time.split(':')
+            if len(parts) != 2:
+                raise ValueError()
+            hour, minute = int(parts[0]), int(parts[1])
+            if hour < 0 or hour > 23 or minute < 0 or minute > 59:
+                raise ValueError()
+        except (ValueError, AttributeError):
+            return "Invalid run_time format. Use HH:MM format."
+    for key in ('start_date', 'start_at'):
+        value = data.get(key)
+        if value in (None, ''):
+            continue
+        # The store falls back to today for a date it cannot read; a typed
+        # 'not-a-date' should be told, not silently become today (B-088).
+        from services.scheduler.jobs import parse_start_date
+        if parse_start_date(value) is None:
+            return f"{key} must be a date (YYYY-MM-DD)"
+    if 'enabled' in data:
+        if _as_bool(data['enabled']) is None:
+            return "enabled must be true or false"
+        data['enabled'] = _as_bool(data['enabled'])
+    if creating or 'blueprint_type' in data or 'blueprint_id' in data:
+        kind = data.get('blueprint_type', 'velociraptor') if creating else \
+            data.get('blueprint_type', stored.get('blueprint_type'))
+        bid = data.get('blueprint_id') if creating else data.get('blueprint_id', stored.get('blueprint_id'))
+        if kind not in SCHEDULE_TYPES:
+            return f"blueprint_type must be one of {list(SCHEDULE_TYPES)}"
+        if not bid or not isinstance(bid, str):
+            return "blueprint_id is required"
+        if not _blueprint_exists(kind, bid):
+            return f"No {kind} blueprint {bid}"
+    return None
+
+
 def _hidden_cases():
     from flask import session
     from services import case_access
@@ -109,7 +185,9 @@ def _clean_cpu(options):
 def create_job():
     """Create a new scheduled job."""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON body is required"}), 400
 
         # Required fields
         name = data.get('name')
@@ -127,8 +205,15 @@ def create_job():
             return jsonify({"error": "name is required"}), 400
         if not blueprint_id:
             return jsonify({"error": "blueprint_id is required"}), 400
+        field_err = _check_fields(data)
+        if field_err:
+            return jsonify({"error": field_err}), 400
 
-        # Validate interval_value
+        # Validate interval_value ('abc' compared with 1 was a 500, B-084)
+        try:
+            interval_value = int(interval_value)
+        except (TypeError, ValueError):
+            return jsonify({"error": "interval_value must be an integer"}), 400
         if interval_value < 1:
             return jsonify({"error": "interval_value must be at least 1"}), 400
 
@@ -163,16 +248,7 @@ def create_job():
         time_filter_start = data.get('time_filter_start')
         time_filter_end = data.get('time_filter_end')
 
-        # Validate run_time format
-        try:
-            parts = run_time.split(':')
-            if len(parts) != 2:
-                raise ValueError()
-            hour, minute = int(parts[0]), int(parts[1])
-            if hour < 0 or hour > 23 or minute < 0 or minute > 59:
-                raise ValueError()
-        except (ValueError, AttributeError):
-            return jsonify({"error": "Invalid run_time format. Use HH:MM format."}), 400
+        # run_time was checked with the other fields above.
 
         case_id, case_err = _schedule_case(data.get('case_id'))
         if case_err:
@@ -223,7 +299,15 @@ def get_job(job_id):
 def update_job(job_id):
     """Update a scheduled job."""
     try:
-        data = request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "A JSON body is required"}), 400
+        stored = get_scheduled_job(job_id)
+        if not stored:
+            return jsonify({"error": "Job not found"}), 404
+        field_err = _check_fields(data, stored)
+        if field_err:
+            return jsonify({"error": field_err}), 400
 
         # The picker sends the start-date anchor as `start_date`; the store field
         # is `start_at` (composed with run_time into a datetime downstream).
@@ -317,8 +401,12 @@ def delete_job(job_id):
 def toggle_job(job_id):
     """Enable or disable a scheduled job."""
     try:
-        data = request.get_json()
-        enabled = data.get('enabled', True)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            data = {}
+        enabled = _as_bool(data.get('enabled', True))
+        if enabled is None:
+            return jsonify({"error": "enabled must be true or false"}), 400
 
         job = toggle_scheduled_job(job_id, enabled)
         if not job:

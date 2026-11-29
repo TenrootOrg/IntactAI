@@ -25,11 +25,16 @@ async function initForensicsTab(mode = 'ai') {
     if (select) {
         select.innerHTML = '<option value="">-- Select Blueprint --</option>';
 
-        // Add all blueprints (they have [Velociraptor] or [Agentic] prefix from backend)
+        // Two blueprints with one name read identically and the wrong one ran
+        // (GUI audit D-034): such names also show their id. New duplicates are
+        // refused by the backend; older boxes may still hold some.
+        const nameCount = {};
+        blueprints.forEach(bp => { const k = (bp.name || '').trim().toLowerCase(); nameCount[k] = (nameCount[k] || 0) + 1; });
         blueprints.forEach(bp => {
             const opt = document.createElement('option');
             opt.value = bp.id;
-            opt.textContent = `${bp.name} (${bp.artifacts?.length || 0} artifacts)`;
+            const dup = nameCount[(bp.name || '').trim().toLowerCase()] > 1 ? ` [${bp.id}]` : '';
+            opt.textContent = `${bp.name}${dup} (${bp.artifacts?.length || 0} artifacts)`;
             opt.dataset.type = bp.blueprint_type || (bp.name.startsWith('[Velociraptor]') ? 'velociraptor' : 'agentic');
             select.appendChild(opt);
         });
@@ -133,19 +138,14 @@ function setForensicsDefaultBlueprint(mode, blueprints = null) {
     // Use cached blueprints if not provided
     const bps = blueprints || window.forensicsBlueprintsCache || [];
 
-    // Find the default blueprint based on mode
-    let defaultBp = null;
-    if (mode === 'ai') {
-        // Collection → [Agentic] Quick Wins
-        defaultBp = bps.find(bp => bp.name && bp.name.includes('[Agentic] Quick Wins'));
-    } else {
-        // Raw Velociraptor → [Velociraptor] BestPractice
-        defaultBp = bps.find(bp => bp.name && bp.name.includes('[Velociraptor] BestPractice'));
-    }
+    // Collection → Agentic QuickWins, Hunt → BestPractice. Matched on id: the old
+    // match on '[Agentic] Quick Wins' / '[Velociraptor] BestPractice' names no
+    // current blueprint has, so both modes fell to the first one (GUI audit C-005).
+    const wantId = mode === 'ai' ? 'agentic_quick_wins' : 'velociraptor_best_practice';
+    let defaultBp = bps.find(bp => bp.id === wantId);
 
     // Fall back to the first blueprint so the dropdown never sits on the empty
-    // placeholder (the preferred-name match above uses legacy [Agentic]/
-    // [Velociraptor] markers that current blueprint names no longer carry).
+    // placeholder (e.g. a box where that default was removed).
     if (!defaultBp && bps.length) defaultBp = bps[0];
     if (defaultBp) {
         select.value = defaultBp.id;
@@ -271,6 +271,28 @@ async function _startForensics(isAiMode) {
         return;
     }
 
+    // An empty Collection Time silently meant 30 (GUI audit C-015): the field
+    // shows 30 as its placeholder, and anything else must be 1-1440.
+    let collectionTime = 30;
+    if (isAiMode) {
+        const raw = String(document.getElementById('forensics-collection-time')?.value ?? '').trim();
+        collectionTime = raw === '' ? 30 : Number(raw);
+        if (!Number.isInteger(collectionTime) || collectionTime < 1 || collectionTime > 1440) {
+            alert('Collection Time must be a whole number of minutes between 1 and 1440.');
+            return;
+        }
+    }
+
+    // A hunt with no target label goes to EVERY client of the org. Collection
+    // asks above 10 clients; Hunt sent it on one click (GUI audit C-022/D-039).
+    if (!isAiMode && getSelectedForensicsLabels().length === 0) {
+        const sel = document.getElementById('forensics-blueprint-select');
+        const bpLabel = sel?.options?.[sel.selectedIndex]?.textContent || blueprintId;
+        const total = forensicsClientManager.totalClients;
+        const who = total ? `ALL ${total} clients` : 'ALL clients';
+        if (!window.confirm(`Run the hunt "${bpLabel}" on ${who} of this Velociraptor org (no target label is picked)?\n\nCancel to pick labels first.`)) return;
+    }
+
     const statusEl = document.getElementById('forensics-status');
     statusEl?.classList.remove('hidden');
     statusEl.textContent = 'Starting collection...';
@@ -288,7 +310,6 @@ async function _startForensics(isAiMode) {
             // report_types=[] means the pipeline gathers + persists raw data
             // but skips all LLM/report work; analysis happens at the case level.
             const selectedClients = forensicsClientManager.getSelected();
-            const collectionTime = parseInt(document.getElementById('forensics-collection-time')?.value || '30');
 
             const response = await fetch('/api/agentic/run', {
                 method: 'POST',
@@ -305,7 +326,7 @@ async function _startForensics(isAiMode) {
 
             const data = await response.json();
             if (response.ok) {
-                statusEl.innerHTML = `<span class="text-green-400">Collection started! Run ID: ${data.run_id}</span><br>Redirecting to Workflows...`;
+                statusEl.innerHTML = `<span class="text-green-400">Collection started! Run ID: ${escapeHtml(data.run_id)}</span><br>Redirecting to Workflows...`;
                 // Redirect to workflows tab after short delay
                 setTimeout(() => {
                     if (window.Alpine && Alpine.store('app')) {
@@ -313,7 +334,7 @@ async function _startForensics(isAiMode) {
                     }
                 }, 1000);
             } else {
-                statusEl.innerHTML = `<span class="text-red-400">Error: ${data.error}</span>`;
+                statusEl.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(data.error)}</span>`;
             }
         } else {
             // Raw Velociraptor mode - use bestpractice endpoint with artifacts from blueprint
@@ -324,6 +345,9 @@ async function _startForensics(isAiMode) {
                 body: JSON.stringify({
                     artifacts: blueprint.artifacts || [],
                     blueprint_name: blueprint.name || 'Custom',
+                    // So the blueprint's Max Rows / Logs / Upload caps apply; without it
+                    // every hunt ran with the hard-coded ones (GUI audit C-025).
+                    blueprint_id: blueprintId,
                     expire_minutes: runSettings.values.expire_minutes,
                     timeout_seconds: runSettings.values.timeout_seconds,
                     cpu_limit: runSettings.values.cpu_limit,
@@ -338,7 +362,7 @@ async function _startForensics(isAiMode) {
                 // Bulk path returns {run_id}; per-artifact path returns
                 // {run_ids: [...]}. Render either flavour cleanly.
                 const ids = data.run_ids || (data.run_id ? [data.run_id] : []);
-                const idsDisplay = ids.length > 1 ? `${ids.length} separate hunts dispatched` : `Run ID: ${ids[0] || '?'}`;
+                const idsDisplay = ids.length > 1 ? `${ids.length} separate hunts dispatched` : `Run ID: ${escapeHtml(ids[0] || '?')}`;
                 statusEl.innerHTML = `<span class="text-green-400">Hunt started! ${idsDisplay}</span><br>Redirecting to Workflows...`;
                 // Redirect to workflows tab after short delay
                 setTimeout(() => {
@@ -347,11 +371,11 @@ async function _startForensics(isAiMode) {
                     }
                 }, 1000);
             } else {
-                statusEl.innerHTML = `<span class="text-red-400">Error: ${data.error}</span>`;
+                statusEl.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(data.error)}</span>`;
             }
         }
     } catch (error) {
-        statusEl.innerHTML = `<span class="text-red-400">Error: ${error.message}</span>`;
+        statusEl.innerHTML = `<span class="text-red-400">Error: ${escapeHtml(error.message)}</span>`;
     }
 }
 

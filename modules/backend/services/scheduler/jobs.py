@@ -28,21 +28,28 @@ INTERVAL_UNITS = ('days', 'weeks', 'months', 'years')
 _CALENDAR_UNITS = ('months', 'years')
 
 
+def parse_start_date(start_date):
+    """The datetime a stored/typed start date names, or None when it names none."""
+    for fmt in ('%Y-%m-%d', '%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S'):
+        try:
+            return datetime.strptime(str(start_date)[:19], fmt)
+        except Exception:
+            continue
+    return None
+
+
 def _compose_start_dt(start_date, run_time):
     """Combine a 'YYYY-MM-DD' start date + 'HH:MM' time into a naive UTC datetime
     (the scheduler runs in UTC). Missing/invalid date -> today; invalid time -> 02:00."""
     try:
         hour, minute = map(int, (run_time or '02:00').split(':'))
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise ValueError(run_time)
     except Exception:
+        # A stored 99:99 (saved before the routes checked it) raised here on every
+        # enable; the documented fallback applies to it too.
         hour, minute = 2, 0
-    base = None
-    if start_date:
-        for fmt in ('%Y-%m-%d', '%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S'):
-            try:
-                base = datetime.strptime(str(start_date)[:19], fmt)
-                break
-            except Exception:
-                continue
+    base = parse_start_date(start_date) if start_date else None
     if base is None:
         base = datetime.utcnow()
     return base.replace(hour=hour, minute=minute, second=0, microsecond=0)

@@ -140,21 +140,18 @@ async function switchOfflineTab(tabName) {
     document.querySelectorAll('.offline-tab-content').forEach(tab => {
         tab.classList.add('hidden');
     });
+    // The markup's blue active style (purple was added and the blue never
+    // removed, so Generate carried both after a switch, GUI audit C-033).
     document.querySelectorAll('[id^="offline-tab-btn-"]').forEach(btn => {
-        btn.classList.remove('text-purple-400', 'border-b-2', 'border-purple-400');
+        btn.classList.remove('text-blue-400', 'border-b-2', 'border-blue-400', 'text-purple-400', 'border-purple-400');
         btn.classList.add('text-gray-400');
     });
     document.getElementById(`offline-tab-${tabName}`).classList.remove('hidden');
     const activeBtn = document.getElementById(`offline-tab-btn-${tabName}`);
-    activeBtn.classList.add('text-purple-400', 'border-b-2', 'border-purple-400');
+    activeBtn.classList.add('text-blue-400', 'border-b-2', 'border-blue-400');
     activeBtn.classList.remove('text-gray-400');
 
-    if (tabName === 'generate') {
-        // Load blueprints from unified API
-        await loadOfflineBlueprints();
-        console.log('[Velociraptor] offlineConfigs after load:', offlineConfigs.length);
-        populateConfigDropdown();
-    }
+    if (tabName === 'generate') await populateConfigDropdown();
 }
 
 // Load offline collector blueprints from unified forensics API
@@ -190,27 +187,13 @@ async function loadOfflineConfigs() {
     await loadOfflineBlueprints();
 }
 
+// #offline-gen-config has ONE loader: loadOfflineCollectorBlueprints (blueprints.js,
+// Velociraptor + Timesketch KAPE groups). This refilled the same select with a
+// forensics-only list and another default, so what the operator got depended on
+// click order and the KAPE entries came and went (GUI audit C-032). The name
+// stays: the app store calls it on tab switch.
 function populateConfigDropdown() {
-    const select = document.getElementById('offline-gen-config');
-    if (!select) return;
-
-    if (offlineConfigs.length === 0) {
-        select.innerHTML = '<option value="">No configurations - create one first</option>';
-        return;
-    }
-
-    // Find BestPractice config to use as default
-    const bestPractice = offlineConfigs.find(c =>
-        (c.config_name || '').toLowerCase().includes('bestpractice') ||
-        (c.config_name || '').toLowerCase().includes('best practice')
-    );
-    const defaultId = bestPractice ? bestPractice.config_id : '';
-
-    select.innerHTML = '<option value="">Select a configuration...</option>' +
-        offlineConfigs.map(c => {
-            const selected = c.config_id === defaultId ? ' selected' : '';
-            return `<option value="${escapeHtml(c.config_id)}"${selected}>${escapeHtml(c.config_name || c.config_id)}</option>`;
-        }).join('');
+    return loadOfflineCollectorBlueprints();
 }
 
 function showNewConfigModal() {

@@ -281,5 +281,29 @@ class TestTheArtifactCountIsHonest(_Base):
                              info["artifacts_requested"])
 
 
+
+class TheRunSaysWhatHappened(_Base):
+    """GUI audit D-045 / C-017: the flow's own error reached only backend stdout,
+    and sources with no mapper were dropped without a name."""
+
+    def test_the_flow_error_text_is_logged_and_handed_back(self):
+        errors = []
+        flows = [{"client_id": "C.1", "flow_id": "F.1", "hostname": "h1"}]
+        self.mod.stream_collect_and_analyze("run_1", flows, ["Artifact.0"], 30, flow_errors=errors)
+        self.assertIn("Velociraptor reported: Symbol CommandLine not found", self.log_text())
+        self.assertEqual(1, len(errors))
+        self.assertIn("Symbol CommandLine", errors[0][1])
+
+    def test_sources_without_a_mapper_are_named_once(self):
+        flows = [{"client_id": "C.1", "flow_id": "F.1", "hostname": "h1"}]
+        self.mod.stream_collect_and_analyze("run_1", flows, ["Artifact.0"], 30,
+                                            only_artifacts={"artifact.0"})
+        lines = [m for _l, m in self.logs if "not kept for Case Analysis" in m]
+        self.assertTrue(lines)
+        self.assertIn("Artifact.1", lines[0])
+        named = [n for m in lines for n in m.split(": ", 1)[1].split(", ")]
+        self.assertNotIn("Artifact.0", named, "a kept source is not listed")
+        self.assertEqual(len(named), len(set(named)), "each source is named once per run")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

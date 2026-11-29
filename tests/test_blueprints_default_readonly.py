@@ -75,7 +75,18 @@ def _load():
 
     flask.Blueprint, flask.jsonify, flask.request = Blueprint, (lambda obj: obj), req
 
+    # The real input checks: pure module, loaded from its file.
+    vspec = importlib.util.spec_from_file_location(
+        "services.vql_safety", os.path.join(ROOT, "modules/backend/services/vql_safety.py"))
+    vql = importlib.util.module_from_spec(vspec)
+    vspec.loader.exec_module(vql)
+    memdef = types.ModuleType("services.memory.defaults")
+    memdef.KNOWN_VOL3_PLUGINS = (("Processes", "x"), ("Processes", "volatility3.plugins.windows.pslist.PsList"))
+
     for name, mod in {"flask": flask, "services": types.ModuleType("services"),
+                      "services.vql_safety": vql,
+                      "services.memory": types.ModuleType("services.memory"),
+                      "services.memory.defaults": memdef,
                       "services.storage": types.ModuleType("services.storage"),
                       "services.file_storage_service": fss,
                       "services.storage.blueprint_store": bs,

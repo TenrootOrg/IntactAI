@@ -178,14 +178,14 @@ LINUX_DEFAULT_ARTIFACTS = [
     "Linux.Ssh.AuthorizedKeys",    # SSH backdoor keys
     "Linux.Ssh.KnownHosts",        # Lateral-movement targets
     "Linux.Sys.BashHistory",       # Command history (execution evidence)
-    "Linux.Sys.LastUserLogin",     # wtmp/btmp logon history
-    "Linux.Sys.Users",             # /etc/passwd accounts
     "Linux.Sys.Groups",            # /etc/group membership
     "Linux.Sys.SUID",              # SUID binaries (privesc)
     "Linux.Proc.Modules",          # Loaded kernel modules (rootkits)
     "Linux.Syslog.SSHLogin",       # SSH auth events
     "Linux.Forensics.Journal",     # systemd journal
     "Linux.Debian.Packages",       # Installed packages (best-effort, Debian/Ubuntu)
+    # Users and LastUserLogin are gone: account inventories Case Analysis never
+    # read (GUI audit E-004, owner decision 7). Same list as agentic_linux_triage.
     # Artefacts the fusion engine already maps, which nothing was collecting.
     # services/fusion/mappers/agentic.py scores LD_PRELOAD persistence at 70,
     # memfd execution at 80 and a uid-0 non-root account at 60 -- so these were

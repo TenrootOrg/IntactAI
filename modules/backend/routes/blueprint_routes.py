@@ -45,6 +45,76 @@ def _refuse_default_write(existing):
     return None
 
 
+NAME_MAX = 200
+DESCRIPTION_MAX = 2000
+MEMORY_MODES = ('plugin', 'yara', 'layered')
+
+
+def _bad(msg, code=400):
+    return jsonify({"error": msg}), code
+
+
+def _refuse_existing_id(existing):
+    """409 when a POST names the id of a blueprint that exists: the store is
+    INSERT OR REPLACE, so the POST silently replaced it (D-022). Edits use PUT."""
+    if existing:
+        return _bad("A blueprint with this id already exists - use PUT to change it", 409)
+    return None
+
+
+def _clean_blueprint(data, kind, load_fn, own_id=None, old_name=None):
+    """(fields, None) for a blueprint POST/PUT body, or (None, error response).
+
+    Create and update use the same rules. PUT used to save the body as it came,
+    so {name:'', artifacts:[]} emptied a blueprint, and both stored settings
+    verbatim: cpu_limit 500, a string timeout, or markup in kape_target, all of
+    which reach VQL or the Blueprints page (GUI audit D-014/D-019/D-020/D-021).
+    `kind` is 'velociraptor', 'timesketch' or 'memory'; `load_fn` lists that
+    store, for the duplicate-name check."""
+    from services.vql_safety import validate_blueprint_settings, is_valid_artifact_name
+    name = data.get('name')
+    if not isinstance(name, str) or not name.strip():
+        return None, _bad("Blueprint name is required")
+    name = name.strip()
+    if len(name) > NAME_MAX:
+        return None, _bad(f"Blueprint name is too long ({NAME_MAX} characters at most)")
+    description = data.get('description') or ''
+    if not isinstance(description, str) or len(description) > DESCRIPTION_MAX:
+        return None, _bad(f"description must be text of at most {DESCRIPTION_MAX} characters")
+    # Two blueprints with one name read the same in every dropdown, and the wrong
+    # one ran (D-016/D-034). Checked only when the name changes, so a box that
+    # already holds duplicates can still edit them.
+    if old_name is None or name.lower() != old_name.strip().lower():
+        if any((b.get('name') or '').strip().lower() == name.lower() and b.get('id') != own_id
+               for b in load_fn()):
+            return None, _bad(f'A blueprint named "{name}" already exists - choose another name', 409)
+    settings, err = validate_blueprint_settings(data.get('settings'))
+    if err:
+        return None, _bad(err)
+    fields = {"name": name, "description": description, "settings": settings}
+    if kind == 'velociraptor':
+        artifacts = data.get('artifacts')
+        if not isinstance(artifacts, list) or not artifacts:
+            return None, _bad("At least one artifact is required")
+        if len(artifacts) > 2000:
+            return None, _bad("artifacts list too long (>2000 items)")
+        for i, a in enumerate(artifacts):
+            if not isinstance(a, str) or not is_valid_artifact_name(a):
+                return None, _bad(f"artifacts[{i}] is not a valid Velociraptor artifact name")
+        fields["artifacts"] = artifacts
+    elif kind == 'memory':
+        if settings.get('mode') is not None and settings['mode'] not in MEMORY_MODES:
+            return None, _bad(f"settings.mode must be one of {list(MEMORY_MODES)}")
+        plugins = settings.get('plugin_set')
+        if plugins is not None:
+            from services.memory.defaults import KNOWN_VOL3_PLUGINS
+            known = {path for _group, path in KNOWN_VOL3_PLUGINS}
+            if not isinstance(plugins, list) or (plugins != ['*'] and not all(
+                    isinstance(p, str) and p in known for p in plugins)):
+                return None, _bad("settings.plugin_set must be ['*'] or a list of known Volatility 3 plugins")
+    return fields, None
+
+
 # ============================================================================
 # Seeding - Load from YAML files
 # ============================================================================
@@ -343,28 +413,23 @@ def list_velociraptor_blueprints():
 def create_velociraptor_blueprint():
     """Create a new velociraptor blueprint"""
     try:
-        data = request.get_json()
-        if not data:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not data:
             return jsonify({"error": "No data provided"}), 400
-        if not data.get('name'):
-            return jsonify({"error": "Blueprint name is required"}), 400
-        if not data.get('artifacts') or len(data['artifacts']) == 0:
-            return jsonify({"error": "At least one artifact is required"}), 400
 
         blueprint_id = data.get('id') or f"custom_{int(time.time() * 1000)}"
         # The store is INSERT OR REPLACE: POSTing a default's id would overwrite
         # it as a custom row, i.e. edit a default by another door.
-        refused = _refuse_default_write(get_velociraptor_blueprint(blueprint_id))
+        existing = get_velociraptor_blueprint(blueprint_id)
+        refused = _refuse_default_write(existing) or _refuse_existing_id(existing)
         if refused:
             return refused
-        blueprint = {
-            "id": blueprint_id,
-            "name": data['name'],
-            "description": data.get('description', ''),
-            "is_default": False,
-            "artifacts": data['artifacts'],
-            "settings": data.get('settings', {"hunt_expiry": 120, "timeout": 3600, "cpu_limit": 50})
-        }
+        if 'settings' not in data:
+            data['settings'] = {"hunt_expiry": 120, "timeout": 3600, "cpu_limit": 50}
+        fields, refused = _clean_blueprint(data, 'velociraptor', load_velociraptor_blueprints, blueprint_id)
+        if refused:
+            return refused
+        blueprint = {"id": blueprint_id, "is_default": False, **fields}
 
         result = save_velociraptor_blueprint(blueprint)
         if result:
@@ -391,8 +456,8 @@ def get_velociraptor_blueprint_by_id(blueprint_id):
 def update_velociraptor_blueprint_route(blueprint_id):
     """Update a velociraptor blueprint"""
     try:
-        data = request.get_json()
-        if not data:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not data:
             return jsonify({"error": "No data provided"}), 400
 
         existing = get_velociraptor_blueprint(blueprint_id)
@@ -401,11 +466,12 @@ def update_velociraptor_blueprint_route(blueprint_id):
         refused = _refuse_default_write(existing)
         if refused:
             return refused
+        fields, refused = _clean_blueprint(data, 'velociraptor', load_velociraptor_blueprints,
+                                           blueprint_id, existing.get('name') or '')
+        if refused:
+            return refused
 
-        data['id'] = blueprint_id
-        data['is_default'] = False
-        data['created_at'] = existing.get('created_at')
-
+        data = {"id": blueprint_id, "is_default": False, "created_at": existing.get('created_at'), **fields}
         result = save_velociraptor_blueprint(data)
         if result:
             return jsonify({"success": True, "blueprint": data})
@@ -498,37 +564,23 @@ def list_timesketch_blueprints():
 def create_timesketch_blueprint():
     """Create a new timesketch blueprint"""
     try:
-        data = request.get_json()
-        if not data:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not data:
             return jsonify({"error": "No data provided"}), 400
-        if not data.get('name'):
-            return jsonify({"error": "Blueprint name is required"}), 400
 
         blueprint_id = data.get('id') or f"custom_{int(time.time() * 1000)}"
         # The store is INSERT OR REPLACE: POSTing a default's id would overwrite
         # it as a custom row, i.e. edit a default by another door.
-        refused = _refuse_default_write(get_timesketch_blueprint(blueprint_id))
+        existing = get_timesketch_blueprint(blueprint_id)
+        refused = _refuse_default_write(existing) or _refuse_existing_id(existing)
+        if refused:
+            return refused
+        fields, refused = _clean_blueprint(data, 'timesketch', load_timesketch_blueprints, blueprint_id)
         if refused:
             return refused
         # Ensure settings has collection_timeout with default
-        settings = data.get('settings', {})
-        if 'collection_timeout' not in settings:
-            settings['collection_timeout'] = 10000
-
-        blueprint = {
-            "id": blueprint_id,
-            "name": data['name'],
-            "description": data.get('description', ''),
-            "is_default": False,
-            "settings": settings if settings else {
-                "kape_target": "_KapeTriage",
-                "plaso_parser": "win7",
-                "plaso_workers": 2,
-                "plaso_hasher": "none",
-                "plaso_hasher_size": 100,
-                "collection_timeout": 10000
-            }
-        }
+        fields['settings'].setdefault('collection_timeout', 10000)
+        blueprint = {"id": blueprint_id, "is_default": False, **fields}
 
         result = save_timesketch_blueprint(blueprint)
         if result:
@@ -555,8 +607,8 @@ def get_timesketch_blueprint_by_id(blueprint_id):
 def update_timesketch_blueprint_route(blueprint_id):
     """Update a timesketch blueprint"""
     try:
-        data = request.get_json()
-        if not data:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not data:
             return jsonify({"error": "No data provided"}), 400
 
         existing = get_timesketch_blueprint(blueprint_id)
@@ -565,11 +617,12 @@ def update_timesketch_blueprint_route(blueprint_id):
         refused = _refuse_default_write(existing)
         if refused:
             return refused
+        fields, refused = _clean_blueprint(data, 'timesketch', load_timesketch_blueprints,
+                                           blueprint_id, existing.get('name') or '')
+        if refused:
+            return refused
 
-        data['id'] = blueprint_id
-        data['is_default'] = False
-        data['created_at'] = existing.get('created_at')
-
+        data = {"id": blueprint_id, "is_default": False, "created_at": existing.get('created_at'), **fields}
         result = save_timesketch_blueprint(data)
         if result:
             return jsonify({"success": True, "blueprint": data})
@@ -622,27 +675,21 @@ def list_memory_blueprints_route():
 def create_memory_blueprint():
     """Create a new memory blueprint"""
     try:
-        data = request.get_json()
-        if not data:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not data:
             return jsonify({"error": "No data provided"}), 400
-        if not data.get('name'):
-            return jsonify({"error": "Blueprint name is required"}), 400
 
         blueprint_id = data.get('id') or f"custom_{int(time.time() * 1000)}"
         # The store is INSERT OR REPLACE: POSTing a default's id would overwrite
         # it as a custom row, i.e. edit a default by another door.
-        refused = _refuse_default_write(get_memory_blueprint(blueprint_id))
+        existing = get_memory_blueprint(blueprint_id)
+        refused = _refuse_default_write(existing) or _refuse_existing_id(existing)
         if refused:
             return refused
-        settings = data.get('settings') or {}
-
-        blueprint = {
-            "id": blueprint_id,
-            "name": data['name'],
-            "description": data.get('description', ''),
-            "is_default": False,
-            "settings": settings,
-        }
+        fields, refused = _clean_blueprint(data, 'memory', load_memory_blueprints, blueprint_id)
+        if refused:
+            return refused
+        blueprint = {"id": blueprint_id, "is_default": False, **fields}
 
         result = save_memory_blueprint(blueprint)
         if result:
@@ -668,8 +715,8 @@ def get_memory_blueprint_by_id(blueprint_id):
 def update_memory_blueprint_route(blueprint_id):
     """Update a memory blueprint"""
     try:
-        data = request.get_json()
-        if not data:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not data:
             return jsonify({"error": "No data provided"}), 400
 
         existing = get_memory_blueprint(blueprint_id)
@@ -678,11 +725,12 @@ def update_memory_blueprint_route(blueprint_id):
         refused = _refuse_default_write(existing)
         if refused:
             return refused
+        fields, refused = _clean_blueprint(data, 'memory', load_memory_blueprints,
+                                           blueprint_id, existing.get('name') or '')
+        if refused:
+            return refused
 
-        data['id'] = blueprint_id
-        data['is_default'] = False
-        data['created_at'] = existing.get('created_at')
-
+        data = {"id": blueprint_id, "is_default": False, "created_at": existing.get('created_at'), **fields}
         result = save_memory_blueprint(data)
         if result:
             return jsonify({"success": True, "blueprint": data})

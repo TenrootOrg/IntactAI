@@ -76,7 +76,6 @@ function renderScheduleCard(job) {
         typeBadgeColor = 'bg-purple-900 text-purple-300';
     } else if (job.blueprint_type === 'timesketch') {
         typeLabel = 'Timesketch';
-        typeBadgeColor = 'bg-cyan-900 text-cyan-300';
         typeBadgeColor = 'bg-amber-900 text-amber-300';
     } else if (job.blueprint_type === 'memory') {
         typeLabel = 'Volatile Memory';
@@ -239,7 +238,12 @@ async function onScheduleBlueprintTypeChange() {
 
     // Blueprint list source: AWS has its own endpoint; everything else (agentic
     // collector / velociraptor hunt / timesketch / memory) is /api/blueprints/<type>.
-    const url = (type === 'aws') ? '/api/aws/blueprints' : `/api/blueprints/${type}`;
+    // Collector lists every Velociraptor blueprint, as the Collection page does:
+    // /api/blueprints/agentic keeps only names with "agentic", so custom and
+    // duplicated collection blueprints could not be scheduled (GUI audit D-054).
+    // The executor runs any Velociraptor blueprint id for this type.
+    const url = (type === 'aws') ? '/api/aws/blueprints'
+        : (type === 'agentic') ? '/api/blueprints/forensics' : `/api/blueprints/${type}`;
     try {
         const response = await fetch(url);
         if (!response.ok) {
@@ -412,7 +416,13 @@ async function saveScheduleFromModal() {
     const name = document.getElementById('schedule-name').value.trim();
     let description = document.getElementById('schedule-description').value.trim();
     const blueprintType = document.getElementById('schedule-blueprint-type').value;
-    const intervalValue = parseInt(document.getElementById('schedule-interval-value').value) || 1;
+    // 0 silently became 1 (parseInt(...) || 1) and was saved (GUI audit B-070).
+    const intervalRaw = String(document.getElementById('schedule-interval-value').value ?? '').trim();
+    const intervalValue = intervalRaw === '' ? 1 : Number(intervalRaw);
+    if (!Number.isInteger(intervalValue) || intervalValue < 1) {
+        alert('Run Every must be a whole number of 1 or more.');
+        return;
+    }
     const intervalUnit = document.getElementById('schedule-interval-unit').value || 'days';
     const startDate = document.getElementById('schedule-start-date').value || new Date().toISOString().slice(0, 10);
     const runTime = document.getElementById('schedule-run-time').value || '02:00';
@@ -472,6 +482,10 @@ async function saveScheduleFromModal() {
         return;
     }
     if (!envWide && !schedulerClientManager.confirmMany('Schedule this job')) return;
+    // A new schedule starting in the past is accepted (it runs at the next
+    // occurrence), but say so: 2020-01-01 was taken without a word (B-070).
+    if (!editId && startDate < new Date().toISOString().slice(0, 10)
+        && !window.confirm(`The start date ${startDate} is in the past. The schedule will first run at the next ${runTime} UTC on its interval. Save anyway?`)) return;
 
     // Build payload
     const payload = {
