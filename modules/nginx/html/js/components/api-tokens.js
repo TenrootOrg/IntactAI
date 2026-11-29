@@ -19,7 +19,16 @@
     if (text != null) e.textContent = text;
     return e;
   }
-  function when(ts) { return ts ? new Date(ts * 1000).toLocaleString() : 'Never'; }
+  // Date over time, each unbroken: three one-line date-times took ~500 px and
+  // left the name column a few characters wide (QA A-165).
+  function whenCell(css, ts) {
+    var td = el('td', css);
+    if (!ts) { td.textContent = 'Never'; return td; }
+    var d = new Date(ts * 1000);
+    td.appendChild(el('div', 'white-space:nowrap', d.toLocaleDateString()));
+    td.appendChild(el('div', 'white-space:nowrap;color:#9ca3af', d.toLocaleTimeString()));
+    return td;
+  }
 
   async function call(url, method, body) {
     try {
@@ -44,7 +53,7 @@
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-modal', 'true');
     box.setAttribute('aria-labelledby', 'api-tokens-title');
-    var card = el('div', 'width:100%;max-width:760px;max-height:90vh;overflow:auto;background:#161b22;' +
+    var card = el('div', 'width:100%;max-width:900px;max-height:90vh;overflow:auto;background:#161b22;' +
       'border:1px solid #374151;border-radius:10px;padding:20px;color:#fff;font-size:14px');
     box.appendChild(card);
 
@@ -137,7 +146,7 @@
       toks.forEach(function (k) {
         var tr = el('tr');
         var td = 'padding:5px 6px;border-bottom:1px solid #21262d;vertical-align:top';
-        var nm = el('td', td, k.name);
+        var nm = el('td', td + ';min-width:9em;overflow-wrap:anywhere', k.name);
         if (k.status !== 'active') {
           nm.appendChild(el('div', 'color:#fbbf24;font-size:12px',
             k.status === 'expired' ? 'Expired' : 'Stopped: role, password or account changed'));
@@ -145,9 +154,9 @@
         tr.appendChild(nm);
         tr.appendChild(el('td', td + ';font-family:monospace', 'intact_' + k.prefix + '_...'));
         tr.appendChild(el('td', td, k.scope === 'write' ? 'Read and write' : 'Read only'));
-        tr.appendChild(el('td', td + ';white-space:nowrap', when(k.created_at)));
-        tr.appendChild(el('td', td + ';white-space:nowrap', when(k.expires_at)));
-        tr.appendChild(el('td', td + ';white-space:nowrap', when(k.last_used_at)));
+        tr.appendChild(whenCell(td, k.created_at));
+        tr.appendChild(whenCell(td, k.expires_at));
+        tr.appendChild(whenCell(td, k.last_used_at));
         var act = el('td', td + ';text-align:right;white-space:nowrap');
         var rv = el('button', BTN + 'background:#7f1d1d', 'Revoke');
         rv.type = 'button';

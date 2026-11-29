@@ -101,7 +101,20 @@ document.addEventListener('alpine:init', () => {
         // load() and the background refreshes rewrite config themselves, and a
         // diff read those as edits.
         unsaved: { agentic: false, timesketch: false, cloud: false },
-        markUnsaved(tab) { this.unsaved[tab] = true; },
+        markUnsaved(tab) {
+            // A field still focused when Settings is left blurs only after the
+            // switch, and its change event re-marked the tab whose edits the
+            // operator had just discarded (NEW-R3-003). Edits happen on Settings only.
+            if (Alpine.store('app')?.currentTab !== 'settings') return;
+            // Timesketch saves are Super-admin only (F-061): an Admin's fields are
+            // read-only, so nothing there can be an unsaved edit (NEW-R3-004).
+            const can = window.IntactAccess && window.IntactAccess.status && window.IntactAccess.status.can;
+            if (tab === 'timesketch' && can && !can.host) return;
+            this.unsaved[tab] = true;
+        },
+        // The open Settings tab, mirrored from the partial's settingsTab, so the
+        // codex detect poll can run on Agentic only (NEW-R3-007).
+        tab: 'general',
         unsavedTabs() { return Object.keys(this.unsaved).filter(k => this.unsaved[k]); },
         discardUnsaved() { for (const k in this.unsaved) this.unsaved[k] = false; },
 
@@ -2181,7 +2194,8 @@ document.addEventListener('alpine:init', () => {
             if (!this.isSubscription()) return;
             // Each detect spawns two codex processes on the backend; the panel
             // only lives on Settings, so skip ticks while it can't be seen.
-            if (Alpine.store('app')?.currentTab !== 'settings' || document.hidden) return;
+            // Agentic is the only tab that shows it (NEW-R3-007: it polled on every tab).
+            if (Alpine.store('app')?.currentTab !== 'settings' || this.tab !== 'agentic' || document.hidden) return;
             const provider = this.config.agentic.online_llm.provider;
             try {
                 const r = await fetch('/api/agentic/cli/status?provider=' + encodeURIComponent(provider));

@@ -62,9 +62,21 @@ const leaving = () => { let p = false; (winh.beforeunload || []).forEach(f => f(
 
   answer = true; app.switchTab('workflows');
   out.discarded = [app.currentTab, s.unsavedTabs(), leaving()];
+  // NEW-R3-003: the field still focused on leaving blurs after the switch.
+  s.markUnsaved('agentic');
+  out.lateBlur = s.unsavedTabs();
 
+  app.switchTab('settings');
   s.markUnsaved('agentic'); await s.saveAgentic();
   out.afterAgenticSave = s.unsavedTabs();
+
+  // NEW-R3-004: an Admin cannot save Timesketch, so it never counts as unsaved.
+  global.IntactAccess = { status: { can: { settings: true, host: false } } };
+  s.markUnsaved('timesketch'); s.markUnsaved('cloud');
+  out.adminMarks = s.unsavedTabs();
+  s.discardUnsaved();
+  IntactAccess.status.can.host = true; s.markUnsaved('timesketch');
+  out.superMarks = s.unsavedTabs();
   console.log(JSON.stringify(out));
 })().catch(e => { console.error(e); process.exit(1); });
 """
@@ -86,7 +98,10 @@ class UnsavedSettings(unittest.TestCase):
         self.assertEqual(got["afterCloudSave"], ["agentic"], "a save clears only its own tab")
         self.assertEqual(got["afterFailedSave"], ["agentic", "timesketch"], "a failed save keeps it")
         self.assertEqual(got["discarded"], ["workflows", [], False], "OK = discard")
+        self.assertEqual(got["lateBlur"], [], "a change after leaving is not an edit")
         self.assertEqual(got["afterAgenticSave"], [])
+        self.assertEqual(got["adminMarks"], ["cloud"], "Admin: Timesketch is read-only")
+        self.assertEqual(got["superMarks"], ["timesketch"])
 
     def test_the_three_panels_mark_from_input_events(self):
         with open(os.path.join(HTML, "partials/settings.html"), encoding="utf-8") as fh:
@@ -94,6 +109,17 @@ class UnsavedSettings(unittest.TestCase):
         for tab in ("agentic", "timesketch", "cloud"):
             self.assertIn(f"@input=\"$store.settings.markUnsaved('{tab}')\"", page)
             self.assertIn(f"$store.settings.unsaved.{tab}", page, "the tab shows it")
+
+    def test_admin_views_have_no_dead_fields_or_empty_tab(self):
+        with open(os.path.join(HTML, "partials/settings.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        # NEW-R3-004: Timesketch fields are disabled where Save is hidden.
+        self.assertIn('<fieldset :disabled="!host"', page)
+        # NEW-R3-005: General (Super-admin blocks only) is hidden, and the page
+        # opens on Agentic for every other role.
+        self.assertIn('<button data-needs="host" @click="settingsTab = \'general\'"', page)
+        self.assertIn("x-show=\"settingsTab === 'general'\" data-needs=\"host\"", page)
+        self.assertIn("!s.can.host && settingsTab === 'general') settingsTab = 'agentic'", page)
 
 
 if __name__ == "__main__":
