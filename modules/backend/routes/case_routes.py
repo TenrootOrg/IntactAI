@@ -26,6 +26,60 @@ def _caller_name():
     return users.caller_name(session)
 
 
+# ---- several analysts on one case (in memory: one backend process) -----------
+# Who has the case open, and whose chat turn is running. Neither is worth a
+# database write: both are about the last minute, and a restart empties them.
+import threading
+import time as _time
+_LIVE_LOCK = threading.Lock()
+_PRESENCE: dict = {}           # case_id -> {user: monotonic last seen}
+_ASKING: dict = {}             # case_id -> {(thread, user): monotonic started}
+PRESENCE_TTL_S = 60
+# The longest a chat turn can honestly run: the model call's own timeout, three
+# deep (tool calls fetch data between answers). A turn whose thread died without
+# its finally is forgotten after this.
+from services.agentic.constants import ONLINE_LLM_TIMEOUT_SECONDS as _LLM_T
+ASKING_TTL_S = 3 * _LLM_T
+
+
+def _seen(case_id, user) -> list:
+    """Note `user` on the case and return who ELSE has it open (sorted)."""
+    now = _time.monotonic()
+    with _LIVE_LOCK:
+        m = _PRESENCE.setdefault(case_id, {})
+        if user and user != "system":
+            m[user] = now
+        for u in [u for u, t in m.items() if now - t > PRESENCE_TTL_S]:
+            del m[u]
+        return sorted(u for u in m if u != user)
+
+
+def _asking_now(case_id) -> dict:
+    """{thread: [users asking in it]} for the turns still running."""
+    now, out = _time.monotonic(), {}
+    with _LIVE_LOCK:
+        m = _ASKING.get(case_id) or {}
+        for k in [k for k, t in m.items() if now - t > ASKING_TTL_S]:
+            del m[k]
+        for (thread, user) in m:
+            out.setdefault(thread, []).append(user)
+    return out
+
+
+def _chat_rights(d):
+    """(me, may_ask, may_take_over): an Operator asks in their own chat; the case
+    owner (who created it) and an Admin+ may also continue a colleague's."""
+    from services import case_access, users
+    me = _caller_name()
+    row = case_access.caller_row(session)
+    if case_access.sees_all(row):
+        return me, True, True
+    rank = users.rank(row.get("role"))
+    may_ask = rank >= users.rank(users.OPERATOR)
+    owner = bool(me) and str(d.get("created_by") or "").lower() == me.lower()
+    return me, may_ask, may_ask and (owner or rank >= users.rank(users.ADMIN))
+
+
 def _report_filename(d, ext):
     """A professional download name: 'IntactAI Incident Report - <Case> - <date>.<ext>'
     (the case/customer name sanitised to a filesystem-safe string)."""
@@ -962,7 +1016,7 @@ def investigate_case(case_id):
             f"\n\n---\n_🔧 investigated via: {trace}"
             + (" · step budget reached" if res.get("truncated") else "") + "_"
             if trace else "")
-        store.append_chat_exchange(case_id, q, content)
+        store.append_chat_exchange(case_id, q, content, user=_caller_name())
     except Exception:
         pass                                  # persistence is a convenience, never a 500
     return jsonify({"case_id": case_id, "question": q, **res})
@@ -1855,27 +1909,82 @@ def finding_detail(case_id, finding_id):
 
 @case_bp.route("/api/cases/<case_id>/chat", methods=["POST"])
 def chat(case_id):
+    """{question, thread?}: ask in your own chat, or -- the case owner and Admins --
+    in a colleague's (stored with your name; the model's history is that thread)."""
     d = request.get_json(silent=True) or {}
     q = (d.get("question") or d.get("message") or "").strip()
     if not q:
         return jsonify({"error": "question required"}), 400
-    ans = store.chat_case(case_id, q)
-    return jsonify({"case_id": case_id, "answer": ans})
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    me, may_ask, may_take_over = _chat_rights(det)
+    thread = str(d.get("thread") or me)
+    if thread == store.EARLIER_CHAT:
+        return jsonify({"error": "the earlier chat is read-only — ask in your own chat"}), 400
+    if not may_ask or (thread != me and not may_take_over):
+        return jsonify({"error": "only the case owner or an Admin can continue a colleague's chat"}), 403
+    key = (thread, me)
+    with _LIVE_LOCK:
+        _ASKING.setdefault(case_id, {})[key] = _time.monotonic()
+    try:
+        ans = store.chat_case(case_id, q, user=me, thread=thread)
+    finally:
+        with _LIVE_LOCK:
+            (_ASKING.get(case_id) or {}).pop(key, None)
+    return jsonify({"case_id": case_id, "answer": ans, "thread": thread})
+
+
+def _chat_payload(case_id, det):
+    """Every thread of the case, read-only except where the caller may write."""
+    import hashlib
+    import json as _json
+    me, may_ask, may_take_over = _chat_rights(det)
+    threads, asking = store.get_chat(case_id), _asking_now(case_id)
+    early = store.EARLIER_CHAT
+    others = sorted((set(threads) | set(asking)) - {me, early}, key=str.lower)
+    order = [me] + others + ([early] if early in threads else [])
+    out = [{"user": t,
+            "label": "My chat" if t == me else ("Earlier chat" if t == early else t),
+            "messages": threads.get(t) or [],
+            "asking": bool(asking.get(t)), "asking_by": asking.get(t) or [],
+            "can_write": t != early and may_ask and (t == me or may_take_over),
+            "can_clear": may_ask and (t == me or may_take_over)}
+           for t in order]
+    # The page redraws only when this changes (it polls every few seconds).
+    version = hashlib.sha256(_json.dumps(out, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    return {"case_id": case_id, "threads": out, "me": me, "version": version,
+            "here": _seen(case_id, me),
+            # the shape before chat was per user: the caller's own conversation
+            "messages": threads.get(me) or []}
 
 
 @case_bp.route("/api/cases/<case_id>/chat", methods=["GET"])
 def chat_history(case_id):
-    """The persisted conversation, so the chat survives a refresh."""
-    if not store.get_case(case_id):
+    """The persisted conversation, so the chat survives a refresh -- every analyst's
+    thread, and whose turn is running. `?since=<version>` answers {unchanged} when
+    nothing moved, so the poll costs nothing to draw."""
+    det = store.get_case(case_id)
+    if not det:
         return jsonify({"error": "case not found"}), 404
-    return jsonify({"case_id": case_id, "messages": store.get_chat(case_id)})
+    out = _chat_payload(case_id, det)
+    if request.args.get("since") and request.args.get("since") == out["version"]:
+        return jsonify({"case_id": case_id, "unchanged": True, "version": out["version"],
+                        "here": out["here"], "me": out["me"]})
+    return jsonify(out)
 
 
 @case_bp.route("/api/cases/<case_id>/chat", methods=["DELETE"])
 def chat_clear(case_id):
-    if not store.get_case(case_id):
+    """{thread?}: your own chat; the case owner and Admins may clear any."""
+    det = store.get_case(case_id)
+    if not det:
         return jsonify({"error": "case not found"}), 404
-    return jsonify({"case_id": case_id, **store.clear_chat(case_id)})
+    me, may_ask, may_take_over = _chat_rights(det)
+    thread = str((request.get_json(silent=True) or {}).get("thread") or request.args.get("thread") or me)
+    if not may_ask or (thread != me and not may_take_over):
+        return jsonify({"error": "only the case owner or an Admin can clear a colleague's chat"}), 403
+    return jsonify({"case_id": case_id, **store.clear_chat(case_id, thread)})
 
 
 @case_bp.route("/api/cases/<case_id>/dispositions", methods=["GET"])

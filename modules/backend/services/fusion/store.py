@@ -521,30 +521,38 @@ def set_disposition(case_id, target, *, verdict="benign", attribution="it_admin"
     return disp
 
 
-def _set_pending_disposition(case_id, proposal) -> None:
+def _set_pending_disposition(case_id, proposal, user="system") -> None:
     """Park (or clear) a triage verdict awaiting the operator's yes.
 
     Kept on the case row rather than in memory so the offer survives a backend
-    restart and cannot leak between cases.
+    restart and cannot leak between cases. Per USER: with several analysts on
+    one case, a colleague's "confirm" applied the offer the model made to
+    someone else. The single pre-multi-user "pending_disposition" belongs to
+    nobody now and is dropped by the next offer.
     """
     def _mutate(details):
+        offers = dict(details.get("pending_dispositions") or {})
+        details.pop("pending_disposition", None)
         if proposal:
-            details["pending_disposition"] = proposal
+            offers[user] = proposal
         else:
-            details.pop("pending_disposition", None)
+            offers.pop(user, None)
+        details["pending_dispositions"] = offers
     try:
         _ws().mutate_run_details(case_id, _mutate)
     except Exception as e:  # noqa: BLE001 — never break the chat over this
         print(f"[FUSION] pending disposition not saved for {case_id}: {e}", flush=True)
 
 
-def _take_pending_disposition(case_id):
-    """Pop the parked offer under the run lock and return it (None when another turn
-    already took it), so exactly one turn acts on it."""
+def _take_pending_disposition(case_id, user="system"):
+    """Pop `user`'s parked offer under the run lock and return it (None when another
+    turn already took it), so exactly one turn acts on it."""
     taken = {}
 
     def _mutate(details):
-        taken["p"] = details.pop("pending_disposition", None)
+        offers = dict(details.get("pending_dispositions") or {})
+        taken["p"] = offers.pop(user, None)
+        details["pending_dispositions"] = offers
     try:
         _ws().mutate_run_details(case_id, _mutate)
     except Exception as e:  # noqa: BLE001 — never break the chat over this
@@ -3796,7 +3804,7 @@ def _window_label(w) -> str:
 # The live case fields a scope owns. Everything else on the case row — the graph,
 # the verdicts, the identities, the configuration, the log — is the case's.
 _SCOPE_FIELDS = ("report_md", "report_written_at", "report_config_id", "report_dirty",
-                 "report_run_ids", "chat_messages", "token_ab", "report_llm_calls",
+                 "report_run_ids", "chat_messages", "chat_threads", "token_ab", "report_llm_calls",
                  "scope_counts", "report_counts", "report_engine")
 
 
@@ -3810,6 +3818,7 @@ def _scope_restore_patch(entry) -> dict:
     out = {k: entry.get(k) for k in _SCOPE_FIELDS}
     out["report_md"] = entry.get("report_md") or ""
     out["chat_messages"] = list(entry.get("chat_messages") or [])
+    out["chat_threads"] = dict(entry.get("chat_threads") or {})
     out["report_dirty"] = bool(entry.get("report_dirty"))
     return out
 
@@ -3882,7 +3891,7 @@ def create_scope(case_id, label, window, name=None) -> str:
         entry["name"] = str(name).strip()[:120]
     if not known:                                    # a fresh window starts empty
         entry.update({k: None for k in _SCOPE_FIELDS})
-        entry["report_md"], entry["chat_messages"] = "", []
+        entry["report_md"], entry["chat_messages"], entry["chat_threads"] = "", [], {}
     _upsert_scope(case_id, entry, active=sid)
     _merge_case_details(case_id, _scope_restore_patch(entry))
     log_case_event(case_id, f"Scope · {entry['label']}"
@@ -4595,7 +4604,8 @@ def synthesize_master_prompt(case_id) -> str:
     (which may echo attacker-written evidence) only counts once an analyst has read
     it and pressed Save. Raises on no-chat / LLM failure (route surfaces the error)."""
     d = get_case(case_id)
-    msgs = d.get("chat_messages") or []
+    # The case's whole conversation: the steering brief is the case's, not one analyst's.
+    msgs = [m for t in chat_threads(d).values() for m in t]
     if not msgs:
         raise ValueError("no chat history to synthesise — chat about the case first")
     from services.agentic.analyzers import call_llm
@@ -6719,8 +6729,43 @@ def get_finding_detail(case_id, finding_id) -> dict | None:
 # 50 exchanges (user + assistant per exchange) — see _append_msgs below.
 _CHAT_HISTORY_CAP = 100
 
+# The conversation from before chat was per user: one list nobody owns, shown as a
+# read-only tab. Never written to again, never lost (the owner or an Admin may clear it).
+EARLIER_CHAT = "__earlier__"
 
-def chat_case(case_id, question) -> str:
+
+def chat_threads(d) -> dict:
+    """{thread: [messages]} for the scope on screen: one thread per analyst (keyed
+    by user name) plus EARLIER_CHAT when the case has a pre-multi-user chat."""
+    raw = (d or {}).get("chat_threads")
+    out = {str(k): list(v) for k, v in (raw.items() if isinstance(raw, dict) else ())
+           if isinstance(v, list) and v}
+    if (d or {}).get("chat_messages"):
+        out[EARLIER_CHAT] = list(d["chat_messages"])
+    return out
+
+
+def _append_to_thread(target, thread, msgs) -> None:
+    """Add an exchange to one thread of `target` (the case row or a scope entry), capped."""
+    threads = dict(target.get("chat_threads") or {}) if isinstance(target.get("chat_threads"), dict) else {}
+    cur = list(threads.get(thread) or []) + msgs
+    # Cap retained history: llm_sim.chat() resends the ENTIRE thread verbatim on
+    # every turn (no budget/truncation there, unlike the graph payload) — an
+    # unbounded conversation eventually pushes the prompt past the model's
+    # context window and linearly increases cost/latency per turn with no
+    # warning. Keep the most recent exchanges, per thread.
+    threads[thread] = cur[-_CHAT_HISTORY_CAP:] if len(cur) > _CHAT_HISTORY_CAP else cur
+    target["chat_threads"] = threads
+
+
+def chat_case(case_id, question, *, user="system", thread=None) -> str:
+    """One chat turn. `user` typed it; `thread` is the tab it was asked in (the
+    user's own unless the case owner / an Admin continues a colleague's — the
+    route decides who may). The model's history is THAT thread only."""
+    thread = str(thread or user)
+    if thread == EARLIER_CHAT:
+        raise ValueError("the earlier chat is read-only — ask in your own chat")
+    asked_at = _now_iso()
     d = get_case(case_id)
     g = view_graph(case_id, d)
     # Log the ACTION only (never the message content) so the audit trail stays useful
@@ -6745,7 +6790,8 @@ def chat_case(case_id, question) -> str:
     # Every branch below ends the offer, so take it under the lock first: read from
     # the snapshot, two concurrent "confirm"s both applied it, and a FusionBusy
     # raised before the clear left it armed for the next "yes".
-    pending = _take_pending_disposition(case_id) if d.get("pending_disposition") else None
+    pending = (_take_pending_disposition(case_id, user)
+               if (d.get("pending_dispositions") or {}).get(user) else None)
     if pending:
         if llm_sim.is_affirmative(question):
             log_case_event(case_id, "Chat · disposition confirmed", "info",
@@ -6789,7 +6835,7 @@ def chat_case(case_id, question) -> str:
     # enabled, leaking real hostnames/usernames/IPs to the LLM.
     mask = _case_mask(case_id, d)
     try:
-        ans = llm_sim.chat(g, question, history=d.get("chat_messages") or [],
+        ans = llm_sim.chat(g, question, history=chat_threads(d).get(thread) or [],
                            window=view_window(d),
                            min_severity=d.get("min_severity", "informational"),
                            run_id=case_id, dispositions=d.get("dispositions") or None,
@@ -6811,7 +6857,7 @@ def chat_case(case_id, question) -> str:
         # for a misread is one extra sentence the operator ignores — never a
         # blocked answer, never a silent mutation.
         if proposal:
-            _set_pending_disposition(case_id, proposal)
+            _set_pending_disposition(case_id, proposal, user)
             log_case_event(case_id, "Chat · disposition proposed", "info",
                            f"{proposal.get('label')} → {proposal.get('verdict')} "
                            f"({proposal.get('attribution')}) — awaiting confirmation")
@@ -6835,39 +6881,35 @@ def chat_case(case_id, question) -> str:
             target = next((s for s in _scopes(details) if s["id"] == turn_scope), None)
             if target is None:
                 return                   # that scope was deleted meanwhile
-        msgs = list(target.get("chat_messages") or [])
-        msgs += [{"role": "user", "content": question},
-                 {"role": "assistant", "content": ans}]
-        # Cap retained history: llm_sim.chat() resends the ENTIRE history
-        # verbatim on every turn (no budget/truncation there, unlike the
-        # graph payload) — an unbounded conversation eventually pushes the
-        # prompt past the model's context window and linearly increases
-        # cost/latency per turn with no warning. Keep the most recent
-        # exchanges; older turns are dropped from what gets resent (the
-        # trimmed history is what's persisted, matching activity_log's cap).
-        target["chat_messages"] = msgs[-_CHAT_HISTORY_CAP:] if len(msgs) > _CHAT_HISTORY_CAP else msgs
+        _append_to_thread(target, thread, _exchange(question, ans, user, asked_at))
     _ws().mutate_run_details(case_id, _append_msgs)
     return ans
 
 
-def append_chat_exchange(case_id, question, answer):
+def _exchange(question, answer, user, asked_at=None) -> list:
+    return [{"role": "user", "content": question, "author": user, "ts": asked_at or _now_iso()},
+            {"role": "assistant", "content": answer, "ts": _now_iso()}]
+
+
+def append_chat_exchange(case_id, question, answer, user="system", thread=None):
     """Persist a Q&A produced OUTSIDE llm_sim.chat (e.g. an agentic investigation)
-    into the same capped chat history, so it survives reloads like any chat turn
-    and gives later chat turns the context. Same atomic append + cap as chat()."""
-    def _append(details):
-        msgs = list(details.get("chat_messages") or [])
-        msgs += [{"role": "user", "content": question},
-                 {"role": "assistant", "content": answer}]
-        details["chat_messages"] = (msgs[-_CHAT_HISTORY_CAP:]
-                                    if len(msgs) > _CHAT_HISTORY_CAP else msgs)
-    _ws().mutate_run_details(case_id, _append)
+    into the same capped thread, so it survives reloads like any chat turn and
+    gives later chat turns the context. Same atomic append + cap as chat()."""
+    _ws().mutate_run_details(case_id, lambda details: _append_to_thread(
+        details, str(thread or user), _exchange(question, answer, user)))
 
 
-def get_chat(case_id) -> list:
-    """The persisted conversation for a case (survives page refreshes)."""
-    return list((get_case(case_id) or {}).get("chat_messages") or [])
+def get_chat(case_id) -> dict:
+    """The persisted conversation for a case, by thread (survives page refreshes)."""
+    return chat_threads(get_case(case_id) or {})
 
 
-def clear_chat(case_id) -> dict:
-    _merge_case_details(case_id, {"chat_messages": []})
-    return {"cleared": True}
+def clear_chat(case_id, thread) -> dict:
+    """Empty one thread (the route decides who may clear whose)."""
+    def _m(details):
+        if thread == EARLIER_CHAT:
+            details["chat_messages"] = []
+        elif isinstance(details.get("chat_threads"), dict):
+            details["chat_threads"] = {k: v for k, v in details["chat_threads"].items() if k != thread}
+    _ws().mutate_run_details(case_id, _m)
+    return {"cleared": True, "thread": thread}
