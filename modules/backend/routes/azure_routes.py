@@ -73,8 +73,11 @@ def get_azure_status():
             azure_config.get('client_secret')
         )
 
+        # The module off (o365rc not installed): the page said Ready and offered
+        # Offline Analysis while every upload was refused as disabled (C-089).
+        enabled = is_module_enabled('o365rc')
         return jsonify({
-            'status': 'ready' if rules_valid else 'partial',
+            'status': 'disabled' if not enabled else 'ready' if rules_valid else 'partial',
             'sigma_rules': {
                 'available': rules_valid,
                 'message': rules_msg
@@ -84,8 +87,8 @@ def get_azure_status():
                 'tenant_id': azure_config.get('tenant_id', '')[:8] + '...' if azure_config.get('tenant_id') else None
             },
             'capabilities': {
-                'online_mode': has_credentials,
-                'offline_mode': True  # Always available
+                'online_mode': enabled and has_credentials,
+                'offline_mode': enabled
             }
         })
     except Exception as e:
@@ -396,7 +399,7 @@ def upload_logs():
     Returns run_id for subsequent analysis.
     """
     if not is_module_enabled('o365rc'):
-        return jsonify({"error": "Azure module is not enabled. Enable it in config.yaml and rebuild the backend."}), 400
+        return jsonify({"error": "The Microsoft 365 module is not installed on this appliance."}), 400
     try:
         if 'files' not in request.files and 'file' not in request.files:
             return jsonify({'error': 'No files provided'}), 400

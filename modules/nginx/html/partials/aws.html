@@ -240,7 +240,7 @@
                                     @change="awsMaxEventsUserEdited = false; applyBlueprintDefaults()"
                                     class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-white">
                                 <template x-for="bp in awsBlueprints" :key="bp.id">
-                                    <option :value="bp.id" x-text="bp.name"></option>
+                                    <option :value="bp.id" x-text="bp.name" :selected="bp.id === awsBlueprint"></option>
                                 </template>
                             </select>
                             <template x-if="selectedAwsBlueprint">
