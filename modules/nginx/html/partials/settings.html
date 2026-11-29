@@ -12,12 +12,17 @@
                      x-text="$store.settings.message">
                 </div>
 
-                <!-- Settings Tabs -->
+                <!-- Settings Tabs. General holds Super-admin blocks only (F-035), so any
+                     other role opens on Agentic instead of an empty card (NEW-R3-005).
+                     The store mirrors the open tab: the codex detect runs on Agentic only,
+                     and at once when it opens (NEW-R3-007). -->
                 <div x-data="{ settingsTab: 'general' }" @show-system-actions.window="settingsTab = 'actions'; $store.settings.loadActions()"
-                     x-init="setInterval(() => { if (settingsTab === 'actions' && $store.app.currentTab === 'settings' && !document.hidden) $store.settings.loadActions() }, 5000)" class="space-y-4">
+                     x-init="setInterval(() => { if (settingsTab === 'actions' && $store.app.currentTab === 'settings' && !document.hidden) $store.settings.loadActions() }, 5000);
+                             $watch('settingsTab', t => { $store.settings.tab = t; if (t === 'agentic') $store.settings.cliRefresh() });
+                             window.IntactAccess && IntactAccess.ready.then(s => { if (s && s.can && !s.can.host && settingsTab === 'general') settingsTab = 'agentic' })" class="space-y-4">
                     <!-- Tab Navigation -->
                     <div class="flex border-b border-gray-700">
-                        <button @click="settingsTab = 'general'" :class="settingsTab === 'general' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
+                        <button data-needs="host" @click="settingsTab = 'general'" :class="settingsTab === 'general' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
                             General
                         </button>
                         <button @click="settingsTab = 'agentic'" :class="settingsTab === 'agentic' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
@@ -430,7 +435,7 @@
                     </div>
 
                     <!-- General Tab -->
-                    <div x-show="settingsTab === 'general'" x-transition class="bg-gray-800 rounded-lg p-5 border border-gray-700">
+                    <div x-show="settingsTab === 'general'" data-needs="host" x-transition class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                         <h3 class="text-lg font-semibold text-white mb-4">General Settings</h3>
 
                         <!-- System Operations -->
@@ -1677,10 +1682,14 @@
                     </div>
 
                     <!-- Timesketch Tab -->
+                    <!-- host: only the Super-admin may save here (F-061), so the fields are
+                         read-only for anyone else rather than edits that can never be kept (NEW-R3-004). -->
                     <div x-show="settingsTab === 'timesketch' && $store.services.has('timesketch')" x-transition class="bg-gray-800 rounded-lg p-5 border border-gray-700"
+                         x-data="{ host: true }" x-init="window.IntactAccess && IntactAccess.ready.then(s => host = !(s && s.can && !s.can.host))"
                          @input="$store.settings.markUnsaved('timesketch')" @change="$store.settings.markUnsaved('timesketch')">
                         <h3 class="text-lg font-semibold text-white mb-4">Timesketch LLM Configuration</h3>
                         <p class="text-gray-400 text-sm mb-4">Configure LLM provider for Timesketch AI features (NL2Q, Summarization, etc.)</p>
+                        <fieldset :disabled="!host" class="min-w-0">
 
                         <div class="mb-4">
                             <label class="block text-sm text-gray-400 mb-1">LLM Provider</label>
@@ -2057,6 +2066,7 @@
                         <p x-show="['openrouter','litellm'].includes($store.settings.config.timesketch.llm_mode)" x-transition class="text-xs text-gray-500 mt-1">
                             OpenRouter and LiteLLM are IntactAI add-on providers installed into the Timesketch container at start-up.
                         </p>
+                        </fieldset>
 
                         <!-- Save Button. Test and Update catalog are Agentic's own: the same
                              one-token probe (/api/config/llm/test) and the same refresh of every
@@ -2087,8 +2097,7 @@
                             <button data-needs="host" @click="$store.settings.saveTimesketch()" :disabled="$store.settings.saving" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium">
                                 <span x-text="$store.settings.saving ? 'Saving...' : 'Save Timesketch Settings'"></span>
                             </button>
-                            <span x-data="{ host: true }" x-init="window.IntactAccess && IntactAccess.ready.then(s => host = !!(s && s.can && s.can.host))"
-                                  x-show="!host" class="text-xs text-gray-400">Saving restarts Timesketch, so only the Super-admin can save these.</span>
+                            <span x-show="!host" class="text-xs text-gray-400">Saving restarts Timesketch, so only the Super-admin can save these.</span>
                         </div>
                     </div>
 

@@ -43,6 +43,7 @@ const tick = () => new Promise(r => setImmediate(r));
 SETTINGS = PRELUDE + r"""
 const s = stores.settings, out = {};
 (async () => {
+  s.tab = 'agentic';
   // G2: switching to the subscription provider must not throw and must poll.
   global.fetch = async (url, opt) => { calls.push(url); return { ok: true, json: async () => ({}) }; };
   s.config.agentic.online_llm.provider = 'codex-subscription';
@@ -55,6 +56,8 @@ const s = stores.settings, out = {};
   stores.app.currentTab = 'dashboard'; await s.cliRefresh();
   stores.app.currentTab = 'settings'; document.hidden = true; await s.cliRefresh();
   document.hidden = false;
+  // NEW-R3-007: and on every Settings tab but Agentic, the one that shows it.
+  s.tab = 'general'; await s.cliRefresh(); s.tab = 'agentic';
   out.cliOff = calls.length;
   await s.cliRefresh(); out.cliOn = calls.length;
 
@@ -135,7 +138,7 @@ class SettingsStore(unittest.TestCase):
         self.assertTrue(self.got["g2Status"], "detect poll started")
         self.assertTrue(self.got["g2Models"], "catalog refresh posted")
 
-    def test_f5_cli_detect_only_on_visible_settings(self):
+    def test_f5_cli_detect_only_on_visible_agentic_tab(self):
         self.assertEqual(self.got["cliOff"], 0)
         self.assertEqual(self.got["cliOn"], 1)
 
