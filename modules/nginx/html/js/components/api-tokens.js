@@ -1,5 +1,5 @@
 /**
- * User menu -> API tokens: list, create and revoke your own tokens
+ * Settings -> Security -> API tokens (SIEM / SOAR): list, create and revoke
  * (routes/api_token_routes.py). An Admin may also open another user's list.
  *
  * A new token is shown once, here; the backend keeps only its hash. Creating

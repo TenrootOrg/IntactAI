@@ -201,6 +201,10 @@ class TokenStorage(unittest.TestCase):
 
     def test_create_is_step_up_and_token_routes_are_policy_complete(self):
         self.assertTrue(access_policy.rule_for("api_tokens.create_token", "POST").step_up)
+        # Tokens are for SIEM/SOAR hookups (Settings -> Security): Admins and up make
+        # them; anyone may still list and revoke their own.
+        self.assertEqual(access_policy.rule_for("api_tokens.create_token", "POST").role, users.ADMIN)
+        self.assertEqual(access_policy.rule_for("api_tokens.revoke_token", "DELETE").role, users.READONLY)
         for ep in POLICY_ENTRIES:
             self.assertIn(ep, access_policy.POLICY)
 

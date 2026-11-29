@@ -72,10 +72,12 @@ POLICY = {
     "users.reset_password": step_up(ADMIN),
     "users.reset_mfa": step_up(ADMIN),
     "users.transfer_superadmin": step_up(SUPERADMIN),
-    # Per-user API tokens: everyone manages their own (routes/api_token_routes.py
-    # applies the rank rule for others'); making one needs the password again.
+    # API tokens are for SIEM/SOAR hookups (Settings -> Security), so only Admins
+    # and up make them, with the password again. Anyone may still list and revoke
+    # their own (made before this rule); routes/api_token_routes.py applies the
+    # rank rule for others'.
     "api_tokens.list_tokens": READONLY,
-    "api_tokens.create_token": step_up(READONLY),
+    "api_tokens.create_token": step_up(ADMIN),
     "api_tokens.revoke_token": READONLY,
 
     # --- cases and Case Analysis: routes/case_routes.py ----------------------

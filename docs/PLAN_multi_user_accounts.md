@@ -158,7 +158,8 @@ reading the code installed on the box.
   whose org another case shares is refused, and a case cannot be moved into a
   restricted case's org. Kibana and VolWeb cannot be restricted per case;
   Timesketch Admins still see a restricted sketch's name (not its events).
-- **API tokens** (user menu): read or write, at most the user's own role, never
+- **API tokens** (Settings → Security, Admins and up create them; for SIEM/SOAR
+  hookups): read or write, at most the user's own role, never
   for Super-admin-only or password-again actions; they stop working when the
   user's role, password or two-step login changes.
 - **Windows.EventLogs.CondensedAccountUsage** now returns one row per logon

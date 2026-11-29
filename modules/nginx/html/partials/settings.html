@@ -310,6 +310,18 @@
                             <p class="text-sm mt-2" :class="failing() ? 'text-red-400' : 'text-gray-400'" x-text="statusLine()"></p>
                         </div>
 
+                        <!-- The other half of a SIEM/SOAR hookup: what calls the dashboard API.
+                             Admins and up only (access_policy.py); the dialog is js/components/api-tokens.js. -->
+                        <div class="bg-gray-800 rounded-lg p-5 border border-gray-700">
+                            <div class="flex items-center justify-between gap-4">
+                                <div>
+                                    <h3 class="text-lg font-semibold text-white">API tokens (SIEM / SOAR)</h3>
+                                    <p class="text-gray-400 text-sm">For a SOAR, ticketing system or script that calls the dashboard API on its own. A token acts as the Admin who made it (or as Read-only), expires, and is shown once.</p>
+                                </div>
+                                <button type="button" @click="IntactApiTokens.open()" class="bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded text-sm text-white whitespace-nowrap shrink-0">Manage tokens</button>
+                            </div>
+                        </div>
+
                         <div class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                             <div class="flex items-center justify-between mb-4">
                                 <div>
