@@ -155,6 +155,7 @@
   .fdback{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9997;display:none}
   .fdback.open{display:block}
   .casehead{display:flex;align-items:center;gap:8px;justify-content:space-between}
+  .casehead .nm{min-width:0;overflow-wrap:anywhere}   /* a long unbroken name pushed edit/Export/delete out of reach (QA F-010) */
   .del{background:transparent;border:1px solid var(--bd);color:var(--crit);font-size:11px;padding:3px 8px;border-radius:5px}
   .del:hover{background:rgba(248,81,73,.12)}
   .defbadge{font-size:10px;color:var(--med);border:1px solid var(--bd);border-radius:8px;padding:1px 6px}
@@ -241,6 +242,9 @@
   .seg{display:inline-flex;border:1px solid var(--bd);border-radius:6px;overflow:hidden}
   .seg button{font-size:10px;padding:3px 7px;background:transparent;border:none;border-left:1px solid var(--bd);color:var(--muted);cursor:pointer}
   .seg button:first-child{border-left:none}
+  /* Read-only: the verdicts are shown, not offered -- a click was a refused write (QA G-062). */
+  html[data-can-write="0"] .seg button{pointer-events:none;cursor:default}
+  html[data-can-write="0"] .xdel{display:none}
   .seg button.on.s-true_positive{background:var(--ok);color:#0d1117} .seg button.on.s-false_positive{background:var(--sev-high,#db6d28);color:#0d1117}
   .seg button.on.s-known{background:var(--info);color:#0d1117} .seg button.on.s-pending{background:var(--panel2);color:var(--tx)}
   /* Hosts & People: one tab, two lists, the same table grammar */
@@ -347,7 +351,7 @@
   <div class="side">
     <h2 data-needs="write">New Case</h2>
     <div class="row" data-needs="write" style="margin-top:10px">
-      <button id="ncopen" onclick="openNewCase()">＋ New case</button>
+      <button id="ncopen" onclick="openNewCase()">+ New case</button>
     </div>
     <dialog id="ncdlg">
       <form onsubmit="event.preventDefault();createWorkspace()">
@@ -359,10 +363,12 @@
         <label>Velociraptor org</label><select id="corg"></select>
         <div class="cfghint">Everything this case does in Velociraptor (clients, hunts, collections, imports) runs in this org. It can be changed later by editing the case.</div>
         <label>Description <span style="color:var(--muted)">(optional)</span></label><textarea id="cdesc" maxlength="2000" style="min-height:60px" placeholder="what this case is about"></textarea>
+        <label style="display:flex;gap:6px;align-items:center;margin-top:8px"><input id="cauto" type="checkbox" checked style="width:auto"/> Auto report</label>
+        <div class="cfghint">When a model is configured, write the AI report by itself each time new data lands in this case (this spends tokens). Untick to write reports only when you ask. It can be changed later in the case's Configuration.</div>
         <div id="ncerr" style="color:var(--crit,#f85149);font-size:12px;margin-top:8px;min-height:1em"></div>
         <div class="row" style="margin-top:8px;gap:8px;justify-content:flex-end">
           <button type="button" class="ghost" onclick="closeNewCase()">Cancel</button>
-          <button type="submit">Create case</button>
+          <button type="submit" id="ncsubmit">Create case</button>
         </div>
       </form>
     </dialog>
@@ -371,6 +377,7 @@
       <button data-needs="write" class="ghost" style="font-size:11px;padding:4px 10px" onclick="document.getElementById('case-import-file').click()" title="Import a case exported from another Intact appliance — watch it on the Workflows page">⬆ Import</button>
     </h2>
     <input id="case-import-file" type="file" accept=".zip" style="display:none" onchange="importWorkspace(event)"/>
+    <input id="casefind" type="search" placeholder="Find a case…" oninput="filterCases()" style="width:100%;box-sizing:border-box;margin:0 0 8px"/>
     <div id="caselist"></div>
   </div>
   <div class="main" id="main">
@@ -392,7 +399,13 @@ function toast(m,ms){const t=$('#toast');if(!t)return;t.textContent=m;t.style.di
   clearTimeout(window._toastT);
   window._toastT=setTimeout(()=>{t.classList.remove('show');     // fade out
     setTimeout(()=>{if(!t.classList.contains('show'))t.style.display='none';},400);},ms||2800);}
-function esc(s){return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+// Attribute-safe as well: esc() fills value="…" and title="…" too, where an
+// unescaped quote cut a case name at the first " and let the rest become new
+// attributes (stored XSS, and Save then wrote the cut name back). Numbers are
+// text: an AI budget (a JSON number) made (s||'').replace throw and the case
+// edit form never opened.
+function esc(s){return String(s==null||s===false?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+  .replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 // A payload field that should be a list but is not (missing, null, a string, a
 // number) must never take a whole tab down — drawTab catches the throw and writes
 // "could not be drawn", which is what the operator then stares at.
@@ -418,18 +431,22 @@ function createWorkspace(){
   // description. A new case is always Open (its status is changed by editing it).
   const v=id=>($('#'+id)||{}).value||'';
   const body={name, case_owner:v('cowner').trim(), case_description:v('cdesc').trim(), velo_org:v('corg')||'root',
-              case_mode:v('cmode')||'ir'};
+              case_mode:v('cmode')||'ir', auto_report:($('#cauto')||{checked:true}).checked};
+  // One request at a time: a double-click on Create made two identical cases (QA F-008).
+  const sb=$('#ncsubmit'); if(sb){ if(sb.disabled) return; sb.disabled=true; }
+  const done=()=>{ if(sb) sb.disabled=false; };
   api('/api/cases',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
-   .then(d=>{ if(!d||!d.case_id){fail(d&&d.error?'Not created: '+d.error:'The case could not be created. Please try again.');return;}
+   .then(d=>{ done(); if(!d||!d.case_id){fail(d&&d.error?'Not created: '+d.error:'The case could not be created. Please try again.');return;}
      closeNewCase();
      window.ActiveCase.set(d.case_id); toast('Case created and set as the active case.');
      loadCases(()=>{ if(VIEW!=='manage') openCase(d.case_id); }); refreshSelector(); })
-   .catch(e=>fail('The case could not be created: '+e));
+   .catch(e=>{ done(); fail('The case could not be created: '+e); });
 }
 
 function delWorkspace(id, name, ev){
   if(ev) ev.stopPropagation();
-  if(!confirm(`Delete case "${name}" and ALL of its runs, fusion + baseline? This cannot be undone.`)) return;
+  // Says everything store.delete_case removes, and what it leaves (QA F-028).
+  if(!confirm(`Delete case "${name}"? This cannot be undone.\n\nDeleted on this appliance: all of its runs and their collected data, the fused graph and baseline, its attached evidence and external data, its report history, its export bundles and export/import rows, and its entries in the cross-case knowledge base.\n\nNot deleted: its Timesketch sketch and its Velociraptor collections and org, which stay in those tools.`)) return;
   fetch('/api/cases/'+id,{method:'DELETE'}).then(async r=>{
     const d=await r.json().catch(()=>({}));
     if(r.status===409){toast('The Default case cannot be deleted.');return;}
@@ -522,8 +539,16 @@ function loadCases(cb){
         </div></div>
       <div class="meta">${c.members} run(s)</div>${caseMetaHtml(c)}${_cdEdit===c.case_id?caseEditForm(c):''}</div>`;}).join('')||'<i style="color:var(--muted)">no cases yet</i>';
     if(_cdEdit) drawCaseAccess();                  // the redraw emptied the access box
+    filterCases();
     if(cb)cb();
   });
+}
+
+// One long column, newest first, was the only way to find a case among 100+
+// (QA F-002): a filter over the rendered rows (name, owner, status, description).
+function filterCases(){
+  const q=(($('#casefind')||{}).value||'').trim().toLowerCase();
+  document.querySelectorAll('#caselist .caseitem').forEach(el=>{ el.style.display=!q||el.textContent.toLowerCase().includes(q)?'':'none'; });
 }
 
 async function refreshSelector(){
@@ -538,6 +563,7 @@ function openNewCase(){
   const dlg=$('#ncdlg'); if(!dlg) return;
   for(const id of ['cname','cowner','cdesc']){ const e=$('#'+id); if(e) e.value=''; }
   const md=$('#cmode'); if(md) md.value='ir';
+  const au=$('#cauto'); if(au) au.checked=true;
   const og=$('#corg'); if(og){ og.innerHTML=orgOptionsHtml('root'); orgsReady.then(()=>{ if(og.value==='root') og.innerHTML=orgOptionsHtml('root'); }); }
   const er=$('#ncerr'); if(er) er.textContent='';
   if(!dlg.open){ try{ dlg.showModal(); }catch(e){ dlg.setAttribute('open',''); } }
@@ -553,7 +579,24 @@ function closeNewCase(){ const dlg=$('#ncdlg'); if(dlg && dlg.open){ try{ dlg.cl
 // the whole case view wait, and must never turn a known "no live narration was
 // requested" into a scarier "checked, and it's broken" for a page nobody is
 // looking at yet.
+// The analysis frame stays loaded while the dashboard shows another tab (the
+// tab panel is display:none). Hidden, it followed every active-case change with
+// the case's report, cost and scope fetches and a live model probe -- one model
+// call per case switch, seen 8-13 s each from the Velociraptor page (QA C-002,
+// F-032). Hidden, it now waits: refreshOnEntry catches up when the tab is shown.
+// Asked of the dashboard's own tab state, not of layout: app.js calls
+// refreshOnEntry in the same tick it switches tabs, before x-show un-hides us.
+function frameHidden(){
+  try{
+    const tabOf={'analysis-frame':'case-analysis','cases-frame':'cases'}[(window.frameElement||{}).id];
+    const app=tabOf && window.parent.Alpine && window.parent.Alpine.store('app');
+    return !!app && app.currentTab!==tabOf;
+  }catch(e){ return false; }          // standalone page, or no dashboard around us
+}
+let _reachOwed=false;
 function refreshLlmReachability(){
+  if(frameHidden()){ _reachOwed=true; return Promise.resolve(null); }
+  _reachOwed=false;
   return api('/api/config/llm/reachability').then(r=>{
     if(curInfo) curInfo.llm_status=r;
     return r;
@@ -940,7 +983,7 @@ function caseAccessHtml(a){                          // pure (tested)
     +`<div class="cfghint">Only the people ticked below and the Super-admin see this case, its runs, report and files — here, in Velociraptor (the case's org) and in Timesketch (the case's sketch; Admins still see its name there, not its events). <b>Also visible to everyone in Kibana and VolWeb</b>: those tools cannot be restricted per case.`
     +(rootOrg?` This case uses the root Velociraptor org, which every case shares, so Velociraptor cannot restrict it: give the case an org of its own.`:'')+`</div>`
     +`<div id="cdf-acc-list" style="${on?'':'display:none'};max-height:180px;overflow:auto">${people}</div>`
-    +(ro?`<div class="cfghint">Only the Super-admin or someone on this case's list can change who sees it.</div>`
+    +(ro?`<div class="cfghint">Only the case's creator, someone on its list, or an Admin can change who sees it.</div>`
         :`<div class="row" style="gap:6px;margin-top:6px"><button onclick="saveCaseAccess('${jsa(a.case_id)}')">Save access</button></div>`);
 }
 function cdAccToggle(el){ if(_cdAccess) _cdAccess.restricted=el.checked;
@@ -1112,7 +1155,7 @@ function renderConfig(info){
       </div>
     </div>
     <div class="cfgactions" data-needs="write">
-      <button id="cf-refusion" onclick="doRefusion('${info.case_id}')" style="background:var(--info);border-color:var(--info);color:#0d1117" title="Saves your configuration first, then re-fuses the deterministic graph (hosts, entities, links, findings, risk &amp; timeline). Fast — no LLM, no tokens.">🔄 Refusion</button>
+      <button id="cf-refusion" onclick="doRefusion('${info.case_id}')" style="background:var(--info);border-color:var(--info);color:#0d1117" title="Saves your configuration first, then re-fuses the deterministic graph (hosts, entities, links, findings, risk &amp; timeline). When an AI model is configured it then rewrites the AI report, which spends tokens and can take a minute.">🔄 Refusion</button>
       <div id="cf-refusion-hint" style="color:var(--med);font-size:12px;margin-top:6px;display:none">Select at least one host to run Refusion.</div>
       <div id="cf-refusion-pending" style="color:var(--med);font-size:12px;margin-top:6px;display:${info.refusion_needed?'':'none'}">Saved settings are not applied yet. Click Refusion to apply them.</div>
     </div>`;
@@ -1257,8 +1300,12 @@ function behindNote(info){
     return `<div class="agnote">This report is older than your latest changes (triage, Timeline, identities or settings). Click <b>Regenerate report</b> to update it.</div>`;
   return '';
 }
+function _caseHasData(info){ const c=(info&&info.counts)||{}; return !!(c.hosts||c.entities||c.findings); }
 function regenButtonHtml(info){
   const id=info.case_id;
+  // Nothing fused and no report: there is nothing to write about (QA E-038).
+  if(!info.report_generating && !_caseHasData(info) && !(window._md||'').trim())
+    return `<button data-needs="write" class="dlbtn" disabled title="Nothing to report yet: no data has been fused into this case">↻ Regenerate report</button>`;
   return info.report_generating
     ? `<button class="dlbtn" disabled title="A report is already being generated">⏳ Generating…</button>`
     : `<button data-needs="write" class="dlbtn" onclick="regenReport('${id}')" title="Rebuild the report from the current case state (applies your Timeline confirmations). Generated automatically on first scan; after that only when you click here.">↻ Regenerate report</button>`;
@@ -1305,7 +1352,7 @@ function _evFields(pre, v, withFile, linked){
     <label>Host</label><input id="${pre}-host" list="ev-hosts" value="${esc(v.host||'')}" placeholder="pick one of the case's hosts, or type"/>
     <label>Date &amp; time <span style="color:var(--muted);font-weight:400">(UTC)</span></label><input id="${pre}-time" class="ev-time" value="${esc(v.time||'')}" placeholder="pick a date and time — or type 2026-09-01T07:20:51Z"/>
     <label>Source</label><select id="${pre}-src" onchange="document.getElementById('${pre}-srcotherbox').style.display=this.value==='other'?'':'none'">${EV_SOURCES.filter(([k])=>k!=='timeline'||v.source==='timeline').map(([k,l])=>o(k,l,v.source||'other')).join('')}</select>
-    <div id="${pre}-srcotherbox" style="display:${(v.source||'other')==='other'?'':'none'}"><label>Which source <span style="color:var(--crit)">*</span></label><input id="${pre}-srcother" value="${esc(v.source_other||'')}" placeholder="e.g. Splunk, EDR console, customer e-mail"/></div>`}`;
+    <div id="${pre}-srcotherbox" style="display:${(v.source||'other')==='other'?'':'none'}"><label>Which source <span style="color:var(--muted);font-weight:400">(optional)</span></label><input id="${pre}-srcother" value="${esc(v.source_other||'')}" placeholder="e.g. Splunk, EDR console, customer e-mail"/></div>`}`;
 }
 function _evHostList(cid){
   if(window._evHostCase===cid) return;
@@ -1365,7 +1412,7 @@ function _evItem(x){
     ${_evThumb(x)}<div style="flex:1;min-width:0">
     <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">
       <b>${esc(x.name)}</b>
-      <span style="color:var(--muted);font-size:11px">${esc(_evSrc(x.source, x.source_other))}${x.time?' · '+esc(x.time):''}</span>
+      <span style="color:var(--muted);font-size:11px">${esc([x.data_type?'':_evSrc(x.source, x.source_other), x.time||''].filter(Boolean).join(' · '))}</span>
       ${x.finding_id?`<span class="elink" style="font-size:11px" title="Open this event on the Timeline" onclick="evGoEvent('${esc(x.finding_id)}')">→ ${esc(lab.length>70?lab.slice(0,70)+'…':lab)}</span>`:''}
       <span style="margin-left:auto;display:flex;gap:10px;align-items:center;font-size:11px">
         <span class="elink" onclick="evEditToggle('${esc(x.id)}')">${edit?'close':'edit'}</span>
@@ -1441,7 +1488,7 @@ function renderEvidence(info){
     <div class="row" data-needs="write" style="gap:8px;margin:6px 0"><button onclick="window._evAdd=!window._evAdd;renderEvidence(curInfo)">${window._evAdd?'Close':'+ Add evidence'}</button>
       <span style="color:var(--muted);font-size:12px">${all.length} item(s) · over 100 MB is sent in chunks</span></div>
     <div id="dt-upload">${_dtUpHtml()}</div>
-    ${window._evAdd?`<div class="cfgcol" style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;max-width:640px">${_evFields('evn',{},true,false)}
+    ${window._evAdd?`<div class="cfgcol" data-needs="write" style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;max-width:640px">${_evFields('evn',{},true,false)}
       <div class="row" style="margin-top:6px"><button onclick="evSubmit('evn','')">Add</button></div></div>`:''}
     ${body||'<div class="empty">No evidence yet.</div>'}`;
   _evPickers();
@@ -1529,13 +1576,12 @@ function _dtReload(cid){
 const EV_CHUNKED=100*1024*1024;
 function _evPost(pre, findingId, file){
   const v=k=>(document.getElementById(pre+'-'+k)||{}).value||'';
-  if(!findingId && !v('dtype') && v('src')==='other' && !v('srcother').trim()){ toast('Say which source it came from.'); return; }
   const fd=new FormData(); fd.append('name',v('name')); fd.append('description',v('desc'));
   if(findingId) fd.append('finding_id',findingId); else { fd.append('host',v('host')); fd.append('time',v('time')); fd.append('source',v('src')); fd.append('source_other',v('srcother').trim()); if(v('dtype')) fd.append('data_type',v('dtype')); }
-  if(file.size<=EV_CHUNKED){ fd.append('file',file); toast('Uploading '+file.name+'…'); _evAdd(fd); return; }
+  if(file.size<=EV_CHUNKED){ fd.append('file',file); toast('Uploading '+file.name+'…'); _evSendForm(fd); return; }
   if(v('dtype') && !confirm(_evBigWarning(file, v('dtype')))) return;
   window._dtAdd=false; window._evAdd=false;
-  _evSendChunked(fd, file, v('dtype'), _evAdd);
+  _evSendChunked(fd, file, v('dtype'), _evSendForm);
 }
 // Send `file` in chunks, then hand `fd` (now carrying upload_id + file_name) to
 // `then`, which adds it like the small path does. Progress shows on the tab.
@@ -1572,7 +1618,11 @@ function _evBigWarning(file, dtype){
   if(!notes) lines.push('Large log files take a lot of memory and time to parse.');
   return lines.join('\n\n')+'\n\nSend it?';
 }
-function _evAdd(fd){
+// Not "_evAdd": a top-level function IS window._evAdd, the "+ Add evidence form is
+// open" flag. So the form was open from the start (also for Read-only, QA G-065),
+// and the first add set the flag to false, overwriting this function: the next
+// add (and every chunked one, handed the flag as its callback) threw.
+function _evSendForm(fd){
   fetch('/api/cases/'+encodeURIComponent(curInfo.case_id)+'/files',{method:'POST',body:fd}).then(_evJson)
     .then(item=>{ window._evAdd=false; window._evPasted=null; const box=$('#ev-attach'); if(box) box.innerHTML='<div class="agnote">Attached: <b>'+esc(item.name)+'</b></div>';
       window._dtAdd=false; _evRefresh(L=>L.concat([item])); toast(item.data_type===EV_NOTES?'Notes added — condensing them now; chat and the report read them when done.':item.data_type===EV_VELO?'Recognised as a Velociraptor offline collection — importing it into Velociraptor and the case now.':item.data_type?'Log data added — reading it now; run Refusion when it is done.':'Evidence added.'); if(item.data_type) _evFollow(); })
@@ -1586,8 +1636,7 @@ function evPatch(id, body){
 function evSaveEdit(id){
   const v=k=>{ const el=document.getElementById('eve-'+k); return el?el.value:undefined; };
   const body={name:v('name'),description:v('desc')};
-  if(v('host')!==undefined){ body.host=v('host'); body.time=v('time'); body.source=v('src'); body.source_other=String(v('srcother')||'').trim();
-    if(body.source==='other' && !body.source_other){ toast('Say which source it came from.'); return; } }
+  if(v('host')!==undefined){ body.host=v('host'); body.time=v('time'); body.source=v('src'); body.source_other=String(v('srcother')||'').trim(); }
   const un=document.getElementById('eve-unlink'); if(un&&un.checked) body.finding_id='';
   if(!String(body.name||'').trim()){ toast('The name cannot be empty.'); return; }
   evPatch(id, body).then(it=>{ if(it){ window._evEdit=null; _evRerender(); toast('Saved.'); } });
@@ -1693,11 +1742,12 @@ function renderReport(info){
       ? `![${a}](/api/cases/${id}/files/${f}?inline=1)` : `_(picture removed: ${a})_`);
   $('#tabc').innerHTML=`<div id="reportstatus">${reportStatusHtml(info)}</div><div class="row" style="gap:8px;margin-bottom:10px;align-items:center">
     <span id="regenslot">${regenButtonHtml(info)}</span>
-    <details class="expmenu"><summary class="dlbtn" title="Download this report">⬇ Export</summary>
-      <div class="expitems" onclick="this.parentElement.open=false">${dl('/report/download/pdf','PDF')}${dl('/report/download/html','HTML')}${dl('/report/download','Markdown')}</div></details>
+    ${md.trim()?`<details class="expmenu"><summary class="dlbtn" title="Download this report">⬇ Export</summary>
+      <div class="expitems" onclick="this.parentElement.open=false">${dl('/report/download/pdf','PDF')}${dl('/report/download/html','HTML')}${dl('/report/download','Markdown')}</div></details>`
+      :'<button class="dlbtn" disabled title="No report yet">⬇ Export</button>'}
     <label style="font-size:12px;white-space:nowrap" title="On: the report gets an Evidence section with every item and its pictures (also in the PDF and HTML). The AI is never given the evidence. Regenerate the report after changing it."><input type="checkbox" style="width:auto" ${info.include_evidence?'checked':''} onchange="evToggleInclude('${esc(id)}',this.checked)"/> Include evidence in the report</label>
     <span style="color:var(--muted);font-size:11px;margin-left:auto">auto-generated on first scan · regenerate to apply Timeline changes</span>
-  </div>${reportHistoryHtml(info, viewing)}<div id="zoomcards">${viewing?'':(_zoomHtml.id===id?_zoomHtml.html:'')}</div>${(_reportKind(md)||_reportModeBadge(md))?`<div style="margin:0 0 6px;display:flex;gap:6px">${_reportModeBadge(md)}${_reportKindBadge(_reportKind(md))}</div>`:''}<div class="md">${mdToHtml(mdBody)}</div>`;
+  </div>${reportHistoryHtml(info, viewing)}<div id="zoomcards">${viewing?'':(_zoomHtml.id===id?_zoomHtml.html:'')}</div>${(_reportKind(md)||_reportModeBadge(md))?`<div style="margin:0 0 6px;display:flex;gap:6px">${_reportModeBadge(md)}${_reportKindBadge(_reportKind(md))}</div>`:''}<div class="md">${md.trim()?mdToHtml(mdBody):`<div class="empty">No report yet. ${_caseHasData(info)?'Click <b>Regenerate report</b> to write one.':'Collect from hosts, or add data on the External data tab: the report is written once it is fused.'}</div>`}</div>`;
   clampEvidence($('#tabc'));
   loadZoomTargets(id);   // macro report -> clickable "Analyze this scope" presets
   // A page reload (or a tab switch back to Analysis) while a generation is
@@ -1751,7 +1801,8 @@ function scopeSinceHtml(info, tw){
   if(asList(info&&info.scopes).length>1) return '';
   // An empty case still holds the wide automatic default ([creation-10y, creation]):
   // "since 2016-10-20" under a case made today read as a date bug.
-  if(info && info.time_window_auto && !info.activity_window) return 'no evidence yet';
+  // A fused case whose rows carry no time is not an empty one (QA E-014).
+  if(info && info.time_window_auto && !info.activity_window) return _caseHasData(info)?'no time-anchored events yet':'no evidence yet';
   return _sinceText((tw||{}).start);
 }
 function _sinceText(start){ return start ? 'since '+esc(String(start).replace('T',' ')) : 'no start date'; }
@@ -1808,7 +1859,7 @@ function loadZoomTargets(id){
           <div class="zt-meta">${(t.host_labels||[]).length} host(s) · ${t.finding_count} detection(s)${t.row_count&&t.row_count!==t.finding_count?` (${t.row_count} rows)`:''}${t.cross_host?` · ${t.cross_host} cross-host`:''}${(t.mitre&&t.mitre.length)?` · ${esc(t.mitre.slice(0,3).join(', '))}`:''}</div>
           <div class="zt-win">${esc((t.window||{}).start||'')} → ${esc((t.window||{}).end||'')}</div>
           ${_ztDecision(t)}
-          ${t.rollup ? _ztRest(id, t, i) : `<button class="dlbtn zt-go" onclick="applyZoom('${esc(id)}',${i})">Analyze this scope →</button>`}
+          ${t.rollup ? _ztRest(id, t, i) : `<button data-needs="write" class="dlbtn zt-go" onclick="applyZoom('${esc(id)}',${i})">Analyze this scope →</button>`}
         </div>`).join('')+`</div></div>`;
     _zoomHtml={id, html};
     if(el.innerHTML!==html) el.innerHTML=html;
@@ -1828,7 +1879,7 @@ function _ztRest(id,t,i){
         <span class="chip c-${esc(w.severity||'')}">${esc(w.severity||'')}</span>
         <span class="zt-win">${esc(_scopeDates(w.window))}</span>
         <span class="zt-meta">${(w.host_labels||[]).length} host(s) · ${w.finding_count} detection(s)</span>
-        <button class="dlbtn zt-go" onclick="applyZoomRest('${esc(id)}',${i},${j})">Analyze →</button></div>`).join('')
+        <button data-needs="write" class="dlbtn zt-go" onclick="applyZoomRest('${esc(id)}',${i},${j})">Analyze →</button></div>`).join('')
     +((t.rollup_windows||0)>ws.length?`<div class="zt-meta" style="padding-top:4px">…and ${t.rollup_windows-ws.length} more (the oldest ${ws.length} are listed)</div>`:'')
     +`</div></details>`;
 }
@@ -1841,9 +1892,14 @@ async function applyZoom(id,i){
 }
 async function _zoomInto(id,t){
   const label=_scopeDates(t.window);     // the timeframe is the name
+  // One click used to start a paid report run with no warning (QA E-052, owner
+  // decision 6): say what it costs before anything is sent.
+  if(!confirm(`Analyze the timeframe ${label}?\n\nThis selects it and writes its report. When an AI model is configured that is a model run: it spends tokens and can take minutes.`)) return;
   try{
-    await api('/api/cases/'+id+'/zoom',{method:'POST',headers:{'Content-Type':'application/json'},
+    const z=await api('/api/cases/'+id+'/zoom',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({window:t.window, host_labels:t.host_labels, name:t.name||''})});
+    // A refused scope (403 for Read-only, 400, 404) must not go on to ask for a report.
+    if(z && z.error){ toast('The scope could not be created: '+(z.message||z.error)); return; }
   }catch(e){ toast('The scope could not be created: '+((e&&e.message)||e)); return; }
   toast('Timeframe '+label+' selected. Writing its report — progress is in the Log.');
   // Re-read first, so the page is ON the new scope before the report is asked
@@ -2346,6 +2402,8 @@ function renderTimeline(id){
     // A verdict clicked while this was in flight: its rows are older than the screen.
     if(reload && (window._tlVerdictN||0)!==n0) return;  // the held batch refetches when it is saved
     window._tlData=d.timeline||[];
+    // A verdict re-fused the case: the header's finding count follows (QA E-032).
+    if(d.counts && curInfo && curInfo.case_id===id){ curInfo.counts=d.counts; const sb=$('#statbar'); if(sb) sb.innerHTML=statSpans(d.counts); }
     // A refresh of the tab already on screen repaints ONLY the rows. tlBuild()
     // replaces the whole tab (filter bar and all), which flickers on every
     // automatic re-fuse — now that a fuse follows the data within seconds, that
@@ -2561,7 +2619,8 @@ function tlPaint(){
     out.push(`<div class="tlgrp${hasNew?' hasnew':''}">`+_tlGroupHead(grp, members, open)
              +(open?`<div class="tlgkids">${members.map(m=>_tlRow(m,true)).join('')}</div>`:'')+'</div>');
   }
-  const html = out.length ? out.join('') : '<i style="color:var(--muted)">nothing matches the current filters</i>';
+  const html = out.length ? out.join('')
+    : `<i style="color:var(--muted)">${(window._tlData||[]).length?'nothing matches the current filters':'No events yet.'}</i>`;
   $('#tlrows').innerHTML=`<div style="color:var(--muted);font-size:11px;margin:4px 0">${rows.length} of ${(window._tlData||[]).length} events · Grouped rows (<span class="chip agg" style="margin:0;padding:0 5px">dashed</span> severity) are rated by their highest-severity part</div>`+html;
 }
 // On-demand per-occurrence detail (side drawer) — keeps the timeline table lean.
@@ -2587,7 +2646,7 @@ function openFindingDetail(fid){
         <button class="ghost" onclick="closeFindingDetail()">✕</button>
       </div>
       <div style="margin:6px 0;font-size:12px;color:var(--muted)">
-        <span class="chip c-${f.severity}">${esc(f.severity||'')}</span>
+        <span class="chip c-${esc(f.severity)}">${esc(f.severity||'')}</span>
         ${(f.hosts||[]).length?' · '+esc((f.hosts||[]).join(', ')):''} · ${f.occ_count||occ.length}× occurrences${(()=>{const r=occ.reduce((n,o)=>n+(o.evidence_rows||0),0),a=[...new Set(occ.flatMap(o=>o.artifacts||[]))];return r?` · ${r} evidence row(s)${a.length>1?` across ${a.length} artifacts`:''}`:'';})()}</div>
       ${f.summary?`<p style="font-size:13px;margin:6px 0">${esc(f.summary)}</p>`:''}
       ${(f.mitre&&f.mitre.length)?`<div style="font-size:11px;color:var(--muted)">MITRE: ${f.mitre.map(esc).join(', ')}</div>`:''}
@@ -2697,12 +2756,17 @@ function tlAddSubmit(){
   const g=id=>(document.getElementById(id)||{}).value||'';
   const body={ts:g('tla-ts'),host:g('tla-host'),title:g('tla-title'),severity:g('tla-sev'),notes:g('tla-notes')};
   if(!body.title.trim()){toast('Enter a title.');return;}
+  if(body.ts.trim() && isNaN(Date.parse(body.ts.trim()))){toast('Time must look like 2026-06-20T14:05.');return;}
+  // The server refuses a bad time or severity: say so instead of "Event added."
   api('/api/cases/'+window._tlCase+'/timeline/event',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
-   .then(_=>{toast('Event added.');renderTimeline(window._tlCase);});
+   .then(d=>{ if(!d||d.error){toast('Event not added: '+((d&&d.error)||'no reply'));return;}
+     toast('Event added.');renderTimeline(window._tlCase);})
+   .catch(e=>toast('Event not added: '+e));
 }
 function tlDelete(eid){
+  if(!confirm('Delete this manual event from the timeline?')) return;
   api('/api/cases/'+window._tlCase+'/timeline/event/'+encodeURIComponent(eid),{method:'DELETE'})
-   .then(_=>{toast('Event deleted.');renderTimeline(window._tlCase);});
+   .then(d=>{ if(d&&d.error){toast('Not deleted: '+d.error);return;} toast('Event deleted.');renderTimeline(window._tlCase);});
 }
 
 // ---- Identities tab: unified identity page (collapsible, searchable, per-account edit) ----
@@ -2731,7 +2795,7 @@ function renderRisk(info){
   else $('#tabc').innerHTML='<div class="md">loading risk…</div>';
   _entFetch(id).then(d=>{
     if(!tabIsStill('risk'))return;
-    if(!(((window._riskData||{}).rows)||[]).length){ $('#tabc').innerHTML='<div class="empty">No fused data yet — fuse the case first.</div>'; return; }
+    if(!(((window._riskData||{}).rows)||[]).length){ $('#tabc').innerHTML='<div class="empty">No fused data yet. Collect from hosts, or add data on the External data tab: it is fused when it lands.</div>'; return; }
     _idRender(id);
   }).catch(e=>{ if(tabIsStill('risk')) $('#tabc').innerHTML='<div class="empty">risk load failed: '+esc(e.message||e)+'</div>'; });
 }
@@ -2764,7 +2828,7 @@ function _idRender(id){
     const dm=d.sort==='decision';
     h+=`<p class="ent-cap">${dm?'<b>Compromise likelihood</b> is the decision model’s estimate, from each person’s findings, of how likely the account is in an attacker’s hands (Likely ≥ 70%, Unlikely ≤ 30%) — a second opinion; your verdict decides. Sorted by your verdict, then likelihood, then A–Z.':'Sorted A–Z.'} Click a person for accounts, hosts, findings and link suggestions.</p>`;
     h+=`<div class="pgrid phead${dm?'':' nodm'}"><span>Person</span><span>Severity</span><span>Detections</span><span>Seen on</span>${dm?'<span title="The decision model’s estimate, from this person’s findings, that the account is in an attacker’s hands">Compromise likelihood (decision model)</span>':''}<span>Your verdict</span></div>`;
-    h+=shown.map(it=>idCard(id,it,dm)).join('') || '<p style="color:var(--muted)">no match.</p>';
+    h+=shown.map(it=>idCard(id,it,dm)).join('') || `<p style="color:var(--muted)">${total?'no match.':'No identities yet.'}</p>`;
   } else {
     h+=_entHosts(shown, ppl, window._riskData||{});
   }
@@ -2821,7 +2885,7 @@ function hostSetStatus(assetId, status){
    }).catch(e=>toast('Not saved: '+e));
 }
 function _entHosts(rows, ppl, d){
-  if(!((d.rows||[]).length)) return '<div class="empty">No fused data yet — fuse the case first.</div>';
+  if(!((d.rows||[]).length)) return '<div class="empty">No fused data yet. Collect from hosts, or add data on the External data tab: it is fused when it lands.</div>';
   const dm=(window._idData||{}).sort==='decision', open=window._hostExpand||{}, all=d.rows||[];
   const sevc={critical:'var(--crit)',high:'var(--high)',medium:'var(--med)',low:'var(--low)'};
   const head=`<div class="hgrid phead"><span>#</span><span>Host</span><span>Severity</span><span title="0–100, relative to the other hosts in this case">Risk</span><span title="Distinct detections by severity">Detections</span><span>Lead finding</span><span>Identities</span></div>`;
@@ -2926,7 +2990,7 @@ function idVerdict(cid,key,verdict){
   const was=it.verdict; it.verdict=verdict||null; _idRender(cid);
   api('/api/cases/'+cid+'/identities/verdict',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({account_ids:(it.accounts||[]).map(a=>a.id),verdict:verdict,name:it.name||''})})
-    .then(r=>{ if(!r||r.error) throw new Error(); })
+    .then(r=>{ if(!r||r.error) throw new Error(); toast(verdict?'Verdict saved.':'Verdict cleared.'); })   // as the Timeline verdicts do (QA E-059)
     .catch(_=>{ it.verdict=was; _idRender(cid); toast('The verdict could not be saved. Please try again.'); });
 }
 function idSug(cid,sid,decision){
@@ -2944,7 +3008,7 @@ function _idSwitch(cid,aid,off){
   const req = off
     ? api('/api/cases/'+cid+'/identities/account/split',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({account_id:aid})})
     : api('/api/cases/'+cid+'/identities/undo',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:'split:'+aid})});
-  req.then(r=>{ if(!r || r.error) throw new Error(); })
+  req.then(r=>{ if(!r || r.error) throw new Error(); toast(off?'Account split off.':'Account included again.'); })
      .catch(_=>{ set(!off); toast('The change could not be saved. Please try again.'); });
 }
 function idInclude(cid,aid){ _idSwitch(cid,aid,false); }
@@ -2969,7 +3033,7 @@ function renderLog(id){
         <label style="font-size:11px;color:var(--muted);display:flex;gap:4px;align-items:center"><input type="checkbox" id="log-follow" checked style="width:auto" onchange="logFollow(this.checked)"> follow</label>
         <button class="ghost" onclick="logRefresh()">↻</button>
         <button class="ghost" onclick="logDownload()">Download Log</button>
-        <button class="ghost" onclick="logClear()">Clear</button>
+        <button data-needs="write" class="ghost" onclick="logClear()">Clear</button>
       </div>
     </div>
     <div id="logrows" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;background:#0d1117;border:1px solid var(--bd);border-radius:6px;padding:10px;max-height:62vh;overflow:auto"><i style="color:var(--muted)">loading…</i></div>`;
@@ -3393,10 +3457,10 @@ function caseNamePlaceholder(){
   let _wantNew=false; try{ _wantNew=sessionStorage.getItem('intact:newCase')==='1'; }catch(e){}
   if(VIEW==='manage' && _wantNew) openNewCase();
   // re-render the list highlight when the workspace changes elsewhere
-  window.addEventListener('active-case-changed', ()=>loadCases());
+  window.addEventListener('active-case-changed', ()=>{ if(!frameHidden()) loadCases(); });   // hidden: refreshOnEntry reloads it
   // analysis view: always show the ACTIVE workspace's fusion; follow active changes
   if(VIEW==='analysis'){
-    const open=()=>{ const a=window.ActiveCase.get(); if(a) openCase(a); };
+    const open=()=>{ const a=window.ActiveCase.get(); if(a && !frameHidden()) openCase(a); };   // hidden: refreshOnEntry opens it
     const a=window.ActiveCase.get();
     if(!a) $('#main').innerHTML='<div class="empty">No active case — create or pick one in Cases.</div>';
     else if(a!==first) open();      // validation moved it; otherwise already loading
@@ -3416,6 +3480,7 @@ window.refreshOnEntry=async function(){
   const a=window.ActiveCase.get();
   if(!a){ $('#main').innerHTML='<div class="empty">No active case — create or pick one in Cases.</div>'; return; }
   if(!(curInfo && curInfo.case_id===a)) return openCase(a);
+  if(_reachOwed && tab==='report') refreshLlmReachability().then(()=>{ if(curInfo && curInfo.case_id===a && tab==='report') patchReportStatus(curInfo); });
   const v=rememberedView(a);
   const [info,rep]=await Promise.all([api('/api/cases/'+a),api('/api/cases/'+a+'/report')]);
   if(v && JSON.stringify([info,rep])===JSON.stringify([v.info,v.rep])) return;   // unchanged

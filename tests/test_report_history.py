@@ -151,7 +151,7 @@ class Page(unittest.TestCase):
         # It redrew the WHOLE tab, closing an Export menu opened meanwhile, so the
         # format picked was lost and "only the second time it actually downloads".
         calls = re.findall(r"refreshLlmReachability\(\)\.then\(\(\)=>\{(.*?)\}\);", src)
-        self.assertEqual(len(calls), 2)                                # opening a case, switching to the tab
+        self.assertEqual(len(calls), 3)                                # opening a case, switching to the tab, back after hidden
         for c in calls:
             self.assertIn("patchReportStatus(curInfo)", c)
             self.assertNotIn("drawTab", c)

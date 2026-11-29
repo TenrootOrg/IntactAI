@@ -1830,10 +1830,15 @@ def graph(case_id):
 
 @case_bp.route("/api/cases/<case_id>/timeline", methods=["GET"])
 def timeline(case_id):
-    if not store.get_case(case_id):
+    d = store.get_case(case_id)
+    if not d:
         return jsonify({"error": "case not found"}), 404
     # each row carries finding_id + validation status (true_positive/false_positive/known/pending)
-    return jsonify({"case_id": case_id, "timeline": store.get_timeline(case_id)})
+    tl = store.get_timeline(case_id)
+    # The header's counts ride along (cached per fuse, scope_counts): a verdict
+    # re-fuses the case, and the statbar kept "3 findings" after an FP (QA E-032).
+    return jsonify({"case_id": case_id, "timeline": tl,
+                    "counts": store.scope_counts(case_id, d)})
 
 
 @case_bp.route("/api/cases/<case_id>/finding/<path:finding_id>", methods=["GET"])
