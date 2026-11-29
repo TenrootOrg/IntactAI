@@ -139,7 +139,12 @@ class TusUploader {
             // Register as soon as tusd assigns the id, not on the first progress
             // event: a Stop in the gap between the POST and the first chunk
             // otherwise found nothing to abort.
-            onUploadUrlAvailable: () => { this._registerActive(upload); this.onAccepted(); },
+            onUploadUrlAvailable: () => {
+                this._registerActive(upload);
+                // Case work filed in Default: say so (D-051), like a fetch launch.
+                if (this.systemGuard && window.ActiveCase && window.ActiveCase.warnIfDefault) window.ActiveCase.warnIfDefault();
+                this.onAccepted();
+            },
 
             onProgress: (bytesUploaded, bytesTotal) => {
                 // Register by tus upload id the first time the server has
