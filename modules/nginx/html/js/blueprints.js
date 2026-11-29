@@ -963,7 +963,8 @@ async function loadOfflineCollectorBlueprints() {
         opt.dataset.type = bp.blueprint_type;
         forensicsGroup.appendChild(opt);
         if (!firstBpId) firstBpId = bp.id;
-        if (bp.name && bp.name.includes('[Agentic] Full Triage')) defaultBpId = bp.id;
+        // By id: the old match on '[Agentic] Full Triage' fit no current name (C-005).
+        if (bp.id === 'agentic_quick_wins') defaultBpId = bp.id;
     });
     select.appendChild(forensicsGroup);
 
@@ -982,7 +983,7 @@ async function loadOfflineCollectorBlueprints() {
         select.appendChild(tsGroup);
     }
 
-    // Default selection: prefer Agentic Full Triage, fall back to first
+    // Default selection: prefer Agentic QuickWins, fall back to first
     if (defaultBpId) select.value = defaultBpId;
     else if (firstBpId) select.value = firstBpId;
 }
