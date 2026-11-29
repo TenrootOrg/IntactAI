@@ -64,7 +64,7 @@ def get_all_automations():
     System workspace then Workflows to see them. They must NOT leak into an
     investigation workspace like Default.
 
-    Summary rows, one page at a time (?limit=&offset=&type=), filtered in SQL.
+    Summary rows, one page at a time (?limit=&offset=&type=&q=), filtered in SQL.
     This used to load every run of every case WITH every log line, filter in
     Python and return it all -- once a second per open tab. Logs come from
     /automation/<id>/logs; `total` is the count before paging. Elasticsearch-only
@@ -92,7 +92,8 @@ def get_all_automations():
     runs, total = list_workflow_summaries(
         getattr(g, "case_id", None) or None, request.args.get("type") or None, limit, offset,
         exclude_types=excluded, linked_types=case_access.CASE_RUN_TYPES,
-        hidden_case_ids=case_access.hidden_case_ids(case_access.caller_row(session)))
+        hidden_case_ids=case_access.hidden_case_ids(case_access.caller_row(session)),
+        search=(request.args.get("q") or "")[:200] or None)
     transformed = []
     for run in runs:
         _reconcile_velociraptor_hunt(run)
