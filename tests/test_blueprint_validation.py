@@ -12,6 +12,8 @@ stubbed, the real vql_safety loaded).
 
 import importlib.util
 import os
+import shutil
+import subprocess
 import sys
 import unittest
 
@@ -145,6 +147,17 @@ class StoredValuesNeverCrashOrReachVqlAsText(unittest.TestCase):
         self.assertEqual(600, vql.stored_number({"timeout": "600"}, "timeout", 1))
         self.assertEqual("ExcludeSigned", vql.stored_word({"kape_collection_policy": "a') ; x"},
                                                           "kape_collection_policy", "ExcludeSigned"))
+
+
+class ThePage(unittest.TestCase):
+    """The card escapes settings (D-019), New Blueprint resets every field (D-015),
+    Save honours the inputs' min/max (D-014): tests/blueprints_card_and_form.js."""
+
+    @unittest.skipIf(shutil.which("node") is None, "node is not installed")
+    def test_blueprints_page_driver(self):
+        r = subprocess.run(["node", os.path.join(ROOT, "tests", "blueprints_card_and_form.js"), ROOT],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, r.returncode, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

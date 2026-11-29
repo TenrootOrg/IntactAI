@@ -3,7 +3,7 @@
 const fs = require('fs'), path = require('path'), assert = require('assert');
 const src = fs.readFileSync(path.join(process.argv[2], 'modules/nginx/html/js/blueprints-forensics.js'), 'utf8');
 
-function page() {
+function page(confirmAnswer = true) {
   const els = {};
   const el = (id, extra = {}) => (els[id] = Object.assign({ id, value: '', textContent: '', innerHTML: '', className: '',
     classList: { add() {}, remove() {} }, checked: false }, extra));
@@ -11,19 +11,21 @@ function page() {
   ['forensics-bp-expiry', 'forensics-bp-timeout', 'forensics-bp-cpu', 'forensics-artifact-count', 'forensics-blueprint-info',
    'forensics-bp-description', 'forensics-status', 'forensics-per-artifact-toggle'].forEach(id => el(id));
   el('forensics-collection-time', { value: '30' });
-  const sent = [], alerts = [];
+  const sent = [], alerts = [], confirms = [];
   const blueprint = { id: 'bp1', name: 'QuickWins', artifacts: ['A.B'], settings: { hunt_expiry: 720, timeout: 3600, cpu_limit: 50 } };
   const ctx = {
     document: { getElementById: id => els[id] || null, querySelectorAll: () => [], addEventListener() {}, querySelector: () => null },
     ClientManager: class { constructor() {} getSelected() { return ['C.1']; } confirmMany() { return true; } load() { return Promise.resolve(); } },
     getBlueprintById: async () => blueprint, loadBlueprints: async () => [blueprint],
     fetch: async (url, opt) => { sent.push({ url, body: JSON.parse(opt.body) }); return { ok: true, json: async () => ({ run_id: 'r1' }) }; },
-    alert: m => alerts.push(m), setTimeout: () => 0, window: { addEventListener() {} }, Alpine: undefined, console,
+    alert: m => alerts.push(m), setTimeout: () => 0, Alpine: undefined, console,
+    window: { addEventListener() {}, confirm: m => { confirms.push(m); return confirmAnswer; } },
+    escapeHtml: v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`),
   };
   const names = Object.keys(ctx);
   const api = new Function(...names, src + '; return { onForensicsBlueprintChange, startForensicsCollection, resetForensicsRunSettings };')
     (...names.map(n => ctx[n]));
-  return { els, sent, alerts, api };
+  return { els, sent, alerts, confirms, api };
 }
 
 (async () => {
@@ -79,6 +81,37 @@ function page() {
     p.api.resetForensicsRunSettings();
     assert.strictEqual(p.els['forensics-bp-cpu'].value, '');
     assert.strictEqual(p.els['forensics-bp-cpu'].placeholder, 'default 50');
+  }
+  // 7. a hunt with no label targets every client: it asks first, Cancel sends nothing,
+  //    and the hunt carries the blueprint id (so its flow caps apply)
+  {
+    const p = page(false);
+    await p.api.onForensicsBlueprintChange('bp1');
+    await p.api.startForensicsCollection('raw');
+    assert.strictEqual(p.confirms.length, 1);
+    assert.ok(/ALL clients/.test(p.confirms[0]), p.confirms[0]);
+    assert.strictEqual(p.sent.length, 0, 'cancelled hunt must not be sent');
+    const q = page(true);
+    await q.api.onForensicsBlueprintChange('bp1');
+    await q.api.startForensicsCollection('raw');
+    assert.strictEqual(q.sent[0].body.blueprint_id, 'bp1');
+    assert.deepStrictEqual(q.sent[0].body.include_labels, []);
+  }
+  // 8. a collection does not ask (it confirms by client count), an empty Collection
+  //    Time means 30 and a bad one is refused
+  {
+    const p = page(false);
+    await p.api.onForensicsBlueprintChange('bp1');
+    p.els['forensics-collection-time'].value = '';
+    await p.api.startForensicsCollection('ai');
+    assert.strictEqual(p.confirms.length, 0);
+    assert.strictEqual(p.sent[0].body.collection_minutes, 30);
+    const q = page();
+    await q.api.onForensicsBlueprintChange('bp1');
+    q.els['forensics-collection-time'].value = '0';
+    await q.api.startForensicsCollection('ai');
+    assert.strictEqual(q.sent.length, 0);
+    assert.ok(/Collection Time/.test(q.alerts[0]));
   }
   console.log('forensics run settings: all checks pass');
 })().catch(e => { console.error('FAIL:', e.message); process.exit(1); });
