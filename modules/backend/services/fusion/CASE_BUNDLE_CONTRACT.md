@@ -90,6 +90,11 @@ Only these guarantees are load-bearing: `kind`, `schema`, `files[]` and
 A bundle carries **one case and nothing else**. No credentials, no appliance
 settings, no users, no other cases, and not the source case's activity log — an
 audit trail of who did what on the customer's appliance belongs to the customer.
+For the same reason `case.json` drops `created_by` (the importer becomes the
+creator). It does keep the case's chat (`chat_messages`): the questions asked and
+the answers given are part of the case's analysis, and travel with it. A
+restricted case's `allowed_users` names travel too, and the importer keeps only
+the ones its own box has.
 The imported case starts a fresh log whose first entry records the import.
 
 ## 4. `files[]` is the whitelist

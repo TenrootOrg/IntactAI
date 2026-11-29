@@ -428,6 +428,8 @@ class TestWhatMustNotTravel(BundleTestBase):
         self.ws.rows[case_id]["details"].update(restricted=True, allowed_users=["ghost"],
                                                 created_by="ghost")
         path, _ = self.export(case_id)
+        with zipfile.ZipFile(path) as zf:                               # who opened it stays on the source box (QA E-061)
+            self.assertNotIn("created_by", json.loads(zf.read("case.json"))["details"])
         from unittest import mock
         with mock.patch("services.users.by_name", lambda n: None):    # "ghost" is not on this box
             res = cb.import_case_bundle(path, importer="olga")

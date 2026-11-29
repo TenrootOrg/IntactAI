@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -96,7 +97,12 @@ class Save(unittest.TestCase):
         res, patch, _ = self.run_it({"ai_budget_usd": "five"})
         self.assertIn("error", res)
         self.assertIsNone(patch)
+        # A negative budget is refused, not saved as "no limit" (QA F-015)
+        res, patch, _ = self.run_it({"ai_budget_usd": "-5"})
+        self.assertIn("0 or more", res.get("error", ""))
+        self.assertIsNone(patch)
         self.assertEqual(store.case_info({"ai_budget_usd": 5})["ai_budget_usd"], 5.0)
+        self.assertIsNone(store.case_info({"ai_budget_usd": -5})["ai_budget_usd"])   # an old stored value still reads
 
     def test_the_request_hook_lookup_is_cached_per_case(self):
         store._CASE_ORG.clear()
@@ -194,9 +200,11 @@ class CreateAsksForTheDetails(unittest.TestCase):
         made, saved = [], []
         helper = re.search(r'\ndef _velo_org_error\(d, case_id=None\):.*?(?=\n\n\n)', self.SRC, re.S).group(0)
         ns = {"request": mock.Mock(get_json=lambda silent=True: body), "jsonify": lambda x: x, "store": store,
-              "session": {}, "_visible_runs": lambda rids: rids}     # no session: the box itself
+              "session": {}, "_visible_runs": lambda rids: rids,     # no session: the box itself
+              "_create_lock": threading.Lock()}
         with mock.patch.object(store, "create_case", lambda name, **kw: made.append(name) or "case_new"), \
                 mock.patch.object(store, "update_case_info", lambda cid, f: saved.append((cid, f)) or {}), \
+                mock.patch.object(store, "set_analysis_config", lambda cid, c: saved.append((cid, c)) or {}), \
                 mock.patch("services.velociraptor_clients.org_list", lambda: [("root", "root"), ("OFM5G", "Acme")]), \
                 mock.patch("services.case_access.restricted_cases", lambda: {}):
             exec(helper, ns)
@@ -223,6 +231,14 @@ class CreateAsksForTheDetails(unittest.TestCase):
         out, made, saved = self.post({"name": "IR 05"})
         self.assertEqual((made, saved), (["IR 05"], []))
 
+    def test_auto_report_unticked_and_a_long_name(self):          # QA E-005, F-010
+        out, made, saved = self.post({"name": "IR 09", "auto_report": False})
+        self.assertEqual(saved, [("case_new", {"auto_report": False})])
+        out, made, saved = self.post({"name": "IR 10", "auto_report": True})
+        self.assertEqual(saved, [], "ticked = the default, nothing written")
+        out, made, saved = self.post({"name": "x" * 300})
+        self.assertEqual(made, ["x" * 100], "capped like a rename")
+
     def test_the_page_sends_every_field_and_the_selector_opens_the_form(self):
         html = open(os.path.join(_ROOT, "modules/nginx/html/cases.html"), encoding="utf-8").read()
         dlg = re.search(r'<dialog id="ncdlg">.*?</dialog>', html, re.S).group(0)
@@ -245,6 +261,15 @@ const api=(p,o)=>{sent=JSON.parse(o.body); return {then(){return {catch(){}};}};
         self.assertEqual(json.loads(out.stdout), {"name": "IR 05", "case_owner": "Dan", "case_description": "phishing",
                                                   "velo_org": "root", "case_mode": "ir"},   # no mode picked: IR
                          out.stderr)
+        self.assertIn('id="cauto" type="checkbox" checked', dlg)       # Auto report, ticked by default
+        js2 = js.replace("const $=s=>({value:vals[s.slice(1)]});",
+                         "const $=s=>(s==='#cauto'?{checked:false}:{value:vals[s.slice(1)]});")
+        js2 = js2.replace("createWorkspace(); console.log", "createWorkspace(); createWorkspace(); console.log")
+        js2 = js2.replace("let sent=null;", "let sent=null, posts=0;").replace("sent=JSON.parse(o.body);", "posts++; sent=JSON.parse(o.body);")
+        js2 = js2.replace("const $=s=>(", "const _sb={}; const $=s=>(s==='#ncsubmit'?_sb:")
+        js2 = js2.replace("console.log(JSON.stringify(sent));", "console.log(JSON.stringify([sent.auto_report, posts]));")
+        out = subprocess.run(["node", "-e", js2], capture_output=True, text=True)
+        self.assertEqual(json.loads(out.stdout), [False, 1], out.stderr)   # unticked sent; a double-click posts once
         ac = open(os.path.join(_ROOT, "modules/nginx/html/js/active-case.js"), encoding="utf-8").read()
         self.assertNotIn("prompt('New case name", ac)
         self.assertIn("app.switchTab('cases')", ac)
