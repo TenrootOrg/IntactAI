@@ -230,6 +230,13 @@ def start_memory_run():
         if not is_valid_client_id(client_id):
             return jsonify({"error": "client_id must match C.<hex>"}), 400
 
+        # The page's Windows-only check, on the server too: an API call for a
+        # Linux client started a run that came back empty (C-064).
+        from services.memory.acquire import acquisition_refusal
+        refusal = acquisition_refusal(client_id)
+        if refusal:
+            return jsonify({"error": refusal}), 400
+
     client_name = (data.get("client_name") or "").strip() or None
     case_name = (data.get("case_name") or "").strip() or "Volatile Memory"
 
