@@ -94,6 +94,17 @@ document.addEventListener('alpine:init', () => {
         actions: [],
         actionsLoading: false,
 
+        // Settings tabs the operator typed in since their last Save (F-074):
+        // leaving for another sidebar tab reloads the store from the server, and
+        // a reload drops the page, so both silently lost edits. Set by the
+        // panels' own input/change events, never by comparing with the store:
+        // load() and the background refreshes rewrite config themselves, and a
+        // diff read those as edits.
+        unsaved: { agentic: false, timesketch: false, cloud: false },
+        markUnsaved(tab) { this.unsaved[tab] = true; },
+        unsavedTabs() { return Object.keys(this.unsaved).filter(k => this.unsaved[k]); },
+        discardUnsaved() { for (const k in this.unsaved) this.unsaved[k] = false; },
+
         async load() {
             try {
                 // Load agentic config
@@ -546,6 +557,7 @@ document.addEventListener('alpine:init', () => {
                 });
                 if (response.ok) {
                     window.currentConfig = this.config;
+                    this.unsaved.agentic = false;
                     this.showMessage('Agentic settings saved', 'success');
                     // The shared OpenRouter key is in force here now; Timesketch
                     // may now be behind it (its tab says so).
@@ -765,6 +777,7 @@ document.addEventListener('alpine:init', () => {
                 });
                 if (response.ok) {
                     window.currentConfig = this.config;
+                    this.unsaved.timesketch = false;
                     this.showMessage('Timesketch settings saved - containers restarting...', 'success');
                     if (this.config.timesketch.llm_mode === 'openrouter') this.config.timesketch.openrouter_key_pending = false;
                     if (this.config.timesketch.llm_mode === 'google') this.config.timesketch.google_ai_key_pending = false;
@@ -830,6 +843,7 @@ document.addEventListener('alpine:init', () => {
                 });
                 if (response.ok) {
                     window.currentConfig = this.config;
+                    this.unsaved.cloud = false;
                     this.showMessage('Cloud settings saved', 'success');
                     // the save restarted or cleared the credential clock: show it
                     try { const r = await fetch('/api/config/cloud');
@@ -2399,5 +2413,13 @@ document.addEventListener('alpine:init', () => {
                 this.config.agentic.online_llm.model = fallback || '';
             }
         }
+    });
+
+    // Closing or reloading the page with unsaved Settings edits: the browser's
+    // own "leave site?" prompt (F-074). Leaving for another sidebar tab asks in
+    // $store.app.switchTab.
+    if (window.addEventListener) window.addEventListener('beforeunload', (e) => {
+        const s = Alpine.store('settings');
+        if (s && s.unsavedTabs().length) { e.preventDefault(); e.returnValue = ''; }
     });
 });

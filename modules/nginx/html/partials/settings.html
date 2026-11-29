@@ -21,13 +21,13 @@
                             General
                         </button>
                         <button @click="settingsTab = 'agentic'" :class="settingsTab === 'agentic' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
-                            Agentic
+                            Agentic<span x-show="$store.settings.unsaved.agentic" class="text-yellow-400 ml-1" title="Unsaved changes">&#9679;</span>
                         </button>
                         <button x-show="$store.services.has('timesketch')" @click="settingsTab = 'timesketch'" :class="settingsTab === 'timesketch' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
-                            Timesketch
+                            Timesketch<span x-show="$store.settings.unsaved.timesketch" class="text-yellow-400 ml-1" title="Unsaved changes">&#9679;</span>
                         </button>
                         <button x-show="$store.services.has('aws_sigma') || $store.services.has('o365rc')" @click="settingsTab = 'cloud'" :class="settingsTab === 'cloud' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
-                            Cloud
+                            Cloud<span x-show="$store.settings.unsaved.cloud" class="text-yellow-400 ml-1" title="Unsaved changes">&#9679;</span>
                         </button>
                         <button x-show="$store.services.has('velociraptor')" @click="settingsTab = 'velociraptor'; $store.settings.loadVelociraptor()" :class="settingsTab === 'velociraptor' ? 'border-b-2 border-blue-500 text-blue-400' : 'text-gray-400 hover:text-gray-200'" class="px-4 py-2 text-sm font-medium transition-colors">
                             Velociraptor
@@ -993,7 +993,9 @@
                     </div>
 
                     <!-- Agentic Tab -->
-                    <div x-show="settingsTab === 'agentic'" x-transition class="space-y-4">
+                    <!-- @input/@change: the operator's own edits mark the tab unsaved (F-074). -->
+                    <div x-show="settingsTab === 'agentic'" x-transition class="space-y-4"
+                         @input="$store.settings.markUnsaved('agentic')" @change="$store.settings.markUnsaved('agentic')">
                     <!-- Two sections, configured separately: the model that writes (chat,
                          report, investigations) and the decision model, which only suggests — its own
                          OpenRouter key, whatever the model above is. -->
@@ -1675,7 +1677,8 @@
                     </div>
 
                     <!-- Timesketch Tab -->
-                    <div x-show="settingsTab === 'timesketch' && $store.services.has('timesketch')" x-transition class="bg-gray-800 rounded-lg p-5 border border-gray-700">
+                    <div x-show="settingsTab === 'timesketch' && $store.services.has('timesketch')" x-transition class="bg-gray-800 rounded-lg p-5 border border-gray-700"
+                         @input="$store.settings.markUnsaved('timesketch')" @change="$store.settings.markUnsaved('timesketch')">
                         <h3 class="text-lg font-semibold text-white mb-4">Timesketch LLM Configuration</h3>
                         <p class="text-gray-400 text-sm mb-4">Configure LLM provider for Timesketch AI features (NL2Q, Summarization, etc.)</p>
 
@@ -2268,6 +2271,7 @@
                     <!-- Cloud Tab -->
                     <div x-show="settingsTab === 'cloud' && ($store.services.has('aws_sigma') || $store.services.has('o365rc'))"
                          x-effect="$store.settings.normalizeCloudProvider()"
+                         @input="$store.settings.markUnsaved('cloud')" @change="$store.settings.markUnsaved('cloud')"
                          x-transition class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                         <h3 class="text-lg font-semibold text-white mb-2">Cloud Provider Configuration</h3>
                         <p class="text-gray-400 text-sm mb-4">Configure cloud provider credentials for threat hunting and incident response (Security Hub, Sentinel, Chronicle, etc.)</p>

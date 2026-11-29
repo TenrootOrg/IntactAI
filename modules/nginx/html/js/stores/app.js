@@ -147,7 +147,26 @@ document.addEventListener('alpine:init', () => {
             } catch (e) { /* headless */ }
         },
 
+        // Leaving Settings with edits not saved: entering Settings again reloads
+        // its store from the server, so they were dropped without a word (F-074).
+        _confirmLeaveSettings() {
+            const s = Alpine.store('settings');
+            const tabs = (s && s.unsavedTabs) ? s.unsavedTabs() : [];
+            if (!tabs.length) return true;
+            const names = tabs.map(t => ({ agentic: 'Agentic', timesketch: 'Timesketch', cloud: 'Cloud' }[t] || t));
+            if (!confirm('You have unsaved changes on Settings → ' + names.join(', ') +
+                         '.\n\nLeave without saving? They will be lost.')) return false;
+            s.discardUnsaved();
+            return true;
+        },
+
         switchTab(tab) {
+            if (this.currentTab === 'settings' && tab !== 'settings' && !this._confirmLeaveSettings()) {
+                // Back/forward or an edited URL already moved the hash: put it back
+                // without firing hashchange again.
+                if (window.location.hash !== '#settings') history.replaceState(null, '', '#settings');
+                return;
+            }
             // Clear before the tab renders, so the incoming panel never paints
             // the previous run's banner, even for a frame.
             this._clearRunStatus();
