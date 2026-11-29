@@ -9,6 +9,7 @@ Blueprint definitions are loaded from YAML files:
 """
 
 import threading
+import re
 import time
 from flask import Blueprint, jsonify, request
 
@@ -111,6 +112,24 @@ def _refuse_existing_id(existing):
     if existing:
         return _bad("A blueprint with this id already exists - use PUT to change it", 409)
     return None
+
+
+# A client-chosen id goes into URLs (/api/blueprints/<type>/<id>) and the access
+# gate's path rules: an id with '/' or markup could never be edited or deleted
+# again, and the page's Delete hit the id after the last '/' -- possibly another
+# blueprint (re-test NEW-R2-001). Ids are plain words; none given = generated.
+_BLUEPRINT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+
+
+def _new_blueprint_id(data):
+    """(id, None) or (None, 400 reply) for a create request."""
+    raw = data.get('id')
+    if raw in (None, ""):
+        return f"custom_{int(time.time() * 1000)}", None
+    if not isinstance(raw, str) or not _BLUEPRINT_ID_RE.match(raw):
+        return None, (jsonify({"error": "A blueprint id may use letters, digits, '-' and '_' only "
+                                        "(at most 80); leave it out to get one."}), 400)
+    return raw, None
 
 
 def _clean_blueprint(data, kind, load_fn, own_id=None, old_name=None):
@@ -514,7 +533,9 @@ def create_velociraptor_blueprint():
         if not isinstance(data, dict) or not data:
             return jsonify({"error": "No data provided"}), 400
 
-        blueprint_id = data.get('id') or f"custom_{int(time.time() * 1000)}"
+        blueprint_id, refused = _new_blueprint_id(data)
+        if refused:
+            return refused
         # The store is INSERT OR REPLACE: POSTing a default's id would overwrite
         # it as a custom row, i.e. edit a default by another door.
         existing = get_velociraptor_blueprint(blueprint_id)
@@ -631,7 +652,9 @@ def create_timesketch_blueprint():
         if not isinstance(data, dict) or not data:
             return jsonify({"error": "No data provided"}), 400
 
-        blueprint_id = data.get('id') or f"custom_{int(time.time() * 1000)}"
+        blueprint_id, refused = _new_blueprint_id(data)
+        if refused:
+            return refused
         # The store is INSERT OR REPLACE: POSTing a default's id would overwrite
         # it as a custom row, i.e. edit a default by another door.
         existing = get_timesketch_blueprint(blueprint_id)
@@ -708,7 +731,9 @@ def create_memory_blueprint():
         if not isinstance(data, dict) or not data:
             return jsonify({"error": "No data provided"}), 400
 
-        blueprint_id = data.get('id') or f"custom_{int(time.time() * 1000)}"
+        blueprint_id, refused = _new_blueprint_id(data)
+        if refused:
+            return refused
         # The store is INSERT OR REPLACE: POSTing a default's id would overwrite
         # it as a custom row, i.e. edit a default by another door.
         existing = get_memory_blueprint(blueprint_id)

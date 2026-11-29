@@ -190,7 +190,10 @@ async function start(label) {
       bpSel.value = 'aws_quick_triage'; bpSel.dispatchEvent(new w.Event('change')); await sleep(100);
       check(comp.awsCloudTrailMode === 'light' && comp.awsMinSeverity === 'low' && $('#aws-tw-start').value === before,
             `back to Quick Triage: ${comp.awsCloudTrailMode} / ${comp.awsMinSeverity} / ${$('#aws-tw-start').value}`);
-      check(twSaves.length === 0, 'opening the page and switching blueprints saved no window: ' + JSON.stringify(twSaves));
+      // twSaves also collects what the test's OWN two scans carried; the page itself must have sent
+      // nothing but scans (decision 10: never save on open or on a blueprint switch).
+      const pageWrites = sent.filter(s => s.path !== '/api/aws/scan');
+      check(pageWrites.length === 0, 'opening the page and switching blueprints saved no window: ' + JSON.stringify(pageWrites.map(s => s.path)));
       // The operator changes the window: nothing saved until a scan starts, then remembered.
       const nBefore = twSaves.length;
       $('#aws-tw-start')._flatpickr.setDate('2026-09-01T00:00:00', true);

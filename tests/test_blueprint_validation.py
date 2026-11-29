@@ -112,6 +112,17 @@ class BlueprintWritesAreChecked(unittest.TestCase):
         self.assertEqual(409, _status(resp))
         self.assertEqual("Mine", self.store["velociraptor"][bid]["name"])
 
+    def test_a_client_chosen_id_must_be_a_plain_word(self):
+        """Re-test NEW-R2-001: an id with '/' or markup could never be edited or
+        deleted again, and the card's Delete hit the part after the last '/'."""
+        for fn in (self.m.create_velociraptor_blueprint, self.m.create_timesketch_blueprint,
+                   self.m.create_memory_blueprint):
+            for bad in ("qa/../slash", "<b>x</b>", "a b", "x" * 81, 5):
+                self.assertEqual(400, _status(self.call(fn, dict(GOOD_VELO, id=bad, name=f"n{bad!s:.20}"))),
+                                 f"{fn.__name__} {bad!r}")
+        ok = self.call(self.m.create_velociraptor_blueprint, dict(GOOD_VELO, id="team_bp-1", name="Plain"))
+        self.assertIn(_status(ok), (200, 201))
+
     def test_no_json_body_is_a_400(self):
         self.req.body = None
         for fn in (self.m.create_velociraptor_blueprint, self.m.create_timesketch_blueprint, self.m.create_memory_blueprint):

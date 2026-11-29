@@ -162,7 +162,7 @@ async function getBlueprintById(blueprintId, type) {
     }
 
     try {
-        const response = await fetch(`/api/blueprints/${type}/${blueprintId}`);
+        const response = await fetch(`/api/blueprints/${type}/${encodeURIComponent(blueprintId)}`);
         if (response.ok) return await response.json();
     } catch (error) {
         console.error('Error fetching blueprint:', error);
@@ -913,7 +913,7 @@ async function deleteBlueprintById(blueprintId, type) {
 
     try {
         const shown = allBlueprintsCache.find(bp => bp.id === blueprintId);
-        const response = await fetch(`/api/blueprints/${type}/${blueprintId}`, {
+        const response = await fetch(`/api/blueprints/${type}/${encodeURIComponent(blueprintId)}`, {
             method: 'DELETE',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(shown ? { version: shown.updated_at ?? null } : {}),
