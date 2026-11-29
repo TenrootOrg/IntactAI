@@ -337,6 +337,8 @@
                     <button x-show="me && me.mfa_enabled && !me.mfa_required" type="button" role="menuitem"
                             @click="open = false; IntactAccess.mfaOff()"
                             class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Turn off two-step login</button>
+                    <!-- Every role: below Admin the dialog lists and revokes only the user's own (G-033). -->
+                    <button type="button" role="menuitem" @click="open = false; IntactApiTokens.open()" class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">My API tokens</button>
                     <button type="button" role="menuitem" @click="IntactAccess.logout()"
                             class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Log out</button>
                 </div>
