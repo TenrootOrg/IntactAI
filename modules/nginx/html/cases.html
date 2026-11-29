@@ -1091,7 +1091,11 @@ function renderConfig(info){
   // backend treats re-posting the unchanged activity window as "leave it auto").
   const tw=(_asc && _asc.id!=='full' && (_asc.window||{}).start) ? _asc.window : (info.effective_window||info.time_window||{});
   const opt=(v,l,cur)=>`<option value="${v}" ${cur===v?'selected':''}>${l}</option>`;
+  // Read-only sees the configuration but cannot edit it: every save was a refused
+  // write (QA G-064). The fieldset disables the whole rail, hosts loaded later too.
+  const ro=document.documentElement?.getAttribute?.('data-can-write')==='0';
   $('#tabc').innerHTML=`
+    <fieldset ${ro?'disabled title="Your role can view this configuration, not change it"':''} style="border:0;padding:0;margin:0;min-width:0">
     <div class="cfgwrap">
       <div class="cfgcol">
         <h4>Scope</h4>
@@ -1151,9 +1155,10 @@ function renderConfig(info){
         <h4>Steering</h4>
         <label>Master-prompt <span class="info" title="Plain-language 'what to remove / what to focus on'. Applied to the report on Save. Use ⤵ to draft it from your Chat.">i</span></label>
         <textarea id="cf-mp" placeholder="e.g. ignore the backup host noise; focus on lateral movement" style="min-height:120px">${esc(info.master_prompt||'')}</textarea>
-        <button class="ghost" style="font-size:11px;align-self:flex-start" onclick="synthFromChat('${info.case_id}')">⤵ Draft from chat</button>
+        <button data-needs="write" class="ghost" style="font-size:11px;align-self:flex-start" onclick="synthFromChat('${info.case_id}')">⤵ Draft from chat</button>
       </div>
     </div>
+    </fieldset>
     <div class="cfgactions" data-needs="write">
       <button id="cf-refusion" onclick="doRefusion('${info.case_id}')" style="background:var(--info);border-color:var(--info);color:#0d1117" title="Saves your configuration first, then re-fuses the deterministic graph (hosts, entities, links, findings, risk &amp; timeline). When an AI model is configured it then rewrites the AI report, which spends tokens and can take a minute.">🔄 Refusion</button>
       <div id="cf-refusion-hint" style="color:var(--med);font-size:12px;margin-top:6px;display:none">Select at least one host to run Refusion.</div>
