@@ -588,7 +588,9 @@ def analyze_offline():
     }
     """
     try:
-        data = request.json or {}
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):      # a non-JSON body was a 500 (G-069)
+            return jsonify({'error': 'A JSON body is required'}), 400
         run_id = data.get('run_id')
         from flask import session
         from services import case_access
