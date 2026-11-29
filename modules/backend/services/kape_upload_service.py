@@ -321,10 +321,9 @@ def process_local_with_plaso(source_dir, client_name, logger=None, parser=None, 
 
         log(f"Workers: {num_workers}")
         log("Running log2timeline...")
-        # Log the literal command so the workflow log is reproducible —
-        # an operator scrolling back can copy-paste this exact line into
-        # their shell and reproduce the Plaso invocation.
-        log(f"$ {shlex.join(plaso_cmd)}")
+        # The literal command goes to stdout (support can reproduce the Plaso
+        # invocation from `docker logs`), not into the analyst's run log (C-058).
+        print(f"[PLASO] $ {shlex.join(plaso_cmd)}", flush=True)
 
         # Run Plaso
         process = subprocess.Popen(

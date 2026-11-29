@@ -69,10 +69,9 @@ def run_pinfo(plaso_file, logger=None, run_id=None):
         ]
 
         log(f"Running pinfo on {os.path.basename(plaso_file)}...")
-        # Log the literal command for forensic reproducibility — mirrors
-        # the pattern used by the log2timeline launcher in
-        # kape_upload_service.py.
-        log(f"$ {shlex.join(cmd)}")
+        # The literal command goes to stdout for support, not into the
+        # analyst's run log (C-058).
+        print(f"[PINFO] $ {shlex.join(cmd)}", flush=True)
         process = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,

@@ -773,7 +773,10 @@ def export_flow_to_zip(client_id: str, flow_id: str, out_path: str, logger=None,
         "docker", "exec", VELOCIRAPTOR_CONTAINER, "sh", "-c",
         f"ls -1 {src_dir}/*.zip 2>/dev/null | head -1",
     ]
-    log(f"$ {shlex.join(locate_cmd)}")
+    # The host command goes to stdout for support; the analyst's run log gets a
+    # sentence. It echoed "$ docker exec intact_velociraptor sh -c 'ls ...'" (C-058).
+    print(f"[VELO-EXPORT] $ {shlex.join(locate_cmd)}", flush=True)
+    log("Looking for the collection ZIP in the Velociraptor container")
     try:
         locate = subprocess.run(locate_cmd, capture_output=True, text=True, timeout=30)
         zip_src = locate.stdout.strip()
@@ -788,7 +791,8 @@ def export_flow_to_zip(client_id: str, flow_id: str, out_path: str, logger=None,
         return False
 
     cp_cmd = ["docker", "cp", f"{VELOCIRAPTOR_CONTAINER}:{zip_src}", out_path]
-    log(f"$ {shlex.join(cp_cmd)}")
+    print(f"[VELO-EXPORT] $ {shlex.join(cp_cmd)}", flush=True)
+    log("Copying the collection ZIP out of the Velociraptor container")
     try:
         result = subprocess.run(cp_cmd, capture_output=True, text=True, timeout=180)
         if result.returncode != 0:
