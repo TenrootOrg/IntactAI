@@ -110,7 +110,7 @@ class HostsFile(unittest.TestCase):
         ev = [e for e in ents if e.type == "event"]
         self.assertEqual((len(ev), len(g.findings)), (1, 1))
         self.assertEqual(ev[0].attrs["entry_count"], 5000)
-        self.assertEqual(len(ev[0].attrs["entries"]), 25)
+        self.assertEqual(len(ev[0].attrs["_entries"]), 25)
 
 
 if __name__ == "__main__":

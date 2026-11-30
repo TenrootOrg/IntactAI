@@ -122,7 +122,7 @@ _KW_TACTIC = (
     ("Exposure", r"^vulnerability"),
     ("Defense Evasion", r"\b(log(s)? cleared|eventlog clear|wevtutil|defender|antivirus|tamper|"
                         r"disable[ds]?|renamed binary|masquerad|obfuscat|inject(ion|ed)?)\b"),
-    ("Credential Access", r"\b(mimikatz|lsass|credential|kerberos|rubeus|password|kerberoast|"
+    ("Credential Access", r"\b(mimikatz|lsass|credential|cred dump\w*|kerberos|rubeus|password|kerberoast|"
                           r"dcsync|ntds|sam dump|hash dump|wsass|procdump)\b"),
     ("Privilege Escalation", r"\b(system user|privilege|elevat\w*|uac bypass|token)\b"),
     ("Lateral Movement", r"\b(rdp|psexec|lateral|remote (desktop|service|execution)|wmiexec|"

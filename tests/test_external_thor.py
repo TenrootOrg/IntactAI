@@ -61,6 +61,7 @@ TEXT_LOG = (
     "TYPE: EXE SIZE: 999424 MD5: " + "c" * 32 + " SHA256: " + "d" * 64 + " PERMISSIONS: BUILTIN\\Users:R "
     "REASON_1: YARA rule Suspicious_Size_winlogon_exe / Detects uncommon file size of winlogon.exe "
     "SUBSCORE_1: 60 REF_1: - SIGTYPE_1: internal SIGCLASS_1: YARA Rule MATCHED_1: RULEDATE_1: 2015-12-21 "
+    "MODIFIED: Mon Nov 16 09:11:00.247 2026 "
     "TAGS_1: EXE, EXTVAR, FILE, T1547_004 RULENAME_1: Suspicious_Size_winlogon_exe AUTHOR_1: x "
     "REASONS_COUNT: 1\n"
     "Nov 30 10:33:52 PC-9/169.254.83.107 THOR: Error: MODULE: SignalHandler MESSAGE: THOR was "
@@ -106,8 +107,11 @@ class ThorAttached(unittest.TestCase):
         rows, st = external_logs.thor_rows(TEXT_LOG)
         self.assertEqual(st["findings"], 1, rows)
         n = rows[0]["n"]
+        # On the timeline at the FILE's modified time; the scan time is kept as detected_at.
         self.assertEqual((n["host"], n["rule"], n["severity"], n["ts"]),
-                         ("PC-9", "THOR: Suspicious_Size_winlogon_exe", "medium", "2026-11-30T10:07:31Z"))
+                         ("PC-9", "THOR: Suspicious_Size_winlogon_exe", "medium", "2026-11-16T09:11:00Z"))
+        self.assertEqual(rows[0]["raw"]["detected_at"], "2026-11-30T10:07:31Z")
+        self.assertEqual(n["mitre"], ["T1547.004"], "TAGS_1 ... T1547_004")
         self.assertEqual(n["hash"], "d" * 64)
         self.assertIn("winlogon.exe", n["message"])
 
@@ -126,6 +130,23 @@ class ThorAttached(unittest.TestCase):
                     reason_1="Filename IOC \\\\(q32|q64|wceaux|w86)", ref_1="Cred Dumping",
                     sigclass_1="Filename IOC")
         self.assertEqual(_thor_finding(line)["rule"], "Filename IOC: Cred Dumping")
+
+    def test_techniques_reach_the_finding_and_its_tactic(self):
+        from services.fusion.mappers.agentic import _thor_finding
+        web = dict(V1_FILE_HIT, rulename_1="WEBSHELL_PHP_Generic_Eval", tags_1="GEN, T1505_003, WEBSHELL",
+                   modified="2026-11-30T10:44:06.884077065Z", file="/var/www/html/up.php")
+        f = _thor_finding(web)
+        self.assertEqual((f["mitre"], f["file_ts"]), (["T1505.003"], "2026-11-30T10:44:06Z"))
+        rows, _ = external_logs.thor_rows(_text([web]))
+        art = external_logs.artifact_name("edr")
+        ents, _ = map_external({art: rows}, run_id="r1", data_type="edr", label="thor.json")
+        det = next(e for e in ents if "detection" in (e.flags or []))
+        self.assertEqual(det.attrs.get("mitre"), ["T1505.003"])
+        from services.fusion import render
+        from types import SimpleNamespace
+        self.assertEqual(render._phase(SimpleNamespace(title="THOR: x on h", mitre=["T1505.003"])), "Persistence")
+        self.assertEqual(render._phase(SimpleNamespace(title="THOR: Filename IOC: Cred Dumping on h", mitre=[])),
+                         "Credential Access")
 
     def test_one_detection_per_host_and_rule(self):
         rows, _ = external_logs.thor_rows(_text(V1, V2, V3))

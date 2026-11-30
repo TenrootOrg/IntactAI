@@ -1797,7 +1797,9 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
                 severity=top.severity, confidence="medium",
                 summary=summary,
                 entity_ids=[e.id for e in eps[:25]], asset_ids=[asset_id],
-                sources=top.sources, evidence=list(top.evidence), mitre=[],
+                sources=top.sources, evidence=list(top.evidence),
+                # ids a mapper read off the detection itself (THOR's rule tags)
+                mitre=list(dict.fromkeys(t for e in eps for t in ((e.attrs or {}).get("mitre") or []))),
                 ts=first, kind="single", occ_count=n, occ_latest=latest, parts=parts))
 
     # cloud SIGMA detections (AWS/Azure) -> findings; cross-domain corroboration

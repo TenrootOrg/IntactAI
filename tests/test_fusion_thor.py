@@ -94,7 +94,7 @@ class Findings(unittest.TestCase):
         ents, g = _fuse(lines)
         ev = [e for e in ents if e.type == "event"]
         self.assertEqual((len(ev), len(g.findings), g.findings[0].occ_count), (1, 1, 3000))
-        self.assertEqual(len(ev[0].attrs["entries"]), 10)
+        self.assertEqual(len(ev[0].attrs["_entries"]), 10)
         self.assertIn("+2,990 more", ev[0].attrs["details"])
 
     def test_an_alert_raises_a_warning_for_the_same_rule(self):

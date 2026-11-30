@@ -278,10 +278,22 @@ def _thor_finding(line):
         score = int(low.get("score"))
     except (TypeError, ValueError):
         score = None
+    # ATT&CK ids from THOR's rule tags ("T1505_003" in TAGS_1 / reasons[].tags /
+    # signature.tags), so the finding gets its tactic instead of "Unclassified".
+    tags = [v for k, v in low.items() if k.startswith("tags")]
+    tags += [r.get("tags") for r in reasons if isinstance(r, dict)]
+    tags += [r["signature"].get("tags") for r in reasons
+             if isinstance(r, dict) and isinstance(r.get("signature"), dict)]
+    mitre = list(dict.fromkeys(f"T{a}" + (f".{b}" if b else "") for a, b in
+                               re.findall(r"\bT(\d{4})(?:[_.](\d{3}))?\b", json.dumps(tags, default=str))))
+    # When the FILE appeared (its modified time) is when the attack happened; the
+    # scan's own time is only when THOR looked. The timeline wants the first.
+    ftimes = subj if subj.get("modified") else (image if image.get("modified") else low)
     return {"severity": sev, "rule": (rule or f"{meta.get('module') or 'Scanner'} detection")[:70],
             "path": str(path)[:200] if path else None, "score": score,
             "sha256": hashes.get("sha256") or low.get("sha256"), "ts": _thor_ts(meta.get("time")),
-            "host": str(meta.get("hostname") or "").strip() or None}
+            "file_ts": _thor_ts(ftimes.get("modified")) if path else None,
+            "mitre": mitre, "host": str(meta.get("hostname") or "").strip() or None}
 
 
 def _state_ts(row, collected_at=None):
@@ -872,14 +884,14 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                        loc, anomaly=_level_anomaly("medium"), first=_state_ts(r, collected_at),
                                        flags=["detection", "hosts_file"], title=_t,
                                        level="medium", artifact=artifact, entry_count=0)
-                            _he.attrs["entries"] = []
+                            _he.attrs["_entries"] = []
                             hosts_ents[(asset, _kind)] = _he
                             ents.append(_he)
                         _he.attrs["entry_count"] += 1
-                        if len(_he.attrs["entries"]) < _HOSTS_SAMPLE:
-                            _he.attrs["entries"].append(f"{_name} -> {_addr}")
-                        _more = _he.attrs["entry_count"] - len(_he.attrs["entries"])
-                        _he.attrs["details"] = "; ".join(_he.attrs["entries"]) + (
+                        if len(_he.attrs["_entries"]) < _HOSTS_SAMPLE:
+                            _he.attrs["_entries"].append(f"{_name} -> {_addr}")
+                        _more = _he.attrs["entry_count"] - len(_he.attrs["_entries"])
+                        _he.attrs["details"] = "; ".join(_he.attrs["_entries"]) + (
                             f" (+{_more:,} more)" if _more else "")
                     continue
 
@@ -931,28 +943,31 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             _t = f"THOR: {_tf['rule']}"
                             _te = _ent(keys.event_key(asset, f"thor:{_tf['rule'].lower()}"), "event",
                                        f"{_t} on {host or asset.split(':')[-1]}", asset, run_id, loc,
-                                       anomaly=_level_anomaly(_tf["severity"]), first=_tf["ts"],
+                                       anomaly=_level_anomaly(_tf["severity"]),
+                                       first=_tf["file_ts"] or _tf["ts"],
                                        flags=["detection", "thor"], title=_t, level=_tf["severity"],
-                                       artifact=artifact, occurrences=0)
-                            _te.attrs["entries"] = []
+                                       artifact=artifact, occurrences=0, mitre=_tf["mitre"],
+                                       detected_at=_tf["ts"])
+                            _te.attrs["_entries"] = []
                             thor_ents[(asset, _tf["rule"].lower())] = _te
                             ents.append(_te)
                         if _level_anomaly(_tf["severity"]) > _te.anomaly:
                             _te.anomaly = _level_anomaly(_tf["severity"])
                             _te.severity = from_anomaly(_te.anomaly)
                             _te.attrs["level"] = _tf["severity"]
-                        if _tf["ts"]:
-                            _te.first_seen = min(_te.first_seen or _tf["ts"], _tf["ts"])
-                            _te.last_seen = max(_te.last_seen or _tf["ts"], _tf["ts"])
+                        _when = _tf["file_ts"] or _tf["ts"]
+                        if _when:
+                            _te.first_seen = min(_te.first_seen or _when, _when)
+                            _te.last_seen = max(_te.last_seen or _when, _when)
                         _te.attrs["occurrences"] += 1
-                        if _tf["path"] and len(_te.attrs["entries"]) < _THOR_SAMPLE:
+                        if _tf["path"] and len(_te.attrs["_entries"]) < _THOR_SAMPLE:
                             _bits = [f"score {_tf['score']}"] if _tf["score"] is not None else []
                             if _tf["sha256"]:
                                 _bits.append(f"sha256 {_tf['sha256']}")
-                            _te.attrs["entries"].append(_tf["path"] + (f" ({', '.join(_bits)})" if _bits else ""))
-                        _more = _te.attrs["occurrences"] - len(_te.attrs["entries"])
-                        _te.attrs["details"] = "; ".join(_te.attrs["entries"]) + (
-                            f" (+{_more:,} more)" if _more and _te.attrs["entries"] else "")
+                            _te.attrs["_entries"].append(_tf["path"] + (f" ({', '.join(_bits)})" if _bits else ""))
+                        _more = _te.attrs["occurrences"] - len(_te.attrs["_entries"])
+                        _te.attrs["details"] = "; ".join(_te.attrs["_entries"]) + (
+                            f" (+{_more:,} more)" if _more and _te.attrs["_entries"] else "")
                     continue
 
                 # ---- Linux agentic artifacts (quick_wins_linux) -----------------

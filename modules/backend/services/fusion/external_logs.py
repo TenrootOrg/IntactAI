@@ -2201,6 +2201,7 @@ _THOR_KEY = re.compile(r"(?:^| )([A-Z][A-Z0-9_]*): ")
 
 
 def _thor_text(line):
+    import datetime as _dt
     m = _THOR_TEXT.match(line)
     if not m:
         return None
@@ -2209,6 +2210,14 @@ def _thor_text(line):
     d = {k.lower(): v.strip() for k, v in zip(parts[1::2], parts[2::2])}
     ts = _yearless(mon, day, hms)
     d.update(time=f"{ts}Z" if ts else None, hostname=host.split("/")[0], level=level)
+    # File times are written "Mon Nov 16 09:11:00.247 2026" here (ISO in JSON).
+    for k in ("modified", "created", "changed", "accessed"):
+        if d.get(k):
+            try:
+                t = _dt.datetime.strptime(re.sub(r"\.\d+", "", d[k]), "%a %b %d %H:%M:%S %Y")
+                d[k] = t.strftime("%Y-%m-%dT%H:%M:%SZ")
+            except ValueError:
+                pass
     return d
 
 
@@ -2231,12 +2240,13 @@ def thor_rows(text):
             other += 1
             continue
         kept += 1
-        n = {k: v for k, v in {"ts": f["ts"], "host": f["host"], "severity": f["severity"],
+        n = {k: v for k, v in {"ts": f["file_ts"] or f["ts"], "host": f["host"], "severity": f["severity"],
+                               "mitre": f["mitre"],
                                "rule": f"THOR: {f['rule']}", "hash": f["sha256"],
                                "message": " ".join(x for x in (f["path"], f"score {f['score']}"
                                                    if f["score"] is not None else None) if x)}.items() if v}
         out.append({"n": n, "raw": {"rule": f["rule"], "path": f["path"], "score": f["score"],
-                                    "level": f["severity"]}})
+                                    "level": f["severity"], "detected_at": f["ts"]}})
     return out, {"findings": kept, "other_lines": other}
 
 

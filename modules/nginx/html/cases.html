@@ -2794,7 +2794,9 @@ function openFindingDetail(fid){
     const f=d.finding||{}, occ=d.occurrences||[];
     window._fdFid=f.id||fid;                 // Ctrl+V of a picture attaches to this event
     const occHtml=occ.length? occ.map(o=>{
-      const kv=Object.entries(o.attrs||{}).map(([k,v])=>`<div class="kv"><b>${esc(k)}</b><span>${esc(String(v))}</span></div>`).join('');
+      // A list reads "a, b"; an object "key: value" -- never "[object Object]".
+      const fmtv=v=>Array.isArray(v)?v.map(fmtv).join(', '):(v&&typeof v==='object')?Object.entries(v).map(([a,b])=>`${a}: ${fmtv(b)}`).join('; '):String(v);
+      const kv=Object.entries(o.attrs||{}).map(([k,v])=>`<div class="kv"><b>${esc(k)}</b><span>${esc(fmtv(v))}</span></div>`).join('');
       return `<div class="fdocc">
         <div style="color:var(--muted);font-size:11px;margin-bottom:3px">⏱ ${esc(o.ts||'—')}${o.last?` → ${esc(o.last)}`:''}${(o.hits||1)>1?` · <b>${Number(o.hits).toLocaleString()} hits</b>`:''}${(o.artifacts||[]).map(a=>` · <span class="arti">${esc(a)}</span>`).join('')}</div>
         ${(o.locators||[]).length?`<div style="color:var(--muted);font-size:10.5px;margin-bottom:3px">${(o.locators||[]).map(l=>esc(l)).join(' · ')}${o.evidence_rows>(o.locators||[]).length?` · +${o.evidence_rows-(o.locators||[]).length} more row(s)`:''}</div>`:''}
