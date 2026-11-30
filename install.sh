@@ -133,6 +133,10 @@ main() {
     check_initialization_marker
     check_ubuntu
     check_config
+    # The box's record of installed versions (data/state/versions.yaml), before
+    # anything reads a version: an old box's config.yaml versions: block is
+    # carried over, a new one starts from this release's versions.yaml.
+    versions_seed_from_release || exit 1
 
     # Resolved as early as possible, before either load_images_from_package()
     # call site below (both run BEFORE the "Core Dependencies" section further
@@ -205,10 +209,11 @@ main() {
     fi
 
     # -------------------------------------------------------------------------
-    # Module passwords -- stored privately, then blanked in config.yaml.
-    # Here, not next to update_env_files: the operator may be asked to type
-    # some, and that must happen before the long downloads below, not twenty
-    # minutes in. It needs docker (an existing Elasticsearch/Portainer volume
+    # Module passwords -- generated (or an old box's carried over) and stored
+    # privately, then blanked in config.yaml. Here, not next to
+    # update_env_files: a refusal (a weak value left in an old config.yaml, a
+    # tool with data and no stored password) must stop the install before the
+    # long downloads below, not twenty minutes in. It needs docker (an existing Elasticsearch/Portainer volume
     # means "keep the old password"), which ensure_core_dependencies provides.
     # It also has to finish before the backend image build in start_services.
     # First re-link any password store that is gone from modules/ but kept in
@@ -357,6 +362,9 @@ main() {
     # Configuration
     # -------------------------------------------------------------------------
     update_env_files
+    # Only now: the passwords are stored and every username is in its .env, so
+    # config.yaml can lose the fields that moved out of it.
+    config_strip_moved_fields || true
     create_data_directory
 
     # -------------------------------------------------------------------------

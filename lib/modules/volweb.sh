@@ -170,11 +170,10 @@ get_volweb_admin_password() {
 
 
 seed_volweb_admin() {
-    # ``modules.volweb.id`` for the username, the stored admin password from
+    # module_admin_user for the username, the stored admin password from
     # get_volweb_admin_password(). The password travels in the heredoc (stdin),
     # never in an argv.
-    local tenroot_user=$(read_config "['modules']['volweb']['id']")
-    [[ -z "$tenroot_user" ]] && tenroot_user="tenroot"
+    local tenroot_user=$(module_admin_user volweb)
     local tenroot_pass
     tenroot_pass=$(get_volweb_admin_password)
 
@@ -533,8 +532,7 @@ seed_yara_rulesets() {
     # Two sources for the curated YARA corpus. Each is POSTed to
     # /api/yararulesets/import/github/ which clones the repo +
     # ingests every .yar / .yara file recursively.
-    local volweb_user=$(read_config "['modules']['volweb']['id']")
-    [[ -z "$volweb_user" ]] && volweb_user="tenroot"
+    local volweb_user=$(module_admin_user volweb)
     local volweb_pass
     volweb_pass=$(get_volweb_admin_password)
 

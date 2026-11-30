@@ -17,10 +17,11 @@ import re
 import sys
 from collections import Counter
 
-# Module passwords ship EMPTY. The installer asks for (or generates) each one,
-# keeps it in modules/<module>/secrets/ and blanks config.yaml again, so any
-# value found here on commit is this box's real password -- or a public default
-# that must not work anywhere. Either way the shipped value is ''.
+# config.yaml ships no module password lines: installs generate the passwords
+# into modules/<module>/secrets/. A line found here on commit was typed for
+# scripts/apply-passwords.sh (or is an old box's), so its value is this box's
+# real password -- or a public default that must not work anywhere. It is
+# blanked, never removed or added: the hook only empties values.
 #
 # This used to be '123123', plus a per-module exception for Portainer (which
 # refuses < 12 characters), and the two drifted apart once: the hook would have

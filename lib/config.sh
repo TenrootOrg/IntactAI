@@ -266,14 +266,8 @@ _cred_label() {
     esac
 }
 
-# Login name: config.yaml `id`, else the name the tool's own code defaults to.
-_cred_user() {
-    local u; u="$(read_config "['modules']['$1']['id']")"
-    if [[ -z "$u" ]]; then
-        case "$1" in elk) u=elastic ;; iris) u=administrator ;; portainer) u=admin ;; *) u=tenroot ;; esac
-    fi
-    printf '%s' "$u"
-}
+# Kept for lib/credentials_apply.sh and lib/upgrade/modules/creds.sh.
+_cred_user() { module_admin_user "$1"; }
 
 # elk/timesketch/velociraptor keep theirs in creds.env (compose env_file).
 # IRIS, VolWeb and Portainer keep their one-value files: their composes and
@@ -376,28 +370,6 @@ _cred_legacy() {
     [[ -n "$v" ]] && printf '%s' "$v"
 }
 
-# A seam for tests; an install with stdin from a pipe or /dev/null never asks.
-_cred_have_tty() { [[ -t 0 ]]; }
-
-# _cred_prompt <module> <user> -- typed (hidden, twice) or generated on Enter.
-_cred_prompt() {
-    local label a b reason
-    label="$(_cred_label "$1")"
-    while :; do
-        read -r -s -p "Password for ${label} (${2}) — type one, or press Enter to generate: " a || a=""
-        echo >&2
-        if [[ -z "$a" ]]; then secret_generate; return 0; fi
-        if ! reason="$(secret_check "$a")"; then
-            echo "  Not accepted: ${reason}. Rule: ${INTACT_PASSWORD_RULE}" >&2
-            continue
-        fi
-        read -r -s -p "Type it again: " b || b=""
-        echo >&2
-        if [[ "$a" == "$b" ]]; then printf '%s' "$a"; return 0; fi
-        echo "  The two entries differ — try again." >&2
-    done
-}
-
 # ensure_module_credentials [module...] -- every module (default: all six,
 # enabled or not) ends up with a stored password and config.yaml with none.
 # Runs before update_env_files, so before any container or image build.
@@ -406,9 +378,10 @@ _cred_prompt() {
 #   tool has data  -> (no stored value) the old value from .env/config.yaml,
 #                     else stop -- never mint one the tool would reject.
 #                     Portainer is the exception: a placeholder, shown "unknown"
-#   config.yaml    -> must pass secret_check, else stop
-#   enabled + tty  -> asked, typed twice hidden, or generated on Enter
-#   otherwise      -> generated
+#   config.yaml    -> an old box's typed value: must pass secret_check, else stop
+#   otherwise      -> generated (there is no prompt: operators reach the tools
+#                     through the dashboard sign-on, and show-credentials.sh
+#                     prints the generated values)
 # Everything is resolved before anything is stored, so a refusal leaves the
 # stores and config.yaml exactly as they were.
 #
@@ -466,12 +439,10 @@ ensure_module_credentials() {
             if ! reason="$(secret_check "$cfg")"; then
                 log_error "config.yaml modules.${m}.password is not accepted: ${reason}."
                 log_error "  Rule: ${INTACT_PASSWORD_RULE}."
-                log_error "  Fix it, or blank it to be asked (or have one generated)."
+                log_error "  Fix it, or delete the line to have one generated."
                 return 1
             fi
             new[$m]="$cfg"
-        elif is_enabled "$enabled" && _cred_have_tty; then
-            new[$m]="$(_cred_prompt "$m" "$(_cred_user "$m")")"
         else
             new[$m]="$(secret_generate)"
         fi
@@ -594,11 +565,140 @@ PYBLANK
     return 0
 }
 
+# config_strip_moved_fields -- take out of config.yaml what no longer lives
+# there (2026-11-30): the versions: block with its comments (now
+# data/state/versions.yaml), project_name (read by nothing), and every
+# modules.<m>.id / api_id / password / api_password line (with the comment lines
+# directly above it). A line edit, in place (the backend mounts the file by
+# inode); everything else keeps its comments and order. Idempotent.
+#
+# It is safe to call from anywhere because it never drops the only copy of
+# something: the versions block goes only once the record exists, an id only
+# once the module's .env carries the same name (module_admin_user then answers
+# the same), a password only when empty or equal to the stored value -- a value
+# typed for scripts/apply-passwords.sh and not applied yet stays. The result is
+# re-parsed and must equal the old file minus exactly those keys, or nothing is
+# written.
+config_strip_moved_fields() {
+    [[ -f "$CONFIG_FILE" ]] || return 0
+    versions_migrate_legacy || { log_warn "config.yaml left as is: the versions record could not be written"; return 1; }
+    local m f k u env cfg drop=()
+    for m in "${INTACT_CRED_MODULES[@]}"; do
+        u="$(module_admin_user "$m")"
+        if read -r f k <<< "$(_admin_user_env "$m")" && [[ -n "$k" ]]; then
+            env="${SCRIPT_DIR}/modules/${f}/.env"
+            if [[ "$(sed -n "s/^${k}=//p" "$env" 2>/dev/null | tail -1)" == "$u" ]] \
+               || { [[ -f "$env" ]] && UPDATE_ENV_ADD_ONLY=0 update_env_var "$env" "$k" "$u"; }; then
+                drop+=("${m}.id")
+            fi
+        else
+            drop+=("${m}.id")      # Portainer: its admin is always `admin`
+        fi
+        cfg="$(_config_password_raw "$m" password)"
+        [[ -n "$cfg" && "$cfg" == "$(cred_get "$m" 2>/dev/null)" ]] && drop+=("${m}.password")
+    done
+    cfg="$(_config_password_raw velociraptor api_password)"
+    [[ -n "$cfg" && "$cfg" == "$(secret_get velociraptor VELOX_PASSWORD_2 2>/dev/null)" ]] && drop+=("velociraptor.api_password")
+    local out
+    out="$(python3 - "$CONFIG_FILE" "${drop[@]}" <<'PYSTRIP'
+import copy, os, re, sys, yaml
+path, drop = sys.argv[1], set(sys.argv[2:])
+with open(path, encoding="utf-8") as fh:
+    text = fh.read()
+lines = text.splitlines(keepends=True)
+before = yaml.safe_load(text) or {}
+NEW_MODULES_COMMENT = [
+    "# Module logins are generated at install and kept in modules/<module>/secrets/:\n",
+    "# `sudo scripts/show-credentials.sh` prints them. To change one, add\n",
+    "# `password: '<new>'` under the module and run `sudo scripts/apply-passwords.sh`.\n",
+]
+
+def indent(ln):
+    return len(ln) - len(ln.lstrip(" \t"))
+def blank(ln):
+    return not ln.strip()
+def comment(ln):
+    return ln.lstrip(" \t").startswith("#")
+def top_key(ln):
+    m = re.match(r"([A-Za-z0-9_]+)\s*:", ln)
+    return m.group(1) if m else None
+
+gone, removed = set(), []          # line indices; (module or None, key)
+def drop_comments_above(i, ind):
+    j = i - 1
+    while j >= 0 and comment(lines[j]) and indent(lines[j]) == ind:
+        gone.add(j); j -= 1
+
+i, mod, mod_ind, child_ind = 0, None, None, None
+in_modules = False
+while i < len(lines):
+    ln = lines[i]
+    key = top_key(ln)
+    if key:                                             # column 0
+        in_modules, mod = key == "modules", None
+        if key in ("versions", "project_name"):
+            j = i + 1
+            while j < len(lines) and (blank(lines[j]) or comment(lines[j]) or indent(lines[j]) > 0):
+                j += 1
+            end = j                    # col-0 comments right before the next key are its own
+            while end > i + 1 and (blank(lines[end - 1]) or (comment(lines[end - 1]) and indent(lines[end - 1]) == 0)):
+                end -= 1
+            gone.update(range(i, end)); drop_comments_above(i, 0)
+            removed.append((None, key)); i = j; continue
+        if key == "modules":
+            j = i - 1
+            while j >= 0 and comment(lines[j]) and indent(lines[j]) == 0:
+                j -= 1
+            if j + 1 < i and lines[j + 1].startswith("# Module passwords"):
+                for x in range(j + 1, i):
+                    lines[x] = ""
+                lines[j + 1] = "".join(NEW_MODULES_COMMENT)
+        i += 1; continue
+    if not in_modules or blank(ln) or comment(ln):
+        i += 1; continue
+    ind = indent(ln)
+    if mod is None or ind <= mod_ind:
+        mod, mod_ind, child_ind = top_key(ln.lstrip(" \t")), ind, None
+        i += 1; continue
+    if child_ind is None:
+        child_ind = ind
+    k = top_key(ln.lstrip(" \t")) if ind == child_ind else None
+    if k in ("id", "api_id", "password", "api_password"):
+        try:
+            val = (yaml.safe_load(ln.strip()) or {}).get(k)
+        except Exception:
+            val = "?"                                   # not empty: kept unless stored
+        if k == "api_id" or (val in (None, "") and k.endswith("password")) or "%s.%s" % (mod, k) in drop:
+            j = i + 1                                   # and any continuation lines
+            while j < len(lines) and not blank(lines[j]) and indent(lines[j]) > ind:
+                j += 1
+            gone.update(range(i, j)); drop_comments_above(i, ind)
+            removed.append((mod, k)); i = j; continue
+    i += 1
+
+new = "".join(l for n, l in enumerate(lines) if n not in gone)
+if new == text:
+    sys.exit(0)
+want = copy.deepcopy(before)
+for mod, k in removed:
+    (want if mod is None else want["modules"][mod]).pop(k, None)
+if (yaml.safe_load(new) or {}) != want:
+    sys.stderr.write("config_strip_moved_fields: the edit would change more than the moved keys\n")
+    sys.exit(1)
+with open(path, "w", encoding="utf-8") as fh:      # in place: keeps the inode
+    fh.write(new); fh.flush(); os.fsync(fh.fileno())
+print("stripped")
+PYSTRIP
+)" || { log_warn "Could not take the moved fields out of ${CONFIG_FILE} — it is left as it was"; return 1; }
+    [[ "$out" == stripped ]] && log_info "  config.yaml: versions, usernames and passwords taken out (they live under data/state and modules/<module>/secrets)"
+    return 0
+}
+
 # es_curl <curl args...> -- curl as Elasticsearch's user with the stored
 # password fed through `-K -` (stdin), so it never sits in argv / ps.
 es_curl() {
     local u p
-    u="$(_cred_user elk)"
+    u="$(module_admin_user elk)"
     p="$(cred_get elk 2>/dev/null)" || p=""
     p="${p//\\/\\\\}"; p="${p//\"/\\\"}"
     printf 'user = "%s:%s"\n' "$u" "$p" | curl -K - "$@"
@@ -620,10 +720,10 @@ credential_lines() {
         if [[ -e "$(_cred_placeholder "$m")" ]]; then
             # A 4th field: QA's parse_show_credentials skips non-3-field lines,
             # so "unknown" is never mistaken for a password to redact.
-            printf '%s|%s|unknown|set it in the Portainer UI, then put that value in config.yaml and run sudo scripts/apply-passwords.sh\n' "$name" "$(_cred_user "$m")"
+            printf '%s|%s|unknown|set it in the Portainer UI, then put that value in config.yaml and run sudo scripts/apply-passwords.sh\n' "$name" "$(module_admin_user "$m")"
             continue
         fi
-        printf '%s|%s|%s\n' "$name" "$(_cred_user "$m")" "$pw"
+        printf '%s|%s|%s\n' "$name" "$(module_admin_user "$m")" "$pw"
     done
 }
 
@@ -1006,21 +1106,20 @@ update_env_files() {
         local velo_env="${SCRIPT_DIR}/modules/velociraptor/.env"
         if [[ -f "$velo_env" ]]; then
             local velo_version=$(read_config "['versions']['velociraptor']")
-            local velo_user=$(read_config "['modules']['velociraptor']['id']")
-            local velo_api_user=$(read_config "['modules']['velociraptor']['api_id']")
+            local velo_user=$(module_admin_user velociraptor)
             # Elasticsearch user — consumed by the Custom.Elastic.Flows.Upload
             # server artifact via environ(). Passwords are NOT written here any
             # more: VELOX_PASSWORD(_2) and ELASTIC_PASSWORD reach the container
             # from modules/{velociraptor,elk}/secrets/creds.env (env_file), the
             # only copy on the box (see lib/secrets.sh).
-            local es_user=$(read_config "['modules']['elk']['id']")
+            local es_user=$(module_admin_user elk)
 
             # Extract major.minor tag from version (e.g., "0.75.6" -> "0.75")
             local velo_tag=$(echo "$velo_version" | sed 's/^\([0-9]*\.[0-9]*\).*/\1/')
             update_env_var "$velo_env" "VELOCIRAPTOR_TAG" "$velo_tag"
             update_env_var "$velo_env" "VELOCIRAPTOR_VERSION" "$velo_version"
             update_env_var "$velo_env" "VELOX_USER" "$velo_user"
-            update_env_var "$velo_env" "VELOX_USER_2" "${velo_api_user:-api}"
+            update_env_var "$velo_env" "VELOX_USER_2" "api"
             update_env_var "$velo_env" "VELOX_FRONTEND_HOSTNAME" "$domain"
             update_env_var "$velo_env" "VELOX_PUBLIC_IP" "$domain"
             update_env_var "$velo_env" "VELOX_SERVER_URL" "https://${domain}:${agent_port}/"
@@ -1037,7 +1136,7 @@ update_env_files() {
         local ts_env="${SCRIPT_DIR}/modules/timesketch/.env"
         if [[ -f "$ts_env" ]]; then
             local ts_version=$(read_config "['versions']['timesketch']")
-            local ts_user=$(read_config "['modules']['timesketch']['id']")
+            local ts_user=$(module_admin_user timesketch)
 
             update_env_var "$ts_env" "TIMESKETCH_VERSION" "$ts_version"
             update_env_var "$ts_env" "TIMESKETCH_USER" "$ts_user"
@@ -1066,7 +1165,7 @@ update_env_files() {
         local elk_env="${SCRIPT_DIR}/modules/elk/.env"
         if [[ -f "$elk_env" ]]; then
             local elk_version=$(read_config "['versions']['elk']")
-            local elk_user=$(read_config "['modules']['elk']['id']")
+            local elk_user=$(module_admin_user elk)
 
             update_env_var "$elk_env" "ELASTIC_VERSION" "$elk_version"
             update_env_var "$elk_env" "KIBANA_VERSION" "$elk_version"
@@ -1114,8 +1213,8 @@ update_env_files() {
     # (compose env_file), never from this .env.
     local backend_env="${SCRIPT_DIR}/modules/backend/.env"
     if [[ -f "$backend_env" ]]; then
-        local ts_user=$(read_config "['modules']['timesketch']['id']")
-        local es_user=$(read_config "['modules']['elk']['id']")
+        local ts_user=$(module_admin_user timesketch)
+        local es_user=$(module_admin_user elk)
         local plaso_version=$(read_config "['versions']['plaso']")
         local cloudtrail_version=$(read_config "['versions']['aws_sigma']")
         local o365rc_version=$(read_config "['versions']['o365rc']")
@@ -1128,6 +1227,9 @@ update_env_files() {
 
         update_env_var "$backend_env" "TIMESKETCH_USER" "$ts_user"
         [[ -n "$es_user" ]] && update_env_var "$backend_env" "ELASTICSEARCH_USER" "$es_user"
+        # The VolWeb admin the memory pipeline logs in as: no other file on a
+        # box records it (it used to be config.yaml modules.volweb.id).
+        update_env_var "$backend_env" "VOLWEB_USER" "$(module_admin_user volweb)"
         update_env_var "$backend_env" "PLASO_VERSION" "$plaso_version"
         # Presidio on-demand image pins (versions.presidio / versions.presidio_model)
         # -> PRESIDIO_VERSION / PRESIDIO_MODEL in the backend .env, read by
@@ -1149,17 +1251,17 @@ update_env_files() {
         # source over ~380 lines of live PyPI + apt — impossible air-gapped,
         # and it replaced the tested image with an untested local build.
         #
-        # The write-back to config.yaml is NOT cosmetic. app.py calls
+        # The write-back to the versions record is NOT cosmetic. app.py calls
         # self_heal_backend_swap() on EVERY backend boot, and that reads
-        # config.yaml versions.backend (not .env) via backend_target_tag().
+        # versions.backend (not .env) via backend_target_tag().
         # Correcting only .env would leave the two disagreeing, and the backend
         # would "self-heal" BACKWARD onto the stale tag — rebuilding from
         # source in-process, asynchronously, after the installer already
         # printed success. Fixing both is what makes the box converge.
         if [[ -n "${INTACT_PKG_BACKEND_TAG:-}" && "$INTACT_PKG_BACKEND_TAG" != "$backend_version" ]]; then
-            log_warn "config.yaml versions.backend is '${backend_version}' but the release package"
+            log_warn "versions.backend is '${backend_version}' but the release package"
             log_warn "  shipped intact-backend:${INTACT_PKG_BACKEND_TAG}. Using the package's tag and"
-            log_warn "  correcting config.yaml — a stale pin makes compose rebuild from source."
+            log_warn "  correcting the pin — a stale one makes compose rebuild from source."
             _pin_module_version backend "$INTACT_PKG_BACKEND_TAG"
             backend_version="$INTACT_PKG_BACKEND_TAG"
         fi

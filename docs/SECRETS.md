@@ -35,7 +35,7 @@ the time one got removed by accident.
 # providers in TimeSketch stay disabled and the rest still works.
 export TIMESKETCH_GOOGLE_AI_STUDIO_KEY="AIza..."
 
-sudo bash install.sh     # asks for each module password, or press Enter to generate
+sudo bash install.sh     # generates every module password
 sudo bash scripts/show-credentials.sh   # prints them again later
 ```
 
@@ -47,7 +47,7 @@ dashboard:
 | Anthropic / OpenAI / OpenRouter / Google AI Studio LLM keys | Settings → Agentic |
 | Azure tenant_id / client_id / client_secret | Settings → Cloud → Azure |
 | AWS access key / secret | Settings → Cloud → AWS |
-| Module passwords (Elasticsearch, Timesketch, Velociraptor, IRIS, VolWeb, Portainer) | the installer prompt, or `config.yaml` before install (blanked afterwards) — see [Module passwords](#module-passwords) |
+| Module passwords (Elasticsearch, Timesketch, Velociraptor, IRIS, VolWeb, Portainer) | generated at install; changed with `scripts/apply-passwords.sh` — see [Module passwords](#module-passwords) |
 
 ## Where each kind of secret is stored at runtime
 
@@ -57,14 +57,14 @@ dashboard:
 | **Azure app-auth credentials** (tenant_id, client_id, client_secret) | `data/frontend_data.db` under `frontend_config` key `cloud.azure` | Saved via `POST /api/config/cloud`. Read at run time by `routes/config_routes.py:_load_cloud_config`. The `client_secret` is masked as `••••••••` on `GET /api/config/cloud`. |
 | **Azure app-auth certificate** (private key + public PEM) | `data/azure_cert.pfx`, `data/azure_cert_public.pem` (both gitignored) | Generated at install. Path constants live in `services/azure/dfir_o365rc.py`. Operator uploads the public key to Azure portal. |
 | **TimeSketch Google AI Studio key** (used by `timesketch.conf` for nl2q / summarize / synthesize) | Either: <br>(a) `${TIMESKETCH_GOOGLE_AI_STUDIO_KEY}` env var, baked in at install time by the template-render step, OR <br>(b) hand-edited into `modules/timesketch/config/timesketch.conf` after install (the rendered file is gitignored). | The `.template` file is tracked; the rendered `.conf` is not. |
-| **Module passwords** (Elasticsearch, Timesketch, Velociraptor, IRIS, VolWeb, Portainer) | `modules/<module>/secrets/` only (0700 dir, 0600 files, gitignored) | See [Module passwords](#module-passwords). `config.yaml` and the tracked `.env` files ship them empty. |
+| **Module passwords** (Elasticsearch, Timesketch, Velociraptor, IRIS, VolWeb, Portainer) | `modules/<module>/secrets/` only (0700 dir, 0600 files, gitignored) | See [Module passwords](#module-passwords). `config.yaml` has no password lines; the tracked `.env` files ship them empty. |
 | **Dashboard setup token** | `data/state/backend/setup_token` (0600) | Created by `install.sh` and by `sudo scripts/reset-login.sh`; `/api/auth/setup` requires it and deletes it on use. |
 
 ## Module passwords
 
-The repo ships every module password **empty** — the `password:` lines
-in `config.yaml` and every `*PASSWORD*` value in the tracked
-`modules/*/.env`. A value that is in this public repo is no secret,
+The repo ships no module password: `config.yaml` has no `password:` (or
+username) lines, and every `*PASSWORD*` value in the tracked
+`modules/*/.env` is empty. A value that is in this public repo is no secret,
 and the old shipped ones (`123123`, `Ch4nge-Me!Intact2026`,
 `1234qwer!@#$`, `changeme`) are refused wherever a password is set.
 
@@ -80,13 +80,16 @@ refused for lacking one. Generated passwords use the symbols `+ = ^ ~`. The tool
 with upper/lower/digit; Portainer 12+, or its admin is never created;
 Timesketch, Velociraptor and VolWeb none). Code: `lib/secrets.sh`.
 
-**At install**, per module: a stored password is kept; otherwise a
-value typed into `config.yaml` is checked against the rule; otherwise
-the installer asks on the terminal (hidden, typed twice; Enter
-generates one); with no terminal it generates one. A password is only
-generated for a tool that has no data yet — a tool with existing data
-keeps the password it already has, because it would refuse a new one.
-`config.yaml` is then blanked again in place. At the end the human
+**At install**, per module, passwords are always generated -- there is no
+prompt: people reach the tools through the dashboard sign-on, and
+`show-credentials.sh` prints the generated values. A stored password is
+kept. A tool with existing data keeps the password it already has, because
+it would refuse a new one. An old box whose `config.yaml` still holds a
+password value has it checked against the rule and moved into the store
+once. After the `.env` files are written, `config_strip_moved_fields`
+(`lib/config.sh`) takes the old `versions:` block, `project_name` and
+every module `id` / `api_id` / `password` / `api_password` line out of
+`config.yaml`, in place -- only once each value is safe elsewhere. At the end the human
 credentials are shown once on the terminal; with no terminal nothing is
 written anywhere else — view them with `sudo scripts/show-credentials.sh`.
 
@@ -95,8 +98,8 @@ written anywhere else — view them with `sudo scripts/show-credentials.sh`.
 | Module | File | Keys | Used by |
 |---|---|---|---|
 | elk | `modules/elk/secrets/creds.env` | `ELASTIC_PASSWORD` (user `elastic`), `KIBANA_PASSWORD` (`kibana_system`, random, never shown) | Elasticsearch, Kibana, Logstash, the elk setup container, the backend, Velociraptor (Elastic upload artifact) |
-| timesketch | `modules/timesketch/secrets/creds.env` | `TIMESKETCH_PASSWORD` (the `id` user from `config.yaml`) | Timesketch admin creation, the backend |
-| velociraptor | `modules/velociraptor/secrets/creds.env` | `VELOX_PASSWORD` (GUI user `id`), `VELOX_PASSWORD_2` (user `api`, random, never shown) | the Velociraptor entrypoint only |
+| timesketch | `modules/timesketch/secrets/creds.env` | `TIMESKETCH_PASSWORD` (user from `module_admin_user`) | Timesketch admin creation, the backend |
+| velociraptor | `modules/velociraptor/secrets/creds.env` | `VELOX_PASSWORD` (GUI user from `module_admin_user`), `VELOX_PASSWORD_2` (user `api`, random, never shown) | the Velociraptor entrypoint only |
 | iris | `modules/iris/secrets/IRIS_ADM_PASSWORD` | — | IRIS first init, `enforce_iris_admin_password` |
 | volweb | `modules/volweb/secrets/ADMIN_PASSWORD` | — | VolWeb seeding, the backend's VolWeb client |
 | portainer | `modules/portainer/secrets/admin_password` | — | Portainer `--admin-password-file` (first start only) |
@@ -106,16 +109,26 @@ has to be kept in step with them. Never put one of these values in a
 compose `${VAR}`: interpolation reads the project `.env`, not
 `env_file`, and puts the value in `docker inspect`.
 
+**Usernames** come from `module_admin_user <module>` (`lib/secrets.sh`): an
+old box's `config.yaml` `modules.<m>.id` while it is still there, else the
+name the box's rendered `.env` already carries (`ELASTIC_USER`,
+`TIMESKETCH_USER`, `VELOX_USER`, `IRIS_ADM_USERNAME`, `VOLWEB_USER` in
+`modules/backend/.env`; a VolWeb deployed by an older release without one
+is `tenroot`), else the default: `elastic` (elk), `administrator` (iris),
+`admin` (everything else). Existing boxes keep their names because the
+tools' databases already hold them. Velociraptor's API user is always `api`.
+
 **Reading them back:** `sudo bash scripts/show-credentials.sh` prints
 `module | user | password` from the stores (not `api`, not
 `kibana_system`, which no human uses).
 
-**Changing one later:** type the new value into `modules.<module>.password`
-in `config.yaml` and run `sudo bash scripts/apply-passwords.sh`. For each
+**Changing one later** (the one way to set a password by hand): add
+`password: '<new>'` under that module in `config.yaml` and run
+`sudo bash scripts/apply-passwords.sh`. For each
 module with a value it sets the password inside the tool, updates the store,
 restarts what reads it (backend, Logstash, Kibana, Velociraptor), checks the
 logins, and puts everything back if any step fails. A line is blanked again
-only after its module succeeded; the script prints `changed` or
+only after its module succeeded, and removed at the end; the script prints `changed` or
 `reverted: <reason>` per module, never a value (or `FAILED, not fully put
 back: <reason>` when it could not confirm the old state -- check that tool,
 then re-run). Hangups and Ctrl-C are ignored while it runs, and a run cut off

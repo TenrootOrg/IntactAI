@@ -56,6 +56,9 @@ versions:
   backend_tusd:          'v2.10.1'
 YAML
     WORK="$(mktemp -d -p "$SCRIPT_DIR")"
+    # Pins land in the box's record now; its first write starts from the
+    # config.yaml versions: block above (an old box).
+    export INTACT_VERSIONS_STATE="$WORK/state-versions.yaml"
     mkdir -p "$WORK/intact-upgrade-t1/manifests"
     # The root manifest is whichever asset extracted last: here it disagrees
     # with the elk sidecar, which must win for elk.
@@ -69,7 +72,7 @@ JSON
     echo '{"versions": {"elk": "9.5.7"}}' > "$WORK/intact-upgrade-t1/manifests/elk.json"
     echo '{"versions": {"iris": "v2.4.29; rm -rf /"}}' > "$WORK/intact-upgrade-t1/manifests/iris.json"
 }
-_pin() { python3 -c "import yaml,sys; print(yaml.safe_load(open(sys.argv[1]))['versions'].get(sys.argv[2]))" "$CONFIG_FILE" "$1"; }
+_pin() { python3 -c "import yaml,sys; print(yaml.safe_load(open(sys.argv[1])).get(sys.argv[2]))" "$INTACT_VERSIONS_STATE" "$1"; }
 
 test_pins_follow_the_package_manifest() {
     _pin_setup
@@ -82,8 +85,8 @@ test_pins_follow_the_package_manifest() {
     assert_eq "$(_pin nginx)" "1.31.8-alpine" "the main nginx follows its image tar"
     assert_eq "$(_pin backend)" "intact-t0" "versions.backend is left to update_env_files"
     assert_eq "$(_pin iris)" "v2.4.29" "a value that is not a version is refused"
-    assert_eq "$(_pin timesketch_opensearch)" "None" "a sidecar key config.yaml does not have is not invented"
-    assert_eq "$(stat -c %i "$CONFIG_FILE")" "$inode" "config.yaml is edited in place (bind-mounted by inode)"
+    assert_eq "$(_pin timesketch_opensearch)" "None" "a sidecar key the box does not have is not invented"
+    assert_eq "$(stat -c %i "$CONFIG_FILE")" "$inode" "config.yaml is not touched (bind-mounted by inode)"
     assert_contains "$(cat "$LOGGED")" "versions.elk is '9.5.6' but the package carries 9.5.7" "each change is logged"
 }
 

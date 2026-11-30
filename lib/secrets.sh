@@ -4,8 +4,9 @@
 # WHERE THEY LIVE. Each module's passwords are in ONE private file,
 # modules/<module>/secrets/creds.env (0600 inside a 0700 dir, gitignored). That
 # file is the only copy on the box: compose loads it with env_file, so nothing
-# else has to be kept in step with it. config.yaml is input only -- whatever
-# the operator typed there is moved here and blanked. The tracked modules/*/.env
+# else has to be kept in step with it. Installs generate them; config.yaml holds
+# one only while scripts/apply-passwords.sh (or an old box's install or
+# upgrade) moves it here and takes the line out. The tracked modules/*/.env
 # files keep version pins and other non-secrets; a real password in a tracked
 # file is one `git commit -a` away from the public repo.
 #
@@ -106,6 +107,49 @@ secret_is_known_default() {
     local d
     for d in "${INTACT_KNOWN_DEFAULT_PASSWORDS[@]}"; do [[ "$1" == "$d" ]] && return 0; done
     return 1
+}
+
+# _admin_user_env <module> -- "<module dir> <KEY>": the rendered .env line that
+# holds the tool's admin login name (update_env_files writes it).
+_admin_user_env() {
+    case "$1" in
+        elk) echo "elk ELASTIC_USER" ;; timesketch) echo "timesketch TIMESKETCH_USER" ;;
+        velociraptor) echo "velociraptor VELOX_USER" ;; iris) echo "iris IRIS_ADM_USERNAME" ;;
+        volweb) echo "backend VOLWEB_USER" ;;
+    esac
+}
+
+# module_admin_user <module> -- the tool's admin login name. Usernames left
+# config.yaml (2026-11-30), but the tools' own databases already hold the name
+# a box was installed with, so an existing box must keep it: an old config.yaml
+# `id` while one is still there, else the name the box's .env already carries,
+# else the default. Velociraptor's API user is always `api`.
+module_admin_user() {
+    local m="$1" u="" f k
+    if [[ -n "${CONFIG_FILE:-}" && -r "$CONFIG_FILE" ]]; then
+        u="$(python3 - "$CONFIG_FILE" "$m" 2>/dev/null <<'PYID'
+import sys, yaml
+try:
+    d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
+except Exception:
+    sys.exit(0)
+for k in ("modules", sys.argv[2], "id"):
+    d = d.get(k) if isinstance(d, dict) else None
+if isinstance(d, str):
+    sys.stdout.write(d.strip())
+PYID
+)"
+    fi
+    if [[ -z "$u" ]] && read -r f k <<< "$(_admin_user_env "$m")" && [[ -n "$k" ]]; then
+        u="$(sed -n "s/^${k}=//p" "${SCRIPT_DIR}/modules/${f}/.env" 2>/dev/null | tail -1)"
+        # VolWeb: older releases seeded `tenroot` when no id was set and kept
+        # no record of it; a rendered volweb .env means that seeding happened.
+        [[ -z "$u" && "$m" == volweb && -f "${SCRIPT_DIR}/modules/volweb/.env" ]] && u=tenroot
+    fi
+    if [[ -z "$u" ]]; then
+        case "$m" in elk) u=elastic ;; iris) u=administrator ;; *) u='admin' ;; esac
+    fi
+    printf '%s' "$u"
 }
 
 secret_dir()  { printf '%s/modules/%s/secrets' "${SCRIPT_DIR}" "$1"; }

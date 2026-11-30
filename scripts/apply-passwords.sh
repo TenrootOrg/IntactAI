@@ -1,8 +1,12 @@
 #!/bin/bash
-# Change module passwords on a running box: the admin types them into
-# config.yaml, this applies them, then blanks those lines again.
+# Change module passwords on a running box -- the one way to set one by hand
+# (installs always generate them): the admin types them into config.yaml, this
+# applies them, then takes those lines out again.
 #
-#   1. put the new value in config.yaml as modules.<module>.password
+#   1. add the new value under the module in config.yaml:
+#        modules:
+#          iris:
+#            password: '<new value>'
 #      (elk, timesketch, velociraptor, iris, volweb, portainer)
 #   2. sudo bash scripts/apply-passwords.sh
 #
@@ -10,8 +14,9 @@
 # allow_weak_passwords: true relaxes it on a lab box), then creds_apply
 # (lib/credentials_apply.sh) sets it INSIDE the tool, stores it, recreates every
 # container that reads it, verifies -- and on any failure puts the old one back
-# everywhere. Each line is blanked only after its module changed; a refused or
-# reverted value stays for the admin to fix. Prints "changed", "reverted:
+# everywhere. Each line is blanked only after its module changed, and removed at
+# the end (config_strip_moved_fields); a refused or reverted value stays for the
+# admin to fix. Prints "changed", "reverted:
 # <reason>" or "FAILED, not fully put back: <reason>" per module, never a
 # value; exits 1 if any was not changed.
 #
@@ -71,9 +76,11 @@ for m in "${INTACT_CRED_MODULES[@]}"; do
 done
 trap - HUP INT TERM
 unset v
+# The blanked lines go (only lines whose value is empty or already stored).
+config_strip_moved_fields >>"$LOG_FILE" 2>&1 || true
 
 if (( ! any )); then
-    echo "No module password is set in config.yaml (modules.<module>.password); nothing to do."
+    echo "No module password is set in config.yaml (a password: line under modules.<module>); nothing to do."
     exit 0
 fi
 # The marker the dashboard warns from: machine-used values that are no longer

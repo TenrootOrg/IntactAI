@@ -1,4 +1,4 @@
-schema_version: 3
+schema_version: 4
 
 # Dashboard / API login — set up in the browser, not in this file.
 #
@@ -28,9 +28,9 @@ schema_version: 3
 first_login: true
 
 # LAB / DEV BOXES ONLY. true lets weak or publicly known passwords (e.g. 123123)
-# through: module passwords at install, the dashboard password at setup and
-# change, and it stops upgrades from rotating known passwords. Never turn it on
-# for a box anyone else can reach. Committing always resets it to false.
+# through: module passwords set with apply-passwords.sh, the dashboard password
+# at setup and change, and it stops upgrades from rotating known passwords. Never
+# turn it on for a box anyone else can reach. Committing always resets it to false.
 allow_weak_passwords: false
 
 domain: CHANGE-ME
@@ -102,20 +102,14 @@ options:
   # without reinstalling. Leave empty to stay anonymous.
   github_token: ''
 
-# Module passwords. Intact's one rule: 12+ characters with an uppercase letter,
-# a lowercase letter, a digit and a symbol (such as ! @ # % ^ & * + = ? ~); no
-# spaces, quotes (' " `), \ or $; starting with a letter or digit; never a
-# publicly known default. Every bundled tool accepts it. Keep the value inside
-# the single quotes: YAML reads : # & * ! [ { differently without them.
-# Leave empty: the installer asks (or generates one when there is no terminal),
-# stores it privately in modules/<module>/secrets/, and empties this line again.
-# This file is in a public repo, so a value left here is no secret.
-# `sudo scripts/show-credentials.sh` prints the stored ones.
+# Module logins are generated at install and kept in modules/<module>/secrets/:
+# `sudo scripts/show-credentials.sh` prints them. To change one, add
+# `password: '<new>'` under the module and run `sudo scripts/apply-passwords.sh`.
 modules:
   # CloudTrail — native AWS DFIR detection (CloudTrail events + SIGMA rules,
   # feeding the fusion engine). No container image and no release asset of its
   # own: its rules are the SigmaHQ release the backend image carries
-  # (versions.sigma_rules). ON by default; set false to turn AWS detection off.
+  # (sigma_rules in versions.yaml). ON by default; set false to turn AWS detection off.
   aws_sigma:
     enabled: true
   o365rc:
@@ -130,16 +124,10 @@ modules:
     enabled: true
   elk:
     enabled: true
-    id: elastic
-    # Elasticsearch: 6+ characters.
-    password: ''
     # Browser port for Kibana (served by nginx behind the Intact login).
     kibana_port: 5602
   iris:
     enabled: true
-    id: administrator #Cant be changed
-    # IRIS: 12+ with an uppercase letter, a lowercase letter and a digit.
-    password: ''
     # Browser port for IRIS (served by nginx behind the Intact login).
     port: 8444
   # Portainer — container infrastructure management UI. On by default: it is
@@ -149,25 +137,14 @@ modules:
   # and appears once the service reports healthy.
   portainer:
     enabled: true
-    id: admin
-    # Portainer: 12+, or the admin account is never created.
-    password: ''
     # Browser port for Portainer (served by nginx behind the Intact login).
     port: 9444
   timesketch:
     enabled: true
-    id: tenroot
-    # Timesketch: no rule of its own.
-    password: ''
     # Browser port for Timesketch (served by nginx behind the Intact login).
     port: 5443
   velociraptor:
-    api_id: api
     enabled: true
-    id: tenroot
-    # Velociraptor: no rule of its own. (The `api` user's password is generated
-    # and never shown; nothing needs it.)
-    password: ''
     # Port every Velociraptor agent connects to. It is baked into the agent
     # installers: changing it after agents are deployed cuts them off until
     # they are redeployed with the new installers.
@@ -178,133 +155,5 @@ modules:
   # also reads to call VolWeb's REST API.
   volweb:
     enabled: true
-    id: tenroot
-    # VolWeb: no rule of its own at seeding.
-    password: ''
     # Browser port for VolWeb (served by nginx behind the Intact login).
     port: 8002
-project_name: intact
-versions:
-  elk: '9.5.6'
-  iris: v2.4.29
-  plaso: '20261027'
-  portainer: '2.45.4'
-  timesketch: '20261014'
-  velociraptor: '0.77.4'
-  # Kept for older releases' packages and upgrade bookkeeping only: a release no
-  # longer ships an aws_sigma asset (its rules are in the backend image, see
-  # sigma_rules below), so an upgrade skips it as "not in this package".
-  aws_sigma: '2026.04'
-  # The SigmaHQ release tag (rYYYY-MM-01) baked into the backend image at build
-  # time (modules/backend/Dockerfile -> /app/sigma-rules). Powers AWS, Azure and
-  # attached log data alike, online and offline. Bump it and rebuild the image to
-  # refresh the rules; nothing is cloned at install time any more.
-  sigma_rules: 'r2026-07-01'
-  # Commit SHA for the google/dfiq clone bundled into the timesketch release
-  # asset (dfiq/dfiq-data.tar) and moved into modules/timesketch/config/dfiq
-  # at deploy time. Pinned to a commit, not "main", for the same reason
-  # sigma_rules is pinned to a tag: an unpinned floating ref would let
-  # bundled content silently drift between CI builds with no visible
-  # version change. Bump by resolving a new commit from
-  # https://github.com/google/dfiq/commits/main.
-  dfiq: 'f07e5f2a5255afda7be9d9de13300d3df12d15f8'
-  # Azure Unified Audit Log collection runs the DFIR-O365RC image
-  # (anssi/dfir-o365rc). Upstream only publishes ':latest' (no version tags),
-  # so we track latest — "upgrade" re-pulls the newest latest.
-  o365rc: 'latest'
-  # Legacy Velociraptor v0.7.x build for old Windows hosts (Server 2008 R2,
-  # Win 7) where the modern Go 1.22+ binary crashes with 0xc0000005. 0.7.1
-  # is the last 0.7.x release built with Go 1.20 and runs cleanly on those
-  # OSes. install.sh downloads this alongside the main binary so both the
-  # live-client (repack) and offline-collector flows can produce
-  # legacy-compatible installers without an internet round-trip at runtime.
-  # Set this to an empty string or remove the key to skip legacy downloads.
-  velociraptor_legacy: '0.7.1'
-  # VolWeb in-tree memory-forensics analysis stack (modules/volweb/).
-  # forensicxlab publishes versioned semver tags WITHOUT a `v` prefix
-  # (Docker Hub: forensicxlab/volweb-backend + forensicxlab/volweb-frontend
-  # — current latest = 3.16.0 pushed 2026-03-20). Backend + frontend
-  # release in lockstep so a SINGLE pin drives both (same pattern as
-  # IRIS, where `iris: v2.4.27` drives 4 containers).
-  volweb: '3.16.0'
-  # Backend runtime image tag (Wave F: intact-backend:<this value>). Set this
-  # to match the RELEASE NAME when cutting a release (e.g. 'intact-20260713'),
-  # same convention as every other module pin above; 'development' on dev
-  # branches/boxes. install/upgrade stamp it into BACKEND_VERSION (backend/.env)
-  # and the intact upgrade uses it to detect + apply an image swap on a
-  # Full-mode release (services/upgrade/intact.py: backend_target_tag,
-  # backend_full_mode, ensure_backend_runtime_image).
-  #
-  # It ALSO still serves its original role as a SAFETY KEY: the intact
-  # upgrade's version-writeback runs in the OLD (pre-restart) process during
-  # Phase 1, and an older release's writeback regex spins forever (100% CPU,
-  # wedges the whole backend) if it can't find this key in the `versions:`
-  # block. The pre-prepare merge injects this key before that writeback runs,
-  # so the key being present keeps every release's writeback safe. (The
-  # current regex also fails fast on a missing key —
-  # services/upgrade/base.set_module_version_in_config — but this protects
-  # the OLD code we can't change in an already-deployed release.)
-  backend: 'intact-20261118'
-
-  # Presidio PII NER image (modules/presidio). Its own module and release asset,
-  # always installed (no modules.presidio flag) — built by CI as
-  # intact-presidio:<this>, with the spaCy model baked in, so it needs no internet.
-  # NOT a long-running service: the backend runs it ON DEMAND like plaso (active
-  # only while a report is being masked, then it stops itself when idle).
-  # Pinned to PRESIDIO'S OWN version (presidio-analyzer), like plaso/elk/portainer
-  # track their upstream versions — not the release tag (that is only for `backend`,
-  # which is our code). Bump when the presidio-analyzer pin in modules/presidio/
-  # requirements.txt moves.
-  presidio: '2.2.366'
-  # Which spaCy model CI bakes into the image (no GPU anywhere, so the transformer
-  # model is not an option). lg = best recall, ~740MB RAM; md = lighter (~360MB),
-  # same result on typical payloads — switch to md for 16GB boxes. Its version
-  # tracks spaCy; the model NAME is the pin here.
-  presidio_model: 'en_core_web_lg'
-
-  # ── External sidecar pins (postgres / opensearch / redis / nginx / rabbitmq) ──
-  # 2026-06-14 refactor: these used to be scraped live from each
-  # module's upstream docker-compose at the pinned primary version,
-  # via services/upgrade/transitive_resolver.py + an in-memory + disk
-  # cache layer + a TRANSITIVE_DEFAULTS fallback table. That whole
-  # chain is gone now — the live scrape produced silent drift between
-  # install and upgrade (an operator hit it 2026-06-14: install used
-  # postgres:15 from the compose default, upgrade scraped upstream's
-  # postgres:13.0-alpine pin, postgres-13 then refused to start
-  # against postgres-15 data). Single source of truth = these lines.
-  # Naming convention: `<module>_<sidecar>` — read by
-  # services/upgrade/package.py:get_transitive_tag and stamped into
-  # each module's modules/<module>/.env before its docker compose up.
-  # To bump any sidecar: edit the value here, then re-run the module's
-  # install/upgrade flow. Both online + offline (air-gap) paths read
-  # the SAME entries via the bundled manifest.
-  # ⚠ Timesketch ↔ OpenSearch coupling — bump together, OpenSearch FIRST.
-  # (ref: https://github.com/google/timesketch/releases)
-  #   Timesketch 20260611+ requires OpenSearch >= 2.19.5 (native wildcard field
-  #   mapping). 20260617 adds: hosts already on OpenSearch 3.x must be >= 3.7.0.
-  #   This 2.19.5 pin satisfies 20260617 on the 2.x line.
-  # OpenSearch is always upgraded + made healthy BEFORE the Timesketch web/worker
-  # containers — `modules/timesketch/docker-compose.yaml` declares
-  # `timesketch-web depends_on timesketch-opensearch: service_healthy` — so the
-  # ordering holds automatically on online upgrade, offline upgrade, AND offline
-  # install (all run the same `docker compose up`). A 2.x -> 3.x jump is a MAJOR
-  # OpenSearch upgrade (reindex / rolling) — don't just swap the tag.
-  timesketch_opensearch: '2.19.5'
-  timesketch_postgres:   '13.0-alpine'
-  timesketch_redis:      '7.2.11-alpine'
-  timesketch_nginx:      '1.25.5-alpine-slim'
-  iris_rabbitmq:         '3-management-alpine'
-  # Main reverse-proxy nginx (modules/nginx/, the intact_nginx container). Was a
-  # floating `nginx:alpine` default — pinned so install/upgrade are reproducible.
-  # Independent from timesketch_nginx above (separate container + .env); pin each
-  # to the version IT was tested with, not a shared one. Stock nginx alpine tag.
-  nginx:                 '1.31.9-alpine'
-  # tusd resumable-upload sidecar (intact_tusd in the backend compose). Pinned
-  # here so install/upgrade drive one reproducible tag; a bump recreates the
-  # container (docker restart alone keeps the old image). Docker Hub:
-  # tusproject/tusd.
-  backend_tusd:          'v2.10.2'
-  volweb_postgres:       '14.1'
-  # Was floating '7' — pinned to the exact patch (debian variant, matches the
-  # currently-deployed redis:7). Reproducible; bump deliberately.
-  volweb_redis:          '7.4.9'

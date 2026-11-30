@@ -29,7 +29,7 @@ _setup() {  # _setup "<yaml under modules:>" -- an argument, not a pipe: a piped
     } > "$CONFIG_FILE"
     # No docker data anywhere unless a test says otherwise.
     docker() { [[ "$*" == "volume inspect"* ]] && return 1; return 0; }
-    _cred_have_tty() { return 1; }
+    export INTACT_VERSIONS_STATE="$WORK/data/state/versions.yaml"
 }
 _all_blank() {
     cat <<'Y'
@@ -60,7 +60,7 @@ _all_blank() {
     password: ''
 Y
 }
-trap '[[ -n "$WORK" ]] && rm -rf "$WORK"; rm -f "${STUB_LOG}"' EXIT
+trap '[[ -n "$WORK" ]] && rm -rf "$WORK"; rm -f "${STUB_LOG:-}"' EXIT
 
 test_nothing_set_generates_a_good_password_for_every_module() {
     _setup "$(_all_blank)"
@@ -111,23 +111,12 @@ test_stored_value_is_kept_and_a_different_config_value_stops() {
     assert_not_contains "$(cat "$CONFIG_FILE")" "Kept1Password22" "blanked"
 }
 
-test_prompt_typed_twice_rejects_weak_then_accepts() {
+# No prompt any more (2026-11-30): even on a terminal every password is generated.
+test_a_terminal_is_never_asked() {
     _setup "$(_all_blank)"
-    _cred_have_tty() { return 0; }
-    # iris prompt: weak, then good twice; every other enabled module: Enter.
-    # Order of prompts follows INTACT_CRED_MODULES (volweb is disabled).
-    printf '\n\n\nshort\nGood1Password33!\nGood1Password33!\n\n' | ensure_module_credentials >/dev/null 2>&1
-    assert_eq "$(cred_get iris)" "Good1Password33!" "typed value stored after a refusal"
-    assert_true secret_check "$(cred_get portainer)"
-    assert_true secret_check "$(cred_get elk)"
-}
-
-test_prompt_mismatch_asks_again() {
-    _setup "$(_all_blank)"
-    _cred_have_tty() { return 0; }
-    printf 'Good1Password33!\nGood1Password34!\nGood1Password35!\nGood1Password35!\n\n\n\n\n' \
-        | ensure_module_credentials >/dev/null 2>&1
-    assert_eq "$(cred_get elk)" "Good1Password35!" "second, matching pair wins"
+    assert_true ensure_module_credentials
+    assert_true secret_check "$(cred_get iris)"
+    assert_false declare -F _cred_prompt
 }
 
 test_elasticsearch_with_data_keeps_the_old_password() {
@@ -417,6 +406,99 @@ test_es_curl_keeps_the_password_out_of_argv() {
     unset -f curl
     assert_contains "$out" 'STDIN:user = "elastic:Abc123Def456Ghi"' "credentials on stdin"
     assert_not_contains "$(grep ARGV <<< "$out")" "Abc123" "not in argv"
+}
+
+# --- usernames (module_admin_user) and config_strip_moved_fields ---------------
+
+_envs() {  # the rendered .env files an old box has
+    mkdir -p "$WORK"/modules/{elk,timesketch,velociraptor,iris,backend}
+    printf 'ELASTIC_USER=elastic\n' > "$WORK/modules/elk/.env"
+    printf 'TIMESKETCH_USER=tenroot\n' > "$WORK/modules/timesketch/.env"
+    printf 'VELOX_USER=tenroot\nVELOX_USER_2=api\n' > "$WORK/modules/velociraptor/.env"
+    printf 'IRIS_ADM_USERNAME=administrator\n' > "$WORK/modules/iris/.env"
+    printf 'BACKEND_VERSION=x\n' > "$WORK/modules/backend/.env"
+}
+
+test_admin_user_comes_from_config_then_env_then_default() {
+    _setup "$(_all_blank | sed 's/^    id: tenroot$/    id: bob/')"
+    assert_eq "$(module_admin_user timesketch)" "bob" "an old config.yaml id wins"
+    sed -i '/^    id:/d' "$CONFIG_FILE"
+    assert_eq "$(module_admin_user timesketch)" "admin" "nothing anywhere: the default"
+    assert_eq "$(module_admin_user elk)" "elastic"
+    assert_eq "$(module_admin_user iris)" "administrator"
+    assert_eq "$(module_admin_user portainer)" "admin"
+    _envs
+    assert_eq "$(module_admin_user timesketch)" "tenroot" "the name the box's .env carries"
+    assert_eq "$(module_admin_user velociraptor)" "tenroot"
+    assert_eq "$(module_admin_user volweb)" "admin" "a VolWeb never seeded: the default"
+    mkdir -p "$WORK/modules/volweb"; : > "$WORK/modules/volweb/.env"
+    assert_eq "$(module_admin_user volweb)" "tenroot" "an old release seeded tenroot"
+    printf 'VOLWEB_USER=carol\n' >> "$WORK/modules/backend/.env"
+    assert_eq "$(module_admin_user volweb)" "carol" "the recorded VolWeb name"
+}
+
+test_strip_takes_out_the_moved_fields_and_keeps_every_name() {
+    _setup "$(_all_blank | sed -e 's/^    id: tenroot$/    id: bob/' \
+                                -e "/^  elk:/a\\    # Elasticsearch: 6+ characters." )"
+    sed -i 's/^versions:$/project_name: intact\nversions:\n  # a pin comment\n  velociraptor: 0.77.3/' "$CONFIG_FILE"
+    printf '# about data_path\ndata_path: ""\n' >> "$CONFIG_FILE"
+    _envs
+    ensure_module_credentials >/dev/null 2>&1
+    local m before=() ino; ino="$(stat -c %i "$CONFIG_FILE")"
+    for m in elk timesketch velociraptor iris volweb portainer; do before+=("$(module_admin_user "$m")"); done
+    assert_true config_strip_moved_fields
+    local c; c="$(cat "$CONFIG_FILE")"
+    for m in "    id:" api_id "password:" project_name "versions:" "a pin comment"; do
+        assert_not_contains "$c" "$m" "gone: $m"
+    done
+    assert_contains "$c" "# top comment" "other comments kept"
+    assert_contains "$c" "# Elasticsearch: 6+ characters." "a comment not right above a moved key stays"
+    assert_contains "$c" "# about data_path"$'\n''data_path: ""' "the next key keeps its comment"
+    assert_eq "$(stat -c %i "$CONFIG_FILE")" "$ino" "in place (bind-mounted by inode)"
+    local i=0
+    for m in elk timesketch velociraptor iris volweb portainer; do
+        assert_eq "$(module_admin_user "$m")" "${before[$i]}" "$m keeps its login name"; i=$((i + 1))
+    done
+    assert_eq "$(module_admin_user timesketch)" "bob" "moved into the .env"
+    assert_eq "$(read_config "['versions']['elk']")" "9.5.6" "versions now in the record"
+    assert_eq "$(read_config "['versions']['velociraptor']")" "0.77.3"
+    local again; again="$(cat "$CONFIG_FILE")"
+    assert_true config_strip_moved_fields
+    assert_eq "$(cat "$CONFIG_FILE")" "$again" "idempotent"
+}
+
+# A value typed for apply-passwords.sh and not applied yet is the admin's only
+# copy: it stays. One equal to the stored value goes.
+test_strip_keeps_a_password_that_is_not_stored() {
+    _setup "$(_all_blank)"
+    _envs
+    ensure_module_credentials >/dev/null 2>&1
+    sed -i "/^  iris:/,/password/ s/password: ''/password: 'New1Iris2Value3!'/" "$CONFIG_FILE"
+    sed -i "/^  elk:/,/password/ s/password: ''/password: '$(cred_get elk)'/" "$CONFIG_FILE"
+    assert_true config_strip_moved_fields
+    assert_eq "$(_config_password_raw iris password)" "New1Iris2Value3!" "unapplied value kept"
+    assert_eq "$(_config_password_raw elk password)" "" "stored value removed"
+}
+
+test_update_env_files_records_the_volweb_user() {
+    _setup "$(_all_blank)"
+    _envs
+    _stamp_host_codex_paths() { :; }
+    update_env_files >/dev/null 2>&1
+    assert_contains "$(cat "$WORK/modules/backend/.env")" "VOLWEB_USER=tenroot" "old box: config.yaml's id"
+    assert_contains "$(cat "$WORK/modules/velociraptor/.env")" "VELOX_USER_2=api"
+}
+
+test_install_seeds_versions_early_and_strips_after_env_files() {
+    local f=../install.sh c s e u x
+    c="$(grep -n '^    check_config$' "$f" | cut -d: -f1)"
+    s="$(grep -n '^    versions_seed_from_release || exit 1$' "$f" | cut -d: -f1)"
+    e="$(grep -n '^    ensure_module_credentials || exit 1' "$f" | cut -d: -f1)"
+    u="$(grep -n '^    update_env_files$' "$f" | cut -d: -f1)"
+    x="$(grep -n '^    config_strip_moved_fields' "$f" | cut -d: -f1)"
+    [[ -n "$s" && "$s" -gt "$c" && "$s" -lt "$(grep -n 'print_installation_config_summary$' "$f" | cut -d: -f1)" ]] \
+        || _fail "versions_seed_from_release must run right after check_config"
+    [[ -n "$x" && "$x" -gt "$u" && "$x" -gt "$e" ]] || _fail "strip only after passwords and usernames are stored"
 }
 
 run_all_tests
