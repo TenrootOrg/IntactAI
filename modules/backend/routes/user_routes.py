@@ -184,6 +184,8 @@ def clear_sign_in_lock():
     if kind not in ('address', 'address_user', 'account'):
         return jsonify({'error': 'kind must be address, address_user or account'}), 400
     ok = auth.clear_lock(kind, d.get('address'), d.get('user'))
-    auth.audit('sign_in_lock_cleared', request, username_value=_actor()['username'],
+    # users.caller_name, not the session: an API-token caller (or the box itself)
+    # has no browser session, and auditing must never fail the unlock.
+    auth.audit('sign_in_lock_cleared', request, username_value=users.caller_name(session),
                target=d.get('user'), lock_kind=kind, lock_address=d.get('address'))
     return jsonify({'success': True, 'cleared': ok})

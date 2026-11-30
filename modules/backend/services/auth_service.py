@@ -765,9 +765,10 @@ def lock_state() -> list:
     with _attempt_lock:
         for key, e in _clients.items():
             addr, _, name = key.partition("|")
-            fails = (e["failed"] % LOCKOUT_THRESHOLD) if "|" in key else \
-                sum(1 for t in e.get("window", ()) if now - t <= ADDRESS_LOCK_WINDOW)
             left = max(0.0, e["lock_until"] - now)
+            # A locked pair shows what locked it, not the count restarted at the lock.
+            fails = ((e["failed"] % LOCKOUT_THRESHOLD) or (LOCKOUT_THRESHOLD if left else 0)) if "|" in key \
+                else sum(1 for t in e.get("window", ()) if now - t <= ADDRESS_LOCK_WINDOW)
             if left or fails:
                 out.append({"kind": "address_user" if "|" in key else "address", "address": addr,
                             "user": name or None, "failures": fails,
