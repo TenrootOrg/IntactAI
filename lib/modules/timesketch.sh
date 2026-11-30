@@ -59,7 +59,7 @@ ${YELLOW}TimeSketch container modification — expected, by design${NC}
 # behaviour, where a failed user-creation does not fail the deploy, it just
 # skips the DFIQ/timeout niceties that used to be gated on it.
 create_timesketch_admin_user() {
-    local ts_user=$(read_config "['modules']['timesketch']['id']")
+    local ts_user=$(module_admin_user timesketch)
     ensure_module_credentials timesketch || return 1
     local ts_pass
     ts_pass="$(cred_get timesketch)" || { log_error "  No stored Timesketch password"; return 1; }
@@ -477,7 +477,7 @@ deploy_timesketch() {
         # definition); ts_user is re-read here rather than carried in a
         # variable from before the extraction, since that variable no
         # longer exists in this scope.
-        local ts_user_for_msg; ts_user_for_msg=$(read_config "['modules']['timesketch']['id']")
+        local ts_user_for_msg; ts_user_for_msg=$(module_admin_user timesketch)
         log_error "  TimeSketch user '${ts_user_for_msg}' creation FAILED"
         log_error "  Manual fix: docker exec intact_timesketch_web tsctl create-user ${ts_user_for_msg}   (password: sudo bash scripts/show-credentials.sh)"
         log_error "  Then verify:  docker exec intact_timesketch_postgres psql -U timesketch -d timesketch -c 'SELECT id, username FROM \"user\";'"

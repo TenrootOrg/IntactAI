@@ -429,7 +429,11 @@ test_apply_passwords_changes_only_what_config_yaml_names_and_blanks_only_those()
     assert_eq "$(cat "$T/ts_pw")" "New1Sketch2x!"
     assert_eq "$(_config_password_raw timesketch password)" "" "applied: blanked"
     assert_eq "$(_config_password_raw portainer password)" "New1Portainer2x!" "reverted: left for the admin to fix"
-    assert_contains "$(cat "$CONFIG_FILE")" "# Elasticsearch: 6+ characters" "comments kept"
+    # The applied and empty lines are taken out at the end, with the comment
+    # right above them; the reverted one stays.
+    assert_not_contains "$(sed -n '/^  timesketch:/,/^  [a-z]*:$/p' "$CONFIG_FILE")" "password" "applied: line removed"
+    assert_not_contains "$(cat "$CONFIG_FILE")" "# Elasticsearch: 6+ characters" "its comment went with the empty elk line"
+    assert_contains "$(cat "$CONFIG_FILE")" "allow_weak_passwords: false" "the rest kept"
     assert_eq "$(stat -c %i "$CONFIG_FILE")" "$ino" "in place (the backend mounts config.yaml by inode)"
     assert_eq "$(secret_get elk ELASTIC_PASSWORD)" "Old1Elastic!"
     local logs; logs="$(cat "$SCRIPT_DIR"/apply-passwords_*.log)"

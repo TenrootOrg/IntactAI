@@ -5,8 +5,9 @@
 #   sudo bash scripts/show-credentials.sh
 #
 # The stores (modules/<module>/secrets, see lib/secrets.sh) are the only copy
-# of these passwords -- config.yaml is blanked at install -- so this is how an
-# operator reads one back after the install's one-time display. Root only: the
+# of these passwords -- installs generate them, config.yaml holds none -- so this
+# is how an operator reads one back after the install's one-time display. The
+# user column comes from module_admin_user (lib/secrets.sh). Root only: the
 # stores are 0600/0700, and a non-root run would print a silently partial table.
 # Velociraptor's `api` user and Elasticsearch's kibana_system are machine-only
 # and never listed (credential_lines in lib/config.sh).

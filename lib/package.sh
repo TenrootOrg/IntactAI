@@ -106,7 +106,7 @@ stage_dfiq_from_package() {
 #
 # Sets INTACT_PKG_BACKEND_TAG (best-effort) to the backend image tag this
 # package actually shipped, so the caller can correct a stale
-# config.yaml versions.backend rather than trust it -- see lib/config.sh and
+# versions.backend pin rather than trust it -- see lib/config.sh and
 # lib/modules/backend.sh:deploy_backend.
 # Stage the package's Velociraptor binaries into the image build context
 # (modules/velociraptor/clients/...) with the .version sidecars
@@ -126,7 +126,7 @@ _pkg_stage_velociraptor_build() {
         vver="$(sed -n 's/^velociraptor-v\(.*\)-linux-amd64\(-musl\)\{0,1\}$/\1/p' <<< "$vfile")"
         local expect_ver; expect_ver="$(read_config "['versions']['velociraptor']" 2>/dev/null)"
         if [[ -n "$expect_ver" && "$expect_ver" != "$vver" ]]; then
-            log_warn "  Bundled Velociraptor client is v${vver} but config.yaml pins v${expect_ver}"
+            log_warn "  Bundled Velociraptor client is v${vver} but this box pins v${expect_ver}"
         fi
         mkdir -p "${velo_dir}/clients/linux" "${velo_dir}/clients/mac" "${velo_dir}/clients/windows"
         local _pairs=(
@@ -215,16 +215,16 @@ for e in (json.load(open(sys.argv[1])).get("assets") or {}).values():
     return 0
 }
 
-# An air-gapped tree's config.yaml is whatever was unpacked with it; the images
+# An air-gapped tree's version pins are whatever was unpacked with it; the images
 # are what the PACKAGE carries. One pin off and compose, under --pull never,
 # stops with "No such image". So the package's manifest wins for every pin it
 # states, as update_env_files already does for versions.backend
 # (INTACT_PKG_BACKEND_TAG) -- which is why `intact` is left to it here.
 # Sidecar pins (manifest transitive_versions, and the tusd / main nginx tags
-# that only the image tar names carry) are corrected only where config.yaml
-# already has the key: their names are derived, and a derived name must not
+# that only the image tar names carry) are corrected only where the box's record
+# (data/state/versions.yaml, see _pin_module_version) already has the key: their names are derived, and a derived name must not
 # invent one. Values are checked against a plain version shape, because they
-# come off a USB stick and go into config.yaml.
+# come off a USB stick and go into that record.
 _pkg_pin_versions_from_manifest() {
     local work="$1" kind key val cur n=0
     # The upgrade plan's comparator, read from plan.sh rather than copied so the
@@ -245,7 +245,7 @@ _pkg_pin_versions_from_manifest() {
             log_warn "  the package carries ${key} ${val}, older than this box's ${cur} — keeping ${cur}"
             continue
         fi
-        log_warn "  config.yaml versions.${key} is '${cur:-unset}' but the package carries ${val} — pinning the package's"
+        log_warn "  versions.${key} is '${cur:-unset}' but the package carries ${val} — pinning the package's"
         _pin_module_version "$key" "$val" && n=$((n + 1))
     done < <(python3 -c '
 import glob, json, os, re, sys
@@ -274,7 +274,7 @@ for p, m in mans:
         put("mod", k, v)
     c = m.get("contents") or {}
     # Keyed by env var (POSTGRES_VERSION) or dep name (postgres); the CI
-    # packager has emitted both. config.yaml says <module>_<dep>, backend_tusd.
+    # packager has emitted both. The pins say <module>_<dep>, backend_tusd.
     for mod, deps in (c.get("transitive_versions") or {}).items():
         pre = "backend" if mod in ("backend", "intact") else mod
         for d, v in (deps or {}).items():
@@ -289,7 +289,7 @@ for p, m in mans:
 for k, (kind, v) in sorted(out.items()):
     print("%s|%s|%s" % (kind, k, v))
 ' "$work" 2>/dev/null)
-    (( n > 0 )) && log_info "  ${n} version pin(s) in config.yaml now match the package"
+    (( n > 0 )) && log_info "  ${n} version pin(s) now match the package"
     return 0
 }
 
@@ -573,7 +573,7 @@ for img in sorted(set(owner) | set(size)):
             local ref; ref="$(sed -n 's/^Loaded image: //p' "$load_log" | tail -1)"
             log_success "  [${img_i}/${img_total}] ${display} — ${ref:-loaded} ($(_human_size "$pkg_size"), ${RUN_HEARTBEAT_ELAPSED:-?}s)"
             # Capture what the package actually shipped as the backend image,
-            # so the caller can correct a stale config.yaml versions.backend
+            # so the caller can correct a stale versions.backend
             # instead of trusting it (see lib/config.sh + lib/modules/backend.sh).
             if [[ -z "$INTACT_PKG_BACKEND_TAG" && "$base" == intact-backend-*.tar ]]; then
                 if [[ -n "$ref" && "$ref" == intact-backend:* ]]; then

@@ -377,7 +377,7 @@ enforce_iris_admin_password() {
     fi
 
     local iris_user iris_pass
-    iris_user=$(read_config "['modules']['iris']['id']"); [[ -z "$iris_user" ]] && iris_user="administrator"
+    iris_user=$(module_admin_user iris)
     if ! iris_pass="$(cred_get iris)"; then
         log_warn "  No stored IRIS password — skipping admin-password enforcement"
         return 0

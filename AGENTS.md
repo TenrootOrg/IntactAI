@@ -29,12 +29,12 @@ list. Removing them breaks fresh installs.
 
 ### Why these files hold no passwords (and still must not be deleted)
 
-The repo ships every password EMPTY: the module `password:` lines in
-`config.yaml` and every `*PASSWORD*` value in the tracked
-`modules/*/.env` files. The installer asks the operator for each one
-(or generates it when there is no terminal), stores it per box in
+The repo ships no password: `config.yaml` has no module `password:`
+lines and every `*PASSWORD*` value in the tracked `modules/*/.env` files
+is empty. The installer generates each one and stores it per box in
 `modules/<module>/secrets/` (0700 dir, 0600 files, gitignored, never
-tracked) and blanks `config.yaml` again. `docs/SECRETS.md` has the
+tracked); an old box's `config.yaml` value is moved there and the line
+taken out. `docs/SECRETS.md` has the
 table of where each one lives; `sudo scripts/show-credentials.sh`
 prints them.
 

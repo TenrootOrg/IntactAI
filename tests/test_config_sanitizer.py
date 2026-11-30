@@ -202,6 +202,19 @@ def test_data_path_cleared():
     check("empty data_path untouched", "data_path" not in changed, out)
 
 
+def test_new_shape_gets_no_fields_back():
+    """config.yaml lost versions, ids and passwords (2026-11-30): the hook still
+    resets the operator values and never writes a moved field back."""
+    text = open(os.path.join(_ROOT, "config.yaml"), encoding="utf-8").read()
+    live = (text.replace("first_login: true", "first_login: false")
+                .replace("domain: CHANGE-ME", "domain: 10.1.2.3")
+                .replace("github_token: ''", "github_token: 'ghp_live'"))
+    out, changed = S.sanitize_main_config(live)
+    check("new shape sanitizes back to the template", out == text, sorted(changed))
+    for gone in ("versions:", "project_name", " id:", "api_id", "password:"):
+        check(f"no {gone!r} added", gone not in out.replace("`password:", ""))
+
+
 def test_first_login_forced_true():
     text = "first_login: false\n"
     out, changed = S.sanitize_main_config(text)
