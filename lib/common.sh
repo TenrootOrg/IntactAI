@@ -24,6 +24,12 @@ INTACT_MIN_DOCKER_VERSION="${INTACT_MIN_DOCKER_VERSION:-20.10}"   # hard floor: 
 INTACT_REC_DOCKER_VERSION="${INTACT_REC_DOCKER_VERSION:-24.0}"    # recommended
 INTACT_SUPPORTED_UBUNTU="${INTACT_SUPPORTED_UBUNTU:-20.04 22.04 24.04}"
 
+# Key type of every certificate the appliance makes itself (shared nginx TLS
+# cert, IRIS root CA, Azure app cert). One place on purpose: the move to
+# post-quantum certificates (ML-DSA, once browsers accept them; NIST deprecates
+# RSA-2048 by 2030) is then one change here. docs/CRYPTO_POST_QUANTUM.md.
+INTACT_CERT_KEY="${INTACT_CERT_KEY:-rsa:2048}"
+
 # Module tracking arrays
 FAILED_MODULES=()
 SUCCEEDED_MODULES=()

@@ -125,7 +125,7 @@ _u_ensure_nginx_cert() {
     [[ -n "$domain" ]] || domain=localhost
 
     log_info "  generating shared Nginx TLS cert for domain: ${domain}"
-    openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+    openssl req -x509 -nodes -days 365 -newkey "${INTACT_CERT_KEY:-rsa:2048}" \
         -keyout "$key" -out "$crt" \
         -subj "/CN=${domain}/O=Intact.AI/C=US" 2>/dev/null || {
         log_error "  openssl failed to generate ${crt#${SCRIPT_DIR}/}"

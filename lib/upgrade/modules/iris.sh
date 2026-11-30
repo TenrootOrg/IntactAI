@@ -184,7 +184,7 @@ ensure_iris_web_cert() {
     fi
 
     if [[ ! -f "${certdir}/rootCA/irisRootCACert.pem" ]]; then
-        openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+        openssl req -x509 -nodes -days 3650 -newkey "${INTACT_CERT_KEY:-rsa:2048}" \
             -keyout "${certdir}/rootCA/irisRootCAKey.pem" \
             -out "${certdir}/rootCA/irisRootCACert.pem" \
             -subj '/CN=IRIS Root CA/O=Intact.AI/C=US' >>"${LOG_FILE:-/dev/null}" 2>&1 \

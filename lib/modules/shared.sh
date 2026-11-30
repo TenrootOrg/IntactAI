@@ -141,7 +141,7 @@ generate_certificates() {
     if [[ ! -f "$nginx_ssl/nginx-cert.crt" || "${FORCE_CERT_REGEN:-0}" == "1" ]]; then
         log_info "  Generating Nginx SSL certificate for domain: $domain"
         log_info "    subjectAltName: $san"
-        openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+        openssl req -x509 -nodes -days 365 -newkey "${INTACT_CERT_KEY:-rsa:2048}" \
             -keyout "$nginx_ssl/nginx-cert.key" \
             -out "$nginx_ssl/nginx-cert.crt" \
             -addext "subjectAltName=${san}" \
@@ -168,7 +168,7 @@ generate_certificates() {
         mkdir -p "$iris_ca"
         if [[ ! -f "$iris_ca/irisRootCACert.pem" ]]; then
             log_info "  Generating IRIS Root CA..."
-            openssl req -x509 -nodes -days 3650 -newkey rsa:2048 \
+            openssl req -x509 -nodes -days 3650 -newkey "${INTACT_CERT_KEY:-rsa:2048}" \
                 -keyout "$iris_ca/irisRootCAKey.pem" \
                 -out "$iris_ca/irisRootCACert.pem" \
                 -subj "/CN=IRIS Root CA/O=Intact.AI/C=US" 2>/dev/null

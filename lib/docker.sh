@@ -1229,7 +1229,7 @@ generate_azure_certificate() {
     mkdir -p "$cert_dir"
 
     # Generate self-signed cert (RSA 2048, valid 2 years)
-    openssl req -x509 -newkey rsa:2048 \
+    openssl req -x509 -newkey "${INTACT_CERT_KEY:-rsa:2048}" \
         -keyout /tmp/azure_key.pem -out /tmp/azure_cert.pem \
         -days 730 -nodes -subj "/CN=Intact.AI-Intact.AI-DFIR" 2>> "$LOG_FILE"
 
