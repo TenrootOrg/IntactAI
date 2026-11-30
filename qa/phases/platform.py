@@ -478,7 +478,7 @@ def register(runner, cfg):
         """Put back the pin the installer deliberately corrects away.
 
         The workflow builds intact-backend:ref-<sha> and points
-        config.yaml versions.backend at it, on the reasoning that
+        versions.backend at it, on the reasoning that
         deploy_backend uses whatever BACKEND_VERSION names. That reasoning was
         sound and the result was still wrong: when a release package ships a
         backend image, lib/config.sh overrides the pin with the package's tag
@@ -494,9 +494,11 @@ def register(runner, cfg):
         Both files, because they have different jobs. modules/backend/.env is
         what compose actually reads -- the service is
         `image: intact-backend:${BACKEND_VERSION:?...}` -- so nothing changes
-        without it. config.yaml is the source update_env_files rewrites .env
-        FROM, so leaving it stale would have the next install or upgrade undo
-        this silently.
+        without it. The box's versions.backend (data/state/versions.yaml, set
+        through lib/config.sh:_pin_module_version -- it was config.yaml's
+        versions block until the pins left config.yaml) is the source
+        update_env_files rewrites .env FROM, so leaving it stale would have the
+        next install or upgrade undo this silently.
 
         (An earlier draft of this said the box converges by itself because
         app.py calls self_heal_backend_swap() on every boot. That claim comes
@@ -550,10 +552,13 @@ def register(runner, cfg):
         root = cfg.repo_dir or REPO_DIR
 
         # Both surfaces, or they disagree and the box oscillates: .env drives
-        # compose, config.yaml drives the backend's own self-heal on boot.
-        shell.sudo(["sed", "-i",
-                    f"s|^  backend:.*|  backend: '{tag}'|",
-                    os.path.join(root, "config.yaml")],
+        # compose, the box record drives the backend's own self-heal on boot.
+        # Written through the one writer the installer uses, not by hand.
+        shell.sudo(["bash", "-c",
+                    'source "$1/lib/common.sh" && source "$1/lib/config.sh" '
+                    '&& CONFIG_FILE="$1/config.yaml" LOG_FILE=/dev/null '
+                    '_pin_module_version backend "$2"',
+                    "_", root, tag],
                    cfg.sudo_password, tl=tl, stage="backend_under_test")
         shell.sudo(["sed", "-i",
                     f"s|^BACKEND_VERSION=.*|BACKEND_VERSION={tag}|",

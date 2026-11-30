@@ -82,23 +82,24 @@ else
 fi
 
 # The cache holds the PUBLISHED release's module images. When this checkout's
-# config.yaml pins newer ones, the package silently carries the old images and
+# versions.yaml pins newer ones, the package silently carries the old images and
 # an offline install dies with "No such image: ...:9.5.6" (2026-11-16). Stop
 # before the slow intact build rather than ship a package that cannot install.
 _pin_idx="$CACHE_DIR/.pin-check.index.json"
 tar -xOf "$CACHE_TAR" "$TAG.index.json" > "$_pin_idx" || {
     err "could not read $TAG.index.json from $CACHE_TAR"; exit 1; }
 set +e
-# HEAD's config.yaml, not the working file: that is the one step 2 stages and
-# packages (see the staging note below).
+# HEAD's versions.yaml, not the working file: a tracked file edited here is
+# staged as committed, so HEAD's is the one step 2 packages (see the staging
+# note below).
 _pin_drift="$(python3 "$REPO_DIR/scripts/dev/check_cached_pins.py" \
-    "$_pin_idx" <(git -C "$REPO_DIR" show HEAD:config.yaml) "$CACHED_MODULES" 2>&1)"
+    "$_pin_idx" <(git -C "$REPO_DIR" show HEAD:versions.yaml) "$CACHED_MODULES" 2>&1)"
 _pin_rc=$?
 set -e
 rm -f "$_pin_idx"
 if [ "$_pin_rc" -eq 3 ]; then
     _drifted="$(printf '%s\n' "$_pin_drift" | cut -d: -f1 | paste -sd, -)"
-    err "the cached $TAG bundle is not at this checkout's config.yaml pins:"
+    err "the cached $TAG bundle is not at this checkout's versions.yaml pins:"
     printf '%s\n' "$_pin_drift" | sed 's/^/[local-release][ERROR]   /' >&2
     err "a package from it would fail an offline install with 'No such image'."
     err "Build those modules at the checkout's pins instead:"
@@ -106,7 +107,7 @@ if [ "$_pin_rc" -eq 3 ]; then
     err "(or leave the module list off to build the whole release from this checkout)"
     exit 1
 elif [ "$_pin_rc" -ne 0 ]; then
-    err "could not compare the cached bundle with config.yaml pins:"
+    err "could not compare the cached bundle with versions.yaml pins:"
     printf '%s\n' "$_pin_drift" >&2
     exit 1
 fi
@@ -154,8 +155,8 @@ _stage_committed() {   # <repo> <stage>
 # path nobody thought to exclude. --ignore-missing-args: a tracked file deleted
 # in the working tree is not an error. The tracked config.yaml and
 # modules/*/.env files hold this box's values (config.yaml its GitHub token),
-# so they are staged as committed, which is what CI builds from: the package
-# carries HEAD's version pins, not the ones this box happens to run.
+# so they are staged as committed, which is what CI builds from. The pins come
+# from versions.yaml (the box runs its own record, data/state/versions.yaml).
 git -C "$REPO_DIR" ls-files -z -- ':!config.yaml' ':!modules/*/.env' \
     | rsync -a --from0 --ignore-missing-args --files-from=- "$REPO_DIR/" "$SRC_STAGING_HOST/"
 _stage_committed "$REPO_DIR" "$SRC_STAGING_HOST"

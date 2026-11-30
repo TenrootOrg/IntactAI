@@ -154,7 +154,7 @@ jobs:
             echo ""
             echo "  Fix: on the release branch —"
             echo "      echo '$TAG' > VERSION"
-            echo "      (and set versions.backend: $TAG in config.yaml)"
+            echo "      (and set backend: '$TAG' in versions.yaml)"
             echo "      git commit -am 'chore: stamp VERSION as $TAG' && git push"
             echo "  then delete and re-create the $TAG release from that commit."
             exit 1
@@ -172,10 +172,10 @@ jobs:
           echo "Building $TAG @ $COMMIT"
 
       # The backend package is importable straight from the checkout for this
-      # (it only reads config.yaml + UPGRADE_ORDER), so no container needed.
+      # (it only reads versions.yaml + UPGRADE_ORDER), so no container needed.
       #
       # --emit-matrix is a GATE, not just a query: it fails when a module in
-      # RELEASE_MODULES has no pin in config.yaml, because the matrix it prints
+      # RELEASE_MODULES has no pin in versions.yaml, because the matrix it prints
       # becomes the index and the index is what a box believes the release
       # contains. A dropped module would leave every job green and the release
       # one module short.
@@ -185,8 +185,8 @@ jobs:
           TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
           INTACT_STORAGE_BASE: /tmp
         run: |
-          # Only pyyaml: release_module_set() reads config.yaml's `versions:`
-          # block. UPGRADE_ORDER comes from scripts/ci/packager/order.py,
+          # Only pyyaml: release_module_set() reads versions.yaml (the release
+          # pins). UPGRADE_ORDER comes from scripts/ci/packager/order.py,
           # which parses lib/upgrade/plan.sh directly rather than importing
           # any part of the backend, so there is no `services` package to
           # dodge here anymore -- see order.py's docstring for what this
@@ -332,11 +332,11 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
           COMMIT: ${{ needs.resolve.outputs.commit }}
           MODULE: ${{ matrix.module }}
-          # The packager fetches the TARGET release's config.yaml to pin every
-          # transitive sidecar version (packager/resolver.py:fetch_upstream_config).
+          # The packager fetches the TARGET release's versions.yaml to pin every
+          # transitive sidecar version (packager/resolver.py:fetch_upstream_versions).
           # This repo is private, so an anonymous raw fetch 404s -- and the
           # packager treats that as "GitHub unreachable" and silently falls back
-          # to the BUILD MACHINE's config.yaml, stamping pins_source=local-fallback.
+          # to the BUILD MACHINE's versions.yaml, stamping pins_source=local-fallback.
           # The index job then refuses the whole release, correctly, but three
           # quarters of an hour after the mistake was made.
           GITHUB_TOKEN: ${{ github.token }}
@@ -417,6 +417,12 @@ jobs:
               fail=1
             elif ! bash -n "$up"; then
               echo "::error::intact: source/intact/scripts/upgrade.sh does not parse"
+              fail=1
+            fi
+            # The release pins: the installer seeds the box record from it
+            # (versions_seed_from_release) and refuses to go on without it.
+            if [ ! -f "${root}/source/intact/versions.yaml" ]; then
+              echo "::error::intact: no source/intact/versions.yaml -- an install from this release has no pins"
               fail=1
             fi
           fi
@@ -772,7 +778,7 @@ jobs:
               for tmod, deps in (c.get("transitive_versions") or {}).items():
                   transitive.setdefault(tmod, {}).update(deps)
               # A release built from a package whose sidecar pins came from the
-              # BUILD MACHINE's config.yaml rather than the target ref's own
+              # BUILD MACHINE's versions.yaml rather than the target ref's own
               # (GitHub fetch failed mid-build) must never leave CI quietly --
               # bash only warns on this (lib/upgrade/package.sh), because a box
               # applying a bad package at least gets a visible warning; a
@@ -798,7 +804,7 @@ jobs:
           if pins_source == "local-fallback":
               problems.append(
                   "at least one module's sidecar pins came from the BUILD "
-                  "MACHINE's config.yaml (pins_source=local-fallback), not the "
+                  "MACHINE's versions.yaml (pins_source=local-fallback), not the "
                   f"target release {tag}'s own -- the GitHub fetch failed "
                   "during the build. A release must not ship with unverified "
                   "sidecar pins; re-run the build once GitHub is reachable.")
@@ -921,7 +927,8 @@ jobs:
   # anything is actually swapped, so this needs no real module containers and
   # takes seconds, not the ~90 minutes `build` takes.
   #
-  # The fixture appliance root is this checkout own tracked config.yaml and
+  # The fixture appliance root is this checkout own tracked config.yaml,
+  # versions.yaml (as the box record, data/state/versions.yaml) and
   # modules/*/.env, not a genuinely older release pins -- CI has no cheap way
   # to know what "the previous release" was. That is a deliberate
   # simplification: exhaustive downgrade-refusal / plan-diff coverage against
@@ -954,8 +961,10 @@ jobs:
       - name: Build a fixture appliance root
         run: |
           set -euo pipefail
-          mkdir -p fixture/modules fixture/lib fixture/data/tmp
-          cp install.sh config.yaml fixture/
+          mkdir -p fixture/modules fixture/lib fixture/data/tmp fixture/data/state
+          cp install.sh config.yaml versions.yaml fixture/
+          # The installed versions live in the box record now, not config.yaml.
+          cp versions.yaml fixture/data/state/versions.yaml
           for d in modules/*/; do
             m="$(basename "$d")"
             [ -f "${d}.env" ] || continue

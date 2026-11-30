@@ -10,8 +10,8 @@
 # So the raw file only ever enters THIS throwaway stage, and the repo's own
 # pre-commit sanitizer (the one definition of "shipping defaults") writes the
 # copy the final image takes. Same base image as below: nothing new to pull,
-# which matters offline. The sanitizer leaves `enabled:` and versions alone, so
-# install_deps.py and the sigma_rules pin read exactly what they read before.
+# which matters offline. The sanitizer leaves `enabled:` alone, so
+# install_deps.py reads exactly what it read before.
 FROM python:3.11-slim AS config-template
 COPY scripts/git-hooks/sanitize_config.py /tmp/sanitize_config.py
 COPY config.yaml /tmp/config.raw.yaml
@@ -90,15 +90,17 @@ COPY modules/backend/install_deps.py /app/
 RUN pip install --no-cache-dir -r /app/requirements.txt && \
     python3 /app/install_deps.py /app/config.yaml /app
 
-# SigmaHQ's detection rules, baked in at the release config.yaml pins
-# (versions.sigma_rules). They used to arrive two other ways: the installer's
+# SigmaHQ's detection rules, baked in at the release pin (versions.yaml
+# sigma_rules; it was config.yaml's versions block until the release pins left
+# config.yaml, 2026-11-30). They used to arrive two other ways: the installer's
 # git clone into /opt/sigma-rules (no internet, or both cloud modules off, meant
 # no rules at all) and the aws_sigma release asset (the AWS subset only).
 # Inside the image they come with every fresh install, offline package and
 # upgrade, and every box runs the rules its release was tested with.
 # Only the rule folders (~33 MB, 3,100+ rules), not the repo's tests and tooling.
 # ponytail: pinned by tag, not by checksum (GitHub archives are not byte-stable).
-RUN ref=$(python3 -c "import yaml; print((yaml.safe_load(open('/app/config.yaml')).get('versions') or {}).get('sigma_rules') or '')") && \
+COPY versions.yaml /app/versions.yaml
+RUN ref=$(python3 -c "import yaml; print((yaml.safe_load(open('/app/versions.yaml')) or {}).get('sigma_rules') or '')") && \
     test -n "$ref" && mkdir -p /app/sigma-rules && \
     curl -fsSL --retry 5 --retry-delay 5 --connect-timeout 30 \
         "https://github.com/SigmaHQ/sigma/archive/refs/tags/${ref}.tar.gz" \

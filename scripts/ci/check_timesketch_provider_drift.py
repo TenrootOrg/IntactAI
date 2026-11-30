@@ -52,18 +52,9 @@ import urllib.request
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-def _default_config():
-    """config.yaml is the operator's own file and is not tracked in git (GitHub
-    PAT, dashboard login, module passwords), so a CI checkout — where this runs —
-    has config.yaml tracked, carrying the `versions:` pin this reads."""
-    for name in ('config.yaml',):
-        candidate = os.path.join(REPO_ROOT, name)
-        if os.path.isfile(candidate):
-            return candidate
-    return os.path.join(REPO_ROOT, 'config.yaml')
-
-
-DEFAULT_CONFIG = _default_config()
+# The release pins (flat `key: 'value'`). They left config.yaml's `versions:`
+# block on 2026-11-30; config.yaml is the operator's file now.
+DEFAULT_CONFIG = os.path.join(REPO_ROOT, 'versions.yaml')
 DEFAULT_BASELINE = os.path.join(REPO_ROOT, 'scripts', 'ci',
                                 'timesketch_provider_baseline.json')
 
@@ -125,12 +116,12 @@ EXIT_UNVERIFIED = 20
 # ---------------------------------------------------------------------------
 
 def read_pinned_version(config_path):
-    """Pull versions.timesketch out of config.yaml.
+    """Pull the timesketch pin out of versions.yaml (top-level key).
 
     Regex rather than pyyaml so this runs anywhere with a bare interpreter —
-    including the offline test container, which has no yaml guarantee. The
-    pattern is scoped to the versions: block so it cannot pick up the
-    modules.timesketch.enabled key or a commented-out neighbour.
+    including the offline test container, which has no yaml guarantee. Given
+    an old config.yaml instead, the pattern is scoped to its versions: block
+    so it cannot pick up the modules.timesketch.enabled key.
     """
     with open(config_path, 'r', encoding='utf-8') as handle:
         content = handle.read()
@@ -138,11 +129,11 @@ def read_pinned_version(config_path):
     block = re.search(r'^versions:\s*$(.*?)(?=^\S)', content,
                       re.MULTILINE | re.DOTALL)
     scope = block.group(1) if block else content
-    match = re.search(r"^\s+timesketch:\s*'?\"?([A-Za-z0-9._-]+)'?\"?\s*(?:#.*)?$",
+    match = re.search(r"^\s*timesketch:\s*'?\"?([A-Za-z0-9._-]+)'?\"?\s*(?:#.*)?$",
                       scope, re.MULTILINE)
     if not match:
         raise ValueError(
-            f"could not find versions.timesketch in {config_path}")
+            f"could not find the timesketch pin in {config_path}")
     return match.group(1)
 
 

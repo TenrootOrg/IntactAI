@@ -152,33 +152,26 @@ EXCLUDED_FROM_RELEASE = {
 }
 
 
-def platform_config_path(must_exist: bool = True):
-    """The platform config this release ships, for reading AND stamping.
-
-    config.yaml is TRACKED, but it is also the OPERATOR's live file: it holds
-    options.github_token (a real GitHub PAT), the dashboard login and every
-    module password, so the pre-commit hook (scripts/git-hooks/sanitize-config-
-    yaml.sh) resets the STAGED copy back to shipping defaults on every commit —
-    the working file on disk is never touched. That means what this resolves to
-    depends entirely on where INTACT_PATH points: a fresh CI checkout always has
-    the sanitized, tracked content; a live box's checkout has whatever secrets
-    that box has accumulated at runtime. Both carry a valid `versions:` block,
-    which is all this function's callers read or stamp — but NEVER let whatever
-    this resolves to be copied verbatim into a package. package.py's full-repo
-    copy into source/intact/ excludes config.yaml explicitly for exactly this
-    reason; do not remove that exclusion because this function looks like it
-    only ever sees a harmless template — on a live box it does not.
+def release_versions_path():
+    """versions.yaml, the release's pins (flat `key: 'value'`), for reading AND
+    stamping. They lived in config.yaml's `versions:` block until 2026-11-30;
+    config.yaml is the operator's file now and carries none of them. This file
+    ships inside the package (source/intact/versions.yaml): the installer seeds
+    the box's own record, data/state/versions.yaml, from it.
     """
     root = os.environ.get("INTACT_PATH", "/app/workdir")
-    for name in ("config.yaml",):
-        candidate = os.path.join(root, name)
-        if os.path.isfile(candidate):
-            return candidate
-    if must_exist:
+    path = os.path.join(root, "versions.yaml")
+    if not os.path.isfile(path):
         raise FileNotFoundError(
-            f"config.yaml not found under {root} — "
+            f"versions.yaml not found under {root} — "
             f"cannot resolve the release's version pins")
-    return None
+    return path
+
+
+def _release_versions() -> dict:
+    import yaml
+    with open(release_versions_path()) as handle:
+        return yaml.safe_load(handle) or {}
 
 
 def release_module_set(tag: str, only: str = None) -> dict:
@@ -193,22 +186,14 @@ def release_module_set(tag: str, only: str = None) -> dict:
       - `intact` is the platform itself, what Phase 1 swaps. Its version IS the
         release tag, so the bundled image is `intact-backend:<tag>`.
 
-    A module in RELEASE_MODULES but absent from `versions:` cannot be built --
+    A module in RELEASE_MODULES but absent from versions.yaml cannot be built --
     there is no pin to build. Callers decide what that means: `--module` and
     `--emit-matrix` treat it as fatal (see below and in main()), because both
     are release-planning operations and a forgotten pin would otherwise ship a
     release that is quietly one module short while every job reports success.
     """
-    import yaml
     UPGRADE_ORDER = _upgrade_order()
-    # config.yaml is tracked (sanitized on commit) and always present under
-    # INTACT_PATH — see platform_config_path()'s docstring for why its content
-    # depends on whether that path is a fresh CI checkout or a live box, and
-    # why only the `versions:` block read here is safe to rely on.
-    cfg_path = platform_config_path()
-    with open(cfg_path) as handle:
-        cfg = yaml.safe_load(handle) or {}
-    versions = cfg.get("versions") or {}
+    versions = _release_versions()
     selected = set(RELEASE_MODULES)
     if only:
         if only in EXCLUDED_FROM_RELEASE:
@@ -237,7 +222,7 @@ def release_module_set(tag: str, only: str = None) -> dict:
     # report success. Fail here instead.
     if only and only not in modules:
         raise SystemExit(
-            f"[ci-package] {only!r} has no pin under `versions:` in {cfg_path} "
+            f"[ci-package] {only!r} has no pin in {release_versions_path()} "
             f"— there is nothing to build. Add the pin, or move it to "
             f"EXCLUDED_FROM_RELEASE.")
     return modules
@@ -282,18 +267,18 @@ def commit_of(ref: str) -> str:
 
 
 def _stamp_backend_pin(tag: str) -> None:
-    """Set ``versions.backend`` to ``tag`` in the release checkout's config.yaml.
+    """Set ``backend`` to ``tag`` in the release checkout's versions.yaml.
 
-    Surgical single-line edit on purpose: the whole-block rewriter would drop
-    every other pin and all the comments. A no-op when the pin already matches.
+    Surgical single-line edit on purpose: a yaml round-trip would drop all the
+    comments. A no-op when the pin already matches.
     """
     import re
-    cfg = platform_config_path()
+    cfg = release_versions_path()
     try:
         with open(cfg) as f:
             txt = f.read()
-        new, n = re.subn(r'^([ \t]+backend:[ \t]*).*$',
-                         lambda m: f"{m.group(1)}{tag}", txt, count=1, flags=re.M)
+        new, n = re.subn(r'^(backend:[ \t]*).*$',
+                         lambda m: f"{m.group(1)}'{tag}'", txt, count=1, flags=re.M)
         if not n:
             print(f"[ci-package] WARNING: no versions.backend key in {cfg} to pin",
                   flush=True)
@@ -315,7 +300,7 @@ def _verify_package_usable(result: dict, tag: str):
 
     1. **Backend image present and correctly named.** For a Full-mode release
        (target compose runs code from the image), the target resolves the image
-       via ``backend_target_tag()`` — config ``versions.backend`` → ``VERSION``
+       via ``backend_target_tag()`` — the box's ``versions.backend`` → ``VERSION``
        → 'development'. Both of those land on the release tag, so the bundled
        image MUST be ``intact-backend-<tag>.tar``. Any other name is invisible
        to the target and forces an on-box rebuild.
@@ -330,24 +315,21 @@ def _verify_package_usable(result: dict, tag: str):
         return (f"manifest versions.intact is {versions.get('intact')!r}, "
                 f"expected {tag!r}")
 
-    # RELEASE_PIN: config.yaml versions.backend is the FIRST thing
+    # RELEASE_PIN: versions.yaml backend seeds the box's versions.backend, the FIRST thing
     # backend_target_tag() reads on the target, so it decides which image the
     # box goes looking for at convergence. If it says anything other than this
     # release tag, the box hunts for an image the package never shipped and
     # falls back to rebuilding the backend from source. intact-20260721 shipped
     # with versions.backend: 'development' for exactly this reason.
     try:
-        import yaml as _yaml
-        _cfg_path = platform_config_path()
-        with open(_cfg_path) as _cf:
-            _pin = ((_yaml.safe_load(_cf) or {}).get("versions") or {}).get("backend")
+        _pin = _release_versions().get("backend")
         _pin = str(_pin).strip() if _pin is not None else ""
         if _pin != tag:
-            return (f"config.yaml versions.backend is {_pin!r}, expected {tag!r} — "
+            return (f"versions.yaml backend is {_pin!r}, expected {tag!r} — "
                     f"the target resolves its backend image from this key, so it "
                     f"would look for intact-backend:{_pin} and rebuild from source.")
     except Exception as e:                                    # pragma: no cover
-        return f"could not read config.yaml versions.backend ({type(e).__name__}: {e})"
+        return f"could not read versions.yaml backend ({type(e).__name__}: {e})"
 
     # Full-mode is decided by the TARGET release's own backend compose, the same
     # way prepare decided whether to bake. Reuse that helper rather than
@@ -413,7 +395,7 @@ def main() -> int:
         missing = sorted(set(RELEASE_MODULES) - set(resolved))
         if missing:
             print(f"[ci-package] FAILED: {', '.join(missing)} in RELEASE_MODULES "
-                  f"but absent from `versions:` in {platform_config_path()}. A "
+                  f"but absent from {release_versions_path()}. A "
                   f"release cannot ship a module it has no pin for, and dropping "
                   f"it silently is worse than failing. Add the pin, or move it "
                   f"to EXCLUDED_FROM_RELEASE.", flush=True)
@@ -448,7 +430,7 @@ def main() -> int:
 
     # Query modes answer and exit. They must not touch the checkout: CI calls
     # --emit-matrix and --print-modules to plan the build, and a query that
-    # edits config.yaml as a side effect leaves a dirty tree behind and makes
+    # edits versions.yaml as a side effect leaves a dirty tree behind and makes
     # "what would this build?" a question you cannot ask twice.
     if args.print_modules:
         for m, v in modules.items():

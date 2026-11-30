@@ -12,17 +12,17 @@ test_cached_bundle_pin_drift_is_named() {
 {"assets": {"elk": {"version": "9.5.5"}, "iris": {"version": "v2.4.29"},
             "intact": {"version": "intact-20261021"}}}
 EOF
-    printf "versions:\n  elk: '9.5.6'\n  iris: v2.4.29\n  presidio: '2.2.366'\n  backend: 'x'\n" > "$d/config.yaml"
+    printf "elk: '9.5.6'\niris: v2.4.29\npresidio: '2.2.366'\nbackend: 'x'\n" > "$d/versions.yaml"
     local out rc
-    out="$(python3 "$ROOT/scripts/dev/check_cached_pins.py" "$d/index.json" "$d/config.yaml" elk,iris,presidio)"; rc=$?
+    out="$(python3 "$ROOT/scripts/dev/check_cached_pins.py" "$d/index.json" "$d/versions.yaml" elk,iris,presidio)"; rc=$?
     assert_eq "$rc" "3" "drift exits 3"
-    assert_contains "$out" "elk: cached 9.5.5, config.yaml pins 9.5.6"
+    assert_contains "$out" "elk: cached 9.5.5, versions.yaml pins 9.5.6"
     assert_contains "$out" "presidio: not in the cached bundle"
     assert_not_contains "$out" "iris" "matching pin is not reported"
     assert_not_contains "$out" "intact" "intact is rebuilt from source, never checked"
 
-    printf "versions:\n  elk: '9.5.5'\n  iris: v2.4.29\n" > "$d/config.yaml"
-    out="$(python3 "$ROOT/scripts/dev/check_cached_pins.py" "$d/index.json" "$d/config.yaml" elk,iris)"; rc=$?
+    printf "elk: '9.5.5'\niris: v2.4.29\n" > "$d/versions.yaml"
+    out="$(python3 "$ROOT/scripts/dev/check_cached_pins.py" "$d/index.json" "$d/versions.yaml" elk,iris)"; rc=$?
     assert_eq "$rc" "0" "matching pins pass"
     assert_eq "$out" "" "and print nothing"
     rm -rf "$d"

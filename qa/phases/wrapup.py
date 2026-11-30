@@ -400,7 +400,7 @@ def _provenance_section(lines, ctx, cfg):
 
     # MEASURED, not assumed. This block used to state that a built image meant
     # "engine and container match", on the strength of the workflow having
-    # built one and pinned config.yaml to it. It does not follow: when a
+    # built one and pinned versions.backend to it. It does not follow: when a
     # release package ships a backend image, lib/config.sh deliberately
     # overrides the pin with the package's tag ("THE PACKAGE WINS OVER THE
     # PIN", to stop a stale pin triggering a source rebuild) and the freshly

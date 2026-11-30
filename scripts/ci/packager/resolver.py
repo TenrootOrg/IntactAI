@@ -1,4 +1,6 @@
-"""Fetch a release's config.yaml from GitHub raw. Trimmed from
+"""Fetch a release's versions.yaml (its pins) from GitHub raw. It fetched
+config.yaml's `versions:` block until the pins moved out of config.yaml
+(2026-11-30). Trimmed from
 services/upgrade/resolver.py's operator-facing UX resolver, which does 30-minute
 caching and a config.yaml-fallback token lookup for a long-lived backend
 process. Neither applies to the packager: a GitHub Actions job runs once and
@@ -32,7 +34,7 @@ GH_TIMEOUT = 30
 
 
 class ResolverError(Exception):
-    """Upstream config.yaml could not be fetched or parsed."""
+    """Upstream versions.yaml could not be fetched or parsed."""
 
 
 def _github_token():
@@ -40,9 +42,9 @@ def _github_token():
     return token if token and token.strip() else None
 
 
-def fetch_upstream_config(ref: str) -> dict:
-    """Pull `<ref>/config.yaml` from GitHub and return the parsed dict."""
-    url = f'{GITHUB_API}/config.yaml'
+def fetch_upstream_versions(ref: str) -> dict:
+    """Pull `<ref>/versions.yaml` from GitHub and return the flat pin dict."""
+    url = f'{GITHUB_API}/versions.yaml'
     headers = {'Accept': 'application/vnd.github.raw+json'}
     token = _github_token()
     if token:
@@ -57,7 +59,7 @@ def fetch_upstream_config(ref: str) -> dict:
     try:
         cfg = yaml.safe_load(resp.text) or {}
     except yaml.YAMLError as e:
-        raise ResolverError(f'Upstream config.yaml @ {ref} parse error: {e}') from e
+        raise ResolverError(f'Upstream versions.yaml @ {ref} parse error: {e}') from e
     if not isinstance(cfg, dict):
-        raise ResolverError(f'Upstream config.yaml @ {ref} did not parse as a mapping')
+        raise ResolverError(f'Upstream versions.yaml @ {ref} did not parse as a mapping')
     return cfg

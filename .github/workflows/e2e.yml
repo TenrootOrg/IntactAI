@@ -573,9 +573,9 @@ jobs:
           # HOW, with no code change. deploy_backend looks for
           # intact-backend:${BACKEND_VERSION} in the local image store and logs
           # "not building" when it is already there. BACKEND_VERSION comes from
-          # modules/backend/.env, which update_env_files writes from
-          # config.yaml versions.backend -- so tagging our build and pointing
-          # that pin at it is enough.
+          # modules/backend/.env, which update_env_files writes from the box's
+          # versions.backend (seeded at install from versions.yaml) -- so
+          # tagging our build and pointing that pin at it is enough.
           TAG="ref-$(git rev-parse --short HEAD)"
           docker build -f modules/backend/Dockerfile -t "intact-backend:${TAG}" .
           echo "backend_tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -610,7 +610,7 @@ jobs:
           fi
           # PUT THIS REF'S BACKEND IN THE PACKAGE'S PLACE.
           #
-          # lib/config.sh corrects config.yaml's backend pin to whatever tag
+          # lib/config.sh corrects the box's backend pin to whatever tag
           # the package shipped ("THE PACKAGE WINS OVER THE PIN", so a stale
           # pin cannot trigger a source rebuild). That is right, and it means
           # the only way the image built here can be the one deployed is for
@@ -789,12 +789,15 @@ jobs:
 
           if [ -n "${BACKEND_TAG:-}" ] && [ -z "${INSTALL_FROM:-}" ]; then
             # Point the pin at the image just built. deploy_backend then finds
-            # it locally and skips both the build and the asset load.
-            sudo sed -i "s|^  backend:.*|  backend: '${BACKEND_TAG}'|" config.yaml
+            # it locally and skips both the build and the asset load. The pin
+            # is in versions.yaml (the release pins) since it left config.yaml;
+            # a fresh install seeds the box record from it.
+            sudo sed -i "s|^backend:.*|backend: '${BACKEND_TAG}'|" versions.yaml
           fi
 
-          echo "--- config.yaml, as this run will use it ---"
-          grep -nE "^(schema_version|domain|first_login)|^  (backend|o365rc):" config.yaml || true
+          echo "--- config.yaml and versions.yaml, as this run will use them ---"
+          grep -nE "^(schema_version|domain|first_login)|^  o365rc:" config.yaml || true
+          grep -nE "^backend:" versions.yaml || true
 
           # THE SILENT FALSE PASS. If this marker exists, check_initialization_marker
           # prompts, `read` sees closed stdin, and install.sh prints

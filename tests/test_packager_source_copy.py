@@ -44,7 +44,8 @@ class SourceCopy(unittest.TestCase):
         src = cls.src = os.path.join(_TMP, "src")
         _w(f"{src}/install.sh")
         _w(f"{src}/lib/common.sh")
-        _w(f"{src}/config.yaml", "versions: {}\n")
+        _w(f"{src}/config.yaml", "domain: CHANGE-ME\n")
+        _w(f"{src}/versions.yaml", "elk: '9.5.6'\n")
         _w(f"{src}/data/tools_inventory.yaml", "tools: []\n")
         _w(f"{src}/data/custom_artifacts/Custom.A.yaml", "name: Custom.A\n")
         _w(f"{src}/data/custom_artifacts/notes.txt")
@@ -61,7 +62,7 @@ class SourceCopy(unittest.TestCase):
             raise RuntimeError("no network in tests")
 
         with mock.patch.object(P, "_prepare_backend_images", lambda *a, **k: {"success": True}), \
-             mock.patch.object(R, "fetch_upstream_config", _no_fetch):
+             mock.patch.object(R, "fetch_upstream_versions", _no_fetch):
             cls.result = P.prepare_upgrade_package(
                 {"intact": "intact-20990101"}, run_id="t", compress=False,
                 work_dir=cls.pkg, source_dir=src, logger=lambda m, l="info": None)
@@ -70,6 +71,11 @@ class SourceCopy(unittest.TestCase):
     def test_package_built(self):
         self.assertTrue(self.result.get("success"), self.result.get("error"))
         self.assertTrue(os.path.isfile(os.path.join(self.out, "lib", "common.sh")))
+
+    def test_release_pins_ship(self):
+        # The installer seeds the box's record (data/state/versions.yaml) from
+        # this file; config.yaml no longer carries the pins.
+        self.assertTrue(os.path.isfile(os.path.join(self.out, "versions.yaml")))
 
     def test_untracked_spoil_is_not_shipped(self):
         for rel in ("config.yaml", "config.yaml.pre-upgrade-backup", "install_20261117.log",

@@ -157,10 +157,11 @@ fi
 
 # ── stage the source ──────────────────────────────────────────────────────
 # NEVER build from the live checkout: build_release_package.py's
-# _stamp_backend_pin() REWRITES config.yaml to pin the backend image to the
-# tag being built. On this box config.yaml is the operator's live file holding
-# real secrets and the running pins, and it is untracked-by-policy -- letting a
-# build edit it is how a dev tool silently changes what the appliance runs.
+# _stamp_backend_pin() REWRITES versions.yaml to pin the backend image to the
+# tag being built. On this box that is the tracked file a fresh install seeds
+# its record from, and config.yaml is the operator's live file holding real
+# secrets -- letting a build edit either is how a dev tool silently changes
+# what the appliance runs.
 #
 # sudo, and then chown back: containers on this box write into the checkout as
 # root (modules/iris/config/certificates/*.pem, modules/velociraptor/
@@ -198,8 +199,8 @@ _stage_committed() {   # <repo> <stage>
 # miss a new untracked path. --ignore-missing-args: a tracked file deleted in
 # the working tree is not an error. The tracked config.yaml and modules/*/.env
 # files hold this box's values (config.yaml its GitHub token), so they are
-# written from HEAD below, which is what CI builds from: the package carries
-# HEAD's version pins, not the ones this box happens to run.
+# written from HEAD below, which is what CI builds from. The pins come from
+# versions.yaml (as committed if edited here), not the box's own record.
 git -C "$REPO_DIR" ls-files -z -- ':!config.yaml' ':!modules/*/.env' \
     | sudo rsync -a --from0 --ignore-missing-args --files-from=- "$REPO_DIR/" "$STAGE/"
 # ...except data/yara-seed, which is a BUILD INPUT rather than runtime state:
@@ -480,13 +481,13 @@ if extra:
     problems.append("asset(s) built for module(s) outside the release matrix: %s"
                     % ", ".join(extra))
 
-# Deliberately NOT fatal here, unlike CI. On a dev box config.yaml IS the only
-# source of pins -- there is no target release to fetch them from -- so
+# Deliberately NOT fatal here, unlike CI. On a dev box the staged versions.yaml
+# IS the only source of pins -- there is no target release to fetch them from -- so
 # local-fallback is the normal case rather than the "GitHub died mid-build"
 # emergency it signals in CI. Say so loudly instead of failing.
 if pins_source == "local-fallback":
     print("NOTE: pins_source=local-fallback -- sidecar pins came from this "
-          "box's config.yaml. Expected for a local build; in CI this is a "
+          "box's staged versions.yaml. Expected for a local build; in CI this is a "
           "hard failure.")
 
 if problems:

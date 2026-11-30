@@ -50,8 +50,8 @@ _IMAGE_WORKERS = 3
 _IMAGE_PROGRESS_SECONDS = 30
 
 
-# Primary images per module — the deliverables the operator's
-# `versions:` pin in config.yaml directly drives. `{version}` is
+# Primary images per module — the deliverables the release's pin in
+# versions.yaml directly drives. `{version}` is
 # substituted with `modules[<module>]` at prepare time.
 # PRIMARY_IMAGES, TRANSITIVE_IMAGES, module_image_repos, image_owner_prefixes
 # and images_by_module were relocated to services/image_map.py when the
@@ -176,21 +176,22 @@ def _reject_fabricated_mount_dirs(source_root, logger=None):
         raise SystemExit(1)
 
 
-def _read_config_yaml_versions() -> Dict[str, str]:
-    """Return the `versions:` block from config.yaml as a flat dict.
+def _read_release_versions(root: str = None) -> Dict[str, str]:
+    """Return the release pins in `<root>/versions.yaml` (default WORKDIR) as a
+    flat dict. They left config.yaml's `versions:` block on 2026-11-30:
+    config.yaml is the operator's file now and no longer carries them.
     Fail-soft (empty dict) on any read/parse error so a malformed
-    config.yaml surfaces in get_transitive_tag's KeyError rather than
+    file surfaces in get_transitive_tag's KeyError rather than
     a yaml.YAMLError that's harder to attribute. Caller is expected
     to validate the keys it cares about.
     """
-    config_path = os.path.join(WORKDIR, 'config.yaml')
-    if not os.path.exists(config_path):
+    path = os.path.join(root or WORKDIR, 'versions.yaml')
+    if not os.path.exists(path):
         return {}
     try:
         import yaml  # local — yaml isn't used elsewhere in this module
-        with open(config_path, 'r') as f:
-            cfg = yaml.safe_load(f) or {}
-        v = cfg.get('versions') or {}
+        with open(path, 'r') as f:
+            v = yaml.safe_load(f) or {}
         return {str(k): str(val).strip() for k, val in v.items()
                 if val is not None}
     except Exception:
@@ -201,11 +202,11 @@ def get_transitive_tag(module: str, dep: str,
                         primary_version: Optional[str] = None,
                         logger: Optional[Callable] = None,
                         target_versions: Optional[Dict[str, str]] = None) -> str:
-    """Resolve <module>.<dep> from a `versions:` map. By default reads the
-    operator's local `config.yaml`, but the caller can pass
+    """Resolve <module>.<dep> from a versions map. By default reads the
+    build host's `versions.yaml`, but the caller can pass
     `target_versions` to override — this is what the prepare flow does
     so the BUNDLED transitive pins come from the TARGET release's
-    `config.yaml` rather than whatever the build host happens to have
+    `versions.yaml` rather than whatever the build host happens to have
     pinned locally.
 
     No upstream scrape, no cache layer, no fallback table.
@@ -223,19 +224,19 @@ def get_transitive_tag(module: str, dep: str,
     key = f"{module}_{dep}"
     if target_versions is not None:
         versions = target_versions
-        source = "target config.yaml"
+        source = "target versions.yaml"
     else:
-        versions = _read_config_yaml_versions()
-        source = "config.yaml"
+        versions = _read_release_versions()
+        source = "versions.yaml"
     value = versions.get(key)
     if not value:
         raise KeyError(
-            f"versions.{key} is missing from config.yaml. The 2026-06-14 "
+            f"versions.{key} is missing from versions.yaml. The 2026-06-14 "
             f"refactor moved transitive sidecar pins from an upstream "
-            f"scrape into config.yaml. Add a line under `versions:` like:\n"
-            f"  {key}: '<tag>'\n"
+            f"scrape into the release pins. Add a line to versions.yaml like:\n"
+            f"{key}: '<tag>'\n"
             f"For reference, current shipped values are documented in the "
-            f"config.yaml comment block above the `<module>_<dep>` entries."
+            f"versions.yaml comment block above the `<module>_<dep>` entries."
         )
     log(f"  [transitive] {module}.{dep} = {value} ({source})", "info")
     return value
@@ -250,13 +251,13 @@ def get_docker_images_for(module: str, version: str,
     iterate uniformly.
 
     Tag resolution per image:
-      - Primary image: `versions.<module>` pin from config.yaml
-      - Transitive image: `versions.<module>_<dep>` pin from config.yaml
+      - Primary image: `<module>` pin from versions.yaml
+      - Transitive image: `<module>_<dep>` pin from versions.yaml
         (e.g. `timesketch_postgres`, `iris_rabbitmq`). See
         get_transitive_tag for the resolver.
 
     `logger` (when provided) emits one info-level line per resolved
-    transitive tag so the prepare log shows which config.yaml entry
+    transitive tag so the prepare log shows which versions.yaml entry
     fed each image.
     """
     out = []
@@ -748,16 +749,13 @@ def _prepare_backend_images(package_dir: str, target_version: str, manifest: Dic
                             logger: Callable = None, run_id: str = None) -> Dict:
     """Wave F: bake + bundle the backend runtime image + tusd sidecar.
 
-    Reads the `nginx` / `backend_tusd` pins from ``config.yaml`` at
+    Reads the `nginx` / `backend_tusd` pins from ``versions.yaml`` at
     ``source_root`` — the ORIGINAL checkout the release was built from, e.g.
-    the caller's ``extracted_root``/``source_dir`` — not from
-    ``package_dir/source/intact/config.yaml``. That path never has a
-    config.yaml to read any more: it is excluded from what ships (see the
-    full-repo copytree's ignore_patterns) because it may hold whatever
-    machine built the package's live operator secrets. Neither pin comes
-    from the manifest either — `nginx` and `backend_tusd` are not
+    the caller's ``extracted_root``/``source_dir`` — the same file the
+    package ships at source/intact/versions.yaml. Neither pin comes
+    from the manifest — `nginx` and `backend_tusd` are not
     RELEASE_MODULES entries, so `manifest["versions"]` never carries them;
-    config.yaml is the only place they exist.
+    versions.yaml is the only place they exist.
 
     The docker build context is packed CLI-side (verified on the live box),
     so the container-local package path works — no host-path mapping needed.
@@ -777,18 +775,14 @@ def _prepare_backend_images(package_dir: str, target_version: str, manifest: Dic
     os.makedirs(os.path.join(package_dir, 'images'), exist_ok=True)
 
     _cfg_root = source_root or src_root
-    try:
-        import yaml as _yaml
-        with open(os.path.join(_cfg_root, 'config.yaml')) as _cf:
-            _versions = (_yaml.safe_load(_cf) or {}).get('versions') or {}
-    except Exception as _e:
-        log(f"  (backend-image prep: could not read config.yaml at {_cfg_root}: {_e})", "warning")
-        _versions = {}
+    _versions = _read_release_versions(_cfg_root)
+    if not _versions:
+        log(f"  (backend-image prep: no release pins in {_cfg_root}/versions.yaml)", "warning")
     tusd_tag = _versions.get('backend_tusd')
     # The baked image MUST carry the identity the TARGET will look for at
     # convergence, or the shipped image is invisible and the box rebuilds from
     # source. backend_target_tag() on the target resolves
-    #   config.yaml versions.backend  ->  VERSION  ->  'development'
+    #   the box's versions.backend  ->  VERSION  ->  'development'
     # so an absent/placeholder versions.backend there lands on the release tag
     # from VERSION. Baking off `versions.backend` alone disagreed with that:
     # a 20260721 package shipped intact-backend:development while the box
@@ -830,8 +824,8 @@ def _prepare_backend_images(package_dir: str, target_version: str, manifest: Dic
     nginx_tag = _versions.get('nginx')
     if not nginx_tag:
         return {"success": False,
-                "error": ("versions.nginx is missing from the target release's "
-                          "config.yaml, so the main reverse-proxy image cannot be "
+                "error": ("nginx is missing from the target release's "
+                          "versions.yaml, so the main reverse-proxy image cannot be "
                           "bundled. modules/nginx/docker-compose.yaml pins "
                           "nginx:${NGINX_VERSION}; a package without it cannot "
                           "bring up the platform's only ingress offline.")}
@@ -857,7 +851,7 @@ def _prepare_backend_images(package_dir: str, target_version: str, manifest: Dic
         return {"success": False,
                 "error": (f"could not bundle {_nginx_image} — refusing to ship a "
                           f"package whose [8/8] Nginx step would need the internet. "
-                          f"Pull it on this host first, or correct versions.nginx.")}
+                          f"Pull it on this host first, or correct nginx in versions.yaml.")}
     manifest["contents"]["images"].append(f"intact-nginx-{nginx_tag}.tar")
     log(f"  Main nginx image bundled ({_format_size(os.path.getsize(_out))})", "success")
 
@@ -1037,24 +1031,26 @@ def _prepare_backend_images(package_dir: str, target_version: str, manifest: Dic
     return {"success": True}
 
 
-def _config_at_ref_from_checkout(source_dir, ref, log):
-    """`config.yaml` as of <ref>, read out of a local git checkout. None when
-    that is not possible, so the caller falls through to the network.
+def _versions_at_ref_from_checkout(source_dir, ref, log):
+    """`versions.yaml` (the release pins) as of <ref>, read out of a local git
+    checkout. None when that is not possible, so the caller falls through to
+    the network. (It read config.yaml's `versions:` block until the pins moved
+    to versions.yaml on 2026-11-30.)
 
     WHY THIS COMES FIRST. In CI the network fetch is not just redundant, it is
     strictly worse. The build job checks out the target commit
     (`ref: needs.resolve.outputs.commit`, fetch-depth 0) and mounts that
-    workspace into this container -- so the release's own config.yaml is
+    workspace into this container -- so the release's own versions.yaml is
     already on disk, and asking GitHub for it again re-derives a file we have
     while adding a way to fail. It failed exactly that way on
     intact-20260812: a 404 for a tag GitHub could not resolve at that moment,
     45 minutes into the run, which stamped pins_source=local-fallback and made
     the index job refuse a release whose pins were, in fact, correct.
 
-    `git show <ref>:config.yaml` rather than reading the working tree, because
+    `git show <ref>:versions.yaml` rather than reading the working tree, because
     those are different claims. The worktree can have been edited since
     checkout; `git show` is the file AS OF that commit, which is precisely what
-    "the target release's own config.yaml" means. That distinction is not
+    "the target release's own pins" means. That distinction is not
     theoretical here -- scripts/dev/build_local_release_assets.sh stages a copy
     of a possibly-dirty working tree and passes --commit for it.
 
@@ -1077,7 +1073,7 @@ def _config_at_ref_from_checkout(source_dir, ref, log):
         return None
     try:
         out = subprocess.run(
-            ['git', '-C', source_dir, 'show', f'{ref}:config.yaml'],
+            ['git', '-C', source_dir, 'show', f'{ref}:versions.yaml'],
             capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -1087,9 +1083,9 @@ def _config_at_ref_from_checkout(source_dir, ref, log):
         cfg = yaml.safe_load(out.stdout)
     except yaml.YAMLError:
         return None
-    if not isinstance(cfg, dict) or not cfg.get('versions'):
+    if not isinstance(cfg, dict) or not cfg:
         return None
-    log(f"Read the target release's config.yaml from the checkout at "
+    log(f"Read the target release's versions.yaml from the checkout at "
         f"{ref[:12]} (no network needed).", "info")
     return cfg
 
@@ -1183,12 +1179,12 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
         log(f"  {module.upper()}: {version}", "info")
     log("", "info")
 
-    # Resolve the TARGET release's `versions:` block once. This is what
+    # Resolve the TARGET release's pins (versions.yaml) once. This is what
     # we'll feed to get_docker_images_for / get_transitive_versions_for
     # below — bundling the pins the release was cut with, not whatever
     # the build host has locally (which is divergent the moment the
     # operator has installed a different baseline). Falls back silently
-    # to the operator's local config.yaml on any fetch failure so a
+    # to the build host's local versions.yaml on any fetch failure so a
     # transient GitHub blip doesn't break the prepare flow.
     target_versions: Optional[Dict[str, str]] = None
     # The release tag, however this build was invoked.
@@ -1210,14 +1206,13 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
     target_ref = modules.get('intact') or (manifest_extra or {}).get('release_tag')
     if target_ref:
         try:
-            cfg = _config_at_ref_from_checkout(source_dir, source_commit or target_ref, log)
-            if cfg is None:
-                from .resolver import fetch_upstream_config
-                cfg = fetch_upstream_config(target_ref)
-            v = (cfg.get('versions') or {})
+            v = _versions_at_ref_from_checkout(source_dir, source_commit or target_ref, log)
+            if v is None:
+                from .resolver import fetch_upstream_versions
+                v = fetch_upstream_versions(target_ref)
             target_versions = {str(k): str(val).strip() for k, val in v.items()
                                if val is not None}
-            log(f"Using `versions:` block from target release "
+            log(f"Using versions.yaml from target release "
                 f"{target_ref} ({len(target_versions)} entries) as the "
                 f"source of truth for transitive sidecar pins.", "info")
         except Exception as e:
@@ -1226,9 +1221,9 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
             # make the degraded provenance visible in the run log AND in
             # package info, instead of one easily-missed line.
             log("=" * 50, "warning")
-            log(f"WARNING: could not fetch target release config.yaml for "
+            log(f"WARNING: could not fetch target release versions.yaml for "
                 f"{target_ref}: {e}", "warning")
-            log("Falling back to the OPERATOR'S LOCAL config.yaml for "
+            log("Falling back to the BUILD HOST'S LOCAL versions.yaml for "
                 "transitive sidecar pins. If local pins are out of date, this "
                 "package may bundle MISMATCHED sidecar versions. Re-run the "
                 "prepare when GitHub is reachable to get release-true pins.",
@@ -1253,7 +1248,7 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                 "binaries": [],
                 "include_source": False,
                 # Provenance of the transitive sidecar pins bundled below:
-                # 'target-release' = fetched from the target ref's config.yaml
+                # 'target-release' = fetched from the target ref's versions.yaml
                 # (correct); 'local-fallback' = GitHub fetch failed and the
                 # operator's local pins were used — possibly stale/mismatched.
                 "pins_source": ("target-release" if target_versions is not None
@@ -1535,13 +1530,11 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                         # way -- so whatever machine runs this packager may have
                         # either one sitting on disk holding real operator
                         # credentials (GitHub PAT, module passwords) or QA
-                        # target creds. `platform_config_path()` in
-                        # build_release_package.py deliberately prefers that
-                        # live file over the tracked one for reading version
-                        # pins; that preference must never extend to what gets
-                        # SHIPPED. A release does not need a pre-filled
+                        # target creds. A release does not need a pre-filled
                         # config.yaml at all -- a fresh install seeds its own
-                        # via lib/config.sh:check_config().
+                        # via lib/config.sh:check_config(). The release pins it
+                        # once carried are in versions.yaml, which DOES ship:
+                        # the installer seeds the box's record from it.
                         'config.yaml', 'qa-config.yaml',
                         # Untracked operator spoil these names alone cannot match,
                         # seen in a live box's tree: config.yaml.pre-upgrade-backup
@@ -1652,7 +1645,7 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                 # Wave F: bake + bundle the backend runtime image (Full-mode
                 # releases only) + the tusd sidecar image. A Full-mode package
                 # without its image is a brick-kit — a build failure FAILS prepare.
-                # MUST run before the teardown below: it reads config.yaml from
+                # MUST run before the teardown below: it reads versions.yaml from
                 # extracted_root, which the teardown deletes in the
                 # download-from-GitHub branch (source_dir is None then).
                 _bimg = _prepare_backend_images(package_dir, version, manifest,
@@ -1669,7 +1662,7 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                 # source came from a checkout we do not own — deleting THAT
                 # would take the caller's working tree with it. Deliberately
                 # AFTER _prepare_backend_images above, which still needs
-                # extracted_root to read config.yaml's nginx/backend_tusd pins.
+                # extracted_root to read versions.yaml's nginx/backend_tusd pins.
                 if tar_path or extract_dir:
                     try:
                         os.remove(tar_path)
@@ -2073,21 +2066,10 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                 # Bundle them here so the apply side can drop them into
                 # modules/nginx/html/downloads/ on the target. Same
                 # local-first-then-upstream pattern as the modern
-                # binaries above. Pin lives in config.yaml's
-                # versions.velociraptor_legacy (default '0.7.1').
-                legacy_pin = None
-                try:
-                    cfg_path = os.path.join(WORKDIR, 'config.yaml')
-                    if os.path.isfile(cfg_path):
-                        import yaml as _yaml
-                        with open(cfg_path) as _f:
-                            _cfg = _yaml.safe_load(_f) or {}
-                        legacy_pin = (((_cfg.get('versions') or {})
-                                        .get('velociraptor_legacy')) or None)
-                        if legacy_pin:
-                            legacy_pin = str(legacy_pin).strip().lstrip('v')
-                except Exception as _ce:
-                    log(f"  Could not read versions.velociraptor_legacy: {_ce}", "warning")
+                # binaries above. Pin lives in versions.yaml's
+                # velociraptor_legacy (default '0.7.1').
+                legacy_pin = (_read_release_versions().get('velociraptor_legacy')
+                              or '').lstrip('v') or None
 
                 if legacy_pin:
                     legacy_filenames = [
@@ -2413,7 +2395,7 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                 if not os.path.isdir(ctx):          # CI: one module per job, no extracted intact
                     ctx = os.path.join(WORKDIR, 'modules', 'presidio')
                 model = str(((target_versions or {}).get('presidio_model')
-                             or _read_config_yaml_versions().get('presidio_model')
+                             or _read_release_versions().get('presidio_model')
                              or 'en_core_web_lg')).strip()
                 image = f"intact-presidio:{version}"
                 log(f"  Building {image} (spaCy model {model}) from {ctx}...", "info")
@@ -2440,7 +2422,7 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
             elif module in PRIMARY_IMAGES or module in TRANSITIVE_IMAGES:
                 # Resolve the full image list for this module + record the
                 # transitive tags in the manifest so the apply side (which
-                # never reads config.yaml — it gets the package from a
+                # never reads versions.yaml — it gets the package from a
                 # potentially-disconnected host) knows which `.env` values
                 # to stamp before `docker compose up`. The `log` callable
                 # is threaded into get_docker_images_for and
@@ -2450,9 +2432,9 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                 # an operator hit a silent stale-default that bundled
                 # the wrong opensearch version.
                 if module in TRANSITIVE_IMAGES:
-                    src_label = ("target release config.yaml"
+                    src_label = ("target release versions.yaml"
                                  if target_versions is not None
-                                 else "operator's local config.yaml")
+                                 else "build host's local versions.yaml")
                     log(f"  Resolving transitive deps for {module}@{version} "
                         f"(reading from {src_label}):",
                         "info")
@@ -2570,7 +2552,7 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                     # so its own `[[ -f ... ]]` presence check short-circuits
                     # and the clone is never attempted.
                     log("Bundling Timesketch DFIQ data...", "info")
-                    dfiq_versions = target_versions if target_versions is not None else _read_config_yaml_versions()
+                    dfiq_versions = target_versions if target_versions is not None else _read_release_versions()
                     dfiq_ref = dfiq_versions.get('dfiq') or 'main'
                     dfiq_url = f"https://github.com/google/dfiq/archive/{dfiq_ref}.tar.gz"
                     dfiq_src_tarball = f"{package_dir}/_dfiq_src_{dfiq_ref}.tar.gz"

@@ -13,7 +13,7 @@
 # are exactly the properties those failures violated, and nothing else:
 #
 #   versions agree     VERSION, modules/backend/.env:BACKEND_VERSION and
-#                      config.yaml versions.backend must ALL move. The 0726
+#                      the box's versions.backend must ALL move. The 0726
 #                      loop moved the first and silently rewrote the second
 #                      back, so the box reported success on the old code.
 #   image agrees       the RUNNING backend container's image must match that
@@ -129,18 +129,21 @@ assert_state() {
     local v_file v_env v_cfg img
     v_file="$(cat "$ROOT/VERSION" 2>/dev/null)"
     v_env="$(grep -E '^BACKEND_VERSION=' "$ROOT/modules/backend/.env" 2>/dev/null | cut -d= -f2)"
+    # The box record (data/state/versions.yaml); a box that predates it still
+    # has config.yaml's old versions: block (same order read_config uses).
     v_cfg="$(python3 -c "
-import yaml,sys
-c=yaml.safe_load(open('$ROOT/config.yaml')) or {}
-print((c.get('versions') or {}).get('backend',''))" 2>/dev/null)"
+import os,yaml
+r='$ROOT/data/state/versions.yaml'
+v=yaml.safe_load(open(r)) if os.path.exists(r) else (yaml.safe_load(open('$ROOT/config.yaml')) or {}).get('versions')
+print((v or {}).get('backend',''))" 2>/dev/null)"
     img="$(docker inspect intact_backend --format '{{.Config.Image}}' 2>/dev/null)"
 
     [[ "$v_file" == "$expect" ]] && ok "VERSION = ${expect}" \
         || bad "VERSION = ${expect}" "got '${v_file}'"
     [[ "$v_env"  == "$expect" ]] && ok "BACKEND_VERSION = ${expect}" \
         || bad "BACKEND_VERSION = ${expect}" "got '${v_env}' — this is the 0726 loop's signature"
-    [[ "$v_cfg"  == "$expect" ]] && ok "config.yaml versions.backend = ${expect}" \
-        || bad "config.yaml versions.backend = ${expect}" "got '${v_cfg}'"
+    [[ "$v_cfg"  == "$expect" ]] && ok "versions.backend = ${expect}" \
+        || bad "versions.backend = ${expect}" "got '${v_cfg}'"
     [[ "$img" == *":${expect}" ]] && ok "running backend image = ${expect}" \
         || bad "running backend image = ${expect}" "running '${img}' — the pin and the process disagree"
 
@@ -240,7 +243,7 @@ except Exception: print('')" 2>/dev/null | head -1)"
     # newer version wrote. But discovering it AFTER verifying and extracting
     # 2.8 GB wastes ten minutes, and a locally built package is the likely
     # culprit: build_local_release_assets stamps pins from the BUILD MACHINE's
-    # config.yaml (pins_source=local-fallback), which drifts behind whatever
+    # versions.yaml (pins_source=local-fallback), which drifts behind whatever
     # baseline the snapshot holds. Exactly that cost twenty minutes on
     # 2026-08-13, reported only as a bare "rc=2".
     if [[ -n "$tag" ]]; then
@@ -278,7 +281,7 @@ PY
             while IFS= read -r l; do
                 [[ -n "$l" ]] && warn "package is OLDER than the box: ${l} — the engine will refuse this run"
             done <<< "$_older"
-            warn "  a locally built package stamps pins from THIS machine's config.yaml;"
+            warn "  a locally built package stamps pins from THIS machine's versions.yaml;"
             warn "  raise them, or use --package with only the modules that move forward."
         fi
     fi

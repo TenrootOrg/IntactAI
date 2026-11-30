@@ -1,7 +1,7 @@
-name: Stamp VERSION + config.yaml versions.backend
+name: Stamp VERSION + versions.yaml backend
 description: >
   Resolves the branch a release tag was cut from, writes VERSION and
-  config.yaml's versions.backend to that tag, and pushes the commit back to
+  versions.yaml's backend pin to that tag, and pushes the commit back to
   the branch. Formerly its own workflow (stamp-version-on-release.yml)
   reacting to `release: published` and polling up to 110 minutes for at
   least one asset to appear before stamping -- because that workflow had no
@@ -94,7 +94,9 @@ runs:
         echo "Stamping VERSION as: ${TAG} on ${BRANCH}"
         echo "${TAG}" > VERSION
 
-        # config.yaml versions.backend MUST move with VERSION.
+        # versions.yaml backend MUST move with VERSION. (It was config.yaml's
+        # versions.backend until the release pins left config.yaml, 2026-11-30;
+        # the installer seeds the box record, data/state/versions.yaml, from it.)
         #
         # It is the tag compose resolves ${BACKEND_VERSION} to, so when the
         # two disagree the box looks for an image the package never shipped
@@ -111,44 +113,29 @@ runs:
         #
         # Same single-quoted form _pin_module_version uses, so a date-like
         # tag is never YAML-cast to an int.
-        python3 - "${TAG}" <<'PY' || echo "::warning::could not stamp config.yaml versions.backend"
+        python3 - "${TAG}" <<'PY' || echo "::warning::could not stamp versions.yaml backend"
         import re, sys
         tag = sys.argv[1]
-        path = 'config.yaml'
+        path = 'versions.yaml'
         try:
-            lines = open(path).readlines()
+            txt = open(path).read()
         except FileNotFoundError:
             sys.exit(0)
-        out, in_versions, stamped = [], False, False
-        for line in lines:
-            indent = re.match(r'^(\s*)', line).group(1)
-            if line.startswith('versions:'):
-                in_versions = True
-                out.append(line)
-                continue
-            if in_versions:
-                stripped = line.strip()
-                # a new top-level key ends the versions: block
-                if not indent and stripped and not stripped.startswith('#'):
-                    in_versions = False
-                elif re.match(r'^\s+backend\s*:', line):
-                    out.append(f"{indent}backend: '{tag}'\n")
-                    stamped = True
-                    continue
-            out.append(line)
-        if stamped:
-            open(path, 'w').writelines(out)
-            print(f"Stamped config.yaml versions.backend as {tag}")
+        # Top-level key only: versions.yaml is flat, and backend_tusd must not match.
+        new, n = re.subn(r"^backend[ \t]*:.*$", f"backend: '{tag}'", txt, count=1, flags=re.M)
+        if n:
+            open(path, 'w').write(new)
+            print(f"Stamped versions.yaml backend as {tag}")
         else:
-            print("::warning::no versions.backend key in config.yaml — not stamped")
+            print("::warning::no backend key in versions.yaml — not stamped")
         PY
 
         git config user.name  "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-        if [[ -z "$(git status --porcelain VERSION config.yaml)" ]]; then
-          echo "VERSION and config.yaml already up to date — nothing to commit."
+        if [[ -z "$(git status --porcelain VERSION versions.yaml)" ]]; then
+          echo "VERSION and versions.yaml already up to date — nothing to commit."
           exit 0
         fi
-        git add VERSION config.yaml
+        git add VERSION versions.yaml
         git commit -m "chore: stamp VERSION + versions.backend as ${TAG} [skip ci]"
         git push origin "${BRANCH}"

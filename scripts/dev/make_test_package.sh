@@ -70,7 +70,10 @@ echo "[make-test-package] tag=${TAG}"
 if [[ -d "${REPO}/lib" ]]; then
     # Not modules/*/.env: they are tracked, but on a box they hold its own
     # values, and packing them would mirror them onto the test target.
-    ( cd "$REPO" && git ls-files -z -- install.sh lib scripts modules ':!modules/*/.env' \
+    # versions.yaml: a real package ships the release pins there (the
+    # installer seeds the box record from it); these are the checkout's, not
+    # the module=version pins named above, which only reach the manifest.
+    ( cd "$REPO" && git ls-files -z -- install.sh versions.yaml lib scripts modules ':!modules/*/.env' \
         | tar -cf - --null -T - 2>/dev/null ) \
       | tar -C "${ROOT}/source/intact" -xf - 2>/dev/null || true
     echo "[make-test-package] staged source/intact"

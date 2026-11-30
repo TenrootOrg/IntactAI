@@ -5,7 +5,8 @@
 # tree is the live install: config.yaml.pre-upgrade-backup (the GitHub token and
 # module passwords), the install/upgrade logs, modules/nginx/html/downloads and
 # modules/velociraptor/clients would all have been packaged. Both now stage
-# TRACKED files only, with config.yaml and modules/*/.env taken from HEAD.
+# TRACKED files only, with config.yaml and modules/*/.env taken from HEAD, and
+# any box-edited tracked file (versions.yaml, the pins, too) as committed.
 #
 # Runs both real scripts from a throwaway git repo with docker and sudo stubbed
 # on PATH. The stub fails the first packager call, so each script stops right
@@ -36,7 +37,8 @@ chmod +x "$BIN/docker" "$BIN/sudo"
 cp "$ROOT/scripts/dev/build_local_release.sh" "$ROOT/scripts/dev/build_local_release_assets.sh" \
    "$ROOT/scripts/dev/check_cached_pins.py" "$REPO/scripts/dev/"
 mkdir -p "$REPO/modules/elk" "$REPO/data" "$REPO/lib"
-printf 'github:\n  token: ""\nversions:\n  elk: 9.0.0\n' > "$REPO/config.yaml"
+printf 'github:\n  token: ""\n' > "$REPO/config.yaml"
+echo "elk: 9.0.0" > "$REPO/versions.yaml"
 echo "ELASTIC_PASSWORD=" > "$REPO/modules/elk/.env"
 echo "tools: []" > "$REPO/data/tools_inventory.yaml"
 echo "keep" > "$REPO/lib/common.sh"
@@ -47,7 +49,8 @@ _g() { git -C "$REPO" -c user.email=t@example.invalid -c user.name=t -c core.hoo
 _g init -q && _g add -A && _g commit -qm init
 
 # The box's live state on top of that commit.
-printf 'github:\n  token: "LIVE-TOKEN"\nversions:\n  elk: 9.9.9\n' > "$REPO/config.yaml"
+printf 'github:\n  token: "LIVE-TOKEN"\n' > "$REPO/config.yaml"
+echo "elk: 9.9.9" > "$REPO/versions.yaml"
 echo "ELASTIC_PASSWORD=LIVE-PASS" > "$REPO/modules/elk/.env"
 rm "$REPO/lib/deleted.sh"
 echo "url: http://10.0.0.5 BOX-ONLY" > "$REPO/data/custom_artifacts/A.yaml"
@@ -75,7 +78,7 @@ _check_stage() {
     assert_false test -e "$s/modules/velociraptor/clients"
     assert_false test -e "$s/data/state"
     assert_not_contains "$(cat "$s/config.yaml")" "LIVE-TOKEN"
-    assert_contains     "$(cat "$s/config.yaml")" "elk: 9.0.0"
+    assert_eq "$(cat "$s/versions.yaml")" "elk: 9.0.0" "release pins are staged as committed"
     assert_eq "$(cat "$s/modules/elk/.env")" "ELASTIC_PASSWORD="
 }
 
@@ -97,9 +100,9 @@ test_local_release_stages_tracked_files_only_and_passes_commit() {
     out="$(PATH="$BIN:$PATH" FAKE_BOXDATA="$BOX" INTACT_LOCAL_RELEASE_CACHE="$T/cache" \
         INTACT_LOCAL_RELEASE_MODULES=elk \
         bash "$REPO/scripts/dev/build_local_release.sh" faketag "$T/out2" 2>&1)"
-    # The cache holds elk 9.0.0, and only HEAD's config.yaml pins that: the
+    # The cache holds elk 9.0.0, and only HEAD's versions.yaml pins that: the
     # pin check must read the file the package is built from, not the box's.
-    assert_not_contains "$out" "not at this checkout's config.yaml pins"
+    assert_not_contains "$out" "not at this checkout's versions.yaml pins"
     local s="$BOX/.local_release_src"
     assert_true test -d "$s"
     _check_stage "$s"

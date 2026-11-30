@@ -394,7 +394,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--bundle", default=BUNDLE)
     ap.add_argument("--mapper", default=MAPPER)
-    ap.add_argument("--config", default="config.yaml", help="for versions.velociraptor")
+    ap.add_argument("--config", default="versions.yaml", help="release pins, for velociraptor")
     ap.add_argument("--verifier", help="velociraptor binary (default: download this release's)")
     ap.add_argument("--detectraptor-ref", default="master")
     ap.add_argument("--dry-run", action="store_true", help="report only, write nothing")
@@ -405,7 +405,7 @@ def main():
             verifier = args.verifier
             if not verifier:
                 with open(args.config, encoding="utf-8") as fh:
-                    version = yaml.safe_load(fh)["versions"]["velociraptor"]
+                    version = yaml.safe_load(fh)["velociraptor"]
                 verifier = fetch_verifier(str(version), os.path.join(tmp, "velociraptor"))
             upstream, provenance = fetch_all(verifier, args.detectraptor_ref)
             results = refresh(args.bundle, upstream, verifier, builtin_names(verifier),

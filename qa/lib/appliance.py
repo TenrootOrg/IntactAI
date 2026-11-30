@@ -6,7 +6,7 @@ failure each one catches, because that is the part that stops someone
 "simplifying" a check back into uselessness later.
 
 Four version facts must agree — the VERSION file, modules/backend/.env, the
-config.yaml pin, and the tag of the image actually running. Each pair
+box's versions.backend pin, and the tag of the image actually running. Each pair
 disagreeing has its own incident:
 
   VERSION vs .env      the 0726 loop's signature: VERSION moved and the .env
@@ -88,12 +88,19 @@ def version_facts(root):
     except OSError:
         pass
 
+    # The box record (data/state/versions.yaml) since the pins left
+    # config.yaml; a box that predates it still has config.yaml's old
+    # versions: block -- the same order lib/config.sh:read_config uses.
     facts["config_pin"] = ""
     try:
         import yaml
-        cfg = yaml.safe_load(open(os.path.join(root, "config.yaml"),
-                                  encoding="utf-8")) or {}
-        facts["config_pin"] = str((cfg.get("versions") or {}).get("backend", ""))
+        record = os.path.join(root, "data", "state", "versions.yaml")
+        if os.path.isfile(record):
+            pins = yaml.safe_load(open(record, encoding="utf-8")) or {}
+        else:
+            pins = (yaml.safe_load(open(os.path.join(root, "config.yaml"),
+                                        encoding="utf-8")) or {}).get("versions") or {}
+        facts["config_pin"] = str(pins.get("backend", ""))
     except Exception:                                         # noqa: BLE001
         pass
 
@@ -113,7 +120,7 @@ def assert_state(ctx, root, expect, label):
               expected=expect, actual=facts["backend_env"] or "(absent)",
               note="VERSION moving while this stayed put is the 0726 loop's "
                    "signature — the box reports the new release and runs the old")
-    ctx.check(f"{pfx}config.yaml versions.backend is {expect}",
+    ctx.check(f"{pfx}versions.backend is {expect}",
               facts["config_pin"] == expect,
               expected=expect, actual=facts["config_pin"] or "(absent)")
     ctx.check(f"{pfx}the running backend image is {expect}",
