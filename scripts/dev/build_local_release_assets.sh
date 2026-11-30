@@ -254,10 +254,17 @@ fi
 # the two must agree or a bind mount silently points at nothing. The real CI
 # workflow does the same thing by mounting $GITHUB_WORKSPACE at itself.
 run_packager() {
+    # A Volatility symbol pack fetched beforehand (the site can be too slow to
+    # finish inside a build): mounted read-only at the same path for the packager.
+    local sym=()
+    if [ -n "${INTACT_VOL_SYMBOLS_ZIP:-}" ] && [ -f "$INTACT_VOL_SYMBOLS_ZIP" ]; then
+        sym=(-v "$INTACT_VOL_SYMBOLS_ZIP:$INTACT_VOL_SYMBOLS_ZIP:ro" -e INTACT_VOL_SYMBOLS_ZIP="$INTACT_VOL_SYMBOLS_ZIP")
+    fi
     docker run --rm \
         -v /var/run/docker.sock:/var/run/docker.sock \
         -v "$STAGE:$STAGE" \
         -v "$WORK:$WORK" \
+        "${sym[@]}" \
         -e INTACT_PATH="$STAGE" \
         -e INTACT_HOST_PATH="$STAGE" \
         -e PYTHONPATH=/app \

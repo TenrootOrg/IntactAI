@@ -2742,14 +2742,23 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                     sym_dst = os.path.join(sym_dir, 'windows.zip')
                     os.makedirs(sym_dir, exist_ok=True)
                     log("Bundling the Volatility Windows symbol pack (~800 MB)...", "info")
-                    # -C -: a retry resumes instead of starting the 801 MiB over.
-                    # Measured 0.5-1.4 MB/s from this host; at the slow end one
-                    # hour was not enough, and a fresh restart never would be.
-                    cp = run_command(
-                        f"curl -fL -C - --retry 5 --retry-delay 10 --retry-all-errors "
-                        f"--max-time 7200 --connect-timeout 30 -o {sym_dst} {sym_url}",
-                        logger=None, timeout=7300, run_id=run_id,
-                    )
+                    # A copy fetched beforehand (INTACT_VOL_SYMBOLS_ZIP) is used as is:
+                    # the site's slow end (0.5 MB/s) made a local build ship without
+                    # the pack (2026-11-30). It still has to pass the zip check below.
+                    local_zip = os.environ.get("INTACT_VOL_SYMBOLS_ZIP", "").strip()
+                    if local_zip and os.path.isfile(local_zip):
+                        shutil.copyfile(local_zip, sym_dst)
+                        log(f"  using the pre-fetched pack {local_zip}", "info")
+                        cp = {"success": True}
+                    else:
+                        # -C -: a retry resumes instead of starting the 801 MiB over.
+                        # Measured 0.5-1.4 MB/s from this host; at the slow end one
+                        # hour was not enough, and a fresh restart never would be.
+                        cp = run_command(
+                            f"curl -fL -C - --retry 5 --retry-delay 10 --retry-all-errors "
+                            f"--max-time 7200 --connect-timeout 30 -o {sym_dst} {sym_url}",
+                            logger=None, timeout=7300, run_id=run_id,
+                        )
                     try:
                         import zipfile
                         with zipfile.ZipFile(sym_dst) as z:
