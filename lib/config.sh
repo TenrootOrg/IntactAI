@@ -163,6 +163,25 @@ write_public_port_env() {
 read_config() {
     local key="$1"
 
+    # Versions are not in config.yaml any more (see versions.yaml): they come
+    # from the box's record, data/state/versions.yaml. Until a box has one, its
+    # old versions: block in config.yaml is read instead.
+    if [[ "$key" == "['versions']"* ]]; then
+        python3 -c '
+import sys, yaml
+state, cfg, expr = sys.argv[1:4]
+def load(p):
+    try:
+        return yaml.safe_load(open(p)) or {}
+    except Exception:
+        return {}
+import os
+v = load(state) if os.path.exists(state) else dict(load(cfg).get("versions") or {})
+x = eval("d" + expr, {"d": {"versions": v}})
+print("" if x is None else x)' "$(versions_state_file)" "$CONFIG_FILE" "$key" 2>/dev/null || echo ""
+        return 0
+    fi
+
     if [[ ! -f "$CONFIG_FILE" ]]; then
         echo ""
         return 1
@@ -171,6 +190,62 @@ read_config() {
     # YAML null prints as '' -- never the string "None", which used to land in
     # .env files and, for a password, became the password.
     python3 -c "import yaml; v = yaml.safe_load(open('${CONFIG_FILE}'))${key}; print('' if v is None else v)" 2>/dev/null || echo ""
+}
+
+# The release's pins (tracked, shipped with the release) and the box's record
+# of what is installed. Only the record is read at run time; the pins seed it.
+release_versions_file() { echo "${INTACT_RELEASE_VERSIONS:-$(dirname "$CONFIG_FILE")/versions.yaml}"; }
+versions_state_file()   { echo "${INTACT_VERSIONS_STATE:-$(dirname "$CONFIG_FILE")/data/state/versions.yaml}"; }
+
+# Write the box record. A plain machine file: sorted, every value quoted, an
+# fsync'd temp then rename (data/state is a directory mount, so no inode trap).
+#   _versions_state_write <python dict-update expression on v>
+_versions_state_write() {
+    local state; state="$(versions_state_file)"
+    mkdir -p "$(dirname "$state")" || return 1
+    python3 - "$state" "$1" "$CONFIG_FILE" <<'PYSTATE'
+import os, sys, tempfile, yaml
+path, op, cfg = sys.argv[1], sys.argv[2], sys.argv[3]
+if os.path.exists(path):
+    v = yaml.safe_load(open(path)) or {}
+else:
+    # First write on a box that predates the record: start from config.yaml's
+    # old versions: block, so nothing it says is installed is forgotten.
+    try:
+        old = (yaml.safe_load(open(cfg)) or {}).get("versions") or {}
+    except Exception:
+        old = {}
+    v = {k: str(x) for k, x in old.items() if x is not None}
+before = dict(v)
+exec(op, {"v": v})
+if v == before and os.path.exists(path):
+    raise SystemExit(0)
+body = "# What this box has INSTALLED. Written by install and upgrade; do not edit.\n"
+body += "".join("%s: '%s'\n" % (k, str(v[k]).replace("'", "''")) for k in sorted(v))
+fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".versions.")
+with os.fdopen(fd, "w", encoding="utf-8") as fh:
+    fh.write(body); fh.flush(); os.fsync(fh.fileno())
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+PYSTATE
+}
+
+# Create the record from a not-yet-migrated box's config.yaml versions: block.
+# A no-op once the record exists. It never adds a key the box did not have, so
+# an upgrade plan still sees a missing module as "not installed".
+versions_migrate_legacy() { _versions_state_write "pass"; }
+
+# INSTALL only: fill the keys the record lacks from this release's pins. An
+# existing box's installed versions win (a reinstall does not move them).
+versions_seed_from_release() {
+    local rel; rel="$(release_versions_file)"
+    [[ -f "$rel" ]] || { log_error "versions.yaml not found: $rel"; return 1; }
+    versions_migrate_legacy || return 1
+    _versions_state_write "
+import yaml
+for k, x in (yaml.safe_load(open('${rel}')) or {}).items():
+    if x is not None and k not in v:
+        v[k] = str(x)"
 }
 
 # ============================================================================
@@ -442,9 +517,9 @@ _cred_on_exit() {
 }
 
 # blank_config_passwords [module...] -- empty every modules.<m>.password /
-# api_password in config.yaml (only those modules' when named). Same rules as
-# _pin_module_version: a line edit (comments and key order kept) and
-# truncate-in-place (the backend mounts the file by inode).
+# api_password in config.yaml (only those modules' when named). A line edit
+# (comments and key order kept) and truncate-in-place (the backend mounts the
+# file by inode).
 blank_config_passwords() {
     [[ -f "$CONFIG_FILE" ]] || return 0
     local out
@@ -725,30 +800,10 @@ _stamp_host_codex_paths() {
     log_info "    pkg=${pkg}  (${pkg_note})"
 }
 
-# Write a single pin into config.yaml's `versions:` block.
+# Record one installed version in the box's record (data/state/versions.yaml).
 # Usage: _pin_module_version backend intact-20260810
-#
-# Called from update_env_files when the release package disagrees with the pin
-# (see the long comment at the call site). It was referenced there for a long
-# time without ever being defined anywhere in the repo -- and because neither
-# install.sh nor lib/*.sh use `set -e`, the missing function printed
-# "command not found" and the run carried on, so the write-back the call site
-# describes silently never happened.
-#
-# Two properties this MUST have, both learned the hard way:
-#
-#   * Line-scan, never yaml.safe_load + dump. A round-trip through PyYAML
-#     strips every comment and reorders keys, and config.yaml is the operator's
-#     file -- it carries their github_token, ports and the
-#     explanatory comments above half the pins.
-#
-#   * INODE-PRESERVING. config.yaml is bind-mounted into the backend BY INODE
-#     (modules/backend/docker-compose.yaml: ../../config.yaml:/app/config.yaml).
-#     Writing a temp file and `mv`-ing it over the original swaps the file out
-#     from under the live mount: the edit lands on disk, the container keeps
-#     reading the old inode, and the change looks applied while having no
-#     effect. So: fsync a temp copy for durability, then truncate the REAL
-#     file in place and write into it.
+# Install and upgrade call it after a module lands; it used to edit
+# config.yaml's versions: block, which is gone (see versions.yaml).
 _pin_module_version() {
     local key="$1" value="$2"
 
@@ -756,245 +811,48 @@ _pin_module_version() {
         log_warn "_pin_module_version: refusing empty key/value ('${key}'/'${value}')"
         return 1
     fi
-    if [[ ! -f "$CONFIG_FILE" ]]; then
-        log_warn "_pin_module_version: ${CONFIG_FILE} not found"
+    if [[ ! "$key" =~ ^[A-Za-z0-9_]+$ ]]; then
+        log_warn "_pin_module_version: refusing key '${key}'"
         return 1
     fi
 
-    if python3 - "$CONFIG_FILE" "$key" "$value" <<'PYPIN'
-import os, re, sys, tempfile
-
-path, key, value = sys.argv[1], sys.argv[2], sys.argv[3]
-
-with open(path, "r", encoding="utf-8") as fh:
-    lines = fh.readlines()
-
-# Locate the top-level `versions:` block: from its header to the next line that
-# starts in column 0 with something other than a comment.
-start = None
-for i, line in enumerate(lines):
-    if re.match(r"^versions\s*:\s*$", line):
-        start = i
-        break
-if start is None:
-    sys.stderr.write("no top-level 'versions:' block in config.yaml\n")
-    raise SystemExit(1)
-
-end = len(lines)
-for i in range(start + 1, len(lines)):
-    stripped = lines[i].strip()
-    if not stripped or stripped.startswith("#"):
-        continue
-    if not lines[i][:1].isspace():
-        end = i
-        break
-
-# Preserve the operator's quoting style for this key if it already exists.
-pat = re.compile(r"^(\s+)(" + re.escape(key) + r")(\s*:\s*)(.*?)(\s*)$")
-for i in range(start + 1, end):
-    m = pat.match(lines[i])
-    if not m:
-        continue
-    indent, name, sep, old, _tail = m.groups()
-    old = old.strip()
-    if old.startswith("'") and old.endswith("'") and len(old) >= 2:
-        new = "'%s'" % value.replace("'", "''")
-    elif old.startswith('"') and old.endswith('"') and len(old) >= 2:
-        new = '"%s"' % value.replace('"', '\\"')
-    else:
-        # Unquoted in the file. Quote only if the bare value would not survive
-        # a YAML round-trip as a string (e.g. '9.4' would load as a float).
-        new = value if re.match(r"^[A-Za-z][A-Za-z0-9._+-]*$", value) else "'%s'" % value
-    if old == new:
-        raise SystemExit(0)   # already correct; do not touch the file at all
-    lines[i] = "%s%s%s%s\n" % (indent, name, sep, new)
-    break
-else:
-    # Key absent. Two different situations wear the same clothes here:
-    #
-    #   * a genuinely NEW pin (a sidecar seeded for the first time, a module
-    #     this config.yaml has never carried) -> the end of the block is the
-    #     right home, and it is where every such key has always landed;
-    #
-    #   * a pin being PUT BACK after _unpin_module_version removed it -- the
-    #     rollback path. Appending there moves the operator's key out of its
-    #     slot, so an undo that is supposed to restore the file reformats it
-    #     instead, and repeated rollbacks keep shuffling the block.
-    #
-    # Nothing in the file records where a removed key used to sit, but its
-    # ORDERING does: the block opens with a run of plain, alphabetically
-    # ordered module pins (elk, iris, plaso, portainer, timesketch,
-    # velociraptor) before the commented, semantically grouped tail. If that
-    # leading run is still sorted and the key belongs strictly inside its
-    # range, sorted position IS the original position, and re-inserting there
-    # restores the file byte-for-byte.
-    #
-    # Deliberately narrow -- STRICTLY inside the range, so a key outside it
-    # (backend_tusd, dfiq, anything in the commented tail) still appends
-    # exactly as before and first-time seeding is untouched. The cost of that
-    # narrowness is the run's two endpoints: remove `elk` and the run now
-    # starts at `iris`, so putting elk back is indistinguishable from adding a
-    # brand-new key that happens to sort before iris, and it appends. Nothing
-    # in the file separates those two cases, and appending a new key is the
-    # behaviour that must not change, so the tie is broken that way on purpose.
-    # No production path reaches it regardless: u_undo_pin re-pins only keys
-    # that still EXIST (the in-place branch above, which never moves a line),
-    # and unpins only keys that were absent before the run.
-    indent = "  "
-    for i in range(start + 1, end):
-        m2 = re.match(r"^(\s+)\S", lines[i])
-        if m2:
-            indent = m2.group(1)
-            break
-    new = value if re.match(r"^[A-Za-z][A-Za-z0-9._+-]*$", value) else "'%s'" % value
-
-    insert_at = end
-    while insert_at > start + 1 and not lines[insert_at - 1].strip():
-        insert_at -= 1
-
-    # The leading run: plain "  name: value" lines, stopping at the first
-    # comment (a comment introduces the annotated tail, and a key that follows
-    # one belongs to it -- inserting there would orphan somebody's comment).
-    run = []                                    # (line index, key name)
-    for i in range(start + 1, end):
-        stripped = lines[i].strip()
-        if not stripped:
-            continue
-        if stripped.startswith("#"):
-            break
-        m3 = re.match(r"^\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", lines[i])
-        if not m3:
-            break
-        run.append((i, m3.group(1)))
-
-    names = [n for _, n in run]
-    if len(names) >= 2 and names == sorted(names) and names[0] < key < names[-1]:
-        for i, n in run:
-            if n > key:
-                insert_at = i
-                break
-
-    lines.insert(insert_at, "%s%s: %s\n" % (indent, key, new))
-
-payload = "".join(lines)
-
-# Durability first: a complete, fsync'd copy exists on disk before the real
-# file is truncated, so a crash mid-write leaves something to recover from.
-d = os.path.dirname(os.path.abspath(path)) or "."
-fd, tmp = tempfile.mkstemp(dir=d, prefix=".config.yaml.pin-")
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(payload)
-        fh.flush()
-        os.fsync(fh.fileno())
-    # Now truncate-in-place. NOT os.replace -- see the comment above.
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(payload)
-        fh.flush()
-        os.fsync(fh.fileno())
-finally:
-    try:
-        os.unlink(tmp)
-    except OSError:
-        pass
-PYPIN
-    then
-        log_info "  config.yaml: versions.${key} = ${value}"
+    if _versions_state_write "v['${key}'] = $(python3 -c 'import sys; print(repr(sys.argv[1]))' "$value")"; then
+        log_info "  versions.${key} = ${value}"
         return 0
     fi
 
-    log_warn "_pin_module_version: failed to set versions.${key} in ${CONFIG_FILE}"
+    log_warn "_pin_module_version: failed to set versions.${key} in $(versions_state_file)"
     return 1
 }
 
 # _unpin_module_version <key>
 #
-# Remove versions.<key> from config.yaml entirely, so the file says "this module
-# is not installed" rather than naming a version.
+# Remove versions.<key> from the box's record, so it says "this module is not
+# installed" rather than naming a version.
 #
 # Exists for rollback. A failed INSTALL that leaves its pin behind is worse than
 # a cosmetic lie: the pin is what U_FROM reads, so the next attempt sees an
 # installed version, plans an UPGRADE rather than an install, and every
 # install-only branch stops firing. For timesketch that means the empty-alembic
 # refusal triggers and the operator can never retry -- one failed install and
-# the module is unreachable until someone hand-edits config.yaml.
+# the module is unreachable until someone hand-edits the record.
 #
 # Absent key is success: this is an undo, and undoing a write that never landed
 # is a no-op, not an error.
 _unpin_module_version() {
     local key="$1"
 
-    if [[ -z "$key" ]]; then
-        log_warn "_unpin_module_version: refusing empty key"
-        return 1
-    fi
-    if [[ ! -f "$CONFIG_FILE" ]]; then
-        log_warn "_unpin_module_version: ${CONFIG_FILE} not found"
+    if [[ -z "$key" || ! "$key" =~ ^[A-Za-z0-9_]+$ ]]; then
+        log_warn "_unpin_module_version: refusing key '${key}'"
         return 1
     fi
 
-    if python3 - "$CONFIG_FILE" "$key" <<'PYUNPIN'
-import os, re, sys, tempfile
-
-path, key = sys.argv[1], sys.argv[2]
-
-with open(path, "r", encoding="utf-8") as fh:
-    lines = fh.readlines()
-
-start = None
-for i, line in enumerate(lines):
-    if re.match(r"^versions\s*:\s*$", line):
-        start = i
-        break
-if start is None:
-    sys.stderr.write("no top-level 'versions:' block in config.yaml\n")
-    raise SystemExit(1)
-
-end = len(lines)
-for i in range(start + 1, len(lines)):
-    stripped = lines[i].strip()
-    if not stripped or stripped.startswith("#"):
-        continue
-    if not lines[i][:1].isspace():
-        end = i
-        break
-
-pat = re.compile(r"^\s+" + re.escape(key) + r"\s*:")
-for i in range(start + 1, end):
-    if pat.match(lines[i]):
-        del lines[i]
-        break
-else:
-    raise SystemExit(0)          # nothing to undo
-
-payload = "".join(lines)
-
-# Same durability contract as _pin_module_version: a complete fsync'd copy
-# exists before the real file is truncated, and the truncate is in-place rather
-# than os.replace so the inode (and any bind-mount of it) survives.
-d = os.path.dirname(os.path.abspath(path)) or "."
-fd, tmp = tempfile.mkstemp(dir=d, prefix=".config.yaml.unpin-")
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(payload)
-        fh.flush()
-        os.fsync(fh.fileno())
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(payload)
-        fh.flush()
-        os.fsync(fh.fileno())
-finally:
-    try:
-        os.unlink(tmp)
-    except OSError:
-        pass
-PYUNPIN
-    then
-        log_info "  config.yaml: removed versions.${key}"
+    if _versions_state_write "v.pop('${key}', None)"; then
+        log_info "  removed versions.${key}"
         return 0
     fi
 
-    log_warn "_unpin_module_version: failed to remove versions.${key} from ${CONFIG_FILE}"
+    log_warn "_unpin_module_version: failed to remove versions.${key} from $(versions_state_file)"
     return 1
 }
 

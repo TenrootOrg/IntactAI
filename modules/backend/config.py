@@ -26,6 +26,27 @@ def load_main_config():
     return {}
 
 
+def load_versions():
+    """What this box has installed: {module: version}.
+
+    The box's record (data/state/versions.yaml, written by install/upgrade --
+    lib/config.sh:_pin_module_version). Until a box has one, its old
+    config.yaml versions: block. Never the release's versions.yaml: that says
+    what a release ships, not what is running here.
+    """
+    for path in ('/app/data/state/versions.yaml',
+                 os.path.join(os.path.dirname(__file__), '../../data/state/versions.yaml')):
+        if os.path.exists(path):
+            try:
+                with open(path) as f:
+                    return {k: str(v) for k, v in (yaml.safe_load(f) or {}).items() if v is not None}
+            except Exception as e:
+                print(f"[CONFIG] Error loading {path}: {e}", flush=True)
+                return {}
+    return {k: str(v) for k, v in ((load_main_config() or {}).get('versions') or {}).items()
+            if v is not None}
+
+
 def get_installation_options():
     """Get installation options from config.yaml."""
     config = load_main_config()
