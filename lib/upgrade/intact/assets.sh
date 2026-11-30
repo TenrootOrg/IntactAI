@@ -15,6 +15,24 @@ _intact_module_is_enabled() {
     case "$v" in True|true|1|yes) return 0 ;; *) return 1 ;; esac
 }
 
+# Timesketch's compose REQUIRES secrets/sso.env (lib/modules/timesketch.sh
+# _ts_write_sso_env): its absence is how the planner re-applies timesketch to
+# switch header SSO on. A run that leaves timesketch out (--skip timesketch, or
+# --only without it) never writes it, and the refreshed compose then refused to
+# start Timesketch at all (upgrade review, 2026-11-30). Write the "off" marker
+# then: Timesketch starts as before, SSO off; `--only timesketch` turns it on.
+_intact_ts_sso_marker() {
+    local f="${SCRIPT_DIR}/modules/timesketch/secrets/sso.env"
+    [[ -e "$f" ]] && return 0
+    _intact_module_is_enabled timesketch || return 0
+    local in_run=1
+    [[ ",${UPGRADE_SKIP:-}," == *",timesketch,"* ]] && in_run=0
+    [[ -n "${UPGRADE_ONLY:-}" && ",${UPGRADE_ONLY}," != *",timesketch,"* ]] && in_run=0
+    (( in_run )) && return 0
+    mkdir -p "$(dirname "$f")" && ( umask 077; printf 'INTACT_SSO_HEADER=off\n' > "$f" ) \
+        && log_info "  timesketch is not in this run: wrote secrets/sso.env (SSO off) so it still starts"
+}
+
 # THE SIDECAR REFRESH IS PART OF INTACT'S TRANSACTION. Compose files, their
 # mount assets (nginx.conf is copied in place) and module code files it
 # replaced or created used to stay new after an intact rollback, beside the old

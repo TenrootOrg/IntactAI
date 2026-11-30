@@ -24,17 +24,20 @@ _velo_stage_binaries() {
     local linux_dst="${dir}/clients/linux/velociraptor"
     if [[ -d "$pkgbin" ]]; then
         local f
+        # Never binaries/legacy/: it holds the 0.7.1 build for old Windows, and a
+        # find over the whole tree could stage it as the server (upgrade review,
+        # 2026-11-30). The installer's _pkg_stage_velociraptor_build skips it too.
         # The static musl build first: from 0.77.3 the plain one needs
         # GLIBC_2.38 and crash-loops the server image. `*linux-amd64*` alone
         # matched both and took whichever find listed first.
-        f="$(find "$pkgbin" -maxdepth 2 -name "*linux-amd64-musl" -type f 2>/dev/null | head -1)"
-        [[ -n "$f" ]] || f="$(find "$pkgbin" -maxdepth 2 -name "*linux-amd64" -type f 2>/dev/null | head -1)"
+        f="$(find "$pkgbin" -maxdepth 2 -name "*linux-amd64-musl" -type f ! -path "*/legacy/*" 2>/dev/null | head -1)"
+        [[ -n "$f" ]] || f="$(find "$pkgbin" -maxdepth 2 -name "*linux-amd64" -type f ! -path "*/legacy/*" 2>/dev/null | head -1)"
         [[ -n "$f" ]] && { cp -f "$f" "$linux_dst"; log_info "  staged the linux binary from the package"; }
-        f="$(find "$pkgbin" -maxdepth 2 -name "*darwin*" -o -name "*mac*" -type f 2>/dev/null | head -1)"
+        f="$(find "$pkgbin" -maxdepth 2 \( -name "*darwin*" -o -name "*mac*" \) -type f ! -path "*/legacy/*" 2>/dev/null | head -1)"
         [[ -n "$f" ]] && cp -f "$f" "${dir}/clients/mac/velociraptor_client"
-        f="$(find "$pkgbin" -maxdepth 2 -name "*windows-amd64.exe" -type f 2>/dev/null | head -1)"
+        f="$(find "$pkgbin" -maxdepth 2 -name "*windows-amd64.exe" -type f ! -path "*/legacy/*" 2>/dev/null | head -1)"
         [[ -n "$f" ]] && cp -f "$f" "${dir}/clients/windows/velociraptor_client.exe"
-        f="$(find "$pkgbin" -maxdepth 2 -name "*.msi" -type f 2>/dev/null | head -1)"
+        f="$(find "$pkgbin" -maxdepth 2 -name "*.msi" -type f ! -path "*/legacy/*" 2>/dev/null | head -1)"
         [[ -n "$f" ]] && cp -f "$f" "${dir}/clients/windows/velociraptor_client.msi"
     fi
 

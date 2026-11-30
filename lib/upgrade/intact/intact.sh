@@ -144,6 +144,7 @@ upgrade_module_intact() {
     u_do "mirror versions.yaml" -- _intact_mirror_versions_yaml "$src"
     _INTACT_REFRESHED="$(mktemp -p "${SCRIPT_DIR}/data/tmp" intact-refreshed-XXXXXX 2>/dev/null || mktemp)"
     u_do --timeout 600 "refresh sidecar compose files and assets" -- _intact_refresh_sidecars "$src"
+    u_do "timesketch SSO marker when it is not in this run" -- _intact_ts_sso_marker
     # The shared Nginx TLS pair is PLATFORM state, not any one module's: three
     # modules bind-mount it as ../nginx/ssl/nginx-cert.{crt,key} and none of
     # them owns it. Leaving it to whichever of those happened to be upgrading

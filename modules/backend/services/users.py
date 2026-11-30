@@ -169,7 +169,9 @@ def name_problem(username: str) -> Optional[str]:
     name = (username or "").strip().lower()
     if not (NAME_MIN <= len(name) <= NAME_MAX):
         return f"it must be {NAME_MIN} to {NAME_MAX} characters"
-    if not set(name) <= _NAME_CHARS or name[0] in ".-":
+    # Not "_" first either: "__earlier__" is the key of the read-only Earlier chat,
+    # and a user of that name could never chat (upgrade review, 2026-11-30).
+    if not set(name) <= _NAME_CHARS or name[0] in "._-":
         return "use only a-z, 0-9, dot, dash and underscore, starting with a letter or digit"
     if name.endswith("-intact"):
         # services/tool_accounts maps a name a tool already uses (e.g. the

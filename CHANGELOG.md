@@ -3,6 +3,37 @@
 Operator-facing notes for IntactAI platform releases. Newest first. Pull the
 relevant section into the GitHub release body when tagging.
 
+## intact-20261130
+
+### What changes for operators
+- **Multi-user accounts.** Super-admin / Admin / Operator / Read-only roles, two-step
+  login for admins, and one sign-in into every tool (Velociraptor, Timesketch,
+  Kibana, VolWeb) with a per-user account in each. Case Analysis works for several
+  analysts at once: one chat per analyst, and every verdict, identity and
+  evidence change shows who made it and when.
+- **config.yaml is shorter.** Module versions, admin usernames and passwords are
+  no longer in it. Passwords are always generated (`sudo scripts/show-credentials.sh`
+  prints them, `sudo scripts/apply-passwords.sh` sets one by hand); installed
+  versions live in `data/state/versions.yaml`. An upgraded box keeps its admin
+  names and passwords; the upgrade moves them and then removes the old lines.
+- **THOR results.** An adopted `Generic.Scanner.ThorZIP` hunt or collection, an
+  offline collection that ran it, or a THOR log attached in Case Analysis (the
+  default `.txt` log or `--jsonfile` JSON) becomes findings per host and rule,
+  with their ATT&CK tactic. Intact does not ship THOR: bring your own.
+- **Versions.** Elasticsearch / Kibana / Logstash 9.5.7, nginx 1.31.10, tusd v2.10.4.
+
+### Upgrading from intact-20261118
+- **Prefer the CLI** (`sudo bash scripts/upgrade.sh --package <file>`). The 20261118
+  dashboard's Import preview runs a full dry run on the whole package and can time
+  out on slow disks, leaving several GB in `data/tmp/upgrade-pkg-*`; clear that
+  folder before Apply if a preview timed out.
+- **Do not leave an old `*-engine.tar.gz` next to the package**: the 20261118
+  bootstrap uses one found beside the package before the one inside it.
+- **A dashboard-started upgrade signs you out mid-run**: the new backend does not
+  accept the old session. Sign in again (admins set up two-step login on first
+  sign-in) to follow the progress.
+- Elasticsearch cannot be rolled back after it moves to 9.5.7.
+
 ## Unreleased
 
 ### Timesketch `20260617` — OpenSearch must be upgraded first

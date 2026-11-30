@@ -49,6 +49,8 @@ credentials. They never log a password.
 
 import importlib
 import secrets
+import hashlib
+import re
 import threading
 import time
 from typing import Dict, Optional
@@ -100,7 +102,15 @@ def providers() -> Dict[str, object]:
 
 def tool_user_for(provider, username: str) -> str:
     name = username.strip().lower()
-    return f"{name}-intact" if name in getattr(provider, "RESERVED", ()) else name
+    # A name from before the user-name rule (an upgraded 20261118 box: "John Smith",
+    # "soc@corp") is kept in Intact, but Velociraptor and Timesketch refuse it, so
+    # that user got no tool account at all. The tools get a safe form instead, with
+    # a short fixed suffix so "john smith" never lands on a real "john-smith". It is
+    # stored in the vault once made, so it never changes under the user.
+    safe = re.sub(r"[^a-z0-9._-]+", "-", name).lstrip("._-")[:56]
+    if safe != name:
+        safe = f"{safe or 'user'}-{hashlib.sha256(name.encode()).hexdigest()[:6]}"
+    return f"{safe}-intact" if safe in getattr(provider, "RESERVED", ()) else safe
 
 
 def _new_password() -> str:

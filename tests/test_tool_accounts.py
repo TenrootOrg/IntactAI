@@ -226,5 +226,28 @@ class PerUser(unittest.TestCase):
         self.assertEqual(set(slow.accounts), {"tenroot-intact", "anna"})
 
 
+class ToolNames(unittest.TestCase):
+    """Upgrade review 2026-11-30: a 20261118 username the tools refuse."""
+
+    def test_an_unusual_name_gets_a_safe_stable_tool_name(self):
+        prov = types.SimpleNamespace(RESERVED=())
+        a = ta.tool_user_for(prov, "John Smith")
+        self.assertRegex(a, r"^john-smith-[0-9a-f]{6}$")
+        self.assertEqual(a, ta.tool_user_for(prov, "john smith"), "same person, same name")
+        self.assertNotEqual(a, ta.tool_user_for(prov, "john-smith"), "never a real john-smith")
+        self.assertRegex(ta.tool_user_for(prov, "soc@corp"), r"^soc-corp-[0-9a-f]{6}$")
+        self.assertRegex(ta.tool_user_for(prov, "@@@"), r"^user-[0-9a-f]{6}$")
+
+    def test_a_valid_name_is_unchanged(self):
+        prov = types.SimpleNamespace(RESERVED=("tenroot",))
+        self.assertEqual(ta.tool_user_for(prov, "kobi.l"), "kobi.l")
+        self.assertEqual(ta.tool_user_for(prov, "tenroot"), "tenroot-intact")
+
+    def test_a_new_name_may_not_start_with_underscore(self):
+        self.assertIsNotNone(users.name_problem("__earlier__"))
+        self.assertIsNotNone(users.name_problem("_kobi"))
+        self.assertIsNone(users.name_problem("kobi_l"))
+
+
 if __name__ == "__main__":
     unittest.main()

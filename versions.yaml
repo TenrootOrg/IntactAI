@@ -9,7 +9,7 @@
 #
 # Sidecars (<module>_<sidecar>) move only when their main module's own release
 # moves them. Values stay quoted: '9.4' unquoted would load as a float.
-elk: '9.5.6'
+elk: '9.5.7'
 iris: v2.4.29
 plaso: '20261027'
 portainer: '2.45.4'
@@ -63,7 +63,7 @@ volweb: '3.16.0'
 # starts) rewrites versions.backend inside config.yaml and could spin forever if
 # the key is missing, so an upgrade strips config.yaml's old versions block only
 # after the new backend image is running (lib/upgrade/intact/config.sh).
-backend: 'intact-20261118'
+backend: 'intact-20261130'
 
 # Presidio PII NER image (modules/presidio). Its own module and release asset,
 # always installed (no modules.presidio flag) — built by CI as
@@ -117,12 +117,12 @@ iris_rabbitmq:         '3-management-alpine'
 # floating `nginx:alpine` default — pinned so install/upgrade are reproducible.
 # Independent from timesketch_nginx above (separate container + .env); pin each
 # to the version IT was tested with, not a shared one. Stock nginx alpine tag.
-nginx:                 '1.31.9-alpine'
+nginx:                 '1.31.10-alpine'
 # tusd resumable-upload sidecar (intact_tusd in the backend compose). Pinned
 # here so install/upgrade drive one reproducible tag; a bump recreates the
 # container (docker restart alone keeps the old image). Docker Hub:
 # tusproject/tusd.
-backend_tusd:          'v2.10.2'
+backend_tusd:          'v2.10.4'
 volweb_postgres:       '14.1'
 # Was floating '7' — pinned to the exact patch (debian variant, matches the
 # currently-deployed redis:7). Reproducible; bump deliberately.
