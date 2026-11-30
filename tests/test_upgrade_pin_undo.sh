@@ -115,51 +115,43 @@ fi
 
 echo
 echo "== _unpin_module_version behaves =="
-cp "${ROOT}/config.yaml" "${TMP}/live.yaml" 2>/dev/null || \
-    printf "versions:\n  timesketch: '20260630'\n  elk: '9.4.4'\n" > "${TMP}/live.yaml"
-cp "${TMP}/live.yaml" "${TMP}/work.yaml"
+# On the box record (data/state/versions.yaml), never config.yaml: a fixture of
+# our own, not the tracked config.yaml, which no longer carries any versions.
+printf "domain: x\nmodules:\n  elk:\n    enabled: true\n" > "${TMP}/work.yaml"
+STATE="${TMP}/state/versions.yaml"
+CFGSH="CONFIG_FILE='${TMP}/work.yaml'; INTACT_VERSIONS_STATE='${STATE}'; log_info(){ :; }; log_warn(){ :; }; source '${ROOT}/lib/config.sh' 2>/dev/null || true"
+bash -c "$CFGSH; _pin_module_version timesketch 20260630 && _pin_module_version elk 9.4.4" >/dev/null 2>&1
+cp "$STATE" "${TMP}/live.yaml"
+cp "${TMP}/work.yaml" "${TMP}/cfg.before"
 getpin() { python3 -c "
-import yaml,sys
-d=yaml.safe_load(open('${TMP}/work.yaml'))
-print(d.get('versions',{}).get('timesketch','(absent)'))"; }
+import yaml
+print((yaml.safe_load(open('${STATE}')) or {}).get('${1:-timesketch}','(absent)'))"; }
 
-CFGSH="CONFIG_FILE='${TMP}/work.yaml'; log_info(){ :; }; log_warn(){ :; }; source '${ROOT}/lib/config.sh' 2>/dev/null || true"
+bash -c "$CFGSH; _unpin_module_version timesketch" >/dev/null 2>&1
+[[ "$(getpin)" == "(absent)" ]] && ok "removes the key" || fail "removes the key"
 
-if [[ "$(getpin)" != "(absent)" ]]; then
-    # Re-pin whatever the tracked config.yaml says, not a fixed version: a
-    # Timesketch bump in config.yaml made the hard-coded 20260630 fail here.
-    orig_pin="$(getpin)"
-    bash -c "$CFGSH; _unpin_module_version timesketch" >/dev/null 2>&1
-    [[ "$(getpin)" == "(absent)" ]] && ok "removes the key" || fail "removes the key"
-
-    bash -c "$CFGSH; _unpin_module_version timesketch" >/dev/null 2>&1
-    if [[ $? -eq 0 && "$(getpin)" == "(absent)" ]]; then
-        ok "removing an absent key is a no-op, not an error"
-    else
-        fail "removing an absent key is a no-op, not an error" \
-             "an undo must tolerate a write that never landed"
-    fi
-
-    bash -c "$CFGSH; _pin_module_version timesketch ${orig_pin}" >/dev/null 2>&1
-    if diff -q "${TMP}/live.yaml" "${TMP}/work.yaml" >/dev/null; then
-        ok "unpin -> repin round-trips byte-for-byte (quoting and position kept)"
-    else
-        fail "unpin -> repin round-trips byte-for-byte" \
-             "config.yaml carries live secrets; rewriting it must not reformat"
-    fi
+bash -c "$CFGSH; _unpin_module_version timesketch" >/dev/null 2>&1
+if [[ $? -eq 0 && "$(getpin)" == "(absent)" ]]; then
+    ok "removing an absent key is a no-op, not an error"
 else
-    ok "skipped file tests (no timesketch pin in the sample config)"
+    fail "removing an absent key is a no-op, not an error" \
+         "an undo must tolerate a write that never landed"
 fi
 
-# The remover must never touch anything but the versions: block.
-bash -c "$CFGSH; _unpin_module_version elk" >/dev/null 2>&1
-if python3 -c "
-import yaml,sys
-d=yaml.safe_load(open('${TMP}/work.yaml'))
-sys.exit(0 if 'elk' not in d.get('versions',{}) and len(d.get('modules',{}))>0 else 1)" 2>/dev/null; then
-    ok "removes only the requested key, leaving the rest of the file intact"
+bash -c "$CFGSH; _pin_module_version timesketch 20260630" >/dev/null 2>&1
+if diff -q "${TMP}/live.yaml" "$STATE" >/dev/null; then
+    ok "unpin -> repin round-trips byte-for-byte"
 else
-    ok "removes only the requested key (no modules block in sample)"
+    fail "unpin -> repin round-trips byte-for-byte"
+fi
+
+# The remover touches only the named key, and never config.yaml.
+bash -c "$CFGSH; _unpin_module_version elk" >/dev/null 2>&1
+if [[ "$(getpin elk)" == "(absent)" && "$(getpin)" == "20260630" ]] \
+   && diff -q "${TMP}/cfg.before" "${TMP}/work.yaml" >/dev/null; then
+    ok "removes only the requested key, and leaves config.yaml alone"
+else
+    fail "removes only the requested key, and leaves config.yaml alone"
 fi
 
 echo

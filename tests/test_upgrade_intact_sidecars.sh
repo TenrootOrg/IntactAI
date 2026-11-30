@@ -58,8 +58,8 @@ test_both_sidecars_move_to_the_shipped_versions() {
     assert_true _intact_move_sidecars
     assert_eq "$(_env backend TUSD_VERSION)" "v2.10.1"
     assert_eq "$(_env nginx NGINX_VERSION)" "1.31.7-alpine"
-    assert_contains "$(cat "$CONFIG_FILE")" "nginx: '1.31.7-alpine'" "config.yaml pin, so a reinstall does not revert it"
-    assert_contains "$(cat "$CONFIG_FILE")" "backend_tusd: 'v2.10.1'"
+    assert_eq "$(read_config "['versions']['nginx']")" "1.31.7-alpine" "the box record, so a reinstall does not revert it"
+    assert_eq "$(read_config "['versions']['backend_tusd']")" "v2.10.1"
     assert_contains "$(cat "$LOG_FILE")" "loaded intact-nginx-1.31.7-alpine.tar"
 }
 
@@ -76,7 +76,7 @@ test_an_image_that_does_not_appear_keeps_the_old_pin_and_says_so() {
     _ship intact-nginx-1.31.7-alpine.tar nginx:something-else
     assert_false _intact_move_sidecars
     assert_eq "$(_env nginx NGINX_VERSION)" "1.31.3-alpine" "a pin on an absent image fails the next compose up"
-    assert_contains "$(cat "$CONFIG_FILE")" "nginx: '1.31.3-alpine'"
+    assert_eq "$(read_config "['versions']['nginx']")" "1.31.3-alpine"
     assert_contains "$(cat "$LOG_FILE")" "[ERROR]   nginx:1.31.7-alpine is not present"
 }
 
@@ -117,7 +117,7 @@ test_a_new_nginx_that_does_not_serve_is_put_back() {
     assert_false _intact_sidecars_or_revert
     assert_eq "$(_env nginx NGINX_VERSION)" "1.31.3-alpine"
     assert_eq "$(_env backend TUSD_VERSION)" "v2.10.0" "both moved together, both go back"
-    assert_contains "$(cat "$CONFIG_FILE")" "nginx: '1.31.3-alpine'"
+    assert_eq "$(read_config "['versions']['nginx']")" "1.31.3-alpine"
     assert_eq "$(wc -l < "$RECREATES")" "2" "recreated again on the old pins"
     assert_contains "$(cat "$LOG_FILE")" "the old nginx/tusd serve again"
 }
@@ -144,7 +144,7 @@ test_a_box_without_a_nginx_env_moves_nginx() {
     _ship intact-nginx-1.31.7-alpine.tar nginx:1.31.7-alpine
     assert_true _intact_move_sidecars
     assert_eq "$(_env nginx NGINX_VERSION)" "1.31.7-alpine"
-    assert_contains "$(cat "$CONFIG_FILE")" "nginx: '1.31.7-alpine'"
+    assert_eq "$(read_config "['versions']['nginx']")" "1.31.7-alpine"
     assert_contains "$(cat "$LOG_FILE")" "NGINX_VERSION: alpine -> 1.31.7-alpine" \
         "the old version is the tag the running container had"
     assert_not_contains "$(cat "$LOG_FILE")" "Env file not found"

@@ -114,6 +114,22 @@ _version_is_older() {
 # ---------------------------------------------------------------------------
 plan_current_versions() {
     local m spec file key val primary present img
+
+    # A box from before data/state/versions.yaml (intact-20261118 and older)
+    # keeps its installed versions in config.yaml's versions: block. Give it the
+    # record now, before anything reads or pins a version, so every pin this run
+    # writes lands on a record that already holds the rest. Never
+    # versions_seed_from_release here: it would make a module the box does not
+    # have look installed. Not for --plan / --dry-run, which change nothing: an
+    # abandoned preview would leave a record the old release's code never
+    # updates (it writes the block), and the next upgrade would trust it over
+    # the block. Until the record exists, read_config reads the block anyway.
+    if [[ -z "${UPGRADE_PLAN_TAG:-}" ]] && ! (( ${UPGRADE_DRY_RUN:-0} )) \
+       && declare -F versions_migrate_legacy >/dev/null; then
+        versions_migrate_legacy \
+            || log_warn "  could not create $(versions_state_file) from config.yaml's versions: block; the block is read instead"
+    fi
+
     for m in "${UPGRADE_ORDER[@]}"; do
         spec="${_PIN_SOURCE[$m]:-}"
         PLAN_SOURCE[$m]="$spec"
@@ -179,7 +195,7 @@ plan_log_environment() {
     cfg_v="$(read_config "['versions']['backend']" 2>/dev/null || echo "")"
     img_v="$(_plan_running_image_tag intact 2>/dev/null || true)"
 
-    record_install_note "intact version sources: .env=${env_v:-<none>} VERSION=${ver_v:-<none>} config.yaml=${cfg_v:-<none>} image=${img_v:-<none>}"
+    record_install_note "intact version sources: .env=${env_v:-<none>} VERSION=${ver_v:-<none>} record=${cfg_v:-<none>} image=${img_v:-<none>}"
 
     # Compare only the sources that are actually present; an empty source is
     # "nothing to disagree with", not a mismatch.
@@ -189,7 +205,7 @@ plan_log_environment() {
         if [[ -z "$ref" ]]; then ref="$s"; elif [[ "$s" != "$ref" ]]; then disagree=1; fi
     done
     if (( disagree )); then
-        log_warn "intact version sources disagree: .env=${env_v:-<none>} VERSION=${ver_v:-<none>} config.yaml=${cfg_v:-<none>} image=${img_v:-<none>} -- the upgrade uses the .env pin (${env_v:-<none>}); a stray value here explains an unexpected INSTALLED version below"
+        log_warn "intact version sources disagree: .env=${env_v:-<none>} VERSION=${ver_v:-<none>} record=${cfg_v:-<none>} image=${img_v:-<none>} -- the upgrade uses the .env pin (${env_v:-<none>}); a stray value here explains an unexpected INSTALLED version below"
     fi
     return 0
 }

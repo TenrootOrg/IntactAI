@@ -113,8 +113,35 @@ The installed backend's `upgrade_launcher.py` launches the run, and after
 - `INTACT_HOST_PATH` must also be in `.env` (`_intact_stamp`), because a
   recreate resolves the compose default and silently breaks a non-default
   install path.
-- `config.yaml versions.backend` must equal the release tag. The next
-  install or upgrade regenerates `.env` from it, and CI checks it.
+- `versions.backend` in the box record (`data/state/versions.yaml`) must
+  equal the release tag. The next install or upgrade regenerates `.env` from
+  it. The release's own pins are `versions.yaml` at the repo root (CI checks
+  it); the engine never reads that file, it takes the target's pins from the
+  package `manifest.json`. The `intact` module copies the package's
+  `versions.yaml` over the box's (`_intact_mirror_versions_yaml`) so a later
+  `install.sh` seeds from the release the box is on.
+- **Old `config.yaml` fields (release intact-20261118 and older).** Those
+  releases keep the installed versions in a `config.yaml` `versions:` block,
+  next to `modules.<m>.id` / `api_id` / `password` / `api_password` and
+  `project_name`. The upgrade reads them once, moves them, then strips them:
+  - engine start (`plan_current_versions`, not `--plan` / `--dry-run`):
+    `versions_migrate_legacy` creates the record from the block. Never
+    `versions_seed_from_release`, which would make a missing module look
+    installed. Until a box has a record, `read_config "['versions']…"` reads
+    the block.
+  - schema migration 3 -> 4 (`_cfgmig_3_to_4_moved_fields`) strips them with
+    `config_strip_moved_fields`, in place. It runs only after the new backend
+    is up (`upgrade_module_intact`, after the commit and after
+    `_u_creds_after_all` has stored and blanked the passwords), because the
+    old backend still runs before the swap: it rewrites `versions.backend` in
+    `config.yaml` and spins when the key is missing. Steps up to
+    `_CONFIG_SCHEMA_BEFORE_SWAP` run before the swap; later ones after it.
+  - a password still in `config.yaml` at that point (a store is incomplete)
+    stops the strip and the stamp; the next upgrade tries again. Admin names
+    need no move: `module_admin_user` reads them from the module's `.env`.
+  - `config.yaml.pre-upgrade-backup` is taken before any of it.
+  A run where `intact` does not run or rolls back keeps the block, and the old
+  backend keeps reading it.
 - Container names `intact_backend` / `intact_tusd`. The swap is
   `docker compose up -d --no-build --pull never backend` from
   `modules/backend` (`_intact_bring_up`). A container left under another
@@ -188,10 +215,13 @@ password hash into the old single-credential rows of the `secrets` table
   state, cleared at the start and exit of each locked run (an unlocked
   hopped `--dry-run` leaves them alone).
   `upkg_sweep_stale_scratch` reclaims anything older than 48h.
-- **Pins.** `u_snapshot_pins` captures config.yaml pins before `intact`
-  merges the package's pins, so a rollback restores the old pin as well as the
-  `.env`. `config.yaml` is written in place (it is bind-mounted by inode).
-  Never write a temp file and `mv` it over the original.
+- **Pins.** Pins live in the box record, `data/state/versions.yaml`, and are
+  written only through `_pin_module_version` / `_unpin_module_version`
+  (`lib/config.sh`); nothing in the engine reads or writes a `config.yaml`
+  `versions:` block directly. `u_snapshot_pins` captures the pins before
+  `intact` merges the package's, so a rollback restores the old pin as well as
+  the `.env`. `config.yaml` is still edited in place (it is bind-mounted by
+  inode): never write a temp file and `mv` it over the original.
 - **Downgrades are refused** (`plan_reject_downgrades`). Rolling ELK back to
   an older `ELASTIC_VERSION` leaves Elasticsearch unable to start. The
   Velociraptor CA (`data/velociraptor/`, `lib/upgrade/velociraptor/snapshot.sh`)

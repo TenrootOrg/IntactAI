@@ -215,6 +215,21 @@ _intact_mirror_gitignore() {
     return 0
 }
 
+# versions.yaml: the release's own pins. The upgrade never reads it -- the
+# target's pins come from the package manifest, and the engine asset does not
+# even carry it -- but a later install.sh seeds the box record from it, so it
+# must be the release the box is on. Kept for the rollback (a rolled-back box
+# reinstalls with its old release's pins).
+_intact_mirror_versions_yaml() {
+    local s="$1/versions.yaml" d="${SCRIPT_DIR}/versions.yaml"
+    [[ -f "$s" ]] || return 0
+    cmp -s "$s" "$d" 2>/dev/null && return 0
+    _intact_keep_for_rollback "$d" || return 1
+    cp "$s" "$d" || { log_error "  could not copy versions.yaml"; return 1; }
+    log_info "  updated versions.yaml"
+    return 0
+}
+
 # Release content under data/ that velo_refresh.sh reads from ${SCRIPT_DIR}/data/.
 # The packager ships it at source/intact/data/, and no mirror above copied it, so
 # a box kept its first install's tool inventory and never saw a new artifact.

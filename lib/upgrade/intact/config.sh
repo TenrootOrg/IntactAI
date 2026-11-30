@@ -1,16 +1,18 @@
 #!/bin/bash
-# Intact.AI upgrade — config.yaml: version-pin merge, schema migration, and
+# Intact.AI upgrade — version-pin merge, config.yaml schema migration, and
 # post-merge validation.
 #
-# Merges only the `versions:` block from the package's config.yaml into the
-# operator's. Text-level and key-by-key, never a yaml load+dump: the operator's
-# file carries their github_token, module passwords, domain and the comments
-# above half the pins, and a round-trip deletes all of it.
+# The pins go into the box's record, data/state/versions.yaml, through
+# _pin_module_version (lib/config.sh) -- not config.yaml any more, which keeps
+# only operator choices. An old box's config.yaml versions: block is copied
+# into the record at engine start and stripped by schema migration 3 -> 4,
+# after the backend swap (see _CONFIG_SCHEMA_BEFORE_SWAP).
 #
-# Uses _pin_module_version (lib/config.sh), which truncates the real file in
-# place rather than renaming a temp over it -- config.yaml is bind-mounted into
-# the backend BY INODE, so a rename leaves the container reading the old file
-# while the edit sits on disk looking applied.
+# Every edit of config.yaml here is text-level and truncates in place, never a
+# yaml load+dump and never a temp file renamed over it: the operator's comments
+# must survive, and config.yaml is bind-mounted into the backend BY INODE, so a
+# rename leaves the container reading the old file while the edit sits on disk
+# looking applied.
 _intact_merge_versions() {
     local src="$1"
     local new="${src}/config.yaml"
@@ -30,14 +32,17 @@ _intact_merge_versions() {
     # manifest.json carries the same versions block, is already authoritative
     # for the plan and for the backend image tag, and ships in every package.
     # Prefer it; fall back to a packaged config.yaml for the older shape.
+    #
+    # The backup comes first, before any return: this is the first step of the
+    # intact module, and the schema migrations after it (3 -> 4 strips the old
+    # versions, ids and passwords) edit config.yaml whatever the package holds.
+    cp -p "$CONFIG_FILE" "${CONFIG_FILE}.pre-upgrade-backup" 2>/dev/null
     if [[ -f "${UPKG_MANIFEST:-}" ]]; then
         new="$UPKG_MANIFEST"
     elif [[ ! -f "$new" ]]; then
         log_info "  package carries no manifest or config.yaml; keeping local pins"
         return 0
     fi
-
-    cp -p "$CONFIG_FILE" "${CONFIG_FILE}.pre-upgrade-backup" 2>/dev/null
 
     local pairs
     pairs="$(python3 - "$new" <<'PY'
@@ -101,7 +106,7 @@ PY
             _INTACT_PINS_PREV+=("${key}"$'\t'"${cur}")
         fi
     done <<< "$pairs"
-    log_info "  merged ${n} version pin(s) from the package into config.yaml"
+    log_info "  merged ${n} version pin(s) from the package into the versions record"
     return 0
 }
 
@@ -279,12 +284,23 @@ _intact_seed_missing_pins() {
 # the current schema would never receive it. That is _intact_seed_missing_pins,
 # which runs unconditionally. Migrations are for RESHAPING what is already
 # there; seeding is for filling in what is absent.
-_CONFIG_SCHEMA_TARGET=3
+#
+# TWO PHASES. Steps up to _CONFIG_SCHEMA_BEFORE_SWAP run at the start of the
+# intact module, as they always did. Every later step runs only once the NEW
+# backend is up (upgrade_module_intact, after its commit): until then the old
+# release's backend is the one running, and it reads -- and rewrites --
+# fields a later step removes. intact-20261118's backend rewrites
+# versions.backend in config.yaml and can spin forever when the key is gone.
+# A new step that the old backend cannot notice may still go after the swap;
+# that is the safe default.
+_CONFIG_SCHEMA_TARGET=4
+_CONFIG_SCHEMA_BEFORE_SWAP=3
 
 # "<from>:<to>:<description>:<function>"
 _CONFIG_MIGRATIONS=(
     "1:2:consolidate cloudtrail/prowler into aws_sigma:_cfgmig_1_to_2_aws_sigma"
     "2:3:rename options.download_forensic_tools to options.download_tools:_cfgmig_2_to_3_download_tools"
+    "3:4:move versions, ids and passwords out of config.yaml:_cfgmig_3_to_4_moved_fields"
 )
 
 # Stamp schema_version, inserting it at the top when absent.
@@ -520,18 +536,48 @@ with open(path, "w", encoding="utf-8") as fh:
 PYMIG23
 }
 
+# 3 -> 4. config.yaml keeps only operator choices: the versions: block,
+# project_name and every modules.<m>.id / api_id / password / api_password go
+# (config_strip_moved_fields, lib/config.sh). AFTER the backend swap only (see
+# _CONFIG_SCHEMA_BEFORE_SWAP). Read once, moved, then stripped:
+#   * versions -> data/state/versions.yaml. Normally already done at engine
+#     start (plan_current_versions); again here so the strip can never run
+#     on a box without its record.
+#   * passwords -> modules/<m>/secrets. _u_creds_after_all, just before this,
+#     stored them and blanked config.yaml; a value still there means a store
+#     is incomplete (it said why), and stripping could lose the only copy. So
+#     no strip and no stamp: the next upgrade tries again.
+#   * ids need nothing: module_admin_user (lib/secrets.sh) reads the name the
+#     box runs with from the module's rendered .env.
+_cfgmig_3_to_4_moved_fields() {
+    versions_migrate_legacy || { log_warn "  could not create $(versions_state_file)"; return 1; }
+    local m k left=()
+    for m in "${INTACT_CRED_MODULES[@]}"; do
+        for k in password api_password; do
+            [[ -n "$(_config_password_raw "$m" "$k")" ]] && left+=("modules.${m}.${k}")
+        done
+    done
+    if (( ${#left[@]} )); then
+        log_warn "  config.yaml still holds ${left[*]}: not stored yet, so kept until the next upgrade"
+        return 1
+    fi
+    config_strip_moved_fields
+}
+
+# _intact_config_migrations [<schema>] -- apply the steps up to <schema>
+# (default: the ones that are safe while the old backend still runs).
 _intact_config_migrations() {
-    local current
+    local target="${1:-$_CONFIG_SCHEMA_BEFORE_SWAP}" current
     current="$(read_config "['schema_version']" 2>/dev/null || echo '')"
     [[ "$current" == "None" || -z "$current" ]] && current=1
 
-    if (( current >= _CONFIG_SCHEMA_TARGET )); then
+    if (( current >= target )); then
         log_info "  config.yaml schema is current (v${current})"
         return 0
     fi
 
     cp -p "$CONFIG_FILE" "${CONFIG_FILE}.pre-migration-backup" 2>/dev/null
-    log_info "  migrating config.yaml schema v${current} -> v${_CONFIG_SCHEMA_TARGET}"
+    log_info "  migrating config.yaml schema v${current} -> v${target}"
 
     local entry from to desc fn rest
     for entry in "${_CONFIG_MIGRATIONS[@]}"; do
@@ -541,7 +587,7 @@ _intact_config_migrations() {
         fn="${rest##*:}"
 
         (( from < current )) && continue          # already applied
-        (( to > _CONFIG_SCHEMA_TARGET )) && break # not for this release
+        (( to > target )) && break               # not in this phase / release
 
         log_info "    v${from} -> v${to}: ${desc}"
         if ! "$fn" "$CONFIG_FILE"; then
@@ -618,24 +664,24 @@ _intact_validate_config_pins() {
                 [[ "$pin" == "None" ]] && pin=""
                 [[ -n "$pin" ]] && log_info "  ${m}: using the pre-rename pin versions.${_legacy_key[$m]}"
             fi
-            [[ -z "$pin" ]] && errors+=("${m}: no versions.${primary} in config.yaml")
+            [[ -z "$pin" ]] && errors+=("${m}: no versions.${primary} in the versions record")
         fi
 
         sidecars="${_sidecar_keys[$m]:-}"
         for sk in $sidecars; do
             pin="$(read_config "['versions']['${sk}']" 2>/dev/null || echo '')"
             [[ "$pin" == "None" ]] && pin=""
-            [[ -z "$pin" ]] && errors+=("${m}: no versions.${sk} in config.yaml (sidecar pin)")
+            [[ -z "$pin" ]] && errors+=("${m}: no versions.${sk} in the versions record (sidecar pin)")
         done
     done
 
     if (( ${#errors[@]} )); then
-        log_error "  config.yaml is missing pin(s) this release needs:"
+        log_error "  the versions record ($(versions_state_file)) is missing pin(s) this release needs:"
         local e
         for e in "${errors[@]}"; do log_error "    - ${e}"; done
         return 1
     fi
-    log_info "  config.yaml pins verified for every enabled module"
+    log_info "  version pins verified for every enabled module"
     return 0
 }
 
