@@ -83,7 +83,7 @@ def auth_status():
     body = {
         'mode': mode,                       # setup | login | error
         'authenticated': state == auth.SESSION_OK,
-        'session_state': state,             # ok | none | expired | credentials_changed
+        'session_state': state,             # ok | none | expired | credentials_changed | upgraded
         'locked': locked > 0,
         'lock_remaining_seconds': locked,
         'recovery_hint': auth.recovery_hint(),

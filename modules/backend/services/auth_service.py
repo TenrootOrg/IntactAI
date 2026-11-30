@@ -827,6 +827,10 @@ SESSION_OK = "ok"
 SESSION_NONE = "none"
 SESSION_EXPIRED = "expired"
 SESSION_CREDENTIALS_CHANGED = "credentials_changed"
+# A cookie made by a release before user accounts (20261118 and older): the
+# password did not change, the release did -- said so, or every user of an
+# upgraded box was told "the password was changed" (2026-11-30).
+SESSION_UPGRADED = "upgraded"
 # The account was disabled (or removed) since the session was issued.
 SESSION_DISABLED = "disabled"
 # Not session states: gate_decision's answers for a valid session that must
@@ -874,10 +878,12 @@ def evaluate_session(session) -> str:
     CREDENTIALS_CHANGED / DISABLED. No mutation, and no SQLite on the hot path:
     users.get() reads the in-process snapshot.
 
-    A cookie from before users existed carries no `uid`: CREDENTIALS_CHANGED,
-    so the upgrade signs everyone in once more."""
+    A cookie from before users existed carries no `uid`: UPGRADED, so the
+    upgrade signs everyone in once more and the page says why."""
     if not session or not session.get("user"):
         return SESSION_NONE
+    if session.get("uid") is None:
+        return SESSION_UPGRADED
     row = users.get(session.get("uid"))
     if row is None:
         return SESSION_CREDENTIALS_CHANGED

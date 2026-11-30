@@ -504,8 +504,10 @@ class Roles(Base):
         self.assertEqual(row["role"], users.SUPERADMIN)
 
     def test_old_cookie_is_signed_out_once(self):
+        # A pre-accounts cookie: the release changed, not the password, and the
+        # login page says so (it said "the password was changed", 2026-11-30).
         SESSION.pop("uid")
-        self.assertEqual(auth.evaluate_session(SESSION), auth.SESSION_CREDENTIALS_CHANGED)
+        self.assertEqual(auth.evaluate_session(SESSION), auth.SESSION_UPGRADED)
 
     def test_rank_rule(self):
         self.make("adm", users.ADMIN)
