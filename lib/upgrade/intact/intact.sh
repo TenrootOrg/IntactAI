@@ -14,8 +14,7 @@
 # the tree, a compile gate before anything restarts, and a restore on failure.
 #
 # Runs FIRST in UPGRADE_ORDER, always: it carries the new sidecar compose
-# files and the config.yaml versions merge that every later module reads its
-# pins from.
+# files and the versions merge that every later module reads its pins from.
 #
 # Sibling files: config.sh (the version-pin merge, schema migration, and
 # post-merge validation), tree.sh (snapshot/restore/mirror of the backend,
@@ -61,12 +60,13 @@ upgrade_module_intact() {
         return 1
     fi
 
-    # 1. config.yaml: merge the release's pins in, then run schema migrations.
-    #    Both edit in place; see _intact_merge_versions for why that matters.
-    #    The undo is registered first and so runs LAST, after the tree and .env
-    #    restores, which leaves config.yaml agreeing with the restored .env.
+    # 1. Merge the release's pins into the versions record, then run the
+    #    config.yaml schema migrations that are safe under the OLD backend (the
+    #    rest run after the swap, below). The undo is registered first and so
+    #    runs LAST, after the tree and .env restores, which leaves the record
+    #    agreeing with the restored .env.
     u_undo "_intact_unmerge_versions"
-    u_do "merge version pins into config.yaml" -- _intact_merge_versions "$src"
+    u_do "merge version pins into the versions record" -- _intact_merge_versions "$src"
     u_do "apply config.yaml schema migrations" -- _intact_config_migrations
     # Seed BEFORE validating. The merge above only carries module-primary pins;
     # a box older than a sidecar pin (0615 has no versions.backend_tusd) would
@@ -141,6 +141,7 @@ upgrade_module_intact() {
     u_do "mirror install.sh" -- _intact_mirror_install_sh "$src"
     u_do "mirror .gitignore" -- _intact_mirror_gitignore "$src"
     u_do "mirror data/ release content" -- _intact_mirror_data "$src"
+    u_do "mirror versions.yaml" -- _intact_mirror_versions_yaml "$src"
     _INTACT_REFRESHED="$(mktemp -p "${SCRIPT_DIR}/data/tmp" intact-refreshed-XXXXXX 2>/dev/null || mktemp)"
     u_do --timeout 600 "refresh sidecar compose files and assets" -- _intact_refresh_sidecars "$src"
     # The shared Nginx TLS pair is PLATFORM state, not any one module's: three
@@ -199,6 +200,13 @@ upgrade_module_intact() {
         # rolled back: rotate the public human-only passwords, clear the old
         # copies, refresh the default-password marker.
         _u_creds_after_all
+        # The new backend is up and reads versions from the record, so the old
+        # release's config.yaml fields (versions, ids, passwords) can go now and
+        # not before: the old backend rewrote versions.backend there. After
+        # _u_creds_after_all, which stores and blanks the passwords. Past the
+        # commit, so a failure only leaves the fields for the next upgrade.
+        _intact_config_migrations "$_CONFIG_SCHEMA_TARGET" \
+            || log_warn "  config.yaml keeps its old fields until the next upgrade (see above)"
     else
         log_warn "  the pre-upgrade tree snapshot is kept at ${snap}"
     fi
