@@ -268,7 +268,8 @@ def _thor_finding(line):
         score = None
     return {"severity": sev, "rule": (rule or f"{meta.get('module') or 'Scanner'} detection")[:70],
             "path": str(path)[:200] if path else None, "score": score,
-            "sha256": hashes.get("sha256") or low.get("sha256"), "ts": _thor_ts(meta.get("time"))}
+            "sha256": hashes.get("sha256") or low.get("sha256"), "ts": _thor_ts(meta.get("time")),
+            "host": str(meta.get("hostname") or "").strip() or None}
 
 
 def _state_ts(row, collected_at=None):

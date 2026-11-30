@@ -2178,6 +2178,48 @@ def reported_facts(case_id, limit=FACTS_IN_CONTEXT) -> list:
 FACTS_KEY = "Reported.facts"
 
 
+# THOR's own JSON log (v1/v2/v3), saved on a PC and attached by hand. The generic
+# reader would see only plain log lines; the THOR reader the hunt path uses
+# (mappers/agentic._thor_finding) knows its Alert/Warning levels, scores and rules.
+# Its Alerts and Warnings become rows with a stated severity, which the attached-log
+# mapper already turns into one detection per host and rule. Info lines are counted
+# and dropped, and matched strings are never kept: they are file content.
+def _thor_line(d) -> bool:
+    if not isinstance(d, dict):
+        return False
+    meta = d.get("meta") if isinstance(d.get("meta"), dict) else d
+    return bool(meta.get("level") and meta.get("module")
+                and (meta.get("scanid") or meta.get("scan_id") or d.get("log_version")))
+
+
+def thor_rows(text):
+    """(rows, stats) when the text is a THOR JSON log, else None."""
+    from .mappers.agentic import _thor_finding
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    head = []
+    for ln in lines[:20]:
+        try:
+            head.append(json.loads(ln))
+        except ValueError:
+            head.append(None)
+    if not head or sum(_thor_line(d) for d in head) < max(1, len(head) // 2):
+        return None
+    out, kept, other = [], 0, 0
+    for ln in lines:
+        f = _thor_finding(ln)
+        if not f:
+            other += 1
+            continue
+        kept += 1
+        n = {k: v for k, v in {"ts": f["ts"], "host": f["host"], "severity": f["severity"],
+                               "rule": f"THOR: {f['rule']}", "hash": f["sha256"],
+                               "message": " ".join(x for x in (f["path"], f"score {f['score']}"
+                                                   if f["score"] is not None else None) if x)}.items() if v}
+        out.append({"n": n, "raw": {"rule": f["rule"], "path": f["path"], "score": f["score"],
+                                    "level": f["severity"]}})
+    return out, {"findings": kept, "other_lines": other}
+
+
 def ingest(case_id, run_id, path, data_type, log) -> dict:
     """Parse one attached file into rows and write them where fusion reads a run's
     rows (downloads/<run>/raw_results.json). Returns the summary kept on the run.
@@ -2193,6 +2235,19 @@ def ingest(case_id, run_id, path, data_type, log) -> dict:
         summary.update(data_type=NOTES, rows=len(out), alerts=0, row_errors=0,
                        first_ts=None, last_ts=None)
         _write(run_id, {artifact_name(NOTES): out, FACTS_KEY: facts})
+        return summary
+    thor = thor_rows(text)
+    if thor is not None:
+        out, st = thor
+        if data_type not in DATA_TYPES:
+            data_type = "edr"
+        tss = sorted(r["n"]["ts"] for r in out if r["n"].get("ts"))
+        log(f"THOR scan log: {st['findings']:,} Alert/Warning line(s) read as detections; "
+            f"{st['other_lines']:,} other line(s) (Info, notices) left out", "info")
+        summary = {"format": "thor-json", "via": "thor", "data_type": data_type, "rows": len(out),
+                   "alerts": len(out), "row_errors": 0, "thor": st,
+                   "first_ts": tss[0] if tss else None, "last_ts": tss[-1] if tss else None}
+        _write(run_id, {artifact_name(data_type): out})
         return summary
     fmt, rows, left = read(text)
     mapping = detect_columns(rows) if rows else {}
