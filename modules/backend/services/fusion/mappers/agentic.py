@@ -255,9 +255,14 @@ def _thor_finding(line):
     reasons = low.get("reasons") if isinstance(low.get("reasons"), list) else []
     first = reasons[0] if reasons and isinstance(reasons[0], dict) else {}
     sig = first.get("signature") if isinstance(first.get("signature"), dict) else {}
+    # A filename IOC has no rule name: its reason is the IOC's own regex and REF_1
+    # its description ("Cred Dumping", real THOR Lite 10.7.32 output) -- name it that.
+    ioc = (f"{low['sigclass_1']}: {low['ref_1']}"
+           if low.get("sigclass_1") and str(low.get("ref_1") or "-").strip() not in ("", "-")
+           and not str(low.get("ref_1")).startswith("http") else None)
     rule = (sig.get("rule_name") or first.get("rule_name") or first.get("rulename")
             or first.get("summary") or first.get("reason") or low.get("rulename_1")
-            or low.get("reason_1") or "")
+            or ioc or low.get("reason_1") or "")
     rule = _THOR_REASON_END.split(str(rule), maxsplit=1)[0].strip()
     if not rule and low.get("score") in (None, ""):
         return None

@@ -120,6 +120,13 @@ class ThorAttached(unittest.TestCase):
                      "score": 99, "log_version": "v3.0.0"}
         self.assertIsNone(_thor_finding(v3_status), "a v3 status line is still not a finding")
 
+    def test_a_filename_ioc_is_named_by_its_description(self):
+        from services.fusion.mappers.agentic import _thor_finding
+        line = dict(V1_FILE_HIT, file="/tmp/x/mimikatz.exe", rulename_1=None,
+                    reason_1="Filename IOC \\\\(q32|q64|wceaux|w86)", ref_1="Cred Dumping",
+                    sigclass_1="Filename IOC")
+        self.assertEqual(_thor_finding(line)["rule"], "Filename IOC: Cred Dumping")
+
     def test_one_detection_per_host_and_rule(self):
         rows, _ = external_logs.thor_rows(_text(V1, V2, V3))
         art = external_logs.artifact_name("edr")
