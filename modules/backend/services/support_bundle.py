@@ -660,11 +660,24 @@ def _version_manifest(workdir: str, dest_path: str, logger: Callable) -> int:
         lines.append(f"VERSION = {version}")
     lines += [f"modules/{mod}/.env  {key} = {val}"
               for mod, key, val in _read_version_pins(workdir)]
+    lines += [f"data/state/versions.yaml  {key} = {val}"
+              for key, val in sorted(_installed_versions(logger).items())]
     with open(dest_path, 'w', encoding='utf-8') as out:
         out.write("# Version pins as recorded on disk (only *VERSION keys are\n"
                   "# read; no other .env value is collected).\n\n")
         out.write("\n".join(lines) + "\n")
     return len(lines)
+
+
+def _installed_versions(logger: Callable) -> Dict:
+    """The box's record of what install/upgrade put on it (config.load_versions).
+    config.yaml carried this as its versions: block until 2026-11-30."""
+    try:
+        from config import load_versions
+        return load_versions()
+    except Exception as e:  # noqa: BLE001 -- best effort, like every collector here
+        logger(f"  ! could not read the installed versions record: {e}", 'warning')
+        return {}
 
 
 def _health_from_status(status: str):
@@ -703,6 +716,7 @@ def _environment_json(workdir: str, dest_path: str, logger: Callable) -> Dict:
         'collected_at': datetime.utcnow().isoformat() + 'Z',
         'workdir': workdir,
         'module_pins': {},
+        'installed_versions': _installed_versions(logger),
         'containers': [],
         'host': {},
     }
@@ -762,8 +776,9 @@ def _environment_json(workdir: str, dest_path: str, logger: Callable) -> Dict:
 def _copy_config_yaml(workdir: str, bundle_root: str, logger: Callable) -> Dict:
     """The appliance's own config.yaml, with credentials scrubbed.
 
-    Which modules are enabled, the domain, the pinned versions section and every
-    option the upgrade plans against live here and nowhere else in the bundle.
+    Which modules are enabled, the domain and every option the upgrade plans
+    against live here and nowhere else in the bundle (the installed versions
+    are in versions.json / versions.txt since they left config.yaml).
     Redacted with the same pass every collected log goes through (_redact_file),
     so a password or key in it is [REDACTED] before the file is ever archived.
     """

@@ -454,7 +454,7 @@ def run_startup_initialization():
         # load_main_config used to be in scope from further up the (now
         # deleted) pending-upgrade block. Imported explicitly rather than
         # relying on where the block happens to sit.
-        from config import load_main_config
+        from config import load_main_config, load_versions
         cfg = load_main_config() or {}
         mods = cfg.get('modules') or {}
         disabled = set()
@@ -483,7 +483,7 @@ def run_startup_initialization():
             # timesketch disabled: "No such image: nginx:1.31.3-alpine", one
             # line after the installer logged that same image as loaded, and
             # the install failed with Nginx unhealthy.
-            _vers = (cfg.get('versions') or {})
+            _vers = load_versions()
             _platform = {
                 'nginx:%s' % _vers.get('nginx'),
                 'intact-backend:%s' % _vers.get('backend'),

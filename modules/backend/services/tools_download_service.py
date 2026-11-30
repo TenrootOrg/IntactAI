@@ -1107,7 +1107,7 @@ def download_and_configure_tools(logger: Callable = None, run_id: Optional[str] 
             "(default-blueprint) tools; optional tier skipped")
 
     # Ensure Offline Collector binaries are present (any version — pin
-    # comes from config.yaml's `versions.velociraptor` and is enforced by
+    # is the box's `velociraptor` version (config.load_versions), enforced by
     # install.sh; this just verifies the files actually landed).
     # These go to /app/downloads which maps to modules/nginx/html/downloads/
     downloads_dir = "/app/downloads"

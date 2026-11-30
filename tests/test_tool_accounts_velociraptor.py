@@ -16,6 +16,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
@@ -146,8 +147,9 @@ class Provider(unittest.TestCase):
         self.assertIn("anna", self.fake.users, "a vanished account is made again")
 
     def test_reserved_and_auth_value(self):
-        self.assertTrue({"api", "admin"} <= velo.RESERVED)
-        self.assertEqual(len(velo.RESERVED), 3)
+        self.assertTrue({"api", "admin", "tenroot"} <= velo.RESERVED)
+        with mock.patch.dict(os.environ, {"VELOX_USER": "Boss"}):
+            self.assertEqual(velo._reserved(), {"boss", "api", "admin", "tenroot"})
         v = velo.auth_value("anna", PW)
         self.assertEqual(base64.b64decode(v[len("Basic "):]).decode(), f"anna:{PW}")
         self.assertIsNone(velo.auth_value("anna", None))

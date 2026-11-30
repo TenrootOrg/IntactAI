@@ -6,8 +6,9 @@ applies, prepares, uploads or plans anything -- the dashboard shows the
 operator what is running and tells them the command to change it.
 
 The pins are read straight from the per-module .env files, which are what
-compose actually interpolates, rather than from config.yaml's `versions:`
-block -- that is the operator's *intent*, and the two differ whenever an
+compose actually interpolates, rather than from the versions record
+(data/state/versions.yaml, once config.yaml's `versions:` block) -- that is
+the *intent*, and the two differ whenever an
 upgrade has been requested but not applied. A module whose primary container
 does not exist reports "Not installed" no matter what its .env says: a
 release package seeds pins for every module, including the ones this box has

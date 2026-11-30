@@ -35,15 +35,16 @@ NEEDS_PASSWORD = True
 
 
 def _reserved():
-    """The install's own users: the API user and the GUI admin from config.yaml
-    (the names lib/config.sh writes to VELOX_USER_2 / VELOX_USER), plus 'admin'."""
+    """The install's own users: the GUI admin (VELOX_USER, config.module_admin_user),
+    the API user (always `api`), plus 'admin' and 'tenroot' -- the admin's
+    default before 2026-11-30, so a box whose name cannot be read never hands
+    that account to an Intact user."""
     try:
-        from config import load_main_config
-        velo = ((load_main_config() or {}).get("modules") or {}).get("velociraptor") or {}
+        from config import module_admin_user
+        admin = module_admin_user("velociraptor")
     except Exception:                       # noqa: BLE001 -- no config: the defaults
-        velo = {}
-    return {str(velo.get("id") or "tenroot").strip().lower(),
-            str(velo.get("api_id") or "api").strip().lower(), "admin"}
+        admin = "admin"
+    return {admin.strip().lower(), "api", "admin", "tenroot"}
 
 
 RESERVED = _reserved()

@@ -47,6 +47,37 @@ def load_versions():
             if v is not None}
 
 
+# The backend side of lib/secrets.sh:module_admin_user. config.yaml no longer
+# carries modules.<m>.id, so the name comes from what the box already rendered:
+# the backend's environment, else the module's own .env. An upgraded box keeps
+# its old name (often `tenroot`): the tools' databases already hold it.
+_ADMIN_USER = {
+    # module: (env key, fresh-install default)
+    'velociraptor': ('VELOX_USER', 'admin'),
+    'volweb': ('VOLWEB_USER', 'admin'),
+}
+
+
+def module_admin_user(module):
+    key, default = _ADMIN_USER[module]
+    val = os.environ.get(key, '').strip()
+    if val:
+        return val
+    for root in ('/app/workdir', os.environ.get('INTACT_PATH', '')):
+        if not root:
+            continue
+        try:
+            with open(os.path.join(root, 'modules', module, '.env')) as f:
+                for line in f:
+                    if line.startswith(key + '='):
+                        val = line.split('=', 1)[1].strip().strip('"').strip("'")
+                        if val:
+                            return val
+        except OSError:
+            continue
+    return default
+
+
 def get_installation_options():
     """Get installation options from config.yaml."""
     config = load_main_config()

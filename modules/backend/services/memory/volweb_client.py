@@ -173,29 +173,6 @@ def _volweb_base() -> str:
     return _config_value("base_url", default=VOLWEB_BASE_DEFAULT).rstrip("/")
 
 
-def _config_yaml_volweb(key: str) -> str:
-    """Read `modules.volweb.<key>` from the platform `config.yaml`.
-
-    Why we go here instead of hardcoding ``admin:password``:
-    `install.sh:seed_volweb_admin` creates the admin user with the
-    creds in ``config.yaml:modules.volweb.{id,password}``. The backend
-    has to authenticate against the SAME creds — otherwise every fresh
-    install would need an extra Settings → Memory → VolWeb step before
-    the pipeline works. By reading config.yaml here, fresh installs
-    Just Work.
-    """
-    try:
-        from config import load_main_config
-        cfg = load_main_config() or {}
-        node = (cfg.get("modules") or {}).get("volweb") or {}
-        val = node.get(key)
-        if isinstance(val, str):
-            return val
-    except Exception:
-        pass
-    return ""
-
-
 def _volweb_secrets_file_password() -> str:
     """The VolWeb admin password: modules/volweb/secrets/ADMIN_PASSWORD, the
     box's only copy (the installer seeds VolWeb from it). config.yaml is NOT
@@ -213,7 +190,11 @@ def _volweb_secrets_file_password() -> str:
 
 
 def _volweb_user() -> str:
-    return _config_value("username", default=_config_yaml_volweb("id") or "tenroot")
+    # The admin seed_volweb_admin created (config.module_admin_user): the
+    # backend must log in as the SAME user, or every install needs a Settings
+    # step before the memory pipeline works.
+    from config import module_admin_user
+    return _config_value("username", default=module_admin_user("volweb"))
 
 
 def _volweb_pass() -> str:

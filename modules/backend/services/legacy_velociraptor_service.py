@@ -9,7 +9,7 @@ Go 1.22+ dropped support for those kernels.
 Sources for the legacy binary:
   - 'offline' (default): use the binary install.sh pre-downloaded into
     modules/nginx/html/downloads/. Air-gap friendly. Version comes from
-    `versions.velociraptor_legacy` in config.yaml.
+    the box's `velociraptor_legacy` pin (config.load_versions).
   - 'online': fetch the requested version from
     github.com/Velocidex/velociraptor at request time. Useful if the
     bundled version is stale, or the operator wants to try a different
@@ -48,26 +48,22 @@ VELO_CONTAINER = "intact_velociraptor"
 
 
 def _read_default_legacy_version() -> str:
-    """Pull `versions.velociraptor_legacy` from config.yaml. Falls back to
-    0.7.1 if config can't be read — that's the documented default."""
+    """The box's `velociraptor_legacy` pin (config.load_versions). Falls back to
+    0.7.1 if it can't be read — that's the documented default."""
     try:
-        import yaml
-        with open(os.path.join(INSTALL_ROOT, "config.yaml")) as f:
-            cfg = yaml.safe_load(f) or {}
-        return str((cfg.get("versions") or {}).get("velociraptor_legacy") or "0.7.1")
+        from config import load_versions
+        return str(load_versions().get("velociraptor_legacy") or "0.7.1")
     except Exception:
         return "0.7.1"
 
 
 def _read_modern_velociraptor_version() -> str:
-    """Pull `versions.velociraptor` (the modern pin) from config.yaml.
+    """The box's `velociraptor` pin (the modern one, config.load_versions).
     Used by the modern-musl repack flow which targets the SAME version
     as the regular Linux/Windows clients — just the static-musl build."""
     try:
-        import yaml
-        with open(os.path.join(INSTALL_ROOT, "config.yaml")) as f:
-            cfg = yaml.safe_load(f) or {}
-        return str((cfg.get("versions") or {}).get("velociraptor") or "0.76.5")
+        from config import load_versions
+        return str(load_versions().get("velociraptor") or "0.76.5")
     except Exception:
         return "0.76.5"
 
@@ -106,8 +102,8 @@ def get_legacy_binary(version: Optional[str] = None,
     """Return a filesystem path to the legacy Velociraptor binary.
 
     Args:
-        version: e.g. '0.7.1'. Defaults to versions.velociraptor_legacy
-            from config.yaml.
+        version: e.g. '0.7.1'. Defaults to the box's velociraptor_legacy
+            pin (config.load_versions).
         platform: 'windows-amd64' | 'linux-amd64' | 'darwin-amd64'.
         source: 'offline' (use install.sh cache) | 'online' (fetch from
             GitHub at request time, cached under /tmp).
@@ -279,8 +275,8 @@ def build_legacy_client(target: str = "windows",
     Args:
         target: 'windows' or 'linux'. Selects which legacy binary to
             repack into the final deliverable.
-        version: legacy version (defaults to versions.velociraptor_legacy
-            in config.yaml).
+        version: legacy version (defaults to the box's velociraptor_legacy
+            pin, config.load_versions).
         source: 'offline' (install.sh cache) | 'online' (GitHub fetch).
 
     Returns: {success, path, filename, size, version, source, target}
