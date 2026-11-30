@@ -63,11 +63,14 @@ def module_admin_user(module):
     val = os.environ.get(key, '').strip()
     if val:
         return val
+    # VOLWEB_USER is rendered into the backend's .env (lib/secrets.sh), the
+    # others into their own module's .env.
+    env_dir = 'backend' if module == 'volweb' else module
     for root in ('/app/workdir', os.environ.get('INTACT_PATH', '')):
         if not root:
             continue
         try:
-            with open(os.path.join(root, 'modules', module, '.env')) as f:
+            with open(os.path.join(root, 'modules', env_dir, '.env')) as f:
                 for line in f:
                     if line.startswith(key + '='):
                         val = line.split('=', 1)[1].strip().strip('"').strip("'")
@@ -75,6 +78,10 @@ def module_admin_user(module):
                             return val
         except OSError:
             continue
+        # Same rule as the shell: older releases seeded VolWeb's admin as
+        # `tenroot` without recording it; a rendered volweb .env means they did.
+        if module == 'volweb' and os.path.exists(os.path.join(root, 'modules', 'volweb', '.env')):
+            return 'tenroot'
     return default
 
 

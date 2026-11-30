@@ -49,15 +49,21 @@ print((yaml.safe_load(open('${INTACT_VERSIONS_STATE}')) or {}).get('$1','<absent
 
 source ../lib/config.sh
 
-test_pin_writes_the_record_and_never_config_yaml() {
+test_pin_writes_the_record_and_mirrors_an_old_block() {
     _setup
-    local before after inode
-    before="$(md5sum < "$CONFIG_FILE")"; inode="$(stat -c %i "$CONFIG_FILE")"
+    local inode; inode="$(stat -c %i "$CONFIG_FILE")"
     assert_true _pin_module_version elk 9.4.5
     assert_eq "9.4.5" "$(_record elk)"
-    after="$(md5sum < "$CONFIG_FILE")"
-    assert_eq "$before" "$after" "config.yaml is the operator's file; a pin must not touch it"
-    assert_eq "$inode" "$(stat -c %i "$CONFIG_FILE")"
+    # While the old block exists, old code on the box reads it: same value there.
+    assert_contains "$(cat "$CONFIG_FILE")" "  elk: '9.4.5'"
+    assert_eq "$inode" "$(stat -c %i "$CONFIG_FILE")" "config.yaml is mounted by inode"
+    assert_true _unpin_module_version elk
+    assert_not_contains "$(cat "$CONFIG_FILE")" "  elk: '"
+    # No block (a migrated box): a pin never touches config.yaml.
+    sed -i '/^versions:/,$d' "$CONFIG_FILE"
+    local before; before="$(md5sum < "$CONFIG_FILE")"
+    assert_true _pin_module_version elk 9.4.6
+    assert_eq "$before" "$(md5sum < "$CONFIG_FILE")"
     _teardown
 }
 
@@ -117,15 +123,15 @@ test_unpin_removes_and_an_absent_key_is_a_noop() {
     _teardown
 }
 
-test_migrate_legacy_copies_the_block_once_and_adds_nothing() {
+test_migrate_legacy_follows_the_block_and_adds_nothing() {
     _setup
     assert_true versions_migrate_legacy
     assert_eq "9.4.4" "$(_record elk)"
     assert_eq "<absent>" "$(_record timesketch)" "a module the box never had stays not installed"
-    # The record exists now: a later block edit (old backend code) is not re-read.
+    # Old code still on the box changed the block: while it exists, it wins.
     sed -i "s/elk: '9.4.4'/elk: '1.0.0'/" "$CONFIG_FILE"
     assert_true versions_migrate_legacy
-    assert_eq "9.4.4" "$(_record elk)"
+    assert_eq "1.0.0" "$(_record elk)"
     _teardown
 }
 

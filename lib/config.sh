@@ -199,25 +199,74 @@ versions_state_file()   { echo "${INTACT_VERSIONS_STATE:-$(dirname "$CONFIG_FILE
 
 # Write the box record. A plain machine file: sorted, every value quoted, an
 # fsync'd temp then rename (data/state is a directory mount, so no inode trap).
-#   _versions_state_write <python dict-update expression on v>
+#   _versions_state_write <python statement on v; `old` = config.yaml's block or None> [argv...]
+#
+# While config.yaml still has its old versions: block (a box from 20261118 or
+# older, until the upgrade's 3->4 step strips it), every change is ALSO made to
+# the block, in place. That box may still run old code -- an `--only` run that
+# leaves intact out, an intact rollback -- and old code reads and writes only
+# the block; a record it never sees would drift from it and a later old install
+# would re-render .env from a stale block (a downgrade on newer data).
 _versions_state_write() {
     local state; state="$(versions_state_file)"
     mkdir -p "$(dirname "$state")" || return 1
-    python3 - "$state" "$1" "$CONFIG_FILE" <<'PYSTATE'
-import os, sys, tempfile, yaml
-path, op, cfg = sys.argv[1], sys.argv[2], sys.argv[3]
+    python3 - "$state" "$CONFIG_FILE" "$@" <<'PYSTATE'
+import os, re, sys, tempfile, yaml
+path, cfg, op, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+try:
+    old = (yaml.safe_load(open(cfg)) or {}).get("versions") if os.path.exists(cfg) else None
+except Exception:
+    old = None
+if old is not None:
+    old = {k: str(x) for k, x in (old or {}).items() if x is not None}
 if os.path.exists(path):
     v = yaml.safe_load(open(path)) or {}
 else:
-    # First write on a box that predates the record: start from config.yaml's
-    # old versions: block, so nothing it says is installed is forgotten.
-    try:
-        old = (yaml.safe_load(open(cfg)) or {}).get("versions") or {}
-    except Exception:
-        old = {}
-    v = {k: str(x) for k, x in old.items() if x is not None}
+    v = dict(old or {})      # first write on an old box: start from its block
 before = dict(v)
-exec(op, {"v": v})
+exec(op, {"v": v, "old": old, "args": args})
+
+if old is not None:
+    # Mirror the change onto the block: a line edit, comments and order kept,
+    # truncate-in-place (the backend mounts config.yaml by inode).
+    lines = open(cfg, encoding="utf-8").readlines()
+    start = next((i for i, l in enumerate(lines) if re.match(r"^versions\s*:\s*$", l)), None)
+    if start is not None:
+        end = next((i for i in range(start + 1, len(lines))
+                    if lines[i].strip() and not lines[i].lstrip().startswith("#")
+                    and not lines[i][:1].isspace()), len(lines))
+        changed = False
+        for k in sorted(set(old) | set(v)):
+            want = v.get(k)
+            if old.get(k) == want:
+                continue
+            pat = re.compile(r"^\s+" + re.escape(k) + r"\s*:")
+            at = next((i for i in range(start + 1, end) if pat.match(lines[i])), None)
+            if want is None:
+                if at is not None:
+                    del lines[at]; end -= 1; changed = True
+                continue
+            line = "  %s: '%s'\n" % (k, want.replace("'", "''"))
+            if at is not None:
+                lines[at] = line
+            else:
+                ins = end
+                while ins > start + 1 and not lines[ins - 1].strip():
+                    ins -= 1
+                lines.insert(ins, line); end += 1
+            changed = True
+        if changed:
+            payload = "".join(lines)
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(cfg)), prefix=".config.yaml.pin-")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(payload); fh.flush(); os.fsync(fh.fileno())
+                with open(cfg, "w", encoding="utf-8") as fh:
+                    fh.write(payload); fh.flush(); os.fsync(fh.fileno())
+            finally:
+                try: os.unlink(tmp)
+                except OSError: pass
+
 if v == before and os.path.exists(path):
     raise SystemExit(0)
 body = "# What this box has INSTALLED. Written by install and upgrade; do not edit.\n"
@@ -230,10 +279,13 @@ os.replace(tmp, path)
 PYSTATE
 }
 
-# Create the record from a not-yet-migrated box's config.yaml versions: block.
-# A no-op once the record exists. It never adds a key the box did not have, so
-# an upgrade plan still sees a missing module as "not installed".
-versions_migrate_legacy() { _versions_state_write "pass"; }
+# Bring the record in line with a not-yet-migrated box's config.yaml versions:
+# block. While the block exists it wins (old code may have changed it since the
+# record was made); without one this is a no-op. It never adds a key the box
+# did not have, so an upgrade plan still sees a missing module as "not installed".
+versions_migrate_legacy() { _versions_state_write "
+if old is not None:
+    v.clear(); v.update(old)"; }
 
 # INSTALL only: fill the keys the record lacks from this release's pins. An
 # existing box's installed versions win (a reinstall does not move them).
@@ -243,9 +295,9 @@ versions_seed_from_release() {
     versions_migrate_legacy || return 1
     _versions_state_write "
 import yaml
-for k, x in (yaml.safe_load(open('${rel}')) or {}).items():
+for k, x in (yaml.safe_load(open(args[0])) or {}).items():
     if x is not None and k not in v:
-        v[k] = str(x)"
+        v[k] = str(x)" "$rel"
 }
 
 # ============================================================================
@@ -916,7 +968,7 @@ _pin_module_version() {
         return 1
     fi
 
-    if _versions_state_write "v['${key}'] = $(python3 -c 'import sys; print(repr(sys.argv[1]))' "$value")"; then
+    if _versions_state_write "v[args[0]] = args[1]" "$key" "$value"; then
         log_info "  versions.${key} = ${value}"
         return 0
     fi
@@ -947,7 +999,7 @@ _unpin_module_version() {
         return 1
     fi
 
-    if _versions_state_write "v.pop('${key}', None)"; then
+    if _versions_state_write "v.pop(args[0], None)" "$key"; then
         log_info "  removed versions.${key}"
         return 0
     fi
@@ -1060,7 +1112,9 @@ update_env_var() {
     # An empty password in a .env is a password the tool then rejects (or, via
     # compose's own .env, one that overrides the real value from secrets/), and
     # "None" is read_config's old spelling of "not set". Neither is ever a value.
-    if [[ "$var_value" == "None" || ( -z "$var_value" && "$var_name" == *PASSWORD* ) ]]; then
+    # Same for an empty *_VERSION / *_TAG: it means the versions record could
+    # not be read, and compose would then pull `image:` with an empty tag.
+    if [[ "$var_value" == "None" || ( -z "$var_value" && ( "$var_name" == *PASSWORD* || "$var_name" == *_VERSION || "$var_name" == *_TAG ) ) ]]; then
         log_warn "Refusing to write ${var_name}='${var_value}' to ${env_file}"
         return 1
     fi
@@ -1251,13 +1305,10 @@ update_env_files() {
         # source over ~380 lines of live PyPI + apt — impossible air-gapped,
         # and it replaced the tested image with an untested local build.
         #
-        # The write-back to the versions record is NOT cosmetic. app.py calls
-        # self_heal_backend_swap() on EVERY backend boot, and that reads
-        # versions.backend (not .env) via backend_target_tag().
-        # Correcting only .env would leave the two disagreeing, and the backend
-        # would "self-heal" BACKWARD onto the stale tag — rebuilding from
-        # source in-process, asynchronously, after the installer already
-        # printed success. Fixing both is what makes the box converge.
+        # The write-back to the versions record is NOT cosmetic: the record is
+        # what the next upgrade plans from and what the backend reports, so
+        # correcting only .env would leave the two disagreeing. Fixing both is
+        # what makes the box converge.
         if [[ -n "${INTACT_PKG_BACKEND_TAG:-}" && "$INTACT_PKG_BACKEND_TAG" != "$backend_version" ]]; then
             log_warn "versions.backend is '${backend_version}' but the release package"
             log_warn "  shipped intact-backend:${INTACT_PKG_BACKEND_TAG}. Using the package's tag and"

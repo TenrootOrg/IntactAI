@@ -119,17 +119,27 @@ test_an_old_box_through_the_whole_cleanup() {
     assert_true _intact_config_migrations
     assert_true _pin_module_version backend intact-new
     assert_eq "3" "$(_cfg schema_version)"
-    assert_eq "intact-20261118" "$(_cfg versions.backend)" "the old backend still needs its key"
+    assert_eq "intact-new" "$(_cfg versions.backend)" "old code still running here sees the same pin"
     assert_eq "intact-new" "$(read_config "['versions']['backend']")"
 
-    # Post-swap, a password still in config.yaml: not stripped, not stamped.
-    assert_false _intact_config_migrations "$_CONFIG_SCHEMA_TARGET"
-    assert_eq "3" "$(_cfg schema_version)"
-    assert_eq "live-elastic-pw" "$(_cfg modules.elk.password)"
+    # Old code changes the block behind the record's back (an --only run, a
+    # rollback): the next engine start takes the block.
+    sed -i "s/^  elk: '9.5.6'/  elk: '9.5.5'/" "$CONFIG_FILE"
+    assert_true versions_migrate_legacy
+    assert_eq "9.5.5" "$(_record elk)" "the block wins while it exists"
+    sed -i "s/^  elk: '9.5.5'/  elk: '9.5.6'/" "$CONFIG_FILE"
+    assert_true versions_migrate_legacy
+    inode="$(stat -c %i "$CONFIG_FILE")"   # sed -i above made a new file; the code must not
 
-    # _u_creds_after_all stored and blanked it; now the strip goes through.
-    assert_true blank_config_passwords
+    # Post-swap, a password not stored yet: everything else goes, it stays.
     assert_true _intact_config_migrations "$_CONFIG_SCHEMA_TARGET"
+    assert_eq "4" "$(_cfg schema_version)"
+    assert_eq "live-elastic-pw" "$(_cfg modules.elk.password)" "never the only copy"
+    assert_eq "<absent>" "$(_cfg versions)"
+
+    # _u_creds_after_all stored and blanked it; the next strip removes the line.
+    assert_true blank_config_passwords
+    assert_true config_strip_moved_fields
     assert_eq "4" "$(_cfg schema_version)"
     assert_eq "<absent>" "$(_cfg versions)"
     assert_eq "<absent>" "$(_cfg project_name)"

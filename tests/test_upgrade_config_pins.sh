@@ -1,5 +1,6 @@
 #!/bin/bash
-# Every module's pin key must exist in the config.yaml this release ships.
+# Every module's pin key must exist in the versions.yaml this release ships
+# (the pins left config.yaml on 2026-11-30; install seeds the box record from it).
 #
 # _intact_validate_config_pins maps each module to the `versions:` key that
 # holds its pin, and REFUSES THE UPGRADE when the key is absent. So a wrong
@@ -28,12 +29,12 @@
 
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CFG="${ROOT}/config.yaml"
+CFG="${ROOT}/versions.yaml"
 PASS=0; TOTAL=0
 ok()   { TOTAL=$((TOTAL+1)); PASS=$((PASS+1)); echo "  ok   - $1"; }
 fail() { TOTAL=$((TOTAL+1)); echo "  FAIL - $1"; [[ -n "${2:-}" ]] && echo "         $2"; }
 
-[[ -f "$CFG" ]] || { echo "  no config.yaml at $CFG"; exit 1; }
+[[ -f "$CFG" ]] || { echo "  no versions.yaml at $CFG"; exit 1; }
 
 # The map, read out of the real source rather than restated here -- a copy
 # would drift and the test would keep passing while the product broke.
@@ -42,20 +43,20 @@ mapfile -t PAIRS < <(
     | grep -oE '\[[a-z_0-9]+\]=[a-z_0-9]+' | tr -d '[]' | tr '=' ' '
 )
 
-echo "== every _primary_key resolves against the shipped config.yaml =="
+echo "== every _primary_key resolves against the shipped versions.yaml =="
 (( ${#PAIRS[@]} )) || fail "the _primary_key map could be parsed" "sed/grep found nothing"
 
 for pair in "${PAIRS[@]}"; do
     mod="${pair%% *}"; key="${pair##* }"
     if python3 -c "
 import sys, yaml
-v = (yaml.safe_load(open('$CFG')) or {}).get('versions') or {}
+v = yaml.safe_load(open('$CFG')) or {}
 sys.exit(0 if '$key' in v and v['$key'] not in (None, '') else 1)
 " 2>/dev/null; then
         ok "${mod} -> versions.${key}"
     else
         fail "${mod} -> versions.${key}" \
-             "that key is not in config.yaml; the upgrade refuses with 'no versions.${key}'"
+             "that key is not in versions.yaml; the upgrade refuses with 'no versions.${key}'"
     fi
 done
 

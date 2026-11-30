@@ -544,23 +544,13 @@ PYMIG23
 #     start (plan_current_versions); again here so the strip can never run
 #     on a box without its record.
 #   * passwords -> modules/<m>/secrets. _u_creds_after_all, just before this,
-#     stored them and blanked config.yaml; a value still there means a store
-#     is incomplete (it said why), and stripping could lose the only copy. So
-#     no strip and no stamp: the next upgrade tries again.
+#     stored them and blanked config.yaml. The strip drops a password line only
+#     when it is empty or equals the stored value, so one whose store is
+#     incomplete stays (and only it) -- the versions block and ids still go.
 #   * ids need nothing: module_admin_user (lib/secrets.sh) reads the name the
 #     box runs with from the module's rendered .env.
 _cfgmig_3_to_4_moved_fields() {
     versions_migrate_legacy || { log_warn "  could not create $(versions_state_file)"; return 1; }
-    local m k left=()
-    for m in "${INTACT_CRED_MODULES[@]}"; do
-        for k in password api_password; do
-            [[ -n "$(_config_password_raw "$m" "$k")" ]] && left+=("modules.${m}.${k}")
-        done
-    done
-    if (( ${#left[@]} )); then
-        log_warn "  config.yaml still holds ${left[*]}: not stored yet, so kept until the next upgrade"
-        return 1
-    fi
     config_strip_moved_fields
 }
 

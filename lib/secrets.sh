@@ -145,6 +145,10 @@ PYID
         # VolWeb: older releases seeded `tenroot` when no id was set and kept
         # no record of it; a rendered volweb .env means that seeding happened.
         [[ -z "$u" && "$m" == volweb && -f "${SCRIPT_DIR}/modules/volweb/.env" ]] && u=tenroot
+        # Timesketch's name is also rendered into the backend's .env: a second
+        # copy, in case the module .env was reset to its blank template.
+        [[ -z "$u" && "$m" == timesketch ]] \
+            && u="$(sed -n "s/^TIMESKETCH_USER=//p" "${SCRIPT_DIR}/modules/backend/.env" 2>/dev/null | tail -1)"
     fi
     if [[ -z "$u" ]]; then
         case "$m" in elk) u=elastic ;; iris) u=administrator ;; *) u='admin' ;; esac
