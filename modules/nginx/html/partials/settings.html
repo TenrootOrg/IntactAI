@@ -248,6 +248,35 @@
                             <p x-show="loading && !users.length" class="text-sm text-gray-500 mt-3">Loading users…</p>
                         </div>
 
+                        <!-- Sign-in locks (2026-11-30): who or which address is locked or slowed, and Unlock -->
+                        <div x-show="locks.length" x-cloak class="mt-5 p-4 bg-gray-900 rounded-lg border border-gray-700">
+                            <h4 class="text-white font-medium">Sign-in locks</h4>
+                            <p class="text-gray-400 text-sm mb-3">Failed sign-ins in the last 15 minutes. A name is locked at one address after 10 failures, a whole address after 30, and a name is slowed (one try per 30 s) after 20 from anywhere.</p>
+                            <table class="w-full text-sm">
+                                <thead>
+                                    <tr class="text-left text-xs text-gray-400 border-b border-gray-700">
+                                        <th class="py-2 px-2">What</th>
+                                        <th class="py-2 px-2">Failures</th>
+                                        <th class="py-2 px-2">State</th>
+                                        <th class="py-2 px-2"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template x-for="l in locks" :key="l.kind + (l.address || '') + (l.user || '')">
+                                        <tr class="border-b border-gray-700">
+                                            <td class="py-2 px-2 text-gray-300" x-text="lockWhat(l)"></td>
+                                            <td class="py-2 px-2 text-gray-300" x-text="l.failures"></td>
+                                            <td class="py-2 px-2" :class="l.locked_seconds ? 'text-red-400' : (l.slowed ? 'text-yellow-300' : 'text-gray-400')" x-text="lockState(l)"></td>
+                                            <td class="py-2 px-2">
+                                                <button type="button" x-show="l.locked_seconds || l.slowed" @click="unlock(l)" :disabled="busy"
+                                                        class="bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded text-xs text-white">Unlock</button>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+
                         <!-- Transfer Super-admin: only the Super-admin sees it -->
                         <div x-show="myRole === 'superadmin'" class="mt-5 p-4 bg-gray-900 rounded-lg border border-gray-700">
                             <h4 class="text-white font-medium">Transfer Super-admin</h4>

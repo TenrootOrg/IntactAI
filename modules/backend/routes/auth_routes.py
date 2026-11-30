@@ -145,7 +145,8 @@ def auth_setup():
 
     client = _client_ip()
     auth.forgive_lockouts_on_new_token()
-    locked = auth.lock_remaining_seconds(client)
+    # Setup has no user name yet: its token guesses count under "" for this address.
+    locked = auth.lock_remaining_seconds(client, "")
     if locked > 0:
         auth.audit('setup_rejected', request, reason='locked',
                    lock_remaining_seconds=locked)
@@ -263,9 +264,12 @@ def auth_login():
                         'message': 'config.yaml could not be read.'}), 503
 
     client = _client_ip()
-    locked = auth.lock_remaining_seconds(client)
+    data = request.get_json(silent=True) or {}
+    user = (data.get('username') or '').strip()
+    password = data.get('password') or ''
+    locked = auth.lock_remaining_seconds(client, user)
     if locked > 0:
-        auth.audit('login_blocked', request, reason='locked',
+        auth.audit('login_blocked', request, username_value=user, reason='locked',
                    lock_remaining_seconds=locked)
         return jsonify({
             'success': False,
@@ -281,12 +285,15 @@ def auth_login():
     if not auth.throttle_ok(client):
         return jsonify({'success': False, 'error': 'too_fast',
                         'message': 'Slow down and try again.'}), 429
+    wait = auth.account_wait_seconds(user)
+    if wait:
+        auth.audit('login_blocked', request, username_value=user, reason='account_slowed')
+        return jsonify({'success': False, 'error': 'account_slowed', 'lock_remaining_seconds': wait,
+                        'message': f'Too many failed attempts on this account. Try again in {wait} seconds.',
+                        'recovery_hint': auth.recovery_hint()}), 429
 
     # No password_problem() here on purpose: boxes set up before the rule
     # existed (some with 123123) must keep signing in.
-    data = request.get_json(silent=True) or {}
-    user = (data.get('username') or '').strip()
-    password = data.get('password') or ''
 
     if not auth.has_credential():
         # Reachable after a DB export/import: secret_store is deliberately
@@ -307,15 +314,17 @@ def auth_login():
         return jsonify({
             'success': False,
             'error': 'invalid_credentials',
-            'attempts_before_lock': auth.failures_before_lock(client),
+            'attempts_before_lock': auth.failures_before_lock(client, user),
             'message': 'Incorrect username or password.',
             'recovery_hint': auth.recovery_hint(),
         }), 401
     if row is None:
-        lock_seconds = auth.register_failure(client)
-        remaining = auth.failures_before_lock(client)
+        lock_seconds = auth.register_failure(client, user)
+        remaining = auth.failures_before_lock(client, user)
         auth.audit('login_failed', request, username_value=user,
                    locked_for_seconds=lock_seconds or None)
+        if auth.account_braked(user):
+            auth.audit('account_slowed', request, username_value=user)
         if lock_seconds:
             auth.audit('locked', request, username_value=user,
                        locked_for_seconds=lock_seconds)
@@ -345,7 +354,7 @@ def auth_login():
     must_change = temp or auth.needs_change(password)
     flag = (auth.MUST_CHANGE_TEMP if temp else True) if must_change else None
     if not row.get('mfa_enabled'):
-        auth.reset_lockout(client)
+        auth.reset_lockout(client, user)
     if row.get('mfa_enabled'):
         # Password right; nothing is signed in until the code is (auth_mfa).
         auth.mfa_pending_start(session, row, flag)
@@ -355,7 +364,7 @@ def auth_login():
 
 
 def _finish_login(row, must_change_flag, factor=None):
-    auth.reset_lockout(_client_ip())
+    auth.reset_lockout(_client_ip(), row['username'])
     auth.start_session(session, row)
     users.touch_login(row['id'])
     if must_change_flag:
@@ -376,13 +385,13 @@ def auth_mfa():
         session.pop('mfa_pending', None)
         return jsonify({'success': False, 'error': 'mfa_expired',
                         'message': 'That took too long. Sign in again.'}), 401
-    refused = password_guess_guard() or _mfa_lock_refusal(row)
+    refused = password_guess_guard(row['username']) or _mfa_lock_refusal(row)
     if refused:
         return refused
     data = request.get_json(silent=True) or {}
     code = str(data.get('code') or '')
     factor = auth.mfa_check(row, code=code, recovery_code=str(data.get('recovery_code') or ''))
-    password_guess_result(bool(factor))
+    password_guess_result(bool(factor), row['username'])
     if not factor:
         auth.audit('login_failed', request, username_value=row['username'], reason='bad_mfa_code')
         return _bad_code(row, code)
@@ -427,14 +436,14 @@ def auth_mfa_confirm():
     row = auth.session_user(session)
     if row is None:
         return jsonify({'success': False, 'error': 'unauthenticated'}), 401
-    refused = password_guess_guard()
+    refused = password_guess_guard(row['username'])
     if refused:
         return refused
     data = request.get_json(silent=True) or {}
     # The password too: a stolen session alone must not be able to enrol an
     # authenticator of its own and lock the owner out.
     if not auth.verify_password(row['username'], data.get('password') or ''):
-        password_guess_result(False)
+        password_guess_result(False, row['username'])
         # Audited as reauth_failed (QA A-169): a stolen session probing the
         # password here must leave a trace and count toward the burst alert.
         auth.audit('reauth_failed', request, username_value=row['username'], action='mfa_confirm')
@@ -445,7 +454,7 @@ def auth_mfa_confirm():
     except LookupError:
         return jsonify({'success': False, 'error': 'no_pending_setup',
                         'message': 'Start the setup again.'}), 400
-    password_guess_result(codes is not None)
+    password_guess_result(codes is not None, row['username'])
     if codes is None:
         auth.audit('reauth_failed', request, username_value=row['username'],
                    action='mfa_confirm', reason='bad_mfa_code')
@@ -466,7 +475,7 @@ def auth_mfa_disable():
     if auth.mfa_required(row):
         return jsonify({'success': False, 'error': 'mfa_required_for_role',
                         'message': 'Your role requires two-step login.'}), 403
-    refused = password_guess_guard() or _mfa_lock_refusal(row)
+    refused = password_guess_guard(row['username']) or _mfa_lock_refusal(row)
     if refused:
         return refused
     data = request.get_json(silent=True) or {}
@@ -477,11 +486,11 @@ def auth_mfa_disable():
     # Refusals are audited like a failed step-up (A-169), so probing the second
     # factor with a stolen session shows in the audit trail and burst alerts.
     if ok and not auth.mfa_check(row, code=code, recovery_code=str(data.get('recovery_code') or '')):
-        password_guess_result(False)
+        password_guess_result(False, row['username'])
         auth.audit('reauth_failed', request, username_value=row['username'],
                    action='mfa_disable', reason='bad_mfa_code')
         return _bad_code(row, code)
-    password_guess_result(ok)
+    password_guess_result(ok, row['username'])
     if not ok:
         auth.audit('reauth_failed', request, username_value=row['username'], action='mfa_disable')
         return jsonify({'success': False, 'error': 'invalid_credentials',
@@ -516,11 +525,11 @@ def auth_change_password():
     confirm = data.get('confirm') or ''
     user = row['username']
 
-    refused = password_guess_guard()
+    refused = password_guess_guard(row['username'])
     if refused:
         return refused
     ok = auth.verify_password(user, current)
-    password_guess_result(ok)
+    password_guess_result(ok, row['username'])
     if not ok:
         auth.audit('password_change_failed', request, username_value=user,
                    reason='wrong_current_password')
@@ -554,13 +563,13 @@ def auth_change_password():
     return jsonify({'success': True})
 
 
-def password_guess_guard():
-    refused = auth.password_guess_refusal(_client_ip())
+def password_guess_guard(user=None):
+    refused = auth.password_guess_refusal(_client_ip(), user)
     return (jsonify(refused[0]), refused[1]) if refused else None
 
 
-def password_guess_result(ok: bool) -> None:
-    auth.password_guess_result(_client_ip(), ok)
+def password_guess_result(ok: bool, user=None) -> None:
+    auth.password_guess_result(_client_ip(), ok, user)
 
 
 @auth_bp.route('/api/auth/reauth', methods=['POST'])
@@ -570,7 +579,7 @@ def auth_reauth():
     row = auth.session_user(session)
     if row is None:
         return jsonify({'success': False, 'error': 'unauthenticated'}), 401
-    refused = password_guess_guard()
+    refused = password_guess_guard(row['username'])
     if refused:
         return refused
     data = request.get_json(silent=True) or {}
@@ -583,10 +592,10 @@ def auth_reauth():
             return locked
         code = str(data.get('code') or '')
         if not auth.mfa_check(row, code=code, recovery_code=str(data.get('recovery_code') or '')):
-            password_guess_result(False)
+            password_guess_result(False, row['username'])
             auth.audit('reauth_failed', request, username_value=row['username'], reason='bad_mfa_code')
             return _bad_code(row, code)
-    password_guess_result(ok)
+    password_guess_result(ok, row['username'])
     if not ok:
         auth.audit('reauth_failed', request, username_value=row['username'])
         return jsonify({'success': False, 'error': 'invalid_credentials',

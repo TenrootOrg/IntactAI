@@ -75,6 +75,8 @@ POLICY = {
     "users.reset_password": step_up(ADMIN),
     "users.reset_mfa": step_up(ADMIN),
     "users.transfer_superadmin": step_up(SUPERADMIN),
+    "users.sign_in_locks": ADMIN,
+    "users.clear_sign_in_lock": ADMIN,
     # API tokens are for SIEM/SOAR hookups (Settings -> Security), so only Admins
     # and up make them, with the password again. Anyone may still list and revoke
     # their own (made before this rule); routes/api_token_routes.py applies the

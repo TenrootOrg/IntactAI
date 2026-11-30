@@ -106,6 +106,25 @@ LOCKOUT_THRESHOLD = 10
 LOCKOUT_BASE_MINUTES = 15
 LOCKOUT_CAP_MINUTES = 24 * 60
 
+# MULTI-USER (2026-11-30): the count above is per ADDRESS + USER NAME. Analysts
+# behind one office NAT, VPN or jump host share an address, and keyed on the
+# address alone ten typos between them (or one attacker on that network) locked
+# all of them out. The address keeps its own, higher bar, over a window so a
+# busy office never piles up lifetime failures, and a colleague's correct login
+# does not clear it: spraying many names from one address still locks it.
+ADDRESS_LOCK_FAILURES = 30
+ADDRESS_LOCK_WINDOW = 15 * 60
+
+# Per ACCOUNT, from any address: guessing one user's password from many
+# addresses met only the box-wide brake (~100 guesses a minute). Past this many
+# failures for one name inside the window, that name gets one attempt per
+# ACCOUNT_BRAKE_INTERVAL. Slowed, never locked: a hard per-account lock would let
+# anyone lock any user out on purpose (NIST SP 800-63B 5.2.2, OWASP). Applied to
+# any name typed, existing or not, so it cannot reveal which names exist.
+ACCOUNT_BRAKE_FAILURES = 20
+ACCOUNT_BRAKE_WINDOW = 15 * 60
+ACCOUNT_BRAKE_INTERVAL = 30.0
+
 # Independent of the counter above: without this, ten failures burn in ~10ms and
 # the "10 strikes" rule is decorative against a script. Per client too, or one
 # scanner's attempts would bounce the operator's login with "too fast".
@@ -131,6 +150,8 @@ GLOBAL_BRAKE_INTERVAL = 1.0
 _attempt_lock = threading.Lock()
 # addr -> {"failed", "strikes", "lock_until", "last"}; times are time.monotonic()
 _clients = {}
+# name -> {"fails": deque of failure times, "allowed": last attempt let through}
+_accounts = {}
 # The last GLOBAL_BRAKE_FAILURES+1 failure times: bounded whatever the sweep size.
 _recent_failures = collections.deque(maxlen=GLOBAL_BRAKE_FAILURES + 1)
 _last_braked_attempt = 0.0
@@ -556,47 +577,89 @@ def _prune(now: float) -> None:
         del _clients[min(_clients, key=lambda a: _clients[a]["last"])]
 
 
-def lock_remaining_seconds(client: str) -> int:
-    """Seconds until `client`'s lock lifts, or 0 if not locked."""
+def lock_key(client: str, user: Optional[str] = None) -> str:
+    """The counter a password guess for `user` from `client` goes to."""
+    return f"{client or 'unknown'}|{(user or '').strip().lower()}"
+
+
+def _remaining(entry, now) -> float:
+    return (entry["lock_until"] - now) if entry else 0.0
+
+
+def lock_remaining_seconds(client: str, user: Optional[str] = None) -> int:
+    """Seconds until `client` may try `user` again: the pair's lock or the whole
+    address's, whichever is longer; 0 if neither is locked. Without a user (the
+    login page before anything is typed) only the address counts."""
+    now = time.monotonic()
     with _attempt_lock:
-        entry = _clients.get(client or "unknown")
-        if not entry:
-            return 0
-        remaining = entry["lock_until"] - time.monotonic()
-        return int(remaining + 0.999) if remaining > 0 else 0
+        left = _remaining(_clients.get(client or "unknown"), now)
+        if user is not None:
+            left = max(left, _remaining(_clients.get(lock_key(client, user)), now))
+    return int(left + 0.999) if left > 0 else 0
 
 
-def reset_lockout(client: Optional[str] = None) -> None:
-    """Clear one address's counters, or every address's when None (a new
-    credential starts everyone afresh)."""
+def reset_lockout(client: Optional[str] = None, user: Optional[str] = None) -> None:
+    """After a completed login: clear that address + name pair, and the name's
+    account brake. The address's own window is NOT cleared (a colleague's
+    success must not wipe a sprayer's count); it ages out. None: every counter
+    (a new credential starts everyone afresh)."""
     with _attempt_lock:
         if client is None:
             _clients.clear()
+            _accounts.clear()
             _recent_failures.clear()
-        else:
-            _clients.pop(client or "unknown", None)
+            return
+        _clients.pop(lock_key(client, user), None)
+        if user:
+            _accounts.pop(user.strip().lower(), None)
 
 
-def password_guess_refusal(client: str) -> Optional[Tuple[dict, int]]:
+def account_wait_seconds(user: Optional[str]) -> int:
+    """0 to let an attempt at `user` through (and count it as the one per
+    interval), else seconds until the name may be tried again."""
+    name = (user or "").strip().lower()
+    if not name:
+        return 0
+    now = time.monotonic()
+    with _attempt_lock:
+        acc = _accounts.get(name)
+        if not acc:
+            return 0
+        while acc["fails"] and now - acc["fails"][0] > ACCOUNT_BRAKE_WINDOW:
+            acc["fails"].popleft()
+        if len(acc["fails"]) <= ACCOUNT_BRAKE_FAILURES:
+            return 0
+        wait = ACCOUNT_BRAKE_INTERVAL - (now - acc["allowed"])
+        if wait > 0:
+            return int(wait + 0.999)
+        acc["allowed"] = now
+        return 0
+
+
+def password_guess_refusal(client: str, user: Optional[str] = None) -> Optional[Tuple[dict, int]]:
     """None to go on, else (body, 429). Every route that checks a password
     typed by a signed-in user (re-auth, change-password, Super-admin transfer)
     counts its misses against the same per-address lockout as login, or a
     stolen cookie could guess the password online at hash speed."""
-    locked = lock_remaining_seconds(client)
+    locked = lock_remaining_seconds(client, user)
     if locked > 0:
         return ({'success': False, 'error': 'locked', 'lock_remaining_seconds': locked,
                  'message': f'Too many failed attempts. Try again in {max(1, round(locked / 60))} minute(s).'},
                 429)
     if not throttle_ok(client):
         return {'success': False, 'error': 'too_fast', 'message': 'Slow down and try again.'}, 429
+    wait = account_wait_seconds(user)
+    if wait:
+        return ({'success': False, 'error': 'account_slowed', 'lock_remaining_seconds': wait,
+                 'message': f'Too many failed attempts on this account. Try again in {wait} seconds.'}, 429)
     return None
 
 
-def password_guess_result(client: str, ok: bool) -> None:
+def password_guess_result(client: str, ok: bool, user: Optional[str] = None) -> None:
     if ok:
-        reset_lockout(client)
+        reset_lockout(client, user)
     else:
-        register_failure(client)
+        register_failure(client, user)
 
 
 def lock_duration_minutes(strikes: int) -> int:
@@ -607,25 +670,56 @@ def lock_duration_minutes(strikes: int) -> int:
     return min(minutes, LOCKOUT_CAP_MINUTES)
 
 
-def register_failure(client: str) -> int:
-    """Count one failed attempt from `client`. Returns the lock duration in
-    seconds if this attempt triggered a lock, else 0.
+def register_failure(client: str, user: Optional[str] = None) -> int:
+    """Count one failed attempt at `user` from `client`. Returns the lock
+    duration in seconds if this attempt locked the pair or the whole address,
+    else 0. Also counts toward `user`'s account brake.
 
     Never touches first_login. Flipping it here would mean an attacker could
     deliberately fail 10 times to open the unauthenticated setup page and claim
     the account — turning the lockout into an account-takeover primitive.
     """
+    locked = 0
     with _attempt_lock:
-        entry = _entry(client)
-        entry["last"] = time.monotonic()
-        _recent_failures.append(entry["last"])
-        entry["failed"] += 1
-        if entry["failed"] % LOCKOUT_THRESHOLD != 0:
-            return 0
-        entry["strikes"] += 1
-        minutes = lock_duration_minutes(entry["strikes"])
-        entry["lock_until"] = time.monotonic() + minutes * 60
-        return minutes * 60
+        now = time.monotonic()
+        _recent_failures.append(now)
+        pair = _entry(lock_key(client, user))
+        pair["last"] = now
+        pair["failed"] += 1
+        if pair["failed"] % LOCKOUT_THRESHOLD == 0:
+            pair["strikes"] += 1
+            locked = lock_duration_minutes(pair["strikes"]) * 60
+            pair["lock_until"] = now + locked
+        addr = _entry(client)
+        addr["last"] = now
+        win = addr.setdefault("window", collections.deque())
+        win.append(now)
+        while win and now - win[0] > ADDRESS_LOCK_WINDOW:
+            win.popleft()
+        if len(win) >= ADDRESS_LOCK_FAILURES and addr["lock_until"] <= now:
+            addr["strikes"] += 1
+            secs = lock_duration_minutes(addr["strikes"]) * 60
+            addr["lock_until"] = now + secs
+            win.clear()
+            locked = max(locked, secs)
+        name = (user or "").strip().lower()
+        if name:
+            acc = _accounts.setdefault(name, {"fails": collections.deque(maxlen=ACCOUNT_BRAKE_FAILURES * 4),
+                                              "allowed": 0.0})
+            acc["fails"].append(now)
+            if len(_accounts) > MAX_TRACKED_CLIENTS:
+                _accounts.pop(min(_accounts, key=lambda k: _accounts[k]["fails"][-1]), None)
+    return locked
+
+
+def account_braked(user: Optional[str]) -> bool:
+    """Is `user` over the account brake right now (for the audit/alert)?"""
+    name = (user or "").strip().lower()
+    now = time.monotonic()
+    with _attempt_lock:
+        acc = _accounts.get(name)
+        return bool(acc) and sum(1 for t in acc["fails"] if now - t <= ACCOUNT_BRAKE_WINDOW) \
+            == ACCOUNT_BRAKE_FAILURES + 1
 
 
 def _braked(now: float) -> bool:
@@ -651,12 +745,48 @@ def throttle_ok(client: str) -> bool:
         return True
 
 
-def failures_before_lock(client: str) -> int:
+def failures_before_lock(client: str, user: Optional[str] = None) -> int:
     """How many more failures until the next lock — shown on the login page."""
+    now = time.monotonic()
     with _attempt_lock:
-        entry = _clients.get(client or "unknown")
+        entry = _clients.get(lock_key(client, user))
         failed = entry["failed"] if entry else 0
-    return LOCKOUT_THRESHOLD - (failed % LOCKOUT_THRESHOLD)
+        addr = _clients.get(client or "unknown") or {}
+        recent = sum(1 for t in addr.get("window", ()) if now - t <= ADDRESS_LOCK_WINDOW)
+    return max(1, min(LOCKOUT_THRESHOLD - (failed % LOCKOUT_THRESHOLD),
+                      ADDRESS_LOCK_FAILURES - recent))
+
+
+def lock_state() -> list:
+    """Every address, address + name, and account currently locked, slowed, or
+    with recent failures -- what Settings -> Users shows Admins."""
+    now = time.monotonic()
+    out = []
+    with _attempt_lock:
+        for key, e in _clients.items():
+            addr, _, name = key.partition("|")
+            fails = (e["failed"] % LOCKOUT_THRESHOLD) if "|" in key else \
+                sum(1 for t in e.get("window", ()) if now - t <= ADDRESS_LOCK_WINDOW)
+            left = max(0.0, e["lock_until"] - now)
+            if left or fails:
+                out.append({"kind": "address_user" if "|" in key else "address", "address": addr,
+                            "user": name or None, "failures": fails,
+                            "locked_seconds": int(left + 0.999) if left else 0})
+        for name, acc in _accounts.items():
+            fails = sum(1 for t in acc["fails"] if now - t <= ACCOUNT_BRAKE_WINDOW)
+            if fails:
+                out.append({"kind": "account", "address": None, "user": name, "failures": fails,
+                            "slowed": fails > ACCOUNT_BRAKE_FAILURES, "locked_seconds": 0})
+    return sorted(out, key=lambda r: (-(r["locked_seconds"] or 0), -(r.get("slowed") or 0), -r["failures"]))
+
+
+def clear_lock(kind: str, address: Optional[str], user: Optional[str]) -> bool:
+    """An Admin lifts one lock (Settings -> Users). True if something was cleared."""
+    with _attempt_lock:
+        if kind == "account":
+            return _accounts.pop((user or "").strip().lower(), None) is not None
+        key = lock_key(address, user) if kind == "address_user" else (address or "unknown")
+        return _clients.pop(key, None) is not None
 
 
 # =============================================================================
@@ -711,6 +841,7 @@ def forgive_lockouts_on_new_token() -> None:
     with _attempt_lock:
         if stamp != _token_stamp:
             _clients.clear()
+            _accounts.clear()
             _token_stamp = stamp
 
 

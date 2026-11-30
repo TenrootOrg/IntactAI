@@ -97,6 +97,13 @@ class BurstRules(Base):
     def fail(self, ip, now, user="admin", event="login_failed"):
         return kinds({"event": event, "ip": ip, "user": user}, now)
 
+    def test_a_slowed_account_alerts_once_per_window(self):
+        # 2026-11-30: one name guessed from many addresses is slowed and Admins hear of it.
+        e = {"event": "account_slowed", "ip": "10.1.1.1", "user": "kobi"}
+        self.assertEqual(kinds(e, T0), ["account_slowed"])
+        self.assertEqual(kinds(e, T0 + 60), [], "once per user per window")
+        self.assertIn("kobi", sa.describe("account_slowed", "kobi", {"ip": "10.1.1.1"}))
+
     def test_ip_burst_fires_once_per_window(self):
         fired = []
         for i in range(15):

@@ -145,12 +145,12 @@ def transfer_superadmin():
     Only from the Super-admin's own session, with the password typed again."""
     actor = _actor()
     client = auth.client_address(request)
-    refused = auth.password_guess_refusal(client)
+    refused = auth.password_guess_refusal(client, actor['username'])
     if refused:
         return jsonify(refused[0]), refused[1]
     data = request.get_json(silent=True) or {}
     ok = auth.verify_password(actor['username'], data.get('current_password') or '')
-    auth.password_guess_result(client, ok)
+    auth.password_guess_result(client, ok, actor['username'])
     if not ok:
         auth.audit('superadmin_transfer_failed', request, username_value=actor['username'],
                    reason='wrong_current_password')
@@ -165,3 +165,25 @@ def transfer_superadmin():
     # Our own generation moved too: re-issue this session as the Admin we now are.
     auth.start_session(session, users.get(actor['id']))
     return jsonify({'success': True, 'superadmin': target['username']})
+
+
+# Sign-in locks (2026-11-30): before, nobody could see who or which address was
+# locked out, or lift it, short of waiting or restarting the backend.
+@users_bp.route('/api/users/sign-in-locks', methods=['GET'])
+def sign_in_locks():
+    """Addresses, address + name pairs and accounts that are locked, slowed or
+    have recent failed sign-ins."""
+    return jsonify({'locks': auth.lock_state()})
+
+
+@users_bp.route('/api/users/sign-in-locks/clear', methods=['POST'])
+def clear_sign_in_lock():
+    """{kind: address | address_user | account, address, user}: lift one."""
+    d = request.get_json(silent=True) or {}
+    kind = d.get('kind')
+    if kind not in ('address', 'address_user', 'account'):
+        return jsonify({'error': 'kind must be address, address_user or account'}), 400
+    ok = auth.clear_lock(kind, d.get('address'), d.get('user'))
+    auth.audit('sign_in_lock_cleared', request, username_value=_actor()['username'],
+               target=d.get('user'), lock_kind=kind, lock_address=d.get('address'))
+    return jsonify({'success': True, 'cleared': ok})

@@ -153,6 +153,92 @@ class Base(unittest.TestCase):
         SESSION.clear()
 
 
+class MultiUserLockout(Base):
+    """2026-11-30: the lockout is per address + name; the address has its own
+    higher bar; one account is slowed (never locked) from any address; Admins
+    see and lift locks."""
+
+    def login(self, name, password):
+        return Roles.login(self, name, password)
+
+    def setUp(self):
+        super().setUp()
+        auth.write_first_login(False)
+        auth.set_credential("boss", GOOD)
+        Roles.login(self, "boss", GOOD)
+        Roles.make(self, "kobi", users.OPERATOR)
+        Roles.make(self, "dana", users.OPERATOR)
+        SESSION.clear()
+
+    def test_a_colleague_at_the_same_address_is_not_locked(self):
+        for _ in range(auth.LOCKOUT_THRESHOLD):
+            call(routes.auth_login, {"username": "kobi", "password": "typo"}, ip="10.7.7.7")
+        body, status = call(routes.auth_login, {"username": "kobi", "password": STRONG}, ip="10.7.7.7")
+        self.assertEqual((status, body["error"]), (429, "locked"), "kobi locked himself")
+        body, status = call(routes.auth_login, {"username": "dana", "password": STRONG}, ip="10.7.7.7")
+        self.assertEqual(status, 200, "dana behind the same NAT still signs in")
+
+    def test_spraying_names_from_one_address_locks_the_address(self):
+        for i in range(auth.ADDRESS_LOCK_FAILURES):
+            call(routes.auth_login, {"username": f"guess{i}", "password": "x"}, ip="10.8.8.8")
+        body, status = call(routes.auth_login, {"username": "dana", "password": STRONG}, ip="10.8.8.8")
+        self.assertEqual((status, body["error"]), (429, "locked"))
+        body, status = call(routes.auth_login, {"username": "dana", "password": STRONG}, ip="10.0.0.9")
+        self.assertEqual(status, 200, "other addresses are not")
+
+    def test_a_colleagues_success_does_not_clear_the_address_window(self):
+        for i in range(auth.ADDRESS_LOCK_FAILURES - 1):
+            call(routes.auth_login, {"username": f"guess{i}", "password": "x"}, ip="10.9.1.1")
+        body, status = call(routes.auth_login, {"username": "dana", "password": STRONG}, ip="10.9.1.1")
+        self.assertEqual(status, 200)
+        SESSION.clear()
+        call(routes.auth_login, {"username": "guessX", "password": "x"}, ip="10.9.1.1")
+        body, status = call(routes.auth_login, {"username": "kobi", "password": STRONG}, ip="10.9.1.1")
+        self.assertEqual((status, body["error"]), (429, "locked"))
+
+    def test_one_account_from_many_addresses_is_slowed_not_locked(self):
+        for i in range(auth.ACCOUNT_BRAKE_FAILURES + 1):
+            call(routes.auth_login, {"username": "kobi", "password": "x"}, ip=f"10.20.0.{i}")
+        body, status = call(routes.auth_login, {"username": "kobi", "password": STRONG}, ip="10.30.0.1")
+        self.assertEqual(status, 200, "the first try in the interval goes through, the right password works")
+        SESSION.clear()
+        for i in range(auth.ACCOUNT_BRAKE_FAILURES + 1):
+            call(routes.auth_login, {"username": "kobi", "password": "x"}, ip=f"10.21.0.{i}")
+        call(routes.auth_login, {"username": "kobi", "password": "x"}, ip="10.30.0.2")
+        body, status = call(routes.auth_login, {"username": "kobi", "password": STRONG}, ip="10.30.0.3")
+        self.assertEqual((status, body["error"]), (429, "account_slowed"))
+        self.assertLessEqual(body["lock_remaining_seconds"], auth.ACCOUNT_BRAKE_INTERVAL)
+        auth._accounts["kobi"]["allowed"] -= auth.ACCOUNT_BRAKE_INTERVAL
+        body, status = call(routes.auth_login, {"username": "kobi", "password": STRONG}, ip="10.30.0.4")
+        self.assertEqual(status, 200, "never a hard lock")
+
+    def test_a_name_that_does_not_exist_is_slowed_the_same(self):
+        for i in range(auth.ACCOUNT_BRAKE_FAILURES + 2):
+            call(routes.auth_login, {"username": "nobody", "password": "x"}, ip=f"10.22.0.{i}")
+        body, status = call(routes.auth_login, {"username": "nobody", "password": "x"}, ip="10.31.0.1")
+        self.assertEqual(body["error"], "account_slowed", "no hint about which names exist")
+
+    def test_admins_see_and_lift_locks(self):
+        for _ in range(auth.LOCKOUT_THRESHOLD):
+            call(routes.auth_login, {"username": "kobi", "password": "typo"}, ip="10.40.0.1")
+        Roles.login(self, "boss", GOOD)
+        body, _ = call(uroutes.sign_in_locks)
+        row = next(r for r in body["locks"] if r["kind"] == "address_user" and r["user"] == "kobi")
+        self.assertEqual(row["address"], "10.40.0.1")
+        self.assertGreater(row["locked_seconds"], 0)
+        body, status = call(uroutes.clear_sign_in_lock, {"kind": "address_user", "address": "10.40.0.1",
+                                                         "user": "kobi"})
+        self.assertEqual((status, body["cleared"]), (200, True))
+        SESSION.clear()
+        body, status = call(routes.auth_login, {"username": "kobi", "password": STRONG}, ip="10.40.0.1")
+        self.assertEqual(status, 200, body)
+
+    def test_lock_endpoints_are_admin_only(self):
+        from services import access_policy
+        self.assertEqual(access_policy.POLICY["users.sign_in_locks"], users.ADMIN)
+        self.assertEqual(access_policy.POLICY["users.clear_sign_in_lock"], users.ADMIN)
+
+
 class SetupToken(Base):
     def test_missing_and_wrong_token_refused_403(self):
         tok = write_token()
@@ -204,7 +290,7 @@ class SetupToken(Base):
         write_token()
         for _ in range(auth.LOCKOUT_THRESHOLD):
             call(routes.auth_setup, setup_body("wrong"))
-        self.assertGreater(auth.lock_remaining_seconds("10.0.0.1"), 0)
+        self.assertGreater(auth.lock_remaining_seconds("10.0.0.1", ""), 0)
         tok = write_token("fresh-" + "B" * 40)
         os.utime(TOKEN, ns=(1, 1))     # a distinct stamp even on coarse-mtime filesystems
         body, status = call(routes.auth_setup, setup_body(tok))
@@ -553,14 +639,14 @@ class Roles(Base):
             call(lambda: uroutes.update_user("op"), {"enabled": False})
             self.assertEqual(auth.evaluate_session(op), auth.SESSION_DISABLED)
             SESSION.clear()
-            left = auth.failures_before_lock("10.0.0.1")
+            left = auth.failures_before_lock("10.0.0.1", "op")
             body, status = call(routes.auth_login, {"username": "op", "password": STRONG})
             self.assertEqual((status, body["message"]), (401, "Incorrect username or password."),
                              "generic: no enumeration")
             # Decision 13 (QA A-146): the right password for a disabled account is no strike.
-            self.assertEqual(auth.failures_before_lock("10.0.0.1"), left)
+            self.assertEqual(auth.failures_before_lock("10.0.0.1", "op"), left)
             call(routes.auth_login, {"username": "op", "password": "wrong one"})
-            self.assertEqual(auth.failures_before_lock("10.0.0.1"), left - 1, "a wrong one still is")
+            self.assertEqual(auth.failures_before_lock("10.0.0.1", "op"), left - 1, "a wrong one still is")
         finally:
             auth.access_policy.POLICY.pop("test.write")
 

@@ -18,6 +18,8 @@ window.usersCard = function () {
     // Tool accounts per user (GET /api/users/tool-accounts, decision 11): a new
     // user's are made in the background, so say "preparing" until they work.
     tools: {}, toolTries: 0, _toolTimer: null,
+    // Sign-in locks (GET /api/users/sign-in-locks): Admins see and lift them.
+    locks: [],
 
     init() {
       const acc = window.IntactAccess;
@@ -39,6 +41,7 @@ window.usersCard = function () {
         this.me = d.me || '';
         this.toolTries = 0;
         this.loadTools();
+        this.loadLocks();
         if (!this.grantable().some(x => x.role === this.addRole)) {
           const g = this.grantable();
           this.addRole = g.length ? g[g.length - 1].role : '';   // the highest role you may give
@@ -60,6 +63,34 @@ window.usersCard = function () {
       // While one is being made, look again (bounded: ~5 minutes).
       const busy = Object.values(this.tools).some(t => Object.values(t).some(x => x.state === 'preparing'));
       if (busy && this.toolTries++ < 60) this._toolTimer = setTimeout(() => this.loadTools(), 5000);
+    },
+    async loadLocks() {
+      try {
+        const r = await fetch('/api/users/sign-in-locks', { credentials: 'same-origin' });
+        if (r.ok) this.locks = (await r.json()).locks || [];
+      } catch (e) { /* the card works without it */ }
+    },
+    lockWhat(l) {
+      if (l.kind === 'account') return (l.user || '?') + ' (from any address)';
+      if (l.kind === 'address') return 'Address ' + l.address + ' (every name)';
+      return (l.user || '(setup page)') + ' from ' + l.address;
+    },
+    lockState(l) {
+      if (l.locked_seconds) return 'locked, ' + Math.max(1, Math.round(l.locked_seconds / 60)) + ' min left';
+      if (l.slowed) return 'slowed';
+      return 'counting';
+    },
+    async unlock(l) {
+      this.busy = true;
+      try {
+        const r = await fetch('/api/users/sign-in-locks/clear', {
+          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: l.kind, address: l.address, user: l.user }) });
+        if (!r.ok) { const d = await r.json().catch(() => ({})); this.err = d.message || d.error || 'Could not unlock.'; }
+      } finally {
+        this.busy = false;
+        this.loadLocks();
+      }
     },
     TOOL_LABELS: { velociraptor: 'Velociraptor', timesketch: 'Timesketch', kibana: 'Kibana', volweb: 'VolWeb' },
     // Installed tools only: a tool that is not on this box would only ever say "error".

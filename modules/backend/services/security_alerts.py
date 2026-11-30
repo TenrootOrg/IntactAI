@@ -10,6 +10,7 @@ Security) and, when audit forwarding is on, sent to syslog too.
     failed_login_burst     >= 10 login_failed/reauth_failed from one IP in 10 min   high
     failed_login_burst_box >= 20 login_failed/reauth_failed box-wide in 10 min      high
     account_locked         a `locked` event (one per IP per 10 min)           medium
+    account_slowed         an `account_slowed` event (one per user per 10 min) high
     admin_granted          user_role_changed or user_created with role
                            admin or superadmin                                high
     superadmin_transferred superadmin_transferred                             high
@@ -108,6 +109,9 @@ def evaluate(entry, now=None):
             if _burst(("fail_box",), BOX_FAILS, now) and _once(("fail_box",), now):
                 out.append(("failed_login_burst_box", "high", None,
                             dict(base, count=BOX_FAILS, last_user=user)))
+        elif ev == "account_slowed":
+            if _once(("slowed", user), now):
+                out.append(("account_slowed", "high", user, dict(base)))
         elif ev == "locked":
             if _once(("locked", ip), now):
                 out.append(("account_locked", "medium", user,
@@ -171,6 +175,7 @@ def describe(kind, user, detail):
         "failed_login_burst": f"{d.get('count')} failed sign-ins in 10 minutes from {ip}",
         "failed_login_burst_box": f"{d.get('count')} failed sign-ins in 10 minutes across the box",
         "account_locked": f"Sign-in locked after repeated failures for {who} from {ip}",
+        "account_slowed": f"Over 20 failed sign-ins for {who} in 15 minutes, from any address: that name is slowed to one try per 30 seconds",
         "admin_granted": f"{who} gave {d.get('target')} the {d.get('role')} role",
         "superadmin_transferred": f"{who} handed the Super-admin role to {d.get('target')}",
         "superadmin_setup": f"The Super-admin login was set up for {who} (first setup or reset-login.sh)",
