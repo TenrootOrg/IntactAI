@@ -17,8 +17,8 @@ VELOCIRAPTOR_CONTAINER = "intact_velociraptor"
 # Velociraptor binaries are present. Picks the highest-version file per
 # platform when multiple are around.
 #
-# Source of truth for the version is `versions.velociraptor` in the
-# repo's `config.yaml`; install.sh's
+# Source of truth for the version is the box's `velociraptor` pin
+# (data/state/versions.yaml, config.load_versions); install.sh's
 # `lib/docker.sh:download_offline_collector_binaries` reads that value,
 # downloads the matching binaries into `/app/downloads/`, and removes
 # any stale binaries from a prior version pin. The backend then auto-

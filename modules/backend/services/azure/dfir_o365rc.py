@@ -26,7 +26,7 @@ CERT_PUBLIC_PATH = "/app/data/azure_cert_public.pem"
 
 
 def _docker_image() -> str:
-    """DFIR-O365RC image ref, version-pinned via config.yaml -> backend .env.
+    """DFIR-O365RC image ref, version-pinned in the backend .env.
     Upstream only ships ':latest'; read fresh so an upgrade (re-pull of
     latest) applies without a backend restart."""
     try:

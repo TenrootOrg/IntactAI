@@ -156,13 +156,46 @@ class Redaction(unittest.TestCase):
         self.assertEqual(logs[0]["message"], "volweb login [REDACTED] rejected")
 
 
+class ModuleAdminUser(unittest.TestCase):
+    """config.yaml has no modules.<m>.id since 2026-11-30: the admin name comes
+    from the environment, else the module's rendered .env, else the default."""
+
+    def setUp(self):
+        import config
+        self.config = config
+        self.td = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.td, "modules", "velociraptor"))
+        with open(os.path.join(self.td, "modules", "velociraptor", ".env"), "w") as f:
+            f.write("VELOX_USER_2=api\nVELOX_USER=tenroot\n")
+        env = {k: v for k, v in os.environ.items() if k not in ("VELOX_USER", "VOLWEB_USER")}
+        env["INTACT_PATH"] = self.td
+        p = mock.patch.dict(os.environ, env, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_box_keeps_the_name_its_env_file_has(self):
+        self.assertEqual(self.config.module_admin_user("velociraptor"), "tenroot")
+
+    def test_the_environment_wins(self):
+        with mock.patch.dict(os.environ, {"VELOX_USER": "boss"}):
+            self.assertEqual(self.config.module_admin_user("velociraptor"), "boss")
+
+    def test_nothing_rendered_means_the_fresh_install_default(self):
+        self.assertEqual(self.config.module_admin_user("volweb"), "admin")
+
+    def test_the_volweb_client_logs_in_as_that_admin(self):
+        from services.memory import volweb_client as vc
+        with mock.patch.dict(os.environ, {"VOLWEB_USER": "boss"}), \
+                mock.patch.object(vc, "_config_value", lambda key, default=None: default):
+            self.assertEqual(vc._volweb_user(), "boss")
+
+
 class VolWebPassword(unittest.TestCase):
     def test_secrets_file_not_config_yaml(self):
         from services.memory import volweb_client as vc
         td = tempfile.mkdtemp()
         _box(td)
         with mock.patch.dict(os.environ, {"INTACT_PATH": td}), \
-                mock.patch.object(vc, "_config_yaml_volweb", lambda k: "123123"), \
                 mock.patch.object(vc, "_config_value", lambda key, default=None: default):
             self.assertEqual(vc._volweb_pass(), VOLWEB_PW)
 

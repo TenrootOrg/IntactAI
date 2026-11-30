@@ -24,23 +24,18 @@ logic.
 
 from __future__ import annotations
 
-import os
 from typing import Callable, Dict, Optional
 
 
 def _read_velociraptor_version() -> str:
-    """Read versions.velociraptor from config.yaml. Falls back to a
-    recent pin if config.yaml is unreadable — the version only matters
+    """The box's velociraptor pin (config.load_versions). Falls back to a
+    recent pin if it is unreadable — the version only matters
     for the github download fallback (the local-binary path doesn't
     care), so a stale fallback just means an online host might fetch a
     slightly-off collector, which velociraptor tolerates."""
-    workdir = os.environ.get('INTACT_PATH', '/app/workdir')
-    config_path = os.path.join(workdir, 'config.yaml')
     try:
-        import yaml
-        with open(config_path) as f:
-            cfg = yaml.safe_load(f) or {}
-        v = (cfg.get('versions') or {}).get('velociraptor')
+        from config import load_versions
+        v = load_versions().get('velociraptor')
         if v:
             return str(v).lstrip('v')
     except Exception:

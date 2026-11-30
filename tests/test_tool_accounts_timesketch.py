@@ -26,11 +26,10 @@ os.environ["INTACT_STORAGE_BASE"] = _BASE
 atexit.register(shutil.rmtree, _BASE, True)
 
 import _optional_deps  # noqa: F401,E402
-# config.load_main_config reads the box's real config.yaml; a stand-in, set
-# before the provider computes RESERVED at import.
+# TIMESKETCH_USER (the install admin and the backend's API user); a stand-in,
+# set before the provider computes RESERVED at import.
 import config as _config  # noqa: E402
-_config.load_main_config = lambda: {"modules": {"timesketch": {"id": "Boss"}}}
-_config.TIMESKETCH_CONFIG = dict(_config.TIMESKETCH_CONFIG, username="apiuser")
+_config.TIMESKETCH_CONFIG = dict(_config.TIMESKETCH_CONFIG, username="Boss")
 
 from services.tool_accounts import timesketch as ts  # noqa: E402
 import services.tool_accounts as ta  # noqa: E402
@@ -68,16 +67,14 @@ class Provider(unittest.TestCase):
         self.assertEqual(ts.tool_role("operator"), "user")
         self.assertIsNone(ts.tool_role("readonly"))
 
-    def test_reserved_names_are_the_install_admin_and_the_api_user(self):
-        self.assertEqual(ts.RESERVED, {"boss", "apiuser"})
+    def test_reserved_names_are_the_install_admin_and_the_old_default(self):
+        self.assertEqual(ts.RESERVED, {"boss", "tenroot"})
         self.assertEqual(ta.tool_user_for(ts, "boss"), "boss-intact")
         self.assertEqual(ta.tool_user_for(ts, "anna"), "anna")
 
-    def test_reserved_falls_back_to_tenroot(self):
-        with mock.patch.object(_config, "load_main_config", side_effect=OSError("gone")):
-            self.assertIn("tenroot", ts._reserved())
-        with mock.patch.object(_config, "load_main_config", return_value={}):
-            self.assertIn("tenroot", ts._reserved())
+    def test_reserved_keeps_tenroot_without_a_configured_user(self):
+        with mock.patch.object(_config, "TIMESKETCH_CONFIG", {"username": ""}):
+            self.assertEqual(ts._reserved(), {"tenroot"})
 
     def test_ensure_is_one_exec_with_argv_only(self):
         out = ts.ensure("anna", None, "user")

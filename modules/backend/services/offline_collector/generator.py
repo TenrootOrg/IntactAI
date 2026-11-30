@@ -185,8 +185,8 @@ def generate_collector(config_id, os_type="windows",
             on Server 2008 R2 / Windows 7 hosts that the modern Go 1.22+
             binary crashes on. The embedded collector_config is platform-
             agnostic and is understood by both modern and legacy binaries.
-        legacy_version: explicit legacy version (default: pulled from
-            versions.velociraptor_legacy in config.yaml).
+        legacy_version: explicit legacy version (default: the box's
+            velociraptor_legacy pin, config.load_versions).
         legacy_source: 'offline' uses the binary install.sh pre-downloaded;
             'online' fetches from GitHub at request time.
 

@@ -141,6 +141,23 @@ class VersionsJson(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(tmp, "v.json")))
 
 
+class InstalledVersionsRecord(unittest.TestCase):
+    """The versions left config.yaml on 2026-11-30 for data/state/versions.yaml;
+    the bundle carries that record instead."""
+
+    def test_both_files_carry_it(self):
+        from unittest import mock
+        tmp = appliance(tempfile.mkdtemp())
+        run, sb._run = sb._run, fake_run
+        self.addCleanup(setattr, sb, "_run", run)
+        with mock.patch("config.load_versions", return_value={"nginx": "1.31.3-alpine"}):
+            env = sb._environment_json(tmp, os.path.join(tmp, "v.json"), lambda *a, **k: None)
+            sb._version_manifest(tmp, os.path.join(tmp, "versions.txt"), lambda *a, **k: None)
+        self.assertEqual({"nginx": "1.31.3-alpine"}, env["installed_versions"])
+        self.assertIn("data/state/versions.yaml  nginx = 1.31.3-alpine",
+                      open(os.path.join(tmp, "versions.txt")).read())
+
+
 class VersionsTxtAndJsonAgree(unittest.TestCase):
 
     def test_one_parser_feeds_both(self):

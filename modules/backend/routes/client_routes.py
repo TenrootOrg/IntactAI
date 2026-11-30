@@ -273,8 +273,8 @@ def download_client(platform):
 
     Query params for the legacy platforms:
         source  : 'offline' (default) | 'online'
-        version : legacy version (defaults to versions.velociraptor_legacy
-                  in config.yaml). Only honoured when source='online'.
+        version : legacy version (defaults to the box's velociraptor_legacy
+                  pin, config.load_versions). Only honoured when source='online'.
     """
     # A host enrols into the org whose client config its installer carries. The
     # files below are root's; for another org each is repacked on demand with

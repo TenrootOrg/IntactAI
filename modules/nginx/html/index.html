@@ -386,7 +386,7 @@
                  x-init="fetch('/api/security/default-passwords').then(r => r.ok ? r.json() : {}).then(d => { mods = (d && d.modules) || []; rotated = (d && d.rotated) || [] }).catch(() => {})">
                 <div x-show="mods.length" x-cloak role="alert"
                      class="mb-5 px-3 py-2 rounded-lg bg-red-950 border border-red-500 text-red-100 text-sm font-medium">
-                    Default password still in use: <span x-text="mods.join(', ')"></span>. Set new ones in config.yaml and run: <code>sudo scripts/apply-passwords.sh</code>
+                    Default password still in use: <span x-text="mods.join(', ')"></span>. Change them with: <code>sudo scripts/apply-passwords.sh</code>
                 </div>
                 <div x-show="rotated.length" x-cloak role="status"
                      class="mb-5 px-3 py-2 rounded-lg bg-yellow-900 border border-yellow-500 text-yellow-100 text-sm font-medium">

@@ -103,8 +103,8 @@ class TestThePruneProtectsThePlatform(unittest.TestCase):
         block = "\n".join(l for l in self._prune_block().splitlines()
                           if not l.lstrip().startswith("#"))
         self.assertRegex(
-            block, r"_vers\s*=\s*\(cfg\.get\('versions'\) or \{\}\)",
-            "the protected refs must be built from config.yaml's versions")
+            block, r"_vers\s*=\s*load_versions\(\)",
+            "the protected refs must be built from the box's installed versions")
         self.assertNotRegex(
             block, r"nginx:1\.\d+\.\d+-alpine",
             "a hard-coded nginx tag stops matching the moment the pin moves")

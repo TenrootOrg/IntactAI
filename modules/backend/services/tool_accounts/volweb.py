@@ -18,13 +18,16 @@ from typing import Dict, Optional, Tuple
 
 import requests
 
-from services.memory.volweb_client import _config_yaml_volweb, _volweb_base
+from config import module_admin_user
+from services.memory.volweb_client import _volweb_base
 
 TOOL = "volweb"
 NEEDS_PASSWORD = True
 # The install admin (seed_volweb_admin) plus VolWeb's upstream admin/user,
 # which the installer locks: an Intact user named like one gets "<name>-intact".
-RESERVED = {(_config_yaml_volweb("id") or "tenroot").strip().lower(), "admin", "user"}
+# `tenroot` was the install admin's default before 2026-11-30: kept reserved so
+# a box whose admin name cannot be read never hands that account to a user.
+RESERVED = {module_admin_user("volweb").strip().lower(), "tenroot", "admin", "user"}
 
 CONTAINER = "intact_volweb_backend"
 TOKEN_TTL = 8 * 60          # SimpleJWT access lives 10 min: never hand nginx one about to die

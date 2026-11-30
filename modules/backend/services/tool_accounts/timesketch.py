@@ -34,15 +34,12 @@ _NAME_RE = re.compile(r"^[a-z0-9_][a-z0-9._-]{0,63}$")   # the Intact user-name 
 
 
 def _reserved():
-    # The install's own admin (config.yaml modules.timesketch.id) and the
-    # backend's API user: an Intact user of that name must not take them over.
-    try:
-        ts = (config.load_main_config() or {}).get("modules", {}).get("timesketch", {}) or {}
-        admin = str(ts.get("id") or "").strip().lower() or "tenroot"
-    except Exception:                       # noqa: BLE001 -- unreadable config: the default
-        admin = "tenroot"
+    # The install's own admin, which is also the backend's API user
+    # (TIMESKETCH_USER; config.yaml no longer names it), and `tenroot`, the
+    # admin's default before 2026-11-30: an Intact user of that name must not
+    # take them over.
     api = str(config.TIMESKETCH_CONFIG.get("username") or "").strip().lower()
-    return frozenset(n for n in (admin, api) if n)
+    return frozenset(n for n in (api, "tenroot") if n)
 
 
 RESERVED = _reserved()
