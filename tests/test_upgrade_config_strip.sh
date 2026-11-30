@@ -52,6 +52,10 @@ _old_box() {
     CONFIG_FILE="${WORK}/config.yaml"
     SCRIPT_DIR="$WORK"
     export INTACT_VERSIONS_STATE="${WORK}/data/state/versions.yaml"
+    # Every box has its rendered module .env files; the strip saves each admin
+    # name there before it drops the config.yaml id (and keeps the id if it can't).
+    local m; for m in elk velociraptor iris timesketch volweb backend; do
+        mkdir -p "${WORK}/modules/${m}" && : > "${WORK}/modules/${m}/.env"; done
     cat > "$CONFIG_FILE" <<'YAML'
 schema_version: 3
 first_login: false
@@ -130,6 +134,7 @@ test_an_old_box_through_the_whole_cleanup() {
     assert_eq "<absent>" "$(_cfg versions)"
     assert_eq "<absent>" "$(_cfg project_name)"
     assert_eq "<absent>" "$(_cfg modules.elk.id)"
+    assert_eq "ELASTIC_USER=elastic" "$(grep '^ELASTIC_USER=' "${WORK}/modules/elk/.env")" "the name moved, not lost"
     assert_eq "<absent>" "$(_cfg modules.velociraptor.api_id)"
     assert_eq "<absent>" "$(_cfg modules.elk.password)"
     assert_eq "True" "$(_cfg modules.elk.enabled)"
