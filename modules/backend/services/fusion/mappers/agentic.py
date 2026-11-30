@@ -239,7 +239,13 @@ def _thor_finding(line):
         d = json.loads(line) if isinstance(line, str) else line
     except ValueError:
         return None
-    if not isinstance(d, dict) or d.get("type") not in (None, "", "THOR assessment"):
+    if not isinstance(d, dict):
+        return None
+    # Only v3 says what a line is in `type` (and wraps the rest in `meta`): there,
+    # anything but an assessment is a status message. In v1/v2 `type` is the
+    # scanned FILE's type ("EXE"): real THOR Lite 10.7.32 output, 2026-11-30, where
+    # checking it dropped every file Alert and Warning.
+    if isinstance(d.get("meta"), dict) and d.get("type") != "THOR assessment":
         return None
     meta = d["meta"] if isinstance(d.get("meta"), dict) else d
     sev = _THOR_LEVELS.get(str(meta.get("level") or "").lower())
@@ -250,7 +256,8 @@ def _thor_finding(line):
     first = reasons[0] if reasons and isinstance(reasons[0], dict) else {}
     sig = first.get("signature") if isinstance(first.get("signature"), dict) else {}
     rule = (sig.get("rule_name") or first.get("rule_name") or first.get("rulename")
-            or first.get("summary") or first.get("reason") or low.get("reason_1") or "")
+            or first.get("summary") or first.get("reason") or low.get("rulename_1")
+            or low.get("reason_1") or "")
     rule = _THOR_REASON_END.split(str(rule), maxsplit=1)[0].strip()
     if not rule and low.get("score") in (None, ""):
         return None

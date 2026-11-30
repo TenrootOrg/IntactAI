@@ -48,6 +48,32 @@ V3 = [
 ]
 
 
+# THOR's default TEXT log and its v1 JSON twin, shaped exactly like real THOR Lite
+# 10.7.32 output (2026-11-30; host and hashes made up). `TYPE: EXE` is the scanned
+# file's type: the reader used to read it as the line type and drop every file hit.
+TEXT_LOG = (
+    "Nov 30 10:05:44 PC-9/169.254.83.107 THOR: Notice: MODULE: Init MESSAGE: Some modules and "
+    "features are not available in Lite version and will be disabled SCANID: S-XwROYHQ1T78\n"
+    "Nov 30 10:05:49 PC-9/169.254.83.107 THOR: Info: MODULE: Startup MESSAGE: Thor Version: 10.7.32 "
+    "SCANID: S-XwROYHQ1T78\n"
+    "Nov 30 10:07:31 PC-9/169.254.83.107 THOR: Warning: MODULE: Filescan MESSAGE: Possibly Dangerous "
+    "file found SCANID: S-XwROYHQ1T78 SCORE: 60 FILE: C:\\Windows\\System32\\winlogon.exe EXT: .exe "
+    "TYPE: EXE SIZE: 999424 MD5: " + "c" * 32 + " SHA256: " + "d" * 64 + " PERMISSIONS: BUILTIN\\Users:R "
+    "REASON_1: YARA rule Suspicious_Size_winlogon_exe / Detects uncommon file size of winlogon.exe "
+    "SUBSCORE_1: 60 REF_1: - SIGTYPE_1: internal SIGCLASS_1: YARA Rule MATCHED_1: RULEDATE_1: 2015-12-21 "
+    "TAGS_1: EXE, EXTVAR, FILE, T1547_004 RULENAME_1: Suspicious_Size_winlogon_exe AUTHOR_1: x "
+    "REASONS_COUNT: 1\n"
+    "Nov 30 10:33:52 PC-9/169.254.83.107 THOR: Error: MODULE: SignalHandler MESSAGE: THOR was "
+    "terminated by interrupt command. SCANID: S-XwROYHQ1T78\n"
+    "Nov 30 10:33:52 PC-9/169.254.83.107 THOR: Warning: MODULE: Filesc"   # cut off by Ctrl+C
+)
+V1_FILE_HIT = {"time": "2026-11-30T10:07:31Z", "hostname": "PC-9", "level": "Warning", "module": "Filescan",
+               "message": "Possibly Dangerous file found", "scanid": "S-x", "score": 60,
+               "file": "C:\\Windows\\System32\\winlogon.exe", "type": "EXE",
+               "reason_1": "YARA rule Suspicious_Size_winlogon_exe / Detects uncommon file size",
+               "rulename_1": "Suspicious_Size_winlogon_exe", "log_version": "v1.0.0"}
+
+
 def _text(*groups):
     return "\n".join(json.dumps(d) for g in groups for d in g) + "\n"
 
@@ -75,6 +101,24 @@ class ThorAttached(unittest.TestCase):
         siem = [{"time": "2026-11-30T09:00:00Z", "host": "PC-1", "level": "Alert", "message": "x"}] * 5
         self.assertIsNone(external_logs.thor_rows(_text(siem)))
         self.assertIsNone(external_logs.thor_rows("plain text\nmore text\n"))
+
+    def test_the_text_log_thor_writes_by_default(self):
+        rows, st = external_logs.thor_rows(TEXT_LOG)
+        self.assertEqual(st["findings"], 1, rows)
+        n = rows[0]["n"]
+        self.assertEqual((n["host"], n["rule"], n["severity"], n["ts"]),
+                         ("PC-9", "THOR: Suspicious_Size_winlogon_exe", "medium", "2026-11-30T10:07:31Z"))
+        self.assertEqual(n["hash"], "d" * 64)
+        self.assertIn("winlogon.exe", n["message"])
+
+    def test_a_v1_file_hit_is_not_dropped_for_its_file_type(self):
+        from services.fusion.mappers.agentic import _thor_finding
+        f = _thor_finding(V1_FILE_HIT)
+        self.assertIsNotNone(f, "TYPE: EXE is the file's type, not THOR's line type")
+        self.assertEqual(f["rule"], "Suspicious_Size_winlogon_exe")
+        v3_status = {"type": "THOR message", "meta": {"level": "Alert", "module": "X", "scan_id": "s"},
+                     "score": 99, "log_version": "v3.0.0"}
+        self.assertIsNone(_thor_finding(v3_status), "a v3 status line is still not a finding")
 
     def test_one_detection_per_host_and_rule(self):
         rows, _ = external_logs.thor_rows(_text(V1, V2, V3))

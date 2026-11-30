@@ -2192,8 +2192,28 @@ def _thor_line(d) -> bool:
                 and (meta.get("scanid") or meta.get("scan_id") or d.get("log_version")))
 
 
+# THOR's default output is its TEXT log (no --jsonfile):
+#   Nov 30 10:07:31 HOST/169.254.1.2 THOR: Warning: MODULE: Filescan MESSAGE: ... SCORE: 60 FILE: ...
+# The same KEY: value pairs THOR's v1 JSON holds, so each line becomes that dict and
+# goes through the one THOR reader. Its time has no year (syslog style) and is UTC.
+_THOR_TEXT = re.compile(r"^(\w{3}) +(\d{1,2}) (\d{2}:\d{2}:\d{2}) (\S+) THOR: (\w+): (.*)$")
+_THOR_KEY = re.compile(r"(?:^| )([A-Z][A-Z0-9_]*): ")
+
+
+def _thor_text(line):
+    m = _THOR_TEXT.match(line)
+    if not m:
+        return None
+    mon, day, hms, host, level, rest = m.groups()
+    parts = _THOR_KEY.split(rest)
+    d = {k.lower(): v.strip() for k, v in zip(parts[1::2], parts[2::2])}
+    ts = _yearless(mon, day, hms)
+    d.update(time=f"{ts}Z" if ts else None, hostname=host.split("/")[0], level=level)
+    return d
+
+
 def thor_rows(text):
-    """(rows, stats) when the text is a THOR JSON log, else None."""
+    """(rows, stats) when the text is a THOR log (JSON v1/v2/v3 or the text log), else None."""
     from .mappers.agentic import _thor_finding
     lines = [ln for ln in text.splitlines() if ln.strip()]
     head = []
@@ -2201,12 +2221,12 @@ def thor_rows(text):
         try:
             head.append(json.loads(ln))
         except ValueError:
-            head.append(None)
+            head.append(_thor_text(ln))
     if not head or sum(_thor_line(d) for d in head) < max(1, len(head) // 2):
         return None
     out, kept, other = [], 0, 0
     for ln in lines:
-        f = _thor_finding(ln)
+        f = _thor_finding(_thor_text(ln) if _THOR_TEXT.match(ln) else ln)
         if not f:
             other += 1
             continue
