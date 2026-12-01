@@ -372,7 +372,17 @@ def generate_collector(config_id, os_type="windows",
         # `parameters` is a JSON dict keyed by artifact name -> dict of
         # parameter overrides. Currently only Timesketch (KAPE) blueprints
         # carry artifact_env; other blueprint families just leave it empty.
-        artifact_env = config.get("artifact_env") or {}
+        artifact_env = {k: dict(v) for k, v in (config.get("artifact_env") or {}).items()}
+        # The case's "Collect from" date for the artifacts that take one (DateAfter);
+        # a parameter the blueprint sets itself is left alone.
+        from services.agentic.collectors._base import case_collect_from, artifact_date_params
+        _cf = case_collect_from(run_id=run_id) if run_id else None
+        for _a, _p in artifact_date_params(filtered_artifacts, _cf).items():
+            for _k, _v in _p.items():
+                artifact_env.setdefault(_a, {}).setdefault(_k, _v)
+        if _cf:
+            print(f"[OFFLINE] Case 'Collect from' {_cf[:10]} set on: "
+                  f"{sorted(artifact_date_params(filtered_artifacts, _cf))}", flush=True)
         params_json = json.dumps(artifact_env)
         params_vql = f"'''{params_json}'''"
         if artifact_env:

@@ -380,8 +380,12 @@ def run_startup_initialization():
                     # purpose; reattach_running() below picks it up again.
                     and (_w.get("details") or {}).get("kind") != "network"):
                 _run_id = _w["run_id"]
-                _why = ("Interrupted by a backend restart — the task's worker did "
-                        "not survive. Please re-run/re-upload.")
+                # "Restart" alone misled on 2026-12-01: the backend had been killed by
+                # the kernel for running out of memory, which looks the same from here
+                # (Docker restarts it; the new process cannot tell why).
+                _why = ("Interrupted by a backend restart — the backend stopped (it was "
+                        "restarted, or the host ran out of memory) and the task's worker "
+                        "did not survive. Please re-run/re-upload.")
                 # A scheduled memory batch walks its hosts in one thread that died
                 # here: name the hosts it never reached, or they are silently dropped.
                 if _w.get("automation_type") == "memory_batch":

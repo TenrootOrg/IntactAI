@@ -476,24 +476,28 @@ def _recollect_worker(run_id, run):
         # untouched and Velociraptor still holds everything, so an artifact that
         # later gains a mapper is one Fetch away.
         from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS
-        merged = {}
+        # A run the boot reaper marked "Interrupted by a backend restart" said
+        # "failed" for the whole re-read (2026-12-01 stress test). It is running
+        # again; update_run_status lets exactly that presumed failure reopen.
+        if str(run.get("status")) == "failed":
+            try:
+                from services.workflow_service import update_run_status as _urs
+                _urs(run_id, "running", progress=10)
+            except Exception:
+                pass
+        # To disk as the rows arrive (stream_to): holding a 69-host hunt in a dict
+        # ran the backend out of memory (2026-12-01). Several flows (one per client)
+        # go into the same file, exactly as the original collection did.
+        _raw = f"/data/downloads/{run_id}/raw_results.json"
         if hunt_id:
-            got, _arts, _ci = get_existing_collection_results(
+            merged, _arts, _ci = get_existing_collection_results(
                 run_id, hunt_id=hunt_id, progress_log=True,
-                only_artifacts=SUPPORTED_ARTIFACTS)
-            merged.update(got or {})
+                only_artifacts=SUPPORTED_ARTIFACTS, stream_to=_raw)
         else:
-            # Several flows (one per client) merge into one result set, exactly
-            # as the original collection did.
-            for _i, fid in enumerate(flows, 1):
-                if len(flows) > 1:
-                    _log(run_id, f"[Fetch] Flow {_i}/{len(flows)}: {fid}", "info")
-                got, _arts, _ci = get_existing_collection_results(
-                    run_id, flow_id=fid, client_ids=client_ids, progress_log=True,
-                    only_artifacts=SUPPORTED_ARTIFACTS)
-                for k, v in (got or {}).items():
-                    merged.setdefault(k, [])
-                    merged[k].extend(v or [])
+            merged, _arts, _ci = get_existing_collection_results(
+                run_id, flow_id=list(flows), client_ids=client_ids, progress_log=True,
+                only_artifacts=SUPPORTED_ARTIFACTS, stream_to=_raw)
+        merged = merged or {}
 
         rows = sum(len(v or []) for v in merged.values())
         before = int(details.get("total_rows") or 0)
@@ -507,7 +511,13 @@ def _recollect_worker(run_id, run):
                                    "has reported yet.", "warning")
             return
 
-        persist_pipeline_artifacts(run_id, merged)
+        persist_pipeline_artifacts(run_id, merged)      # already on disk: a no-op
+        if str(run.get("status")) == "failed":
+            try:
+                from services.workflow_service import update_run_status as _urs
+                _urs(run_id, "completed", progress=100, force=True)
+            except Exception:
+                pass
         mutate_run_details(run_id, lambda d: d.update(
             {"total_rows": rows, "artifact_count": len(merged),
              "last_recollected_rows": rows}))

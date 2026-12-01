@@ -27,7 +27,7 @@ class OldCases(unittest.TestCase):
     def test_a_case_from_an_older_version_reads_as_open_and_unset(self):
         self.assertEqual(store.case_info({"name": "old"}),
                          {"case_status": "open", "case_owner": "", "case_description": "", "velo_org": "root", "ai_budget_usd": None,
-                          "case_mode": "ir"})
+                          "case_mode": "ir", "collect_from": ""})
         # a severity stored on a case from before it was removed is ignored
         self.assertNotIn("case_severity", store.case_info({"case_severity": "high"}))
 
@@ -35,7 +35,7 @@ class OldCases(unittest.TestCase):
         info = store.case_info({"case_status": 7, "case_severity": "huge", "case_owner": ["x"],
                                 "case_description": None})
         self.assertEqual(info, {"case_status": "open", "case_owner": "", "case_description": "", "velo_org": "root", "ai_budget_usd": None,
-                          "case_mode": "ir"})
+                          "case_mode": "ir", "collect_from": ""})
         self.assertEqual(store.case_info({"velo_org": ["x"]})["velo_org"], "root")
         self.assertEqual(store.case_info(None)["case_status"], "open")
 

@@ -372,6 +372,8 @@
         <div class="cfghint">IR reads everything as possible compromise. Threat Hunting is a routine look through a healthy environment: the same findings at the same severities, said calmly: what was seen, where, and who to check it with.</div>
         <label>Velociraptor org</label><select id="corg"></select>
         <div class="cfghint">Everything this case does in Velociraptor (clients, hunts, collections, imports) runs in this org. It can be changed later by editing the case.</div>
+        <label>Collect from <span style="color:var(--muted)">(optional)</span></label><input id="ccollect" type="date" style="max-width:180px"/>
+        <div class="cfghint">Event logs older than this are not collected (Hayabusa, Evtx, MFT, Amcache, Linux journal) and not read back from uploads (Hayabusa, Evtx, account usage). Inventory (services, files, accounts) is always kept. Empty = no limit.</div>
         <label>Description <span style="color:var(--muted)">(optional)</span></label><textarea id="cdesc" maxlength="2000" style="min-height:60px" placeholder="what this case is about"></textarea>
         <label style="display:flex;gap:6px;align-items:center;margin-top:8px"><input id="cauto" type="checkbox" checked style="width:auto"/> Auto report</label>
         <div class="cfghint">When a model is configured, write the AI report by itself each time new data lands in this case (this spends tokens). Untick to write reports only when you ask. It can be changed later in the case's Configuration.</div>
@@ -535,6 +537,7 @@ function createWorkspace(){
   // description. A new case is always Open (its status is changed by editing it).
   const v=id=>($('#'+id)||{}).value||'';
   const body={name, case_owner:v('cowner').trim(), case_description:v('cdesc').trim(), velo_org:v('corg')||'root',
+              ...(v('ccollect')?{collect_from:v('ccollect')}:{}),
               case_mode:v('cmode')||'ir', auto_report:($('#cauto')||{checked:true}).checked};
   // One request at a time: a double-click on Create made two identical cases (QA F-008).
   const sb=$('#ncsubmit'); if(sb){ if(sb.disabled) return; sb.disabled=true; }
@@ -670,7 +673,7 @@ async function refreshSelector(){
 function openNewCase(){
   try{ sessionStorage.removeItem('intact:newCase'); }catch(e){}
   const dlg=$('#ncdlg'); if(!dlg) return;
-  for(const id of ['cname','cowner','cdesc']){ const e=$('#'+id); if(e) e.value=''; }
+  for(const id of ['cname','cowner','cdesc','ccollect']){ const e=$('#'+id); if(e) e.value=''; }
   const md=$('#cmode'); if(md) md.value='ir';
   const au=$('#cauto'); if(au) au.checked=true;
   const og=$('#corg'); if(og){ og.innerHTML=orgOptionsHtml('root'); orgsReady.then(()=>{ if(og.value==='root') og.innerHTML=orgOptionsHtml('root'); }); }
@@ -1132,6 +1135,8 @@ function caseEditForm(c){
       <label>Velociraptor org</label><select id="cdf-org" data-was="${esc(i.velo_org||'root')}">${orgOptionsHtml(val('cdf-org', i.velo_org||'root'))}</select>
       <label>AI budget (USD)</label><input id="cdf-aibudget" type="number" min="0" step="0.5" style="max-width:160px" value="${esc(val('cdf-aibudget', i.ai_budget_usd??''))}" placeholder="no limit" title="When this case's AI calls have cost this much, no new AI call is made for it until the budget is raised"/>
       <div class="cfghint">Empty = no limit.${typeof i.ai_cost_usd==='number'?` Spent so far: ${_usd(i.ai_cost_usd)}.`:''}</div>
+      <label>Collect from</label><input id="cdf-collect" type="date" style="max-width:180px" value="${esc(val('cdf-collect', typeof i.collect_from==='string'?i.collect_from:''))}"/>
+      <div class="cfghint">Collections, imports and Fetch of this case from this date on (event logs only). Empty = no limit. What is already in the case stays.</div>
       <label>Description <span style="color:var(--muted)">(optional)</span></label><textarea id="cdf-desc" maxlength="2000" style="min-height:48px" placeholder="what this case is about">${esc(val('cdf-desc', typeof i.case_description==='string'?i.case_description:''))}</textarea>
       <div class="row" style="gap:6px;margin-top:6px"><button onclick="saveCaseDetails('${esc(i.case_id||'')}')">Save</button><button class="ghost" onclick="cdEdit('${esc(i.case_id||'')}')">Cancel</button></div>
       ${builtin?'':`<div id="cdf-access" style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--bd)"></div>`}
@@ -1141,6 +1146,7 @@ function saveCaseDetails(id){
   if(!id) return;
   const v=x=>(document.getElementById(x)||{}).value;
   const body={case_status:v('cdf-status'),case_owner:v('cdf-owner'),case_description:v('cdf-desc'),
+              collect_from:v('cdf-collect')||'',
               case_mode:v('cdf-mode')||'ir',
               ai_budget_usd:(v('cdf-aibudget')??'')===''?null:v('cdf-aibudget'),   // the backend refuses a non-number
               version:_cdBase||0};

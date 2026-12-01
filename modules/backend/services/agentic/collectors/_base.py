@@ -223,7 +223,42 @@ def calculate_time_range(time_filter_settings):
 ARTIFACT_TIME_PARAMS = {
     "Windows.Hayabusa.Rules": {"date_after": "DateAfter", "date_before": "DateBefore",
                                "rule_level": "RuleLevel"},
+    # The other agentic artifacts with their own date parameters (checked against the
+    # Velociraptor definitions, 2026-12-01). They take the window only when one is set:
+    # the 365-day default below stays Hayabusa's alone.
+    "DetectRaptor.Windows.Detection.Evtx": {"date_after": "DateAfter", "date_before": "DateBefore"},
+    "DetectRaptor.Windows.Detection.MFT": {"date_after": "DateAfter", "date_before": "DateBefore"},
+    "DetectRaptor.Windows.Detection.Amcache": {"date_after": "DateAfter", "date_before": "DateBefore"},
+    "Linux.Forensics.Journal": {"date_after": "DateAfter", "date_before": "DateBefore"},
 }
+
+
+def case_collect_from(case_id=None, run_id=None):
+    """The case's "Collect from" date as an ISO start (YYYY-MM-DDT00:00:00Z), or None.
+
+    The case is the one given, else the run's, else the request's active case. A
+    case sets it so a long-lived host does not send years of event logs that the
+    investigation will never look at (the 2026-12-01 upload: 6 GB, 168k events)."""
+    try:
+        if not case_id and run_id:
+            from services.workflow_service import get_automation_run
+            case_id = (get_automation_run(run_id) or {}).get("case_id")
+        if not case_id:
+            from services.workflow_service import _active_case_from_request
+            case_id = _active_case_from_request()
+        if not case_id:
+            return None
+        from services.fusion.store import get_case
+        v = str((get_case(case_id) or {}).get("collect_from") or "").strip()[:10]
+        return f"{v}T00:00:00Z" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else None
+    except Exception:  # noqa: BLE001 -- never stop a collection over this
+        return None
+
+
+def artifact_date_params(artifacts, start_iso):
+    """{artifact: {DateAfter: start_iso}} for the artifacts that take a start date."""
+    return {a: {ARTIFACT_TIME_PARAMS[a]["date_after"]: start_iso} for a in artifacts or []
+            if start_iso and "date_after" in ARTIFACT_TIME_PARAMS.get(a, {})}
 # Hayabusa's own RuleLevel choices. Windows.Sigma.Base looks the value up in exactly
 # this table, and anything else -- the 'medium' this used to send -- found no entry
 # and matched EVERY level: one workstation returned 10 M rows (95% low/informational,
@@ -254,8 +289,13 @@ def build_artifact_spec(artifacts, settings=None):
     pre-trim volume. Operators can override via settings['artifact_params'][artifact]."""
     settings = settings or {}
     start_iso, end_iso = calculate_time_range(settings.get('time_filter'))
-    if not start_iso and HAYABUSA_DEFAULT_LOOKBACK_DAYS > 0:
-        start_iso = (datetime.utcnow() - timedelta(days=HAYABUSA_DEFAULT_LOOKBACK_DAYS)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    # The case's "Collect from" date; the later of it and the run's own window wins.
+    cf = settings['collect_from'] if 'collect_from' in settings else case_collect_from(settings.get('case_id'))
+    if cf and (not start_iso or cf > start_iso):
+        start_iso = cf
+    hay_start = start_iso
+    if not hay_start and HAYABUSA_DEFAULT_LOOKBACK_DAYS > 0:
+        hay_start = (datetime.utcnow() - timedelta(days=HAYABUSA_DEFAULT_LOOKBACK_DAYS)).strftime('%Y-%m-%dT%H:%M:%SZ')
     min_sev = (settings.get('min_severity') or HAYABUSA_DEFAULT_SEVERITY)
     overrides = settings.get('artifact_params') or {}
     parts = []
@@ -263,8 +303,9 @@ def build_artifact_spec(artifacts, settings=None):
         params = {}
         spec = ARTIFACT_TIME_PARAMS.get(artifact)
         if spec:
-            if start_iso and 'date_after' in spec:
-                params[spec['date_after']] = start_iso
+            _start = hay_start if artifact == "Windows.Hayabusa.Rules" else start_iso
+            if _start and 'date_after' in spec:
+                params[spec['date_after']] = _start
             if end_iso and 'date_before' in spec:
                 params[spec['date_before']] = end_iso
             if 'rule_level' in spec and min_sev in _SEV_TO_RULELEVEL:
@@ -455,6 +496,13 @@ def create_collections(run_id, artifacts, settings, client_ids):
             f"[Velociraptor] Launching {n_clients} collections in parallel: {names_str}",
             "info",
         )
+
+    # The run's case may set "Collect from" (case_collect_from): a background thread
+    # has no active case, so it is looked up from the run here.
+    settings = {**settings, 'collect_from': case_collect_from(run_id=run_id)}
+    if settings['collect_from']:
+        add_log_to_run(run_id, f"[Velociraptor] Case 'Collect from' {settings['collect_from'][:10]}: "
+                       f"date-aware artifacts collect from then on", "info")
 
     # Build spec with time filtering if enabled
     time_filter = settings.get('time_filter', {})
@@ -814,6 +862,292 @@ def _hunt_flow_sources(stub, flows_vql, flows):
     return out
 
 
+# ---- Streamed fetch (2026-12-01 stress test) ------------------------------------
+# A 69-host upload was read back into one dict -- every row of every source in memory
+# until all 15 were read: Windows.Hayabusa.Rules alone is 4.9 GB in Velociraptor, the
+# account-usage source 1.9 GB. The backend reached 5.6 GB and the kernel killed it.
+# With `stream_to`, rows go from the gRPC stream to a per-source spool file on disk
+# as they arrive, and are joined into raw_results.json (services/raw_results.py) at
+# the end. Memory holds one response part (VELO_FETCH_BATCH_ROWS rows) at a time.
+
+
+class _Spool:
+    """Rows straight into dest's temp file, in the streamed raw_results.json layout.
+
+    The hunt path reads one source at a time, so each source is written once, in
+    place. Spooling per source and joining at the end needed the whole result twice
+    on disk: about 11 GB for the 2026-12-01 upload, with 9.5 GB free. A source that
+    comes back after another one started (Fetch of several single flows reads flow
+    by flow) goes to a side file, and only then is the file rebuilt at finish."""
+
+    def __init__(self, dest):
+        self.dest, self.tmp = dest, dest + ".part"   # not ".tmp": _rebuild's Writer uses that
+        os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+        self.dir = f"{dest}.spool-{os.getpid()}-{id(self)}"   # side files, made on demand
+        self._f = open(self.tmp, "wb")
+        self._f.write(b"{\n")
+        self.cur, self.cur_n, self.done = None, 0, []
+        self.side, self.counts = {}, {}
+
+    def _close_cur(self):
+        if self.cur is not None and self.cur_n:
+            self._f.write(b"\n]")
+            self.done.append(self.cur)
+        self.cur, self.cur_n = None, 0
+
+    def _target(self, source):
+        """The file this source's next rows go to: the main one, or its side file."""
+        if source == self.cur:
+            return self._f
+        if source in self.done or source in self.side:
+            f = self.side.get(source)
+            if f is None:
+                os.makedirs(self.dir, exist_ok=True)
+                f = self.side[source] = open(os.path.join(self.dir, f"{len(self.side):03d}.jsonl"), "wb+")
+            return f
+        self._close_cur()
+        self.cur = source
+        self.counts.setdefault(source, 0)
+        return self._f
+
+    def add(self, source, rows, client_id=None, hostname=None):
+        """Write rows (tagged like the in-memory path tags them); returns how many."""
+        f = self._target(source)
+        main = f is self._f
+        n = 0
+        for r in rows or []:
+            if not isinstance(r, dict):
+                continue
+            if client_id is not None:
+                r['_client_id'] = client_id
+            if hostname is not None:
+                r.setdefault('_hostname', hostname)
+            line = json.dumps(r, default=str).encode("utf-8")
+            if not main:
+                f.write(line + b"\n")
+            elif self.cur_n:
+                f.write(b",\n" + line)
+            else:
+                f.write((b",\n" if self.done else b"") + json.dumps(source).encode("utf-8") + b": [\n" + line)
+            if main:
+                self.cur_n += 1
+            n += 1
+        self.counts[source] = self.counts.get(source, 0) + n
+        return n
+
+    def mark(self, source):
+        """Where the next row of `source` would start (to drop a partial flow)."""
+        f = self._target(source)
+        f.flush()
+        return f.tell(), (self.cur_n if f is self._f else None), self.counts[source]
+
+    def rewind(self, source, mark):
+        f = self._target(source)
+        f.flush()
+        f.truncate(mark[0])
+        f.seek(mark[0])
+        if f is self._f:
+            self.cur_n = mark[1]
+        self.counts[source] = mark[2]
+
+    def total(self):
+        return sum(self.counts.values())
+
+    def finish(self, keep_from=None):
+        """The finished raw_results.json as a Payload, or {} when nothing was read --
+        never an empty file over a snapshot that held data. `keep_from` (a mapping,
+        e.g. the previous snapshot) supplies every source this fetch did not read."""
+        from services import raw_results
+        try:
+            if not self.total():
+                return {}
+            self._close_cur()
+            if self.side:
+                self._rebuild(keep_from)
+            else:
+                for k in (keep_from or {}):
+                    if k not in self.done:
+                        n = 0
+                        for r in (keep_from[k] or []):
+                            self._f.write((b",\n" if n else (b",\n" if self.done else b"")
+                                           + json.dumps(k).encode("utf-8") + b": [\n")
+                                          + json.dumps(r, default=str).encode("utf-8"))
+                            n += 1
+                        if n:
+                            self._f.write(b"\n]")
+                            self.done.append(k)
+                self._f.write(b"\n}\n")
+                self._f.close()
+                os.replace(self.tmp, self.dest)
+            return raw_results.open_payload(self.dest) or {}
+        finally:
+            self.cleanup()
+
+    def _rebuild(self, keep_from):
+        # shortcut: needs the result twice on disk; only Fetch of several single flows gets here
+        from services import raw_results
+        self._f.write(b"\n}\n")
+        self._f.close()
+        main = raw_results.open_payload(self.tmp) or {}
+        w = raw_results.Writer(self.dest)
+        try:
+            for src in list(main) + [s for s in self.side if s not in main]:
+                w.start(src)
+                for r in (main[src] if src in main else []):
+                    w.row(r)
+                f = self.side.get(src)
+                if f is not None:
+                    f.flush()
+                    f.seek(0)
+                    for line in f:
+                        if line.strip():
+                            w.row(json.loads(line))
+            for k in (keep_from or {}):
+                if k not in w.counts:
+                    w.rows(k, keep_from[k] or [])
+            w.close()
+        except BaseException:
+            w.abort()
+            raise
+
+    def cleanup(self):
+        """Close everything; remove the side files and an unfinished temp file."""
+        import shutil
+        for f in [self._f, *self.side.values()]:
+            try:
+                f.close()
+            except Exception:
+                pass
+        shutil.rmtree(self.dir, ignore_errors=True)
+        try:
+            os.remove(self.tmp)
+        except OSError:
+            pass
+
+
+# Sources whose rows are grouped on the Velociraptor server before they are sent.
+# CondensedAccountUsage returns one row per logon (48 on a laptop, 1.25 M across the
+# 69-host upload); the mapper turns each into an "authenticated" link and already
+# reads Count and LastSeen, so identical logons summed on the server give the same
+# links with far fewer rows. EventTime is the first logon of the group.
+_GROUPED_SOURCES = {
+    "windows.eventlogs.condensedaccountusage": (
+        "SELECT Computer, EventID, Description, DomainName, UserName, LogonType, LogonTypeDescription, "
+        "AuthenticationPackageName, IpAddress, ClientName, CredentialsUsedFor4648, "
+        "min(item=EventTime) AS FirstSeen, max(item=EventTime) AS LastSeen, count() AS Count "
+        "FROM {src} GROUP BY Computer, EventID, DomainName, UserName, LogonType, "
+        "AuthenticationPackageName, IpAddress, ClientName, CredentialsUsedFor4648"),
+}
+
+
+# Event sources whose rows before the case's "Collect from" date are left in
+# Velociraptor at read-back (uploads, Fetch): for an upload this is the only place
+# the date can cut anything. Only event records: an inventory row (a service, a
+# file, an account) that is old can still be the persistence, so it is never cut.
+# A row whose time is missing or unreadable is kept.
+_READBACK_TIME_COLUMNS = {
+    "windows.hayabusa.rules": "Timestamp",
+    "detectraptor.windows.detection.evtx": "EventTime",
+    "windows.eventlogs.condensedaccountusage": "EventTime",
+}
+
+
+def _since_src(src_call, source, since):
+    col = _READBACK_TIME_COLUMNS.get(str(source or "").split("/")[0].lower())
+    if not (since and col):
+        return src_call
+    return (f"foreach(row={{SELECT * FROM {src_call} WHERE NOT timestamp(epoch={col}) "
+            f"OR timestamp(epoch={col}) >= timestamp(epoch='{_vql_quote(since)}')}})")
+
+
+def _source_select(src_call, source, extra="", since=None):
+    """The VQL that reads one source: grouped on the server when it is in
+    _GROUPED_SOURCES, else every column; from `since` on for event sources."""
+    src_call = _since_src(src_call, source, since)
+    tpl = _GROUPED_SOURCES.get(str(source or "").split("/")[0].lower())
+    if tpl:
+        return f"SELECT *, FirstSeen AS EventTime FROM foreach(row={{{tpl.format(src=src_call)}}})" + extra
+    return f"SELECT * FROM {src_call}" + extra
+
+
+def _stream_flow_source(stub, client_id, flow_id, source, spool, hostname, errors=None, vql_log=None,
+                        since=None):
+    """One flow's rows of one source, straight into the spool. Returns the count."""
+    src = f"source(client_id='{client_id}', flow_id='{flow_id}', artifact='{source}')"
+    req = api_pb2.VQLCollectorArgs(max_wait=60, max_row=VELO_FETCH_BATCH_ROWS,
+                                   Query=[api_pb2.VQLRequest(VQL=_source_select(src, source, since=since))])
+    n = 0
+    try:
+        for response in stub.Query(req, timeout=VELO_QUERY_TIMEOUT_SECONDS):
+            if vql_log is not None:
+                vql_log.extend(_vql_log_lines(response))
+            if response.Response:
+                try:
+                    part = json.loads(response.Response)
+                except Exception:
+                    continue
+                if isinstance(part, list):
+                    n += spool.add(source, part, client_id, hostname)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[Velociraptor] streaming %s from %s failed: %s", source, flow_id, e)
+        if errors is not None:
+            errors.append(f"{source}: {e}")
+    return n
+
+
+def _hunt_source_stream(stub, flows_vql, flows, source, spool, hostnames, since=None):
+    """_hunt_source_rows, streamed: every flow's rows of one source go to the spool as
+    they arrive. Returns {(client_id, flow_id): rows written} or None (the caller
+    then reads per client). Same partial-stream rule: a stream that ends before
+    the last listed flow may have cut that flow short, so its rows are dropped and
+    it is re-read on its own."""
+    want = set(flows)
+    counts, marks = {}, {}
+    last = None
+    src = "source(client_id=IntactCid, flow_id=IntactFid, artifact='" + source + "')"
+    inner = _source_select(src, source, extra=f" LIMIT {VELO_MAX_ROWS_PER_ARTIFACT}", since=since)
+    if source.split("/")[0].lower() in _GROUPED_SOURCES:
+        # the grouped query does not carry the foreach variables: add them back
+        inner = (f"SELECT *, IntactCid, IntactFid FROM foreach(row={{{inner}}})")
+    else:
+        inner = (f"SELECT *, IntactCid, IntactFid FROM {_since_src(src, source, since)} "
+                 f"LIMIT {VELO_MAX_ROWS_PER_ARTIFACT}")
+    q = _hunt_foreach(flows_vql, inner)
+    buf, buf_key = [], None
+    start = spool.mark(source)            # where this source's rows begin in the spool
+
+    def flush():
+        if buf:
+            counts[buf_key] = counts.get(buf_key, 0) + spool.add(
+                source, buf, buf_key[0], hostnames.get(buf_key[0], buf_key[0]))
+            buf.clear()
+
+    for row in _query_rows(stub, q, VELO_QUERY_TIMEOUT_SECONDS * max(1, len(flows))):
+        key = (row.pop('IntactCid', None), row.pop('IntactFid', None))
+        if key[0] is None:                # the foreach variables did not resolve
+            buf.clear()
+            spool.rewind(source, start)
+            return None
+        if key not in want:
+            continue
+        if key != buf_key:
+            flush()
+            buf_key = key
+            if key not in marks:
+                marks[key] = spool.mark(source)
+        buf.append(row)
+        if len(buf) >= VELO_FETCH_BATCH_ROWS:
+            flush()
+        last = key
+    flush()
+    if not counts:
+        return None
+    if last is not None and any(f not in counts for f in flows[flows.index(last) + 1:]):
+        spool.rewind(source, marks[last])
+        counts.pop(last, None)
+    return counts
+
+
 def _hunt_source_rows(stub, flows_vql, flows, source):
     """{(client_id, flow_id): rows} of one source across the hunt, or None.
 
@@ -877,7 +1211,8 @@ def _wanted_source(source_name, only_artifacts):
 
 def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_filter=None,
                                     client_ids=None, only_artifacts=None,
-                                    progress_log=False, errors=None, empty_reads=None):
+                                    progress_log=False, errors=None, empty_reads=None,
+                                    stream_to=None, keep_from=None):
     """Fetch results from an existing Velociraptor flow or hunt with optional time filtering.
 
     Args:
@@ -925,9 +1260,16 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
             reach analysis. On the flow path it is only a hint for where to
             look first (a miss still searches every client), never a filter.
 
+        stream_to: A raw_results.json path. Rows go to disk as they arrive instead
+            of into a dict (see _Spool), and all_results comes back as a
+            raw_results.Payload over that file -- dict-like, rows read from disk.
+            Nothing is written when nothing was read ({} is returned).
+        keep_from: With stream_to, a mapping (the previous snapshot) whose sources
+            this fetch did not read are carried into the new file.
+
     Returns:
         (all_results, artifacts, client_info)
-        - all_results: dict of artifact_name -> [rows]
+        - all_results: dict of artifact_name -> [rows] (a Payload with stream_to)
         - artifacts: list of artifact names found
         - client_info: dict of client_id -> {hostname, os, etc.}
     """
@@ -958,6 +1300,11 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
         return all_results, artifacts, client_info
 
     stub = api_pb2_grpc.APIStub(channel)
+    spool = _Spool(stream_to) if stream_to else None
+    since = case_collect_from(run_id=run_id)
+    if since:
+        add_log_to_run(run_id, f"[Velociraptor] Case 'Collect from' {since[:10]}: older event-log "
+                               f"rows (Hayabusa, Evtx, account usage) stay in Velociraptor", "info")
 
     try:
         # ---- Normalize flow_id to a list ---------------------------------
@@ -1080,7 +1427,8 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
                 for source in flow_sources:
                     if not _wanted_source(source, only_artifacts):
                         continue
-                    query = f"SELECT * FROM source(client_id='{located_client_id}', flow_id='{fid}', artifact='{source}')"
+                    query = _source_select(f"source(client_id='{located_client_id}', flow_id='{fid}', "
+                                           f"artifact='{source}')", source, since=since)
                     # Small response parts (see VELO_FETCH_BATCH_ROWS): 50,000 rows a
                     # part was a 393 MB message for an imported Hayabusa collection,
                     # over the channel's 100 MB limit, and the case got none of it.
@@ -1092,6 +1440,7 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
 
                     rows = []
                     vql_log = []
+                    n_streamed = 0
                     try:
                         for response in stub.Query(src_req, timeout=VELO_QUERY_TIMEOUT_SECONDS):
                             # A failing source() plugin answers with an empty
@@ -1101,7 +1450,11 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
                             if response.Response:
                                 try:
                                     resp_data = json.loads(response.Response)
-                                    rows.extend(resp_data)
+                                    if spool is not None:      # to disk, not to a list
+                                        n_streamed += spool.add(source, resp_data,
+                                                                located_client_id, located_hostname)
+                                    else:
+                                        rows.extend(resp_data)
                                 except Exception:
                                     pass
                     except Exception as e:  # noqa: BLE001
@@ -1114,13 +1467,14 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
                         rows = []
 
                     _done += 1
+                    _n_src = n_streamed if spool is not None else len(rows or [])
                     if progress_log:
                         add_log_to_run(
                             run_id,
                             f"[Fetch] {located_hostname}: {_done}/{_n_want} "
-                            f"{source} — {len(rows or []):,} row(s)",
+                            f"{source} — {_n_src:,} row(s)",
                             "info")
-                    if not rows:
+                    if not _n_src:
                         if empty_reads is not None:
                             empty_reads.append((source, vql_log[:_VQL_LOG_KEEP]))
                         if vql_log:
@@ -1142,12 +1496,13 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
                     # Append (not overwrite): multiple flows can contribute
                     # rows to the same artifact name (e.g. each client's
                     # copy of Generic.Client.Info/DetailedInfo).
-                    all_results.setdefault(source, []).extend(rows)
+                    if spool is None:
+                        all_results.setdefault(source, []).extend(rows)
                     if source not in artifacts:
                         artifacts.append(source)
                     add_log_to_run(
                         run_id,
-                        f"[Velociraptor] Retrieved {len(rows)} rows from {source} (flow {fid})",
+                        f"[Velociraptor] Retrieved {_n_src} rows from {source} (flow {fid})",
                         "info",
                     )
 
@@ -1281,6 +1636,39 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
             fetched = {}                 # (client_id, flow_id, source) -> rows
             for _done, source_name in enumerate(wanted, 1):
                 have = [f for f in flows if source_name in flow_sources[f]]
+                if spool is not None:
+                    # To disk as it arrives (see _Spool): this loop held all 15 sources
+                    # of a 69-host hunt in memory and the kernel killed the backend.
+                    got_n = None
+                    try:
+                        got_n = _hunt_source_stream(stub, flows_vql, have, source_name, spool,
+                                                    hunt_hostnames, since=since)
+                    except Exception as e:  # noqa: BLE001
+                        add_log_to_run(run_id, f"[Velociraptor] Hunt-wide read of {source_name} "
+                                               f"failed ({e})", "warning")
+                    if got_n is None:
+                        add_log_to_run(run_id, f"[Velociraptor] Reading {source_name} per client instead", "info")
+                        got_n = {}
+                    missing = [f for f in have if f not in got_n]
+                    if missing and len(missing) < len(have):
+                        add_log_to_run(run_id, f"[Velociraptor] Hunt-wide read of {source_name} came back "
+                                               f"without {len(missing)} of {len(have)} client(s); reading "
+                                               f"those per client", "warning")
+                    for f in missing:
+                        got_n[f] = _stream_flow_source(stub, f[0], f[1], source_name, spool,
+                                                       hunt_hostnames.get(f[0], f[0]), errors=errors,
+                                                       since=since)
+                    n_rows = sum(got_n.values())
+                    n_clients = sum(1 for v in got_n.values() if v)
+                    for f, v in got_n.items():
+                        if v:
+                            fetched[(f[0], f[1], source_name)] = True    # presence only
+                    add_log_to_run(
+                        run_id,
+                        (f"[Fetch] {_done}/{len(wanted)} " if progress_log else "[Velociraptor] ")
+                        + f"{source_name} — {n_rows:,} row(s) from {n_clients} client(s)",
+                        "info")
+                    continue
                 got = None
                 try:
                     got = _hunt_source_rows(stub, flows_vql, have, source_name)
@@ -1331,6 +1719,10 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
                     if not _wanted_source(source_name, only_artifacts):
                         continue
                     rows = fetched.get((flow_client_id, flow_id, source_name))
+                    if rows is True:              # streamed: the rows are on disk already
+                        if source_name not in artifacts:
+                            artifacts.append(source_name)
+                        continue
                     if rows:
                         if source_name not in artifacts:
                             artifacts.append(source_name)
@@ -1355,6 +1747,15 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
     finally:
         channel.close()
 
+    if spool is not None:
+        try:
+            all_results = spool.finish(keep_from=keep_from)
+        except Exception as e:  # noqa: BLE001
+            spool.cleanup()
+            add_log_to_run(run_id, f"[Velociraptor] Saving the fetched rows failed: {e}", "error")
+            if errors is not None:
+                errors.append(f"save: {e}")
+            all_results = {}
     return all_results, artifacts, client_info
 
 
@@ -1373,11 +1774,11 @@ def persist_pipeline_artifacts(run_id, all_results):
     downloads_dir = f"/data/downloads/{run_id}"
     try:
         os.makedirs(downloads_dir, exist_ok=True)
-        with open(f"{downloads_dir}/raw_results.json", "w") as f:
-            # Use default=str so any non-serialisable values (datetimes,
-            # bytes, etc.) degrade to a string rather than crashing the
-            # whole save.
-            json.dump(all_results or {}, f, default=str)
+        # Written one row per line (services/raw_results.py), so the fuse can read
+        # it back one row at a time; default=str as before for odd values. A
+        # streamed fetch already wrote this file: writing it again is a no-op.
+        from services import raw_results
+        raw_results.write(f"{downloads_dir}/raw_results.json", all_results or {})
     except Exception as e:
         # Telemetry only — fusion will detect missing files and degrade.
         print(f"[PIPELINE] Failed to persist artifacts for {run_id}: {e}", flush=True)

@@ -993,7 +993,7 @@ PURGE_KEEPS = ("name", "is_default", "is_system", "time_window", "min_severity",
                "customer_logo_b64", "report_altitude", "masking", "max_entities",
                "max_identities", "auto_fuse", "auto_report", "fusion_modules", "chat_send_full_context", "report_detail",
                "llm_use_full_context", "llm_max_output_tokens", "include_evidence",
-               "case_status", "case_owner", "case_description", "ai_budget_usd")
+               "case_status", "case_owner", "case_description", "ai_budget_usd", "collect_from")
 
 
 def purged_details(d) -> dict:
@@ -1484,6 +1484,12 @@ def _agentic_collected_data(rid, det, log=None):
     import json
     fp = _raw_results_path(rid, det)
     if fp:
+        # Written one row per line (services/raw_results.py): read lazily, row by
+        # row, so its size no longer decides whether the fuse fits in memory.
+        from services import raw_results
+        streamed = raw_results.open_payload(fp)
+        if streamed is not None:
+            return streamed
         if _payload_too_big(fp, log=log):
             return {}
         try:
@@ -1600,17 +1606,19 @@ def _velo_hunt_contribution(rid, det, log=None, collected_at=None):
             log(f"hunt {hunt_id or flow_id}: settled in Velociraptor and already saved in full — not re-read", "info")
         return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log), _map)
     cd = {}
+    _scratch = None
     try:
         from services.agentic.collectors import get_existing_collection_results, persist_pipeline_artifacts
+        # Straight to disk (stream_to), merged with the snapshot (keep_from): the
+        # live pull held the whole hunt in memory on every fuse -- the same path
+        # that killed the backend on a 69-host upload (2026-12-01).
+        dest, keep = _live_pull_target(rid, det, log=log)
+        _scratch = dest if not dest.endswith("/raw_results.json") else None
         cd, _arts, client_info = get_existing_collection_results(
             rid, flow_id=(None if hunt_id else flow_id),
             hunt_id=hunt_id, client_ids=(None if hunt_id else [client_id]),
-            only_artifacts=SUPPORTED_ARTIFACTS)
+            only_artifacts=SUPPORTED_ARTIFACTS, stream_to=dest, keep_from=keep)
         if cd:
-            # Merged, not overwritten: this fetch is scoped to what fusion maps,
-            # so writing it straight over the snapshot would delete every other
-            # artifact the hunt collected.
-            _resnapshot_without_losing_rows(rid, det, cd)
             hostnames = {str(c): (i or {}).get("hostname")
                          for c, i in (client_info or {}).items() if c and (i or {}).get("hostname")}
             if hostnames:
@@ -1625,7 +1633,42 @@ def _velo_hunt_contribution(rid, det, log=None, collected_at=None):
         cd = _agentic_collected_data(rid, det)
     if not cd:
         return [], []
-    return _map(cd)
+    try:
+        return _map(cd)
+    finally:
+        if _scratch:
+            import os
+            try:
+                os.remove(_scratch)
+            except OSError:
+                pass
+
+
+def _live_pull_target(rid, det, log=None):
+    """(path to stream the live pull into, the snapshot to carry over).
+
+    Normally the run's raw_results.json itself, carrying every source the pull does
+    not read (it is scoped to what fusion maps; overwriting would delete the rest).
+    An older single-line snapshot too big to load is left as collected: the pull
+    then goes to a scratch file next to it, fuses from there, and is removed --
+    what _resnapshot_without_losing_rows did for that case, without the memory."""
+    import json
+    import os
+    from services import raw_results
+    fp = _raw_results_path(rid, det) or f"/data/downloads/{rid}/raw_results.json"
+    if not os.path.exists(fp):
+        return fp, None
+    prev = raw_results.open_payload(fp)
+    if prev is not None:
+        return fp, prev
+    if _payload_too_big(fp, log=log):
+        return os.path.join(os.path.dirname(fp), "raw_results.live-pull.json"), None
+    try:
+        with open(fp) as f:
+            old = json.load(f)
+        return fp, (old if isinstance(old, dict) else None)
+    except Exception:                                    # noqa: BLE001 -- unreadable: keep it
+        return os.path.join(os.path.dirname(fp), "raw_results.live-pull.json"), None
 
 
 def _distill_ts_events(events, *, per_tag=5):
@@ -4301,7 +4344,9 @@ def case_info(d) -> dict:
             # The case's AI budget in USD (services/llm_usage.check_budget); None = no limit.
             "ai_budget_usd": _ai_budget(d.get("ai_budget_usd"))[1],
             # IR (default) or Threat Hunting -- see case_mode.py
-            "case_mode": _mode.of(d)}
+            "case_mode": _mode.of(d),
+            # "Collect from" (YYYY-MM-DD or ""): see collectors.case_collect_from
+            "collect_from": d.get("collect_from") if isinstance(d.get("collect_from"), str) else ""}
 
 
 def _ai_budget(v):
@@ -4346,6 +4391,14 @@ def case_velo_org(case_id) -> str:
     return org
 
 
+def _is_date(v) -> bool:
+    from datetime import date
+    try:
+        return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", v)) and bool(date.fromisoformat(v))
+    except ValueError:
+        return False
+
+
 def update_case_info(case_id, fields) -> dict:
     """Save name / status / owner / description. Only the keys given
     change; a bad value refuses the whole save."""
@@ -4384,6 +4437,11 @@ def update_case_info(case_id, fields) -> dict:
         patch["velo_org"] = org            # '' = root
     if "case_mode" in fields:              # IR or Threat Hunting (case_mode.py): the tone, not the scores
         patch["case_mode"] = _mode.clean(fields.get("case_mode"))
+    if "collect_from" in fields:           # "Collect from": collections of this case start here
+        cf = str(fields.get("collect_from") or "").strip()[:10]
+        if cf and not _is_date(cf):
+            return {"error": "Collect from must be a date (YYYY-MM-DD), or empty for no limit"}
+        patch["collect_from"] = cf
     if "ai_budget_usd" in fields:          # Case Management's edit form
         ok, budget = _ai_budget(fields.get("ai_budget_usd"))
         if not ok:

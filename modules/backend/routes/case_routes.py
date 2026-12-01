@@ -504,9 +504,11 @@ def create_case():
     bad_org = _velo_org_error(d)
     if bad_org:
         return jsonify({"error": bad_org}), 400
+    if d.get("collect_from") and not store._is_date(str(d["collect_from"]).strip()[:10]):
+        return jsonify({"error": "Collect from must be a date (YYYY-MM-DD)"}), 400
     # Asked for at creation (the New Case pop-up): owner and an optional
     # description. A new case is always Open; its status is changed by editing it.
-    info = {k: d[k] for k in ("case_owner", "case_description", "velo_org", "case_mode") if d.get(k)}
+    info = {k: d[k] for k in ("case_owner", "case_description", "velo_org", "case_mode", "collect_from") if d.get(k)}
     tw = d.get("time_window") or {}
     from services import case_access
     me = case_access.caller_row(session)

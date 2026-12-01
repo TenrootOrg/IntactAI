@@ -114,7 +114,7 @@ class Saved(unittest.TestCase):
         cfg = src[src.index("def set_analysis_config("):src.index("def _reaches_outside(")]
         self.assertIn('patch["case_mode"] = _mode.clean(cfg["case_mode"])', cfg)
         routes = _read(_BACKEND, "routes/case_routes.py")
-        self.assertIn('("case_owner", "case_description", "velo_org", "case_mode")', routes)
+        self.assertIn('("case_owner", "case_description", "velo_org", "case_mode", "collect_from")', routes)
 
     def test_report_and_chat_are_steered_and_the_report_retitled(self):
         src = _read(_BACKEND, "services/fusion/store.py")

@@ -193,19 +193,22 @@ def _fuse_offline_import(import_result, upload_run_id):
         from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS
         add_log_to_run(upload_run_id, "[Import] Reading imported data into the case…")
         fetch_errors = []
+        # Straight to disk (stream_to): a 69-host upload held every row in memory and
+        # the kernel killed the backend (2026-12-01). The file is the one fusion reads.
+        _raw = f"/data/downloads/{upload_run_id}/raw_results.json"
         if hunt_id:
             # Hunt: enumerate every imported client's flow and pull their rows.
             all_results, artifacts, client_info = get_existing_collection_results(
                 upload_run_id, flow_id=None, hunt_id=hunt_id, client_ids=None,
                 only_artifacts=SUPPORTED_ARTIFACTS,
-                errors=fetch_errors)
+                errors=fetch_errors, stream_to=_raw)
         else:
             client_id = import_result.get("client_id")
             all_results, artifacts, client_info = get_existing_collection_results(
                 upload_run_id, flow_id=flow_id, hunt_id=None,
                 client_ids=[client_id] if client_id else None,
                 only_artifacts=SUPPORTED_ARTIFACTS,
-                errors=fetch_errors)
+                errors=fetch_errors, stream_to=_raw)
 
         total_rows = sum(len(rows) for rows in (all_results or {}).values())
         # The data is in Velociraptor either way; only the read-back failed, so

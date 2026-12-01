@@ -326,6 +326,16 @@ VARIANT_CAP = 8               # clusters kept per fold: the first half and the l
 VARIANT_CHARS = 400
 
 
+# Rows read from disk (services/raw_results.Rows) keep a LIGHT copy per sigma hit:
+# a 69-host upload had ~250,000 medium Hayabusa hits of ~20 KB each (68% the full
+# _Event, 31% Details), and holding them all is what ran the backend out of memory
+# (2026-12-01). The hit keeps its time, level, event ids and the start of Details
+# (enough for the variant text); each episode's example row is read back in full.
+def _variant_text(row) -> str:
+    raw = str(F.get(row or {}, "Details", "Message", default=""))
+    return str(DET.cmdline(DET.parse_details(raw)) or " ".join(raw.split()))[:VARIANT_CHARS]
+
+
 def _variants(hits) -> list:
     """[{ts, n, text}] for each burst of a fold's hits, or [] when it is one burst."""
     dated = sorted((h for h in hits if h[0]), key=lambda h: h[0])
@@ -347,9 +357,10 @@ def _variants(hits) -> list:
     out = []
     for c in clusters:
         top = max(c, key=lambda h: h[1])
-        raw = str(F.get(top[3], "Details", "Message", default=""))
-        text = DET.cmdline(DET.parse_details(raw)) or " ".join(raw.split())
-        out.append({"ts": c[0][0], "n": len(c), "text": str(text)[:VARIANT_CHARS]})
+        if top[3] is None:                # a hit read from disk: its row is read back later
+            out.append({"ts": c[0][0], "n": len(c), "text": "", "_loc": top[4]})
+        else:
+            out.append({"ts": c[0][0], "n": len(c), "text": _variant_text(top[3])})
     return out
 
 
@@ -728,6 +739,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
     sigma_events: list = []
     # (asset, rule) -> folded sigma occurrences; emitted after the row loop
     sigma_agg: dict = {}
+    _disk_rows: dict = {}          # artifact -> raw_results.Rows, to read example rows back
     hosts_ents: dict = {}   # (asset, kind) -> the one hosts-file entity for that host
     thor_ents: dict = {}    # (asset, rule) -> the one THOR entity for that host and rule
 
@@ -739,7 +751,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
         # artifact->entity function (so its unit tests exercise the handlers
         # directly). `ab` is still used by the sub-source-aware dispatch below
         # (e.g. SAM/users `.endswith`).
-        _n = len(rows) if isinstance(rows, list) else None
+        _n = len(rows) if isinstance(rows, list) else (len(rows) if hasattr(rows, "at") else None)
+        _from_disk = hasattr(rows, "at")          # raw_results.Rows: full rows can be read back
+        if _from_disk:
+            _disk_rows[artifact] = rows
         for i, r in enumerate(rows or []):
             try:
                 if i % 5000 == 0:
@@ -1458,10 +1473,12 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             "hits": [] if anom >= _level_anomaly("medium") else None,
                         }
                         if agg["hits"] is not None:
-                            agg["hits"].append((ts, anom, level, r, loc, _wids))
+                            agg["hits"].append((ts, anom, level, None if _from_disk else r,
+                                                loc, _wids))
                     else:
                         if agg["hits"] is not None:
-                            agg["hits"].append((ts, anom, level, r, loc, _wids))
+                            agg["hits"].append((ts, anom, level, None if _from_disk else r,
+                                                loc, _wids))
                         agg["n"] += 1
                         if ts and (not agg["first"] or ts < agg["first"]):
                             agg["first"] = ts
@@ -1797,12 +1814,38 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                 _episodes.append(((a_id, title, logged), {
                     "n": len(ep), "first": first,
                     "last": max((h[0] for h in dated), default=None),
-                    "anom": top[1], "level": top[2], "row": top[3], "loc": top[4],
+                    "anom": top[1], "level": top[2],
+                    "row": top[3] if top[3] is not None else agg["row"], "loc": top[4],
                     "run_id": agg["run_id"], "artifact": agg["artifact"],
                     "wids": wids, "first_wids": first_wids, "variants": _variants(ep)}, i))
         except Exception as _x:                       # noqa: BLE001 -- one bad item, not the run
             map_skip("Hayabusa/Sigma rule folding", _x)
             continue
+    # Hits read from disk keep no row: 625k Hayabusa hits of the 2026-12-01 upload,
+    # even trimmed, took the mapper past 3 GB. Each episode's example row and each
+    # burst's top row are read back here instead, in one pass per artifact.
+    def _row_no(loc):
+        return int(loc.rsplit("/row=", 1)[1]) if "/row=" in (loc or "") else None
+    _need: dict = {}
+    for _k, agg, _i in _episodes:
+        art = agg.get("artifact")
+        if art in _disk_rows:
+            for _l in [agg.get("loc")] + [v.get("_loc") for v in agg.get("variants") or []]:
+                if _row_no(_l) is not None:
+                    _need.setdefault(art, set()).add(_row_no(_l))
+    _full: dict = {}
+    for _art, _idx in _need.items():
+        try:
+            _full[_art] = _disk_rows[_art].at(_idx)
+        except Exception as _x:                       # noqa: BLE001 -- keep the fold's own row
+            map_skip(f"{_art} (example rows)", _x)
+    for _k, agg, _i in _episodes:
+        got = _full.get(agg.get("artifact")) or {}
+        if _row_no(agg.get("loc")) in got:
+            agg["row"] = got[_row_no(agg.get("loc"))]
+        for v in agg.get("variants") or []:
+            if "_loc" in v:
+                v["text"] = _variant_text(got.get(_row_no(v.pop("_loc"))))
     for (a_id, title, logged), agg, _ep_i in _episodes:
         try:
             r = agg["row"]
