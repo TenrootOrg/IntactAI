@@ -7,6 +7,8 @@ is templating, not analysis. The LLM (real or simulated) only narrates over
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
 from types import SimpleNamespace as _SimpleNS
 
@@ -2233,7 +2235,8 @@ def case_verdict(graph, findings) -> dict:
         reasons.append(f"{len(techs)} distinct attack techniques across the high findings")
     if reasons:
         return {"level": "corroborated", "ceiling": None, "reasons": reasons,
-                "line": "**Assessment:** corroborated attacker activity -- " + "; ".join(reasons) + "."}
+                "line": ("**Assessment:** findings that need review -- " if _CALM.get() else
+                         "**Assessment:** corroborated attacker activity -- ") + "; ".join(reasons) + "."}
     if mapped:
         why = (f"{len(mapped)} high detection(s) map to attack techniques ({names(mapped)}), but none is "
                f"high-impact on its own, none is critical and they span fewer than "
@@ -2286,19 +2289,22 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
         sev_word = "moderate"
     elif verdict["ceiling"] == "low":
         sev_word = "low"
+    calm = _CALM.get()
     bits.append(
-        f"This investigation correlated suspicious activity across "
+        f"{'This review covered activity' if calm else 'This investigation correlated suspicious activity'} across "
         f"**{len(affected) or len(assets)} of {len(assets)} host(s)** and surfaced "
         f"**{len(dets)} distinct detection(s)** ({len(crit)} critical, {len(high)} high"
         f"{', across ' + str(len(findings)) + ' Timeline rows' if len(findings) != len(dets) else ''}), "
-        f"placing the overall severity of this incident at **{sev_word}**.")
+        f"placing the overall severity of this {'review' if calm else 'incident'} at **{sev_word}**.")
     if first_ts:
         span = (f"between `{first_ts}` and `{last_ts}`" if last_ts and last_ts != first_ts
                 else f"around `{first_ts}`")
         bits.append("The earliest time-anchored activity runs " + span
                     + (f", with initial access estimated near `{initial_access}`." if initial_access
                        else "."))
-    if objectives:
+    if objectives and calm:
+        bits.append(f"Across the environment the detections match {_tac_nouns(objectives)}.")
+    elif objectives:
         did = _join_nat([_TACTIC_VERB.get(l, l.lower()) for l in objectives])
         bits.append(f"Across the environment the adversary {did} — consistent with a "
                     f"hands-on-keyboard intrusion rather than isolated, unrelated alerts."
@@ -2308,15 +2314,21 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
         w = hosts[0]
         wt = [lab for lab in order if lab in _host_tactics(findings, w.id)]
         nf = sum(1 for f in dets if w.id in f.asset_ids)
-        focus = (" — the focal point, where activity spanned "
-                 + _join_nat([_TACTIC_SHORT.get(l, l.lower()) for l in wt[:5]])) if wt else ""
+        focus = (" — the focal point, where activity spanned " + _tac_nouns(wt[:5])) if wt else ""
         bits.append(f"**{w.label}** ({w.severity}, {nf} distinct detection(s)) is the most affected "
                     f"system{focus}.")
-    if xh:
+    if xh and calm:
+        bits.append(f"**{len(xh)} finding(s)** involve more than one host. That is often shared "
+                    f"admin accounts or tools; check that it is expected.")
+    elif xh:
         bits.append(f"Critically, **{len(xh)} finding(s)** correlate across multiple hosts — "
                     f"evidence the activity spread laterally or shares adversary infrastructure, "
                     f"so this should be treated as an environment-wide event, not single-host alerts.")
-    if (crit or high) and verdict["level"] == "corroborated":
+    if (crit or high) and verdict["level"] == "corroborated" and calm:
+        bits.append("**Bottom line:** " + ("the critical finding(s) need prompt review; contain the "
+                    "affected host(s) if they are confirmed." if crit else "review the priority hosts "
+                    "first, and contain them only if those checks point to an intrusion."))
+    elif (crit or high) and verdict["level"] == "corroborated":
         bits.append("**Bottom line:** immediate containment of the priority hosts and a "
                     "deeper forensic review (memory, full timeline) are recommended before "
                     "the adversary consolidates access further.")
@@ -2680,6 +2692,34 @@ _TACTIC_SHORT = {
 }
 
 
+# Proactive review (case_mode.py): what the detections MATCH, never what "the adversary"
+# did. The no-AI report for a healthy environment read "the adversary moved laterally"
+# for an admin account used on two hosts. Set by store around the report.
+_CALM = contextvars.ContextVar("fusion_calm_wording", default=False)
+_TACTIC_CALM = {
+    "Execution": "code execution", "Process Injection": "process injection",
+    "Credential Access": "credential access", "Defense Evasion": "changes to security controls",
+    "Discovery": "discovery commands", "Lateral Movement": "accounts or files seen on several hosts",
+    "Persistence": "persistence-like changes", "Command & Control": "remote-access or outbound connections",
+    "Exfiltration / Tooling": "archiving or file-transfer tools",
+}
+
+
+@contextlib.contextmanager
+def calm_wording(on):
+    """Write the template in Proactive wording inside this block (store wraps the report)."""
+    tok = _CALM.set(bool(on))
+    try:
+        yield
+    finally:
+        _CALM.reset(tok)
+
+
+def _tac_nouns(labels) -> str:
+    table = _TACTIC_CALM if _CALM.get() else _TACTIC_SHORT
+    return _join_nat([table.get(l, l.lower()) for l in labels])
+
+
 def _clean_det(title: str) -> str:
     """A detection's display name: drop 'SIGMA:'/rule wrappers + the trailing host."""
     import re as _re
@@ -2735,7 +2775,14 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
     xfind = [f for f in findings if f.kind == "cross_host"]
 
     out = ["## Attack Assessment\n"]
+    calm = _CALM.get()
     # 1. opening — entry point + scope, as a story
+    if calm:
+        out.append(f"This lists the reviewed activity across **{len(prof)} host(s)** in the order it "
+                   f"was first seen. The earliest was on **{entry['host']}** "
+                   + (f"around `{entry['first']}`" if entry['first'] else "(time not anchored)")
+                   + (f", with detections matching {_tac_nouns(entry['tactics'][:3])}" if entry['tactics'] else "")
+                   + ".")
     lead = (f"The earliest observed activity was on **{entry['host']}** "
             + (f"around `{entry['first']}`" if entry['first'] else "(time not anchored)")
             + (f", where the adversary "
@@ -2743,9 +2790,10 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
                if entry['tactics'] else "") + ".")
     if initial_access:
         lead += f" Initial access is estimated near `{initial_access}`."
-    out.append(f"This reconstructs the likely course of the intrusion across "
-               f"**{len(prof)} affected host(s)** as a single campaign — ordered as it "
-               f"unfolded, not host-by-host in isolation. {lead}")
+    if not calm:
+        out.append(f"This reconstructs the likely course of the intrusion across "
+                   f"**{len(prof)} affected host(s)** as a single campaign — ordered as it "
+                   f"unfolded, not host-by-host in isolation. {lead}")
 
     # 2. lateral movement — how he pivoted across the infrastructure
     move = []
@@ -2756,29 +2804,37 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
         move.append(f"{len(xhash)} tool/binary hash(es) were reused across hosts")
     if xfind and not (xacct or xhash):
         move.append(_join_nat([f.title for f in xfind[:2]]))
-    if move:
+    if move and calm:
+        out.append(f"\nSome accounts or files appear on more than one host: {_join_nat(move)}. "
+                   f"That is often normal administration; check that it is expected before "
+                   f"reading it as lateral movement.")
+    elif move:
         out.append(f"\nThe adversary pivoted between systems rather than acting locally: "
                    f"{_join_nat(move)} — evidence of lateral movement using shared "
                    f"credentials or tooling. Treat this as one environment-wide intrusion.")
 
     # 3. the focal point — most-compromised host gets the spotlight
     if worst['tactics']:
-        out.append(f"\n**{worst['host']}** ({worst['sev']}, {worst['n']} distinct detection(s)) is the "
-                   f"focal point of the compromise, where activity reached "
-                   f"{_join_nat([_TACTIC_SHORT.get(l, l.lower()) for l in worst['tactics'][:5]])}.")
+        out.append(f"\n**{worst['host']}** ({worst['sev']}, {worst['n']} distinct detection(s)) "
+                   + ("has the most findings, matching " if calm else
+                      "is the focal point of the compromise, where activity reached ")
+                   + f"{_tac_nouns(worst['tactics'][:5])}.")
 
     # 4. reconstructed progression by host — deeper detail for the malicious ones
-    out.append("\n**Reconstructed progression:**")
+    out.append("\n**Activity by host:**" if calm else "\n**Reconstructed progression:**")
+    verbs = _TACTIC_CALM if calm else _TACTIC_VERB
     for p in chrono:
         when = f"`{p['first']}` — " if p['first'] else ""
         if sev.at_least(p['sev'], "high") or p['risk'] >= 60:    # malicious → full prose
-            clauses = [f"{_TACTIC_VERB.get(l, l.lower())} "
+            clauses = [f"{verbs.get(l, l.lower())} "
                        f"({', '.join(sorted(p['tac_map'][l])[:2])})" for l in p['tactics']]
             body = _join_nat(clauses) if clauses else "suspicious activity recorded"
+            lead = "detections match" if calm else "the adversary"
         else:                                                    # lower signal → brief
-            body = _join_nat([_TACTIC_SHORT.get(l, l.lower())
-                              for l in p['tactics']]) or "lower-severity activity"
-        out.append(f"- {when}**{p['host']}** ({p['sev']}): the adversary {body}.")
+            # Nouns, so not after "the adversary": that read "the adversary reconnaissance."
+            body = _tac_nouns(p['tactics']) or "lower-severity activity"
+            lead = "detections match" if calm else "activity included"
+        out.append(f"- {when}**{p['host']}** ({p['sev']}): {lead} {body}.")
     out.append("")
     return "\n".join(out)
 

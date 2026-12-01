@@ -2860,30 +2860,31 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                              args=(case_id, f"{_model_label(_mdl)} ({_prov})", _hb_stop),
                              kwargs={"write_off": False}, daemon=True).start()
         try:
-            report = llm_sim.generate_report(
-                gr, estimates=_decision_estimates(case_id, _d_est, gr, _narrate, waited=_dm_waited),
-                window=_rwindow, min_severity=min_sev,
-                initial_access=d.get("initial_access_estimate"),
-                case_name=d.get("name", "Case"), run_id=case_id,
-                audience=d.get("audience", "both"), language=d.get("language", "en"),
-                altitude_mode=report_altitude_mode(d),
-                master_prompt=_mode.steering(d), mask=mask,
-                dispositions=d.get("dispositions") or None,
-                validations=d.get("timeline_validations") or None,
-                manual_events=d.get("manual_timeline_events") or None,
-                reported=_reported(case_id),
-                checklist=d.get("disposition_checklist") or None,
-                # First scan narrates with the model whenever one is configured. It
-                # used to be hardcoded False -- "fast, free, deterministic; LLM on
-                # Rescan" -- which meant the report an operator actually READ was the
-                # string-interpolated template, and the real narrative only existed if
-                # they knew to press Regenerate. Almost nobody did, so the product was
-                # judged on the template. A box with no model, no key or no route gets
-                # the deterministic report automatically and is told which it is; there
-                # is no longer a tick for that.
-                prefer_llm=_narrate,
-                max_entities=llm_ent, budget_chars=llm_chars, max_output_tokens=llm_out,
-                detail="explicit", max_identities=llm_ident)
+            with render.calm_wording(_mode.of(d) == _mode.PROACTIVE):
+                report = llm_sim.generate_report(
+                    gr, estimates=_decision_estimates(case_id, _d_est, gr, _narrate, waited=_dm_waited),
+                    window=_rwindow, min_severity=min_sev,
+                    initial_access=d.get("initial_access_estimate"),
+                    case_name=d.get("name", "Case"), run_id=case_id,
+                    audience=d.get("audience", "both"), language=d.get("language", "en"),
+                    altitude_mode=report_altitude_mode(d),
+                    master_prompt=_mode.steering(d), mask=mask,
+                    dispositions=d.get("dispositions") or None,
+                    validations=d.get("timeline_validations") or None,
+                    manual_events=d.get("manual_timeline_events") or None,
+                    reported=_reported(case_id),
+                    checklist=d.get("disposition_checklist") or None,
+                    # First scan narrates with the model whenever one is configured. It
+                    # used to be hardcoded False -- "fast, free, deterministic; LLM on
+                    # Rescan" -- which meant the report an operator actually READ was the
+                    # string-interpolated template, and the real narrative only existed if
+                    # they knew to press Regenerate. Almost nobody did, so the product was
+                    # judged on the template. A box with no model, no key or no route gets
+                    # the deterministic report automatically and is told which it is; there
+                    # is no longer a tick for that.
+                    prefer_llm=_narrate,
+                    max_entities=llm_ent, budget_chars=llm_chars, max_output_tokens=llm_out,
+                    detail="explicit", max_identities=llm_ident)
             report = _mode.titled(report, d)
             if _offline:
                 report = _offline_tag(report, _offline)
@@ -5294,20 +5295,21 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
     _set_report_phase(case_id, gen_id, "narrative" if will_narrate else "writing")
     _estimates = _decision_estimates(case_id, d, gv, will_narrate, waited=_dm_wait)
     try:
-        report = llm_sim.generate_report(
-            gv, estimates=_estimates, window=window, min_severity=min_sev,
-            initial_access=d.get("initial_access_estimate"), case_name=d.get("name", "Case"),
-            run_id=case_id, audience=d.get("audience", "both"), language=d.get("language", "en"),
-            altitude_mode=report_altitude_mode(d),
-            master_prompt=_mode.steering(d), mask=mask,
-            dispositions=d.get("dispositions") or None,
-            validations=d.get("timeline_validations") or None,
-            manual_events=d.get("manual_timeline_events") or None,
-            reported=_reported(case_id),
-            checklist=d.get("disposition_checklist") or None,
-            prefer_llm=bool(use_llm and not offline), max_entities=llm_ent, budget_chars=llm_chars,
-            max_output_tokens=llm_out, detail="explicit", max_identities=llm_ident,
-            should_continue=(lambda: _generation_is_current(case_id, gen_id)))
+        with render.calm_wording(_mode.of(d) == _mode.PROACTIVE):
+            report = llm_sim.generate_report(
+                gv, estimates=_estimates, window=window, min_severity=min_sev,
+                initial_access=d.get("initial_access_estimate"), case_name=d.get("name", "Case"),
+                run_id=case_id, audience=d.get("audience", "both"), language=d.get("language", "en"),
+                altitude_mode=report_altitude_mode(d),
+                master_prompt=_mode.steering(d), mask=mask,
+                dispositions=d.get("dispositions") or None,
+                validations=d.get("timeline_validations") or None,
+                manual_events=d.get("manual_timeline_events") or None,
+                reported=_reported(case_id),
+                checklist=d.get("disposition_checklist") or None,
+                prefer_llm=bool(use_llm and not offline), max_entities=llm_ent, budget_chars=llm_chars,
+                max_output_tokens=llm_out, detail="explicit", max_identities=llm_ident,
+                should_continue=(lambda: _generation_is_current(case_id, gen_id)))
         report = _mode.titled(report, d)
         if offline:
             report = _offline_tag(report, offline)
