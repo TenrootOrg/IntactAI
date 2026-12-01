@@ -9,6 +9,7 @@ could confirm it; severities and IR's wording stay exactly as they were.
 import os
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
@@ -108,6 +109,53 @@ class TemplateFixes(unittest.TestCase):
         for calm, label in ((False, "**Reconstructed progression:**"), (True, "**Activity by host:**")):
             md = report(calm)
             self.assertIn(label + "\n\n- ", md)
+
+
+def _graph(rows):
+    """rows: (title, severity, host, "HH:MM")"""
+    g = schema.FusionGraph(case_id="b")
+    for h in {r[2] for r in rows}:
+        g.upsert(schema.Entity(id=f"asset:{h}", type="asset", label=h))
+    for i, (title, sv, host, hm) in enumerate(rows):
+        ts = f"2026-01-01T{hm}:00Z"
+        e = schema.Entity(id=f"ev:{i}", type="event", label=title, severity=sv, first_seen=ts,
+                          attrs={"title": title, "_assets": [f"asset:{host}"]}, flags=["sigma"])
+        g.upsert(e)
+        g.findings.append(schema.Finding(id=f"f{i}", title=title, severity=sv, confidence="medium", summary=title,
+                                         ts=ts, mitre=[], entity_ids=[e.id], asset_ids=[f"asset:{host}"]))
+    return g
+
+
+class NoPhases(unittest.TestCase):
+    """Threat Hunting reads a big case as one review (2026-12-01, test1's 69 hosts)."""
+
+    def test_a_case_that_would_be_phased_is_one_review(self):
+        g = graph()
+        with mock.patch.object(render, "_natural_altitude", return_value=("macro", "7 windows")):
+            self.assertEqual("macro", render._resolve_altitude(g)[0], "IR keeps its phases")
+            with render.calm_wording(True):
+                self.assertEqual("focused", render._resolve_altitude(g)[0])
+                self.assertTrue(render.hunt_flattened(g))
+                self.assertEqual("macro", render._resolve_altitude(g, mode="macro")[0], "forcing phases still works")
+                self.assertFalse(render.hunt_flattened(g, mode="macro"))
+
+    def test_areas_to_review_only_in_threat_hunting(self):
+        self.assertIn("## Areas to review", report(True))
+        self.assertNotIn("## Areas to review", report(False))
+
+    def test_a_tight_cluster_is_called_out(self):
+        rows = [(f"Rule {k}", "high", "PC1", f"10:{k:02d}") for k in range(5)]
+        with render.calm_wording(True):
+            md = render._bursts_md(*(lambda g: (g, g.findings))(_graph(rows)))
+        self.assertIn("## Activity to look at closely", md)
+        self.assertIn("2026-01-01, 10:00–10:04 UTC", md)
+
+    def test_one_alert_across_the_fleet_is_not_a_burst(self):
+        """The same alert on 12 hosts at once is fleet-wide, not a few computers."""
+        rows = [("Defender Alert (Severe)", "critical", f"PC{k}", "01:32") for k in range(12)]
+        with render.calm_wording(True):
+            g = _graph(rows)
+            self.assertEqual("", render._bursts_md(g, g.findings))
 
 
 if __name__ == "__main__":

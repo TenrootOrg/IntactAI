@@ -1025,10 +1025,31 @@ def _forced_altitude(mode):
 
 def _resolve_altitude(graph, *, window=None, min_severity="informational", mode="auto"):
     """(altitude, reason): 'macro' when the case splits into phases worth triaging
-    between, else 'focused'. `mode` is the operator's override and wins outright."""
+    between, else 'focused'. `mode` is the operator's override and wins outright.
+
+    Threat Hunting (case_mode.py) reads a big case as one review: phases named after
+    attack stages ("Exfiltration & Impact across 69 hosts") told a story of a campaign
+    over four years of unrelated activity (test1, 2026-12-01). Its "Areas to review"
+    and "Activity to look at closely" sections do the sorting instead. Forcing Macro
+    still gives phases."""
     forced = _forced_altitude(mode)
     if forced:
         return forced
+    alt, why = _natural_altitude(graph, window=window, min_severity=min_severity, mode=mode)
+    if alt == "macro" and _CALM.get():
+        return "focused", why + " — Threat Hunting reads it as one review, not phases"
+    return alt, why
+
+
+def hunt_flattened(graph, *, window=None, min_severity="informational", mode="auto") -> bool:
+    """A Threat Hunting case that would have been phased: one review, but with the
+    summary timeline a phased report uses (12k findings with per-event evidence would
+    be a book)."""
+    return (_CALM.get() and not _forced_altitude(mode)
+            and _natural_altitude(graph, window=window, min_severity=min_severity, mode=mode)[0] == "macro")
+
+
+def _natural_altitude(graph, *, window=None, min_severity="informational", mode="auto"):
     assets, findings = scope(graph, window=window, min_severity=min_severity)
     # Count hosts that are actually IN SCOPE — i.e. that carry a finding inside the
     # window/severity filter — not every asset in the graph. scope() deliberately
@@ -2252,6 +2273,8 @@ def case_verdict(graph, findings) -> dict:
         # listed under "high-impact" and again under "spanning hosts".
         fs = sorted(fs, key=lambda f: (f.kind == "cross_host", -sev.rank(f.severity)))  # account use last
         fresh = [f for f in fs if _clean_det(f.title) not in named]
+        if _CALM.get():                     # TEST C: "Defender Alert (Severe)" three times in one list
+            fresh = list({_clean_det(f.title): f for f in reversed(fresh)}.values())[::-1]
         named.update(_clean_det(f.title) for f in fresh)
         shown = [short(_clean_det(f.title)) for f in fresh[:3]]
         return (_join_nat(shown) + (f" (+{len(fresh) - 3})" if len(fresh) > 3 else "")) if shown else ""
@@ -2537,6 +2560,148 @@ def _look_first(graph, findings, limit=6) -> list:
                       + (" It repeats on a schedule, which often points to a backup or maintenance job."
                          if any(getattr(f, "recurring", None) or "(recurring" in (f.title or "") for f in fs) else ""))
     return picked
+
+
+# Threat Hunting "Areas to review": one group per kind of activity, first match wins.
+# (label, title pattern, who can say whether it was expected)
+_AREAS = (
+    ("Remote access and admin tools",
+     r"anydesk|teamviewer|radmin|screenconnect|splashtop|remote desktop|\brdp\b|psexec|winrm|"
+     r"invoke-command|wmic|remote (?:exec|service)|\brmm\b|vnc\b",
+     "IT and whoever uses remote access on these computers"),
+    ("Passwords and accounts",
+     r"lsass|mimikatz|credential|password|logon|account|kerberos|ticket|admin(?:s)? gr|group|sam\b",
+     "the account owners and the domain admins"),
+    ("Security controls (antivirus, logging)",
+     r"defender|antivirus|real-time|tamper|log (?:file )?clear|eventlog|event log|audit|firewall|amsi|\betw\b",
+     "the endpoint or antivirus team"),
+    ("Services, tasks and startup",
+     r"service|scheduled task|\btask\b|startup|autorun|run key|persist",
+     "the team that manages these computers"),
+    ("Scripts and code execution",
+     r"powershell|script|\bcmd\b|mshta|rundll|wscript|cscript|base64|encoded|lolbin|execution|inject|shellcode",
+     "whoever was signed in, and IT"),
+    ("Files and tools on many hosts",
+     r"renamed binary|known tool|shared binary|copied as|\b7z|archive|download",
+     "IT (software inventory)"),
+)
+_ROUTINE = ("Repeats on a schedule — probably routine, confirm once",
+            "IT: name the job that runs it (backup, update, inventory)")
+
+
+def _areas_md(graph, findings) -> str:
+    """Threat Hunting: the case's detections grouped by kind, each with where, how much,
+    the top rules and who to ask. Replaces phases, which read as a campaign."""
+    from collections import Counter, OrderedDict
+    groups: "OrderedDict[str, list]" = OrderedDict((lbl, []) for lbl, _, _ in _AREAS)
+    groups[_ROUTINE[0]] = []
+    groups["Other detections"] = []
+    who = {lbl: w for lbl, _, w in _AREAS}
+    who[_ROUTINE[0]] = _ROUTINE[1]
+    who["Other detections"] = "IT"
+    for f in findings:
+        if f.kind == "dispositioned" or not sev.at_least(f.severity, "medium"):
+            continue
+        t = (f.title or "").lower()
+        if getattr(f, "recurring", None) or "(recurring" in t:
+            groups[_ROUTINE[0]].append(f)
+            continue
+        lbl = next((lbl for lbl, rx, _ in _AREAS if _tf_re.search(rx, t)), "Other detections")
+        groups[lbl].append(f)
+    out = ["## Areas to review\n",
+           "_The detections grouped by kind. Severities are as found; each group says who can "
+           "confirm whether it was expected._\n"]
+    shown = 0
+    for lbl, fs in groups.items():
+        if not fs:
+            continue
+        shown += 1
+        names = Counter(_tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title)) for f in fs)
+        hosts = Counter(_host_label(graph, a) for f in fs for a in (f.asset_ids or []))
+        tally = _sev_tally(_distinct(fs))
+        sevs = ", ".join(f"{tally[lv]} {lv}" for lv in reversed(sev.LEVELS) if tally.get(lv))
+        worst = {n: max((sev.rank(f.severity) for f in fs
+                         if _tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title)) == n), default=0)
+                 for n in names}
+        top = sorted(names, key=lambda n: (-worst[n], -names[n]))[:3]
+        top_s = "; ".join((n if len(n) <= 70 else n[:70].rsplit(" ", 1)[0] + "…") + (f" ×{names[n]}" if names[n] > 1 else "")
+                          for n in top)
+        hs = [h for h, _ in hosts.most_common(5)]
+        host_s = ", ".join(hs) + (f" (+{len(hosts) - 5} more)" if len(hosts) > 5 else "")
+        out.append(f"- **{lbl}** — {len(names)} detection(s) ({sevs}) on {len(hosts)} host(s): {host_s}. "
+                   f"Most seen: {top_s}. Ask {who[lbl]}.")
+    if not shown:
+        return ""
+    out.append("")
+    return "\n".join(out)
+
+
+BURST_HOURS = 6        # a tight cluster inside a hunt: this long or shorter ...
+BURST_MAX_HOSTS = 5    # ... on this many hosts or fewer ...
+BURST_MIN_HIGH = 5     # ... with a critical, or this many different high detections
+
+
+def _bursts_md(graph, findings, limit=3) -> str:
+    """Threat Hunting: the exception to "no phases". Activity that really clusters --
+    a critical, or several different high detections on a few hosts within hours --
+    gets a dated block at the top, so an attack during a hunt still stands out."""
+    from datetime import datetime, timedelta
+    rows = []
+    for f in findings:
+        if (f.kind in ("cross_host", "dispositioned") or not f.ts or not sev.at_least(f.severity, "high")
+                or graph.before_current_name(f) or getattr(f, "recurring", None)):
+            continue
+        t = keys.norm_ts(f.ts)
+        try:
+            rows.append((datetime.fromisoformat(t), f))
+        except Exception:                                   # noqa: BLE001
+            continue
+    rows.sort(key=lambda r: r[0])
+    import bisect
+    times = [r[0] for r in rows]
+    span, picked, used = timedelta(hours=BURST_HOURS), [], set()
+    for _round in range(limit):
+        best = None
+        for i in range(len(rows)):
+            # Windows start at a TIME, with every row at that time in them: starting
+            # mid-tie cut a fleet-wide event (one alert on 12 hosts at 01:32) into
+            # "bursts" of 5 hosts.
+            if (i and times[i] == times[i - 1]) or id(rows[i][1]) in used:
+                continue
+            j = bisect.bisect_right(times, times[i] + span)
+            win = [r for r in rows[i:j] if id(r[1]) not in used]
+            hosts = {a for _, f in win for a in (f.asset_ids or [])}
+            crit = sum(1 for _, f in win if f.severity == "critical")
+            highs = {_clean_det(f.title) for _, f in win}
+            if not hosts or len(hosts) > BURST_MAX_HOSTS or not (crit or len(highs) >= BURST_MIN_HIGH):
+                continue
+            score = (crit, len(highs))
+            if best is None or score > best[0]:
+                best = (score, win, hosts)
+        if not best:
+            break
+        _, win, hosts = best
+        used.update(id(f) for _, f in win)
+        picked.append((win, hosts))
+    if not picked:
+        return ""
+    out = ["## Activity to look at closely\n",
+           "_Several detections close together on a few computers. If nobody on your side was "
+           "working on these computers at that time, treat this as urgent._\n"]
+    for win, hosts in sorted(picked, key=lambda p: p[0][0][0]):
+        a, b = win[0][0], win[-1][0]
+        when = f"{a:%Y-%m-%d}, {a:%H:%M}–{b:%H:%M} UTC" if a.date() == b.date() else f"{a:%Y-%m-%d %H:%M} – {b:%Y-%m-%d %H:%M} UTC"
+        names = list(dict.fromkeys(_clean_det(f.title) for _, f in win))
+        crit = sum(1 for _, f in win if f.severity == "critical")
+        host_s = ", ".join(sorted(_host_label(graph, h) for h in hosts))
+        what = list(dict.fromkeys(p for p in (_plain(n) for n in names) if p))
+        out.append(f"- **{when}** on {host_s} — {len(names)} different detection(s)"
+                   + (f", {crit} critical" if crit else "") + ". "
+                   + ((what[0][:1].upper() + what[0][1:] + ("; " + "; ".join(what[1:3]) if len(what) > 1 else "") + ". ") if what else "")
+                   + "Rules: " + "; ".join(n if len(n) <= 70 else n[:70].rsplit(" ", 1)[0] + "…" for n in names[:4])
+                   + (f" (+{len(names) - 4})" if len(names) > 4 else "") + ".")
+    out.append("")
+    return "\n".join(out)
 
 
 def _recommendations_md(graph, findings, assets) -> str:
@@ -2997,6 +3162,13 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
     # 4. reconstructed progression by host — deeper detail for the malicious ones
     # The blank line after the label: without it markdown ran every host into one paragraph.
     out.append(("\n**Activity by host:**" if calm else "\n**Reconstructed progression:**") + "\n")
+    if calm and len(chrono) > 15:
+        # Threat Hunting on a big case (one review, no phases): 108 host lines is a wall.
+        keep = {id(p) for p in sorted(prof, key=lambda p: (-p["risk"], -sev.rank(p["sev"])))[:15]}
+        rest = len(chrono) - 15
+        chrono = [p for p in chrono if id(p) in keep]
+    else:
+        rest = 0
     verbs = _TACTIC_CALM if calm else _TACTIC_VERB
     for p in chrono:
         when = f"`{p['first']}` — " if p['first'] else ""
@@ -3013,6 +3185,8 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
             out.append(f"- {when}**{p['host']}** ({p['sev']}): the adversary {body}.")
         else:                # a noun list: "the adversary credential theft." had no verb
             out.append(f"- {when}**{p['host']}** ({p['sev']}): activity included {body}.")
+    if rest:
+        out.append(f"\n_The {rest} other host(s) are in the Host Risk table and Areas to review._")
     out.append("")
     return "\n".join(out)
 
@@ -3251,6 +3425,9 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
     # footer credited the operator with a choice they never made.
     out: list[str] = []
     out.append(f"_Report detail: **{eff_detail}** ({detail_reason or reason})._\n")
+    if _CALM.get():                     # Threat Hunting: sort by what to check, not by phase
+        out.append(_bursts_md(graph, findings))
+        out.append(_areas_md(graph, findings))
 
     # ---- Attack Assessment (infrastructure-wide story from the timeline) ----
     # Suppressed when the model wrote the narrative: it reconstructs the same
@@ -3502,10 +3679,13 @@ def report(graph, *, window=None, min_severity="informational", initial_access=N
                          "timeline_note": f"{len(rest)} finding(s) that fall outside every phase above, in order"}
     except Exception:  # noqa: BLE001 — the flat report is always a correct fallback
         phases, tl_kw = "", {}
+    why = None
+    if hunt_flattened(graph, window=window, min_severity=min_severity, mode=altitude_mode):
+        detail, why = "summary", "a large case, read as one Threat Hunting review"
     return (head + "\n" + (phases + "\n" if phases else "")
             + facts_md(graph, window=window, min_severity=min_severity,
                        dispositions=dispositions, validations=validations,
-                       initial_access=initial_access, detail=detail, **tl_kw))
+                       initial_access=initial_access, detail=detail, detail_reason=why, **tl_kw))
 
 
 _MITRE_NAMES = {

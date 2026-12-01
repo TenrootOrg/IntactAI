@@ -2319,7 +2319,8 @@ def generate_report(graph, *, window=None, min_severity="informational",
             # Forcing Macro means "map this anyway": relax the per-window volume floor
             # so a quiet or short case still yields phases instead of a map of nothing.
             _force_ph = (altitude == "macro" and (altitude_mode or "auto") == "macro")
-            eff_detail = "summary" if altitude == "macro" else detail
+            eff_detail = ("summary" if altitude == "macro" or render.hunt_flattened(
+                graph, window=window, min_severity=min_severity, mode=altitude_mode) else detail)
             payload = render.distilled(graph, window=window, min_severity=min_severity,
                                        max_entities=me, budget_chars=bc, detail=eff_detail,
                                        max_identities=max_identities,
@@ -2543,7 +2544,10 @@ def generate_report(graph, *, window=None, min_severity="informational",
                                     detail=eff_detail, narrated=True,
                                     detail_reason=("segmented report — depth is in "
                                                    "the per-phase sections above"
-                                                   if altitude == "macro" else None),
+                                                   if altitude == "macro" else
+                                                   "a large case, read as one Threat Hunting review"
+                                                   if eff_detail == "summary" and render._CALM.get()
+                                                   else None),
                                     **_tl_kw)
             # Deterministic heat-map for a macro report (the LLM was told NOT to write
             # this section) — always grounded, always matches the zoom cards.
