@@ -2197,7 +2197,8 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
                 raise
             except Exception as e:                       # noqa: BLE001
                 code = _classify_llm_error(e)
-                if code not in _PHASE_RETRYABLE:
+                # A refusal is about THIS phase's content; the other phases may well pass.
+                if code not in _PHASE_RETRYABLE and code != "model_refused":
                     _fatal.setdefault("code", code)       # every phase still to start skips
                 if (attempt >= retries or code not in _PHASE_RETRYABLE
                         or (should_continue and not should_continue())):
@@ -2733,6 +2734,8 @@ _LLM_ERR_MESSAGES = {
                      "Check the model address in Settings ▸ Agentic, then try again."),
     "provider_error": ("The AI provider reported an internal error.",
                        "Wait a moment, or choose another model in Settings ▸ Agentic, then try again."),
+    "model_refused": ("The AI model refused to analyse this case: its safety filter stopped the answer.",
+                      "Choose a different model in Settings ▸ Agentic, then try again."),
     "rate_limited": ("The AI provider is limiting requests right now.",
                      "Wait, or switch provider in Settings ▸ Agentic, then try again."),
     "missing_offline_url": ("Local model mode is on, but no local model address is set.",
@@ -2882,6 +2885,12 @@ def _classify_llm_error(exc) -> str:
     if isinstance(r, str) and r != "llm_error" and (r in _LLM_ERR_MESSAGES or r in _LLM_CONFIG_REASONS):
         return r
     s = f"{type(exc).__name__} {exc}".lower()
+    # The model's safety filter, not the key or the network: OpenRouter sends Gemini's
+    # block as a 403 ("Gemini blocked the request: OTHER"), which the "403" auth
+    # pattern below would claim, and "refused" alone reads as a refused connection.
+    if any(t in s for t in ("refused to answer", "content_policy_violation",
+                            "blocked the request", "content_filter")):
+        return "model_refused"
     # A usage cap is not billing and not "wait a minute": the ChatGPT plan answers
     # "You've hit your usage limit. Visit … to purchase more credits or try again at
     # <date>". Checked FIRST, because "purchase … credits" would otherwise read as

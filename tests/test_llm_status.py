@@ -33,7 +33,7 @@ LLM_SIM = os.path.join(ROOT, "modules/backend/services/fusion/llm_sim.py")
 WANTED = ("llm_status", "_classify_llm_error", "_sim_tag", "_llm_reason_text",
           "_subscription_gap", "llm_status_known", "_reach_fingerprint", "_config_id", "_has_credential")
 CONSTS = ("LLM_OK", "LLM_PINNED", "LLM_NO_MODEL", "LLM_MISSING_KEY",
-          "_LLM_CONFIG_REASONS", "_LLM_ERR_MESSAGES", "_SIM_TAG_PREFIX", "_REACH_LAST")
+          "_LLM_CONFIG_REASONS", "_LLM_ERR_MESSAGES", "_SIM_TAG_PREFIX", "_REACH_LAST", "_PHASE_RETRYABLE")
 
 
 def _load():
@@ -235,6 +235,18 @@ class TestErrorClassification(_Base):
     def test_a_rejected_key_is_not_reported_as_a_network_problem(self):
         self.assertEqual(classify(RuntimeError("401 Unauthorized")), "invalid_key")
         self.assertEqual(classify(RuntimeError("invalid api key")), "invalid_key")
+
+    def test_a_safety_refusal_is_not_a_key_or_network_problem(self):
+        """OpenRouter sends Gemini's prompt block as a 403, and the refusal text says
+        "refused": both used to read as a bad key or a refused connection."""
+        self.assertEqual(classify(RuntimeError("Error code: 403 - Gemini blocked the request: OTHER")),
+                         "model_refused")
+        self.assertEqual(classify(RuntimeError("Openrouter refused to answer: the model's safety filter "
+                                                "stopped the reply after 2,108 characters")), "model_refused")
+        self.assertEqual(classify(ConnectionError("connection refused")), "no_internet")
+
+    def test_a_refusal_is_not_retried(self):
+        self.assertNotIn("model_refused", NS["_PHASE_RETRYABLE"])
 
     def test_an_unrecognised_failure_falls_back_to_a_generic_code(self):
         self.assertEqual(classify(RuntimeError("something odd")), "llm_error")

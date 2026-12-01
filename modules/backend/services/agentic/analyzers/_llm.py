@@ -189,6 +189,12 @@ def _wrap_decode_errors(provider_name, fn):
         ) from e
 
 
+class ModelRefused(RuntimeError):
+    """The model's own safety filter refused or cut off the answer. Not retried (the
+    same case is refused again, and billed again); the report keeps the previous one."""
+    reason = "model_refused"
+
+
 def _no_answer(label, response):
     """A 200 that carries no answer -- OpenRouter's upstream failure ({"error": ...,
     "choices": null}), a captive-portal page parsed as a string, an empty object.
@@ -196,9 +202,14 @@ def _no_answer(label, response):
     is what the case Log showed the operator. Say what came back instead."""
     err = response.get("error") if isinstance(response, dict) else (
         getattr(response, "error", None) or (getattr(response, "model_extra", None) or {}).get("error"))
+    # 2026-12-01: Gemini blocked 3 of 6 attack cases in a 200 like this one
+    # ("Gemini blocked the request: OTHER", metadata.error_type content_policy_violation).
+    refused = isinstance(err, dict) and (err.get("metadata") or {}).get("error_type") == "content_policy_violation"
     if isinstance(err, dict):
         err = err.get("message") or err
-    return RuntimeError(f"{label} returned no answer: " + (str(err) if err else f"got {str(response)[:200]!r}"))
+    msg = str(err) if err else f"got {str(response)[:200]!r}"
+    return ModelRefused(f"{label} refused to answer: {msg}") if refused else \
+        RuntimeError(f"{label} returned no answer: {msg}")
 
 
 def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
@@ -310,9 +321,17 @@ def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
     # -- "the model answered with nothing" is a legitimate outcome and is
     # reported as one; a None is just a crash waiting to happen.
     try:
-        return response.choices[0].message.content or ""
+        choice = response.choices[0]
+        text = choice.message.content or ""
     except (AttributeError, IndexError, TypeError) as e:
         raise _no_answer(label, response) from e
+    # A refusal mid-answer still arrives as a normal reply: 2026-12-01, Opus on the
+    # combined APT29 case stopped after ~2k characters with finish_reason
+    # "content_filter", and that cut-off text was saved as the finished report.
+    if getattr(choice, "finish_reason", None) == "content_filter":
+        raise ModelRefused(f"{label} refused to answer: the model's safety filter stopped "
+                           f"the reply after {len(text):,} characters")
+    return text
 
 
 def _rejects_reasoning(exc) -> bool:
@@ -836,9 +855,13 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
         # The first TEXT block: a reasoning reply that ran out of tokens holds only a
         # thinking block, and content[0].text raised AttributeError on it.
         try:
-            return next((b.text for b in response.content if getattr(b, "type", "") == "text"), "")
+            text = next((b.text for b in response.content if getattr(b, "type", "") == "text"), "")
         except (AttributeError, TypeError) as e:
             raise _no_answer('Claude', response) from e
+        if getattr(response, "stop_reason", None) == "refusal":     # cut off, not finished
+            raise ModelRefused(f"Claude refused to answer: the model's safety filter stopped "
+                               f"the reply after {len(text):,} characters")
+        return text
     elif provider in OPENAI_COMPATIBLE_BASE_URLS:
         return _call_openai_compatible(
             provider, prompt, system_prompt, api_key, model, max_tokens,
@@ -862,10 +885,18 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
         ))
         _record_llm_usage(run_id, 'gemini', model, response)
         try:
-            return response.text
+            text = response.text
         except ValueError as e:              # blocked, or no candidate at all
-            raise RuntimeError(f"Gemini returned no answer: "
-                               f"{getattr(response, 'prompt_feedback', None) or e}") from e
+            fb = getattr(response, 'prompt_feedback', None)
+            if getattr(fb, 'block_reason', None):
+                raise ModelRefused(f"Gemini refused to answer: {fb}") from e
+            raise RuntimeError(f"Gemini returned no answer: {fb or e}") from e
+        stop = getattr(getattr((getattr(response, 'candidates', None) or [None])[0], 'finish_reason', None),
+                       'name', None)
+        if stop in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):   # cut off mid-answer
+            raise ModelRefused(f"Gemini refused to answer: the reply was stopped ({stop}) "
+                               f"after {len(text):,} characters")
+        return text
     elif _is_subscription:
         # Spend the operator's subscription via the vendor CLI instead of a
         # metered API key. The connection outcome is logged to the case's

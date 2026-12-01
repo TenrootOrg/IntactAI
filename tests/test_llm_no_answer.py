@@ -67,6 +67,21 @@ class OpenAICompatible(unittest.TestCase):
     def test_an_empty_answer_is_still_an_empty_answer(self):
         self.assertEqual("", _compat(NS(choices=[NS(message=NS(content=None))])))
 
+    def test_a_reply_cut_off_by_the_safety_filter_is_a_refusal_not_a_report(self):
+        """2026-12-01: Opus stopped ~2k characters into the combined APT29 report with
+        finish_reason content_filter, and that fragment was saved as the report."""
+        cut = NS(choices=[NS(finish_reason="content_filter", message=NS(content="# Report\nThe verdict is"))])
+        with self.assertRaisesRegex(_llm.ModelRefused, "refused to answer.*after 23 characters"):
+            _compat(cut)
+        done = NS(choices=[NS(finish_reason="stop", message=NS(content="full answer"))])
+        self.assertEqual("full answer", _compat(done))
+
+    def test_a_blocked_prompt_in_a_200_is_a_refusal(self):
+        blocked = NS(choices=None, error={"message": "Gemini blocked the request: OTHER", "code": 403,
+                                          "metadata": {"error_type": "content_policy_violation"}})
+        with self.assertRaisesRegex(_llm.ModelRefused, "Openrouter refused to answer: Gemini blocked"):
+            _compat(blocked)
+
 
 class Claude(unittest.TestCase):
     def _mods(self, reply):
@@ -80,6 +95,11 @@ class Claude(unittest.TestCase):
 
     def test_thinking_only_is_an_empty_answer_not_an_attribute_error(self):
         self.assertEqual("", _online("claude", self._mods(NS(content=[NS(type="thinking", thinking="...")]))))
+
+    def test_a_refusal_stop_is_not_returned_as_the_answer(self):
+        reply = NS(stop_reason="refusal", content=[NS(type="text", text="partial")])
+        with self.assertRaisesRegex(_llm.ModelRefused, "Claude refused to answer.*after 7 characters"):
+            _online("claude", self._mods(reply))
 
     def test_no_content_is_named(self):
         with self.assertRaisesRegex(RuntimeError, "Claude returned no answer"):
