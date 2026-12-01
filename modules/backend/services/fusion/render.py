@@ -1197,6 +1197,26 @@ def _detail_fields(text) -> list:
     return out
 
 
+_RLO_SHOWN = "[right-to-left override]"
+
+
+def _readable(x: str) -> str:
+    """An evidence value as a person should read it. Sysmon XML stores `&` as `&amp;`,
+    and the exports escaped it again (`&amp;amp;` on the page). A U+202E right-to-left
+    override hides an executable's real extension ("cod.3aka3.scr" shows as
+    "rcs.3aka3.doc"); it arrived invisible, or decoded as cp1252 ("â€®"), and no report
+    could say a program was dressed up as a document."""
+    if "&" in x and _ENTITY.search(x):
+        import html as _html
+        x = _html.unescape(x)
+    if "\u202e" in x or "â€®" in x:
+        x = x.replace("â€®", _RLO_SHOWN).replace("\u202e", _RLO_SHOWN)
+    return x
+
+
+_ENTITY = re.compile(r"&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);")
+
+
 def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
                       cap_chars=EXPLICIT_EVIDENCE_CHARS) -> list:
     """Per-event explicit evidence for a finding — the real cmdline / path / user /
@@ -1204,7 +1224,7 @@ def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
     the lossy ontology drops these from the summary view). Capped for budget safety."""
     def _v(x):                              # usable value, or "" for noise/placeholders
         x = ("" if x is None else str(x)).strip()
-        return "" if x.lower() in ("", "unknown", "-", "n/a", "none") else x
+        return "" if x.lower() in ("", "unknown", "-", "n/a", "none") else _readable(x)
 
     lines, variants = [], []
     for eid in (f.entity_ids or []):
@@ -2222,23 +2242,40 @@ def case_verdict(graph, findings) -> dict:
     techs = sorted({str(t).upper().split(".")[0] for f in hi for t in (f.mitre or [])})
     mapped = [f for f in hi if f.mitre or _phase(f) != "Unclassified"]
 
+    named: set = set()
+
+    def short(t, n=60):                     # cut at a word, never mid-word ("Certi")
+        return t if len(t) <= n else t[:n].rsplit(" ", 1)[0].rstrip(" —-,:(") + "…"
+
     def names(fs):
-        return _join_nat([_clean_det(f.title)[:60] for f in fs[:3]]) + (f" (+{len(fs) - 3})" if len(fs) > 3 else "")
+        # Each detection is named once in the line: Szechuan's three accounts were
+        # listed under "high-impact" and again under "spanning hosts".
+        fs = sorted(fs, key=lambda f: (f.kind == "cross_host", -sev.rank(f.severity)))  # account use last
+        fresh = [f for f in fs if _clean_det(f.title) not in named]
+        named.update(_clean_det(f.title) for f in fresh)
+        shown = [short(_clean_det(f.title)) for f in fresh[:3]]
+        return (_join_nat(shown) + (f" (+{len(fresh) - 3})" if len(fresh) > 3 else "")) if shown else ""
+
+    def why(label, fs):
+        n = names(fs)
+        return label + (f": {n}" if n else "")
+    calm = _CALM.get()      # Threat Hunting: the same reasons in plain words
     reasons = []
     if crit:
-        reasons.append(f"{len(crit)} critical finding(s): {names(crit)}")
+        reasons.append(why(f"{len(crit)} critical finding(s)", crit))
     if impact:
-        reasons.append(f"high-impact activity on its own: {names(impact)}")
+        reasons.append(why("items that stand out on their own" if calm else "high-impact activity on its own", impact))
     if tools:
-        reasons.append(f"offensive tooling: {names(tools)}")
+        reasons.append(why("known testing or admin tools" if calm else "offensive tooling", tools))
     if spread:
-        reasons.append(f"{len(spread)} high finding(s) spanning hosts: {names(spread)}")
+        reasons.append(why(f"{len(spread)} high finding(s) spanning hosts", spread))
     if len(techs) >= VERDICT_BREADTH_TECHNIQUES:
-        reasons.append(f"{len(techs)} distinct attack techniques across the high findings")
+        reasons.append(f"{len(techs)} distinct " + ("ATT&CK technique types" if calm else "attack techniques")
+                       + " across the high findings")
     if reasons:
         return {"level": "corroborated", "ceiling": None, "reasons": reasons,
-                "line": ("**Assessment:** findings that need review -- " if _CALM.get() else
-                         "**Assessment:** corroborated attacker activity -- ") + "; ".join(reasons) + "."}
+                "line": ("**Assessment:** findings that need review: " if _CALM.get() else
+                         "**Assessment:** corroborated attacker activity: ") + "; ".join(reasons) + "."}
     if mapped:
         why = (f"{len(mapped)} high detection(s) map to attack techniques ({names(mapped)}), but none is "
                f"high-impact on its own, none is critical and they span fewer than "
@@ -2328,9 +2365,9 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
                     f"evidence the activity spread laterally or shares adversary infrastructure, "
                     f"so this should be treated as an environment-wide event, not single-host alerts.")
     if (crit or high) and verdict["level"] == "corroborated" and calm:
-        bits.append("**Bottom line:** " + ("the critical finding(s) need prompt review; contain the "
-                    "affected host(s) if they are confirmed." if crit else "review the priority hosts "
-                    "first, and contain them only if those checks point to an intrusion."))
+        bits.append("**Bottom line:** " + ("the critical finding(s) need prompt review. " if crit else "")
+                    + "Start with the items under What to check; if a check cannot explain what was "
+                    "seen, ask the security team for a full investigation.")
     elif (crit or high) and verdict["level"] == "corroborated":
         bits.append("**Bottom line:** immediate containment of the priority hosts and a "
                     "deeper forensic review (memory, full timeline) are recommended before "
@@ -2346,11 +2383,15 @@ def narrative_md(graph, *, window=None, min_severity="informational",
     When the real LLM is wired it regenerates this from ``distilled()`` — the
     deterministic fact tables in ``facts_md`` are never sent to it."""
     assets, findings = scope(graph, window=window, min_severity=min_severity)
-    win = (f"{(window or {}).get('start') or 'open'} → {(window or {}).get('end') or 'now'}"
+    def _w(v, dflt):
+        return f"`{fmt_ts(v) or v}`" if v else dflt
+    win = (f"{_w((window or {}).get('start'), 'open')} → {_w((window or {}).get('end'), 'now')}"
            if window else "all")
     out: list[str] = [f"# Incident Case Report — {case_name}\n"]
+    # "unknown" read as a claim that nothing showed the way in (Szechuan had an RDP logon
+    # from a public address); the automatic estimate just did not pick one.
     out.append(f"_Scope: {len(assets)} host(s) · window {win} · initial access ≈ "
-               f"{initial_access or 'unknown'} · severity ≥ {min_severity} · "
+               f"{('`' + str(initial_access) + '`') if initial_access else 'not estimated automatically'} · severity ≥ {min_severity} · "
                f"{len(findings)} findings_\n")
     out.append("## Executive Summary\n")
     out.append(_exec_summary(graph, assets, findings,
@@ -2420,6 +2461,78 @@ def identity_verdict_lines(graph) -> list:
     return out
 
 
+# Threat Hunting: the items a calm review must still put first. A plain "the critical
+# finding needs review" hid a keylogger, LSASS access and remote execution on APT29.
+_LOOK_FIRST = _tf_re.compile(
+    r"lsass|mimikatz|credential|keylog|keystroke|psexec|winrm|invoke-command|remote (?:exec|service)|"
+    r"sdelete|secure delet|wip(?:e|ing)|getsystem|named pipe|defender|real-time protection|"
+    r"antivirus|ransom|lockbit|shadow cop|encrypt|log (?:file )?clear|eventlog clear|"
+    r"event log(?:ging)?|malicious powershell|frombase64|shellcode|keylog", _tf_re.I)
+
+
+_PLAIN = (   # (pattern, what a manager reads); first match wins
+    (r"ransom|lockbit|encrypt|shadow cop", "files may have been encrypted or recovery copies removed"),
+    (r"keylog|keystroke", "keystrokes were recorded"),
+    (r"lsass|mimikatz|credential|sekurlsa|hashdump", "a program read the memory that holds passwords"),
+    (r"getsystem|named pipe", "a service was created to gain SYSTEM rights"),
+    (r"defender|real-time protection|antivirus|tamper", "antivirus protection was turned off or changed"),
+    (r"log (?:file )?clear|eventlog clear|event log", "event logs were cleared or turned off"),
+    (r"psexec|winrm|invoke-command|remote (?:exec|service)", "commands were run on another computer"),
+    (r"sdelete|secure delet|wip(?:e|ing)", "files were securely deleted"),
+    (r"frombase64|malicious powershell|shellcode|encoded", "a hidden PowerShell script ran"),
+    (r"service install|new service|service creation", "a new service was installed"),
+)
+
+
+def _plain(title):
+    t = (title or "").lower()
+    if t.startswith("burst of"):     # a burst's title lists member rules; one of them is not what it is
+        return None
+    return next((txt for rx, txt in _PLAIN if _tf_re.search(rx, t)), None)
+
+
+def _who_to_ask(title, host):
+    """Who can say whether this was expected, by what the detection is about."""
+    t = (title or "").lower()
+    if any(k in t for k in ("defender", "real-time protection", "antivirus", "tamper")):
+        return "the endpoint or antivirus team"
+    if any(k in t for k in ("lsass", "mimikatz", "credential", "kerberos", "ticket", "logon", "account")):
+        return "the account owners and the domain admins"
+    if any(k in t for k in ("service", "task", "getsystem", "named pipe", "autorun", "startup")):
+        return f"the team that manages {host}"
+    if any(k in t for k in ("ransom", "lockbit", "encrypt", "shadow cop")):
+        return "the security team, today"
+    return f"whoever was signed in to {host} and IT"
+
+
+def _look_first(graph, findings, limit=6) -> list:
+    """One line per detection, with every host it was on (getsystem on Szechuan's two
+    hosts was named for the DC only)."""
+    from collections import OrderedDict
+    groups: "OrderedDict[str, list]" = OrderedDict()
+    for f in sorted(findings, key=lambda f: (-sev.rank(f.severity), f.ts or "")):
+        if (f.kind == "cross_host" or not sev.at_least(f.severity, "high")
+                or graph.before_current_name(f)):
+            continue
+        if f.severity == "critical" or _LOOK_FIRST.search(f.title or ""):
+            groups.setdefault(_clean_det(f.title), []).append(f)
+    picked = []
+    for name, fs in list(groups.items())[:limit]:
+        hosts = list(dict.fromkeys(_host_label(graph, a) for f in fs for a in (f.asset_ids or []))) or ["the host"]
+        _t = fmt_ts(min((f.ts for f in fs if f.ts), default=None))
+        when = f"{_t[:10]} {_t[11:16]} UTC" if _t else ""     # prose: to the minute, no "T"
+        worst = max(fs, key=lambda f: sev.rank(f.severity)).severity
+        name_s = name if len(name) <= 90 else name[:90].rsplit(" ", 1)[0] + "…"
+        where = ", ".join(hosts[:3]) + (f" (+{len(hosts) - 3})" if len(hosts) > 3 else "")
+        what = _plain(fs[0].title)
+        head = f"**{what[:1].upper() + what[1:]}** on {where}" if what else f"**{name_s}** on {where}"
+        picked.append(f"- {head}" + (f" (first `{when}`, {worst})" if when else f" ({worst})")
+                      + (f" — rule: {name_s}." if what else ".")
+                      + f" Ask {_who_to_ask(fs[0].title, hosts[0] if len(hosts) == 1 else 'these computers')}"
+                      " whether this was expected.")
+    return picked
+
+
 def _recommendations_md(graph, findings, assets) -> str:
     """Actionable, deterministic next steps derived from the findings (containment →
     eradication → credentials → network → patching → deeper collection → evidence)."""
@@ -2437,7 +2550,8 @@ def _recommendations_md(graph, findings, assets) -> str:
     calm = _CALM.get()
     if hot and calm:
         recs.append(("Check first", "Review these hosts first: " + ", ".join(a.label for a in hot)
-                     + ". Isolate one only if its activity turns out not to be expected."
+                     + ". If a check cannot explain what was seen, ask the security team for a "
+                     "full investigation."
                      + (" The critical finding(s) on " + ", ".join(a.label for a in crit)
                         + " need prompt review." if crit else "")))
     elif hot:
@@ -2446,8 +2560,8 @@ def _recommendations_md(graph, findings, assets) -> str:
     pers = list(dict.fromkeys(f.title for f in findings
                 if any(k in f.title.lower() for k in ("service", "persist", "task", "autorun"))))
     if pers and calm:
-        recs.append(("Services and tasks", "Verify these entries belong to known software: "
-                     + "; ".join(pers[:4]) + "."))
+        recs.append(("Services and tasks", "Ask the team that manages these computers whether "
+                     "these services and tasks were installed on purpose: " + "; ".join(pers[:4]) + "."))
     elif pers:
         recs.append(("Eradication", "Remove the malicious persistence and confirm it does "
                      "not re-create: " + "; ".join(pers[:4]) + "."))
@@ -2458,8 +2572,8 @@ def _recommendations_md(graph, findings, assets) -> str:
                      "touched — " + "; ".join(owned[:6]) + "."))
     xacct = [e for e in graph.by_type("account") if "cross_host" in (e.flags or [])]
     if xacct and calm:
-        recs.append(("Accounts", "Confirm that the accounts used on several hosts ("
-                     + ", ".join(e.label for e in xacct[:6]) + ") are expected admin or service accounts."))
+        recs.append(("Accounts", "Ask the owners of these accounts whether they used them on "
+                     "these hosts at those times: " + ", ".join(e.label for e in xacct[:6]) + "."))
     elif xacct:
         recs.append(("Credentials", "Reset and review the accounts used across multiple "
                      "hosts (" + ", ".join(e.label for e in xacct[:6]) + "); rotate tier-0 "
@@ -2468,7 +2582,7 @@ def _recommendations_md(graph, findings, assets) -> str:
     # merely-observed hashes (don't send the SOC to block a benign binary).
     kept_iocs = [i for i, r in _high_confidence_iocs(graph)[0] if r != SHARED_SOFTWARE]
     if kept_iocs and calm:
-        recs.append(("Destinations and files", "Confirm these are sanctioned: "
+        recs.append(("Destinations and files", "Confirm with IT that these are sanctioned: "
                      + ", ".join(f"`{e.label}`" for e in kept_iocs[:8]) + "."))
     elif kept_iocs:
         recs.append(("Network", "Block these indicators at the perimeter / EDR and hunt for "
@@ -2481,13 +2595,18 @@ def _recommendations_md(graph, findings, assets) -> str:
                      "full timeline on " + ", ".join(a.label for a in esc[:6]) + "."))
     elif esc:
         recs.append(("Deeper collection", "Collect memory + a full timeline (Timesketch) on "
-                     + ", ".join(a.label for a in esc[:6]) + " — malicious under broad "
-                     "collection but lacking deep forensics."))
+                     + ", ".join(a.label for a in esc[:6]) + " — these hosts had only a quick "
+                     "collection."))
     recs.append(("Evidence", "Keep the data collected for this review until the checks are closed.")
                 if calm else
                 ("Evidence preservation", "Capture disk + memory images and relevant logs for "
-                 "the confirmed-compromised hosts before remediation."))
+                 "the hosts above before remediation."))     # nothing here is "confirmed"
     out = ["## What to check\n" if calm else "## Recommendations\n"]
+    first = _look_first(graph, findings) if calm else []
+    if first:
+        out.append("**Look at these first** — each needs a short answer from the person named:\n")
+        out += first
+        out.append("\n**Then:**\n")
     out += [f"{i + 1}. **{title}** — {body}" for i, (title, body) in enumerate(recs)]
     out.append("")
     return "\n".join(out)
@@ -2626,11 +2745,10 @@ def risk_table_md(graph, *, window=None, min_severity="informational") -> str:
     # old name now sits beside a real "Identities and Attribution" section about
     # people, so the two read as the same thing when they are not.
     out = ["## Host Risk — who to focus on first\n",
-           "Endpoints ranked by risk (0-100) — severity tier sets the band "
-           "(critical 80-100, high 60-79, medium 40-59, low 20-39) so a 'critical' host "
-           "always outranks a 'high' one; finding intensity orders hosts within the band. "
-           "Cross-host findings are weighted relative to fleet size. _Why_ = the top "
-           "findings driving the score.\n",
+           # One short line: the 60-word scoring method read as noise to a manager.
+           "Hosts ranked by risk (0-100; critical 80+, high 60+, medium 40+). _Why_ = the "
+           "findings that drive the score; _needs deeper collection_ = only a quick "
+           "collection exists for that host.\n",
            # No "Next" column: it restated the same three canned strings on every row
            # (escalate / deep-done / triage), so it added width without information.
            # The recommended action belongs in the narrative's Priority actions, which
@@ -2643,10 +2761,13 @@ def risk_table_md(graph, *, window=None, min_severity="informational") -> str:
     shown = rows[:RISK_TABLE_MAX_ROWS]
     for i, r in enumerate(shown, 1):
         cov = ", ".join(r["modules"]) or "—"
-        cov += " 🔺" if r["escalate"] else (" ✓deep" if r["deep"] else "")
+        # Words, not a 🔺 that rendered as an empty box in the exports.
+        cov += " · needs deeper collection" if r["escalate"] else (" · deep collection done" if r["deep"] else "")
         t = r["by_severity"]
         chm = f"{t.get('critical',0)}/{t.get('high',0)}/{t.get('medium',0)}"
-        why = (r["why"] or "").replace("|", "／")[:140]
+        why = (r["why"] or "").replace("|", "／")
+        if len(why) > 140:                 # at a word, not "Certi"
+            why = why[:140].rsplit(" ", 1)[0].rstrip(" —-,;:(") + "…"
         out.append(f"| {i} | **{r['host']}** | {r['risk_score']} | {r['severity']} | "
                    f"{chm} | {why} | {cov} |")
     if len(rows) > RISK_TABLE_MAX_ROWS:
@@ -2671,11 +2792,16 @@ _ASSESS_TACTICS = [
      ("lsass", "mimikatz", "credential", "ntds", "sam dump", "password dump", "dumper",
       "rubeus", "kerberos", "dcsync", "secretsdump", "hashdump", "wdigest", "certipy",
       "krbrelay", "petitpotam", "safetykatz", "sharpdump", "seatbelt")),
+    # getsystem is privilege escalation, not persistence: it was filed as "established
+    # persistence" on Szechuan because its rule title says "Service Installation".
+    ("Privilege Escalation",
+     ("getsystem", "privilege escalation", "elevated system shell", "token manipulation",
+      "bypass uac", "uac bypass", "named pipe impersonation")),
     ("Defense Evasion",
      ("log file cleared", "eventlog cleared", "disable", "bypass", "amsi", "etw",
       "defender", "real-time protection", "threat detection", "tamper", "uac",
-      "renamed", "masquerad", "rename of", "exploitation framework", "hacktool",
-      "relevant file paths", "antivirus")),
+      "renamed binary", "renamed file", "masquerad", "rename of", "exploitation framework",
+      "hacktool", "relevant file paths", "antivirus")),
     ("Discovery",
      ("discovery", "recon", "whoami", "nltest", "enumerat", "adfind", "bloodhound",
       "sharphound", "ldap", "net group", "ip scanner", "epmap", "powerscan")),
@@ -2705,6 +2831,7 @@ _TACTIC_VERB = {
     "Persistence": "established persistence",
     "Command & Control": "established command-and-control",
     "Exfiltration / Tooling": "staged tooling or data for exfiltration",
+    "Privilege Escalation": "escalated privileges",
 }
 _TACTIC_SHORT = {
     "Execution": "code execution", "Process Injection": "process injection",
@@ -2712,6 +2839,7 @@ _TACTIC_SHORT = {
     "Discovery": "reconnaissance", "Lateral Movement": "lateral movement",
     "Persistence": "persistence", "Command & Control": "command-and-control",
     "Exfiltration / Tooling": "exfiltration tooling",
+    "Privilege Escalation": "privilege escalation",
 }
 
 
@@ -2726,6 +2854,7 @@ _TACTIC_CALM = {
     "Discovery": "discovery commands", "Lateral Movement": "accounts or files seen on several hosts",
     "Persistence": "persistence-like changes", "Command & Control": "remote-access or outbound connections",
     "Exfiltration / Tooling": "archiving or file-transfer tools",
+    "Privilege Escalation": "privilege changes",
 }
 
 
@@ -2755,6 +2884,15 @@ def _clean_det(title: str) -> str:
     return t.strip().strip("'\"").rstrip(".")
 
 
+def _kw_in(w, text):
+    """A keyword in a title. Short ones (etw, uac, iex, rdp, sam) as whole words: "etw"
+    matched "between", which filed "NTLMv1 Logon Between Client and Server" as defense
+    evasion."""
+    if len(w.strip()) > 4:
+        return w in text
+    return _tf_re.search(r"(?<![a-z0-9])" + _tf_re.escape(w.strip()) + r"(?![a-z0-9])", text) is not None
+
+
 def _host_tactics(findings, host_id) -> dict:
     """{tactic-label: {detection names}} for one host — by adversary objective."""
     buckets: dict = {}
@@ -2763,7 +2901,7 @@ def _host_tactics(findings, host_id) -> dict:
             continue
         tl = f.title.lower()
         for label, kws in _ASSESS_TACTICS:   # first (highest-priority) tactic wins — one bucket
-            if any(w in tl for w in kws) or (label == "Lateral Movement" and f.kind == "cross_host"):
+            if any(_kw_in(w, tl) for w in kws) or (label == "Lateral Movement" and f.kind == "cross_host"):
                 buckets.setdefault(label, set()).add(_clean_det(f.title))
                 break
     return buckets
@@ -2781,7 +2919,13 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
         if not af:
             continue
         tac = _host_tactics(findings, a.id)
-        ts_list = sorted(f.ts for f in af if f.ts)
+        # The host's OWN first finding. A cross-host row starts where the shared account
+        # was first seen anywhere, which put three APT29 hosts at the same minute; rows
+        # logged under an earlier machine name (image/setup) opened the story two days
+        # early on Szechuan. Either is used only when the host has nothing else.
+        own = [f for f in af if f.ts and f.kind != "cross_host"
+               and not graph.before_current_name(f)] or [f for f in af if f.ts]
+        ts_list = sorted(fmt_ts(f.ts) for f in own)
         prof.append({"host": a.label, "sev": a.severity,
                      "risk": int(a.attrs.get("risk_score") or 0),
                      "tactics": [l for l in order if l in tac], "tac_map": tac,
@@ -2845,7 +2989,8 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
                    + f"{_tac_nouns(worst['tactics'][:5])}.")
 
     # 4. reconstructed progression by host — deeper detail for the malicious ones
-    out.append("\n**Activity by host:**" if calm else "\n**Reconstructed progression:**")
+    # The blank line after the label: without it markdown ran every host into one paragraph.
+    out.append(("\n**Activity by host:**" if calm else "\n**Reconstructed progression:**") + "\n")
     verbs = _TACTIC_CALM if calm else _TACTIC_VERB
     for p in chrono:
         when = f"`{p['first']}` — " if p['first'] else ""
@@ -2858,8 +3003,10 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
         if calm:     # what was seen, then who can say whether it was expected
             out.append(f"- {when}**{p['host']}** ({p['sev']}): {body[:1].upper() + body[1:]} — worth "
                        f"checking with its user or IT whether this was expected.")
-        else:
+        elif sev.at_least(p['sev'], "high") or p['risk'] >= 60:
             out.append(f"- {when}**{p['host']}** ({p['sev']}): the adversary {body}.")
+        else:                # a noun list: "the adversary credential theft." had no verb
+            out.append(f"- {when}**{p['host']}** ({p['sev']}): activity included {body}.")
     out.append("")
     return "\n".join(out)
 
@@ -2873,7 +3020,8 @@ def _ioc_source_label(graph, ioc):
         return None
     sn = (ioc.attrs or {}).get("source_name")
     if sn:
-        return str(sn).replace("\\", "/").rsplit("/", 1)[-1] or str(sn)
+        base = str(sn).replace("\\", "/").rsplit("/", 1)[-1] or str(sn)
+        return re.sub(r"\s*\(\d+\)$", "", base)          # "sdelete64.exe (4140)": the pid is noise
     for r in graph.relationships:
         other = r.src if r.dst == ioc.id else (r.dst if r.src == ioc.id else None)
         if not other:
@@ -3073,6 +3221,7 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
         names = "; ".join(f.title for f in undated[:8]) + (" …" if len(undated) > 8 else "")
         out.append(f"\n_Undated: {len(undated)} high/critical finding(s) carry no timestamp "
                    f"and are not placed above — {names}._\n")
+    out.append("")     # a heading straight after a list line merged into it in markdown
     return "\n".join(out)
 
 
@@ -3119,8 +3268,10 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
         # bullet list had that the narrative does not reliably state — the shared
         # hash COUNT — and attach it to the IOC appendix that holds them.
         if shared_hashes:
-            out.append(f"_{len(shared_hashes)} file hash(es) are shared across hosts "
-                       f"(tool reuse / lateral transfer) — listed in the IOC appendix below._\n")
+            # No pointer to an "IOC appendix": there often is none (APT29 Day 1).
+            out.append(f"_{len(shared_hashes)} file hash(es) are seen on more than one host "
+                       + ("(the same tools or copies on several hosts)" if _CALM.get() else
+                          "(tool reuse / lateral transfer)") + "._\n")
     elif xh or shared_hashes:
         out.append("## Cross-Host Correlation\n")
         from collections import Counter
@@ -3129,7 +3280,7 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
         if shared_hashes:
             out.append(f"- {len(shared_hashes)} file hash(es) shared across hosts "
                        + ("(the same tools or copies on several hosts)" if _CALM.get() else
-                          "(tool reuse / lateral transfer)") + " — full hashes in the IOC appendix")
+                          "(tool reuse / lateral transfer)"))
         out.append("")
 
     # ---- analyst validations (Timeline triage) ------------------------
@@ -3181,9 +3332,12 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
                        f"{_IOC_REASON_TEXT.get(reason, reason)} | {hosts} | {xh_cell} |")
         out.append("")
     if shared:
-        out.append("### Shared across hosts — review, not confirmed malicious\n")
-        out.append("_These binaries are on several hosts but nothing flagged them as malicious. "
-                   "Confirm they are sanctioned software; they are NOT in the block list._\n")
+        # Its own section when there is no indicator table above it: as a "###" it sat
+        # under the Timeline in the table of contents.
+        out.append(("###" if kept_iocs else "##") + " Shared across hosts — review, not confirmed malicious\n")
+        out.append("_These files are on several hosts and no detection names their hash. "
+                   + ("Confirm with IT that they are sanctioned software._\n" if calm else
+                      "Confirm they are sanctioned software; they are not in the indicator list above._\n"))
         out.append(", ".join(f"`{i.label}` ({_ioc_source_label(graph, i) or '?'}; "
                              f"{len(_assets_of(i))} hosts)" for i, _ in shared[:15])
                    + (f" … and {len(shared) - 15} more" if len(shared) > 15 else "") + "\n")

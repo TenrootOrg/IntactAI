@@ -260,6 +260,14 @@ def _real_llm(system_prompt: str, user_message: str, *, run_id=None,
     # injection-looking strings out of what it reads (see injection.py).
     system_prompt = injection.SYSTEM_NOTE + "\n\n" + (system_prompt or "")
     user_message, _inj = injection.guard(user_message, run_id=run_id)
+    # Passwords typed on command lines stay in the evidence, not in what the model
+    # reads: it quoted one back into a report six times (secret_args.py).
+    from .secret_args import hide as _hide_secrets
+    user_message, _n_secret = _hide_secrets(user_message)
+    if _n_secret:
+        _case_event(run_id, "LLM input · passwords hidden", "info",
+                    f"{_n_secret} password(s) typed on command lines were replaced by "
+                    "<password hidden> before the call")
     if _inj:
         _case_event(run_id, "LLM input · prompt-injection text withheld", "warning",
                     f"{len(_inj)} evidence string(s) addressed to an AI model were replaced "
@@ -1916,10 +1924,30 @@ ESTIMATES_RULE = (
     "`automated_estimates` in the data are a second model's probabilities, NOT analyst "
     "verdicts: an analyst verdict always overrides them. Where you discuss a finding or "
     "identity listed there, state its estimate in brackets, e.g. '(automated estimate: "
-    "likely malicious, 0.87)' or '(automated estimate: 0.57 likely compromised)'. In the "
-    "summary, name the findings estimated likely malicious that no analyst has reviewed "
-    "yet. Say nothing about estimates for findings or identities that are not listed "
-    "there. Never write 'confirmed' for an estimate.")
+    "likely malicious, 0.87)' or '(automated estimate: 0.57 likely compromised)' -- once, "
+    "where that finding is described, not again in every paragraph. In the summary, say how "
+    "many findings are estimated likely malicious with no analyst review yet, and name at "
+    "most three of them. Say nothing about estimates for findings or identities that are not "
+    "listed there. Never write 'confirmed' for an estimate.")
+
+
+# 2026-12-01 review of IR and Threat Hunting reports on three cases: a 275-word summary
+# listing 25 detections, 74 microsecond timestamps in prose, SIDs and logon IDs in
+# running text, internal words ("deterministic", "corroborated"), and a PsExec password
+# quoted back in the next steps. Added after the report prompt; it changes how the
+# analysis reads, not what it concludes.
+READABILITY_RULE = (
+    "WRITE FOR PEOPLE. The Executive Summary is at most 150 words: what happened, how sure "
+    "you are, what to do first. Do not list detections or finding numbers there; name at "
+    "most three items, and never one your own analysis judges likely normal. In 'What "
+    "happened', one short paragraph per stage and at most about 600 words in all; detail "
+    "belongs in Key Findings. In prose write times to the minute "
+    "('2020-09-19 03:21 UTC'); full timestamps belong in the Key Findings evidence. Keep "
+    "SIDs, logon IDs, GUIDs, process IDs and base64 out of prose. Do not use the words "
+    "'deterministic', 'corroborated', 'graph', 'payload' or 'supplied': say 'the evidence' "
+    "and 'the automatic assessment'. Never repeat a password or key from the evidence; "
+    "write '<password hidden>'. Do not mention an account, host or tool you have not "
+    "introduced.")
 
 
 def _scope_max_severity(graph, window, min_severity) -> str | None:
@@ -2143,7 +2171,7 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
         body = json.dumps(_with_decoded(p))
         if mask:
             body = _apply_mask(body, mask)
-        sys_p = _family_skills(PHASE_SYSTEM_PROMPT, graph) + "\n\n" + WEIGHTING_RULE
+        sys_p = _family_skills(PHASE_SYSTEM_PROMPT, graph) + "\n\n" + WEIGHTING_RULE + "\n\n" + READABILITY_RULE
         if (analyst or {}).get("automated_estimates"):
             sys_p = sys_p + "\n\n" + ESTIMATES_RULE
         if master_prompt:
@@ -2387,6 +2415,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
                         mask._ner_skip = set()
             system = _family_skills(SYNTHESIS_SYSTEM_PROMPT if altitude == "macro"
                                     else REPORT_SYSTEM_PROMPT_FOCUSED, graph, final=True) + "\n\n" + WEIGHTING_RULE
+            system += "\n\n" + READABILITY_RULE
             if altitude == "macro" and _zt and any((_phase_out.get(z["n"]) or {}).get("error")
                                                    for z in render.analysable(_zt)):
                 system += ("\n\nSome phases carry `not_analysed` instead of an analysis: the "
@@ -2494,8 +2523,10 @@ def generate_report(graph, *, window=None, min_severity="informational",
                 log_event=lambda t, lvl, msg: _case_event(run_id, t, lvl, msg))
             if _bad_c:
                 gnote += ("\n\n> ⚠️ **Grounding check (decision model):** these statements could not be "
-                          "matched to the case evidence — verify before relying on them:\n"
-                          + "".join(f"> - {c}\n" for c in _bad_c))
+                          "matched to the case evidence — verify before relying on them:\n>\n"
+                          + "".join(f"> - {c}\n" for c in _bad_c) + "\n")
+                # The ">" line before the list and the blank line after: without them the
+                # "- " showed as text and the next paragraph was pulled into the box.
             # In a segmented report the phases carry their own timelines, so the
             # case-wide one is scoped to what they did NOT cover.
             _tl_kw = {}

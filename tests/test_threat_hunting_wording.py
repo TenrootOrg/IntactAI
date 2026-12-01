@@ -82,5 +82,33 @@ class ThreatHuntingWording(unittest.TestCase):
         self.assertIn("the adversary", render.report(graph()))
 
 
+class TemplateFixes(unittest.TestCase):
+    """2026-12-01 review cycles on three cases (IR and Threat Hunting)."""
+
+    def test_short_stage_keywords_match_whole_words(self):
+        """"etw" was found in "between" and filed an NTLMv1 notice as defense evasion."""
+        self.assertFalse(render._kw_in("etw", "ntlmv1 logon between client and server"))
+        self.assertTrue(render._kw_in("etw", "etw provider disabled"))
+        self.assertTrue(render._kw_in("defender", "windows defender real-time protection disabled"))
+
+    def test_look_first_says_what_happened_and_whom_to_ask(self):
+        md = report(True)
+        first = md.split("**Look at these first**")[1].split("**Then:**")[0]
+        self.assertIn("a program read the memory that holds passwords".capitalize(), first)
+        self.assertIn("rule: T1059.001-Mimikatz Execution via PowerShell", first)
+        self.assertIn("Ask ", first)
+
+    def test_the_assessment_names_each_item_once(self):
+        for calm in (False, True):
+            line = next(l for l in report(calm).splitlines() if l.startswith("**Assessment:**"))
+            self.assertEqual(1, line.count("Account 'corp\\admin' used"), line)
+            self.assertNotIn(" -- ", line)
+
+    def test_host_lists_render_as_lists(self):
+        for calm, label in ((False, "**Reconstructed progression:**"), (True, "**Activity by host:**")):
+            md = report(calm)
+            self.assertIn(label + "\n\n- ", md)
+
+
 if __name__ == "__main__":
     unittest.main()

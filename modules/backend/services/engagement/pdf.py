@@ -140,6 +140,9 @@ def _extract_cover_meta(md: str) -> dict:
     m = _SEVERITY_RE.search(md)
     if m:
         out['severity'] = m.group('severity').strip()
+    # A Threat Hunting case (fusion/case_mode.py) titles its report this way; its
+    # cover said "Incident Response" over a routine review until 2026-12-01.
+    out['hunt'] = bool(re.search(r'^#+\s+Threat Hunting Review\s+—', md, re.MULTILINE))
     return out
 
 
@@ -617,7 +620,7 @@ def _build_html(md_body: str, meta: dict, source_run_id: str, customer_logo: str
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>{_html_escape('Incident Response Report — ' + (meta.get('customer') or meta['name']))}</title>
+  <title>{_html_escape(('Threat Hunting Report — ' if meta.get('hunt') else 'Incident Response Report — ') + (meta.get('customer') or meta['name']))}</title>
   <style>{css}
   img[alt] {{ max-width: 100%; max-height: 18cm; border: 1px solid #d0d7de; border-radius: 4px; margin: 4pt 0; }}
   </style>
@@ -629,8 +632,8 @@ def _build_html(md_body: str, meta: dict, source_run_id: str, customer_logo: str
       {f'<div class="sep"></div><img src="{_html_escape(cust_logo)}" alt="Customer">' if cust_logo else ''}
     </div>
     <div class="tlp-badge">TLP:{_html_escape(meta['tlp'])}</div>
-    <h1>Engagement Report<br><span class="accent">{_html_escape(meta['name'])}</span></h1>
-    <p class="subtitle">Incident Response Engagement Deliverable — multi-environment forensic write-up prepared by the Intact.AI engagement builder, reviewed by the operator who ran the source workflows.</p>
+    <h1>{'Threat Hunting Report' if meta.get('hunt') else 'Engagement Report'}<br><span class="accent">{_html_escape(meta['name'])}</span></h1>
+    <p class="subtitle">{'Threat Hunting Deliverable — a routine review of the collected environments, prepared by the Intact.AI engagement builder.' if meta.get('hunt') else 'Incident Response Engagement Deliverable — multi-environment forensic write-up prepared by the Intact.AI engagement builder.'}</p>
     <div class="meta-grid">
       <div class="meta-row"><div class="meta-label">Classification</div><div class="meta-value">TLP:{_html_escape(meta['tlp'])}</div></div>
       {f'<div class="meta-row"><div class="meta-label">Prepared for</div><div class="meta-value">{_html_escape(meta["customer"])}</div></div>' if meta.get('customer') else ''}
@@ -705,10 +708,31 @@ def _html_escape(s) -> str:
     )
 
 
+# The report's own tags are for the console (the store reads "_Narrative by live LLM"
+# to tell an AI report from a template one), not for a customer: a review of the
+# exports on 2026-12-01 flagged "fact tables deterministic", "Report detail: explicit"
+# and "Entities correlated" as machine words. Reworded in the exported copy only.
+_CUSTOMER_WORDS = (
+    (re.compile(r"^_Report detail: \*\*\w+\*\* \([^)]*\)\._\s*$", re.M), ""),
+    (re.compile(r"_Narrative by live LLM; fact tables deterministic\._"),
+     "_Narrative written with AI; tables generated from the evidence._"),
+    (re.compile(r"_Narrative by live LLM"), "_Narrative written with AI"),
+    (re.compile(r"_Deterministic report — "), "_Automatic report (no AI used) — "),
+    (re.compile(r"^\| \*\*Entities correlated\*\* \|.*\n", re.M), ""),
+)
+
+
+def _customer_wording(md: str) -> str:
+    for rx, repl in _CUSTOMER_WORDS:
+        md = rx.sub(repl, md)
+    return md
+
+
 def render_engagement_html(markdown_text: str, run_id: str, logo_b64: str = '') -> str:
     """The same branded document as the PDF, as one self-contained HTML file —
     pictures and logos embedded (data: URLs), opens offline in any browser."""
     meta = _extract_cover_meta(markdown_text)
+    markdown_text = _customer_wording(markdown_text)
     body = "## Table of Contents {.toc-heading}\n\n[TOC]\n\n" + _strip_cover_from_md(markdown_text)
     html = _build_html(body, meta, run_id, customer_logo=logo_b64)
     return _screen_layout(html)
@@ -755,13 +779,45 @@ def _screen_layout(html: str) -> str:
     if m:
         toc = re.sub(r'<li><a href="#table-of-contents">.*?</a></li>\s*', "", m.group(1), count=1)
         body = body[:m.start()] + body[m.end():]
-    body = body.replace("<table>", '<div class="rp-tw"><table>').replace("</table>", "</table></div>")
+    body = _TABLE.sub(lambda m: '<div class="rp-tw">' + _label_cells(m.group(0)) + "</div>", body)
+    body = _LONG_CODE.sub(_fold_code, body)
+    body = _TS_CODE.sub(r'<code class="rp-ts">\1</code>', body)
     nav = (f'<nav class="rp-nav" aria-label="Contents"><div class="rp-nav-title">Contents</div>{toc}</nav>'
            if toc else "")
     shell = (f'\n<div class="rp-progress" aria-hidden="true"></div>\n'
              f'<div class="rp-shell{"" if toc else " rp-solo"}">{nav}<main class="rp-main">{body}</main></div>\n'
              f'{_SCREEN_JS}\n')
     return (head + sep + shell + end + tail).replace("</head>", _SCREEN_CSS + "\n</head>", 1)
+
+
+_TABLE = re.compile(r"<table>.*?</table>", re.S)
+_TS_CODE = re.compile(r"<code>(\d{4}-\d\d-\d\d[T ][\d:.]+Z?(?: UTC)?)</code>")
+_LONG_CODE = re.compile(r"<code>([^<]{360,})</code>")
+
+
+def _label_cells(table):
+    """Each cell carries its column name, so a phone can show a row as a card: the
+    Host Risk table showed only #/Host/Risk on a 390px screen, the rest cut off."""
+    heads = [re.sub(r"<[^>]+>", "", h).strip() for h in re.findall(r"<th[^>]*>(.*?)</th>", table, re.S)]
+    if not heads:
+        return table
+
+    import html as _h
+
+    def row(m):
+        cells = iter(heads)
+        return re.sub(r"<td(?=[\s>])", lambda _c: f'<td data-label="{_h.escape(next(cells, ""))}"', m.group(0))
+    return re.sub(r"<tr>.*?</tr>", row, table, flags=re.S)
+
+
+def _fold_code(m):
+    """A whole encoded PowerShell block is kept (it is evidence), folded: the first
+    part shows, the rest opens on a click. One row filled several phone screens."""
+    import html as _h
+    full = _h.unescape(m.group(1))
+    return (f'<details class="rp-ev"><summary><code>{_h.escape(full[:160])}</code>'
+            f'<span class="rp-more">… show all ({len(full):,} characters)</span></summary>'
+            f'<code class="rp-full">{m.group(1)}</code></details>')
 
 
 _SCREEN_JS = """<script>
@@ -929,6 +985,21 @@ _SCREEN_CSS = """<style>
   .rp-main hr + p { font-size: 12.5px; line-height: 1.5; color: var(--muted); text-align: center; }
   .rp-main em { color: inherit; }
 
+  .rp-ts { white-space: nowrap; }
+  .rp-ev { margin: 2px 0; }
+  .rp-ev summary { cursor: pointer; list-style: none; }
+  .rp-ev summary::-webkit-details-marker { display: none; }
+  .rp-more { color: var(--info); font-size: .8em; margin-left: 4px; white-space: nowrap; }
+  .rp-ev[open] summary { display: none; }
+  .rp-full { display: block; white-space: pre-wrap; word-break: break-all; }
+  @media (max-width: 600px) {
+    .rp-tw table, .rp-tw tbody, .rp-tw tr, .rp-tw td { display: block; width: auto; }
+    .rp-tw thead { display: none; }
+    .rp-tw tr { padding: 10px 12px; border-bottom: 1px solid var(--bd); }
+    .rp-tw td { border: none; padding: 2px 0; text-align: left !important; }
+    .rp-tw td[data-label]::before { content: attr(data-label); display: block; font-size: 11px;
+      letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-top: 6px; }
+  }
   @media (max-width: 980px) {
     html, body { font-size: 15px; }
     .cover { padding: 40px 22px 28px; }
@@ -1000,6 +1071,7 @@ def render_engagement_pdf(markdown_text: str, run_id: str, logo_b64: str = '') -
     look. Empty string = Tenroot logo only."""
     from weasyprint import HTML  # heavy import — defer
     meta = _extract_cover_meta(markdown_text)
+    markdown_text = _customer_wording(markdown_text)
     body = _strip_cover_from_md(markdown_text)
     # Inject a clickable Table of Contents right after the cover page.
     # The markdown.extensions.toc extension expands the `[TOC]` marker

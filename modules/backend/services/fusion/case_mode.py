@@ -33,8 +33,17 @@ HUNT_RULE = (
     "and specific. Ordinary administration, software installs and updates, and security or "
     "management tools' own activity are normal unless something specific says otherwise. "
     "For each item you raise give: what was seen, why it could matter, why it could be "
-    "normal, and what to check and with whom. Anything critical is still said plainly. Say "
-    "the environment looks healthy when nothing stands out.")
+    "normal, and what to check and with whom -- a named person or team: the account owner, "
+    "the domain admins, the endpoint or antivirus team, the team that manages that server, "
+    "or whoever was signed in. Write an automated estimate as '(automated estimate: 0.87)', "
+    "without the words 'likely malicious' or 'likely compromised'. Mention security testing "
+    "at most once, as one question to ask, never as the likely explanation: testing tools "
+    "installed earlier on a host are not evidence that later activity was a test. Calm "
+    "wording is not a benign verdict -- for a strong item write e.g. 'If nobody on your side "
+    "ran a test on <host> between <start> and <end>, treat this as urgent.' Anything "
+    "critical is still said plainly. In Recommended Next Steps lead with what to check and "
+    "whom to ask; containment only as 'if this was not expected'. Say the environment looks "
+    "healthy when nothing stands out.")
 
 TITLE_IR = "# Incident Case Report — "
 TITLE_HUNT = "# Threat Hunting Review — "

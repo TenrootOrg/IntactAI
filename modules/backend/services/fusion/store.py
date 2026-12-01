@@ -21,6 +21,7 @@ from . import report_history as _rh
 from .schema import FusionGraph
 from . import correlate, llm_sim, keys, render, budget
 from . import case_mode as _mode
+from .secret_args import hide as _hide_secrets
 from .mappers import map_memory, map_agentic, map_timesketch, map_cloud
 from .mappers.agentic import SUPPORTED_ARTIFACTS, _artifact_base
 
@@ -2883,6 +2884,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                     max_entities=llm_ent, budget_chars=llm_chars, max_output_tokens=llm_out,
                     detail="explicit", max_identities=llm_ident)
             report = _mode.titled(report, d)
+            report = _hide_secrets(report)[0]   # passwords on command lines (secret_args.py)
             if _offline:
                 report = _offline_tag(report, _offline)
         except Exception as _e:                               # noqa: BLE001
@@ -5308,6 +5310,7 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
                 max_output_tokens=llm_out, detail="explicit", max_identities=llm_ident,
                 should_continue=(lambda: _generation_is_current(case_id, gen_id)))
         report = _mode.titled(report, d)
+        report = _hide_secrets(report)[0]       # passwords on command lines (secret_args.py)
         if offline:
             report = _offline_tag(report, offline)
         if will_narrate:
