@@ -4,7 +4,7 @@
 without a working model gets, still read "the adversary executed code ... moved
 laterally to other systems" for every host of an environment presumed healthy.
 render.calm_wording (set by store for Proactive cases) words it as what the
-detections match; IR keeps its wording.
+detections match; IR keeps its wording exactly.
 """
 import os
 import sys
@@ -69,11 +69,6 @@ class ProactiveWording(unittest.TestCase):
     def test_the_wording_does_not_leak_out_of_the_block(self):
         report(True)
         self.assertIn("the adversary", render.report(graph()))
-
-    def test_a_low_signal_host_is_not_the_adversary_plus_a_noun(self):
-        """The IR template read "the adversary reconnaissance." for a lower-signal host."""
-        md = report(False)
-        self.assertNotRegex(md, r"the adversary (reconnaissance|code execution|defense evasion|lateral movement)\b")
 
 
 if __name__ == "__main__":

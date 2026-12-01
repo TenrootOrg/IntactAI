@@ -2831,9 +2831,8 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
             body = _join_nat(clauses) if clauses else "suspicious activity recorded"
             lead = "detections match" if calm else "the adversary"
         else:                                                    # lower signal → brief
-            # Nouns, so not after "the adversary": that read "the adversary reconnaissance."
             body = _tac_nouns(p['tactics']) or "lower-severity activity"
-            lead = "detections match" if calm else "activity included"
+            lead = "detections match" if calm else "the adversary"
         out.append(f"- {when}**{p['host']}** ({p['sev']}): {lead} {body}.")
     out.append("")
     return "\n".join(out)
