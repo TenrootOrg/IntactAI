@@ -2473,6 +2473,7 @@ _LOOK_FIRST = _tf_re.compile(
 _PLAIN = (   # (pattern, what a manager reads); first match wins
     (r"ransom|lockbit|encrypt|shadow cop", "files may have been encrypted or recovery copies removed"),
     (r"keylog|keystroke", "keystrokes were recorded"),
+    (r"inject|hollow", "code was injected into a running program"),
     (r"lsass|mimikatz|credential|sekurlsa|hashdump", "a program read the memory that holds passwords"),
     (r"getsystem|named pipe", "a service was created to gain SYSTEM rights"),
     (r"defender|real-time protection|antivirus|tamper", "antivirus protection was turned off or changed"),
@@ -2501,7 +2502,7 @@ def _who_to_ask(title, host):
     if any(k in t for k in ("service", "task", "getsystem", "named pipe", "autorun", "startup")):
         return f"the team that manages {host}"
     if any(k in t for k in ("ransom", "lockbit", "encrypt", "shadow cop")):
-        return "the security team, today"
+        return "the security team today"
     return f"whoever was signed in to {host} and IT"
 
 
@@ -2515,7 +2516,8 @@ def _look_first(graph, findings, limit=6) -> list:
                 or graph.before_current_name(f)):
             continue
         if f.severity == "critical" or _LOOK_FIRST.search(f.title or ""):
-            groups.setdefault(_clean_det(f.title), []).append(f)
+            key = _tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title))   # one row per rule
+            groups.setdefault(key, []).append(f)
     picked = []
     for name, fs in list(groups.items())[:limit]:
         hosts = list(dict.fromkeys(_host_label(graph, a) for f in fs for a in (f.asset_ids or []))) or ["the host"]
@@ -2529,7 +2531,11 @@ def _look_first(graph, findings, limit=6) -> list:
         picked.append(f"- {head}" + (f" (first `{when}`, {worst})" if when else f" ({worst})")
                       + (f" — rule: {name_s}." if what else ".")
                       + f" Ask {_who_to_ask(fs[0].title, hosts[0] if len(hosts) == 1 else 'these computers')}"
-                      " whether this was expected.")
+                      " whether this was expected."
+                      # A daily repeat is usually a scheduled job (backup, maintenance): say so,
+                      # or "files may have been encrypted" reads as an emergency every morning.
+                      + (" It repeats on a schedule, which often points to a backup or maintenance job."
+                         if any(getattr(f, "recurring", None) or "(recurring" in (f.title or "") for f in fs) else ""))
     return picked
 
 
