@@ -3278,7 +3278,8 @@ def _limitations_md(graph, assets, findings, *, window=None,
         lines.append(f"- **{_n_logged} finding(s) come from event logs recorded under another "
                      f"computer name** ({', '.join(_logged[:4])}{'…' if len(_logged) > 4 else ''}). "
                      "These are usually an earlier name of the same machine, or of the image it "
-                     "was built from; confirm before attributing them to this incident.")
+                     "was built from; confirm before attributing them to this "
+                     + ("review." if _CALM.get() else "incident."))
     for a in assets or []:
         try:
             prev = [h for h in ((a.attrs or {}).get("name_history") or []) if h.get("previous")]
@@ -3293,7 +3294,8 @@ def _limitations_md(graph, assets, findings, *, window=None,
             lines.append(f"- **{a.label}** was previously recorded as {names}. "
                          + (f"**{n_before} of its detection(s) predate its current name** and are "
                             "listed after current activity; they usually come from the image the "
-                            "machine was built from, not from this incident."
+                            "machine was built from, not from this "
+                            + ("review." if _CALM.get() else "incident.")
                             if n_before else "None of its findings predate its current name."))
         except Exception:                                     # noqa: BLE001
             continue

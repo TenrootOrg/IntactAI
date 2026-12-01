@@ -54,7 +54,7 @@ class ThreatHuntingWording(unittest.TestCase):
 
     def test_threat_hunting_never_says_the_adversary(self):
         md = report(True)
-        for alarm in ("the adversary", "The adversary", "attacker activity", "course of the intrusion",
+        for alarm in ("the adversary", "The adversary", "attacker activity", "course of the intrusion", "this incident",
                       "focal point of the compromise", "before the adversary consolidates"):
             self.assertNotIn(alarm, md)
         self.assertIn("findings that need review", md)
