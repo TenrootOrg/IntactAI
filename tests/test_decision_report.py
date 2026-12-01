@@ -131,7 +131,7 @@ class ReportModel(unittest.TestCase):
         src = open(os.path.join(_ROOT, "modules/backend/services/fusion/store.py"), encoding="utf-8").read()
         body = src.split("def regenerate_report(")[1].split("\ndef ")[0]
         self.assertLess(body.index("_dm.wait_idle(case_id, _dm.report_wait_seconds())"),
-                        body.index("d = get_case(case_id)\n    g = load_graph(case_id)"))    # waits, THEN reads the case
+                        body.index("d = get_case(case_id)\n"))    # waits, THEN reads the case
         self.assertIn("estimates=_estimates", body)
         logs = []
         with mock.patch.object(store, "log_case_event", lambda cid, a, s, d="", **k: logs.append((a, d))), \

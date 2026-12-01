@@ -5305,7 +5305,9 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
         except Exception:                                    # noqa: BLE001 — never a failed report
             _dm_wait = None
     d = get_case(case_id)
-    g = load_graph(case_id)
+    # No load_graph() here: view_graph() below loads the graph itself, and a second,
+    # unused copy cost ~1 GB on a 142k-entity case -- the report step peaked at
+    # 3.1 GB on the 2026-12-01 stress test while the report itself took 10 MB.
     # The SELECTED scope's window: this report describes that slice of the case,
     # and is stored with the scope it was written for. The id is captured HERE, at
     # the start, because the run takes minutes and the operator is free to go and

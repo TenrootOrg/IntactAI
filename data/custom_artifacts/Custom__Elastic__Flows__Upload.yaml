@@ -42,7 +42,17 @@ sources:
                  })
           })
 
-      - SELECT * FROM elastic_upload(
+      # One small row per bulk, not Elasticsearch's whole answer: that answer has a
+      # status line for every document, and Velociraptor keeps every row this query
+      # returns as the artifact's log. A 69-host import wrote 4.4 GB of it in a day
+      # and filled the disk (2026-12-01). The documents still go to Elasticsearch
+      # exactly as before; Rejected and FirstError show what it refused.
+      - SELECT StatusCode,
+               Response.errors AS Errors,
+               len(list=Response.items) AS Documents,
+               len(list=filter(list=Response.items, condition="x=>x.index.status >= 300")) AS Rejected,
+               filter(list=Response.items, condition="x=>x.index.status >= 300")[0].index.error.reason AS FirstError
+        FROM elastic_upload(
             query=documents,
             addresses=["http://intact_elasticsearch:9200"],
             index="velociraptor",
