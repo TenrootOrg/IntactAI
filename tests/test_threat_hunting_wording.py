@@ -1,10 +1,10 @@
-"""A Proactive review's report without the AI does not say "the adversary".
+"""A Threat Hunting report without the AI does not say "the adversary".
 
-2026-12-01: Proactive mode steered only the AI. The template report, which a box
-without a working model gets, still read "the adversary executed code ... moved
+2026-12-01: the mode (then "Proactive") steered only the AI. The template report, which
+a box without a working model gets, still read "the adversary executed code ... moved
 laterally to other systems" for every host of an environment presumed healthy.
-render.calm_wording (set by store for Proactive cases) words it as what the
-detections match; IR keeps its wording exactly.
+render.calm_wording (set by store for Threat Hunting cases) says what was seen and who
+could confirm it; severities and IR's wording stay exactly as they were.
 """
 import os
 import sys
@@ -46,21 +46,32 @@ def report(calm):
         return render.report(graph())
 
 
-class ProactiveWording(unittest.TestCase):
+class ThreatHuntingWording(unittest.TestCase):
     def test_ir_keeps_the_incident_wording(self):
         md = report(False)
         self.assertIn("the adversary", md)
         self.assertIn("corroborated attacker activity", md)
 
-    def test_proactive_never_says_the_adversary(self):
+    def test_threat_hunting_never_says_the_adversary(self):
         md = report(True)
         for alarm in ("the adversary", "The adversary", "attacker activity", "course of the intrusion",
                       "focal point of the compromise", "before the adversary consolidates"):
             self.assertNotIn(alarm, md)
         self.assertIn("findings that need review", md)
-        self.assertIn("detections match", md)
+        self.assertIn("worth checking with its user or IT whether this was expected", md)
+        for heading in ("## Activity Assessment", "## What to check"):
+            self.assertIn(heading, md)
+        for alarm in ("## Attack Assessment", "## Recommendations", "Isolate the most-affected",
+                      "Remove the malicious persistence", "Block these indicators"):
+            self.assertNotIn(alarm, md)
 
-    def test_proactive_still_names_every_detection(self):
+    def test_the_severities_are_the_same_in_both_modes(self):
+        import re as _re
+        ir, hunt = report(False), report(True)
+        sevs = lambda md: _re.findall(r"\((critical|high|medium|low|informational)\b", md)
+        self.assertEqual(sevs(ir)[:20], sevs(hunt)[:20])
+
+    def test_threat_hunting_still_names_every_detection(self):
         """Calmer words, same facts: nothing is hidden."""
         md = report(True)
         self.assertIn("Mimikatz Execution via PowerShell", md)

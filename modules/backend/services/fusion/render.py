@@ -724,6 +724,8 @@ def phase_name(pf) -> str:
         if t not in ("Unclassified", "Exposure"):
             c[t] += weight.get(f.severity, 0) or 1
     stages = " & ".join(t for t, _ in c.most_common(2)) or "Suspicious activity"
+    if _CALM.get():      # Threat Hunting: a pattern the detections match, not a stage reached
+        stages = (stages + " patterns") if c else "Activity"
     hosts = sorted({a for f in pf for a in (f.asset_ids or [])})
     return stages + (f" across {len(hosts)} hosts" if len(hosts) > 1 else "")
 
@@ -2303,7 +2305,8 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
                     + (f", with initial access estimated near `{initial_access}`." if initial_access
                        else "."))
     if objectives and calm:
-        bits.append(f"Across the environment the detections match {_tac_nouns(objectives)}.")
+        bits.append(f"Across the environment the detections show {_tac_nouns(objectives)}; each is "
+                    f"worth checking with the host's user or IT.")
     elif objectives:
         did = _join_nat([_TACTIC_VERB.get(l, l.lower()) for l in objectives])
         bits.append(f"Across the environment the adversary {did} — consistent with a "
@@ -2431,12 +2434,21 @@ def _recommendations_md(graph, findings, assets) -> str:
     hot = [a for a in ranked if sev.at_least((sc.get(a.id) or {}).get("severity") or "informational", "high")]
     crit = [a for a in hot if (sc.get(a.id) or {}).get("severity") == "critical"]
     hot = crit + [a for a in hot if a not in crit][:max(0, 6 - len(crit))]
-    if hot:
+    calm = _CALM.get()
+    if hot and calm:
+        recs.append(("Check first", "Review these hosts first: " + ", ".join(a.label for a in hot)
+                     + ". Isolate one only if its activity turns out not to be expected."
+                     + (" The critical finding(s) on " + ", ".join(a.label for a in crit)
+                        + " need prompt review." if crit else "")))
+    elif hot:
         recs.append(("Containment", "Isolate the most-affected host(s) from the network "
                      "pending eradication: " + ", ".join(a.label for a in hot) + "."))
     pers = list(dict.fromkeys(f.title for f in findings
                 if any(k in f.title.lower() for k in ("service", "persist", "task", "autorun"))))
-    if pers:
+    if pers and calm:
+        recs.append(("Services and tasks", "Verify these entries belong to known software: "
+                     + "; ".join(pers[:4]) + "."))
+    elif pers:
         recs.append(("Eradication", "Remove the malicious persistence and confirm it does "
                      "not re-create: " + "; ".join(pers[:4]) + "."))
     owned = [ln for v, ln in identity_verdict_lines(graph) if v == "compromised"]
@@ -2445,26 +2457,37 @@ def _recommendations_md(graph, findings, assets) -> str:
                      "reset their passwords, revoke sessions and tokens, and review what they "
                      "touched — " + "; ".join(owned[:6]) + "."))
     xacct = [e for e in graph.by_type("account") if "cross_host" in (e.flags or [])]
-    if xacct:
+    if xacct and calm:
+        recs.append(("Accounts", "Confirm that the accounts used on several hosts ("
+                     + ", ".join(e.label for e in xacct[:6]) + ") are expected admin or service accounts."))
+    elif xacct:
         recs.append(("Credentials", "Reset and review the accounts used across multiple "
                      "hosts (" + ", ".join(e.label for e in xacct[:6]) + "); rotate tier-0 "
                      "credentials if a privileged/domain account is involved."))
     # Only recommend blocking VALIDATED / high-confidence indicators — never the
     # merely-observed hashes (don't send the SOC to block a benign binary).
     kept_iocs = [i for i, r in _high_confidence_iocs(graph)[0] if r != SHARED_SOFTWARE]
-    if kept_iocs:
+    if kept_iocs and calm:
+        recs.append(("Destinations and files", "Confirm these are sanctioned: "
+                     + ", ".join(f"`{e.label}`" for e in kept_iocs[:8]) + "."))
+    elif kept_iocs:
         recs.append(("Network", "Block these indicators at the perimeter / EDR and hunt for "
                      "further callbacks: " + ", ".join(f"`{e.label}`" for e in kept_iocs[:8]) + "."))
     if [f for f in findings if f.title.lower().startswith("vulnerab")]:
         recs.append(("Patching", "Patch the exposed vulnerabilities on the affected hosts."))
     esc = [a for a in assets if a.attrs.get("escalate")]
-    if esc:
+    if esc and calm:
+        recs.append(("Deeper collection", "If a check above is inconclusive, collect memory and a "
+                     "full timeline on " + ", ".join(a.label for a in esc[:6]) + "."))
+    elif esc:
         recs.append(("Deeper collection", "Collect memory + a full timeline (Timesketch) on "
                      + ", ".join(a.label for a in esc[:6]) + " — malicious under broad "
                      "collection but lacking deep forensics."))
-    recs.append(("Evidence preservation", "Capture disk + memory images and relevant logs for "
+    recs.append(("Evidence", "Keep the data collected for this review until the checks are closed.")
+                if calm else
+                ("Evidence preservation", "Capture disk + memory images and relevant logs for "
                  "the confirmed-compromised hosts before remediation."))
-    out = ["## Recommendations\n"]
+    out = ["## What to check\n" if calm else "## Recommendations\n"]
     out += [f"{i + 1}. **{title}** — {body}" for i, (title, body) in enumerate(recs)]
     out.append("")
     return "\n".join(out)
@@ -2692,9 +2715,10 @@ _TACTIC_SHORT = {
 }
 
 
-# Proactive review (case_mode.py): what the detections MATCH, never what "the adversary"
-# did. The no-AI report for a healthy environment read "the adversary moved laterally"
-# for an admin account used on two hosts. Set by store around the report.
+# Threat Hunting (case_mode.py): what was seen and who could confirm it, never what
+# "the adversary" did. The no-AI report for a healthy environment read "the adversary
+# moved laterally" for an admin account used on two hosts. Severities are unchanged:
+# only the wording is. Set by store around the report.
 _CALM = contextvars.ContextVar("fusion_calm_wording", default=False)
 _TACTIC_CALM = {
     "Execution": "code execution", "Process Injection": "process injection",
@@ -2707,7 +2731,7 @@ _TACTIC_CALM = {
 
 @contextlib.contextmanager
 def calm_wording(on):
-    """Write the template in Proactive wording inside this block (store wraps the report)."""
+    """Write the template in Threat Hunting wording inside this block (store wraps the report)."""
     tok = _CALM.set(bool(on))
     try:
         yield
@@ -2774,8 +2798,8 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
              if e.attrs.get("ioc_kind") == "hash" and "cross_host" in (e.flags or [])]
     xfind = [f for f in findings if f.kind == "cross_host"]
 
-    out = ["## Attack Assessment\n"]
     calm = _CALM.get()
+    out = ["## Activity Assessment\n" if calm else "## Attack Assessment\n"]
     # 1. opening — entry point + scope, as a story
     if calm:
         out.append(f"This lists the reviewed activity across **{len(prof)} host(s)** in the order it "
@@ -2829,11 +2853,13 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
             clauses = [f"{verbs.get(l, l.lower())} "
                        f"({', '.join(sorted(p['tac_map'][l])[:2])})" for l in p['tactics']]
             body = _join_nat(clauses) if clauses else "suspicious activity recorded"
-            lead = "detections match" if calm else "the adversary"
         else:                                                    # lower signal → brief
             body = _tac_nouns(p['tactics']) or "lower-severity activity"
-            lead = "detections match" if calm else "the adversary"
-        out.append(f"- {when}**{p['host']}** ({p['sev']}): {lead} {body}.")
+        if calm:     # what was seen, then who can say whether it was expected
+            out.append(f"- {when}**{p['host']}** ({p['sev']}): {body[:1].upper() + body[1:]} — worth "
+                       f"checking with its user or IT whether this was expected.")
+        else:
+            out.append(f"- {when}**{p['host']}** ({p['sev']}): the adversary {body}.")
     out.append("")
     return "\n".join(out)
 
@@ -3102,7 +3128,8 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
             out.append(f"- {title}" + (f" (×{n})" if n > 1 else ""))
         if shared_hashes:
             out.append(f"- {len(shared_hashes)} file hash(es) shared across hosts "
-                       f"(tool reuse / lateral transfer) — full hashes in the IOC appendix")
+                       + ("(the same tools or copies on several hosts)" if _CALM.get() else
+                          "(tool reuse / lateral transfer)") + " — full hashes in the IOC appendix")
         out.append("")
 
     # ---- analyst validations (Timeline triage) ------------------------
@@ -3129,8 +3156,11 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
     kept_iocs, suppressed = _high_confidence_iocs(graph, validations)
     shared = [(i, r) for i, r in kept_iocs if r == SHARED_SOFTWARE]
     kept_iocs = [(i, r) for i, r in kept_iocs if r != SHARED_SOFTWARE]
+    calm = _CALM.get()
+    # Threat Hunting: on most hosts usually means deployed software (7za.exe on 61 of 69).
+    wide_at = max(5, (len(assets) + 1) // 2)
     if kept_iocs:
-        out.append("## Indicators of Compromise (IOCs)\n")
+        out.append("## Indicators to check\n" if calm else "## Indicators of Compromise (IOCs)\n")
         out.append("_Only validated or high-confidence indicators are listed; "
                    f"{suppressed} merely-observed artefact(s) were suppressed as noise._\n"
                    if suppressed else
@@ -3141,9 +3171,14 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
             hosts = ", ".join(_host_label(graph, x) for x in _assets_of(i))
             src = _ioc_source_label(graph, i)
             label = f"`{i.label}` ({src})" if src else f"`{i.label}`"
+            if 'cross_host' not in i.flags:
+                xh_cell = "no"
+            elif calm and len(_assets_of(i)) >= wide_at:
+                xh_cell = f"widespread ({len(_assets_of(i))} hosts) — likely deployed software; confirm"
+            else:
+                xh_cell = "yes" if calm else "⚠ YES"
             out.append(f"| {label} | {i.attrs.get('ioc_kind', '?')} | "
-                       f"{_IOC_REASON_TEXT.get(reason, reason)} | {hosts} | "
-                       f"{'⚠ YES' if 'cross_host' in i.flags else 'no'} |")
+                       f"{_IOC_REASON_TEXT.get(reason, reason)} | {hosts} | {xh_cell} |")
         out.append("")
     if shared:
         out.append("### Shared across hosts — review, not confirmed malicious\n")

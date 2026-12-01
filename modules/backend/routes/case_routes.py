@@ -684,7 +684,7 @@ def get_case(case_id):
                     # tied to the Entity limit with no separate action needed.
                     "max_identities": d.get("max_identities"),
                     "ai_budget_usd": d.get("ai_budget_usd"),   # services/llm_usage.py (also in case_info)
-                    "case_mode": store._mode.of(d),            # IR or Proactive (also in case_info)
+                    "case_mode": store._mode.of(d),            # IR or Threat Hunting (also in case_info)
                     # LOCKED to the model max: no per-case output cap any more.
                     # Kept in the response for API compatibility (None = model max).
                     "llm_max_output_tokens": None,

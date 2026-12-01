@@ -368,8 +368,8 @@
         <h2 style="margin-top:0">New Case</h2>
         <label>Name</label><input id="cname" maxlength="100" required/>
         <label>Owner</label><input id="cowner" maxlength="100" placeholder="who leads this case"/>
-        <label>Mode</label><select id="cmode"><option value="ir" selected>IR — incident response</option><option value="proactive">Proactive — routine check</option></select>
-        <div class="cfghint">IR reads everything as possible compromise. Proactive is a routine check of a healthy environment: findings below critical score one level lower, and the AI flags only what is worth checking, with why it may be malicious, why it may be a false positive, and what to check.</div>
+        <label>Mode</label><select id="cmode"><option value="ir" selected>IR — incident response</option><option value="threat_hunting">Threat Hunting — routine check</option></select>
+        <div class="cfghint">IR reads everything as possible compromise. Threat Hunting is a routine look through a healthy environment: the same findings at the same severities, said calmly: what was seen, where, and who to check it with.</div>
         <label>Velociraptor org</label><select id="corg"></select>
         <div class="cfghint">Everything this case does in Velociraptor (clients, hunts, collections, imports) runs in this org. It can be changed later by editing the case.</div>
         <label>Description <span style="color:var(--muted)">(optional)</span></label><textarea id="cdesc" maxlength="2000" style="min-height:60px" placeholder="what this case is about"></textarea>
@@ -1055,7 +1055,7 @@ function caseMetaHtml(info, link){
   return `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0;font-size:12px">`
     +`<span class="sg-hint" style="border-style:solid;color:${col};border-color:${col}">${esc(st)}</span>`
     +(own?`<span style="color:var(--muted)">owner: ${esc(own)}</span>`:'')
-    +(info.case_mode==='proactive'?`<span class="sg-hint" style="border-style:solid;color:var(--info);border-color:var(--info)" title="Proactive: a routine check — findings below critical score one level lower, the AI flags only what is worth checking">Proactive</span>`
+    +(info.case_mode==='threat_hunting'?`<span class="sg-hint" style="border-style:solid;color:var(--info);border-color:var(--info)" title="Threat Hunting: a routine check, same severities, calm wording">Threat Hunting</span>`
                                   :`<span class="sg-hint" style="border-style:solid;color:var(--muted);border-color:var(--muted)" title="IR: incident response — everything is read as possible compromise">IR</span>`)
     +`<span style="color:var(--muted)" title="Velociraptor org of this case">org: ${esc(orgName(info.velo_org))}</span>`
     +_aiCostChip(info, link)
@@ -1127,7 +1127,7 @@ function caseEditForm(c){
       <label>Name</label><input id="cdf-name" value="${esc(val('cdf-name', i.name||''))}" maxlength="100" ${builtin?'disabled style="opacity:.5;cursor:not-allowed" title="The built-in cases cannot be renamed"':''}/>
       ${builtin?`<div style="color:var(--muted);font-size:11px;margin-top:2px">The built-in ${esc(i.name||'Default')} case keeps its name.</div>`:''}
       <label>Status</label><select id="cdf-status">${o('open','Open',st)}${o('contained','Contained',st)}${o('closed','Closed',st)}</select>
-      <label>Mode</label><select id="cdf-mode">${o('ir','IR — incident response',val('cdf-mode', i.case_mode==='proactive'?'proactive':'ir'))}${o('proactive','Proactive — routine check',val('cdf-mode', i.case_mode==='proactive'?'proactive':'ir'))}</select>
+      <label>Mode</label><select id="cdf-mode">${o('ir','IR — incident response',val('cdf-mode', i.case_mode==='threat_hunting'?'threat_hunting':'ir'))}${o('threat_hunting','Threat Hunting — routine check',val('cdf-mode', i.case_mode==='threat_hunting'?'threat_hunting':'ir'))}</select>
       <label>Owner</label><input id="cdf-owner" value="${esc(val('cdf-owner', typeof i.case_owner==='string'?i.case_owner:''))}" maxlength="100" placeholder="who leads this case"/>
       <label>Velociraptor org</label><select id="cdf-org" data-was="${esc(i.velo_org||'root')}">${orgOptionsHtml(val('cdf-org', i.velo_org||'root'))}</select>
       <label>AI budget (USD)</label><input id="cdf-aibudget" type="number" min="0" step="0.5" style="max-width:160px" value="${esc(val('cdf-aibudget', i.ai_budget_usd??''))}" placeholder="no limit" title="When this case's AI calls have cost this much, no new AI call is made for it until the budget is raised"/>
@@ -1219,8 +1219,8 @@ function renderConfig(info){
       <div class="cfgcol">
         <h4>Scope</h4>
         <label>Mode</label>
-        <select id="cf-mode">${opt('ir','IR — incident response',info.case_mode==='proactive'?'proactive':'ir')}${opt('proactive','Proactive — routine check',info.case_mode==='proactive'?'proactive':'ir')}</select>
-        <div class="cfghint">IR reads everything as possible compromise. Proactive is a routine check of a healthy environment: findings below critical score one level lower, and the AI flags only what is worth checking, with why it may be malicious, why it may be a false positive, and what to check. Changing it: press <b>Refusion</b> for the scores and <b>Regenerate report</b> for the text.</div>
+        <select id="cf-mode">${opt('ir','IR — incident response',info.case_mode==='threat_hunting'?'threat_hunting':'ir')}${opt('threat_hunting','Threat Hunting — routine check',info.case_mode==='threat_hunting'?'threat_hunting':'ir')}</select>
+        <div class="cfghint">IR reads everything as possible compromise. Threat Hunting is a routine look through a healthy environment: the same findings at the same severities, said calmly: what was seen, where, and who to check it with. Changing it: press <b>Regenerate report</b> for the new wording.</div>
         <label>Time window — start</label><input id="cf-start" value="${esc(tw.start||'')}" placeholder="pick date + time…"/>
         <label>Time window — end <span style="color:var(--muted)">(empty = up to now)</span></label><input id="cf-end" value="${esc(tw.end||'')}" placeholder="empty = now / open"/>
         <div class="cfghint">The timeframe you are reading. Change it and press <b>Refusion</b> and it becomes a scope of its own, selected — the case still holds everything it collected, so your other scopes are untouched. Leave it as it is and Refusion just applies your other changes (hosts, severity, modules) to the case.</div>
@@ -1821,7 +1821,8 @@ function _reportKind(md){                            // pure (tested)
   return '';
 }
 function _reportModeBadge(md){                       // pure (tested): from the report's own title
-  if(/^# Proactive Security Review/.test(md||'')) return `<span class="sg-hint" style="border-style:solid;color:var(--info);border-color:var(--info)" title="Written in Proactive mode: a routine check of a healthy environment">Proactive review</span>`;
+  // "# Proactive Security Review": reports written before the 2026-12-01 rename
+  if(/^# (Threat Hunting Review|Proactive Security Review)/.test(md||'')) return `<span class="sg-hint" style="border-style:solid;color:var(--info);border-color:var(--info)" title="Written in Threat Hunting mode: a routine check, calm wording">Threat Hunting</span>`;
   if(/^# Incident Case Report/.test(md||'')) return `<span class="sg-hint" style="border-style:solid;color:var(--muted);border-color:var(--muted)" title="Written in IR mode: incident response">IR report</span>`;
   return '';
 }

@@ -447,7 +447,7 @@ SUPPORTED_ARTIFACTS = frozenset({
     "windows.forensics.sam",
     "windows.eventlogs.condensedaccountusage",
     "windows.kerberos.goldentickettriage",
-    # Proactive exposure checks (agentic_proactive_windows). Measured on 10 lab
+    # Threat-hunting exposure checks (agentic_proactive_windows). Measured on 10 lab
     # hosts: about 1.5 rows per host across all seven.
     "detectraptor.windows.detection.lolrmm",
     "detectraptor.windows.detection.loldriversvulnerable",
@@ -692,7 +692,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
       hayabusa/sigma                => Windows.Hayabusa.Rules
       mft + detection               => DetectRaptor...Detection.MFT
       application+detection         => DetectRaptor...Detection.Applications
-      lolrmm, criticalservices,     => proactive exposure checks (current state, not
+      lolrmm, criticalservices,     => threat-hunting exposure checks (current state, not
         hostsfile, wdigest,              activity); domainrole is asset context only
         hiddentasks, domainrole
       thorzip                       => Generic.Scanner.ThorZIP Alerts and Warnings
@@ -832,7 +832,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             level="high", channel="Defender", win_ids=["mpdisabled"]))
                     continue
 
-                # ---- Proactive exposure checks (agentic_proactive_windows) ------
+                # ---- Threat-hunting exposure checks (agentic_proactive_windows) -
                 # These report CURRENT STATE, so they are dated at collection and
                 # worded as exposure. Each sits above the substring branches below:
                 # ".../LolRMM/Processes" would be parsed as a process row and

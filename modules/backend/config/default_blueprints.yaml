@@ -223,13 +223,14 @@ velociraptor:
       - Windows.EventLogs.CondensedAccountUsage
       - Windows.Kerberos.GoldenTicketTriage
 
-  # The agentic set plus low-output proactive checks, each run on a 10-host lab.
+  # The agentic set plus low-output threat-hunting checks, each run on a 10-host lab.
+  # The id keeps its pre-2026-12-01 name (Proactive): schedules and hunts refer to it.
   # EvtxHunter and Registry.NTUser are deliberately absent: they need parameters,
   # and Hunt, Scheduler and Offline Collector drop a blueprint's artifact_params.
   # EvtxHunter at its defaults would return every event from every log.
   - id: agentic_proactive_windows
-    name: "Velociraptor Proactive Agentic Windows (Experimental)"
-    description: "The agentic detection set plus proactive exposure checks: RMM tools, vulnerable drivers, stopped security services, hosts file, WDigest, hidden tasks"
+    name: "Velociraptor Threat Hunting Agentic Windows (Experimental)"
+    description: "The agentic detection set plus threat-hunting exposure checks: RMM tools, vulnerable drivers, stopped security services, hosts file, WDigest, hidden tasks"
     is_default: true
     settings:
       hunt_expiry: 720
@@ -265,7 +266,7 @@ velociraptor:
       - Windows.Forensics.SAM
       - Windows.EventLogs.CondensedAccountUsage
       - Windows.Kerberos.GoldenTicketTriage
-      # Proactive exposure checks
+      # Threat-hunting exposure checks
       - DetectRaptor.Windows.Detection.LolRMM
       - DetectRaptor.Windows.Detection.LolDriversVulnerable
       - Windows.System.CriticalServices
