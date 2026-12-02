@@ -408,7 +408,10 @@ def _zip_file(zf, arc, src, on_bytes=None):
     """
     h = hashlib.sha256()
     total = 0
-    with open(src, "rb") as fh, zf.open(arc, "w") as dst:
+    # force_zip64: the size is unknown when the entry opens, and zipfile refuses to
+    # close one over 2 GiB without it -- a 69-host case's 2.5 GB raw_results.json
+    # failed the export at 95% (test1, 2026-12-02).
+    with open(src, "rb") as fh, zf.open(arc, "w", force_zip64=True) as dst:
         while True:
             buf = fh.read(_CHUNK)
             if not buf:
@@ -625,7 +628,7 @@ def _safe_zip_file(zf, arc, src, prog, on_bytes, cancel=None):
     try:
         h = hashlib.sha256()
         total = 0
-        with fh, zf.open(arc, "w") as dst:
+        with fh, zf.open(arc, "w", force_zip64=True) as dst:      # see _zip_file
             while True:
                 # Checked per chunk, not per file. A single member is routinely
                 # half a gigabyte, so a between-files check meant Stop appeared

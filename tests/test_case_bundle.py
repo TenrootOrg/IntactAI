@@ -29,6 +29,7 @@ import tempfile
 import types
 import unittest
 import zipfile
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BACKEND = os.path.join(ROOT, "modules/backend")
@@ -710,6 +711,24 @@ class TestIntegrity(BundleTestBase):
 
 
 # ── export-side behaviour ────────────────────────────────────────────────────
+class TestBigPayloads(unittest.TestCase):
+    """2026-12-02, test1: a 2.5 GB raw_results.json failed the export at 95% with
+    "File size too large, try using force_zip64". The 2 GiB limit is shrunk here so
+    a small file takes the same path."""
+
+    def test_a_payload_over_the_zip_limit_is_written_and_reads_back(self):
+        d = tempfile.mkdtemp()
+        src = os.path.join(d, "raw_results.json")
+        with open(src, "wb") as f:
+            f.write(b"x" * 5000)
+        z = os.path.join(d, "b.zip")
+        with mock.patch.object(zipfile, "ZIP64_LIMIT", 1000):
+            with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+                cb._zip_file(zf, "payloads/r1/raw_results.json", src)
+        with zipfile.ZipFile(z) as zf:
+            self.assertEqual(b"x" * 5000, zf.read("payloads/r1/raw_results.json"))
+
+
 class TestExportBehaviour(BundleTestBase):
     def test_a_purged_payload_warns_but_still_exports(self):
         """The Maintenance 'Report Downloads' purge deletes collected data. The
