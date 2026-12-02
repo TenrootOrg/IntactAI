@@ -609,7 +609,8 @@ def _questions(graph, st):
         when = f"{min(ts):%Y-%m-%d %H:%M}–{max(ts):%H:%M} UTC" if ts else "those hours"
         qs.append({"kind": "identity", "account_ids": [a for x in steps for a in x["accounts"]
                                                          if _user(a) == odd[0]][:1] or [odd[0]],
-                   "text": f"Was the owner of {odd[0][5:]} working at {when}? The account never "
+                   # "anyone working as": root and Administrator have no single owner to ask.
+                   "text": f"Was anyone working as {odd[0][5:]} at {when}? The account never "
                            f"works at those hours otherwise."})
     accs = Counter(a for x in steps for a in x["accounts"] if any(r.startswith("account:") for r in x["rare"]) or x["new"])
     for a, _n in accs.most_common(0 if odd else 1):

@@ -18,7 +18,7 @@ import re
 from . import render
 
 # Bump when the instructions below change: every cached narrative is then rewritten once.
-PROMPT_VERSION = "story-17"
+PROMPT_VERSION = "story-18"
 CACHE_MAX = 50                    # narratives kept in the case details (story_narratives)
 
 _COMMON = (
@@ -31,7 +31,9 @@ _COMMON = (
     "Your first sentence must stand on its own: name the hosts and dates. "
     "A story with no host is in the cloud or a mailbox: contain the account (sign it out "
     "everywhere, reset its credentials, remove the rules, app grants and sign-in methods "
-    "it added), never 'isolate the machines'. "
+    "it added), never 'isolate the machines'. A built-in account (root, Administrator) is "
+    "not disabled: reset its password and keys and block its remote sign-in, and block the "
+    "attacker's address. "
     "Rules: plain language a manager can read; short paragraphs; explain any technical "
     "term in a few words. Every claim points to a step's time (UTC) and host from the data. "
     "Never invent hosts, accounts, times, files or indicators that are not in the data. "
