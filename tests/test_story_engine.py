@@ -354,6 +354,15 @@ class Stories(unittest.TestCase):
         steps = story.build_steps(c.g)[0]
         self.assertTrue(all("ioc:slow-c2.example" in s["rare"] for s in steps if s["ids"][0] in ids))
 
+    def test_a_routine_alert_and_an_intruders_one_on_the_same_day_are_two_steps(self):
+        # The routine 06:00 AnyDesk alert shared the intruder's 01:00 session's step: the
+        # report said the session "ran until 06:00" (simulation, 2026-12-02).
+        c = Case(4)
+        bad = c.hit("AnyDesk Session", "asset:h1", T0 + timedelta(hours=15), ents=("ioc:anydesk-id-1",))
+        ok = c.hit("AnyDesk Session", "asset:h1", T0 + timedelta(hours=20))
+        steps = [s for s in story.build_steps(c.g)[0] if s["rule"] == "AnyDesk Session"]
+        self.assertEqual(sorted(s["ids"] for s in steps), sorted([[bad], [ok]]))
+
     def test_unchanged_story_keeps_its_id(self):
         c, _ = hunt_case()
         a = story.payload(c.g, story.stories(c.g))["stories"][0]["id"]

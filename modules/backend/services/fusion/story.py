@@ -185,17 +185,23 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         # One step per rule, not per hash name: 25 binaries copied under hash names in
         # one hour are one step.
         rule = _BURST.sub("Burst — ", _TAIL.sub("", _HEX.sub("#", render._rule_key(norm, f))).strip())
-        groups[(host, rule, _hour(f.ts)[1])].append((f, v))
+        # The same rule on one host on one day is one step -- unless the findings carry
+        # different fingerprints: the routine 06:00 AnyDesk alert and an intruder's 01:00
+        # session with a new AnyDesk ID were one step, "a session from 01:00 to 06:00".
+        fp = frozenset(e for e in set(f.entity_ids or []) | who(f)
+                       if (e.startswith("ioc:") and not _HEX.fullmatch(e.rsplit(":", 1)[-1]))
+                       or (e.split(":", 1)[0] in ("account", "user") and _user(e)))
+        groups[(host, rule, _hour(f.ts)[1], fp)].append((f, v))
     # A rule that fires on the same host on many days is that host's routine (a nightly
     # script), even when the fleet does not share it. So is one that comes back on a few
     # days months apart (a patch night every few weeks): three of them, by a rare admin
     # account, were a "story" in a case with no attack at all (simulation, 2026-12-02).
-    host_days = Counter((h, r) for h, r, _d in groups)
+    host_days = Counter((h, r) for h, r, _d in {k[:3] for k in groups})
     # The cadence must carry the step's own fingerprint: on the planted clone the 7-Zip
     # rename recurs on WS-035 for months, and the insider's new account in it is not part
     # of that cadence -- the patch nights' admin account is.
     days_of = defaultdict(set)
-    for (h, r, d), fv in groups.items():
+    for (h, r, d, _fp), fv in groups.items():
         if d:
             days_of[(h, r, None)].add(d)
             for f, _ in fv:
@@ -237,7 +243,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                 out.add(u)
         return out
     steps = []
-    for (host, rule, _day), fv in groups.items():
+    for (host, rule, _day, _fp), fv in groups.items():
         fv.sort(key=lambda x: x[0].ts or "")
         fs = [f for f, _ in fv]
         confirmed = any(v == "malicious" for _, v in fv)
