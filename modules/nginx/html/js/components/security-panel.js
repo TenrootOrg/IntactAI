@@ -109,6 +109,89 @@
     };
   };
 
+  // Settings -> Security: sign-in with the organisation's Active Directory over
+  // LDAPS (services/directory_auth.py, routes/user_routes.py). The CA certificate
+  // is write-only: the server returns only its subject, expiry and fingerprint.
+  window.directoryLogin = function () {
+    return {
+      cfg: { enabled: false, servers: [], base_dn: '', upn_suffix: '', netbios_domain: '',
+             group_roles: [], timeout: 5, recheck_hours: 8, ca: null },
+      serversText: '', caPem: '', mappable: [], available: true, myRole: '',
+      testUser: '', testPw: '',
+      busy: false, msg: '', msgOk: true,
+
+      init() {
+        const acc = window.IntactAccess;
+        if (!acc) return this.load();
+        acc.ready.then(s => { this.myRole = (s && s.role) || ''; if (isAdmin(s)) this.load(); });
+      },
+
+      async load() {
+        try {
+          const r = await api('/api/directory-login');
+          if (!r.ok) return this.say(r.d.message || 'Could not load the directory settings.', false);
+          this.cfg = Object.assign(this.cfg, r.d.config || {});
+          this.serversText = (this.cfg.servers || []).join('\n');
+          this.mappable = r.d.mappable || [];
+          this.available = r.d.available !== false;
+        } catch (e) { this.say('Could not reach the backend.', false); }
+      },
+
+      // Mirror the server's rules to avoid dead controls: a group may get only a role
+      // below your own, and the directory itself is the Super-admin's.
+      superadmin() { return this.myRole === 'superadmin'; },
+      grantable(role) { return this.superadmin() || role !== 'admin'; },
+      addRow() { this.cfg.group_roles.push({ group_dn: '', role: 'readonly' }); },
+      removeRow(i) { this.cfg.group_roles.splice(i, 1); },
+
+      readCa(ev) {
+        const f = ev.target.files && ev.target.files[0];
+        if (!f) return;
+        const rd = new FileReader();
+        rd.onload = () => { this.caPem = String(rd.result || ''); };
+        rd.readAsText(f);
+      },
+
+      form() {
+        const out = {
+          enabled: !!this.cfg.enabled,
+          servers: this.serversText.split(/[\s,]+/).filter(Boolean),
+          base_dn: (this.cfg.base_dn || '').trim(), upn_suffix: (this.cfg.upn_suffix || '').trim(),
+          netbios_domain: (this.cfg.netbios_domain || '').trim(), timeout: Number(this.cfg.timeout),
+          recheck_hours: Number(this.cfg.recheck_hours),
+          group_roles: this.cfg.group_roles.map(r => ({ group_dn: (r.group_dn || '').trim(), role: r.role })),
+        };
+        if (this.caPem.trim()) out.ca_pem = this.caPem;    // empty keeps the stored one
+        return out;
+      },
+
+      say(text, ok) { this.msg = text; this.msgOk = ok; },
+
+      async save() {
+        this.busy = true; this.say('', true);
+        try {
+          const r = await api('/api/directory-login', 'PUT', this.form());
+          if (r.ok) {
+            this.cfg = Object.assign(this.cfg, r.d.config); this.caPem = '';
+            this.say('Saved.', true);
+          } else if (!(r.status === 403 && r.d.error === 'forbidden')) this.say(r.d.message || ('Error ' + r.status), false);
+        } catch (e) { this.say('Could not reach the backend.', false); }
+        this.busy = false;
+      },
+
+      async test() {
+        this.busy = true; this.say('Testing…', true);
+        try {
+          const body = Object.assign(this.form(), { username: this.testUser.trim(), password: this.testPw });
+          const r = await api('/api/directory-login/test', 'POST', body);
+          this.say(r.d.message || (r.ok ? 'OK.' : 'Error ' + r.status), r.ok);
+        } catch (e) { this.say('Could not reach the backend.', false); }
+        this.testPw = '';
+        this.busy = false;
+      },
+    };
+  };
+
   window.securityBanner = function () {
     return {
       count: 0, allowed: false,

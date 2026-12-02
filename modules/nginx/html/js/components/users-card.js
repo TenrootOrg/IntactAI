@@ -120,7 +120,8 @@ window.usersCard = function () {
     // Mirrors the backend's rule (admin and up must use two-step login) for the hint only.
     // The backend says (users.MFA_REQUIRED_ROLES); the role list is the fallback for an older one.
     mfaRequired(u) { return 'mfa_required' in u ? !!u.mfa_required : (u.role === 'admin' || u.role === 'superadmin'); },
-    admins() { return this.users.filter(u => u.role === 'admin' && u.enabled && u.username !== this.me); },
+    // The Super-admin stays local (break-glass), so no directory user is offered.
+    admins() { return this.users.filter(u => u.role === 'admin' && u.enabled && u.username !== this.me && u.source !== 'directory'); },
     when(ts) { return ts ? new Date(ts * 1000).toLocaleString() : 'Never'; },
 
     // One request; the message to show on failure, or the JSON body.

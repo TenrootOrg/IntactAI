@@ -267,7 +267,9 @@ def auth_login():
     data = request.get_json(silent=True) or {}
     user = (data.get('username') or '').strip()
     password = data.get('password') or ''
-    locked = auth.lock_remaining_seconds(client, user)
+    # alice, CORP\alice and alice@corp.com are one directory user: one counter.
+    key = auth.login_lock_name(user)
+    locked = auth.lock_remaining_seconds(client, key)
     if locked > 0:
         auth.audit('login_blocked', request, username_value=user, reason='locked',
                    lock_remaining_seconds=locked)
@@ -285,7 +287,7 @@ def auth_login():
     if not auth.throttle_ok(client):
         return jsonify({'success': False, 'error': 'too_fast',
                         'message': 'Slow down and try again.'}), 429
-    wait = auth.account_wait_seconds(user)
+    wait = auth.account_wait_seconds(key)
     if wait:
         auth.audit('login_blocked', request, username_value=user, reason='account_slowed')
         return jsonify({'success': False, 'error': 'account_slowed', 'lock_remaining_seconds': wait,
@@ -308,22 +310,34 @@ def auth_login():
             'recovery_hint': auth.recovery_hint(),
         }), 403
 
+    # A name that is not a local user may be an Active Directory one:
+    # authenticate_why asks the directory and returns its local shadow row, so
+    # everything below (two-step login, sessions, audit) is the same for both.
     row, why = auth.authenticate_why(user, password)
-    if why == 'disabled':
-        auth.audit('login_failed', request, username_value=user, reason='account_disabled')
+    if why == auth.PENDING:
+        # The message confirms the AD password, so it is throttled like a miss.
+        lock_seconds = auth.register_failure(client, key)
+        auth.audit('login_failed', request, username_value=user, reason=why, severity='warning',
+                   locked_for_seconds=lock_seconds or None)
+        return jsonify({'success': False, 'error': why,
+                        'message': 'Your account is waiting for approval by an administrator.'}), 403
+    # No attempts_before_lock in a 401 any more: a count that did not move
+    # told a guesser the password was right (disabled) or the name was not
+    # local (DC down). The lock itself still answers 429 with its time.
+    if why in auth.NO_STRIKE:
+        auth.audit('login_failed', request, username_value=user,
+                   reason='account_disabled' if why == 'disabled' else why)
         return jsonify({
             'success': False,
             'error': 'invalid_credentials',
-            'attempts_before_lock': auth.failures_before_lock(client, user),
             'message': 'Incorrect username or password.',
             'recovery_hint': auth.recovery_hint(),
         }), 401
     if row is None:
-        lock_seconds = auth.register_failure(client, user)
-        remaining = auth.failures_before_lock(client, user)
-        auth.audit('login_failed', request, username_value=user,
+        lock_seconds = auth.register_failure(client, key)
+        auth.audit('login_failed', request, username_value=user, reason=why,
                    locked_for_seconds=lock_seconds or None)
-        if auth.account_braked(user):
+        if auth.account_braked(key):
             auth.audit('account_slowed', request, username_value=user)
         if lock_seconds:
             auth.audit('locked', request, username_value=user,
@@ -339,7 +353,6 @@ def auth_login():
         return jsonify({
             'success': False,
             'error': 'invalid_credentials',
-            'attempts_before_lock': remaining,
             'message': 'Incorrect username or password.',
             'recovery_hint': auth.recovery_hint(),
         }), 401
@@ -351,10 +364,11 @@ def auth_login():
     # one-time password from an Admin, but either session can do nothing except
     # choose a new password (gate_decision).
     temp = bool(row.get('temp_expires'))
-    must_change = temp or auth.needs_change(password)
+    # A directory user's password is AD's: nothing here could change it.
+    must_change = not users.is_directory(row) and (temp or auth.needs_change(password))
     flag = (auth.MUST_CHANGE_TEMP if temp else True) if must_change else None
     if not row.get('mfa_enabled'):
-        auth.reset_lockout(client, user)
+        auth.reset_lockout(client, key)
     if row.get('mfa_enabled'):
         # Password right; nothing is signed in until the code is (auth_mfa).
         auth.mfa_pending_start(session, row, flag)
@@ -518,6 +532,11 @@ def auth_change_password():
     row = auth.session_user(session)
     if row is None:
         return jsonify({'success': False, 'error': 'unauthenticated'}), 401
+
+    if users.is_directory(row):
+        return jsonify({'success': False, 'error': 'directory_user',
+                        'message': 'Your password belongs to your organisation\'s directory '
+                                   '(Active Directory). Change it there.'}), 400
 
     data = request.get_json(silent=True) or {}
     current = data.get('current_password') or ''

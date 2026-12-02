@@ -77,6 +77,12 @@ POLICY = {
     "users.transfer_superadmin": step_up(SUPERADMIN),
     "users.sign_in_locks": ADMIN,
     "users.clear_sign_in_lock": ADMIN,
+    # Directory sign-in (Settings -> Security). A group mapping grants a role,
+    # so saving is user management: step-up, and the route applies the rank
+    # rule to the mappings. The test binds to any ldaps host typed in.
+    "users.get_directory_login": ADMIN,
+    "users.save_directory_login": step_up(ADMIN),
+    "users.test_directory_login": step_up(ADMIN),
     # API tokens are for SIEM/SOAR hookups (Settings -> Security), so only Admins
     # and up make them, with the password again. Anyone may still list and revoke
     # their own (made before this rule); routes/api_token_routes.py applies the

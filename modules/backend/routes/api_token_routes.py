@@ -62,6 +62,9 @@ def create_token():
     if auth.must_enroll(actor):
         # The gate already stops such a session; kept here so the rule is visible.
         return _refuse('Set up two-step login before you create a token.')
+    if users.is_directory(actor):
+        # It would outlive their removal from AD (services/api_tokens.lookup).
+        return _refuse('Active Directory users cannot create API tokens. Ask a local Admin.')
     data = request.get_json(silent=True) or {}
     name = str(data.get('name') or '').strip()
     scope = data.get('scope') or ''

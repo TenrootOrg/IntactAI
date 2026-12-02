@@ -37,7 +37,7 @@ from typing import Optional, Tuple
 import yaml
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from services import access_policy, api_tokens, users
+from services import access_policy, api_tokens, directory_auth, users
 from services.storage.base import STORAGE_BASE
 from services.storage.secret_store import get_secret, set_secret
 
@@ -448,6 +448,11 @@ def authenticate_why(user: str, password: str):
     count a strike (owner decision 13, QA A-146): that user is not guessing."""
     global _DUMMY_HASH
     row = users.by_name(user)
+    # A local account never asks the directory, so AD can never take over a
+    # local name (the Super-admin's above all). Only an unknown name, or a
+    # directory user's own shadow row, does.
+    if (row is None or users.is_directory(row)) and directory_auth.enabled():
+        return _directory_why(user, password, row)
     if not row:
         if _DUMMY_HASH is None:
             _DUMMY_HASH = generate_password_hash(os.urandom(8).hex())
@@ -464,6 +469,95 @@ def authenticate_why(user: str, password: str):
     if row.get("temp_expires") and time.time() > row["temp_expires"]:
         return None, "expired"
     return row, None
+
+
+# authenticate_why's reasons that answer like a wrong password but count no
+# strike: the password was right (a disabled account) or never tested (no DC).
+# A directory refusal (no group, not found, expired...) DOES count: else the
+# strike counter would tell a guesser that a domain password was right.
+NO_STRIKE = frozenset({"disabled", "directory_unreachable", "directory_misconfigured"})
+# Right password, right group, an Admin from AD not yet approved: the login
+# says so, which confirms the password -- so it counts a strike like a miss.
+PENDING = "pending_approval"
+
+
+def login_lock_name(typed: str) -> str:
+    """The name failed sign-ins count under. A directory user can type alice,
+    CORP\\alice or alice@corp.com: one counter for all three."""
+    if users.by_name(typed) is None and directory_auth.enabled():
+        return directory_auth.canonical_name(typed)
+    return (typed or "").strip().lower()
+
+
+def _directory_why(user: str, password: str, row: Optional[dict]):
+    """authenticate_why() for a directory user: ask AD (services/directory_auth),
+    then make or update the local SHADOW row that sessions, roles, two-step
+    login and audit hang off. The role comes from AD's groups at every sign-in
+    (and every step-up), so a change in AD takes effect then."""
+    info, why, detail = directory_auth.authenticate(user, password)
+    if info is None:
+        # AD says no: their open sessions end too. Not for a lockout in AD,
+        # which anyone can cause by guessing (and not for a DC that is down).
+        if row is not None and why in ("disabled", "refused", "not_found", "no_group"):
+            users.end_sessions(row["id"])
+        audit("directory_login_failed", None, username_value=user, reason=why, detail=detail)
+        if why == "wrong":
+            return None, "wrong"
+        if why == "domain_mismatch":
+            # Every sign-in lands here when the NetBIOS domain is mistyped:
+            # no strikes, no ended sessions, for a setting nobody typed wrong at login.
+            return None, "directory_misconfigured"
+        return None, ("directory_unreachable" if why in ("unreachable", "unavailable", "off")
+                      else "directory_refused")
+    return _sync_shadow(user, info, detail)
+
+
+def _sync_shadow(user: str, info: dict, detail: str, retried: bool = False):
+    name, role, guid = info["username"], info["role"], info["guid"]
+    existing = users.by_name(name)
+    refusal = None
+    if role == users.SUPERADMIN or role not in users.RANK:
+        refusal = "role_not_grantable"
+    elif existing is None:
+        refusal = users.name_problem(name) and "name_unusable"
+    elif not users.is_directory(existing):
+        refusal = "name_is_local_user"          # never overwrite a local account
+    elif existing.get("ext_id") and existing["ext_id"] != guid:
+        # Same sAMAccountName, another AD object: renamed or reused. Not them.
+        refusal = "identity_changed"
+    elif not existing["enabled"] and not existing.get("pending"):
+        audit("directory_login_failed", None, username_value=name, reason="disabled_here")
+        return None, "disabled"
+    if refusal:
+        audit("directory_login_failed", None, username_value=user, reason=refusal, detail=detail,
+              guid=guid, known_guid=(existing or {}).get("ext_id"))
+        return None, "directory_refused"
+    # An Admin from AD (new, or promoted by AD) waits for the Super-admin's
+    # approval: whoever controls the AD group must not mint Admins alone. Once
+    # pending, it stays so until the Super-admin enables (approves) or
+    # disables (rejects) the row, whatever AD says in between.
+    pending = bool(existing and existing.get("pending")) or (
+        role == users.ADMIN and (existing is None or existing["role"] != users.ADMIN))
+    if existing is None:
+        import sqlite3
+        try:
+            # A random hash nobody knows: the row can never sign in with a local password.
+            users.create(name, generate_password_hash(os.urandom(32).hex()), role, "directory", False,
+                         source=users.DIRECTORY, pending=pending, ext_id=guid)
+        except sqlite3.IntegrityError:
+            # Two first sign-ins at once: the other one made the row.
+            users.invalidate()
+            if retried:
+                raise
+            return _sync_shadow(user, info, detail, retried=True)
+    else:
+        users.set_directory_fields(existing["id"], role, pending, guid)
+    audit("directory_login", None, username_value=name, typed=user, role=role,
+          old_role=(existing or {}).get("role"), created=existing is None or None,
+          pending=pending or None, upn=info["upn"], dn=info["dn"], guid=guid)
+    if pending:
+        return None, PENDING
+    return users.by_name(name), None
 
 
 def verify_password(user: str, password: str) -> bool:
@@ -1024,6 +1118,12 @@ def evaluate_session(session) -> str:
     if session.get("gen") != _session_gen(row):
         return SESSION_CREDENTIALS_CHANGED
     now = time.time()
+    # A directory user's standing comes from AD: after the re-check window
+    # they sign in again (or step up), which asks AD again. Someone removed
+    # from AD keeps no session longer than that.
+    if (users.is_directory(row) and
+            now - _num(session.get("auth_at") or session.get("iat")) > directory_auth.recheck_seconds()):
+        return SESSION_EXPIRED
     seen = max(_num(session.get("seen")),
                _last_active.get((session.get("uid"), session.get("iat")), 0.0))
     if now - seen > SESSION_IDLE_LIMIT_SECONDS:

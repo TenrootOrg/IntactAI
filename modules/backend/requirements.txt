@@ -25,3 +25,8 @@ pydyf<0.9  # Pin: WeasyPrint 60 expects pydyf 0.8.x; 0.9+ broke transform API.
 markdown==3.7
 pymdown-extensions==10.11
 
+# Directory sign-in over LDAPS (services/directory_auth.py). Pure Python; its
+# pyasn1 is already in the image. Imported lazily: without it the backend
+# starts and directory sign-in says "not available".
+ldap3==2.9.1
+

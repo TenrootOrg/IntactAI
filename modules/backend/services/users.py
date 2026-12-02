@@ -39,6 +39,12 @@ ROLE_LABELS = {READONLY: "Read-only", OPERATOR: "Operator", ADMIN: "Admin",
 # change who may do what, so a stolen password alone must not be enough.
 MFA_REQUIRED_ROLES = frozenset({"admin", "superadmin"})
 
+# Where a user's password lives. A DIRECTORY row is the shadow of an Active
+# Directory account (services/directory_auth.py): made at its first sign-in,
+# role from its AD groups, and a random hash nobody knows, so it can never sign
+# in with a local password. The Super-admin is always LOCAL (break-glass).
+LOCAL, DIRECTORY = "local", "directory"
+
 # A temporary password (new user, or a reset) works for this long, and
 # only to choose a real one (ASVS 6.4.1). The admin who hands it over never
 # learns the password the user ends up with (ASVS 6.4.6).
@@ -80,7 +86,12 @@ def ensure_table() -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
     for col, decl in (("mfa_enabled", "INTEGER NOT NULL DEFAULT 0"), ("mfa_secret", "TEXT"),
                       ("mfa_pending", "TEXT"), ("mfa_last_step", "INTEGER NOT NULL DEFAULT -1"),
-                      ("mfa_recovery", "TEXT")):
+                      ("mfa_recovery", "TEXT"),
+                      ("source", f"TEXT NOT NULL DEFAULT '{LOCAL}'"),
+                      # Directory rows: AD's objectGUID (a renamed or reused
+                      # sAMAccountName is someone else), and "waiting for the
+                      # Super-admin's approval" (a new Admin from AD).
+                      ("ext_id", "TEXT"), ("pending", "INTEGER NOT NULL DEFAULT 0")):
         if col not in cols:
             conn.execute(f"ALTER TABLE users ADD COLUMN {col} {decl}")
     conn.commit()
@@ -150,6 +161,8 @@ def public(u: dict) -> dict:
             "temp_password_pending": bool(u.get("temp_expires")),
             "mfa_enabled": bool(u.get("mfa_enabled")),
             "mfa_required": u["role"] in MFA_REQUIRED_ROLES,
+            "source": u.get("source") or LOCAL,
+            "pending": bool(u.get("pending")),
             "created_at": u.get("created_at"), "created_by": u.get("created_by"),
             "last_login": u.get("last_login")}
 
@@ -198,11 +211,30 @@ def new_temp_password() -> str:
 
 
 def create(username: str, pw_hash: str, role: str, created_by: Optional[str],
-           temporary: bool) -> int:
+           temporary: bool, source: str = LOCAL, pending: bool = False,
+           ext_id: Optional[str] = None) -> int:
+    """A pending row is created disabled: enabling it (set_enabled) approves it."""
     expires = time.time() + TEMP_PASSWORD_HOURS * 3600 if temporary else None
-    return _write("INSERT INTO users (username, pw_hash, role, enabled, generation, "
-                  "temp_expires, created_at, created_by) VALUES (?, ?, ?, 1, 1, ?, ?, ?)",
-                  (username.strip().lower(), pw_hash, role, expires, time.time(), created_by))
+    return _write("INSERT INTO users (username, pw_hash, role, enabled, generation, temp_expires, "
+                  "created_at, created_by, source, pending, ext_id) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
+                  (username.strip().lower(), pw_hash, role, 0 if pending else 1, expires, time.time(),
+                   created_by, source, 1 if pending else 0, ext_id))
+
+
+def set_directory_fields(uid: int, role: str, pending: bool, ext_id: Optional[str]) -> None:
+    """A directory row after AD answered at sign-in: role, pending approval
+    (pending rows are disabled), objectGUID. Sessions end when the role or the
+    enabled flag moves."""
+    row = get(uid)
+    enabled = 0 if pending else 1
+    bump = int((row["role"], int(row["enabled"])) != (role, enabled))
+    _write("UPDATE users SET role = ?, enabled = ?, pending = ?, ext_id = ?, "
+           "generation = generation + ? WHERE id = ?",
+           (role, enabled, 1 if pending else 0, ext_id, bump, uid), notify=bool(bump))
+
+
+def is_directory(u: Optional[dict]) -> bool:
+    return bool(u) and u.get("source") == DIRECTORY
 
 
 def set_password(uid: int, pw_hash: str, temporary: bool = False) -> None:
@@ -217,8 +249,19 @@ def set_role(uid: int, role: str) -> None:
 
 
 def set_enabled(uid: int, enabled: bool) -> None:
-    _write("UPDATE users SET enabled = ?, generation = generation + 1 WHERE id = ?",
+    # For a directory user waiting for approval, enabling IS the approval and
+    # disabling the rejection: either way it is no longer pending, and a
+    # rejected row then stays out like any disabled one.
+    _write("UPDATE users SET enabled = ?, pending = 0, generation = generation + 1 WHERE id = ?",
            (1 if enabled else 0, uid))
+
+
+def end_sessions(uid: Optional[int] = None) -> None:
+    """End this user's sessions (and API tokens); with no uid, every directory user's."""
+    if uid is None:
+        _write("UPDATE users SET generation = generation + 1 WHERE source = ?", (DIRECTORY,))
+    else:
+        _write("UPDATE users SET generation = generation + 1 WHERE id = ?", (uid,))
 
 
 def rename(uid: int, username: str) -> None:

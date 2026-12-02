@@ -88,7 +88,16 @@ _applied_ip() {
     if is_enabled "$(read_config "['modules']['velociraptor']['enabled']")"; then
         ip="$(sed -n 's/^VELOX_PUBLIC_IP=//p' "${SCRIPT_DIR}/modules/velociraptor/.env" 2>/dev/null | tail -1)"
     fi
-    if [[ -z "$ip" ]]; then
+    if [[ -z "$ip" && -f "${SCRIPT_DIR}/data/state/custom-cert" ]]; then
+        # A customer certificate (scripts/install-cert.sh) names whatever its CA
+        # issued, not the IP this box applied: sweeping that as the old IP would
+        # rewrite a foreign address through modules/. VolWeb's CSRF origin is
+        # stamped from domain at install, like the Velociraptor .env.
+        ip="$(sed -n 's|^VOLWEB_CSRF_TRUSTED_ORIGINS=https://\([^,:/]*\).*|\1|p' \
+            "${SCRIPT_DIR}/modules/volweb/.env" 2>/dev/null | tail -1)"
+        valid_ipv4 "$ip" || ip=""
+        [[ -n "$ip" ]] || log_info "A customer certificate is installed, so the current IP is taken from config.yaml, not from it." >&2
+    elif [[ -z "$ip" ]]; then
         ip="$(openssl x509 -noout -subject -in "${SCRIPT_DIR}/modules/nginx/ssl/nginx-cert.crt" 2>/dev/null \
             | sed -n 's/.*CN *= *\([^,/]*\).*/\1/p')"
         valid_ipv4 "$ip" || ip=""
@@ -230,7 +239,14 @@ _apply_ip_files() {
     # restart would keep serving the OLD cert — the bug behind the broken
     # Timesketch/Kibana UIs after an IP change. DOMAIN drives the CN; the IRIS
     # web cert is re-synced (in place) by generate_certificates when enabled.
-    log_info "Regenerating TLS certificates for CN=$new_ip (in place)"
+    # generate_certificates keeps a customer certificate (scripts/install-cert.sh);
+    # say so here, where the operator is changing the address that cert names.
+    if [[ -f "${SCRIPT_DIR}/data/state/custom-cert" && -f "${SCRIPT_DIR}/modules/nginx/ssl/nginx-cert.crt" ]]; then
+        log_warn "The customer TLS certificate is KEPT, not regenerated. It may not name $new_ip:"
+        log_warn "  if browsers now warn, install a certificate for the new address: sudo bash scripts/install-cert.sh"
+    else
+        log_info "Regenerating TLS certificates for CN=$new_ip (in place)"
+    fi
     export DOMAIN="$new_ip"
     export FORCE_CERT_REGEN=1
     generate_certificates

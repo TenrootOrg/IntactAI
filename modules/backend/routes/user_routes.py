@@ -11,7 +11,7 @@ deleted: their name stays on every run and audit line they left.
 from flask import Blueprint, jsonify, request, session
 
 from services import auth_service as auth
-from services import users
+from services import directory_auth, users
 
 users_bp = Blueprint('users', __name__)
 
@@ -99,10 +99,14 @@ def update_user(username):
                        target=target['username'], old_role=target['role'], role=role)
     if 'enabled' in data:
         enabled = bool(data.get('enabled'))
-        if enabled != bool(target['enabled']):
+        # A row waiting for approval is disabled already: disabling it rejects it.
+        if enabled != bool(target['enabled']) or target.get('pending'):
             users.set_enabled(target['id'], enabled)
+            # Enabling an Admin from AD who waits for approval approves them.
+            pending = bool(target.get('pending'))
             auth.audit('user_enabled' if enabled else 'user_disabled', request,
-                       username_value=actor['username'], target=target['username'])
+                       username_value=actor['username'], target=target['username'],
+                       approved=(enabled and pending) or None, rejected=(not enabled and pending) or None)
     # Role or enabled changed: their tool accounts follow now (a disable too).
     _provision_soon(target['username'])
     return jsonify({'success': True, 'user': users.public(users.by_name(username))})
@@ -116,6 +120,8 @@ def reset_password(username):
         return _refuse('No such user.', 404)
     if not users.may_manage(actor, target):
         return _refuse('You can only reset users with a role below your own.')
+    if users.is_directory(target):
+        return _refuse('This user signs in with Active Directory: reset the password there.', 400)
     temp = auth.reset_user_password(target)
     auth.audit('user_password_reset', request, username_value=actor['username'],
                target=target['username'])
@@ -158,6 +164,9 @@ def transfer_superadmin():
     target = users.by_name(data.get('to') or '')
     if target is None or target['role'] != users.ADMIN or not target['enabled']:
         return _refuse('The new Super-admin must be an enabled Admin.', 400)
+    if users.is_directory(target):
+        # Break-glass: the Super-admin must sign in when the DC cannot.
+        return _refuse('The Super-admin must be a local account, not an Active Directory user.', 400)
     auth.transfer_superadmin(actor, target)
     _provision_soon(actor['username'], target['username'])
     auth.audit('superadmin_transferred', request, username_value=actor['username'],
@@ -189,3 +198,80 @@ def clear_sign_in_lock():
     auth.audit('sign_in_lock_cleared', request, username_value=users.caller_name(session),
                target=d.get('user'), lock_kind=kind, lock_address=d.get('address'))
     return jsonify({'success': True, 'cleared': ok})
+
+
+# --- Directory sign-in (services/directory_auth.py), Settings -> Security ------
+
+@users_bp.route('/api/directory-login', methods=['GET'])
+def get_directory_login():
+    return jsonify({'config': directory_auth.public_config(), 'available': directory_auth.available(),
+                    'mappable': [{'role': r, 'label': users.ROLE_LABELS[r]}
+                                 for r in directory_auth.MAPPABLE]})
+
+
+@users_bp.route('/api/directory-login', methods=['PUT'])
+def save_directory_login():
+    """Below the Super-admin: the directory itself (servers, CA, base DN,
+    domain, re-check interval) is not yours to change -- pointed at a server
+    of your own, it would collect everyone's passwords. And a group mapping
+    grants a role, so the rank rule applies: every mapping before and after
+    the save must be strictly below your own role. The CA is kept when none
+    is sent."""
+    old = directory_auth.get_config()
+    cfg, problem = directory_auth.validate(request.get_json(silent=True), old)
+    if problem:
+        return _refuse(problem, 400)
+    if not users.caller_has(session, users.SUPERADMIN):
+        actor = _actor()
+        if any(old[k] != cfg[k] for k in directory_auth.SUPERADMIN_FIELDS):
+            return _refuse('Only the Super-admin can change the directory servers, CA certificate, '
+                           'base DN, domain or re-check interval.')
+        roles = {r['role'] for r in old['group_roles'] + cfg['group_roles']}
+        if any(not users.may_grant(actor, r) for r in roles):
+            return _refuse('A group here maps to a role as high as your own. Only the '
+                           'Super-admin can change directory sign-in while it does.')
+    if not directory_auth.save_config(cfg):
+        return _refuse('Could not store the settings.', 500)
+    # Who a directory session stands for was decided by the old settings.
+    ended = (old['enabled'] and not cfg['enabled']) or any(
+        old[k] != cfg[k] for k in directory_auth.IDENTITY_FIELDS)
+    if ended:
+        users.end_sessions()
+    keys = ('enabled', 'servers', 'base_dn', 'upn_suffix', 'netbios_domain', 'group_roles', 'timeout',
+            'recheck_hours')
+    auth.audit('directory_login_changed', request, username_value=users.caller_name(session),
+               old={k: old[k] for k in keys}, new={k: cfg[k] for k in keys},
+               ca_changed=(old['ca_pem'] != cfg['ca_pem']) or None,
+               directory_sessions_ended=bool(ended) or None)
+    return jsonify({'success': True, 'config': directory_auth.public_config(cfg)})
+
+
+@users_bp.route('/api/directory-login/test', methods=['POST'])
+def test_directory_login():
+    """The form's values (so an Admin tests before saving), plus an optional
+    user name and password for a full test sign-in. Nothing is stored."""
+    data = request.get_json(silent=True)
+    data = data if isinstance(data, dict) else {}
+    # enabled=False: a half-filled form may still be tested.
+    cfg, problem = directory_auth.validate(dict(data, enabled=False))
+    if problem:
+        return _refuse(problem, 400)
+    username = str(data.get('username') or '').strip()
+    password = str(data.get('password') or '')
+    # A test sign-in checks a domain password: same counters as the login page,
+    # or this would be a password oracle with no limit.
+    client = auth.client_address(request)
+    # Its own counter: an Admin's test must not put the real user's brake on.
+    key = 'dirtest:' + directory_auth.canonical_name(username)
+    if username or password:
+        refused = auth.password_guess_refusal(client, key)
+        if refused:
+            return jsonify(refused[0]), refused[1]
+    ok, message, why = directory_auth.test_connection(cfg, username, password)
+    if why == 'wrong':
+        auth.password_guess_result(client, False, key)
+    elif ok and (username or password):
+        auth.password_guess_result(client, True, key)
+    auth.audit('directory_login_tested', request, username_value=users.caller_name(session),
+               test_user=username or None, ok=ok, reason=why)
+    return jsonify({'success': ok, 'message': message}), (200 if ok else 400)

@@ -193,6 +193,10 @@
                                             <td class="py-2 px-2 text-white">
                                                 <span x-text="u.username"></span>
                                                 <span x-show="u.username === me" class="text-xs text-gray-400">(you)</span>
+                                                <span x-show="u.source === 'directory'" class="text-xs text-blue-400"
+                                                      title="Signs in with Active Directory; the role follows their AD groups at each sign-in">directory</span>
+                                                <span x-show="u.pending" class="text-xs text-yellow-300"
+                                                      title="An Admin from Active Directory: they cannot sign in until the Super-admin approves them">· waiting for approval</span>
                                             </td>
                                             <td class="py-2 px-2">
                                                 <template x-if="canManage(u)">
@@ -231,8 +235,10 @@
                                                     <span class="inline-flex gap-2">
                                                         <button type="button" @click="setEnabled(u, !u.enabled)" :disabled="busy"
                                                                 class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-3 py-1 rounded text-xs"
-                                                                x-text="u.enabled ? 'Disable' : 'Enable'"></button>
-                                                        <button type="button" @click="reset(u)" :disabled="busy"
+                                                                x-text="u.enabled ? 'Disable' : (u.pending ? 'Approve' : 'Enable')"></button>
+                                                        <button type="button" x-show="u.pending" @click="setEnabled(u, false)" :disabled="busy"
+                                                                class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-3 py-1 rounded text-xs">Reject</button>
+                                                        <button type="button" x-show="u.source !== 'directory'" @click="reset(u)" :disabled="busy"
                                                                 class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-3 py-1 rounded text-xs">Reset password</button>
                                                         <template x-if="u.mfa_enabled">
                                                             <button type="button" @click="resetMfa(u)" :disabled="busy"
@@ -353,6 +359,86 @@
                             </form>
                             <p x-show="msg" class="text-sm mt-2" :class="msgOk ? 'text-green-400' : 'text-red-400'" x-text="msg"></p>
                             <p class="text-sm mt-2" :class="failing() ? 'text-red-400' : 'text-gray-400'" x-text="statusLine()"></p>
+                        </div>
+
+                        <!-- Directory sign-in: Active Directory over LDAPS (js/components/security-panel.js
+                             directoryLogin, services/directory_auth.py, docs/DIRECTORY_LOGIN.md). -->
+                        <div x-data="directoryLogin()" id="directory-login" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
+                            <div class="mb-4">
+                                <h3 class="text-lg font-semibold text-white">Directory login (LDAPS)</h3>
+                                <p class="text-gray-400 text-sm">Let people sign in with their Active Directory account. Their AD groups decide their role, at every sign-in. Encrypted LDAPS only, checked against your CA certificate.</p>
+                                <p class="text-gray-400 text-sm mt-1">The Super-admin always stays a local account, so you can still sign in when the domain controller cannot be reached. Admins (and directory users mapped to Admin) must use two-step login.</p>
+                                <p x-show="!available" class="text-sm text-red-400 mt-2">Not available: this backend image has no LDAP library (ldap3). Update the appliance.</p>
+                            </div>
+                            <form @submit.prevent="save()" class="p-3 bg-gray-900 rounded-lg border border-gray-700">
+                                <label class="flex items-center gap-2 text-sm text-gray-300 mb-3">
+                                    <input type="checkbox" x-model="cfg.enabled" class="w-4 h-4 rounded bg-gray-700 border-gray-600 text-blue-500 cursor-pointer">
+                                    Allow directory sign-in
+                                </label>
+                                <label class="block text-xs text-gray-400 mb-1" for="dir-servers">Domain controllers, one per line, tried in order (ldaps://dc1.corp.example.com:636)</label>
+                                <textarea id="dir-servers" x-model="serversText" rows="2" spellcheck="false" autocomplete="off" :disabled="!superadmin()"
+                                          class="w-full font-mono mb-3 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"></textarea>
+                                <div class="flex flex-wrap gap-3 mb-3">
+                                    <label class="text-xs text-gray-400 flex-1 min-w-0">Base DN (where users are searched)
+                                        <input type="text" x-model="cfg.base_dn" placeholder="DC=corp,DC=example,DC=com" spellcheck="false" autocomplete="off" :disabled="!superadmin()"
+                                               class="w-full mt-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"></label>
+                                    <label class="text-xs text-gray-400">UPN suffix
+                                        <input type="text" x-model="cfg.upn_suffix" placeholder="corp.example.com" spellcheck="false" autocomplete="off" :disabled="!superadmin()"
+                                               class="w-full mt-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"></label>
+                                    <label class="text-xs text-gray-400">NetBIOS domain (required)
+                                        <input type="text" x-model="cfg.netbios_domain" placeholder="CORP" spellcheck="false" autocomplete="off" :disabled="!superadmin()"
+                                               class="w-full mt-1 bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"></label>
+                                    <label class="text-xs text-gray-400">Timeout (s)
+                                        <input type="number" min="1" max="10" x-model.number="cfg.timeout"
+                                               class="w-20 mt-1 block bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"></label>
+                                    <label class="text-xs text-gray-400" title="After this, directory users sign in again, which asks AD again">Re-check AD (h)
+                                        <input type="number" min="1" max="12" x-model.number="cfg.recheck_hours" :disabled="!superadmin()"
+                                               class="w-20 mt-1 block bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"></label>
+                                </div>
+                                <p x-show="!superadmin()" class="text-xs text-yellow-300 mb-3">Only the Super-admin can change the servers, CA certificate, base DN, domain and re-check interval. Admins may change the groups below their own role and the timeout.</p>
+                                <p class="text-xs text-gray-500 mb-3">People sign in as <span class="font-mono">user@<span x-text="cfg.upn_suffix || 'corp.example.com'"></span></span>, <span class="font-mono"><span x-text="cfg.netbios_domain || 'CORP'"></span>\user</span> or just <span class="font-mono">user</span>. A name that is a local user here always signs in locally.</p>
+
+                                <div class="mb-3">
+                                    <span class="block text-xs text-gray-400 mb-1">CA certificate that signed the domain controllers' certificates (PEM)</span>
+                                    <p class="text-xs mb-1" :class="cfg.ca ? 'text-gray-300' : 'text-yellow-300'"
+                                       x-text="cfg.ca ? ('Stored: ' + cfg.ca.subject + ', valid until ' + new Date(cfg.ca.not_after).toLocaleDateString() + ' · SHA-256 ' + cfg.ca.sha256.slice(0, 16) + '…') : 'No CA certificate stored yet.'"></p>
+                                    <input type="file" accept=".pem,.crt,.cer,text/plain" @change="readCa($event)" aria-label="CA certificate file" :disabled="!superadmin()"
+                                           class="text-sm text-gray-300 mb-1 block">
+                                    <textarea x-model="caPem" rows="3" spellcheck="false" aria-label="CA certificate (paste)" :disabled="!superadmin()"
+                                              placeholder="…or paste -----BEGIN CERTIFICATE----- here. Leave empty to keep the stored one."
+                                              class="w-full font-mono text-xs bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none"></textarea>
+                                </div>
+
+                                <div class="mb-3">
+                                    <span class="block text-xs text-gray-400 mb-1">AD group → role (nested groups count; the highest role wins; someone in none of them cannot sign in). A new Admin from AD waits for the Super-admin's approval in Users.</span>
+                                    <template x-for="(r, i) in cfg.group_roles" :key="i">
+                                        <div class="flex flex-wrap items-center gap-2 mb-2">
+                                            <input type="text" x-model="r.group_dn" placeholder="CN=IR-Analysts,OU=Groups,DC=corp,DC=example,DC=com" aria-label="Group DN"
+                                                   spellcheck="false" autocomplete="off" class="flex-1 min-w-0 font-mono bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none">
+                                            <select x-model="r.role" aria-label="Role" class="bg-gray-800 border border-gray-700 rounded px-2 py-1.5 text-sm text-white">
+                                                <template x-for="m in mappable" :key="m.role">
+                                                    <option :value="m.role" :selected="m.role === r.role" :disabled="!grantable(m.role)" x-text="m.label"></option>
+                                                </template>
+                                            </select>
+                                            <button type="button" @click="removeRow(i)" class="bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded text-xs">Remove</button>
+                                        </div>
+                                    </template>
+                                    <button type="button" @click="addRow()" class="bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded text-xs">Add group</button>
+                                </div>
+
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <button type="submit" :disabled="busy"
+                                            class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-1.5 rounded text-sm text-white">Save</button>
+                                    <span class="text-xs text-gray-400">Test with an AD account (optional, not stored):</span>
+                                    <input type="text" x-model="testUser" placeholder="user name" aria-label="Test user name" autocomplete="off" spellcheck="false"
+                                           class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none">
+                                    <input type="password" x-model="testPw" placeholder="password" aria-label="Test password" autocomplete="new-password"
+                                           class="bg-gray-800 border border-gray-700 rounded px-3 py-1.5 text-sm text-white focus:border-blue-500 focus:outline-none">
+                                    <button type="button" @click="test()" :disabled="busy || !serversText.trim()"
+                                            class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-1.5 rounded text-sm">Test connection</button>
+                                </div>
+                            </form>
+                            <p x-show="msg" class="text-sm mt-2" :class="msgOk ? 'text-green-400' : 'text-red-400'" x-text="msg"></p>
                         </div>
 
                         <!-- The other half of a SIEM/SOAR hookup: what calls the dashboard API.

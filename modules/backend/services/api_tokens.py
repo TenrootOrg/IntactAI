@@ -111,7 +111,9 @@ def lookup(raw: str) -> Tuple[Optional[dict], str]:
     if time.time() >= tok["expires_at"]:
         return None, EXPIRED
     user = users.get(tok["user_id"])
-    if user is None or not user["enabled"]:
+    # A directory user's standing is re-checked with AD only at sign-in: a
+    # token would outlive their removal from AD by up to a year.
+    if user is None or not user["enabled"] or users.is_directory(user):
         return None, DISABLED
     if user["generation"] != tok["generation"]:
         return None, CHANGED
@@ -138,7 +140,8 @@ def status(tok: dict) -> str:
     if time.time() >= tok["expires_at"]:
         return "expired"
     user = users.get(tok["user_id"])
-    if user is None or not user["enabled"] or user["generation"] != tok["generation"]:
+    if (user is None or not user["enabled"] or users.is_directory(user)
+            or user["generation"] != tok["generation"]):
         return "stopped"
     return "active"
 

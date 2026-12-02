@@ -88,6 +88,27 @@ PYFIX
     fi
 }
 
+# IRIS Web Cert — shared with Nginx (same cert, copied to IRIS path). Also
+# called by scripts/install-cert.sh after the shared pair changed.
+sync_iris_web_cert() {
+    local nginx_ssl="${SCRIPT_DIR}/modules/nginx/ssl"
+    local iris_web="${SCRIPT_DIR}/modules/iris/config/certificates/web_certificates"
+    mkdir -p "$iris_web"
+    [[ -f "$nginx_ssl/nginx-cert.crt" ]] || return 0
+    log_info "  Copying shared TLS certificate to IRIS..."
+    cp "$nginx_ssl/nginx-cert.crt" "$iris_web/iris_dev_cert.pem" || return 1
+    chmod 644 "$iris_web/iris_dev_cert.pem"
+    cp "$nginx_ssl/nginx-cert.key" "$iris_web/iris_dev_key.pem" || return 1
+    # iris-nginx (ghcr.io/dfir-iris/iriswebapp_nginx) runs as
+    # www-data (uid/gid 33), not root, so it doesn't need — and must
+    # not get — world-read access to this shared private key. Own it
+    # root:33 and restrict to group-read (640), matching the
+    # restriction already applied to the source nginx-cert.key.
+    chown root:33 "$iris_web/iris_dev_key.pem" 2>/dev/null || true
+    chmod 640 "$iris_web/iris_dev_key.pem"
+    log_success "  IRIS web certificate synced with Nginx certificate"
+}
+
 generate_certificates() {
     log_info "Generating SSL certificates..."
 
@@ -138,7 +159,19 @@ generate_certificates() {
     # pinned to the deleted inode and a restart serves the OLD cert forever —
     # only a full container recreate would help. So change_ip MUST set
     # FORCE_CERT_REGEN=1 and must NOT `rm` the cert first.
-    if [[ ! -f "$nginx_ssl/nginx-cert.crt" || "${FORCE_CERT_REGEN:-0}" == "1" ]]; then
+    #
+    # EXCEPT over a customer's own certificate (scripts/install-cert.sh writes
+    # data/state/custom-cert): FORCE_CERT_REGEN would overwrite it in place with
+    # a self-signed one, and change_ip.sh is run as a routine repair tool.
+    # A marker with no certificate behind it is stale: left in place, the cert
+    # generated below would be treated as the customer's from then on.
+    if [[ -f "${SCRIPT_DIR}/data/state/custom-cert" && ! -f "$nginx_ssl/nginx-cert.crt" ]]; then
+        log_warn "  data/state/custom-cert is set but there is no certificate: removing the stale marker"
+        rm -f "${SCRIPT_DIR}/data/state/custom-cert"
+    fi
+    if [[ -f "${SCRIPT_DIR}/data/state/custom-cert" ]]; then
+        log_info "  Customer TLS certificate installed (data/state/custom-cert), keeping it"
+    elif [[ ! -f "$nginx_ssl/nginx-cert.crt" || "${FORCE_CERT_REGEN:-0}" == "1" ]]; then
         log_info "  Generating Nginx SSL certificate for domain: $domain"
         log_info "    subjectAltName: $san"
         openssl req -x509 -nodes -days 365 -newkey "${INTACT_CERT_KEY:-rsa:2048}" \
@@ -177,23 +210,8 @@ generate_certificates() {
             log_info "  IRIS Root CA exists, skipping"
         fi
 
-        # IRIS Web Cert — shared with Nginx (same cert, copied to IRIS path)
         local iris_web="${SCRIPT_DIR}/modules/iris/config/certificates/web_certificates"
-        mkdir -p "$iris_web"
-        if [[ -f "$nginx_ssl/nginx-cert.crt" ]]; then
-            log_info "  Copying shared TLS certificate to IRIS..."
-            cp "$nginx_ssl/nginx-cert.crt" "$iris_web/iris_dev_cert.pem"
-            chmod 644 "$iris_web/iris_dev_cert.pem"
-            cp "$nginx_ssl/nginx-cert.key" "$iris_web/iris_dev_key.pem"
-            # iris-nginx (ghcr.io/dfir-iris/iriswebapp_nginx) runs as
-            # www-data (uid/gid 33), not root, so it doesn't need — and must
-            # not get — world-read access to this shared private key. Own it
-            # root:33 and restrict to group-read (640), matching the
-            # restriction already applied to the source nginx-cert.key.
-            chown root:33 "$iris_web/iris_dev_key.pem" 2>/dev/null || true
-            chmod 640 "$iris_web/iris_dev_key.pem"
-            log_success "  IRIS web certificate synced with Nginx certificate"
-        fi
+        sync_iris_web_cert
 
         # Ensure IRIS certificates are readable (fix permissions if needed).
         # Cert stays world-readable; the private key stays group-restricted
