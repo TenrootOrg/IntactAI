@@ -2356,8 +2356,11 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
         f"{'This review covered activity' if calm else 'This investigation correlated suspicious activity'} across "
         f"**{len(affected) or len(assets)} of {len(assets)} host(s)** and surfaced "
         f"**{len(dets)} distinct detection(s)** ({len(crit)} critical, {len(high)} high"
-        f"{', across ' + str(len(findings)) + ' Timeline rows' if len(findings) != len(dets) else ''}), "
-        f"placing the overall severity of this {'review' if calm else 'incident'} at **{sev_word}**.")
+        f"{', across ' + str(len(findings)) + ' Timeline rows' if len(findings) != len(dets) else ''})"
+        + ('. ' if calm else ', ')
+        + (f"The highest severity found is **{sev_word}**"
+           + (f" ({len(crit)} critical) — those come first under What to check." if crit else ".")
+           if calm else f"placing the overall severity of this incident at **{sev_word}**."))
     if first_ts:
         span = (f"between `{first_ts}` and `{last_ts}`" if last_ts and last_ts != first_ts
                 else f"around `{first_ts}`")
@@ -2420,6 +2423,10 @@ def narrative_md(graph, *, window=None, min_severity="informational",
     out.append(f"_Scope: {len(assets)} host(s) · window {win} · initial access ≈ "
                f"{('`' + str(initial_access) + '`') if initial_access else 'not estimated automatically'} · severity ≥ {min_severity} · "
                f"{len(findings)} findings_\n")
+    if _CALM.get():
+        sit = _situation_md(graph, assets, findings)
+        if sit:
+            out.append(sit)
     out.append("## Executive Summary\n")
     out.append(_exec_summary(graph, assets, findings,
                              initial_access=initial_access, window=window) + "\n")
@@ -2560,7 +2567,48 @@ def _who_to_ask(title, host):
     return f"whoever was signed in to {host} and IT"
 
 
-def _look_first(graph, findings, limit=6) -> list:
+# Threat Hunting "Look at these first": for each kind, why it could matter and why it
+# could be normal -- one line each, so an offline report gives the reader something to
+# weigh, not only a rule name (adatum, 2026-12-02: "it doesn't show anything").
+_WHY = (   # (pattern, could matter, could be normal); first match wins
+    (r"ransom|lockbit|encrypt|shadow cop", "removing recovery copies is a step taken before files are encrypted",
+     "backup software and disk clean-up also remove old copies"),
+    (r"keylog|keystroke", "recorded keystrokes can capture passwords",
+     "some monitoring or accessibility software records input"),
+    (r"hacktool|rubeus|cobalt|wsass|sharphound|bloodhound|impacket",
+     "a known attack or testing tool ran on the computer",
+     "an authorised security test uses the same tools: ask whether one was running then"),
+    (r"inject|hollow", "programs are hidden inside legitimate ones this way",
+     "security, monitoring and some update tools hook into other programs"),
+    (r"lsass|mimikatz|credential|sekurlsa|hashdump", "passwords read from memory can be used on other computers",
+     "security tools, a penetration test or a backup agent may read it"),
+    (r"getsystem|named pipe", "SYSTEM rights give full control of the computer",
+     "installers and management agents run services as SYSTEM"),
+    (r"defender|real-time protection|antivirus|tamper", "protection is often switched off before running other tools",
+     "IT changes antivirus settings while troubleshooting or installing software"),
+    (r"log (?:file )?clear|eventlog clear|event log", "clearing logs removes the record of what happened",
+     "log-size policies and maintenance scripts clear logs too"),
+    (r"psexec|winrm|invoke-command|remote (?:exec|service)|\brdp\b",
+     "running commands on other computers is how activity spreads",
+     "admins and deployment tools do this every day"),
+    (r"sdelete|secure delet|wip(?:e|ing)", "secure deletion removes files for good",
+     "privacy and disk-cleaning tools do this on purpose"),
+    (r"frombase64|malicious powershell|shellcode|encoded|base64",
+     "hidden scripts are a common way to run tools unnoticed",
+     "management agents and installers often run encoded PowerShell"),
+    (r"service install|new service|service creation|service path|service name",
+     "a new service keeps a program running after restarts",
+     "software installs and updates add services"),
+)
+
+
+def _why(title):
+    return next(((m, n) for rx, m, n in _WHY if _tf_re.search(rx, title or "", _tf_re.I)),
+                ("the rule flags this as unusual for the computer",
+                 "admin work or installed software can match the same rule"))
+
+
+def _look_first(graph, findings, limit=8) -> list:
     """One line per detection, with every host it was on (getsystem on Szechuan's two
     hosts was named for the DC only)."""
     from collections import OrderedDict
@@ -2573,8 +2621,11 @@ def _look_first(graph, findings, limit=6) -> list:
             key = _tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title))   # one row per rule
             groups.setdefault(key, []).append(f)
     picked = []
+    users = _main_users(graph) if groups else {}
     for name, fs in list(groups.items())[:limit]:
         hosts = list(dict.fromkeys(_host_label(graph, a) for f in fs for a in (f.asset_ids or []))) or ["the host"]
+        aids = list(dict.fromkeys(a for f in fs for a in (f.asset_ids or [])))
+        user = users.get(aids[0]) if len(aids) == 1 else None
         _t = fmt_ts(min((f.ts for f in fs if f.ts), default=None))
         when = f"{_t[:10]} {_t[11:16]} UTC" if _t else ""     # prose: to the minute, no "T"
         worst = max(fs, key=lambda f: sev.rank(f.severity)).severity
@@ -2584,7 +2635,9 @@ def _look_first(graph, findings, limit=6) -> list:
         head = f"**{what[:1].upper() + what[1:]}** on {where}" if what else f"**{name_s}** on {where}"
         picked.append(f"- {head}" + (f" (first `{when}`, {worst})" if when else f" ({worst})")
                       + (f" — rule: {name_s}." if what else ".")
-                      + f" Ask {_who_to_ask(fs[0].title, hosts[0] if len(hosts) == 1 else 'these computers')}"
+                      + " _Could matter:_ {}. _Could be normal:_ {}.".format(*_why(fs[0].title))
+                      + f" Ask {(user + ' (most logons there) or ') if user else ''}"
+                      + f"{_who_to_ask(fs[0].title, hosts[0] if len(hosts) == 1 else 'these computers')}"
                       " whether this was expected."
                       # A daily repeat is usually a scheduled job (backup, maintenance): say so,
                       # or "files may have been encrypted" reads as an emergency every morning.
@@ -2623,16 +2676,12 @@ _ROUTINE = ("Repeats on a schedule — probably routine, confirm once",
             "IT: name the job that runs it (backup, update, inventory)")
 
 
-def _areas_md(graph, findings) -> str:
-    """Threat Hunting: the case's detections grouped by kind, each with where, how much,
-    the top rules and who to ask. Replaces phases, which read as a campaign."""
-    from collections import Counter, OrderedDict
+def _area_groups(findings):
+    """{area label: findings} -- medium and above, one area per finding, first match wins."""
+    from collections import OrderedDict
     groups: "OrderedDict[str, list]" = OrderedDict((lbl, []) for lbl, _, _ in _AREAS)
     groups[_ROUTINE[0]] = []
     groups["Other detections"] = []
-    who = {lbl: w for lbl, _, w in _AREAS}
-    who[_ROUTINE[0]] = _ROUTINE[1]
-    who["Other detections"] = "IT"
     for f in findings:
         if f.kind == "dispositioned" or not sev.at_least(f.severity, "medium"):
             continue
@@ -2642,6 +2691,73 @@ def _areas_md(graph, findings) -> str:
             continue
         lbl = next((lbl for lbl, rx, _ in _AREAS if _tf_re.search(rx, t)), "Other detections")
         groups[lbl].append(f)
+    return groups
+
+
+# What the collection held, by kind: "nothing stood out" is said only for an area whose
+# evidence was actually collected (no ransomware sign means nothing without event logs).
+_EVIDENCE_KINDS = (
+    ("event logs", r"hayabusa|evtx|eventlog|sigma|journal|syslog|accountusage|rdpauth"),
+    ("programs and files", r"mft|amcache|binaryrename|prefetch|applications|hijack|lnk|untrusted|usn"),
+    ("running processes", r"pstree|pslist|malfind|process|namedpipe|netstat"),
+    ("local accounts", r"\bsam\b|forensics\.sam|users"),
+    ("browser history", r"webhistory|browser|chrome|edge|firefox"),
+    ("PowerShell history", r"psreadline|isesave|autosave"),
+)
+_AREA_NEEDS = {"Files and tools on many hosts": "programs and files"}     # every other area: event logs
+
+
+def _situation_md(graph, assets, findings) -> str:
+    """Threat Hunting, offline: what the review found, what was checked and what looked
+    normal, in the first screen and before any list. A report of 181 detections that
+    never said what they meant read as "it doesn't show anything" (adatum, 2026-12-02)."""
+    arts = {str(e.attrs.get("artifact") or "").lower() for e in graph.entities.values()
+            if e.attrs.get("artifact")}
+    kinds = [k for k, rx in _EVIDENCE_KINDS if any(_tf_re.search(rx, a) for a in arts)]
+    groups = _area_groups(findings)
+    dets = _distinct([f for fs in groups.values() for f in fs])
+    first = _look_first(graph, findings, limit=99)
+    shown = min(len(first), 8)                       # what _recommendations_md lists
+    _name = lambda f: _tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title))
+    if not dets:
+        status = "Nothing at medium severity or above was found in the collected evidence."
+    elif first:
+        status = (f"**{len(first)} item(s)** need a short answer from their owners before this review "
+                  f"can be closed; " + ("they are" if shown == len(first) else f"the {shown} most important are")
+                  + " listed first under **What to check**. The other detections are grouped by kind "
+                  "under Areas to review.")
+    else:
+        status = ("Nothing here needs an urgent answer; the detections below are worth a routine look "
+                  "with the people named.")
+    notes = []
+    rout = len({_name(f) for f in groups[_ROUTINE[0]]})              # counted as Areas to review counts
+    tools = len({_name(f) for f in groups["Files and tools on many hosts"]})
+    if rout:
+        notes.append(f"{rout} detection(s) repeat on a schedule, which usually means a job "
+                     f"(backup, update, inventory)")
+    if tools:
+        notes.append(f"{tools} concern tools or files found on several hosts, often admin or "
+                     f"security software")
+    dated = sorted(keys.norm_ts(f.ts) for f in findings if f.ts)
+    span = f"; evidence from {dated[0][:10]} to {dated[-1][:10]}" if dated else ""
+    clean = [lbl for lbl, _, _ in _AREAS
+             if not groups[lbl] and _AREA_NEEDS.get(lbl, "event logs") in kinds]
+    out = ["## Current situation\n", status + (" " + "; ".join(notes) + "." if notes else "") + "\n",
+           f"**What was checked:** {len(assets)} host(s)"
+           + (f"; {', '.join(kinds)}" if kinds else "") + span + ".\n"]
+    if clean:
+        out.append("**Nothing stood out in:** " + "; ".join(l[:1].lower() + l[1:] for l in clean) + ".\n")
+    return "\n".join(out)
+
+
+def _areas_md(graph, findings) -> str:
+    """Threat Hunting: the case's detections grouped by kind, each with where, how much,
+    the top rules and who to ask. Replaces phases, which read as a campaign."""
+    from collections import Counter
+    groups = _area_groups(findings)
+    who = {lbl: w for lbl, _, w in _AREAS}
+    who[_ROUTINE[0]] = _ROUTINE[1]
+    who["Other detections"] = "IT"
     out = ["## Areas to review\n",
            "_The detections grouped by kind. Severities are as found; each group says who can "
            "confirm whether it was expected._\n"]
@@ -3562,6 +3678,7 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
                    + (f" … and {len(shared) - 15} more" if len(shared) > 15 else "") + "\n")
 
     # ---- 5. MITRE ATT&CK ----------------------------------------------
+    _mitre_at = len(out)
     techs: dict[str, list] = {}
     for f in findings:
         for t in f.mitre:
@@ -3590,6 +3707,10 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
             label = f"{t} — {name}" if name else t          # no dangling '— ' when unknown
             out.append(f"- **{label}** · {techs[t][0]}{extra}")
         out.append("")
+    mitre_md = []
+    if _CALM.get():     # Threat Hunting: a reference list, at the end, not between the checks
+        mitre_md = [ln.replace("## MITRE ATT&CK Mapping", "## Appendix — MITRE ATT&CK Mapping") for ln in out[_mitre_at:]]
+        del out[_mitre_at:]
 
     # ---- Identity Risk (focus order) — placed near the bottom -------------
     rt = risk_table_md(graph, window=window, min_severity=min_severity)
@@ -3607,6 +3728,7 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
     # ---- Limitations & Assumptions (what this report could NOT see) ----
     out.append(_limitations_md(graph, assets, findings, window=window,
                                min_severity=min_severity, suppressed_iocs=suppressed))
+    out += mitre_md
 
     return "\n".join(out)
 

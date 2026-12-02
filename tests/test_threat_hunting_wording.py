@@ -74,6 +74,29 @@ class ThreatHuntingWording(unittest.TestCase):
         self.assertIn("is the focal point of the compromise", report(False, graph_with_logons()),
                       "IR keeps its wording")
 
+    def test_threat_hunting_says_the_situation_first(self):
+        """2026-12-02 (adatum): 181 detections, and the report never said what they meant."""
+        with render.calm_wording(True):
+            md = render.narrative_md(graph(), case_name="t") + render.facts_md(graph())
+        self.assertLess(md.index("## Current situation"), md.index("## Executive Summary"))
+        self.assertIn("**What was checked:** 2 host(s)", md)
+        self.assertIn("_Could matter:_", md)
+        self.assertIn("_Could be normal:_", md)
+        self.assertNotIn("placing the overall severity", md)
+        heads = [l for l in md.splitlines() if l.startswith("## ")]
+        if any("MITRE" in h for h in heads):
+            self.assertIn("Appendix", heads[-1], "MITRE is a reference list at the end")
+
+    def test_ir_has_none_of_it(self):
+        md = render.narrative_md(graph(), case_name="t") + render.facts_md(graph())
+        for part in ("## Current situation", "_Could matter:_", "## Appendix"):
+            self.assertNotIn(part, md)
+        self.assertIn("placing the overall severity of this incident", md)
+
+    def test_notes_match_whatever_the_case(self):
+        self.assertIn("antivirus", render._why("Defender Alert (Severe)")[1])
+        self.assertIn("service", render._why("Malicious Service Installations")[0])
+
     def test_threat_hunting_never_says_the_adversary(self):
         md = report(True)
         for alarm in ("the adversary", "The adversary", "attacker activity", "course of the intrusion", "this incident",
