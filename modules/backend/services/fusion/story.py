@@ -45,6 +45,7 @@ QUIET_SHARE = 0.02            # an hour with < 2% of the case's non-routine acti
 ODD_MIN, ODD_SHARE = 20, 0.05 # an account with 20+ findings, < 5% of them near this hour: not its hours
 PERIODIC_DAYS, PERIODIC_SPAN = 3, 60   # the same rule on one host on 3+ days over 60+ days: a cadence
 MAX_STORIES = 3
+DAMAGE_TACTICS = {"Impact", "Exfiltration"}
 PROFILES = {
     "ir": {"seed_min": 0.4, "gain_min": 0.2, "max_steps": 40, "need_evidence": False},
     "threat_hunting": {"seed_min": 0.5, "gain_min": 0.25, "max_steps": 25, "need_evidence": True},
@@ -504,7 +505,9 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
             continue
         used |= members
         out.append(_story(graph, live, seed, members, edges, hosts))
-    out.sort(key=lambda s: (-s["anchored"], -s["quality"]))
+    # Damage first, as the summary reads: a miner on 95 hosts was Story 2 under a slow C2
+    # with a longer chain of evidence (simulation, 2026-12-02).
+    out.sort(key=lambda s: (-s["anchored"], -bool(set(s["tactics"]) & DAMAGE_TACTICS), -s["quality"]))
     for s in out[MAX_STORIES:]:
         used -= s["_members"]
     out = out[:MAX_STORIES]
