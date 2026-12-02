@@ -2563,7 +2563,7 @@ def _who_to_ask(title, host):
     if any(k in t for k in ("service", "task", "getsystem", "named pipe", "autorun", "startup")):
         return f"the team that manages {host}"
     if any(k in t for k in ("ransom", "lockbit", "encrypt", "shadow cop")):
-        return "the security team today"
+        return "IT (whoever owns backups) and the security team"   # no "today": calm, same severity
     return f"whoever was signed in to {host} and IT"
 
 

@@ -93,6 +93,10 @@ class ThreatHuntingWording(unittest.TestCase):
             self.assertNotIn(part, md)
         self.assertIn("placing the overall severity of this incident", md)
 
+    def test_who_to_ask_has_no_deadline(self):
+        """sabv, 2026-12-02: "Ask the security team today" on a weekly shadow-copy job."""
+        self.assertNotIn("today", render._who_to_ask("T1490-Delete Volume Shadow Copies", "App-SRV"))
+
     def test_notes_match_whatever_the_case(self):
         self.assertIn("antivirus", render._why("Defender Alert (Severe)")[1])
         self.assertIn("service", render._why("Malicious Service Installations")[0])
