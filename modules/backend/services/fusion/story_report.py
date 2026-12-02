@@ -18,7 +18,7 @@ import re
 from . import render
 
 # Bump when the instructions below change: every cached narrative is then rewritten once.
-PROMPT_VERSION = "story-12"
+PROMPT_VERSION = "story-13"
 CACHE_MAX = 50                    # narratives kept in the case details (story_narratives)
 
 _COMMON = (
@@ -249,7 +249,7 @@ def _hosts_short(st, n=8) -> dict:
 def _story_json(st) -> dict:
     """What one story call sees: this story only, never the case."""
     keep = ("start", "end", "hosts", "host_count", "title", "severity", "tactic", "belief_word",
-            "accounts", "rare", "new", "push", "linked_because")
+            "accounts", "rare", "new", "push", "odd_hours_for", "linked_because")
     return {"strength": st.get("strength"), **_hosts_short(st), "tactics": st.get("tactics"),
             "start": st.get("start"), "end": st.get("end"),
             "confirmed_by_analyst": bool(st.get("anchored")),

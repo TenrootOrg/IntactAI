@@ -42,6 +42,8 @@ SAME_HOST_DAYS, QUIET_DAYS, LINK_DAYS, NEAR_HOURS = 3, 30, 60, 2
 CALM_MAX = 6                  # steps within +-NEAR_HOURS (itself included) for a stretch to be calm
 PUSH_MINUTES, PUSH_HOSTS, HOST_ROUTINE_DAYS, MASS_HOSTS = 10, 3, 5, 10
 QUIET_SHARE = 0.02            # an hour with < 2% of the case's non-routine activity is quiet
+ODD_MIN, ODD_SHARE = 20, 0.05 # an account with 20+ findings, < 5% of them near this hour: not its hours
+PERIODIC_DAYS, PERIODIC_SPAN = 3, 60   # the same rule on one host on 3+ days over 60+ days: a cadence
 MAX_STORIES = 3
 PROFILES = {
     "ir": {"seed_min": 0.4, "gain_min": 0.2, "max_steps": 40, "need_evidence": False},
@@ -180,8 +182,42 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         rule = _BURST.sub("Burst — ", _TAIL.sub("", _HEX.sub("#", render._rule_key(norm, f))).strip())
         groups[(host, rule, _hour(f.ts)[1])].append((f, v))
     # A rule that fires on the same host on many days is that host's routine (a nightly
-    # script), even when the fleet does not share it.
+    # script), even when the fleet does not share it. So is one that comes back on a few
+    # days months apart (a patch night every few weeks): three of them, by a rare admin
+    # account, were a "story" in a case with no attack at all (simulation, 2026-12-02).
     host_days = Counter((h, r) for h, r, _d in groups)
+    # The cadence must carry the step's own fingerprint: on the planted clone the 7-Zip
+    # rename recurs on WS-035 for months, and the insider's new account in it is not part
+    # of that cadence -- the patch nights' admin account is.
+    days_of = defaultdict(set)
+    for (h, r, d), fv in groups.items():
+        if d:
+            days_of[(h, r, None)].add(d)
+            for f, _ in fv:
+                for e in set(f.entity_ids or []) | who(f):
+                    days_of[(h, r, e)].add(d)
+
+    def periodic(host, rule, fp):
+        return all(len(ds) >= PERIODIC_DAYS and (max(ds) - min(ds)).days >= PERIODIC_SPAN
+                   for ds in [days_of[(host, rule, e)] for e in [None, *fp]])
+    # Each person's working hours. A known admin used by an intruder at 02:00 looks like
+    # every other day of that admin's work -- except for the hour (simulation, 2026-12-02).
+    user_hours = defaultdict(Counter)
+    for f in allf:
+        if (h := _hour(f.ts)[0]) is not None:
+            for u in who(f):
+                user_hours[u][h] += 1
+
+    def odd_for(users, fs):
+        hours = {h for f in fs if (h := _hour(f.ts)[0]) is not None}
+        win = {(h + d) % 24 for h in hours for d in (-1, 0, 1)}
+        out = set()
+        for u in users:
+            tot = sum(user_hours[u].values()) - len(fs)
+            if hours and tot >= ODD_MIN and \
+                    (sum(user_hours[u][x] for x in win) - len(fs)) / tot < ODD_SHARE:
+                out.add(u)
+        return out
     steps = []
     for (host, rule, _day), fv in groups.items():
         fv.sort(key=lambda x: x[0].ts or "")
@@ -197,14 +233,22 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         new = sorted(e for e in list(ents) + [h for h in host.split(",") if h]
                      if e not in cleared and e.split(":", 1)[0] in ("account", "ioc", "asset")
                      and not _HEX.fullmatch(e.rsplit(":", 1)[-1]) and render._new_since(graph, e, start))
-        b += min(RARE_BONUS * len([e for e in rare_here if e not in cleared]), 0.3) + (NEW_BONUS if new else 0)
-        # A person the analyst marked compromised is never routine: their everyday-looking
-        # steps are exactly what the story needs back.
-        routine = ((rule in bg or host_days[(host, rule)] >= HOST_ROUTINE_DAYS) and sev_ != "critical"
-                   and not rare_here and not new and not ents & comp and not confirmed)
+        odd = odd_for(users, fs)
+        # Outside an account's own established hours weighs like a rare account: on a known
+        # admin it is the one thing that sets the intruder apart (simulation, 2026-12-02).
+        b += min(RARE_BONUS * len([e for e in rare_here if e not in cleared]) + (RARE_BONUS if odd else 0), 0.3) \
+            + (NEW_BONUS if new else 0)
+        # An account at an hour it never works is not routine, whatever the rule. A person
+        # the analyst marked compromised keeps the routine of their usual hours: making all
+        # of it suspect turned months of an admin's daytime work into three "stories" --
+        # the intruder is in what is NOT usual for them (simulation, 2026-12-02).
+        routine = ((((rule in bg or host_days[(host, rule)] >= HOST_ROUTINE_DAYS) and not rare_here and not new)
+                    or periodic(host, rule, set(rare_here) | {e for e in new if not e.startswith("asset:")}))
+                   and sev_ != "critical" and not confirmed and not odd)
         if routine:
             b *= ROUTINE_FACTOR
-        if ents & comp:
+        comp_hit = bool(ents & comp) and not routine
+        if comp_hit:
             b += COMPROMISED_BONUS
         # The decision model answers {"label", "p"}: p is ITS label's confidence, so a
         # confident "false_positive" means a LOW chance of attacker activity.
@@ -219,8 +263,9 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                       "t": _hour(start)[2], "t_end": _hour(fs[-1].ts)[2],
                       "hours": {_hour(f.ts)[0] for f in fs} - {None},
                       "tactic": render._phase(worst), "users": sorted(users - {""}),
-                      "links": set(rare_here) | (ents & comp), "people": users & people,
-                      "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or bool(ents & comp),
+                      "links": set(rare_here) | (ents & comp if comp_hit else set()), "people": users & people,
+                      "odd": sorted(odd),
+                      "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or comp_hit,
                       "belief": round(b, 3)})
         acc["routine" if routine else "considered"] += len(fs)
     steps = _fold_pushes(steps)
@@ -274,7 +319,7 @@ def _fold_pushes(steps):
                 b = top["belief"]
                 # Many hosts: three servers in an admin's ten-minute window are not a mass
                 # action, and the bonus rated a patch night above a real intrusion.
-                if b < 0.95 and len(hosts) >= MASS_HOSTS and any(e.split(":", 1)[0] in ("account", "ioc") for e in new):
+                if b < 0.95 and _mass({**top, "hosts": hosts, "new": new, "push": True}):
                     b = min(0.95, b + PUSH_BONUS)
                 out.append({**top, "host": ",".join(sorted(hosts)), "hosts": hosts, "new": new, "belief": round(b, 3),
                             "ids": [x for g in grp for x in g["ids"]],
@@ -284,10 +329,22 @@ def _fold_pushes(steps):
                             "accounts": sorted(set().union(*(g["accounts"] for g in grp))),
                             "links": set().union(*(g["links"] for g in grp)),
                             "people": set().union(*(g["people"] for g in grp)),
+                            "odd": sorted(set().union(*(g.get("odd", ()) for g in grp))),
                             "routine": all(g["routine"] for g in grp), "push": True})
                 gone.update(id(g) for g in grp)
             i = j + 1
     return [s for s in steps if id(s) not in gone] + out
+
+
+def _mass(s) -> bool:
+    """A push that brings a new indicator or account (a pool domain, a fresh admin) onto
+    many hosts at high severity: an attacker's mass action even with nothing else linked.
+    A new HOST is not enough -- early in a case every host is new (renamed-binary bursts
+    on three hosts became a 39-finding story on the planted clone) -- and neither is a
+    medium alert: an announced agent rollout to 50 hosts from a new vendor domain was a
+    "story" in a case with no attack (simulation, 2026-12-02)."""
+    return bool(s.get("push")) and len(s["hosts"]) >= MASS_HOSTS and s["severity"] in ("high", "critical") \
+        and any(e.split(":", 1)[0] in ("account", "ioc") for e in s["new"])
 
 
 def _close_hours(x, y, within=0):
@@ -320,6 +377,8 @@ def _link(a, b, logons, busy):
         s, why, ev = 0.9, "shares " + ", ".join(sorted(x.split(":", 1)[1] for x in shared)), True
     elif other_host and gap <= 1 and (u := next(iter(sorted(a["people"] & b["people"])), "")):
         s, why, ev = 0.65, f"the same account {u[5:]} on both hosts", True
+    elif gap <= 1 and (u := next(iter(sorted(set(a.get("odd", ())) & set(b.get("odd", ())))), "")):
+        s, why, ev = 0.65, f"{u[5:]} at hours it otherwise never works, on both", True
     elif gap <= 1 and (a.get("push") or b.get("push")) and \
             (u := next(iter(sorted(set(a["users"]) & set(b["users"]))), "")):
         # A push spreads its account over every host it reaches, so that account is never
@@ -330,7 +389,10 @@ def _link(a, b, logons, busy):
             u := _logged_on(logons, a["people"], next(iter(sorted(b["hosts"]))), a["t"], b["t_end"] or b["t"])):
         s, why, ev = 0.8, f"{u[5:]} logged on to the next host in between", True
     elif (a["hosts"] and a["hosts"] == b["hosts"]   # a 30-host push is not "the same host" as everything
-          and gap <= SAME_HOST_DAYS and not (a["routine"] or b["routine"])):
+          and gap <= SAME_HOST_DAYS and not (a["routine"] or b["routine"])
+          # Each with its own fingerprint (rare account, indicator): two actors can share a
+          # server; two crews two days apart on one SQL server became one story (2026-12-02).
+          and not (a["links"] and b["links"] and gap > 1)):
         s, why = 0.45, f"same host within {SAME_HOST_DAYS} days"   # context: joins in an incident, not a hunt
     elif (a["quiet"] and b["quiet"] and gap <= QUIET_DAYS and (a["rare"] or a["new"])
           and (b["rare"] or b["new"]) and _close_hours(a["hours"], b["hours"])):
@@ -353,7 +415,7 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
     # Candidate neighbours through indexes, not all pairs (tens of thousands of steps).
     by_key = defaultdict(list)
     for i, s in enumerate(live):
-        for k in s["links"] | s["people"] | s["hosts"]:
+        for k in s["links"] | s["people"] | s["hosts"] | {"odd:" + u for u in s.get("odd", ())}:
             by_key[k].append(i)
         if s["quiet"] and (s["rare"] or s["new"]):
             by_key["quiet"].append(i)
@@ -362,7 +424,8 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
 
     def near(i):
         s = live[i]
-        c = {j for k in s["links"] | s["people"] | s["hosts"] for j in by_key[k]}
+        c = {j for k in s["links"] | s["people"] | s["hosts"] | {"odd:" + u for u in s.get("odd", ())}
+             for j in by_key[k]}
         for u in s["people"]:                       # hosts this person logged on to
             for h in logons.get(u, {}):
                 c.update(by_key[h])
@@ -409,12 +472,7 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
                 l2 = link(j, k)
                 if l2[0] and (k not in frontier or l2[0] > frontier[k][1]):
                     frontier[k] = (j,) + l2
-        # A push that brings a new indicator or account (a pool domain, a fresh admin) onto
-        # many hosts is an attacker's mass action even with nothing else linked to it. A
-        # new HOST is not enough: early in a case every host is new, and renamed-binary
-        # bursts on three hosts became a 39-finding story on the planted clone.
-        mass = lambda i: live[i].get("push") and any(                     # noqa: E731
-            e.split(":", 1)[0] in ("account", "ioc") for e in live[i]["new"])
+        mass = lambda i: _mass(live[i])                                  # noqa: E731
         if len(members) < 2 and live[seed]["belief"] < 0.8 and not live[seed]["anchor"] and not mass(seed):
             continue
         # A chain held together only by proximity (same host, quiet hours, close in time)
@@ -502,7 +560,8 @@ def _step_out(graph, s, why=""):
             "rare": [e.split(":", 1)[1] for e in s["rare"]][:5],
             "new": [render._host_label(graph, e) if e.startswith("asset:") else e.split(":", 1)[1]
                     for e in s["new"]][:5],
-            "push": bool(s.get("push")), "linked_because": why}
+            "push": bool(s.get("push")), "odd_hours_for": [u[5:] for u in s.get("odd", ())],
+            "linked_because": why}
 
 
 def _questions(graph, st):
@@ -550,6 +609,12 @@ def _stands_out(graph, steps, quiet) -> list:
                        f"{f' (+{len(xs) - 5} more)' if len(xs) > 5 else ''} first appear{'' if len(xs) > 1 else 's'}"
                        " in the case in this story")
     dated = [s for s in steps if s["t"]]
+    odd = defaultdict(list)
+    for s in dated:
+        for u in s.get("odd", ()):
+            odd[u].append(s["t"])
+    for u, ts in sorted(odd.items()):
+        out.append(f"{u[5:]} was active at {min(ts):%H:%M}–{max(ts):%H:%M} UTC, hours it otherwise never works")
     at_quiet = [s for s in dated if s["hours"] and s["hours"] <= set(quiet)]
     if quiet and len(dated) >= 2 and len(at_quiet) * 3 >= len(dated) * 2:
         tod = sorted(f"{s['t']:%H:%M}" for s in at_quiet)

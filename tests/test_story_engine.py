@@ -278,6 +278,55 @@ class Stories(unittest.TestCase):
         out = story.payload(c.g, story.stories(c.g))["stories"][0]["stands_out"]
         self.assertIn("it reached a new host about every 9 days (6 hosts over 45 days)", out)
 
+    def test_a_known_admin_at_night_is_a_story_and_the_verdict_keeps_daytime_routine(self):
+        # Simulation 2026-12-02: an intruder used a known admin at 02:00. The RDP looked
+        # like every other day of that admin's work; "compromised" then made months of
+        # daytime work three stories.
+        c = Case(20)
+        adm = ("account:corp\\adm-jlee",)
+        for d in range(0, 60, 2):
+            for h in c.hosts[10:13]:
+                c.hit("RDP Logon by Admin", h, T0 + timedelta(days=d, hours=4), severity="medium", ents=adm)
+        night = T0 + timedelta(days=62, hours=16)          # T0 is 10:00, so 02:00
+        atk = [c.hit("RDP Logon by Admin", "asset:h1", night, severity="medium", ents=adm),
+               c.hit("RDP Logon by Admin", "asset:h2", night + timedelta(minutes=20), severity="medium", ents=adm),
+               c.hit("NTDS Copied via ntdsutil", "asset:h2", night + timedelta(minutes=30), severity="critical", ents=adm)]
+        for mode, iv in (("threat_hunting", None),
+                         ("ir", [{"accounts": ["account:corp\\adm-jlee"], "verdict": "compromised"}])):
+            res = story.stories(c.g, mode=mode, identity_verdicts=iv)
+            self.assertEqual(story_ids(res), [set(atk)], mode)
+        out = story.payload(c.g, story.stories(c.g))["stories"][0]["stands_out"]
+        self.assertTrue(any("hours it otherwise never works" in x for x in out), out)
+
+    def test_two_actors_on_one_server_days_apart_are_two_stories(self):
+        c = Case(30)
+        a = [c.hit("Mimikatz", "asset:h1", T0, "critical", ("account:corp\\svc-b",)),
+             c.hit("Encryption", "asset:h5", T0 + timedelta(days=1), "critical", ("account:corp\\svc-b",))]
+        b = [c.hit("Web shell", "asset:h9", T0 + timedelta(days=2, hours=12), "critical", ("account:corp\\iusr",)),
+             c.hit("xp_cmdshell", "asset:h5", T0 + timedelta(days=2, hours=16), "high", ("account:corp\\iusr",))]
+        self.assertEqual(sorted(map(sorted, story_ids(story.stories(c.g)))), sorted([sorted(a), sorted(b)]))
+
+    def test_a_patch_night_cadence_is_routine_but_a_new_account_in_it_is_not(self):
+        c = Case(30)
+        it = ("account:corp\\it-admin",)
+        for night in (10, 50, 95):
+            for h in c.hosts[:4]:
+                c.hit("PsExec Service Installed", h, T0 + timedelta(days=night, minutes=2), ents=it)
+        steps = story.build_steps(c.g)[0]
+        self.assertTrue(all(s["routine"] for s in steps if s["rule"] == "PsExec Service Installed"))
+        odd = c.hit("PsExec Service Installed", "asset:h0", T0 + timedelta(days=96), ents=("account:corp\\x9",))
+        steps = story.build_steps(c.g)[0]
+        self.assertFalse(next(s for s in steps if odd in s["ids"])["routine"])
+
+    def test_a_medium_rollout_with_a_new_vendor_domain_is_not_a_story(self):
+        c = Case(60)
+        for i, h in enumerate(c.hosts):
+            c.hit("BG Service Path", h, T0 + timedelta(days=i % 30), severity="medium")
+        for i, h in enumerate(c.hosts[:40]):
+            c.hit("New Service Installed", h, T0 + timedelta(days=40, seconds=30 * i), severity="medium",
+                  ents=("ioc:update.vendor.example",))
+        self.assertEqual(story.stories(c.g)["stories"], [])
+
     def test_unchanged_story_keeps_its_id(self):
         c, _ = hunt_case()
         a = story.payload(c.g, story.stories(c.g))["stories"][0]["id"]
