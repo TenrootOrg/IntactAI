@@ -312,12 +312,8 @@ class ReviewFixes(unittest.TestCase):
         with mock.patch.object(weighting, "load", lambda *a, **k: {"phases": "time"}):
             self.assertEqual("episodes", self.p.temp_original()["engine"])
 
-    def test_the_page_and_route_match_hosts_as_the_filter_does(self):
-        html = open(os.path.join(ROOT, "modules/nginx/html/cases.html"), encoding="utf-8").read()
-        body = html[html.index("async function _zoomInto"):][:2500]
-        self.assertIn("api('/api/cases/'+id+'/hosts')", body, "this case's hosts, fetched every time")
-        self.assertNotIn("_hostList.filter", body)
-        self.assertNotIn("_hostList=", body)
+    def test_the_route_matches_hosts_as_the_filter_does(self):
+        # The page half (the scope cards' _zoomInto) went with the cards (2026-12-02).
         route = open(os.path.join(ROOT, "modules/backend/routes/case_routes.py"), encoding="utf-8").read()
         self.assertIn("_keys.norm_host(h) for h in keep", route)
 

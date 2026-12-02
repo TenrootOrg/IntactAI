@@ -54,6 +54,9 @@ phases:
   background_min_spread_days: 3
   burst_hours: 3
   burst_min_hosts: 5
+  # The report tells the attacker's stories (story_report.py) instead of these phases;
+  # false brings back the phase-by-phase report.
+  story_report: true
 
 entity_rules:
 

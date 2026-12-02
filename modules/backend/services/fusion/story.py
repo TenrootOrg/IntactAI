@@ -1,0 +1,545 @@
+"""The attacker's story: the most believable chains of steps in a case.
+
+A report organised by time windows put the busiest window first, and that was routine
+noise (2026-12-02: seven of seven scope cards on the planted clone were background, the
+planted intrusion and insider were in none). An attack is a CHAIN -- new account, new
+laptop, credential theft, server, domain controller, archive, upload -- so this module
+builds the chain instead:
+
+  step    = one host, one rule, one day (its findings folded together)
+  belief  = how likely the step is attacker activity: severity, rarity, first-seen,
+            the decision model's estimate, and the analyst's verdicts on top
+  link    = why two steps belong together. EVIDENCE: a rare account or indicator, the
+            same account on two hosts, that account logging on to the next host, a
+            person marked compromised. CONTEXT: the same host within days, the same
+            quiet hours, close in time on a quiet case.
+  story   = grown greedily from the strongest seed along the strongest links
+
+Incident Response and Threat Hunting differ in more than wording (2026-12-02):
+  ir              an incident is known. What the analyst confirmed (a malicious finding,
+                  a compromised person) seeds the stories first, the bar is lower and a
+                  story may be long: the job is the full scope of a known compromise.
+  threat_hunting  nothing is known. A story needs evidence, not just proximity, and the
+                  bar is higher: crying wolf costs the hunt its credibility.
+
+Deterministic and offline; the LLM only narrates the stories it is given.
+"""
+from __future__ import annotations
+
+import bisect
+import math
+import re
+from collections import Counter, defaultdict
+
+from . import keys, render
+
+SEV_BASE = {"critical": 0.75, "high": 0.45, "medium": 0.3, "low": 0.15, "informational": 0.05}
+CONF = {"high": 1.15, "medium": 1.0, "low": 0.8}
+RARE_BONUS, NEW_BONUS, COMPROMISED_BONUS = 0.2, 0.15, 0.25
+ROUTINE_FACTOR = 0.3          # a background rule, nothing rare in it
+NEW_MAX_FINDINGS = 20         # a new account with this many findings or fewer is still rare
+SAME_HOST_DAYS, QUIET_DAYS, LINK_DAYS, NEAR_HOURS = 3, 30, 60, 2
+CALM_MAX = 6                  # steps within +-NEAR_HOURS (itself included) for a stretch to be calm
+PUSH_MINUTES, PUSH_HOSTS, HOST_ROUTINE_DAYS = 10, 3, 5
+QUIET_SHARE = 0.02            # an hour with < 2% of the case's non-routine activity is quiet
+MAX_STORIES = 3
+PROFILES = {
+    "ir": {"seed_min": 0.4, "gain_min": 0.2, "max_steps": 40, "need_evidence": False},
+    "threat_hunting": {"seed_min": 0.5, "gain_min": 0.25, "max_steps": 25, "need_evidence": True},
+}
+# The host tail and "+N related" count are not part of the rule: with them, one Defender
+# alert on twelve hosts looked like twelve rules (TEST C).
+_TAIL = re.compile(r"(?: \(\+\d+ related\))?(?: on [^()]+(?: \(logged as [^)]*\))?)?$")
+# "Burst of 12 detections in 1.7 h — A, B" -> "Burst — A, B": with the counts in it, the same
+# nightly burst was a new rule every night and never that host's routine (planted clone).
+_BURST = re.compile(r"^Burst of \d+ detections in [^—]*— ")
+_HEX = re.compile(r"\b[0-9A-Fa-f]{16,}\b")   # hash names and file hashes
+# Accounts every Windows host has: they say nothing about who did it.
+_SYSTEM = re.compile(r"^(system|local service|network service|anonymous logon|dwm-\d+|umfd-\d+|"
+                     r"font driver host|window manager|-|)$", re.I)
+TACTIC_ORDER = {t: i for i, t in enumerate(render._PHASES)}
+
+
+_EPOCH = keys.to_utc_dt("1970-01-01T00:00:00Z")
+
+
+def _tk(step):
+    """Sort key for a step's time; an undated step sorts first instead of crashing."""
+    return step["t"] or _EPOCH
+
+
+def _hour(ts):
+    t = keys.to_utc_dt(ts) if ts else None
+    return (t.hour, t.date(), t) if t else (None, None, None)
+
+
+def _user(account_id) -> str:
+    """'account:domain:corp.local\\Jdoe' / 'account:corp\\jdoe' -> 'user:jdoe'; '' for a
+    machine or built-in account. The same person under three spellings is one link."""
+    name = account_id.split(":")[-1].rsplit("\\", 1)[-1].lower()
+    return "" if name.endswith("$") or _SYSTEM.match(name) else f"user:{name}"
+
+
+def _relations(graph):
+    """(event -> users who ran it, user -> {host: sorted network-logon times})."""
+    rels = graph.relationships.values() if isinstance(graph.relationships, dict) else graph.relationships
+    ran, logons = defaultdict(set), defaultdict(lambda: defaultdict(list))
+    for r in rels or []:
+        if r.kind == "executed" and r.src.startswith("account:") and (u := _user(r.src)):
+            ran[r.dst].add(u)
+            ran[r.dst].add(r.src)              # the account id itself, for verdict buttons
+        elif r.kind == "authenticated" and r.dst.startswith("asset:") and (u := _user(r.src)) \
+                and (r.attrs or {}).get("logon_type") in (3, 10) and (t := _hour(r.ts)[2]):
+            logons[u][r.dst].append(t)
+    for hosts in logons.values():
+        for ts in hosts.values():
+            ts.sort()
+    return ran, logons
+
+
+def _attack_p(e):
+    """A decision-model estimate as a probability of attacker activity, or None."""
+    if isinstance(e, (int, float)):
+        return float(e)
+    if isinstance(e, dict) and isinstance(e.get("p"), (int, float)):
+        return e["p"] if e.get("label") == "true_positive" else 1 - e["p"]
+    return None
+
+
+def _verdicts(dispositions, validations=None, graph=None):
+    """{finding id: 'benign' | 'malicious'} from the analyst's verdicts, through the same
+    render.analyst_verdicts the Timeline and the report use: a benign verdict whose
+    watermark shows new activity since is re-opened (an attacker reusing a rule the
+    analyst once called known). A true positive exists only as a Timeline validation."""
+    vs = render.analyst_verdict_map([d for d in dispositions or [] if isinstance(d, dict)],
+                                    [v for v in validations or [] if isinstance(v, dict)], graph)
+    return {k: "malicious" if st == "true_positive" else "benign" for k, st in vs.items()}
+
+
+def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=None, validations=None):
+    """(steps, accounting, quiet hours, logons)."""
+    estimates = estimates or {}
+    verdict = _verdicts(dispositions, validations, graph)
+    comp, cleared = set(), set()
+    for r in identity_verdicts or []:
+        users = {_user(a) for a in r.get("accounts") or []} - {""}
+        (comp if r.get("verdict") == "compromised" else cleared).update(set(r.get("accounts") or []) | users)
+    allf = render._case_findings(graph)
+    norm = render._title_normaliser(graph)
+    bg = render.background(graph, allf)
+    ran, logons = _relations(graph)
+
+    def who_all(f):
+        return {u for e in (f.entity_ids or []) for u in ran.get(e, ())} | \
+               {u for e in (f.entity_ids or []) if e.startswith("account:") and (u := _user(e))}
+
+    def who(f):
+        return {u for u in who_all(f) if u.startswith("user:")}
+
+    def accounts(f):
+        return {u for u in who_all(f) if u.startswith("account:")} | \
+               {e for e in (f.entity_ids or []) if e.startswith("account:")}
+
+    # Rare = in few findings AND on few hosts: an account on 32 hosts is the admin, not a lead.
+    spread, count = defaultdict(set), Counter()
+    for f in allf:
+        for e in set(f.entity_ids or []) | who(f):
+            spread[e].update(f.asset_ids or [])
+            count[e] += 1
+    first = render._first_seen(graph)
+    nhosts = len({a for f in allf for a in (f.asset_ids or [])}) or 1
+    hub = max(3, 0.1 * nhosts)
+    # A file hash is unique by nature, so "rare" says nothing about it: rarity is for
+    # accounts, domains and addresses, the things an operator reuses step to step. Also
+    # rare: an account or indicator NEW to the case with only a handful of findings (a
+    # cap of 5 findings lost an insider whose new account had 6 over three nights). A
+    # person marked NOT compromised still links their own steps -- an insider uses their
+    # real account -- they only stop adding suspicion of their own.
+    few = {e for e, n in count.items() if n <= NEW_MAX_FINDINGS and e.split(":", 1)[0] in ("account", "ioc")
+           and render._new_since(graph, e, first.get(e))}
+    rare = {e for e in (render._rare_entities(graph) | few)
+            if len(spread[e]) <= hub and not _HEX.fullmatch(e.rsplit(":", 1)[-1])}
+    people = {e for e in spread if e.startswith("user:") and len(spread[e]) <= hub}
+
+    acc = Counter(total=len(allf))
+    groups = defaultdict(list)
+    for f in allf:
+        ids = [f.id, *(f.aliases or [])]
+        v = next((verdict[i] for i in ids if i in verdict), None)
+        if v == "benign" or f.kind == "dispositioned":
+            acc["you_marked_benign"] += 1
+            continue
+        if f.severity == "informational" and v != "malicious":
+            acc["informational"] += 1
+            continue
+        # No asset (a cloud or mailbox finding) is no host: one shared "?" made every such
+        # finding "the same host" as every other (and an n^2 neighbour list).
+        host = ",".join(sorted(f.asset_ids or []))
+        # One step per rule, not per hash name: 25 binaries copied under hash names in
+        # one hour are one step.
+        rule = _BURST.sub("Burst — ", _TAIL.sub("", _HEX.sub("#", render._rule_key(norm, f))).strip())
+        groups[(host, rule, _hour(f.ts)[1])].append((f, v))
+    # A rule that fires on the same host on many days is that host's routine (a nightly
+    # script), even when the fleet does not share it.
+    host_days = Counter((h, r) for h, r, _d in groups)
+    steps = []
+    for (host, rule, _day), fv in groups.items():
+        fv.sort(key=lambda x: x[0].ts or "")
+        fs = [f for f, _ in fv]
+        confirmed = any(v == "malicious" for _, v in fv)
+        users = set().union(*(who(f) for f in fs))
+        ents = {e for f in fs for e in (f.entity_ids or [])} | users
+        worst = max(fs, key=lambda f: render.sev.rank(f.orig_severity or f.severity))
+        sev_ = worst.orig_severity or worst.severity
+        b = SEV_BASE.get(sev_, 0.1) * CONF.get(worst.confidence, 1.0)
+        rare_here = sorted(e for e in ents if e in rare)
+        start = fs[0].ts
+        new = sorted(e for e in list(ents) + [h for h in host.split(",") if h]
+                     if e not in cleared and e.split(":", 1)[0] in ("account", "ioc", "asset")
+                     and not _HEX.fullmatch(e.rsplit(":", 1)[-1]) and render._new_since(graph, e, start))
+        b += min(RARE_BONUS * len([e for e in rare_here if e not in cleared]), 0.3) + (NEW_BONUS if new else 0)
+        # A person the analyst marked compromised is never routine: their everyday-looking
+        # steps are exactly what the story needs back.
+        routine = ((rule in bg or host_days[(host, rule)] >= HOST_ROUTINE_DAYS) and sev_ != "critical"
+                   and not rare_here and not new and not ents & comp and not confirmed)
+        if routine:
+            b *= ROUTINE_FACTOR
+        if ents & comp:
+            b += COMPROMISED_BONUS
+        # The decision model answers {"label", "p"}: p is ITS label's confidence, so a
+        # confident "false_positive" means a LOW chance of attacker activity.
+        p = [_attack_p(estimates[f.id]) for f in fs if f.id in estimates]
+        p = [x for x in p if x is not None]
+        if p:
+            b = (b + max(p)) / 2
+        b = 0.99 if confirmed else max(0.02, min(b, 0.95))
+        steps.append({"host": host, "hosts": set(host.split(",")) - {""}, "rule": rule, "ids": [f.id for f in fs],
+                      "accounts": sorted({a for f in fs for a in accounts(f) if _user(a)}),
+                      "title": worst.title, "severity": sev_, "start": start, "end": fs[-1].ts,
+                      "t": _hour(start)[2], "t_end": _hour(fs[-1].ts)[2],
+                      "hours": {_hour(f.ts)[0] for f in fs} - {None},
+                      "tactic": render._phase(worst), "users": sorted(users - {""}),
+                      "links": set(rare_here) | (ents & comp), "people": users & people,
+                      "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or bool(ents & comp),
+                      "belief": round(b, 3)})
+        acc["routine" if routine else "considered"] += len(fs)
+    steps = _fold_pushes(steps)
+    # Quiet hours: when this organisation rarely does anything, measured on ALL its
+    # findings. Measured on the non-routine ones only, they moved whenever the routine
+    # rules did, and the bridge between an intruder's two halves came and went.
+    live = [s for s in steps if not s["routine"]]
+    hist = Counter(h for f in allf if (h := _hour(f.ts)[0]) is not None)
+    tot = sum(hist.values()) or 1
+    quiet = {h for h in range(24) if hist.get(h, 0) / tot < QUIET_SHARE}
+    # How busy the case is: on a quiet case two hosts alerting within two hours is a
+    # coincidence worth linking; on a busy one it happens every hour.
+    # Calm: few other steps around this one. On a calm stretch two hosts alerting within
+    # two hours is worth linking; in a busy one it happens every hour. Measured around
+    # each step -- averaged over a five-year case, everything looked calm.
+    ts = sorted(s["t"] for s in live if s["t"])
+    for s in steps:
+        s["quiet"] = bool(s["hours"]) and s["hours"] <= quiet
+        s["calm"] = bool(s["t"]) and (bisect.bisect_right(ts, s["t"] + _td(NEAR_HOURS))
+                                      - bisect.bisect_left(ts, s["t"] - _td(NEAR_HOURS))) <= CALM_MAX
+    busy = 0
+    return steps, dict(acc), quiet, logons, busy
+
+
+def _fold_pushes(steps):
+    """One rule starting on PUSH_HOSTS+ hosts within PUSH_MINUTES is ONE step -- a push
+    (a deployment, or an attacker's mass action), said as such. Left as one step per
+    host, twelve identical alerts in one second became a 40-step "story"."""
+    by_rule = defaultdict(list)
+    for s in steps:
+        if s["t"] and len(s["hosts"]) == 1:
+            by_rule[s["rule"]].append(s)
+    gone, out = set(), []
+    for rule, ss in by_rule.items():
+        ss.sort(key=lambda s: s["t"])
+        i = 0
+        while i < len(ss):
+            j = i
+            while j + 1 < len(ss) and (ss[j + 1]["t"] - ss[i]["t"]).total_seconds() <= PUSH_MINUTES * 60:
+                j += 1
+            grp = ss[i:j + 1]
+            hosts = set().union(*(g["hosts"] for g in grp))
+            if len(hosts) >= PUSH_HOSTS:
+                top = max(grp, key=lambda g: g["belief"])
+                out.append({**top, "host": ",".join(sorted(hosts)), "hosts": hosts,
+                            "ids": [x for g in grp for x in g["ids"]],
+                            "title": f"{top['title'].rsplit(' on ', 1)[0]} on {len(hosts)} hosts at once",
+                            "end": max(g["end"] or "" for g in grp), "t_end": max(g["t_end"] or g["t"] for g in grp),
+                            "users": sorted(set().union(*(g["users"] for g in grp))),
+                            "accounts": sorted(set().union(*(g["accounts"] for g in grp))),
+                            "links": set().union(*(g["links"] for g in grp)),
+                            "people": set().union(*(g["people"] for g in grp)),
+                            "routine": all(g["routine"] for g in grp), "push": True})
+                gone.update(id(g) for g in grp)
+            i = j + 1
+    return [s for s in steps if id(s) not in gone] + out
+
+
+def _close_hours(x, y, within=0):
+    """The same hours: both steps ran in at least one common hour of the day. Two hours
+    apart let 23:00 (an insider) join 01:00 (an intruder) on the clone."""
+    return any(min(abs(h - k), 24 - abs(h - k)) <= within for h in x for k in y)
+
+
+def _logged_on(logons, users, host, t0, t1):
+    """The first of `users` with a network logon to `host` between t0 and t1."""
+    for u in sorted(users):
+        ts = logons.get(u, {}).get(host) or []
+        i = bisect.bisect_left(ts, t0)
+        if i < len(ts) and ts[i] <= t1:
+            return u
+    return ""
+
+
+def _link(a, b, logons, busy):
+    """(strength, why, evidence?) that b belongs with a (a is earlier or equal)."""
+    if not (a["t"] and b["t"]):
+        return 0.0, "", False
+    gap = abs((b["t"] - a["t"]).total_seconds()) / 86400
+    shared = a["links"] & b["links"]
+    if gap > LINK_DAYS and not shared:
+        return 0.0, "", False
+    other_host = not (a["hosts"] & b["hosts"])
+    s, why, ev = 0.0, "", False
+    if shared:
+        s, why, ev = 0.9, "shares " + ", ".join(sorted(x.split(":", 1)[1] for x in shared)), True
+    elif other_host and gap <= 1 and (u := next(iter(sorted(a["people"] & b["people"])), "")):
+        s, why, ev = 0.65, f"the same account {u[5:]} on both hosts", True
+    elif other_host and a["people"] and (
+            u := _logged_on(logons, a["people"], next(iter(sorted(b["hosts"]))), a["t"], b["t_end"] or b["t"])):
+        s, why, ev = 0.8, f"{u[5:]} logged on to the next host in between", True
+    elif (a["hosts"] and a["hosts"] == b["hosts"]   # a 30-host push is not "the same host" as everything
+          and gap <= SAME_HOST_DAYS and not (a["routine"] or b["routine"])):
+        s, why = 0.45, f"same host within {SAME_HOST_DAYS} days"   # context: joins in an incident, not a hunt
+    elif (a["quiet"] and b["quiet"] and gap <= QUIET_DAYS and (a["rare"] or a["new"])
+          and (b["rare"] or b["new"]) and _close_hours(a["hours"], b["hours"])):
+        s, why = 0.4, "same quiet hours, both carry something new or rare"
+    elif other_host and gap * 24 <= NEAR_HOURS and a["calm"] and b["calm"]:
+        s, why = 0.45, f"within {NEAR_HOURS} hours on a quiet case"
+    if s and TACTIC_ORDER.get(b["tactic"], 0) < TACTIC_ORDER.get(a["tactic"], 0) and b["t"] > a["t"]:
+        s *= 0.85                                   # the attack ran backwards: weaker
+    return s, why, ev
+
+
+def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=None, dispositions=None,
+            validations=None):
+    """{"stories": [...], "leads": [...], "accounting": {...}, "quiet_hours": [...]}."""
+    P = PROFILES.get(mode) or PROFILES["threat_hunting"]
+    steps, acc, quiet, logons, busy = build_steps(graph, estimates=estimates,
+                                                  identity_verdicts=identity_verdicts,
+                                                  dispositions=dispositions, validations=validations)
+    live = [s for s in steps if not s["routine"] and s["belief"] >= P["gain_min"]]
+    # Candidate neighbours through indexes, not all pairs (tens of thousands of steps).
+    by_key = defaultdict(list)
+    for i, s in enumerate(live):
+        for k in s["links"] | s["people"] | s["hosts"]:
+            by_key[k].append(i)
+        if s["quiet"] and (s["rare"] or s["new"]):
+            by_key["quiet"].append(i)
+    order = sorted((i for i in range(len(live)) if live[i]["t"]), key=lambda i: live[i]["t"])
+    times = [live[i]["t"] for i in order]
+
+    def near(i):
+        s = live[i]
+        c = {j for k in s["links"] | s["people"] | s["hosts"] for j in by_key[k]}
+        for u in s["people"]:                       # hosts this person logged on to
+            for h in logons.get(u, {}):
+                c.update(by_key[h])
+        if s["quiet"] and (s["rare"] or s["new"]):
+            c.update(by_key["quiet"])
+        if s.get("calm") and s["t"]:               # close in time on a calm stretch
+            lo = bisect.bisect_left(times, s["t"] - _td(NEAR_HOURS))
+            hi = bisect.bisect_right(times, s["t"] + _td(NEAR_HOURS))
+            c.update(order[lo:hi])
+        c.discard(i)
+        return c
+
+    def link(i, j):
+        a, b = (live[i], live[j]) if _tk(live[i]) <= _tk(live[j]) else (live[j], live[i])
+        return _link(a, b, logons, busy)
+
+    # Grow a story from EVERY seed, then rank: taking the first three seeds gave the
+    # stories to the loudest hosts before the planted chain was ever reached. In an
+    # incident, what the analyst confirmed seeds first.
+    used, out = set(), []
+    seeds = sorted(range(len(live)), key=lambda i: (-live[i]["anchor"], -live[i]["belief"]))
+    for seed in seeds:
+        if live[seed]["belief"] < P["seed_min"] and not live[seed]["anchor"]:
+            continue
+        if seed in used:
+            continue
+        # An incident's lower bar is for the scope AROUND what the analyst confirmed. With
+        # nothing confirmed, an IR case grows like a hunt: on the planted clone the low bar
+        # let 39 proximity-linked bursts on 10 hosts outrank the real intrusion.
+        anchored = live[seed]["anchor"]
+        gain_min = P["gain_min"] if anchored else PROFILES["threat_hunting"]["gain_min"]
+        need_ev = P["need_evidence"] or not anchored
+        members, edges, frontier = {seed}, [], {}
+        for j in near(seed) - used:
+            if (l := link(seed, j))[0]:
+                frontier[j] = (seed,) + l
+        while frontier and len(members) < P["max_steps"]:
+            j, (frm, ls, why, ev) = max(frontier.items(), key=lambda kv: live[kv[0]]["belief"] * kv[1][1])
+            if live[j]["belief"] * ls < gain_min:
+                break
+            members.add(j); edges.append((frm, j, round(ls, 2), why, ev))
+            del frontier[j]
+            for k in near(j) - members - used:
+                l2 = link(j, k)
+                if l2[0] and (k not in frontier or l2[0] > frontier[k][1]):
+                    frontier[k] = (j,) + l2
+        if len(members) < 2 and live[seed]["belief"] < 0.8 and not live[seed]["anchor"]:
+            continue
+        # A chain held together only by proximity (same host, quiet hours, close in time)
+        # is not a story while hunting: it needs evidence, a critical step or something
+        # the analyst confirmed. In an incident a multi-host chain is enough to show.
+        hosts = {h for i in members for h in live[i]["hosts"]}
+        has_ev = any(e[4] for e in edges)
+        crit = any(live[i]["severity"] == "critical" or live[i]["anchor"] for i in members)
+        if not (has_ev or crit or (not need_ev and len(hosts) > 1)):
+            continue
+        used |= members
+        out.append(_story(graph, live, seed, members, edges, hosts))
+    out.sort(key=lambda s: (-s["anchored"], -s["quality"]))
+    for s in out[MAX_STORIES:]:
+        used -= s["_members"]
+    out = out[:MAX_STORIES]
+    for s in out:
+        s.pop("_members")
+    leads = sorted((s for i, s in enumerate(live) if i not in used and s["belief"] >= P["seed_min"]),
+                   key=lambda s: -s["belief"])
+    return {"mode": mode if mode in PROFILES else "threat_hunting", "stories": out, "leads": leads,
+            "accounting": acc, "quiet_hours": sorted(quiet)}
+
+
+def _td(hours):
+    from datetime import timedelta
+    return timedelta(hours=hours)
+
+
+def _story(graph, live, seed, members, edges, hosts):
+    ordered = sorted(members, key=lambda i: _tk(live[i]))
+    weakest = min(edges, key=lambda e: e[2]) if edges else None
+    title = lambda i: live[i]["title"]          # noqa: E731
+
+    def partner(i):
+        t = live[i]["t"]
+        hs = sorted(live[i]["hosts"] - {"?"})
+        name = render._host_label(graph, hs[0]) + (f" +{len(hs) - 1} hosts" if len(hs) > 1 else "") if hs else "?"
+        return f"{name} at {t:%Y-%m-%d %H:%M}" if t else title(i)
+    # Each step's own reason, naming the step it hangs on. Looked up by title, a burst
+    # title repeated on two hosts showed one step's reason on the other (2026-12-02).
+    why = {b: f"{w} (with {partner(a)})" for a, b, _s, w, _ev in edges}
+    return {"_members": members,
+            "anchored": any(live[i]["anchor"] for i in members),
+            # Proximity (same host, quiet hours, close in time) counts half: summed at full
+            # weight, a long chain of weak neighbours outranked a short chain of evidence.
+            "quality": round(sum(live[b]["belief"] * s * (1 if ev else 0.5) for _, b, s, _w, ev in edges)
+                             + live[seed]["belief"], 2),
+            "confidence": round(1 - math.prod(1 - live[i]["belief"] for i in members), 2),
+            "steps": [{**live[i], "_why": why.get(i, "")} for i in ordered],
+            "links": [{"from": title(a), "to": title(b), "strength": s, "why": w, "evidence": ev}
+                      for a, b, s, w, ev in edges],
+            "hosts": sorted(hosts),
+            "tactics": sorted({live[i]["tactic"] for i in members}, key=lambda t: TACTIC_ORDER.get(t, 99)),
+            "weakest": ({"from": title(weakest[0]), "to": title(weakest[1]), "strength": weakest[2],
+                         "why": weakest[3], "to_ids": live[weakest[1]]["ids"]} if weakest else None)}
+
+
+# --- The contract the report, the LLM and the Analysis tab share --------------------
+
+_WORDS = ((0.85, "very likely"), (0.65, "likely"), (0.45, "possible"), (0.0, "unlikely"))
+
+
+def belief_word(p) -> str:
+    return next(w for t, w in _WORDS if p >= t)
+
+
+def _fingerprint(steps) -> str:
+    """Same steps, same beliefs -> same key: the LLM's narrative of an unchanged story is
+    reused, so a verdict elsewhere in the case costs no tokens for this one."""
+    import hashlib
+    raw = "|".join(f"{','.join(sorted(s['ids']))}:{s['belief']:.2f}" for s in steps)
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+def _step_out(graph, s, why=""):
+    hosts = sorted(s["hosts"] - {"?"})
+    labels = [render._host_label(graph, a) for a in hosts]
+    return {"finding_ids": s["ids"], "start": s["start"], "end": s["end"],
+            "hosts": labels if len(labels) <= 5 else labels[:5] + [f"+{len(labels) - 5} more"],
+            "host_count": len(labels), "title": s["title"], "rule": s["rule"],
+            "severity": s["severity"], "tactic": s["tactic"], "belief": s["belief"],
+            "belief_word": belief_word(s["belief"]),
+            "accounts": [a.split(":")[-1] for a in s["accounts"]][:5],
+            "rare": [e.split(":", 1)[1] for e in s["rare"]][:5],
+            "new": [render._host_label(graph, e) if e.startswith("asset:") else e.split(":", 1)[1]
+                    for e in s["new"]][:5],
+            "push": bool(s.get("push")), "linked_because": why}
+
+
+def _questions(graph, st):
+    """The few answers that would change this story most, each one a button: the
+    weakest link's weaker end, the new or rare account it leans on, its strongest step."""
+    qs, seen = [], set()
+    steps = st["steps"]
+    if st["weakest"]:
+        w = next((x for x in steps if x["ids"] == st["weakest"].get("to_ids")), None)
+        if w and w["ids"][0] not in seen:
+            seen.add(w["ids"][0])
+            qs.append({"kind": "finding", "finding_ids": w["ids"],
+                       "text": f"Is \"{w['title']}\" expected? It is this story's weakest link "
+                               f"({st['weakest']['why']}); if it is routine the story splits here."})
+    accs = Counter(a for x in steps for a in x["accounts"] if any(r.startswith("account:") for r in x["rare"]) or x["new"])
+    for a, _n in accs.most_common(1):
+        qs.append({"kind": "identity", "account_ids": [a],
+                   "text": f"Is {a.split(':')[-1]} a known account? It appears in {_n} step(s) of this story."})
+    top = max(steps, key=lambda x: x["belief"])
+    if top["ids"][0] not in seen:
+        qs.append({"kind": "finding", "finding_ids": top["ids"],
+                   "text": f"Is \"{top['title']}\" malicious? It is the strongest step; "
+                           "confirming or dismissing it moves the whole story."})
+    return qs[:3]
+
+
+def payload(graph, result, *, leads_max=15) -> dict:
+    """JSON-safe stories for the report, the LLM and the Analysis tab."""
+    out = []
+    for n, st in enumerate(result["stories"], 1):
+        steps = [_step_out(graph, s, s.get("_why", "")) for s in st["steps"]]
+        hosts = sorted({h for s in st["steps"] for h in s["hosts"] - {"?"}})
+        out.append({"n": n, "id": _fingerprint(st["steps"]), "anchored": st["anchored"],
+                    "confidence": st["confidence"], "quality": st["quality"],
+                    "strength": belief_word(min(1.0, st["quality"] / max(len(st["steps"]), 1) + 0.3)),
+                    "hosts": [render._host_label(graph, a) for a in hosts],
+                    "tactics": st["tactics"], "start": steps[0]["start"], "end": steps[-1]["end"],
+                    "steps": steps, "weakest": st["weakest"],
+                    "evidence": sorted({l["why"] for l in st["links"] if l.get("evidence")}),
+                    "questions": _questions(graph, st)})
+    return {"mode": result["mode"], "stories": out,
+            "leads": [_step_out(graph, s) for s in result["leads"][:leads_max]],
+            "leads_total": len(result["leads"]), "accounting": result["accounting"]}
+
+
+def for_case(graph, *, mode, estimates=None, identity_verdicts=None, dispositions=None, validations=None) -> dict:
+    """payload(stories(...)), cached on this graph object for the same inputs (one report
+    builds it more than once); store.case_stories caches across requests."""
+    import json as _json
+    key = (len(render._case_findings(graph)), mode,
+           _json.dumps([identity_verdicts, dispositions, validations, sorted((estimates or {}).items())],
+                       sort_keys=True, default=str))
+    c = getattr(graph, "_story_cache", None)
+    if c and c[0] == key:
+        return c[1]
+    res = payload(graph, stories(graph, mode=mode, estimates=estimates,
+                                 identity_verdicts=identity_verdicts, dispositions=dispositions,
+                                 validations=validations))
+    try:
+        graph._story_cache = (key, res)
+    except Exception:                                    # noqa: BLE001
+        pass
+    return res

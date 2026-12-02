@@ -1,0 +1,227 @@
+"""The attacker's story: chains of steps linked by evidence (services/fusion/story.py).
+
+2026-12-02: time windows put routine noise first on a 69-host case and the planted
+intrusion and insider in no window at all. story.py builds chains instead; these tests
+pin the behaviours that made it work on the planted clone and on the lab attacks:
+a rare account links hosts, background stays out, a push is one step, a noisy host
+alone is not a story while hunting, and analyst verdicts move the stories.
+"""
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion import schema, story  # noqa: E402
+
+T0 = datetime(2026, 1, 1, 10, tzinfo=timezone.utc)
+
+
+def iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Case:
+    def __init__(self, n_hosts):
+        self.g = schema.FusionGraph(case_id="t")
+        self.hosts = [f"asset:h{i}" for i in range(n_hosts)]
+        for h in self.hosts:
+            self.g.upsert(schema.Entity(id=h, type="asset", label=h.split(":")[1].upper()))
+        self.n = 0
+
+    def hit(self, title, host, t, severity="high", ents=()):
+        self.n += 1
+        for e in ents:
+            if e not in self.g.entities:
+                self.g.upsert(schema.Entity(id=e, type=e.split(":")[0], label=e.split(":")[1]))
+        fid = f"f{self.n}"
+        self.g.findings.append(schema.Finding(
+            id=fid, title=f"{title} on {host.split(':')[1].upper()}", severity=severity,
+            confidence="medium", summary=title, ts=iso(t), mitre=[], entity_ids=list(ents),
+            asset_ids=[host], kind="single"))
+        return fid
+
+
+def hunt_case():
+    """30 hosts, 120 days. Background: one rule on every host every 3 days. Noise: a
+    loud host with daily-ish unrelated alerts. Attack: a rare account on h1 -> h2 -> h3,
+    days 60-70, one step per host. Push: one rule on 12 hosts in the same minute."""
+    c = Case(30)
+    for d in range(0, 120, 3):
+        for h in c.hosts:
+            c.hit("BG Service Path", h, T0 + timedelta(days=d), severity="medium")
+    for d in (20, 22, 24):
+        c.hit(f"Noise rule {d}", "asset:h9", T0 + timedelta(days=d), severity="high")
+    atk = [c.hit("Encoded PowerShell", "asset:h1", T0 + timedelta(days=60), ents=("account:corp\\intruder",)),
+           c.hit("Credential dump", "asset:h2", T0 + timedelta(days=64), ents=("account:corp\\intruder",)),
+           c.hit("Remote service", "asset:h3", T0 + timedelta(days=70), ents=("account:corp\\intruder",))]
+    for h in c.hosts[10:22]:
+        c.hit("Agent rollout", h, T0 + timedelta(days=90, seconds=5), severity="high")
+    return c, atk
+
+
+def story_ids(res):
+    return [set(i for s in st["steps"] for i in s["ids"]) for st in res["stories"]]
+
+
+class Stories(unittest.TestCase):
+    def test_rare_account_links_the_attack_across_hosts(self):
+        c, atk = hunt_case()
+        res = story.stories(c.g, mode="threat_hunting")
+        self.assertTrue(res["stories"], "no story found")
+        self.assertEqual(story_ids(res)[0], set(atk))
+        self.assertIn("shares", res["stories"][0]["links"][0]["why"])
+
+    def test_background_never_joins_a_story(self):
+        c, _ = hunt_case()
+        res = story.stories(c.g, mode="threat_hunting")
+        bg = {f.id for f in c.g.findings if f.title.startswith("BG ")}
+        for ids in story_ids(res):
+            self.assertFalse(ids & bg)
+        self.assertGreater(res["accounting"]["routine"], 1000)
+
+    def test_a_push_is_one_step(self):
+        c, _ = hunt_case()
+        steps, *_ = story.build_steps(c.g)
+        push = [s for s in steps if s.get("push") and s["rule"] == "Agent rollout"]
+        self.assertEqual(len(push), 1)
+        self.assertEqual(len(push[0]["hosts"]), 12)
+        self.assertIn("on 12 hosts at once", push[0]["title"])
+
+    def test_a_noisy_host_alone_is_not_a_hunt_story(self):
+        c, _ = hunt_case()
+        res = story.stories(c.g, mode="threat_hunting")
+        for st in res["stories"]:
+            self.assertNotEqual({h for s in st["steps"] for h in s["hosts"]}, {"asset:h9"})
+
+    def test_benign_verdict_breaks_the_chain(self):
+        c, atk = hunt_case()
+        res = story.stories(c.g, mode="threat_hunting",
+                            dispositions=[{"target": atk[1], "verdict": "benign"}])
+        self.assertTrue(all(atk[1] not in ids for ids in story_ids(res)))
+        self.assertEqual(res["accounting"]["you_marked_benign"], 1)
+
+    def test_timeline_true_positive_anchors_an_incident(self):
+        c, _ = hunt_case()
+        fid = c.hit("Odd task", "asset:h21", T0 + timedelta(days=110), severity="medium")
+        res = story.stories(c.g, mode="ir",
+                            validations=[{"finding_id": fid, "status": "true_positive"}])
+        self.assertIn(fid, story_ids(res)[0])
+
+    def test_not_compromised_keeps_the_chain_linked(self):
+        # An insider uses their real account: clearing the person lowers suspicion,
+        # it must not hide what they did.
+        c, atk = hunt_case()
+        res = story.stories(c.g, mode="ir",
+                            identity_verdicts=[{"accounts": ["account:corp\\intruder"],
+                                                "verdict": "not_compromised"}])
+        self.assertTrue(any(set(atk) <= ids for ids in story_ids(res)))
+
+    def test_compromised_person_seeds_first_in_an_incident(self):
+        c, _ = hunt_case()
+        fid = c.hit("Odd logon", "asset:h20", T0 + timedelta(days=100), severity="medium",
+                    ents=("account:corp\\helpdesk",))
+        res = story.stories(c.g, mode="ir",
+                            identity_verdicts=[{"accounts": ["account:corp\\helpdesk"], "verdict": "compromised"}])
+        self.assertIn(fid, story_ids(res)[0])
+
+    def test_decision_model_estimates_move_belief(self):
+        # The store hands {"label", "p"} dicts; a number used to be assumed (TypeError).
+        c, atk = hunt_case()
+        base = {s["ids"][0]: s["belief"] for s in story.build_steps(c.g)[0]}
+        est = {atk[0]: {"label": "false_positive", "p": 0.95}, atk[1]: {"label": "true_positive", "p": 0.95}}
+        moved = {s["ids"][0]: s["belief"] for s in story.build_steps(c.g, estimates=est)[0]}
+        self.assertLess(moved[atk[0]], base[atk[0]])
+        self.assertGreater(moved[atk[1]], base[atk[1]])
+
+    def test_an_unconfirmed_incident_needs_evidence_like_a_hunt(self):
+        # IR's lower bar is for scope around a confirmed step: unanchored, proximity alone
+        # (close in time on two hosts) is not a story -- it let noise outrank the attack.
+        c = Case(4)
+        a = c.hit("Odd A", "asset:h1", T0 + timedelta(days=1))
+        b = c.hit("Odd B", "asset:h2", T0 + timedelta(days=1, minutes=30))
+        self.assertEqual(story.stories(c.g, mode="ir")["stories"], [])
+        res = story.stories(c.g, mode="ir", validations=[{"finding_id": a, "status": "true_positive"}])
+        self.assertEqual(story_ids(res)[0], {a, b})
+
+    def test_each_step_names_the_step_it_hangs_on(self):
+        c, atk = hunt_case()
+        p = story.payload(c.g, story.stories(c.g, mode="threat_hunting"))
+        why = [s["linked_because"] for s in p["stories"][0]["steps"]]
+        self.assertEqual(why[0], "")
+        self.assertTrue(all("(with H" in w for w in why[1:]), why)
+
+    def test_cloud_findings_are_not_one_host(self):
+        # No asset used to be one shared "?" host: every cloud finding "same host" as all others.
+        c = Case(2)
+        for i in range(3):
+            c.g.findings.append(schema.Finding(id=f"aws{i}", title=f"AWS odd {i}", severity="high",
+                                               confidence="medium", summary="", ts=iso(T0 + timedelta(hours=i * 20)),
+                                               asset_ids=[], kind="single"))
+        steps, *_ = story.build_steps(c.g)
+        self.assertTrue(all(s["hosts"] == set() for s in steps))
+        self.assertEqual(story.stories(c.g)["stories"], [])
+
+    def test_a_cleared_person_still_links_across_hosts(self):
+        # bob is not rare (seen since day 0): his link is "the same account", which a
+        # not-compromised verdict must keep (review 2026-12-02).
+        c = Case(8)
+        c.g.relationships = []
+        def ran(fid, acc):
+            c.g.relationships.append(schema.Relationship(src=acc, dst=f"event:{fid}", kind="executed"))
+            c.g.findings[-1].entity_ids = [f"event:{fid}"]
+        for d in range(0, 60, 5):
+            fid = c.hit("Login script", "asset:h0", T0 + timedelta(days=d), severity="low"); ran(fid, "account:corp\\bob")
+        a = c.hit("Archive", "asset:h5", T0 + timedelta(days=70)); ran(a, "account:corp\\bob")
+        b = c.hit("Upload", "asset:h6", T0 + timedelta(days=70, hours=3)); ran(b, "account:corp\\bob")
+        iv = [{"accounts": ["account:corp\\bob"], "verdict": "not_compromised"}]
+        for v in (None, iv):
+            res = story.stories(c.g, mode="threat_hunting", identity_verdicts=v)
+            self.assertTrue(any({a, b} <= ids for ids in story_ids(res)), v)
+
+    def test_a_hash_is_never_rare(self):
+        c = Case(4)
+        h = "ioc:sha256:" + "ab" * 32
+        c.hit("Dropper", "asset:h1", T0, ents=(h,))
+        c.hit("Dropper", "asset:h2", T0 + timedelta(days=9), ents=(h,))
+        steps, *_ = story.build_steps(c.g)
+        self.assertTrue(all(not s["rare"] for s in steps))
+
+    def test_bad_verdict_entries_do_not_crash(self):
+        c, _ = hunt_case()
+        story.stories(c.g, validations=[None, {}, {"status": "known"}], dispositions=[None, {}])
+
+    def test_a_benign_verdict_reopens_on_new_activity(self):
+        # The Timeline's re-open rule: "known" covers the activity it saw, not what came after.
+        c, atk = hunt_case()
+        f = next(x for x in c.g.findings if x.id == atk[1])
+        stale = {"target": atk[1], "verdict": "benign", "attribution": "it_admin", "watermark": "1|2020-01-01T00:00:00Z"}
+        res = story.stories(c.g, dispositions=[stale])
+        self.assertNotIn("you_marked_benign", res["accounting"], f.watermark())
+
+    def test_payload_is_json_and_has_questions(self):
+        import json
+        c, _ = hunt_case()
+        p = story.payload(c.g, story.stories(c.g, mode="threat_hunting"))
+        json.dumps(p, default=str)
+        st = p["stories"][0]
+        self.assertEqual(st["hosts"], ["H1", "H2", "H3"])
+        self.assertTrue(st["questions"])
+        self.assertTrue(all(q["kind"] in ("finding", "identity") for q in st["questions"]))
+
+    def test_unchanged_story_keeps_its_id(self):
+        c, _ = hunt_case()
+        a = story.payload(c.g, story.stories(c.g))["stories"][0]["id"]
+        c.hit("Unrelated", "asset:h25", T0 + timedelta(days=5), severity="low")
+        c.g._story_cache = None
+        b = story.payload(c.g, story.stories(c.g))["stories"][0]["id"]
+        self.assertEqual(a, b)
+
+
+if __name__ == "__main__":
+    unittest.main()

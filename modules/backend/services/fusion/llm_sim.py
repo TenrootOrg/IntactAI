@@ -2461,6 +2461,100 @@ def further_md(rev, mask=None) -> str:
     return "\n".join(parts) + "\n"
 
 
+def _story_report_on() -> bool:
+    """fusion_weighting.yaml phases.story_report, on when absent. Read here because
+    render.phase_cfg() keeps only its own numeric and engine keys."""
+    try:
+        from . import weighting
+        v = (weighting.load().get("phases") or {}).get("story_report", True)
+    except Exception:                                    # noqa: BLE001 -- never the report
+        return True
+    return str(v).strip().lower() not in ("false", "0", "no", "off")
+
+
+def _story_cache(run_id) -> dict:
+    """The case's cached story narratives ({key: entry}); {} outside a real case."""
+    if not (isinstance(run_id, str) and run_id.startswith("case_")):
+        return {}
+    try:
+        from . import store
+        c = (store.get_case(run_id) or {}).get("story_narratives")
+        return dict(c) if isinstance(c, dict) else {}
+    except Exception:                                    # noqa: BLE001
+        return {}
+
+
+def _story_cache_save(run_id, new) -> None:
+    """Merge new narratives into the case under the details lock (another report or the
+    Analysis tab may write at the same time), keeping the newest story_report.CACHE_MAX."""
+    if not new or not (isinstance(run_id, str) and run_id.startswith("case_")):
+        return
+    try:
+        from . import store, story_report as sr
+        store._mutate_list_field(run_id, "story_narratives", lambda cur: sr.bounded(
+            {**(cur if isinstance(cur, dict) else {}), **new}))
+    except Exception as e:                               # noqa: BLE001 -- the report is still written
+        _case_event(run_id, "Report · story narratives not cached", "warning", f"{type(e).__name__}: {e}")
+
+
+def _story_report(graph, sp, *, prefer_llm, case_name, case_mode, run_id, window, min_severity,
+                  audience, language, master_prompt, mask, dispositions, validations,
+                  max_output_tokens, should_continue) -> str:
+    """The story report (story_report.py): one model call per story not cached, one for
+    the summary; the offline story report on any failure, with the reason."""
+    from . import story_report as sr
+    kw = dict(case_name=case_name, mode=case_mode, window=window, min_severity=min_severity,
+              dispositions=dispositions, validations=validations)
+    if not (prefer_llm and (_use_real() or _llm_available())):
+        return sr.render_offline(graph, sp, **kw) + _sim_tag()
+    from . import injection as _inj
+    _inj.take_hits(run_id)                               # start this report's list clean
+    cache = _story_cache(run_id)
+    before = dict(cache)
+    try:
+        if mask:
+            _build_mask_mapping(graph, mask)
+            _log_mask_audit(run_id, mask, json.dumps(sp.get("stories"), default=str))
+
+        def call(system, user, what):
+            if should_continue and not should_continue():
+                raise GenerationStopped()
+            _case_event(run_id, f"Report · {what} — sending", "info", _ctx_size(user))
+            out = _with_deadline(lambda: _real_llm(system, user, run_id=run_id, purpose="report",
+                                                   max_output_tokens=max_output_tokens,
+                                                   reasoning_effort="low"),
+                                 _phase_deadline(), what)
+            if not (out or "").strip():
+                raise LLMUnavailable("empty_reply")      # an empty answer is a failed call
+            _note_progress(run_id)
+            return out
+
+        got = sr.narrate(graph, sp, mode=case_mode, llm_call=call, cache=cache, language=language,
+                         audience=audience, master_prompt=master_prompt, mask=mask,
+                         model=_config_id(_agentic_cfg()))
+        _case_event(run_id, f"Report · {got['reused']} stories reused, {got['told']} re-told", "info",
+                    "an unchanged story keeps its narrative, and so does an unchanged summary"
+                    if got["reused"] else f"{got['calls']} model call(s)")
+        md = sr.render_offline(graph, sp, narratives=got, **kw)
+        # The same guards as the phase report: an invented hash is flagged, and evidence
+        # withheld as prompt injection is noted beside the report.
+        said = got["summary"] + "\n".join(got["stories"].values())
+        bad = _ungrounded_hashes(said, json.dumps(sp, default=str))
+        note = ("\n\n> ⚠️ **Grounding note:** these hash value(s) in the narrative are NOT present "
+                "in the case evidence and may be model artifacts — verify before acting: "
+                + ", ".join(f"`{h[:16]}…`" for h in bad) + "\n" if bad else "")
+        note += _revert_mask(_inj.note(_inj.take_hits(run_id)), mask)
+        return md + note + "\n\n---\n_Narrative by live LLM; fact tables deterministic._\n"
+    except GenerationStopped:
+        raise                     # not a model failure: the caller stopped wanting this run
+    except Exception as e:        # noqa: BLE001 -- never a failed report
+        reason, fix = _llm_reason_text(_classify_llm_error(e))
+        tail = f"{reason}" + (f" {fix}" if fix else "") + provider_retry_hint(e)
+        return sr.render_offline(graph, sp, **kw) + f"\n\n---\n_Deterministic report — {tail}_\n"
+    finally:
+        _story_cache_save(run_id, {k: v for k, v in cache.items() if before.get(k) != v})
+
+
 def generate_report(graph, *, window=None, min_severity="informational",
                     initial_access=None, case_name="Case", run_id=None,
                     audience="both", language="en", master_prompt=None, mask=None,
@@ -2469,7 +2563,8 @@ def generate_report(graph, *, window=None, min_severity="informational",
                     dispositions=None, validations=None, prefer_llm=True,
                     max_entities=None, budget_chars=None, max_output_tokens=None,
                     detail="auto", max_identities=None, grouping=None, log=None,
-                    should_continue=None, manual_events=None, checklist=None, reported=None) -> str:
+                    should_continue=None, manual_events=None, checklist=None, reported=None,
+                    case_mode=None, identity_verdicts=None) -> str:
     """Case report. Real path = LLM narrative over distilled() + deterministic
     fact tables appended verbatim. `audience` (exec/technical/both) + `language`
     tailor the narrative (reusing the engagement directive); `master_prompt` is the
@@ -2477,7 +2572,28 @@ def generate_report(graph, *, window=None, min_severity="informational",
     optional DataAnonymizer — when set, the distilled LLM payload AND the rendered
     markdown are anonymized (customer-facing). `max_entities`/`budget_chars` size the
     LLM payload (the case 'LLM payload' knob); None = the default fixed budget. Falls
-    back to the deterministic narrator on any failure (or when mode='simulated')."""
+    back to the deterministic narrator on any failure (or when mode='simulated').
+
+    With `case_mode` (store passes the case's) and phases.story_report on, the report
+    is the attacker's stories (story_report.py) instead of the phases below."""
+    if case_mode is not None and _story_report_on():
+        try:
+            from . import story as _story
+            # The same inputs as store.case_stories, so the ids match the Analysis tab's.
+            _sp = _story.for_case(graph, mode=case_mode, estimates=render._EST.get() or None,
+                                  identity_verdicts=identity_verdicts, dispositions=dispositions,
+                                  validations=validations)
+        except Exception as _e:                          # noqa: BLE001 -- the phase report is always correct
+            _case_event(run_id, "Report · stories skipped", "warning",
+                        f"{type(_e).__name__}: {_e} — the report is written by phases instead")
+            _sp = None
+        if _sp is not None:
+            return _story_report(graph, _sp, prefer_llm=prefer_llm, case_name=case_name,
+                                 case_mode=case_mode, run_id=run_id, window=window,
+                                 min_severity=min_severity, audience=audience, language=language,
+                                 master_prompt=master_prompt, mask=mask, dispositions=dispositions,
+                                 validations=validations, max_output_tokens=max_output_tokens,
+                                 should_continue=should_continue)
     me = max_entities or budget.REPORT_MAX_ENTITIES
     bc = budget_chars or budget.REPORT_BUDGET_CHARS
     # Use a real model only when asked (prefer_llm) AND one is configured. The FIRST

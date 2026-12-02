@@ -1354,7 +1354,7 @@ def after_fuse(case_id, retry=False) -> None:
         if retry:
             retry_now()
         cfg = _cfg()
-        if not any(enabled(u, cfg) for u in ("disposition", "identity", "scopes", "compromise")):
+        if not any(enabled(u, cfg) for u in ("disposition", "identity", "compromise")):
             return
         with _workers_lock:
             if case_id in _running:
@@ -1395,8 +1395,8 @@ def _one_pass(case_id):
         suggest_dispositions(case_id, d, g)
     if enabled("identity"):
         suggest_identities(case_id, d, g)
-    if enabled("scopes"):
-        suggest_scopes(case_id, get_case(case_id) or d)
+    # Scope cards are gone from the Analysis tab (2026-12-02, stories replaced them):
+    # rating them spent model calls nobody saw.
     if enabled("compromise"):
         suggest_compromise(case_id, get_case(case_id) or d)
 

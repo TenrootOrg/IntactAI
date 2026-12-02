@@ -1,0 +1,163 @@
+"""The report told as the attacker's stories (services/fusion/story_report.py).
+
+2026-12-02: the phase report put routine noise first on a big case. The story report
+opens with the chains story.py finds; offline it lists their steps, with a model each
+story is narrated by one call over that story only, and an unchanged story is never
+paid for twice. Synthetic data only.
+"""
+import os
+import sys
+import unittest
+from datetime import timedelta
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion import llm_sim as L, story, story_report as sr  # noqa: E402
+from test_story_engine import T0, hunt_case  # noqa: E402
+
+
+def two_story_case():
+    c, atk = hunt_case()
+    ins = [c.hit("Archive created", "asset:h4", T0 + timedelta(days=100), ents=("account:corp\\insider",)),
+           c.hit("Upload to file share", "asset:h5", T0 + timedelta(days=101), ents=("account:corp\\insider",))]
+    return c, atk, ins
+
+
+class Mask:
+    """Stands in for the anonymiser: the masking functions are patched around it."""
+
+
+def _gen(g, mode="threat_hunting", **kw):
+    return L.generate_report(g, prefer_llm=True, case_mode=mode, case_name="Synthetic", **kw)
+
+
+class Offline(unittest.TestCase):
+    def test_every_story_step_and_the_accounting(self):
+        c, atk, ins = two_story_case()
+        sp = story.for_case(c.g, mode="threat_hunting")
+        self.assertGreaterEqual(len(sp["stories"]), 1)
+        md = sr.render_offline(c.g, sp, case_name="Synthetic", mode="threat_hunting")
+        self.assertTrue(md.startswith("# Incident Case Report — Synthetic"))
+        self.assertIn("<!-- story-ids: " + ",".join(s["id"] for s in sp["stories"]) + " -->", md)
+        for st in sp["stories"]:
+            self.assertIn(f"<!-- story:{st['id']} -->\n### Story {st['n']} — ", md)
+            for s in st["steps"]:
+                self.assertIn(s["title"], md)
+        self.assertEqual(md.count("<!-- /story -->"), len(sp["stories"]))
+        self.assertIn("are routine for this organisation", md)
+        self.assertIn("## What was set aside", md)
+        self.assertIn("## Limitations", md)               # the deterministic appendix
+        self.assertNotIn("## Timeline of Events", md)
+
+    def test_no_story_in_a_hunt_is_said_plainly(self):
+        sp = {"mode": "threat_hunting", "stories": [], "leads": [], "leads_total": 0,
+              "accounting": {"total": 10, "considered": 4}}
+        c, _ = hunt_case()
+        md = sr.render_offline(c.g, sp, case_name="X", mode="threat_hunting")
+        self.assertIn("valid hunt result", md)
+        self.assertIn("<!-- story-ids:  -->", md)
+
+    def test_without_a_model_the_story_report_is_offline(self):
+        c, atk, _ = two_story_case()
+        with mock.patch.object(L, "_use_real", lambda: False), mock.patch.object(L, "_llm_available", lambda: False):
+            md = _gen(c.g)
+        self.assertIn("### Story 1", md)
+        self.assertNotIn("Narrative by live LLM", md)
+
+    def test_no_case_mode_keeps_the_phase_report(self):
+        c, _ = hunt_case()
+        with mock.patch.object(L, "_use_real", lambda: False), mock.patch.object(L, "_llm_available", lambda: False):
+            md = L.generate_report(c.g, prefer_llm=False)
+        self.assertNotIn("story-ids", md)
+
+    def test_the_flag_off_keeps_the_phase_report(self):
+        c, _ = hunt_case()
+        with mock.patch.object(L, "_story_report_on", lambda: False), \
+                mock.patch.object(L, "_use_real", lambda: False), mock.patch.object(L, "_llm_available", lambda: False):
+            md = _gen(c.g)
+        self.assertNotIn("story-ids", md)
+
+
+class WithModel(unittest.TestCase):
+    def setUp(self):
+        self.c, self.atk, self.ins = two_story_case()
+        self.store = {}
+        self.calls = []
+
+        def fake(system, user, **k):
+            self.calls.append((system, user))
+            return "Narrative for this part. " + str(len(self.calls))
+        self.patches = [mock.patch.object(L, "_real_llm", fake), mock.patch.object(L, "_use_real", lambda: True),
+                        mock.patch.object(L, "_story_cache", lambda rid: dict(self.store)),
+                        mock.patch.object(L, "_story_cache_save", lambda rid, new: self.store.update(new))]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def test_one_call_per_story_plus_summary_then_zero(self):
+        n = len(story.for_case(self.c.g, mode="threat_hunting")["stories"])
+        md = _gen(self.c.g)
+        self.assertEqual(len(self.calls), n + 1)
+        self.assertIn("## Summary", md)
+        self.assertIn("_Narrative by live LLM", md)
+        for _sys, user in self.calls[:n]:
+            self.assertNotIn("BG Service Path", user)    # one story only, never the case
+        self.calls.clear()
+        md2 = _gen(self.c.g)
+        self.assertEqual(self.calls, [], "an unchanged case must cost no tokens")
+        self.assertIn("_Narrative by live LLM", md2)
+        sp = story.for_case(self.c.g, mode="threat_hunting")
+        self.assertEqual(set(sr.narratives_for({"story_narratives": self.store}, sp,
+                                               mode="threat_hunting")), {s["id"] for s in sp["stories"]})
+
+    def test_a_changed_story_is_the_only_one_retold(self):
+        sp = story.for_case(self.c.g, mode="threat_hunting")
+        if len(sp["stories"]) < 2:
+            self.skipTest("the synthetic case must give two stories")
+        _gen(self.c.g)
+        self.calls.clear()
+        self.c.hit("Remote service", "asset:h3", T0 + timedelta(days=71), ents=("account:corp\\intruder",))
+        self.c.g._story_cache = None
+        _gen(self.c.g)
+        self.assertEqual(len(self.calls), 2)              # the changed story + the summary
+
+    def test_ir_and_hunt_prompts_differ(self):
+        _gen(self.c.g, mode="ir")
+        ir = self.calls[0][0]
+        self.calls.clear()
+        _gen(self.c.g, mode="threat_hunting")
+        th = self.calls[0][0]
+        self.assertIn("contain now", ir)
+        self.assertIn("best benign explanation", th)
+        self.assertNotEqual(ir, th)
+
+    def test_mask_is_applied_to_what_is_sent(self):
+        with mock.patch.object(L, "_build_mask_mapping", lambda g, m: None), \
+                mock.patch.object(L, "_log_mask_audit", lambda *a, **k: None), \
+                mock.patch.object(L, "_apply_mask", lambda t, m, **k: t.replace("H1", "HOST1")), \
+                mock.patch.object(L, "_revert_mask", lambda t, m: (t or "").replace("HOST1", "H1")):
+            _gen(self.c.g, mask=Mask())
+        sent = "".join(u for _s, u in self.calls)
+        self.assertIn("HOST1", sent)
+        self.assertNotIn('"H1"', sent)
+
+    def test_a_model_failure_gives_the_offline_story_report(self):
+        def boom(*a, **k):
+            raise RuntimeError("provider down")
+        with mock.patch.object(L, "_real_llm", boom):
+            md = _gen(self.c.g)
+        self.assertIn("### Story 1", md)
+        self.assertIn("_Deterministic report — ", md)
+        self.assertNotIn("Narrative by live LLM", md)
+
+
+if __name__ == "__main__":
+    unittest.main()

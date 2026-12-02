@@ -2926,7 +2926,8 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                     # is no longer a tick for that.
                     prefer_llm=_narrate,
                     max_entities=llm_ent, budget_chars=llm_chars, max_output_tokens=llm_out,
-                    detail="explicit", max_identities=llm_ident)
+                    detail="explicit", max_identities=llm_ident,
+                    case_mode=_mode.of(d), identity_verdicts=d.get("identity_verdicts") or None)
             report = _mode.titled(report, d)
             report = _hide_secrets(report)[0]   # passwords on command lines (secret_args.py)
             if _offline:
@@ -3508,6 +3509,37 @@ def _with_evidence(case_id, report, d) -> str:
     except Exception as e:                                   # noqa: BLE001 — never lose a report over it
         print(f"[FUSION] evidence section not added for {case_id}: {e}", flush=True)
         return report
+
+
+_STORY_CACHE: dict = {}          # case_id -> (key, payload); see case_stories
+
+
+def case_stories(case_id, d=None, g=None) -> dict:
+    """The attacker stories (story.py) for a case: the Analysis tab and the report read
+    the same ones -- the same view_graph (excluded hosts out, active scope applied) and
+    the same verdicts, so their story ids match. Cached per case on the graph file's
+    mtime and every input: the tab asks on each redraw, and a big case takes seconds."""
+    import json as _json
+    from . import case_mode as _cm, story as _story
+    d = d or get_case(case_id) or {}
+    try:
+        mt = os.path.getmtime(_graph_path(case_id))
+    except OSError:
+        mt = None
+    key = (mt, _cm.of(d), _json.dumps([d.get(k) for k in (
+        "identity_verdicts", "dispositions", "timeline_validations", "excluded_hosts",
+        "scopes", "active_scope", "decision_model")], sort_keys=True, default=str))
+    hit = _STORY_CACHE.get(case_id)
+    if g is None and mt is not None and hit and hit[0] == key:
+        return hit[1]
+    g = g if g is not None else view_graph(case_id, d)
+    res = _story.for_case(g, mode=_cm.of(d), estimates=_finding_estimates(case_id, d, g),
+                          identity_verdicts=d.get("identity_verdicts") or None,
+                          dispositions=d.get("dispositions") or None,
+                          validations=d.get("timeline_validations") or None)
+    if mt is not None:
+        _STORY_CACHE[case_id] = (key, res)
+    return res
 
 
 def _finding_estimates(case_id, d, g) -> dict:
@@ -5404,7 +5436,8 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
                 checklist=d.get("disposition_checklist") or None,
                 prefer_llm=bool(use_llm and not offline), max_entities=llm_ent, budget_chars=llm_chars,
                 max_output_tokens=llm_out, detail="explicit", max_identities=llm_ident,
-                should_continue=(lambda: _generation_is_current(case_id, gen_id)))
+                should_continue=(lambda: _generation_is_current(case_id, gen_id)),
+                case_mode=_mode.of(d), identity_verdicts=d.get("identity_verdicts") or None)
         report = _mode.titled(report, d)
         report = _hide_secrets(report)[0]       # passwords on command lines (secret_args.py)
         if offline:
@@ -5590,6 +5623,8 @@ def engagement_markdown(case_id, pictures="name", body=None) -> str:
                         owner=str(d.get("case_owner") or "").strip(),
                         product_version=display_version())
     body = body if body is not None else (d.get("report_md") or "_No report yet — fuse the case first._")
+    # The story markers are for the Analysis tab only; an export printed them as text.
+    body = re.sub(r"^<!-- (?:story-ids: [^>]*|story:[0-9a-f]+|/story) -->\n?", "", body, flags=re.M)
     try:
         from . import case_files
         body = case_files.resolve_pictures(body, case_id, d, pictures)
@@ -6087,9 +6122,14 @@ def set_identity_verdict(case_id, account_ids, verdict, name="") -> dict:
         return {"error": f"verdict must be one of {sorted(IDENTITY_VERDICTS)} or empty"}
 
     def _mutate(recs):
-        kept = [r for r in recs if not (set(ids) & set(r.get("accounts") or []))]
+        hit = [r for r in recs if set(ids) & set(r.get("accounts") or [])]
+        kept = [r for r in recs if r not in hit]
         if verdict:
-            kept.append({"accounts": ids, "name": name or ids[0], "verdict": verdict,
+            # A verdict on one account of a person covers the person: answering a story
+            # question about corp\jdoe dropped the verdict jdoe@corp shared (review 2026-12-02).
+            accs = sorted(set(ids).union(*(r.get("accounts") or [] for r in hit)))
+            kept.append({"accounts": accs, "name": name or (hit[0].get("name") if hit else "") or ids[0],
+                         "verdict": verdict,
                          "ts": _now_iso(), "by": _actor()})
         return kept
 

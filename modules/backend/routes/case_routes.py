@@ -981,9 +981,31 @@ def get_zoom_targets(case_id):
                     "targets": targets})
 
 
+@case_bp.route("/api/cases/<case_id>/stories", methods=["GET"])
+def get_stories(case_id):
+    """The attacker stories: the most believable chains of steps, each with why its steps
+    belong together, its weakest link and the questions that would change it (story.py).
+    Deterministic, no LLM; recalculated from the case's current verdicts."""
+    d = store.get_case(case_id)
+    if not d:
+        return jsonify({"error": "case not found"}), 404
+    res = store.case_stories(case_id, d)
+    # The narrative the last report wrote for each story still standing (cached by story
+    # id, no model call here): the page shows the story and its telling in one place.
+    try:
+        from services.fusion import story_report as _sr
+        told = _sr.narratives_for(d, res, mode=res.get("mode"), language=d.get("language", "en"),
+                                  audience=d.get("audience", "both"))
+    except Exception:                                    # noqa: BLE001 -- the stories still show
+        told = {}
+    res = {**res, "stories": [{**s, "narrative": told.get(s["id"], "")} for s in res.get("stories", [])]}
+    return jsonify({"case_id": case_id, **res})
+
+
 @case_bp.route("/api/cases/<case_id>/zoom", methods=["POST"])
 def apply_zoom(case_id):
-    """Turn a phase card into a SCOPE: save its time window and select it, so every
+    """Turn a time window into a SCOPE (the Analysis tab's phase cards called this until
+    the stories replaced them, 2026-12-02): save its time window and select it, so every
     tab shows the part of the case inside that window. Deterministic and instant —
     nothing is fused, nothing is copied, and the case's own settings are untouched.
     The report for the scope is the operator's next click.

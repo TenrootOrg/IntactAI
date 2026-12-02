@@ -207,7 +207,6 @@ class ScopesAreLensesNotCopies(unittest.TestCase):
         self.assertEqual(next(r for r in store.scopes_for_payload(self.d) if r["id"] == "full")["name"], "")
         page = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                  "modules/nginx/html/cases.html"), encoding="utf-8").read()
-        self.assertIn("host_labels:t.host_labels, name:t.name||''", page)          # the card sends it
         self.assertIn("${hosts(s.hosts)}${s.name?' · '+esc(s.name):''}", page)       # dates [N hosts] · name
         # no "+ New scope": a scope opens on its own (time window change, phase card)
         for gone in ("+ New scope", "scopeNewToggle", "scopeCreate", "_scopeNewOpen"):

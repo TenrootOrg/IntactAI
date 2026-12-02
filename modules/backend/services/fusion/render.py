@@ -1002,8 +1002,8 @@ def phases_at_a_glance_md(zt, names=None) -> str:
     names = names or {}
     out = ["## Phases at a glance", "",
            "_Every phase, ranked by risk. The window and counts are deterministic; "
-           "open a phase below, or one-click **Analyze this scope** in the console to "
-           "re-scope the case to it._", "",
+           "open a phase below, or set its window as the case's time window in "
+           "Configuration to narrow the case to it._", "",
            "| # | Phase | Window (UTC) | Hosts | Findings | Crit | ATT&CK |",
            "|---|---|---|---|---|---|---|"]
     _p = _win_precision(rows)
@@ -1343,8 +1343,8 @@ def suspicious_timeframes_md(graph, *, window=None, min_severity="informational"
     if not zt:
         return ""
     rows = ["## Suspicious Timeframes & Clusters", "",
-            "_The ranked activity hotspots (deterministic). Each is a one-click "
-            "**Analyze this scope** zoom in the console._", "",
+            "_The ranked activity hotspots (deterministic). Set one as the case's time "
+            "window in Configuration to narrow the case to it._", "",
             "| # | Window (UTC) | Hosts | Findings | Severity | ATT&CK |",
             "|---|---|---|---|---|---|"]
     for i, z in enumerate(zt, 1):

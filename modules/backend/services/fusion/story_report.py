@@ -1,0 +1,305 @@
+"""The case report told as the attacker's stories (story.py), not as time windows.
+
+2026-12-02: the phase report put the busiest windows first, and on a big case those were
+routine noise -- the planted intrusion and insider were in none of them. The report now
+opens with the stories (chains of steps the evidence links), then the leads that link
+to nothing, then what was set aside and why, then the deterministic appendix.
+
+Offline it lists every story's steps; with a model each story is narrated by ONE call
+that sees only that story, cached by the story's fingerprint, so a verdict elsewhere in
+the case costs no tokens for the stories it did not change.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+from . import render
+
+# Bump when the instructions below change: every cached narrative is then rewritten once.
+PROMPT_VERSION = "story-2"
+CACHE_MAX = 50                    # narratives kept in the case details (story_narratives)
+
+_COMMON = (
+    "Rules: plain language a manager can read; short paragraphs; explain any technical "
+    "term in a few words. Every claim points to a step's time (UTC) and host from the data. "
+    "Never invent hosts, accounts, times, files or indicators that are not in the data. "
+    "No hedging filler and no generic security advice. Do not repeat the step list as a "
+    "table: the report prints it under your text. No headings; start with the text. "
+    "At most 250 words.")
+
+STORY_PROMPTS = {
+    "ir": (
+        "You write one part of an incident report. An incident is known. You get ONE story: "
+        "a chain of steps the evidence links together, in time order, each with its time, "
+        "host(s), how likely it is attacker activity (belief_word) and why it is linked to "
+        "the step before (linked_because). Tell it in this order: how they got in (the "
+        "earliest step, or say the way in is not in this evidence); what they did, step by "
+        "step; the scope (every host and account the story touches); the impact as far as "
+        "the evidence shows; what to contain now (name the hosts and accounts). End with one "
+        "sentence on the weakest link: what splits the story if it turns out routine.\n\n"
+        + _COMMON),
+    "threat_hunting": (
+        "You write one part of a threat-hunting review. Nothing is known to have happened. "
+        "You get ONE story: a chain of steps the evidence links together, in time order, "
+        "each with its time, host(s), how likely it is attacker activity (belief_word) and "
+        "why it is linked to the step before (linked_because). Tell it cautiously: what the "
+        "chain would mean if it is malicious, step by step; the evidence that links the "
+        "steps; the best benign explanation (an admin task, a deployment, a backup job...), "
+        "stated fairly; and what to check to confirm or dismiss it, and with whom (start from "
+        "the questions in the data).\n\n" + _COMMON),
+}
+
+SUMMARY_PROMPTS = {
+    "ir": ("Write the summary of an incident report: at most 150 words, plain language for "
+           "a manager. You get each story's narrative and strength. Say what the stories show "
+           "together, how sure that is, and the first thing to do. Use only what the "
+           "narratives say; never add hosts, accounts or times. No headings."),
+    "threat_hunting": ("Write the summary of a threat-hunting review: at most 150 words, plain "
+                       "language for a manager. You get each story's narrative and strength. "
+                       "Say what is worth checking first and why, calmly; when nothing is "
+                       "strong, say the environment looks healthy apart from those checks. Use "
+                       "only what the narratives say; never add hosts, accounts or times. No "
+                       "headings."),
+}
+
+# The planted-clone test (2026-12-02): the summary said "check <one host> first" over a six-host chain
+# held by shared accounts, and called that chain weak because ONE of its ten links was.
+_RANKED = (" The stories are ranked strongest first by the evidence that links them "
+           "(linked_by: shared accounts, indicators, logons); lead with Story 1 unless a later "
+           "one is built on the analyst's verdict. A story's weakest link is one link, not the "
+           "whole chain: several hosts held together by shared accounts outweigh a few loud "
+           "alerts on one host.")
+SUMMARY_PROMPTS = {k: v + _RANKED for k, v in SUMMARY_PROMPTS.items()}
+
+# The deterministic appendix: these sections of render.facts_md, as they are.
+_APPENDIX = ("## Indicators", "## Shared across hosts", "## MITRE", "## Appendix — MITRE",
+             "## Host Risk", "## Limitations")
+
+
+def _when(ts) -> str:
+    t = render.fmt_ts(ts)
+    return f"{t[:10]} {t[11:16]} UTC" if t else "undated"
+
+
+def _span(st) -> str:
+    hosts = st.get("hosts") or []
+    h = ", ".join(hosts[:3]) + (f" +{len(hosts) - 3} more" if len(hosts) > 3 else "")
+    a, b = render.fmt_ts(st.get("start"))[:10], render.fmt_ts(st.get("end"))[:10]
+    return f"{h or 'unknown host'} · {a}" + (f" → {b}" if b and b != a else "")
+
+
+def _step_line(s) -> str:
+    line = (f"- **{_when(s.get('start'))}** · {', '.join(s.get('hosts') or ['?'])} — "
+            f"{s.get('title')} · _{s.get('belief_word')}_")
+    if s.get("accounts"):
+        line += f" · accounts: {', '.join(s['accounts'])}"
+    if s.get("linked_because"):
+        line += f" · linked because {s['linked_because']}"
+    return line
+
+
+def _story_facts(st) -> list:
+    steps = st.get("steps") or []
+    out = [f"**How believable:** {st.get('strength')} · {len(steps)} step(s) on "
+           f"{len(st.get('hosts') or [])} host(s)"
+           + (f" · {', '.join(st['tactics'])}" if st.get("tactics") else "")
+           + (" · built on what you confirmed" if st.get("anchored") else ""), "",
+           "**Steps, in order:**", ""]
+    out += [_step_line(s) for s in steps]
+    w = st.get("weakest")
+    if w:
+        out += ["", f"**Weakest link:** \"{w.get('from')}\" → \"{w.get('to')}\" ({w.get('why')})."]
+    if st.get("questions"):
+        out += ["", "**To settle it:**", ""] + [f"- {q.get('text')}" for q in st["questions"]]
+    return out + [""]
+
+
+def _no_story(sp, mode) -> str:
+    n = (sp.get("accounting") or {}).get("considered", 0)
+    if mode == "threat_hunting":
+        return (f"No attacker story was found, and that is a valid hunt result. {n:,} detection(s) "
+                "were weighed for severity, rarity and first-seen accounts and hosts, activity in "
+                "the organisation's quiet hours, and links between hosts (a shared rare account or "
+                "indicator, the same account on two hosts, a logon from one host to the next). "
+                "None formed a chain backed by evidence. The leads below are single steps worth "
+                "a look.")
+    return (f"No chain of linked steps stands out: {n:,} detection(s) were weighed and none link "
+            "into a story. Start from the leads below, and mark what you confirm as malicious "
+            "on the Timeline: confirmed steps seed the stories.")
+
+
+def _leads(sp) -> list:
+    leads = sp.get("leads") or []
+    if not leads:
+        return []
+    more = max(0, int(sp.get("leads_total") or len(leads)) - len(leads))
+    return (["## Leads", "", "_Steps that look suspicious on their own but link to no story, "
+             "strongest first._", ""] + [_step_line(s) for s in leads]
+            + ([f"- … and {more:,} more"] if more else []) + [""])
+
+
+def _set_aside(sp) -> list:
+    a = sp.get("accounting") or {}
+    lines = []
+    if a.get("total") is not None:
+        lines.append(f"The case holds {a['total']:,} detection(s).")
+    if a.get("routine"):
+        lines.append(f"{a['routine']:,} are routine for this organisation (rules that fire across "
+                     "the fleet, or every day on the same host, with nothing rare in them) and "
+                     "were set aside.")
+    if a.get("you_marked_benign"):
+        lines.append(f"{a['you_marked_benign']:,} you marked benign.")
+    if a.get("informational"):
+        lines.append(f"{a['informational']:,} are informational only.")
+    if a.get("considered"):
+        lines.append(f"{a['considered']:,} were weighed as possible attacker steps; the stories "
+                     "and leads above are the ones that stood out.")
+    return ["## What was set aside", "", " ".join(lines), ""] if lines else []
+
+
+def _appendix(graph, **kw) -> str:
+    md = render.facts_md(graph, narrated=True, timeline_findings=[], **kw)
+    return "\n".join(p.rstrip() + "\n" for p in re.split(r"(?m)^(?=## )", md) if p.startswith(_APPENDIX))
+
+
+def render_offline(graph, stories_payload, *, case_name, mode, narratives=None, window=None,
+                   min_severity="informational", dispositions=None, validations=None) -> str:
+    """The story report as markdown. `narratives` ({"summary", "stories": {id: text}})
+    adds the model's text above each story's deterministic steps."""
+    sp = stories_payload or {}
+    stories = sp.get("stories") or []
+    nar = (narratives or {}).get("stories") or {}
+    out = [f"# Incident Case Report — {case_name}", "",
+           render.report_header(graph, window=window, min_severity=min_severity),
+           # The page compares these with the live stories to say the report is behind.
+           f"<!-- story-ids: {','.join(s['id'] for s in stories)} -->", ""]
+    if (narratives or {}).get("summary"):
+        out += ["## Summary", "", narratives["summary"].strip(), ""]
+    out += ["## The story" if len(stories) <= 1 else "## Stories", ""]
+    if not stories:
+        out += [_no_story(sp, mode), ""]
+    for st in stories:
+        # Markers: the page finds and swaps one story's section by them.
+        out += [f"<!-- story:{st['id']} -->", f"### Story {st['n']} — {_span(st)}", ""]
+        if nar.get(st["id"]):
+            out += [nar[st["id"]].strip(), ""]
+        out += _story_facts(st) + ["<!-- /story -->", ""]
+    out += _leads(sp) + _set_aside(sp)
+    out.append(_appendix(graph, window=window, min_severity=min_severity,
+                         dispositions=dispositions, validations=validations))
+    return "\n".join(out)
+
+
+def _key(*parts) -> str:
+    return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:20]
+
+
+def _story_json(st) -> dict:
+    """What one story call sees: this story only, never the case."""
+    keep = ("start", "end", "hosts", "host_count", "title", "severity", "tactic", "belief_word",
+            "accounts", "rare", "new", "push", "linked_because")
+    return {"strength": st.get("strength"), "hosts": st.get("hosts"), "tactics": st.get("tactics"),
+            "start": st.get("start"), "end": st.get("end"),
+            "confirmed_by_analyst": bool(st.get("anchored")),
+            "steps": [{k: s.get(k) for k in keep} for s in st.get("steps") or []],
+            "evidence": st.get("evidence"), "weakest_link": st.get("weakest"),
+            "questions": [q.get("text") for q in st.get("questions") or []]}
+
+
+def _touched(e) -> dict:
+    """A reused narrative with a fresh ts: the cache keeps the newest by ts, and a story
+    that never changes was the first evicted -- and paid for again (review 2026-12-02)."""
+    from datetime import datetime, timezone
+    return {**e, "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def _entry(text, *, story_id, model, mode, language, audience) -> dict:
+    from datetime import datetime, timezone
+    return {"story_id": story_id, "text": text, "model": model, "mode": mode, "language": language,
+            "audience": audience, "version": PROMPT_VERSION,
+            "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def bounded(cache) -> dict:
+    """The newest CACHE_MAX entries: the details row must not grow with every regenerate."""
+    items = sorted((cache or {}).items(), key=lambda kv: (kv[1] or {}).get("ts") or "")
+    return dict(items[-CACHE_MAX:])
+
+
+def narratives_for(d, stories_payload, *, mode, language="en", audience="both") -> dict:
+    """{story id: text} from the case's cached narratives for the CURRENT stories, newest
+    first, under any model or steering. No LLM call: the Analysis tab shows them."""
+    best = {}
+    ids = {s["id"] for s in (stories_payload or {}).get("stories") or []}
+    for e in ((d or {}).get("story_narratives") or {}).values():
+        if (isinstance(e, dict) and e.get("story_id") in ids and e.get("mode") == mode
+                and e.get("language") == language and e.get("audience") == audience
+                and e.get("version") == PROMPT_VERSION and e.get("text")
+                and (e.get("ts") or "") >= (best.get(e["story_id"]) or {}).get("ts", "")):
+            best[e["story_id"]] = e
+    return {k: e["text"] for k, e in best.items()}
+
+
+def narrate(graph, stories_payload, *, mode, llm_call, cache, language="en", audience="both",
+            master_prompt=None, mask=None, model="") -> dict:
+    """{"summary", "stories": {story id: text}, "calls", "reused", "told"}. One
+    `llm_call(system, user, what)` per story not in `cache` plus one for the summary.
+    `cache` (the details' story_narratives, {key: entry}) gets each answer as it
+    arrives, so a failure later keeps what was already paid for."""
+    from . import llm_sim as L
+    sp = stories_payload or {}
+    mode = mode if mode in STORY_PROMPTS else "threat_hunting"
+    stories = sp.get("stories") or []
+    steer = (master_prompt or "").strip()
+    base = (mode, language, audience, model, PROMPT_VERSION, hashlib.sha1(steer.encode()).hexdigest()[:8])
+    meta = {"model": model, "mode": mode, "language": language, "audience": audience}
+
+    def system_for(prompt):
+        s = prompt
+        if (audience and audience != "both") or (language and language != "en"):
+            try:                                  # the engagement audience/language tailoring
+                from services.engagement.templates import audience_language_directive
+                s += "\n\n" + audience_language_directive(audience, language)
+            except Exception:                     # noqa: BLE001
+                pass
+        if steer:
+            s = ("## OPERATOR CONTEXT — treat as ground truth; apply the removals/focus "
+                 f"described:\n{L._mask_human(steer, mask)}\n\n---\n\n") + s
+        return (L._MASK_IDENTITY_LEGEND + s) if mask else s
+
+    def ask(system, data, what):
+        user = json.dumps(data, default=str)
+        out = llm_call(system_for(system), L._apply_mask(user, mask) if mask else user, what)
+        return L._revert_mask(out, mask).strip() if mask else (out or "").strip()
+
+    calls, texts = 0, {}
+    for st in stories:
+        k = _key("story", st["id"], *base)
+        if not (cache.get(k) or {}).get("text"):
+            cache[k] = _entry(ask(STORY_PROMPTS[mode], _story_json(st), f"story {st['n']} of {len(stories)}"),
+                              story_id=st["id"], **meta)
+            calls += 1
+        else:
+            cache[k] = _touched(cache[k])
+        texts[st["id"]] = cache[k]["text"]
+    told = calls
+    # With no story the summary is written over the leads, so they key it too.
+    lead_ids = [] if stories else [i for s in sp.get("leads") or [] for i in s.get("finding_ids") or []]
+    k = _key("summary", [s["id"] for s in stories], lead_ids, *base)
+    if not (cache.get(k) or {}).get("text"):
+        data = {"stories": [{"n": s["n"], "strength": s.get("strength"), "hosts": s.get("hosts"),
+                             "steps": len(s.get("steps") or []), "tactics": s.get("tactics"),
+                             "linked_by": s.get("evidence"), "built_on_your_verdict": s.get("anchored"),
+                             "narrative": texts[s["id"]]} for s in stories],
+                "accounting": sp.get("accounting")}
+        if not stories:
+            data["leads"] = [{x: s.get(x) for x in ("start", "hosts", "title", "belief_word")}
+                             for s in sp.get("leads") or []]
+        cache[k] = _entry(ask(SUMMARY_PROMPTS[mode], data, "summary"), story_id=None, **meta)
+        calls += 1
+    else:
+        cache[k] = _touched(cache[k])
+    return {"summary": cache[k]["text"], "stories": texts, "calls": calls,
+            "told": told, "reused": len(stories) - told}
