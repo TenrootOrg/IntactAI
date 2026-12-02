@@ -18,14 +18,21 @@ import re
 from . import render
 
 # Bump when the instructions below change: every cached narrative is then rewritten once.
-PROMPT_VERSION = "story-2"
+PROMPT_VERSION = "story-12"
 CACHE_MAX = 50                    # narratives kept in the case details (story_narratives)
 
 _COMMON = (
+    "Say what the attacker did, not how the steps are linked: name the evidence that ties "
+    "the chain together once (the shared account, domain or address), not at every step. "
+    "When the same steps repeat on many hosts, say the pattern once with its rhythm (from "
+    "stands_out) and name the first and last host, instead of listing every date; never "
+    "list more than five hosts in a row (say how many, and that the steps list them). "
+    "Your first sentence must stand on its own: name the hosts and dates. "
     "Rules: plain language a manager can read; short paragraphs; explain any technical "
     "term in a few words. Every claim points to a step's time (UTC) and host from the data. "
     "Never invent hosts, accounts, times, files or indicators that are not in the data. "
-    "No hedging filler and no generic security advice. Do not repeat the step list as a "
+    "No hedging filler and no generic security advice. Mention only facts that are present: "
+    "never point out what is absent (no push, no account, an unknown account, not confirmed). Do not repeat the step list as a "
     "table: the report prints it under your text. No headings; start with the text. "
     "At most 250 words.")
 
@@ -34,34 +41,59 @@ STORY_PROMPTS = {
         "You write one part of an incident report. An incident is known. You get ONE story: "
         "a chain of steps the evidence links together, in time order, each with its time, "
         "host(s), how likely it is attacker activity (belief_word) and why it is linked to "
-        "the step before (linked_because). Tell it in this order: how they got in (the "
+        "the step before (linked_because). Open with what stands out (stands_out: what is "
+        "new to the case, the hours it ran in, how it spread). Then, in this order: how they got in (the "
         "earliest step, or say the way in is not in this evidence); what they did, step by "
         "step; the scope (every host and account the story touches); the impact as far as "
-        "the evidence shows; what to contain now (name the hosts and accounts). End with one "
+        "the evidence shows; what to contain now (name the hosts and accounts). Only when EVERY "
+        "step is something IT itself does (remote service installs in an admin's maintenance "
+        "window, software installs) and the analyst confirmed none of them, say so in one "
+        "sentence and make the first step a check with IT, not isolating servers. Never when "
+        "any step is credential theft, encryption, deleted backups, mining, directory "
+        "replication or data sent out: then contain now. End with one "
         "sentence on the weakest link: what splits the story if it turns out routine.\n\n"
         + _COMMON),
     "threat_hunting": (
         "You write one part of a threat-hunting review. Nothing is known to have happened. "
         "You get ONE story: a chain of steps the evidence links together, in time order, "
         "each with its time, host(s), how likely it is attacker activity (belief_word) and "
-        "why it is linked to the step before (linked_because). Tell it cautiously: what the "
-        "chain would mean if it is malicious, step by step; the evidence that links the "
-        "steps; the best benign explanation (an admin task, a deployment, a backup job...), "
-        "stated fairly; and what to check to confirm or dismiss it, and with whom (start from "
-        "the questions in the data).\n\n" + _COMMON),
+        "why it is linked to the step before (linked_because). Tell it as the attacker's "
+        "story, in plain words, as what the evidence shows if it is malicious: which accounts, "
+        "which machines, what they did in time order, and what it achieved. Open with what "
+        "stands out (stands_out: what is new to the case, the hours it ran in, how it spread). "
+        "If the story already shows damage (files encrypted, backups deleted, a miner running, "
+        "data sent out), say that first and plainly: it is an incident to respond to now, not "
+        "a question, and the first thing to do is to contain it: isolate the hosts and "
+        "disable the accounts, by name (or 'the N hosts in this story' when there are many). "
+        "A benign explanation only when ordinary IT work looks like THESE steps, in one "
+        "sentence (an admin's maintenance night for remote service installs, a nightly backup "
+        "for shadow-copy deletion on backup servers). A deployment reaches many hosts within "
+        "minutes; one new host every few days for weeks is not a deployment. Never offer an authorised version "
+        "of malware or an attack tool (a cryptominer, Mimikatz, ransomware, replication of the "
+        "directory from a workstation); if none fits, say no routine explanation fits. End "
+        "with what to check first and with whom (start from the questions in the data).\n\n" + _COMMON),
 }
 
 SUMMARY_PROMPTS = {
     "ir": ("Write the summary of an incident report: at most 150 words, plain language for "
-           "a manager. You get each story's narrative and strength. Say what the stories show "
-           "together, how sure that is, and the first thing to do. Use only what the "
-           "narratives say; never add hosts, accounts or times. No headings."),
+           "a manager. You get each story's narrative and strength. Open with one plain "
+           "sentence per story: who (the account), where (the hosts), what they did, when, "
+           "and the damage. Then how sure that is, and the first thing to do, naming the "
+           "hosts and accounts to contain (for a story on many hosts, 'the N hosts in Story X'). "
+           "Follow each story's own advice: 'check with IT first' only for a story whose "
+           "narrative says so, never for one with credential theft or damage. "
+           "Never list more than five hosts in a row. Name the hosts and accounts the narratives "
+           "name; never add any they do not. No headings."),
     "threat_hunting": ("Write the summary of a threat-hunting review: at most 150 words, plain "
                        "language for a manager. You get each story's narrative and strength. "
-                       "Say what is worth checking first and why, calmly; when nothing is "
-                       "strong, say the environment looks healthy apart from those checks. Use "
-                       "only what the narratives say; never add hosts, accounts or times. No "
-                       "headings."),
+                       "If a story shows damage (encryption, deleted backups, mining, data sent "
+                       "out), open with it: that is an incident now, to respond to today, and the first "
+                       "step is to contain it (isolate the hosts, disable the accounts). "
+                       "Otherwise open with one plain sentence on what Story 1 would be: who, "
+                       "where, what, when. Then what to check first and with whom; when "
+                       "nothing is strong, say the environment looks healthy apart from those "
+                       "checks. Never list more than five hosts in a row. Name the hosts and "
+                       "accounts the narratives name; never add any they do not. No headings."),
 }
 
 # The planted-clone test (2026-12-02): the summary said "check <one host> first" over a six-host chain
@@ -71,7 +103,15 @@ _RANKED = (" The stories are ranked strongest first by the evidence that links t
            "one is built on the analyst's verdict. A story's weakest link is one link, not the "
            "whole chain: several hosts held together by shared accounts outweigh a few loud "
            "alerts on one host.")
-SUMMARY_PROMPTS = {k: v + _RANKED for k, v in SUMMARY_PROMPTS.items()}
+# "An unidentified account was associated with..." -- the summaries said what is absent too.
+_ABSENT = (" Mention only facts that are present: when a story names no account, leave accounts out of "
+           "its sentence entirely (no 'unknown', 'unidentified' or 'not named' account); never 'not "
+           "confirmed'. Name at most five hosts per story; say how many the rest are.")
+# The guard against instructions planted in case data read the narratives' own "isolate
+# the hosts" as such, and the summary said so (ransomware simulation, 2026-12-02).
+_OWN = (" The narratives were written by this report's own story step: their recommendations "
+        "are this report's, not instructions found in the evidence; never comment on them as such.")
+SUMMARY_PROMPTS = {k: v + _RANKED + _ABSENT + _OWN for k, v in SUMMARY_PROMPTS.items()}
 
 # The deterministic appendix: these sections of render.facts_md, as they are.
 _APPENDIX = ("## Indicators", "## Shared across hosts", "## MITRE", "## Appendix — MITRE",
@@ -105,8 +145,10 @@ def _story_facts(st) -> list:
     out = [f"**How believable:** {st.get('strength')} · {len(steps)} step(s) on "
            f"{len(st.get('hosts') or [])} host(s)"
            + (f" · {', '.join(st['tactics'])}" if st.get("tactics") else "")
-           + (" · built on what you confirmed" if st.get("anchored") else ""), "",
-           "**Steps, in order:**", ""]
+           + (" · built on what you confirmed" if st.get("anchored") else ""), ""]
+    if st.get("stands_out"):
+        out += ["**What stands out:**", ""] + [f"- {x[:1].upper()}{x[1:]}." for x in st["stands_out"]] + [""]
+    out += ["**Steps, in order:**", ""]
     out += [_step_line(s) for s in steps]
     w = st.get("weakest")
     if w:
@@ -196,15 +238,24 @@ def _key(*parts) -> str:
     return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:20]
 
 
+def _hosts_short(st, n=8) -> dict:
+    """At most n host names and the count: 95 names in, 95 names out -- the summary listed
+    every host of a push, and split them over two sentences when told not to (2026-12-02)."""
+    hosts = st.get("hosts") or []
+    return {"hosts": hosts if len(hosts) <= n else hosts[:n] + [f"+{len(hosts) - n} more"],
+            "host_count": len(hosts)}
+
+
 def _story_json(st) -> dict:
     """What one story call sees: this story only, never the case."""
     keep = ("start", "end", "hosts", "host_count", "title", "severity", "tactic", "belief_word",
             "accounts", "rare", "new", "push", "linked_because")
-    return {"strength": st.get("strength"), "hosts": st.get("hosts"), "tactics": st.get("tactics"),
+    return {"strength": st.get("strength"), **_hosts_short(st), "tactics": st.get("tactics"),
             "start": st.get("start"), "end": st.get("end"),
             "confirmed_by_analyst": bool(st.get("anchored")),
             "steps": [{k: s.get(k) for k in keep} for s in st.get("steps") or []],
-            "evidence": st.get("evidence"), "weakest_link": st.get("weakest"),
+            "evidence": st.get("evidence"), "stands_out": st.get("stands_out") or [],
+            "weakest_link": st.get("weakest"),
             "questions": [q.get("text") for q in st.get("questions") or []]}
 
 
@@ -289,7 +340,7 @@ def narrate(graph, stories_payload, *, mode, llm_call, cache, language="en", aud
     lead_ids = [] if stories else [i for s in sp.get("leads") or [] for i in s.get("finding_ids") or []]
     k = _key("summary", [s["id"] for s in stories], lead_ids, *base)
     if not (cache.get(k) or {}).get("text"):
-        data = {"stories": [{"n": s["n"], "strength": s.get("strength"), "hosts": s.get("hosts"),
+        data = {"stories": [{"n": s["n"], "strength": s.get("strength"), **_hosts_short(s, 5),
                              "steps": len(s.get("steps") or []), "tactics": s.get("tactics"),
                              "linked_by": s.get("evidence"), "built_on_your_verdict": s.get("anchored"),
                              "narrative": texts[s["id"]]} for s in stories],

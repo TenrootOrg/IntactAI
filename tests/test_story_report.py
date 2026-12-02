@@ -136,7 +136,11 @@ class WithModel(unittest.TestCase):
         _gen(self.c.g, mode="threat_hunting")
         th = self.calls[0][0]
         self.assertIn("contain now", ir)
-        self.assertIn("best benign explanation", th)
+        # A benign explanation only when IT work looks like it: "a deployment or backup" was offered for
+        # credential theft and directory replication (planted clone, 2026-12-02).
+        self.assertIn("Never offer an authorised version of malware", th)
+        for p in (ir, th):
+            self.assertIn("stands_out", p)
         self.assertNotEqual(ir, th)
 
     def test_mask_is_applied_to_what_is_sent(self):
@@ -158,6 +162,13 @@ class WithModel(unittest.TestCase):
         self.assertIn("_Deterministic report — ", md)
         self.assertNotIn("Narrative by live LLM", md)
 
+
+
+class HostsShort(unittest.TestCase):
+    def test_a_push_on_95_hosts_sends_8_names_and_the_count(self):
+        # The summary listed all 95 hosts of a push by name (2026-12-02).
+        out = sr._hosts_short({"hosts": [f"WS-{i:03d}" for i in range(95)]})
+        self.assertEqual((len(out["hosts"]), out["hosts"][-1], out["host_count"]), (9, "+87 more", 95))
 
 if __name__ == "__main__":
     unittest.main()

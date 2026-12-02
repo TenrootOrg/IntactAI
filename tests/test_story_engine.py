@@ -214,6 +214,70 @@ class Stories(unittest.TestCase):
         self.assertTrue(st["questions"])
         self.assertTrue(all(q["kind"] in ("finding", "identity") for q in st["questions"]))
 
+    def test_a_long_push_is_one_step_and_a_story_when_it_brings_something_new(self):
+        # Simulation 2026-12-02: a coinminer pushed to 95 hosts over two hours fell apart
+        # into a dozen pushes measured from the first host, and was in no story at all.
+        c = Case(40)
+        for d in range(0, 40, 4):                  # earlier activity: the pool is new on day 50
+            c.hit("BG Service Path", c.hosts[d % 40], T0 + timedelta(days=d), severity="medium")
+        ids = [c.hit("Cryptominer Service Installed", h, T0 + timedelta(days=50, minutes=4 * i),
+                     ents=("ioc:pool.example",)) for i, h in enumerate(c.hosts[:30])]
+        steps, *_ = story.build_steps(c.g)
+        push = [s for s in steps if s.get("push")]
+        self.assertEqual([len(push[0]["hosts"])], [30])
+        self.assertEqual(story.belief_word(push[0]["belief"]), "likely")    # was "possible"
+        res = story.stories(c.g, mode="threat_hunting")
+        self.assertEqual(story_ids(res)[0], set(ids))
+
+    def test_three_servers_in_a_maintenance_window_get_no_mass_bonus(self):
+        c = Case(30)
+        for h in c.hosts:
+            c.hit("BG Service Path", h, T0, severity="medium")
+        for h in c.hosts[:3]:
+            c.hit("PsExec Service Installed", h, T0 + timedelta(days=9), ents=("account:corp\\it-admin",))
+        push = [s for s in story.build_steps(c.g)[0] if s.get("push") and s["rule"] == "PsExec Service Installed"]
+        self.assertEqual(len(push), 1)
+        self.assertLessEqual(push[0]["belief"], 0.8)
+
+    def test_a_push_with_only_new_hosts_is_not_a_story(self):
+        # Early in a case every host is new: renamed-binary bursts on 3 hosts became a
+        # 39-finding story on the planted clone.
+        c = Case(5)
+        for h in c.hosts[:3]:
+            c.hit("Renamed binary copied", h, T0 + timedelta(seconds=2))
+        self.assertEqual(story.stories(c.g, mode="threat_hunting")["stories"], [])
+
+    def test_a_takeover_and_its_push_are_one_story(self):
+        # The pushing account is on every host it reached, so it is never rare; the same
+        # account taking the DC and pushing ransomware an hour later is one attack.
+        c = Case(20)
+        da = ("account:corp\\helpdesk07",)
+        a = c.hit("Domain Admin Group Membership Added", "asset:h0", T0 + timedelta(days=9), "critical", da)
+        b = c.hit("GPO Modified to Run Startup Script", "asset:h0", T0 + timedelta(days=9, hours=1), "critical", da)
+        pushed = [c.hit("Ransomware File Encryption Burst", h, T0 + timedelta(days=9, hours=7, minutes=i), "critical", da)
+                  for i, h in enumerate(c.hosts[:15])]
+        res = story.stories(c.g, mode="threat_hunting")
+        self.assertEqual(len(res["stories"]), 1)
+        self.assertEqual(story_ids(res)[0], {a, b, *pushed})
+        out = story.payload(c.g, res)["stories"][0]["stands_out"]
+        self.assertFalse([x for x in out if x.startswith("host")], out)   # not the pushed-to hosts
+
+    def test_a_story_says_what_is_new_in_it(self):
+        # The narrative listed alerts and never said the account was new (2026-12-02).
+        c, _ = hunt_case()
+        out = story.payload(c.g, story.stories(c.g))["stories"][0]["stands_out"]
+        self.assertIn("account corp\\intruder first appears in the case in this story", out)
+
+    def test_a_slow_spread_is_said_as_a_rhythm(self):
+        # Ten workstations nine days apart, listed date by date, read as noise (2026-12-02).
+        c = Case(80)                 # rare = on at most 10% of the hosts that have findings
+        for i, h in enumerate(c.hosts):
+            c.hit("BG Service Path", h, T0 + timedelta(days=i % 40), severity="medium")
+        for k, h in enumerate(c.hosts[:6]):
+            c.hit("Beacon to Rare Domain", h, T0 + timedelta(days=50 + 9 * k), ents=("ioc:static-img.example",))
+        out = story.payload(c.g, story.stories(c.g))["stories"][0]["stands_out"]
+        self.assertIn("it reached a new host about every 9 days (6 hosts over 45 days)", out)
+
     def test_unchanged_story_keeps_its_id(self):
         c, _ = hunt_case()
         a = story.payload(c.g, story.stories(c.g))["stories"][0]["id"]

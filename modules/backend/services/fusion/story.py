@@ -35,12 +35,12 @@ from . import keys, render
 
 SEV_BASE = {"critical": 0.75, "high": 0.45, "medium": 0.3, "low": 0.15, "informational": 0.05}
 CONF = {"high": 1.15, "medium": 1.0, "low": 0.8}
-RARE_BONUS, NEW_BONUS, COMPROMISED_BONUS = 0.2, 0.15, 0.25
+RARE_BONUS, NEW_BONUS, COMPROMISED_BONUS, PUSH_BONUS = 0.2, 0.15, 0.25, 0.1
 ROUTINE_FACTOR = 0.3          # a background rule, nothing rare in it
 NEW_MAX_FINDINGS = 20         # a new account with this many findings or fewer is still rare
 SAME_HOST_DAYS, QUIET_DAYS, LINK_DAYS, NEAR_HOURS = 3, 30, 60, 2
 CALM_MAX = 6                  # steps within +-NEAR_HOURS (itself included) for a stretch to be calm
-PUSH_MINUTES, PUSH_HOSTS, HOST_ROUTINE_DAYS = 10, 3, 5
+PUSH_MINUTES, PUSH_HOSTS, HOST_ROUTINE_DAYS, MASS_HOSTS = 10, 3, 5, 10
 QUIET_SHARE = 0.02            # an hour with < 2% of the case's non-routine activity is quiet
 MAX_STORIES = 3
 PROFILES = {
@@ -246,9 +246,11 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
 
 
 def _fold_pushes(steps):
-    """One rule starting on PUSH_HOSTS+ hosts within PUSH_MINUTES is ONE step -- a push
-    (a deployment, or an attacker's mass action), said as such. Left as one step per
-    host, twelve identical alerts in one second became a 40-step "story"."""
+    """One rule starting on PUSH_HOSTS+ hosts, each within PUSH_MINUTES of the one before,
+    is ONE step -- a push (a deployment, or an attacker's mass action), said as such. Left
+    as one step per host, twelve identical alerts in one second became a 40-step "story".
+    Measured from the FIRST host, a coinminer pushed to 95 hosts over two hours fell apart
+    into a dozen small pushes and no story at all (simulation, 2026-12-02)."""
     by_rule = defaultdict(list)
     for s in steps:
         if s["t"] and len(s["hosts"]) == 1:
@@ -259,13 +261,22 @@ def _fold_pushes(steps):
         i = 0
         while i < len(ss):
             j = i
-            while j + 1 < len(ss) and (ss[j + 1]["t"] - ss[i]["t"]).total_seconds() <= PUSH_MINUTES * 60:
+            while j + 1 < len(ss) and (ss[j + 1]["t"] - ss[j]["t"]).total_seconds() <= PUSH_MINUTES * 60:
                 j += 1
             grp = ss[i:j + 1]
             hosts = set().union(*(g["hosts"] for g in grp))
             if len(hosts) >= PUSH_HOSTS:
                 top = max(grp, key=lambda g: g["belief"])
-                out.append({**top, "host": ",".join(sorted(hosts)), "hosts": hosts,
+                new = sorted(set().union(*(g["new"] for g in grp)))
+                # Bringing a new account or indicator onto many hosts at once is more
+                # suspicious than any one of those hosts alone: a miner pushed to 95 hosts
+                # read "possible" (simulation, 2026-12-02). Not for a confirmed step's 0.99.
+                b = top["belief"]
+                # Many hosts: three servers in an admin's ten-minute window are not a mass
+                # action, and the bonus rated a patch night above a real intrusion.
+                if b < 0.95 and len(hosts) >= MASS_HOSTS and any(e.split(":", 1)[0] in ("account", "ioc") for e in new):
+                    b = min(0.95, b + PUSH_BONUS)
+                out.append({**top, "host": ",".join(sorted(hosts)), "hosts": hosts, "new": new, "belief": round(b, 3),
                             "ids": [x for g in grp for x in g["ids"]],
                             "title": f"{top['title'].rsplit(' on ', 1)[0]} on {len(hosts)} hosts at once",
                             "end": max(g["end"] or "" for g in grp), "t_end": max(g["t_end"] or g["t"] for g in grp),
@@ -309,6 +320,12 @@ def _link(a, b, logons, busy):
         s, why, ev = 0.9, "shares " + ", ".join(sorted(x.split(":", 1)[1] for x in shared)), True
     elif other_host and gap <= 1 and (u := next(iter(sorted(a["people"] & b["people"])), "")):
         s, why, ev = 0.65, f"the same account {u[5:]} on both hosts", True
+    elif gap <= 1 and (a.get("push") or b.get("push")) and \
+            (u := next(iter(sorted(set(a["users"]) & set(b["users"]))), "")):
+        # A push spreads its account over every host it reaches, so that account is never
+        # "rare" -- yet the same account taking over a DC and then pushing ransomware an
+        # hour later is one attack (simulation, 2026-12-02).
+        s, why, ev = 0.65, f"the same account {u[5:]}, then pushed to many hosts", True
     elif other_host and a["people"] and (
             u := _logged_on(logons, a["people"], next(iter(sorted(b["hosts"]))), a["t"], b["t_end"] or b["t"])):
         s, why, ev = 0.8, f"{u[5:]} logged on to the next host in between", True
@@ -392,7 +409,13 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
                 l2 = link(j, k)
                 if l2[0] and (k not in frontier or l2[0] > frontier[k][1]):
                     frontier[k] = (j,) + l2
-        if len(members) < 2 and live[seed]["belief"] < 0.8 and not live[seed]["anchor"]:
+        # A push that brings a new indicator or account (a pool domain, a fresh admin) onto
+        # many hosts is an attacker's mass action even with nothing else linked to it. A
+        # new HOST is not enough: early in a case every host is new, and renamed-binary
+        # bursts on three hosts became a 39-finding story on the planted clone.
+        mass = lambda i: live[i].get("push") and any(                     # noqa: E731
+            e.split(":", 1)[0] in ("account", "ioc") for e in live[i]["new"])
+        if len(members) < 2 and live[seed]["belief"] < 0.8 and not live[seed]["anchor"] and not mass(seed):
             continue
         # A chain held together only by proximity (same host, quiet hours, close in time)
         # is not a story while hunting: it needs evidence, a critical step or something
@@ -400,7 +423,7 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
         hosts = {h for i in members for h in live[i]["hosts"]}
         has_ev = any(e[4] for e in edges)
         crit = any(live[i]["severity"] == "critical" or live[i]["anchor"] for i in members)
-        if not (has_ev or crit or (not need_ev and len(hosts) > 1)):
+        if not (has_ev or crit or any(mass(i) for i in members) or (not need_ev and len(hosts) > 1)):
             continue
         used |= members
         out.append(_story(graph, live, seed, members, edges, hosts))
@@ -506,6 +529,51 @@ def _questions(graph, st):
     return qs[:3]
 
 
+def _stands_out(graph, steps, quiet) -> list:
+    """What makes this chain unusual, as plain facts: what first appears in it, the hours
+    it ran in, a push. The narrative told the planted intrusion as a list of alerts and
+    offered "a deployment or backup" for it, never saying the laptop and three accounts
+    were new or that every step ran between 00:50 and 03:10 (2026-12-02)."""
+    out, seen = [], set()
+    for s in steps:
+        for e in s["new"]:
+            # A push reaches hosts that never alerted before: "WS-004, WS-037 first
+            # appear" says nothing about a ransomware push. Its new account still counts.
+            if not (s.get("push") and e.startswith("asset:")):
+                seen.add(e)
+    hosts = [render._host_label(graph, e) for e in sorted(seen) if e.startswith("asset:")]
+    accs = [e.split(":")[-1] for e in sorted(seen) if e.startswith("account:")]
+    iocs = [e.split(":", 1)[1] for e in sorted(seen) if e.startswith("ioc:")]
+    for what, xs in (("host", hosts), ("account", accs), ("indicator", iocs)):
+        if xs:
+            out.append(f"{what}{'s' if len(xs) > 1 else ''} {', '.join(xs[:5])}"
+                       f"{f' (+{len(xs) - 5} more)' if len(xs) > 5 else ''} first appear{'' if len(xs) > 1 else 's'}"
+                       " in the case in this story")
+    dated = [s for s in steps if s["t"]]
+    at_quiet = [s for s in dated if s["hours"] and s["hours"] <= set(quiet)]
+    if quiet and len(dated) >= 2 and len(at_quiet) * 3 >= len(dated) * 2:
+        tod = sorted(f"{s['t']:%H:%M}" for s in at_quiet)
+        out.append(f"{len(at_quiet)} of {len(dated)} steps ran between {tod[0]} and {tod[-1]} UTC, "
+                   "hours when this organisation is otherwise quiet")
+    # A slow spread: one new host every few days. Listed date by date, ten workstations
+    # nine days apart read as noise; said as a rhythm, they read as a deliberate intruder.
+    first_on = {}
+    for s in dated:
+        for h in s["hosts"]:
+            first_on.setdefault(h, s["t"])
+    ts = sorted(first_on.values())
+    gaps = [(b - a).total_seconds() / 86400 for a, b in zip(ts, ts[1:])]
+    if len(ts) >= 4 and all(g >= 1 for g in gaps) and max(gaps) <= 2 * min(gaps):
+        days = (ts[-1] - ts[0]).days
+        out.append(f"it reached a new host about every {round(sum(gaps) / len(gaps))} days "
+                   f"({len(ts)} hosts over {days} days)")
+    for s in steps:
+        if s.get("push") and s["t"] and s.get("t_end"):
+            mins = max(1, round((s["t_end"] - s["t"]).total_seconds() / 60))
+            out.append(f"\"{s['rule']}\" reached {len(s['hosts'])} hosts within {mins} minutes")
+    return out
+
+
 def payload(graph, result, *, leads_max=15) -> dict:
     """JSON-safe stories for the report, the LLM and the Analysis tab."""
     out = []
@@ -514,11 +582,15 @@ def payload(graph, result, *, leads_max=15) -> dict:
         hosts = sorted({h for s in st["steps"] for h in s["hosts"] - {"?"}})
         out.append({"n": n, "id": _fingerprint(st["steps"]), "anchored": st["anchored"],
                     "confidence": st["confidence"], "quality": st["quality"],
-                    "strength": belief_word(min(1.0, st["quality"] / max(len(st["steps"]), 1) + 0.3)),
+                    # How likely the steps are attacker activity, on average. The old figure
+                    # (link quality per step + 0.3) said "very likely" for every chain, an
+                    # admin's patch night included, and the summary repeated it (2026-12-02).
+                    "strength": belief_word(sum(s["belief"] for s in st["steps"]) / max(len(st["steps"]), 1)),
                     "hosts": [render._host_label(graph, a) for a in hosts],
                     "tactics": st["tactics"], "start": steps[0]["start"], "end": steps[-1]["end"],
                     "steps": steps, "weakest": st["weakest"],
                     "evidence": sorted({l["why"] for l in st["links"] if l.get("evidence")}),
+                    "stands_out": _stands_out(graph, st["steps"], result.get("quiet_hours") or []),
                     "questions": _questions(graph, st)})
     return {"mode": result["mode"], "stories": out,
             "leads": [_step_out(graph, s) for s in result["leads"][:leads_max]],
