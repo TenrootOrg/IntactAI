@@ -28,10 +28,10 @@ class TusMemoryCancel(unittest.TestCase):
     def _worker(self, up):
         """The run_memory_upload closure post-finish starts for a live run."""
         threads = []
-        up._upload_runs["tm1"] = RID
-        up.request = types.SimpleNamespace(get_json=lambda force=True: {
+        up._upload_runs["0e8b3de296dd412005e8383c829476f5"] = RID
+        up.request = types.SimpleNamespace(remote_addr="127.0.0.1", get_json=lambda force=True: {
             "Type": "post-finish", "Event": {"Upload": {
-                "ID": "tm1", "Size": 100, "Offset": 100,
+                "ID": "0e8b3de296dd412005e8383c829476f5", "Size": 100, "Offset": 100,
                 "MetaData": {"purpose": "memory", "filename": "m.raw"}}}})
         up.jsonify = lambda d: d
         up.secure_filename = lambda s: s  # werkzeug may be a stub here

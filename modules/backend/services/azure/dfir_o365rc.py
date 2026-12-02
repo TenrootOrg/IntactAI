@@ -11,6 +11,7 @@ Requires:
 """
 
 import os
+import re
 import json
 import glob
 import shutil
@@ -236,6 +237,10 @@ def collect_unified_audit_log(
     # Format dates for PowerShell (MM/DD/YYYY HH:mm:ss)
     ps_start = _format_date_for_powershell(start_date)
     ps_end = _format_date_for_powershell(end_date)
+    _bad = _unsafe_args(tenant, app_id, ps_start, ps_end)
+    if _bad:
+        log(f"Rejecting scan: {_bad}", "error")
+        return {'success': False, 'records': [], 'error': _bad}
 
     # Use Get-UnifiedAuditLogPurview which uses the modern Graph Audit Log Query API
     # (requires AuditLogsQuery.Read.All permission - no Exchange Online needed!)
@@ -846,6 +851,10 @@ def collect_azure_activity_logs(
     timestamp = int(time.time())
     ps_start = _format_date_for_powershell(start_date)
     ps_end = _format_date_for_powershell(end_date)
+    _bad = _unsafe_args(tenant, app_id, ps_start, ps_end)
+    if _bad:
+        log(f"Rejecting scan: {_bad}", "error")
+        return {'success': False, 'records': [], 'error': _bad}
 
     # Get-AzRMActivityLogs's -certificatePath takes no passphrase parameter,
     # so a passphrase-protected PFX can't be handed to it directly. Instead,
@@ -1016,6 +1025,24 @@ def filter_and_score_ual_records(records: List[Dict], min_severity: str = 'low')
 
     stats['filtered_count'] = len(filtered)
     return {'filtered': filtered, 'stats': stats}
+
+
+_PS_DATE = re.compile(r"\d{2}/\d{2}/\d{4}( \d{2}:\d{2}(:\d{2})?)?")
+_TENANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
+_APP_ID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
+
+
+def _unsafe_args(tenant, app_id, ps_start, ps_end):
+    """Why these values may not go into the shell=True docker command, or None.
+
+    They are spliced into `docker run ... pwsh -Command "..."`: a date of
+    "01/01/2026$(id)" ran as root in the backend (audit 2026-12-02; the date
+    came from POST /api/azure/scan, tenant and app id from PUT /api/config/cloud)."""
+    for name, val, rx in (("start date", ps_start, _PS_DATE), ("end date", ps_end, _PS_DATE),
+                          ("tenant", tenant, _TENANT), ("app id", app_id, _APP_ID)):
+        if not rx.fullmatch(str(val or "")):
+            return f"Invalid {name}"
+    return None
 
 
 def _format_date_for_powershell(date_str: str) -> str:

@@ -9,6 +9,7 @@ A1  tus hooks are not ordered against Stop: a late post-receive wrote "running"
     over a stopped/terminated run, and post-finish processed every purpose but
     memory for a run that was already over.
 """
+import hashlib
 import os
 import sys
 import tempfile
@@ -129,11 +130,17 @@ class ImportWithNoFlowIsAFailure(unittest.TestCase):     # E7, importer side
         self.assertEqual(("failed", "Incorrect password"), run.status[-1][:2])
 
 
+def _hex(label):
+    """tusd upload IDs are 32 hex characters; the hook refuses anything else."""
+    return hashlib.md5(label.encode()).hexdigest()
+
+
 class StopIsRespectedByTheTusHook(unittest.TestCase):    # A1 (tus part)
     def _hook(self, up, event, status, purpose="timesketch", upload_id="u1"):
+        upload_id = _hex(upload_id)
         run, threads = _Run(), []
         up._upload_runs[upload_id] = "r1"
-        up.request = types.SimpleNamespace(get_json=lambda force=True: {
+        up.request = types.SimpleNamespace(remote_addr="127.0.0.1", get_json=lambda force=True: {
             "Type": event, "Event": {"Upload": {
                 "ID": upload_id, "Size": 100, "Offset": 50,
                 "MetaData": {"purpose": purpose, "filename": "k.zip"}}}})
@@ -164,7 +171,7 @@ class StopIsRespectedByTheTusHook(unittest.TestCase):    # A1 (tus part)
     def test_progress_after_terminate_is_dropped(self):
         up = _load_upload_routes()
         self._hook(up, "post-terminate", "running", upload_id="u-t")
-        self.assertIn("u-t", up._finished_uploads)
+        self.assertIn(_hex("u-t"), up._finished_uploads)
 
     def test_finish_after_stop_processes_nothing_for_every_purpose(self):
         up = _load_upload_routes()
@@ -174,13 +181,78 @@ class StopIsRespectedByTheTusHook(unittest.TestCase):    # A1 (tus part)
                                           upload_id="f-" + purpose)
             self.assertEqual([], threads, purpose)
             self.assertEqual([], run.status, purpose)
-            rm.assert_any_call("/data/uploads/f-" + purpose)
+            rm.assert_any_call("/data/uploads/" + _hex("f-" + purpose))
             self.assertTrue(any(f and "after the run was stopped" in m for _, m, f in run.logs))
 
     def test_finish_on_a_live_run_still_processes(self):
         up = _load_upload_routes()
         run, threads, _ = self._hook(up, "post-finish", "running", upload_id="f-live")
         self.assertEqual(1, len(threads))
+
+
+class TheHookIsTusdOnly(unittest.TestCase):
+    """2026-12-02 audit: the hook skips the login gate and the host's loopback port
+    reaches it. A forged post-terminate with a traversal ID made the root backend
+    delete /app/data/intact.db."""
+    def _send(self, up, peer, uid):
+        up.request = types.SimpleNamespace(remote_addr=peer, get_json=lambda force=True: {
+            "Type": "post-terminate", "Event": {"Upload": {"ID": uid, "MetaData": {}}}})
+        up.jsonify = lambda d: d
+        with mock.patch.object(up.os, "remove") as rm, \
+                mock.patch.object(up.os.path, "exists", return_value=True), \
+                mock.patch.object(up.socket, "gethostbyname_ex",
+                                  return_value=("intact_tusd", [], ["172.18.0.20"])):
+            return up.handle_tus_hook(), rm
+
+    def test_a_traversal_id_deletes_nothing(self):
+        res, rm = self._send(_load_upload_routes(), "172.18.0.20", "../../app/data/intact.db")
+        self.assertEqual(403, res[1])
+        rm.assert_not_called()
+
+    def test_only_tusd_may_call(self):
+        uid = "ab" * 16
+        res, rm = self._send(_load_upload_routes(), "172.18.0.1", uid)   # the host, via the docker gateway
+        self.assertEqual(403, res[1])
+        rm.assert_not_called()
+        res, rm = self._send(_load_upload_routes(), "172.18.0.20", uid)
+        self.assertEqual({"ok": True}, res)
+        self.assertEqual(2, rm.call_count)                               # the upload and its .info
+
+    def test_an_upload_without_a_session_is_refused(self):
+        # tusd answers the host and peer containers directly, past nginx's check.
+        up = _load_upload_routes()
+        up.request = types.SimpleNamespace(remote_addr="172.18.0.20", get_json=lambda force=True: {
+            "Type": "pre-create", "Event": {"HTTPRequest": {"Header": {}}, "Upload": {"MetaData": {
+                "purpose": "velociraptor", "filename": "c.zip"}}}})
+        up.jsonify = lambda d: d
+        with mock.patch.object(up.socket, "gethostbyname_ex",
+                               return_value=("intact_tusd", [], ["172.18.0.20"])), \
+                mock.patch.object(sys.modules["flask"], "current_app",
+                                  types.SimpleNamespace(config={}), create=True):
+            res = up.handle_tus_hook()
+        self.assertEqual(401, res[0]["HTTPResponse"]["StatusCode"])
+
+    def test_only_the_super_admin_stages_an_upgrade_package(self):
+        # Applying a package runs it as root; an Operator could leave one pending.
+        def pre_create(role):
+            up = _load_upload_routes()
+            up.request = types.SimpleNamespace(remote_addr="172.18.0.20", get_json=lambda force=True: {
+                "Type": "pre-create", "Event": {"Upload": {"MetaData": {
+                    "purpose": "upgrade_package", "filename": "intact.tar.gz"}}}})
+            up.jsonify = lambda d: d
+            with mock.patch.object(up, "_uploader_row", return_value={"role": role}), \
+                    mock.patch.object(up, "_restricted_target", return_value=None), \
+                    mock.patch.object(up.socket, "gethostbyname_ex",
+                                      return_value=("intact_tusd", [], ["172.18.0.20"])):
+                try:
+                    return up.handle_tus_hook()
+                except Exception as e:                    # noqa: BLE001 -- later steps are not this test's
+                    return e
+        for role in ("readonly", "operator", "admin"):
+            res = pre_create(role)
+            self.assertEqual(403, res[0]["HTTPResponse"]["StatusCode"], role)
+        res = pre_create("superadmin")
+        self.assertNotIn("Super-admin", str(res))
 
 
 if __name__ == "__main__":

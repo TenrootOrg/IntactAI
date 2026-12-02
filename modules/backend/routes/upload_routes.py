@@ -12,6 +12,8 @@ import json
 import threading
 import traceback
 import base64
+import re
+import socket
 import time
 from datetime import datetime
 
@@ -380,6 +382,11 @@ def _uploader_row(event_data):
         jar.load(raw)
         signed = jar[current_app.config.get('SESSION_COOKIE_NAME', 'session')].value
         sess = current_app.session_interface.get_signing_serializer(current_app).loads(signed)
+        # tusd is reachable without nginx (host, peer containers): the same rules
+        # as the gate, or a stale or disabled user's cookie still uploads.
+        from services import auth_service
+        if auth_service.evaluate_session(sess) != auth_service.SESSION_OK:
+            return case_access._NOBODY                               # noqa: SLF001
         return users.get(sess.get('uid')) or case_access._NOBODY       # noqa: SLF001
     except Exception:                                                # noqa: BLE001
         return case_access._NOBODY                                   # noqa: SLF001
@@ -400,6 +407,26 @@ def _restricted_target(event_data, metadata):
     if not case_id and org and org in case_access.denied_orgs(row.get('username')):
         return f"org {org} belongs to a restricted case"
     return None
+
+
+def _hook_refused(upload_info):
+    """Why this hook call is not tusd's, or None.
+
+    The hook is exempt from the login gate, and the host's loopback port and every
+    peer container reach it: a forged post-terminate with ID "../../app/data/intact.db"
+    made the root backend delete that file (audit 2026-12-02). tusd's filestore IDs
+    are 32 hex characters, and its hooks come from the intact_tusd container."""
+    uid = upload_info.get('ID')
+    if uid not in (None, '') and not re.fullmatch(r'[0-9a-f]{32}', str(uid)):
+        return "bad upload id"
+    peer = str(getattr(request, 'remote_addr', None) or '').removeprefix('::ffff:')   # dual-stack form
+    if peer in ('127.0.0.1', '::1'):          # inside this container (healthchecks, tests)
+        return None
+    try:
+        tusd = socket.gethostbyname_ex('intact_tusd')[2]
+    except OSError:
+        tusd = []
+    return None if peer in tusd else f"caller {peer} is not tusd"
 
 
 @upload_bp.route('/api/uploads/hook', methods=['POST'])
@@ -426,6 +453,11 @@ def handle_tus_hook():
         upload_info = event_data.get('Upload', {})
 
         # Metadata is already decoded by tusd
+        refused = _hook_refused(upload_info)
+        if refused:
+            print(f"[TUS HOOK] Refused: {refused}", flush=True)
+            return jsonify({"error": "forbidden"}), 403
+
         metadata = upload_info.get('MetaData', {})
         # This webhook comes from tusd, not the browser: the upload's case rides
         # in the metadata (js/upload.js) and its org is that case's. Runs created
@@ -452,6 +484,14 @@ def handle_tus_hook():
             purpose = metadata.get('purpose', '')
             filename = metadata.get('filename', '')
 
+            # nginx checks the session before proxying to tusd, but tusd also answers
+            # the host and every peer container directly (audit 2026-12-02, H5).
+            from services import case_access
+            if _uploader_row(event_data) is case_access._NOBODY:     # noqa: SLF001
+                print("[TUS HOOK] Rejected: no signed-in uploader", flush=True)
+                return jsonify({"RejectUpload": True, "HTTPResponse": {
+                    "StatusCode": 401, "Body": json.dumps({"error": "Sign in to upload"})}}), 200
+
             # The case and org ride in metadata the browser chose: a restricted
             # case the uploader is not on the list of is refused like a missing one.
             hidden = _restricted_target(event_data, metadata)
@@ -470,6 +510,14 @@ def handle_tus_hook():
                         "Body": json.dumps({"error": "Invalid upload purpose. Must be 'velociraptor', 'timesketch', 'upgrade_package', 'agentic_external', 'case_import', 'memory_symbols' or 'memory'"})
                     }
                 }), 200  # Return 200 but with RejectUpload flag
+
+            # Applying a package runs its code as root, and offline packages are not
+            # signed: only the role that may upgrade may stage one (audit 2026-12-02:
+            # an Operator could leave one in the Super-admin's pending list).
+            if purpose == 'upgrade_package' and _uploader_row(event_data).get('role') != 'superadmin':
+                print("[TUS HOOK] Rejected: upgrade package from a non-Super-admin", flush=True)
+                return jsonify({"RejectUpload": True, "HTTPResponse": {
+                    "StatusCode": 403, "Body": json.dumps({"error": "Only the Super-admin can upload an upgrade package"})}}), 200
 
             # Validate file extension based on purpose
             if purpose == 'upgrade_package':

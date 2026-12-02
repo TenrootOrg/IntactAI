@@ -55,7 +55,7 @@ sanitizer_py="${script_dir}/sanitize_config.py"
 sanitize() {
     local target="$1"
 
-    if ! git diff --cached --name-only | grep -qx "$target"; then
+    if ! git diff --cached --name-only | grep -x "$target" >/dev/null; then
         return 0
     fi
 
