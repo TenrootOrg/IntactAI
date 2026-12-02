@@ -27,7 +27,7 @@ import os
 import shlex
 import time
 
-from config import PLASO_OUTPUT_DIR, get_plaso_image, PLASO_CPUS, PLASO_MEMORY
+from config import PLASO_OUTPUT_DIR, plaso_host_path, get_plaso_image, PLASO_CPUS, PLASO_MEMORY
 from services.workflow_service import (
     get_cancel_event,
     register_cleanup,
@@ -62,7 +62,7 @@ def run_pinfo(plaso_file, logger=None, run_id=None):
     try:
         cmd = [
             'docker', 'run', '--rm',
-            '-v', f'{PLASO_OUTPUT_DIR}:/data',
+            '-v', f'{plaso_host_path(PLASO_OUTPUT_DIR)}:/data',
             '--user', 'root',
             get_plaso_image(),
             'pinfo', f'/data/{os.path.basename(plaso_file)}'

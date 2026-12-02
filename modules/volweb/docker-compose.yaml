@@ -37,7 +37,9 @@ services:
     volumes:
       - volweb_postgres_data:/var/lib/postgresql/data
     networks:
-      - intact_network
+      # Data store: only the VolWeb backend and workers reach it (audit
+      # 2026-12-02: on intact_network the host and ~25 containers did).
+      - volweb_internal
     logging:
       driver: "json-file"
       options:
@@ -57,7 +59,9 @@ services:
     volumes:
       - volweb_redis_data:/data
     networks:
-      - intact_network
+      # Data store: only the VolWeb backend and workers reach it (audit
+      # 2026-12-02: on intact_network the host and ~25 containers did).
+      - volweb_internal
     logging:
       driver: "json-file"
       options:
@@ -83,6 +87,7 @@ services:
       intact_network:
         aliases:
           - volweb-backend
+      volweb_internal: {}   # reaches postgres / redis
     depends_on:
       - intact_volweb_postgresdb
       - intact_volweb_redis
@@ -228,6 +233,7 @@ services:
       - memory_dumps_shared:/home/app/web/media/staging:rw
     networks:
       - intact_network
+      - volweb_internal   # reaches postgres / redis
     logging:
       driver: "json-file"
       options:
@@ -308,6 +314,7 @@ services:
       - memory_dumps_shared:/home/app/web/media/staging:rw
     networks:
       - intact_network
+      - volweb_internal   # reaches postgres / redis
     logging:
       driver: "json-file"
       options:
@@ -383,3 +390,13 @@ volumes:
 networks:
   intact_network:
     external: true
+  # VolWeb's data stores. Redis has no password, and the host sits on every
+  # docker bridge, so on intact_network any local account could read or write
+  # the task queue (audit 2026-12-02). internal: no traffic out; inhibit_ipv4:
+  # the host gets no address on this bridge, so it has no route in. Containers
+  # still reach each other by name.
+  volweb_internal:
+    name: volweb_internal
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"

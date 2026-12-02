@@ -43,7 +43,10 @@ services:
       - INTACT_HOST_PATH=${INTACT_HOST_PATH:-/home/tenroot/intact}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:rw  # Docker socket for container access (rw for upgrades)
-      - /tmp/plaso:/tmp/plaso  # Plaso output directory for Timesketch import
+      # Plaso scratch for Timesketch import. Not the host's /tmp, which any local
+      # user can pre-create or symlink (audit 2026-12-02); config.plaso_host_path
+      # names the same folder for the Plaso containers.
+      - ${INTACT_HOST_PATH:-/home/tenroot/intact}/data/tmp/plaso:/tmp/plaso
       - ../velociraptor/config:/app/config/velociraptor:ro  # Velociraptor API config
       - ../timesketch/config:/app/config/timesketch:rw  # Timesketch config (writable for LLM settings)
       - ../../config.yaml:/app/config.yaml:ro  # Main config file

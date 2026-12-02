@@ -827,6 +827,35 @@ class AuditChain(Base):
             fh.writelines(lines[:1] + [lines[1].replace("u1", "uX")] + lines[2:])
         self.assertEqual(auth.verify_audit_chain([auth.AUDIT_LOG]), 2)
 
+    def test_anonymous_lines_are_capped_per_address(self):
+        # 2026-12-02 audit: ~125k anonymous requests pushed the whole history out.
+        for f in [auth.AUDIT_LOG] + [f"{auth.AUDIT_LOG}.{i}" for i in range(1, auth.AUDIT_KEEP + 1)]:
+            if os.path.exists(f):
+                os.unlink(f)
+        auth._last_hash = None
+        auth._cap_windows.clear()
+        req = lambda ip: types.SimpleNamespace(remote_addr=ip, headers={})
+        now = [1000.0]
+        real_time = auth.time.time
+        auth.time.time = lambda: now[0]
+        try:
+            for _ in range(40):
+                auth.audit("login_failed", req("10.0.0.9"), username_value="x")
+            auth.audit("login_failed", req("10.0.0.8"), username_value="x")   # another address
+            auth.audit("login_ok", req("10.0.0.9"), username_value="admin")   # never capped
+            now[0] += 61
+            auth.audit("login_failed", req("10.0.0.9"), username_value="x")   # a new window
+        finally:
+            auth.time.time = real_time
+        with open(auth.AUDIT_LOG) as fh:
+            rows = [json.loads(line) for line in fh]
+        ev = [r["event"] for r in rows]
+        self.assertEqual(ev.count("login_failed"), 30 + 1 + 1)
+        self.assertIn("login_ok", ev)
+        sup = [r for r in rows if r["event"] == "audit_suppressed"]
+        self.assertEqual([(r["scope"], r["suppressed"]) for r in sup], [("10.0.0.9", 10)])
+        self.assertIsNone(auth.verify_audit_chain([auth.AUDIT_LOG]))
+
 
 import json  # noqa: E402
 import time as _time  # noqa: E402

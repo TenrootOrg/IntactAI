@@ -340,5 +340,13 @@ networks:
   # `docker exec intact_timesketch_opensearch curl localhost:9200`
   # (maintenance_routes.py:816,836,1063), and docker exec does not traverse
   # the Docker network.
+  #
+  # 2026-12-02 audit: the host still reached it (curl 172.19.0.2:9200 listed
+  # every index), because the host has an address on every docker bridge.
+  # internal: no traffic out; inhibit_ipv4: no host address on this bridge, so
+  # the host has no route in. The app containers reach it by name as before.
   timesketch_internal:
     name: timesketch_internal
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.inhibit_ipv4: "true"

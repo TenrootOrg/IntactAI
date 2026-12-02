@@ -37,7 +37,7 @@ from services.workflow_service import (
 from services.llm_usage import case_of
 from services.plaso_service import run_pinfo
 from services.timesketch_service import import_to_timesketch, case_sketch_name
-from config import (PLASO_OUTPUT_DIR, get_plaso_image, PLASO_CPUS, PLASO_MEMORY, TIMESKETCH_CONFIG,
+from config import (PLASO_OUTPUT_DIR, plaso_host_path, get_plaso_image, PLASO_CPUS, PLASO_MEMORY, TIMESKETCH_CONFIG,
                     PLASO_MAX_CONCURRENT)
 
 # THE one Plaso limit. Every caller -- start-multi, single-client import,
@@ -280,8 +280,8 @@ def process_local_with_plaso(source_dir, client_name, logger=None, parser=None, 
             # then a long silence followed by a burst at completion, instead
             # of real-time progress every status_view_interval seconds.
             '-e', 'PYTHONUNBUFFERED=1',
-            '-v', f'{PLASO_OUTPUT_DIR}:/data',
-            '-v', f'{source_dir}:/source:ro',
+            '-v', f'{plaso_host_path(PLASO_OUTPUT_DIR)}:/data',
+            '-v', f'{plaso_host_path(source_dir)}:/source:ro',
             '--cpus', PLASO_CPUS,
             '--memory', PLASO_MEMORY,
             '--user', 'root',
@@ -551,7 +551,7 @@ def process_kape_upload(zip_path, original_filename, settings, run_id=None, clea
             return {"run_id": run_id, "status": "cancelled"}
 
         # Create temp directory for extraction inside PLASO_OUTPUT_DIR (shared with host via Docker volume)
-        # Must be under /tmp/plaso/ so the Plaso Docker container can access the files
+        # Must be under PLASO_OUTPUT_DIR: only that folder is shared with the host (plaso_host_path)
         temp_dir = tempfile.mkdtemp(prefix='kape_upload_', dir=PLASO_OUTPUT_DIR)
         extract_dir = os.path.join(temp_dir, 'extracted')
         os.makedirs(extract_dir)

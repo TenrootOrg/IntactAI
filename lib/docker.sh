@@ -1228,9 +1228,15 @@ generate_azure_certificate() {
     log_info "Generating Azure certificate for DFIR-O365RC..."
     mkdir -p "$cert_dir"
 
+    # A private folder, not fixed /tmp/azure_*.pem names: another local user
+    # could plant that pair first, and it would become this box's O365
+    # credential (audit 2026-12-02). mktemp -d is mode 700.
+    local tmp
+    tmp=$(mktemp -d) || { log_warn "Failed to generate Azure certificate"; return 0; }
+
     # Generate self-signed cert (RSA 2048, valid 2 years)
     openssl req -x509 -newkey "${INTACT_CERT_KEY:-rsa:2048}" \
-        -keyout /tmp/azure_key.pem -out /tmp/azure_cert.pem \
+        -keyout "$tmp/key.pem" -out "$tmp/cert.pem" \
         -days 730 -nodes -subj "/CN=Intact.AI-Intact.AI-DFIR" 2>> "$LOG_FILE"
 
     # Random per-install passphrase protecting the PKCS#12 private key.
@@ -1238,20 +1244,20 @@ generate_azure_certificate() {
     # confidentiality at all for the embedded private key (CWE-522).
     # Written via `-passout file:` (not `pass:`) so the plaintext never
     # appears in this process's argv/ps output either.
-    openssl rand -hex 32 > "$pfx_pass_path"
+    (umask 077; openssl rand -hex 32 > "$pfx_pass_path")
     chmod 600 "$pfx_pass_path"
 
     # Create PFX, encrypted with the random passphrase above
     openssl pkcs12 -export -out "$pfx_path" \
-        -inkey /tmp/azure_key.pem -in /tmp/azure_cert.pem \
+        -inkey "$tmp/key.pem" -in "$tmp/cert.pem" \
         -passout file:"$pfx_pass_path" 2>> "$LOG_FILE"
     chmod 600 "$pfx_path"
 
     # Export public key for user to upload to Azure
-    cp /tmp/azure_cert.pem "$pub_path"
+    cp "$tmp/cert.pem" "$pub_path"
 
     # Cleanup temp files
-    rm -f /tmp/azure_key.pem /tmp/azure_cert.pem
+    rm -rf "$tmp"
 
     if [[ -f "$pfx_path" ]]; then
         log_success "Azure certificate generated"

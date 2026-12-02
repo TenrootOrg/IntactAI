@@ -139,7 +139,24 @@ TIMESKETCH_CONFIG = {
 }
 
 # Plaso configuration
-PLASO_OUTPUT_DIR = "/tmp/plaso"
+PLASO_OUTPUT_DIR = "/tmp/plaso"   # inside this container; see plaso_host_path
+
+
+def plaso_host_path(path: str) -> str:
+    """Where `path` (under PLASO_OUTPUT_DIR here) lives on the host, for the
+    `docker run -v` of a Plaso container: the daemon reads host paths.
+
+    The host side is <install>/data/tmp/plaso, not /tmp/plaso: world-writable
+    /tmp let another local user create or symlink it first and read or swap
+    evidence going into root containers (audit 2026-12-02). The compose mount
+    in docker-compose.yaml must name the same folder."""
+    from services.proc import HOST_PATH
+    rel = os.path.relpath(path, PLASO_OUTPUT_DIR)
+    if rel.startswith(".."):
+        return path
+    base = os.path.join(HOST_PATH, "data", "tmp", "plaso")
+    return base if rel == "." else os.path.join(base, rel)
+
 PLASO_VERSION = os.environ.get('PLASO_VERSION', '20260119')
 PLASO_IMAGE = f"log2timeline/plaso:{PLASO_VERSION}"
 PLASO_CPUS = "2"

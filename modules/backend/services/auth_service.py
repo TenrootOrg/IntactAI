@@ -1633,12 +1633,58 @@ def verify_audit_chain(paths) -> Optional[int]:
     return None
 
 
+# Lines anyone can make without signing in. The log keeps ~55 MB, so about
+# 125k of these pushed every earlier entry out of it (audit 2026-12-02). Past
+# the cap a window writes one "audit_suppressed" line instead. Sign-ins that
+# work, lockouts and everything a signed-in user does are never capped.
+_CAPPED_EVENTS = frozenset({"setup_rejected", "setup_failed", "login_failed", "login_blocked",
+                            "directory_login_failed", "token_denied", "denied"})
+AUDIT_CAP_PER_IP, AUDIT_CAP_TOTAL, AUDIT_CAP_WINDOW = 30, 300, 60.0
+_cap_windows: dict = {}          # address or "*" -> [window start, written, suppressed]
+_cap_lock = threading.Lock()
+
+
+def _audit_cap(event: str, ip: str, now: float):
+    """(write this line?, [(scope, suppressed)] for windows that closed with drops).
+    shortcut: a window's count is written by the next audit line after it closes,
+    so a flood followed by silence is reported late; fine for a log, not an alarm."""
+    closed = []
+    with _cap_lock:
+        for key, w in list(_cap_windows.items()):
+            if now - w[0] >= AUDIT_CAP_WINDOW:
+                if w[2]:
+                    closed.append((key, w[2]))
+                del _cap_windows[key]
+        if event not in _CAPPED_EVENTS:
+            return True, closed
+        full = [k for k, cap in ((ip, AUDIT_CAP_PER_IP), ("*", AUDIT_CAP_TOTAL))
+                if _cap_windows.setdefault(k, [now, 0, 0])[1] >= cap]
+        for k in (ip, "*"):
+            if not full:
+                _cap_windows[k][1] += 1          # written
+            elif k in full:
+                _cap_windows[k][2] += 1          # dropped, counted where the cap was hit
+        return not full, closed
+
+
 def audit(event: str, request=None, username_value: str = None, **extra) -> None:
     """Append one JSON object to the auth audit log.
 
     Never raises — an unwritable log must not be able to break login.
     """
     global _last_hash
+    ip = None
+    if request is not None:
+        try:
+            ip = client_address(request)
+        except Exception:
+            pass
+    write, closed = _audit_cap(event, ip or "unknown", time.time())
+    for scope, n in closed:
+        audit("audit_suppressed", None, scope="all addresses" if scope == "*" else scope,
+              suppressed=n, window_seconds=int(AUDIT_CAP_WINDOW))
+    if not write:
+        return
     entry = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "event": event,
@@ -1648,7 +1694,7 @@ def audit(event: str, request=None, username_value: str = None, **extra) -> None
     }
     if request is not None:
         try:
-            entry["ip"] = client_address(request)
+            entry["ip"] = ip
             entry["user_agent"] = (request.headers.get("User-Agent") or "")[:200]
         except Exception:
             pass
