@@ -27,12 +27,36 @@ def _params(spec, artifact):
 
 class CollectionParams(unittest.TestCase):
     def test_the_date_goes_to_every_date_aware_artifact(self):
-        spec = _base.build_artifact_spec([HAY, EVTX, "DetectRaptor.Windows.Detection.MFT",
-                                          "DetectRaptor.Windows.Detection.Amcache", ACCT],
-                                         {"collect_from": "2026-06-01T00:00:00Z"})
-        for a in (HAY, EVTX, "DetectRaptor.Windows.Detection.MFT", "DetectRaptor.Windows.Detection.Amcache"):
+        spec = _base.build_artifact_spec([HAY, EVTX, ACCT], {"collect_from": "2026-06-01T00:00:00Z"})
+        for a in (HAY, EVTX):
             self.assertIn("DateAfter='2026-06-01T00:00:00Z'", _params(spec, a), a)
         self.assertIn(f"`{ACCT}`=dict()", spec, "no date parameter: collected whole")
+
+    def test_parameters_are_read_from_each_definition(self):
+        """Eleven different names for "start" across 855 artifacts; files are not cut."""
+        defs = [{"name": "Windows.EventLogs.Evtx", "parameters": [{"name": "StartDate"}, {"name": "EndDate"}]},
+                {"name": "Windows.Forensics.SRUM", "parameters": [{"name": "TimeAfter"}, {"name": "TimeBefore"}]},
+                {"name": "Windows.Forensics.Prefetch", "parameters": [{"name": "dateAfter"}]},
+                {"name": "DetectRaptor.Windows.Detection.Amcache", "parameters": [{"name": "DateAfter"}]},
+                {"name": "Linux.Sys.LastUserLogin", "parameters": [{"name": "recent_x_days"}]},
+                {"name": "Admin.Client.Remove", "parameters": [{"name": "Age"}]}]
+        got = {d["name"]: _base._time_params_of(d) for d in defs}
+        self.assertEqual({"date_after": "StartDate", "date_before": "EndDate"}, got["Windows.EventLogs.Evtx"])
+        self.assertEqual({"date_after": "TimeAfter", "date_before": "TimeBefore"}, got["Windows.Forensics.SRUM"])
+        self.assertEqual({}, got["Windows.Forensics.Prefetch"], "file-based: never cut")
+        self.assertEqual({}, got["DetectRaptor.Windows.Detection.Amcache"], "file-based: never cut")
+        self.assertEqual({"days": "recent_x_days"}, got["Linux.Sys.LastUserLogin"])
+        self.assertEqual({}, got["Admin.Client.Remove"], "an admin 'Age' is not a collection window")
+        with mock.patch.dict(_base._TIME_PARAM_CACHE, got, clear=True):
+            spec = _base.build_artifact_spec(list(got), {"collect_from": "2026-06-01T00:00:00Z"})
+            self.assertIn("StartDate='2026-06-01T00:00:00Z'", _params(spec, "Windows.EventLogs.Evtx"))
+            self.assertIn("TimeAfter='2026-06-01T00:00:00Z'", _params(spec, "Windows.Forensics.SRUM"))
+            self.assertIn("`Windows.Forensics.Prefetch`=dict()", spec)
+            self.assertRegex(_params(spec, "Linux.Sys.LastUserLogin"), r"recent_x_days='\d+'")
+            self.assertIn("`Admin.Client.Remove`=dict()", spec)
+            self.assertEqual({"Windows.EventLogs.Evtx": {"StartDate": "2026-06-01T00:00:00Z"}},
+                             _base.artifact_date_params(["Windows.EventLogs.Evtx", "Windows.Forensics.Prefetch"],
+                                                        "2026-06-01T00:00:00Z"))
 
     def test_no_date_keeps_todays_behaviour(self):
         spec = _base.build_artifact_spec([HAY, EVTX], {"collect_from": None})
@@ -48,8 +72,9 @@ class CollectionParams(unittest.TestCase):
         self.assertIn("DateAfter='2026-08-15T00:00:00Z'", later_case)
 
     def test_offline_collector_params(self):
-        self.assertEqual({HAY: {"DateAfter": "2026-06-01T00:00:00Z"}},
-                         _base.artifact_date_params([HAY, ACCT, SAM], "2026-06-01T00:00:00Z"))
+        with mock.patch.dict(_base._TIME_PARAM_CACHE, {}, clear=True):   # Velociraptor not reachable: the table
+            self.assertEqual({HAY: {"DateAfter": "2026-06-01T00:00:00Z"}},
+                             _base.artifact_date_params([HAY, ACCT, SAM], "2026-06-01T00:00:00Z"))
         self.assertEqual({}, _base.artifact_date_params([HAY], None))
 
 

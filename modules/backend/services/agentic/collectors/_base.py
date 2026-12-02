@@ -223,14 +223,82 @@ def calculate_time_range(time_filter_settings):
 ARTIFACT_TIME_PARAMS = {
     "Windows.Hayabusa.Rules": {"date_after": "DateAfter", "date_before": "DateBefore",
                                "rule_level": "RuleLevel"},
-    # The other agentic artifacts with their own date parameters (checked against the
-    # Velociraptor definitions, 2026-12-01). They take the window only when one is set:
-    # the 365-day default below stays Hayabusa's alone.
+    # Used as they are only when Velociraptor cannot be asked (_artifact_time_params
+    # reads every artifact's own parameters). The 365-day default below stays
+    # Hayabusa's alone; the others take a window only when one is set.
     "DetectRaptor.Windows.Detection.Evtx": {"date_after": "DateAfter", "date_before": "DateBefore"},
-    "DetectRaptor.Windows.Detection.MFT": {"date_after": "DateAfter", "date_before": "DateBefore"},
-    "DetectRaptor.Windows.Detection.Amcache": {"date_after": "DateAfter", "date_before": "DateBefore"},
     "Linux.Forensics.Journal": {"date_after": "DateAfter", "date_before": "DateBefore"},
 }
+
+# The start/end/"last N days" parameter names Velociraptor artifacts use: all 855
+# definitions on the box were read for them (2026-12-02); 94 take a start date,
+# under eleven different names. Read per artifact from its own definition, so an
+# artifact added later is covered without an entry here.
+_START_PARAMS = {"dateafter", "startdate", "morerecentthan", "executiontimeafter", "starttime",
+                 "timeafter", "earliestsilastchanged", "earliestfncreation", "timelinestart",
+                 "journalsince"}
+_END_PARAMS = {"datebefore", "enddate", "endtime", "timebefore", "latestsilastchanged",
+               "latestfncreation", "timelineend"}
+# Only collection windows. Age / DaysOld / AgeSeconds belong to admin artifacts
+# (Admin.Client.Remove removes clients idle that long) and mean something else.
+_DAYS_PARAMS = {"recent_x_days"}
+# File-based: the date filters on a file's own times, and an attacker's tool or a
+# persistence entry can be older than the window. Never cut by "Collect from".
+_FILE_TIME_ARTIFACT = re.compile(r"MFT|Usn|Prefetch|Amcache|Webshell|Yara|FileFinder", re.I)
+_TIME_PARAM_CACHE: dict = {}
+
+
+def _time_params_of(definition) -> dict:
+    """{'date_after'|'date_before'|'days': parameter name} from one artifact definition."""
+    out = {}
+    if _FILE_TIME_ARTIFACT.search(definition.get("name") or ""):
+        return out
+    for prm in definition.get("parameters") or []:
+        nm = str(prm.get("name") or "")
+        low = nm.lower()
+        if low in _START_PARAMS:
+            out.setdefault("date_after", nm)
+        elif low in _END_PARAMS:
+            out.setdefault("date_before", nm)
+        elif low in _DAYS_PARAMS:
+            out.setdefault("days", nm)
+    return out
+
+
+def _artifact_time_params(artifacts) -> dict:
+    """{artifact: time params} read from Velociraptor's own definitions (cached), with
+    ARTIFACT_TIME_PARAMS for an artifact Velociraptor could not be asked about."""
+    arts = [a for a in dict.fromkeys(artifacts or []) if a]
+    missing = [a for a in arts if a not in _TIME_PARAM_CACHE]
+    if missing:
+        try:
+            channel = setup_velociraptor_connection()
+            if channel:
+                try:
+                    stub = api_pb2_grpc.APIStub(channel)
+                    names = ", ".join("'" + _vql_quote(a) + "'" for a in missing)
+                    for d in _query_rows(stub, f"SELECT name, parameters FROM artifact_definitions(names=[{names}])", 30):
+                        _TIME_PARAM_CACHE[d.get("name")] = _time_params_of(d)
+                finally:
+                    channel.close()
+        except Exception as e:  # noqa: BLE001 -- fall back to the table, never stop a collection
+            logger.warning("[Velociraptor] artifact parameters not read (%s); using the built-in table", e)
+    out = {}
+    for a in arts:
+        tp = dict(ARTIFACT_TIME_PARAMS.get(a) or {}) if a not in _TIME_PARAM_CACHE else {}
+        tp.update(_TIME_PARAM_CACHE.get(a) or {})
+        if "rule_level" in (ARTIFACT_TIME_PARAMS.get(a) or {}):
+            tp["rule_level"] = ARTIFACT_TIME_PARAMS[a]["rule_level"]
+        out[a] = tp
+    return out
+
+
+def _days_since(start_iso) -> int:
+    try:
+        d = datetime.utcnow() - datetime.strptime(start_iso[:19], "%Y-%m-%dT%H:%M:%S")
+    except (TypeError, ValueError):
+        return 0
+    return max(1, d.days + (1 if d.seconds else 0))
 
 
 def case_collect_from(case_id=None, run_id=None):
@@ -256,9 +324,17 @@ def case_collect_from(case_id=None, run_id=None):
 
 
 def artifact_date_params(artifacts, start_iso):
-    """{artifact: {DateAfter: start_iso}} for the artifacts that take a start date."""
-    return {a: {ARTIFACT_TIME_PARAMS[a]["date_after"]: start_iso} for a in artifacts or []
-            if start_iso and "date_after" in ARTIFACT_TIME_PARAMS.get(a, {})}
+    """{artifact: {its start parameter: start_iso}} -- or its "last N days" parameter as
+    a day count -- for every artifact that takes one (file-based artifacts excepted)."""
+    if not start_iso:
+        return {}
+    out = {}
+    for a, tp in _artifact_time_params(artifacts).items():
+        if "date_after" in tp:
+            out[a] = {tp["date_after"]: start_iso}
+        elif "days" in tp:
+            out[a] = {tp["days"]: str(_days_since(start_iso))}
+    return out
 # Hayabusa's own RuleLevel choices. Windows.Sigma.Base looks the value up in exactly
 # this table, and anything else -- the 'medium' this used to send -- found no entry
 # and matched EVERY level: one workstation returned 10 M rows (95% low/informational,
@@ -299,13 +375,16 @@ def build_artifact_spec(artifacts, settings=None):
     min_sev = (settings.get('min_severity') or HAYABUSA_DEFAULT_SEVERITY)
     overrides = settings.get('artifact_params') or {}
     parts = []
+    time_params = _artifact_time_params(artifacts) if (start_iso or end_iso or hay_start) else {}
     for artifact in artifacts:
         params = {}
-        spec = ARTIFACT_TIME_PARAMS.get(artifact)
+        spec = time_params.get(artifact) or ARTIFACT_TIME_PARAMS.get(artifact)
         if spec:
             _start = hay_start if artifact == "Windows.Hayabusa.Rules" else start_iso
             if _start and 'date_after' in spec:
                 params[spec['date_after']] = _start
+            elif _start and 'days' in spec:
+                params[spec['days']] = str(_days_since(_start))
             if end_iso and 'date_before' in spec:
                 params[spec['date_before']] = end_iso
             if 'rule_level' in spec and min_sev in _SEV_TO_RULELEVEL:

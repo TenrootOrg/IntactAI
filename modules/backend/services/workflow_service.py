@@ -38,6 +38,10 @@ AGENTIC_TYPES = {"velociraptor_collection", "memory", "timesketch",
                  # and lets the terminal-status hook below arm the fuse, which is
                  # the whole point of adopting it.
                  "velociraptor_adopt",
+                 # The API import (/api/velociraptor/offline/import) fuses exactly like
+                 # an upload (store._VELOCIRAPTOR_TYPES) but was missing here, so its
+                 # data waited for a manual Refusion (found 2026-12-02).
+                 "velociraptor_offline_import",
                  # Log data attached to a case (SIEM / firewall / EDR / IdP export):
                  # parsed into a run of its own so it fuses like a collection.
                  "external_log"}
