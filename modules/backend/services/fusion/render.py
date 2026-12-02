@@ -3798,6 +3798,61 @@ def linked_groups(graph, *, window=None, min_severity="informational", limit=3) 
     return cands[:limit]
 
 
+def _group_steps(graph, ids, limit=12) -> list:
+    """A group's own story for the model, in time order: when, where, which rule and the
+    rare accounts / indicators involved. Given only counts and top rule names, the model
+    flagged a quiet intrusion's hosts but could not say what happened (anonymised-case
+    simulation, 2026-12-02)."""
+    rare = _rare_entities(graph)
+    # Also accounts / indicators on at most 2 hosts of the whole case: an insider's own
+    # account is in more than a handful of findings, yet only ever on their machine.
+    hosts_of: dict = {}
+    for f in _case_findings(graph):
+        for e in f.entity_ids or []:
+            if e.split(":", 1)[0] in ("account", "ioc"):
+                hosts_of.setdefault(e, set()).update(f.asset_ids or [])
+    narrow = {e for e, hs in hosts_of.items() if len(hs) <= 2}
+    by = {f.id: f for f in graph.findings}
+    seen, out = set(), []
+    for f in sorted((by[i] for i in ids if i in by and by[i].ts), key=lambda f: f.ts):
+        rule = _cut(_tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title)), 70)
+        host = ", ".join(_host_label(graph, a) for a in (f.asset_ids or [])[:2])
+        k = (rule, host, str(f.ts)[:10])     # per day: three nights stay three steps
+        if k in seen:
+            continue
+        seen.add(k)
+        ents = [getattr(graph.entities.get(e), "label", e) for e in (f.entity_ids or [])
+                if e in rare or e in narrow][:3]
+        out.append({"at": str(f.ts)[:16], "host": host, "rule": rule, "severity": f.severity,
+                    **({"with": ents} if ents else {})})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _time_of_day(steps) -> str:
+    """"all 11 steps between 00:50 and 03:10 UTC, on 6 days" when a group keeps to one
+    narrow band of the day across several days (night work, a fixed upload hour); ""
+    otherwise. The narrowest band holding every step, wrapping past midnight."""
+    mins = sorted(int(s["at"][11:13]) * 60 + int(s["at"][14:16]) for s in steps if len(s.get("at", "")) >= 16)
+    days = {s["at"][:10] for s in steps}
+    if len(mins) < 3 or len(days) < 2:
+        return ""
+    best = None
+    for i, m in enumerate(mins):
+        if i and mins[i - 1] == m:
+            continue                     # same minute as the one before: not a band start
+        span = (mins[i - 1] - m) % 1440 if i else mins[-1] - m
+        if best is None or span < best[0]:
+            best = (span, m)
+    span, start = best
+    if span > 240:
+        return ""
+    end = (start + span) % 1440
+    return (f"all {len(mins)} steps between {start // 60:02d}:{start % 60:02d} and "
+            f"{end // 60:02d}:{end % 60:02d} UTC, on {len(days)} days")
+
+
 def linked_groups_payload(graph, *, window=None, min_severity="informational", limit=6) -> list:
     out = [{"hosts": z.get("host_labels") or [], "window": z["window"], "detections": z["finding_count"],
              "top_detections": (z.get("top_titles") or [])[:4],
@@ -3805,8 +3860,13 @@ def linked_groups_payload(graph, *, window=None, min_severity="informational", l
              **({"new_hosts": z["new_hosts"]} if z.get("new_hosts") else {}),
              **({"rare_repeat": z["rare_repeat"]} if z.get("rare_repeat") else {}),
              **({"linked_by": z["links"]} if z.get("links") else {}),
-             **({"pattern": z["pattern"]} if z.get("pattern") else {})}
+             **({"pattern": z["pattern"]} if z.get("pattern") else {}),
+             "steps": _group_steps(graph, z.get("finding_ids") or [])}
            for z in linked_groups(graph, window=window, min_severity=min_severity, limit=limit)]
+    for g_ in out:
+        tod = _time_of_day(g_["steps"])
+        if tod:
+            g_["time_of_day"] = tod
     # Groups that share no entity but each bring something NEW to the case (a new
     # account, host or C2) within 30 days of each other: a hint, not a link -- two
     # halves of one intrusion were read as unrelated (anonymised-case simulation).
@@ -3821,6 +3881,38 @@ def linked_groups_payload(graph, *, window=None, min_severity="informational", l
             if i != j and firsts[i] and firsts[j] and abs(
                     (keys.to_utc_dt(firsts[i]) - keys.to_utc_dt(firsts[j])).days) <= 30:
                 a.setdefault("may_relate_to", []).append(b["id"])
+    return out
+
+
+def campaign_candidates(groups) -> list:
+    """Groups that may be one campaign (may_relate_to), merged into one timeline with the
+    reasons -- shown apart, the two halves of one intrusion were read as unrelated leads
+    (anonymised-case simulation). A hypothesis for the reader to confirm, never a link."""
+    by = {g["id"]: g for g in groups}
+    seen, out = set(), []
+    for g in groups:
+        if g["id"] in seen or not g.get("may_relate_to"):
+            continue
+        comp, todo = [], [g["id"]]
+        while todo:
+            k = todo.pop()
+            if k in seen or k not in by:
+                continue
+            seen.add(k)
+            comp.append(k)
+            todo += by[k].get("may_relate_to") or []
+        if len(comp) < 2:
+            continue
+        comp.sort(key=lambda k: int(k[1:]))
+        why = ["each brings accounts, hosts or infrastructure new to the case, first seen within 30 days of the other"]
+        bands = [by[k].get("time_of_day") for k in comp if by[k].get("time_of_day")]
+        if len(bands) == len(comp):
+            why.append("every group keeps to a narrow band of the day: " + "; ".join(
+                f"{k}: {by[k]['time_of_day']}" for k in comp))
+        steps = sorted((dict(st, group=k) for k in comp for st in by[k].get("steps") or []),
+                       key=lambda st: st["at"])[:24]
+        out.append({"groups": comp, "why": why, "timeline": steps,
+                    "would_confirm": "a shared source address, tool, account or credential between them"})
     return out
 
 
@@ -3850,6 +3942,9 @@ def _groups_md(graph, *, window=None, min_severity="informational", limit=3) -> 
                             if l.split(" (")[0] not in {r.split(" (")[0] for r in (z.get("rare_links") or [])}]) else []))
         if z.get("rare_repeat"):
             why = "; ".join([f"rare {', '.join(z['rare_repeat'])} coming back"] + ([why] if why else []))
+        tod = _time_of_day(_group_steps(graph, z.get("finding_ids") or []))
+        if tod:
+            why = "; ".join(([why] if why else []) + [tod])
         rows.append(f"- **{what}** on {len(hs)} host{'' if len(hs) == 1 else 's'} ({where}) from "
                     f"{str(z['window']['start'])[:10]} — {why}.")
     if not rows:

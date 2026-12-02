@@ -110,5 +110,22 @@ class HashNamedBinaries(unittest.TestCase):
         self.assertNotIn("0000000000000000000000000000000000000000.exe", xh)
 
 
+class GroupStory(unittest.TestCase):
+    """Each group carries its steps in time order and, when it keeps to one band of the
+    day across days, says so (2026-12-02)."""
+
+    def test_a_night_band_across_midnight_is_named(self):
+        steps = [{"at": "2027-01-01T23:50"}, {"at": "2027-01-02T00:20"}, {"at": "2027-01-03T23:40"}]
+        self.assertEqual("all 3 steps between 23:40 and 00:20 UTC, on 3 days", R._time_of_day(steps))
+
+    def test_steps_spread_over_the_day_have_no_band(self):
+        steps = [{"at": "2027-01-01T08:00"}, {"at": "2027-01-02T14:00"}, {"at": "2027-01-03T20:00"}]
+        self.assertEqual("", R._time_of_day(steps))
+
+    def test_same_minute_twice_is_not_a_zero_band(self):
+        steps = [{"at": "2027-01-01T23:46"}, {"at": "2027-01-02T23:03"}, {"at": "2027-01-03T23:46"}]
+        self.assertEqual("all 3 steps between 23:03 and 23:46 UTC, on 3 days", R._time_of_day(steps))
+
+
 if __name__ == "__main__":
     unittest.main()

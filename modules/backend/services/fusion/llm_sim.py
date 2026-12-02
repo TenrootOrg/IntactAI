@@ -2527,6 +2527,9 @@ def generate_report(graph, *, window=None, min_severity="informational",
                 _grp = render.linked_groups_payload(graph, window=window, min_severity=min_severity)
                 if _grp:
                     payload["activity_groups"] = _grp
+                    _cc = render.campaign_candidates(_grp)
+                    if _cc:
+                        payload["candidate_campaigns"] = _cc
                 _ong = render.ongoing_payload(graph, window=window, min_severity=min_severity)
                 if _ong:
                     payload["ongoing_activity"] = _ong
@@ -2625,6 +2628,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
                            # never made the top phases.
                            **({"activity_groups": _lg} if (_lg := render.linked_groups_payload(
                                graph, window=window, min_severity=min_severity)) else {}),
+                           **({"candidate_campaigns": _cc} if _lg and (_cc := render.campaign_candidates(_lg)) else {}),
                            # The model's own review of every episode outside the phases.
                            **({"further_episodes_review": _further["texts"]}
                               if _further["texts"] else {}),
@@ -2672,7 +2676,13 @@ def generate_report(graph, *, window=None, min_severity="informational",
                            "`pattern` = how it spread (e.g. a push within hours); `new_hosts` and a "
                            "rare link's \"first seen\" = it appears in this case only from then (a new "
                            "laptop, a new account, new infrastructure) -- say so, it is what makes a quiet "
-                           "group suspicious; `rare_repeat` = a rare account / indicator coming back on "
+                           "group suspicious; `steps` = the group's own events in time order (tell them "
+                           "as a sequence: what came first, what followed, on which host); `time_of_day` "
+                           "= the group keeps to one narrow band of the day across days (night work, a "
+                           "fixed upload hour) -- name it. A narrow band alone does not make it a "
+                           "scheduled job: a job repeats the same way from early in the evidence; "
+                           "activity that STARTS late in the case, with a destination or account first "
+                           "seen then (archive, then transfer), is a person -- say so; `rare_repeat` = a rare account / indicator coming back on "
                            "several days, even on one host (an insider returning to the same upload "
                            "site); `may_relate_to` = other groups whose NEW accounts / hosts / "
                            "infrastructure first appeared within 30 days of this one's -- no shared "
@@ -2680,6 +2690,12 @@ def generate_report(graph, *, window=None, min_severity="informational",
                            "account, source address or tool). Put groups with "
                            "rare_links in the summary, and when you say hosts are connected, name what "
                            "links them.")
+            if "candidate_campaigns" in payload_str:
+                system += ("\n\n`candidate_campaigns` merges activity groups that share no entity but "
+                           "may be ONE campaign, with why (`why`) and one timeline across them. Decide: "
+                           "say whether the timeline reads as one intrusion (e.g. a foothold, then new "
+                           "accounts, then servers), how confident you are, and what would confirm it "
+                           "(`would_confirm`). Never state it as proven.")
             if "ongoing_activity" in payload_str:
                 system += ("\n\n`ongoing_activity` lists detection rules that fire all the time "
                            "(on most hosts over many days, or on a schedule), each with why it looks "
