@@ -2287,7 +2287,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
                     altitude_mode="auto",
                     dispositions=None, validations=None, prefer_llm=True,
                     max_entities=None, budget_chars=None, max_output_tokens=None,
-                    detail="auto", max_identities=None, grouping="time", log=None,
+                    detail="auto", max_identities=None, grouping=None, log=None,
                     should_continue=None, manual_events=None, checklist=None, reported=None) -> str:
     """Case report. Real path = LLM narrative over distilled() + deterministic
     fact tables appended verbatim. `audience` (exec/technical/both) + `language`
@@ -2351,7 +2351,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
             # SEGMENTED PATH: a broad case is analysed phase by phase, then
             # synthesised -- instead of one call trying to narrate everything, which
             # measured live returned an empty narrative on a 258K-token payload.
-            _zt, _phase_out, _mode = [], {}, (grouping or "time")
+            _zt, _phase_out, _mode = [], {}, grouping     # None: the box's phases.engine
             if altitude == "macro":
                 if should_continue and not should_continue():
                     raise GenerationStopped()     # stopped before any phase was sent

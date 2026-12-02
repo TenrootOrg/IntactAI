@@ -209,9 +209,16 @@ def _resolve_detail(graph, detail, *, window=None, min_severity="informational")
         # "Report detail: **explicit** (explicit)", which tells the analyst nothing
         # about why the report is as deep as it is.
         return d, "set for this case"
-    hosts = len(graph.by_type("asset"))
     _, findings = scope(graph, window=window, min_severity=min_severity)
-    nf = len(findings)
+    # Hosts IN SCOPE and DISTINCT detections (2026-12-02), as the altitude counts: every
+    # asset of the case kept a narrowed scope at "summary", and timeline rows (33,436
+    # on a 69-host case) counted repeats of 2,827 detections.
+    if episodes_on():
+        hosts = len({a for f in findings for a in (f.asset_ids or [])}) or len(graph.by_type("asset"))
+        nf = len(_distinct(findings))
+    else:                                     # phases.engine: time -- exactly as before
+        hosts = len(graph.by_type("asset"))
+        nf = len(findings)
     if hosts <= EXPLICIT_MAX_HOSTS and nf <= EXPLICIT_MAX_FINDINGS:
         return "explicit", f"auto — {hosts} host{'' if hosts == 1 else 's'}, {nf} findings"
     return "summary", f"auto — {hosts} hosts, {nf} findings (at scale)"
@@ -254,6 +261,8 @@ ACTIVITY_GAP_DAYS = 14
 # phases" -- only when it holds real material: a few findings, or anything high or
 # above. Two single-medium blips ten days apart are not a campaign map.
 MIN_SUBSTANTIAL_FINDINGS = 3
+# Below this many DISTINCT detections a case is one narrative, never a phase map.
+MACRO_MIN_DETECTIONS = 40
 
 
 def _evidence_span_days(findings) -> int:
@@ -316,8 +325,276 @@ def _split_oversized(cl, *, scale_free=False):
             + _split_oversized(cl[i + 1:], scale_free=scale_free))
 
 
+# ---- background vs episodes (2026-12-02) ---------------------------------------
+# Splitting by time gaps put 80-98% of a big case into one phase (a 69-host case: 32,815 of
+# 33,436): activity that never stops -- scheduled jobs, rules that fire on every
+# host -- leaves no gap. The fix the research supports (GraphWeaver / Defender XDR,
+# RITA, NoDoze): first set the routine aside by counting, then link what is left by
+# shared hosts and RARE shared entities; time only orders an episode. Settings live
+# in fusion_weighting.yaml `phases:` (engine: episodes | time).
+PHASE_DEFAULTS = {"engine": "episodes", "background_min_hosts": 10, "background_host_share": 0.5,
+                  "background_min_days": 14, "background_day_share": 0.2, "host_link_days": 7,
+                  "account_link_days": 3, "ioc_link_days": 14, "hub_min_hosts": 5,
+                  "hub_host_share": 0.2, "episode_max_series": 30, "lone_join_days": 30}
+
+
+def phase_cfg() -> dict:
+    """The phases settings, each checked: a value of the wrong kind ("5" for a number,
+    a misspelt engine) falls back to its default instead of failing every report."""
+    try:
+        from . import weighting
+        raw = weighting.load().get("phases") or {}
+        raw = raw if isinstance(raw, dict) else {}
+    except Exception:                                    # noqa: BLE001 -- never the report
+        raw = {}
+    out = dict(PHASE_DEFAULTS)
+    for k, dflt in PHASE_DEFAULTS.items():
+        if k not in raw:
+            continue
+        v = raw[k]
+        try:
+            if k == "engine":
+                out[k] = "time" if str(v).strip().lower() == "time" else "episodes"
+            elif isinstance(dflt, float):
+                out[k] = float(v)
+            else:
+                out[k] = int(v)
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def episodes_on() -> bool:
+    """phases.engine is "episodes" (the default). "time" is the old behaviour, all of it."""
+    return str(phase_cfg().get("engine")).lower() != "time"
+
+
+def _rule_key(norm, f):
+    """One detection rule, whatever host or repeat: `X on HOST (recurring ...)` -> `X`."""
+    return _tf_re.sub(r"\s*\(recurring[^)]*\)", "", norm(f.title or "")).strip()
+
+
+def background(graph, findings) -> dict:
+    """{rule: info} for the rules that are BACKGROUND in this set of findings: on at
+    least `background_host_share` of the hosts (cases with `background_min_hosts`+), or
+    active on `background_day_share` of the active days (`background_min_days`+). A
+    rule with any CRITICAL finding is never background, and background is ranked
+    lower, never hidden: it is listed as Ongoing activity. Both tests need a minimum
+    size: on a 17-finding case a rule on 5 of 7 days is the incident, not routine."""
+    cfg = phase_cfg()
+    key = (id(graph), len(findings), findings[0].id if findings else None,
+           findings[-1].id if findings else None, tuple(sorted(cfg.items())))
+    cache = getattr(graph, "_bg_cache", None)
+    if cache and cache[0] == key:
+        return cache[1]
+    norm = _title_normaliser(graph)
+    rules: dict = {}
+    hosts_all, days_all = set(), set()
+    for f in findings:
+        if f.kind == "dispositioned":
+            continue
+        r = _rule_key(norm, f)
+        t = keys.to_utc_dt(f.ts) if f.ts else None
+        i = rules.setdefault(r, {"hosts": set(), "days": set(), "rows": 0, "critical": False,
+                                 "severity": "informational", "first": None, "last": None,
+                                 "recurring": False})
+        i["rows"] += 1
+        i["hosts"].update(f.asset_ids or [])
+        hosts_all.update(f.asset_ids or [])
+        if t:
+            i["days"].add(t.date())
+            days_all.add(t.date())
+            i["first"] = min(i["first"], t) if i["first"] else t
+            i["last"] = max(i["last"], t) if i["last"] else t
+        if sev.rank(f.severity) > sev.rank(i["severity"]):
+            i["severity"] = f.severity
+        i["critical"] |= f.severity == "critical"
+        i["recurring"] |= bool(getattr(f, "recurring", None)) or "(recurring" in (f.title or "")
+    H, D = len(hosts_all), len(days_all)
+    out = {}
+    for r, i in rules.items():
+        if i["critical"]:
+            continue
+        why = []
+        if H >= cfg["background_min_hosts"] and len(i["hosts"]) >= cfg["background_host_share"] * H:
+            why.append(f"on {len(i['hosts'])} of {H} hosts")
+        if D >= cfg["background_min_days"] and len(i["days"]) >= cfg["background_day_share"] * D:
+            why.append(f"active on {len(i['days'])} of {D} days")
+        if i["recurring"]:
+            why.append("repeats on a schedule")
+        if why:
+            out[r] = {**i, "why": why, "host_total": H, "day_total": D}
+    try:
+        graph._bg_cache = (key, out)
+    except Exception:                                    # noqa: BLE001
+        pass
+    return out
+
+
+def _is_background(f, bg, norm) -> bool:
+    return f.severity != "critical" and (_rule_key(norm, f) in bg)
+
+
+def _episode_clusters(graph, dated, *, findings=None, force_phases=False):
+    """[(t, f), ...] per episode: background set aside, the rest linked by union-find
+    over (host within host_link_days) and (a RARE account / indicator within its own
+    window). An account or indicator on more than max(hub_min_hosts, hub_host_share x
+    hosts) hosts links nothing -- that is the shared admin account or fleet tool that
+    glued everything into one. A group with one rule and no critical joins its host's
+    nearest episode (no 1-finding slivers). A group bigger than episode_max_series is
+    cut per host, then at its widest time gap (_split_oversized)."""
+    cfg = phase_cfg()
+    norm = _title_normaliser(graph)
+    # The SAME set Ongoing activity lists (all scope findings, dated or not): a rule
+    # must never leave the phases without being listed there.
+    bg = background(graph, findings if findings is not None else [f for _, f in dated])
+    ep = [(t, f) for t, f in dated if not _is_background(f, bg, norm)]
+    if not ep:
+        return []
+    hosts_all = {a for _, f in ep for a in (f.asset_ids or [])}
+    hub = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * len(hosts_all))
+    ents = graph.entities
+    ent_hosts: dict = {}
+    for _, f in ep:
+        for e in (f.entity_ids or []):
+            ent_hosts.setdefault(e, set()).update(f.asset_ids or [])
+    parent = list(range(len(ep)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def union(i, j):
+        a, b = find(i), find(j)
+        if a != b:
+            parent[b] = a
+
+    def link_by(keys_of):
+        """Consecutive findings under one key, close enough in time, are one episode."""
+        by: dict = {}
+        for idx, (t, f) in enumerate(ep):
+            for k, days in keys_of(f):
+                by.setdefault(k, []).append((t, idx, days))
+        for rows in by.values():
+            rows.sort()
+            for (t1, i1, d), (t2, i2, _) in zip(rows, rows[1:]):
+                if (t2 - t1).total_seconds() <= d * 86400:
+                    union(i1, i2)
+
+    def host_keys(f):
+        a = f.asset_ids or []
+        return [] if len(a) > hub else [(("host", x), cfg["host_link_days"]) for x in a]
+
+    def ent_keys(f):
+        out = []
+        for e in (f.entity_ids or []):
+            ent = ents.get(e)
+            if ent is None or len(ent_hosts.get(e, ())) > hub or len(ent_hosts.get(e, ())) < 2:
+                continue                       # a hub links nothing; one host is the host link
+            if ent.type == "account":
+                out.append((("ent", e), cfg["account_link_days"]))
+            elif ent.type == "ioc":
+                out.append((("ent", e), cfg["ioc_link_days"]))
+        return out
+
+    link_by(host_keys)
+    link_by(ent_keys)
+    groups: dict = {}
+    for idx in range(len(ep)):
+        groups.setdefault(find(idx), []).append(idx)
+
+    def rules_of(ix):
+        return {_rule_key(norm, ep[i][1]) for i in ix}
+
+    # Diversity floor: one rule and no critical is not an episode of its own.
+    real = {r: ix for r, ix in groups.items()
+            if len(rules_of(ix)) >= 2 or any(ep[i][1].severity == "critical" for i in ix)}
+    big = {r: list(ix) for r, ix in real.items()}
+    span_of = {r: (min(ep[i][0] for i in ix), max(ep[i][0] for i in ix)) for r, ix in real.items()}
+    by_host: dict = {}
+    for r, ix in real.items():
+        for a in {a for i in ix for a in (ep[i][1].asset_ids or [])}:
+            by_host.setdefault(a, []).append(r)
+    near = cfg["lone_join_days"] * 86400
+    for r, ix in groups.items():
+        if r in real:
+            continue
+        # Joins a REAL episode on its host, and only one NEAR it in time: a one-off on
+        # day 700 stretched a day-90 episode to 20 months (review, 2026-12-02). Two lone
+        # rules never chain into each other.
+        t0 = min(ep[i][0] for i in ix)
+        best = None
+        for a in {a for i in ix for a in (ep[i][1].asset_ids or [])}:
+            for rr in by_host.get(a, ()):
+                lo, hi = span_of[rr]
+                gap = 0 if lo <= t0 <= hi else min(abs((t0 - lo).total_seconds()), abs((t0 - hi).total_seconds()))
+                if gap <= near and (best is None or gap < best[0]):
+                    best = (gap, rr)
+        if best:
+            big[best[1]] += ix
+        else:
+            big[r] = list(ix)                 # stands alone (the rollup / timeline carries it)
+    # A BURST ON SEVERAL HOSTS AT ONCE is one episode: short groups (a day or less)
+    # that overlap in time merge, up to the hub size and the series cap. Hundreds of
+    # detections across 3 hosts in one afternoon read as three "phases" otherwise.
+    # Long per-host episodes never merge this way, so a fleet cannot glue back up.
+    groups_l = sorted((sorted((ep[i] for i in ix), key=lambda x: x[0]) for ix in big.values()),
+                      key=lambda cl: cl[0][0])
+    merged = []
+    for cl in groups_l:
+        short = (cl[-1][0] - cl[0][0]).total_seconds() <= 86400
+        prev = merged[-1] if merged else None
+        if (short and prev is not None and prev[1] and cl[0][0] <= prev[0][-1][0]
+                and len({a for _, f in prev[0] + cl for a in (f.asset_ids or [])}) <= hub
+                and len({(_rule_key(norm, f), tuple(f.asset_ids or [])) for _, f in prev[0] + cl})
+                <= cfg["episode_max_series"]):
+            prev[0] += cl
+            prev[0].sort(key=lambda x: x[0])
+            prev[1] = (prev[0][-1][0] - prev[0][0][0]).total_seconds() <= 86400
+        else:
+            merged.append([cl, short])
+    clusters = []
+    for cl in (m[0] for m in merged):
+        series = {(_rule_key(norm, f), tuple(f.asset_ids or [])) for _, f in cl}
+        if len(series) <= cfg["episode_max_series"]:
+            clusters.append(cl)
+            continue
+        per_host: dict = {}
+        for t, f in cl:                       # too big: per host first ...
+            per_host.setdefault((f.asset_ids or [""])[0], []).append((t, f))
+        for part in per_host.values():        # ... then at the widest time gap
+            clusters += _split_oversized(sorted(part, key=lambda x: x[0]), scale_free=force_phases)
+    return clusters
+
+
+def ongoing_md(graph, *, window=None, min_severity="informational", limit=15) -> str:
+    """The background, said once: what runs all the time, where, since when, and why it
+    is not a phase. Ranked lower, never hidden (2026-12-02)."""
+    _, findings = scope(graph, window=window, min_severity=min_severity)
+    bg = background(graph, findings)
+    if not bg:
+        return ""
+    rows = sorted(bg.items(), key=lambda kv: (-sev.rank(kv[1]["severity"]), -len(kv[1]["hosts"]), -kv[1]["rows"]))
+    out = ["## Ongoing activity\n",
+           f"_{len(bg)} detection rule(s) fire all the time ({sum(i['rows'] for i in bg.values()):,} of "
+           f"{len(findings):,} rows), so they are listed here once instead of being cut into phases. "
+           "That does not make them harmless: something on every host can also be a tool "
+           "pushed everywhere. Severities are as found._\n"]
+    for r, i in rows[:limit]:
+        first = i["first"].strftime("%Y-%m-%d") if i["first"] else "?"
+        last = i["last"].strftime("%Y-%m-%d") if i["last"] else "?"
+        out.append(f"- **{r[:100]}** ({i['severity']}) — {i['rows']:,} row(s) on {len(i['hosts'])} host(s), "
+                   f"at least since {first}, last {last}. Background: {', '.join(i['why'])}.")
+    if len(rows) > limit:
+        out.append(f"- … and {len(rows) - limit} more, in the Timeline.")
+    out.append("")
+    return "\n".join(out)
+
+
 def zoom_targets(graph, *, window=None, min_severity="informational",
-                 n=MACRO_TIMEFRAMES, gap_days=7, mode="time", force_phases=False):
+                 n=MACRO_TIMEFRAMES, gap_days=7, mode=None, force_phases=False):
     """Deterministic phases of the case: contiguous groups of findings, each a
     {hosts, window} the operator can one-click re-scope to. No LLM — grounded
     straight from the finding timestamps, so the scope is always real.
@@ -356,7 +633,11 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
         dated = [(max(t, first_in) if t < w_start else t, f) for t, f in dated]
     dated.sort(key=lambda x: x[0])
 
-    if mode == "activity":
+    if mode is None:            # the box's setting (fusion_weighting.yaml phases.engine)
+        mode = "episode" if str(phase_cfg().get("engine")).lower() != "time" else "time"
+    if mode == "episode":
+        clusters = _episode_clusters(graph, dated, findings=findings, force_phases=force_phases)
+    elif mode == "activity":
         # Cluster the FIRST sighting of each distinct activity; every later hit of
         # that activity is carried along with its own group.
         norm = _title_normaliser(graph)
@@ -460,6 +741,10 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
             # picks its own keys).
             "finding_ids": [f.id for f in fs],
             "critical_count": crit_dets,
+            # An episode is its hosts AND its window: zooming into it hides the other
+            # hosts in that scope, or a busy fleet's other activity in the same days
+            # pours back in (the time-only zoom of the old phases).
+            "episode": mode == "episode",
             # Rank on what DISCRIMINATES. `severity` is the max in the group, so on a
             # real case every group reads "critical" off a handful of criticals and
             # the column sorts nothing -- measured: all six windows identical. The
@@ -849,7 +1134,15 @@ def outside_phases(graph, zt, *, window=None, min_severity="informational"):
     of high ones. This is the set that section needs.
     """
     _, findings = scope(graph, window=window, min_severity=min_severity)
-    wins = [(z["window"]["start"], z["window"]["end"]) for z in analysable(zt)]
+    phases = analysable(zt)
+    if any(z.get("episode") for z in phases):
+        # EPISODES OVERLAP IN TIME (one per host or entity group), so "inside some
+        # phase's window" is not "covered": a finding on another host in those days,
+        # the background, a small episode -- criticals included -- fell out of both
+        # the phases and this timeline (review, 2026-12-02). Covered = in a phase.
+        covered = {i for z in phases for i in (z.get("finding_ids") or [])}
+        return [f for f in findings if f.id not in covered]
+    wins = [(z["window"]["start"], z["window"]["end"]) for z in phases]
     out = []
     for f in findings:
         ts = f.ts or ""
@@ -1061,7 +1354,8 @@ def _natural_altitude(graph, *, window=None, min_severity="informational", mode=
     # a focused report — which is exactly what the zoom loop promises the analyst.
     in_scope = {a for f in findings for a in (f.asset_ids or [])}
     hosts = len(in_scope) if findings else len(assets)
-    nf = len(findings)
+    # Detections, not timeline rows (2026-12-02); "time" counts rows as it always did.
+    nf = len(_distinct(findings)) if episodes_on() else len(findings)
     span = _evidence_span_days(findings)
     # The SHAPE of the activity in time, not just its length. A macro report is a
     # map of distinct phases; it is the right altitude when there ARE distinct
@@ -1074,6 +1368,20 @@ def _natural_altitude(graph, *, window=None, min_severity="informational", mode=
     zt = zoom_targets(graph, window=window, min_severity=min_severity)
     windows = len(zt)
     substantial = sum(1 for z in zt if _substantial(z))
+    if mode == "auto-scope" and episodes_on():
+        # Inside a selected scope, episodes that OVERLAP in time are one phase (a burst
+        # on 3 hosts splits per host past the series cap): zooming into one episode
+        # must land on one focused report. Only time-separated episodes make a map.
+        spans = sorted((z["window"]["start"], z["window"]["end"]) for z in zt
+                       if not z.get("rollup") and _substantial(z))
+        runs, end = 0, None
+        for a, b in spans:
+            if end is None or a > end:
+                runs += 1
+                end = b
+            else:
+                end = max(end, b)
+        substantial = min(substantial, runs)
     reason = (f"{hosts} hosts, {nf} findings, {windows} activity window(s) "
               f"({substantial} substantial), {span}d span")
     if mode != "auto-scope" and (hosts > EXPLICIT_MAX_HOSTS or nf > EXPLICIT_MAX_FINDINGS):
@@ -1089,6 +1397,12 @@ def _natural_altitude(graph, *, window=None, min_severity="informational", mode=
     # 1-host / 31-finding case, it produced three phases of 21/5/3 findings where
     # one explicit narrative was plainly the better document. Volume alone still
     # forces macro through the rule above.
+    # A SMALL CASE IS ONE STORY. 17 findings on 3 hosts came back as five "phases"
+    # of 1-8 findings (Default, 2026-12-02); below MACRO_MIN_DETECTIONS distinct
+    # detections one explicit narrative reads better than any map. Forcing Macro
+    # still segments it.
+    if nf < MACRO_MIN_DETECTIONS and episodes_on():
+        return "focused", reason + f" — under {MACRO_MIN_DETECTIONS} detections, one narrative"
     if substantial >= 2 and hosts > 1:
         return "macro", reason                      # distinct phases: map them
     # NO SPAN-ONLY CLAUSE. There used to be one -- "windows >= 2 and span > 90:
@@ -2797,9 +3111,14 @@ def _bursts_md(graph, findings, limit=3) -> str:
     gets a dated block at the top, so an attack during a hunt still stands out."""
     from datetime import datetime, timedelta
     rows = []
+    # The background the episodes set aside is not a burst either (one fleet-wide rule
+    # firing at 01:32 on every host is routine, not "close together").
+    _bg = background(graph, findings) if episodes_on() else {}
+    _norm = _title_normaliser(graph)
     for f in findings:
         if (f.kind in ("cross_host", "dispositioned") or not f.ts or not sev.at_least(f.severity, "high")
-                or graph.before_current_name(f) or getattr(f, "recurring", None)):
+                or graph.before_current_name(f) or getattr(f, "recurring", None)
+                or (_bg and _is_background(f, _bg, _norm))):
             continue
         t = keys.norm_ts(f.ts)
         try:
@@ -3632,6 +3951,9 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
     # a redundant block into the answer to "what is not covered above". A focused
     # report passes nothing and keeps the full timeline -- it has no phases, and this
     # is its primary evidence.
+    # ---- ongoing activity: the background the episodes set aside, said once --------
+    if episodes_on():
+        out.append(ongoing_md(graph, window=window, min_severity=min_severity))
     _tl = findings if timeline_findings is None else timeline_findings
     if _tl or timeline_findings is None:
         out.append(timeline_md(graph, _tl, window=window, eff_detail=eff_detail,

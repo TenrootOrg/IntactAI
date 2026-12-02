@@ -1002,6 +1002,15 @@ def apply_zoom(case_id):
     sid = store.create_scope(case_id, body.get("label"),
                              {"start": win["start"], "end": win["end"]},
                              name=body.get("name"))
+    # An EPISODE card is its hosts too: the page sends the case's other hosts, hidden
+    # in this scope only (Configuration -> Hosts shows and undoes it). Never all of
+    # them: a scope that hides every host shows nothing.
+    from services.fusion import keys as _keys
+    hide = [h for h in (body.get("hidden_hosts") or []) if isinstance(h, str) and h.strip()]
+    # Compared as the scope filter compares (DNS suffix and trailing $ dropped): an
+    # episode on web01.prod must not be hidden by "web01.dev".
+    if hide and keep and not ({_keys.norm_host(h) for h in keep} & {_keys.norm_host(h) for h in hide}):
+        store.set_scope_hidden_hosts(case_id, hide)
     return jsonify({"case_id": case_id, "status": "scoped", "scope": sid,
                     "hosts_in_window": sorted(keep), "window": win})
 

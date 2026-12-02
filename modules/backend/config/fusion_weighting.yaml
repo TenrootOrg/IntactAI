@@ -22,6 +22,28 @@
 
 version: 1
 
+# How a case is split into PHASES (the report's sections, the phase cards, the AI's
+# per-phase calls). 2026-12-02: splitting by time gaps put 80-98% of a big case into
+# one phase -- activity that never stops (scheduled jobs, rules on every host) leaves
+# no gap. "episodes" first sets that background aside (it is listed as Ongoing
+# activity, ranked lower, never hidden; a critical is never background), then links
+# what is left by shared host / rare account / rare indicator. "time" is the old
+# behaviour, kept as an instant switch back. A box can override any key in
+# <data>/fusion_weighting.local.yaml.
+phases:
+  engine: episodes            # episodes | time
+  background_min_hosts: 10    # the "on many hosts" test needs at least this many hosts
+  background_host_share: 0.5  # ... a rule on this share of them or more is background
+  background_min_days: 14     # the "on many days" test needs this many active days
+  background_day_share: 0.2   # ... a rule active on this share of them or more is background
+  host_link_days: 7           # two findings on one host this close are one episode
+  account_link_days: 3        # ... sharing a (rare) account
+  ioc_link_days: 14           # ... sharing a (rare) hash / IP / domain
+  hub_min_hosts: 5            # an account or indicator on more hosts than
+  hub_host_share: 0.2         # max(hub_min_hosts, share x hosts) links nothing: it is everywhere
+  episode_max_series: 30      # a bigger episode is split (per host, then at its widest time gap)
+  lone_join_days: 30          # a one-rule group joins its host's episode only this close to it
+
 entity_rules:
 
   # ---- web history (DetectRaptor.Webhistory) ---------------------------------

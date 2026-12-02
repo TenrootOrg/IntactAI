@@ -166,7 +166,7 @@ def load(paths=None) -> dict:
     with _LOCK:
         if _CACHE["key"] == key:
             return _CACHE["rules"]
-        out = {"entity_rules": [], "pattern_rules": [], "error": None}
+        out = {"entity_rules": [], "pattern_rules": [], "phases": {}, "error": None}
         disabled: set = set()
         for p in paths:
             try:
@@ -177,6 +177,12 @@ def load(paths=None) -> dict:
             disabled |= set(doc.get("disable") or [])
             out["entity_rules"] += [r for r in doc.get("entity_rules") or [] if isinstance(r, dict)]
             out["pattern_rules"] += [r for r in doc.get("pattern_rules") or [] if isinstance(r, dict)]
+            ph = doc.get("phases") or {}
+            if not isinstance(ph, dict):             # `phases: time` -- say so, never fail a fuse
+                out["error"] = f"{os.path.basename(p)}: phases must be a mapping"
+                ph = {}
+            for k, v in ph.items():                   # local first, so it wins
+                out["phases"].setdefault(k, v)
         for k in ("entity_rules", "pattern_rules"):
             out[k] = [r for r in out[k] if r.get("id") not in disabled and r.get("enabled", True)]
         _CACHE.update(key=key, rules=out)

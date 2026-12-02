@@ -68,7 +68,8 @@ class TheScopesShape(unittest.TestCase):
 
     def test_a_scope_with_distinct_phases_across_hosts_is_segmented(self):
         # two bursts a month apart, on different hosts, each well above the substantial bar
-        g = _graph([_f(i, 0, 0) for i in range(6)] + [_f(10 + i, 30, 1) for i in range(6)], 2)
+        # -- and, together, above the small-case floor (render.MACRO_MIN_DETECTIONS)
+        g = _graph([_f(i, 0, 0) for i in range(25)] + [_f(100 + i, 30, 1) for i in range(25)], 2)
         alt, why = render._resolve_altitude(g, mode="auto-scope")
         self.assertEqual("macro", alt, why)
 

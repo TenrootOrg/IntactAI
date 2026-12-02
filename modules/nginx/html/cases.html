@@ -2073,9 +2073,23 @@ async function _zoomInto(id,t){
   // One click used to start a paid report run with no warning (QA E-052, owner
   // decision 6): say what it costs before anything is sent.
   if(!confirm(`Analyze the timeframe ${label}?\n\nThis selects it and writes its report. When an AI model is configured that is a model run: it spends tokens and can take minutes.`)) return;
+  // An episode card is its hosts AND its window (2026-12-02): hide the case's other
+  // hosts in the new scope, or the rest of a busy fleet's activity in those days pours
+  // back in. Never every host, and never one of the episode's own.
+  let hidden=[];
+  if(t.episode && (t.host_labels||[]).length){
+    // THIS case's hosts, fetched now: _hostList can still hold another case's (review).
+    let list=[]; try{ list=((await api('/api/cases/'+id+'/hosts'))||{}).hosts||[]; }catch(e){}
+    // Compared as the scope filter compares hosts (keys.norm_host): lower case, no DNS
+    // suffix, no trailing $.
+    const norm=h=>String(h||'').trim().toLowerCase().split('.')[0].replace(/\$+$/,'');
+    const keep=new Set(t.host_labels.map(norm));
+    const all=list.filter(h=>!h.excluded).map(h=>h.host);
+    if(all.some(h=>keep.has(norm(h)))) hidden=all.filter(h=>!keep.has(norm(h)));
+  }
   try{
     const z=await api('/api/cases/'+id+'/zoom',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({window:t.window, host_labels:t.host_labels, name:t.name||''})});
+      body:JSON.stringify({window:t.window, host_labels:t.host_labels, name:t.name||'', hidden_hosts:hidden})});
     // A refused scope (403 for Read-only, 400, 404) must not go on to ask for a report.
     if(z && z.error){ toast('The scope could not be created: '+(z.message||z.error)); return; }
   }catch(e){ toast('The scope could not be created: '+((e&&e.message)||e)); return; }

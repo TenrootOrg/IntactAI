@@ -62,6 +62,23 @@ def _burst(prefix, day, n, sev="medium", hosts=("host000",)):
     return [_find(f"{prefix}{i}", sev=sev, day=day, hour=i, hosts=hosts) for i in range(n)]
 
 
+
+
+# These tests pin the TIME-GAP phases, which stay available as phases.engine: time
+# (the instant switch back, 2026-12-02). The episode engine has its own tests in
+# test_episodes.py.
+_ENGINE = None
+
+
+def setUpModule():
+    global _ENGINE
+    _ENGINE = render.phase_cfg
+    render.phase_cfg = lambda: {**render.PHASE_DEFAULTS, "engine": "time"}
+
+
+def tearDownModule():
+    render.phase_cfg = _ENGINE
+
 class AltitudeFollowsTheShapeOfActivity(unittest.TestCase):
 
     def test_two_real_phases_are_macro_even_inside_ninety_days(self):
