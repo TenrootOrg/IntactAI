@@ -18,7 +18,7 @@ import re
 from . import render
 
 # Bump when the instructions below change: every cached narrative is then rewritten once.
-PROMPT_VERSION = "story-16"
+PROMPT_VERSION = "story-17"
 CACHE_MAX = 50                    # narratives kept in the case details (story_narratives)
 
 _COMMON = (
@@ -26,7 +26,8 @@ _COMMON = (
     "the chain together once (the shared account, domain or address), not at every step. "
     "When the same steps repeat on many hosts, say the pattern once with its rhythm (from "
     "stands_out) and name the first and last host, instead of listing every date; never "
-    "list more than five hosts in a row (say how many, and that the steps list them). "
+    "list more than five hosts in a row (say how many, and that the steps list them), not "
+    "even split over several sentences; to contain more than five, say 'the N hosts in this story'. "
     "Your first sentence must stand on its own: name the hosts and dates. "
     "A story with no host is in the cloud or a mailbox: contain the account (sign it out "
     "everywhere, reset its credentials, remove the rules, app grants and sign-in methods "
@@ -44,7 +45,9 @@ STORY_PROMPTS = {
         "You write one part of an incident report. An incident is known. You get ONE story: "
         "a chain of steps the evidence links together, in time order, each with its time, "
         "host(s), how likely it is attacker activity (belief_word) and why it is linked to "
-        "the step before (linked_because). Open with what stands out (stands_out: what is "
+        "the step before (linked_because). When the analyst confirmed steps "
+        "(confirmed_by_you), start from them: what was confirmed, and what the evidence ties "
+        "to it. Then what stands out (stands_out: what is "
         "new to the case, the hours it ran in, how it spread). Then, in this order: how they got in (the "
         "earliest step, or say the way in is not in this evidence); what they did, step by "
         "step; the scope (every host and account the story touches); the impact as far as "
@@ -147,6 +150,8 @@ def _span(st) -> str:
 def _step_line(s) -> str:
     line = (f"- **{_when(s.get('start'))}** · {', '.join(s.get('hosts') or ['?'])} — "
             f"{s.get('title')} · _{s.get('belief_word')}_")
+    if s.get("confirmed_by_you"):
+        line += " · **you confirmed it**"
     if s.get("accounts"):
         line += f" · accounts: {', '.join(s['accounts'])}"
     if s.get("linked_because"):
@@ -286,7 +291,7 @@ def _hosts_short(st, n=8) -> dict:
 def _story_json(st) -> dict:
     """What one story call sees: this story only, never the case."""
     keep = ("start", "end", "hosts", "host_count", "title", "severity", "tactic", "belief_word",
-            "accounts", "rare", "new", "push", "odd_hours_for", "linked_because")
+            "accounts", "rare", "new", "push", "odd_hours_for", "confirmed_by_you", "linked_because")
     return {"strength": st.get("strength"), **_hosts_short(st), "tactics": st.get("tactics"),
             "start": st.get("start"), "end": st.get("end"),
             "confirmed_by_analyst": bool(st.get("anchored")),

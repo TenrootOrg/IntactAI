@@ -286,6 +286,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                       "links": set(rare_here) | (ents & comp if comp_hit else set()), "people": users & people,
                       "odd": sorted(odd),
                       "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or comp_hit,
+                      "confirmed": confirmed,
                       "belief": round(b, 3)})
         acc["routine" if routine else "considered"] += len(fs)
     steps = _fold_pushes(steps)
@@ -350,6 +351,7 @@ def _fold_pushes(steps):
                             "links": set().union(*(g["links"] for g in grp)),
                             "people": set().union(*(g["people"] for g in grp)),
                             "odd": sorted(set().union(*(g.get("odd", ()) for g in grp))),
+                            "confirmed": any(g.get("confirmed") for g in grp),
                             "routine": all(g["routine"] for g in grp), "push": True})
                 gone.update(id(g) for g in grp)
             i = j + 1
@@ -577,12 +579,13 @@ def _step_out(graph, s, why=""):
             "hosts": labels if len(labels) <= 5 else labels[:5] + [f"+{len(labels) - 5} more"],
             "host_count": len(labels), "title": s["title"], "rule": s["rule"],
             "severity": s["severity"], "tactic": s["tactic"], "belief": s["belief"],
-            "belief_word": belief_word(s["belief"]),
+            "belief_word": "confirmed" if s.get("confirmed") else belief_word(s["belief"]),
             "accounts": [a.split(":")[-1] for a in s["accounts"]][:5],
             "rare": [e.split(":", 1)[1] for e in s["rare"]][:5],
             "new": [render._host_label(graph, e) if e.startswith("asset:") else e.split(":", 1)[1]
                     for e in s["new"]][:5],
             "push": bool(s.get("push")), "odd_hours_for": [u[5:] for u in s.get("odd", ())],
+            "confirmed_by_you": bool(s.get("confirmed")),
             "linked_because": why}
 
 

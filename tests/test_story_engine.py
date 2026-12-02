@@ -18,6 +18,11 @@ for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import schema, story  # noqa: E402
+from services.fusion.story_report import _step_line  # noqa: E402
+
+
+def sr_step_lines(steps):
+    return [_step_line(s) for s in steps]
 
 T0 = datetime(2026, 1, 1, 10, tzinfo=timezone.utc)
 
@@ -112,6 +117,10 @@ class Stories(unittest.TestCase):
         res = story.stories(c.g, mode="ir",
                             validations=[{"finding_id": fid, "status": "true_positive"}])
         self.assertIn(fid, story_ids(res)[0])
+        # The narrator is told which step the analyst confirmed, to start from it.
+        steps = story.payload(c.g, res)["stories"][0]["steps"]
+        self.assertEqual([s["confirmed_by_you"] for s in steps if fid in s["finding_ids"]], [True])
+        self.assertIn("you confirmed it", "\n".join(sr_step_lines(steps)))
 
     def test_not_compromised_keeps_the_chain_linked(self):
         # An insider uses their real account: clearing the person lowers suspicion,
