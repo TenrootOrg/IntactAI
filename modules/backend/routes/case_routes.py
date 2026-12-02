@@ -1658,6 +1658,37 @@ def manual_identity_link(case_id):
     return (jsonify(res), 400) if res.get("error") else jsonify({"case_id": case_id, **res})
 
 
+@case_bp.route("/api/cases/<case_id>/timeline/questions", methods=["GET"])
+def timeline_questions_export(case_id):
+    """The questions page for IT: one self-contained HTML (it_questions.py)."""
+    if not store.get_case(case_id):
+        return jsonify({"error": "case not found"}), 404
+    page, name = store.it_questions_export(case_id)
+    return Response(page, mimetype="text/html",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@case_bp.route("/api/cases/<case_id>/timeline/questions/import", methods=["POST"])
+def timeline_questions_import(case_id):
+    """An answered questions page back from IT. ?dry=1 only says what it would write."""
+    if not store.get_case(case_id):
+        return jsonify({"error": "case not found"}), 404
+    f = request.files.get("file")
+    raw = f.read(5_000_001) if f else request.stream.read(5_000_001)   # never the whole body first
+    if len(raw) > 5_000_000:
+        return jsonify({"error": "the file is too large for a questions page"}), 400
+    dry = request.args.get("dry") in ("1", "true")
+    try:
+        res = store.it_questions_import(case_id, raw.decode("utf-8", "replace"), apply=not dry)
+    except (ValueError, TypeError, RecursionError) as e:
+        return jsonify({"error": f"not a usable answers file: {e}"[:300]}), 400
+    # The store wrote its own Log line; a dry run wrote nothing and must not look like it did.
+    flask_g.case_logged = True
+    if dry:
+        flask_g.case_version_bumped = True
+    return jsonify({"case_id": case_id, **res})
+
+
 @case_bp.route("/api/cases/<case_id>/timeline/validate", methods=["POST"])
 def timeline_validate(case_id):
     """Triage a timeline entry: true_positive / false_positive / known / pending

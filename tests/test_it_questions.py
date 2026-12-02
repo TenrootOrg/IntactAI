@@ -1,0 +1,130 @@
+"""Questions for IT: export open Timeline rows as a page, import IT's answers.
+
+2026-12-02: the analyst hands IT one HTML page ("ask pbeesly whether they ran this
+PowerShell"), IT answers Yes / No or leaves it empty and saves it, the analyst imports
+it: Yes = Known, No = True positive, empty = no change, the analyst's later verdict wins.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+from datetime import timedelta
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion import it_questions as itq, schema, story  # noqa: E402
+from test_story_engine import Case, T0, hunt_case  # noqa: E402
+
+
+def answered(page, answers, who="Dana"):
+    """What IT's browser does on Save, done here: the answers go into the JSON block."""
+    m = itq.parse(page)
+    m["answers"], m["answered_by"], m["answered_at"] = answers, who, "2099-01-01T00:00:00Z"
+    blob = json.dumps(m).replace("<", "\\u003c").replace(">", "\\u003e")
+    return re.sub(r'(<script type="application/json" id="intact-answers">).*?(</script>)',
+                  lambda x: x.group(1) + blob + x.group(2), page, flags=re.S)
+
+
+class Select(unittest.TestCase):
+    def test_story_steps_first_then_critical_then_high_and_nothing_low(self):
+        c, atk = hunt_case()
+        crit = c.hit("Ransom note", "asset:h20", T0 + timedelta(days=100), severity="critical")
+        low = c.hit("Odd low", "asset:h21", T0 + timedelta(days=100), severity="low")
+        sp = story.payload(c.g, story.stories(c.g))
+        qs = itq.select(c.g, {}, stories=sp)
+        ids = [q["finding_ids"][0] for q in qs]
+        self.assertEqual(ids[:3], atk)                       # the story, in its order
+        self.assertEqual(qs[0]["story"], 1)
+        self.assertIn(crit, ids[3:5])
+        self.assertNotIn(low, ids)
+        self.assertNotIn("BG Service Path on H1", [q["title"] for q in qs])   # medium background
+
+    def test_decided_rows_are_not_asked_and_repeats_are_one_question(self):
+        c = Case(3)
+        a = c.hit("Encoded PowerShell", "asset:h1", T0)
+        c.hit("Encoded PowerShell", "asset:h1", T0 + timedelta(hours=1))
+        b = c.hit("Encoded PowerShell", "asset:h2", T0)
+        qs = itq.select(c.g, {"timeline_validations": [{"finding_id": b, "status": "known"}]})
+        self.assertEqual(len(qs), 1)
+        self.assertEqual(qs[0]["count"], 2)
+        self.assertIn(a, qs[0]["finding_ids"])
+        self.assertTrue(qs[0]["question"].startswith("Ask the user of this computer whether they ran this PowerShell on H1"))
+
+    def test_capped(self):
+        c = Case(60)
+        for i, h in enumerate(c.hosts):
+            c.hit(f"Rule {i}", h, T0, severity="high")
+        self.assertEqual(len(itq.select(c.g, {})), itq.MAX_QUESTIONS)
+
+
+class Page(unittest.TestCase):
+    def setUp(self):
+        self.c = Case(2)
+        self.f = self.c.hit('PowerShell </script><img src=x onerror=alert(1)>', "asset:h1", T0)
+        self.qs = itq.select(self.c.g, {})
+        self.page, self.rec = itq.export_html("case_1", "Case <b>", self.qs)
+        self.allowed = set(self.rec["finding_ids"])
+
+    def test_case_data_is_escaped(self):
+        self.assertNotIn("<img src=x", self.page)
+        self.assertNotIn("Case <b>", self.page)
+        self.assertEqual(self.page.count("</script>"), 2)    # the JSON block and the page script
+
+    def test_round_trip_and_the_import_rules(self):
+        q = self.qs[0]["id"]
+        page = answered(self.page, {q: {"answer": "no", "note": "not us"}})
+        p = itq.plan(itq.parse(page), {}, "case_1", allowed=self.allowed)
+        self.assertEqual(p["items"], [{"finding_id": self.f, "status": "true_positive", "title": self.qs[0]["title"]}])
+        p = itq.plan(itq.parse(answered(self.page, {q: {"answer": "yes"}})), {}, "case_1", allowed=self.allowed)
+        self.assertEqual(p["items"][0]["status"], "known")
+        p = itq.plan(itq.parse(answered(self.page, {q: {"answer": "", "note": "?"}})), {}, "case_1", allowed=self.allowed)
+        self.assertEqual((p["items"], p["answered"], p["unknown"]), ([], 0, 1))    # 1 question, left empty
+
+    def test_the_analysts_later_verdict_wins(self):
+        q = self.qs[0]["id"]
+        meta = itq.parse(answered(self.page, {q: {"answer": "no"}}))
+        later = {"timeline_validations": [{"finding_id": self.f, "status": "known", "at": "2999-01-01T00:00:00"}]}
+        p = itq.plan(meta, later, "case_1", allowed=self.allowed)
+        self.assertEqual((p["items"], p["skipped"]), ([], [self.f]))
+
+    def test_an_edited_file_cannot_reach_rows_it_never_held(self):
+        # The file comes back from outside: ids added to it are ignored.
+        other = self.c.hit("Unrelated", "asset:h2", T0, severity="critical")
+        meta = itq.parse(answered(self.page, {self.qs[0]["id"]: {"answer": "yes"}}))
+        meta["questions"][0]["finding_ids"] += [other, "manual:deadbeef", ["x"]]
+        p = itq.plan(meta, {}, "case_1", allowed=self.allowed)
+        self.assertEqual([i["finding_id"] for i in p["items"]], [self.f])
+
+    def test_new_activity_since_the_export_is_left_for_the_analyst(self):
+        meta = itq.parse(answered(self.page, {self.qs[0]["id"]: {"answer": "yes"}}))
+        p = itq.plan(meta, {}, "case_1", allowed=self.allowed, current={self.f: "2|2099-01-01T00:00:00Z"})
+        self.assertEqual((p["items"], p["changed"]), ([], [self.f]))
+
+    def test_a_later_disposition_wins_too(self):
+        meta = itq.parse(answered(self.page, {self.qs[0]["id"]: {"answer": "yes"}}))
+        d = {"dispositions": [{"target": self.f, "verdict": "malicious", "at": "2999-01-01T00:00:00"}]}
+        self.assertEqual(itq.plan(meta, d, "case_1", allowed=self.allowed)["skipped"], [self.f])
+
+    def test_another_case_or_a_random_page_is_refused(self):
+        with self.assertRaises(ValueError):
+            itq.plan(itq.parse(self.page), {}, "case_2", allowed=self.allowed)
+        with self.assertRaises(ValueError):
+            itq.parse("<html><body>hello</body></html>")
+
+    def test_the_page_script_parses(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("no node")
+        js = re.findall(r"<script>(.*?)</script>", self.page, re.S)[0]
+        subprocess.run([node, "-e", "new Function(process.argv[1])", js], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

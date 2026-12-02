@@ -2676,6 +2676,9 @@ function tlBuild(){
         <option value="severity" ${f.order==='severity'?'selected':''}>order: severity</option>
       </select>
       <span class="grow"></span>
+      <a data-needs="write" class="dlbtn" href="/api/cases/${esc(window._tlCase)}/timeline/questions" title="A page of questions for IT about the open story steps, critical and high rows (at most 40). IT answers Yes / No or leaves one empty, saves the page and sends it back.">⇩ Questions for IT</a>
+      <button data-needs="write" class="ghost" onclick="$('#tlq-file').click()" title="Import a questions page IT answered: Yes becomes Known, No becomes True positive, empty changes nothing">⇧ Import IT answers</button>
+      <input id="tlq-file" type="file" accept=".html,text/html" style="display:none" onchange="tlImportAnswers(this)">
       <button data-needs="write" class="ghost" onclick="tlAddToggle()">+ Add event</button>
     </div>
     <div id="tladd" class="tladd">
@@ -2997,6 +3000,28 @@ function tlValidateMany(ids,status){
   const t={}; _tlEachRow(r=>{ if(ids.includes(r.finding_id)){ r.validation=status; t[r.finding_id]=r.title; } });
   tlPaint();
   _tlHold(ids.map(id=>({finding_id:id,status,title:t[id]||''})));
+}
+// IT's answers come back as the page we exported. First ask the server what it would
+// write (dry run), show that, then write it: ONE batch, one re-fuse, like the Timeline.
+async function tlImportAnswers(inp){
+  const f=inp.files&&inp.files[0]; inp.value=''; if(!f) return;
+  const cid=window._tlCase, url='/api/cases/'+cid+'/timeline/questions/import';
+  const send=dry=>{ const fd=new FormData(); fd.append('file',f); return api(url+(dry?'?dry=1':''),{method:'POST',body:fd}); };
+  try{
+    const p=await send(true);
+    if(!p||p.error) throw new Error((p&&p.error)||'no reply');
+    if(!p.answered){ toast('Nothing answered in this file — no change.'); return; }
+    const by=p.answered_by?` from ${p.answered_by}`:'';
+    if(!confirm(`Import ${p.answered} answer(s)${by}?\n\n${p.rows} Timeline row(s) will be set (Yes = Known, No = True positive).`
+      +(p.kept_yours?`\n${p.kept_yours} row(s) you decided after the export keep your verdict.`:'')
+      +(p.changed_since?`\n${p.changed_since} row(s) have new activity since the export and are left for you.`:'')
+      +(p.unanswered?`\n${p.unanswered} question(s) left empty change nothing.`:'')
+      +'\n\nThe case is re-fused once. No AI model is used.')) return;
+    const r=await send(false);
+    if(!r||r.error) throw new Error((r&&r.error)||'no reply');
+    toast(`${r.answered} IT answer(s) imported${by}.`+((r.result||{}).busy?' A fuse is already running; the Timeline catches up after it.':''), 5000);
+    renderTimeline(cid);
+  }catch(e){ toast('The answers could not be imported: '+((e&&e.message)||e)); }
 }
 function tlAddSubmit(){
   const g=id=>(document.getElementById(id)||{}).value||'';

@@ -95,6 +95,7 @@ POLICY = {
     "case.get_case_risk": READONLY,
     "case.case_file_facts": READONLY,
     "case.get_zoom_targets": READONLY,
+    "case.get_stories": READONLY,
     # The rows behind one finding: part of reading the finding.
     "case.finding_evidence": READONLY,
     "case.finding_detail": READONLY,
@@ -148,6 +149,10 @@ POLICY = {
     "case.undo_identity": OPERATOR,
     "case.manual_identity_link": OPERATOR,
     "case.timeline_validate": OPERATOR,
+    # Questions for IT: the export writes an export record and a Log line; the import
+    # writes Timeline verdicts (it_questions.py).
+    "case.timeline_questions_export": OPERATOR,
+    "case.timeline_questions_import": OPERATOR,
     "case.timeline_seen": OPERATOR,
     "case.timeline_add_event": OPERATOR,
     "case.timeline_delete_event": OPERATOR,

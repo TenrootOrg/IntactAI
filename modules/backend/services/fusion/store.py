@@ -3511,6 +3511,55 @@ def _with_evidence(case_id, report, d) -> str:
         return report
 
 
+def it_questions_export(case_id) -> tuple:
+    """(html, filename) of the questions page for IT (it_questions.py): the open story
+    steps, critical and high rows of the case as it is shown now. The export is noted
+    on the case, so an answered page can be traced back to it."""
+    from . import it_questions as itq, case_bundle
+    d = get_case(case_id) or {}
+    g = view_graph(case_id, d)
+    qs = itq.select(g, d, stories=case_stories(case_id, d))
+    page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=itq.select.total,
+                                product_version=case_bundle.display_version(), exported_by=_actor())
+    _mutate_list_field(case_id, "it_question_exports", lambda cur: ([*(cur or []), rec])[-20:])
+    log_case_event(case_id, f"Timeline · {len(qs)} question(s) exported for IT", "info",
+                   f"export {rec['export_id']}")
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", d.get("name") or case_id).strip("_")[:60] or "case"
+    return page, f"{name}-questions-for-IT.html"
+
+
+def it_questions_import(case_id, page, *, apply=True) -> dict:
+    """Read an answered questions page and, with apply, write its answers as Timeline
+    verdicts (Yes = known, No = true positive) in ONE batch: one re-fuse. Unanswered
+    questions change nothing; a row the analyst decided after the export keeps the
+    analyst's verdict."""
+    from . import it_questions as itq
+    d = get_case(case_id) or {}
+    meta = itq.parse(page)
+    # Only an export this case recorded, and only the rows it held: the file came from
+    # outside, possibly from the very person under suspicion (review 2026-12-02).
+    rec = next((x for x in d.get("it_question_exports") or []
+                if isinstance(x, dict) and x.get("export_id") == str(meta.get("export_id"))), None)
+    if rec is None:
+        raise ValueError("this questions page was not exported from this case")
+    current = {f.id: f.watermark() for f in view_graph(case_id, d).findings}
+    p = itq.plan(meta, d, case_id, allowed=set(rec.get("finding_ids") or []), current=current)
+    who = str(meta.get("answered_by") or "")[:80]
+    out = {"answered": p["answered"], "unanswered": p["unknown"], "rows": len(p["items"]),
+           "kept_yours": len(p["skipped"]), "changed_since": len(p["changed"]), "answered_by": who,
+           "answered_at": str(meta.get("answered_at") or "")[:30]}
+    if apply and p["items"]:
+        try:
+            res = validate_timeline_batch(case_id, p["items"], f"IT answer ({who or 'IT'}, {out['answered_at'][:10]})")
+        except FusionBusy:
+            res = {"busy": True}           # the verdicts are saved; the fuse catches up after the running one
+        notes = [f"{q}: {a.get('note')}" for q, a in meta["answers"].items() if isinstance(a, dict) and a.get("note")]
+        log_case_event(case_id, f"Timeline · {out['answered']} IT answer(s) imported from {who or 'IT'}", "info",
+                       "; ".join(notes)[:2000] or f"{out['rows']} row(s) updated")
+        out["result"] = {k: res.get(k) for k in ("busy", "warning") if res.get(k)}
+    return out
+
+
 _STORY_CACHE: dict = {}          # case_id -> (key, payload); see case_stories
 
 
