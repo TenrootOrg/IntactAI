@@ -157,7 +157,11 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
     # cap of 5 findings lost an insider whose new account had 6 over three nights). A
     # person marked NOT compromised still links their own steps -- an insider uses their
     # real account -- they only stop adding suspicion of their own.
-    few = {e for e, n in count.items() if n <= NEW_MAX_FINDINGS and e.split(":", 1)[0] in ("account", "ioc")
+    # The cap grows with the hosts it touches (still at most 10% of them, below): a fixed
+    # 20 lost a C2 domain with two findings on each of 12 hosts in a 600-host case, while
+    # the same pattern on 10 hosts of 150 was found -- a cliff by organisation size.
+    few = {e for e, n in count.items()
+           if n <= max(NEW_MAX_FINDINGS, 3 * len(spread[e])) and e.split(":", 1)[0] in ("account", "ioc")
            and render._new_since(graph, e, first.get(e))}
     rare = {e for e in (render._rare_entities(graph) | few)
             if len(spread[e]) <= hub and not _HEX.fullmatch(e.rsplit(":", 1)[-1])}

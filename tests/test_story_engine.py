@@ -330,6 +330,21 @@ class Stories(unittest.TestCase):
                   ents=("ioc:update.vendor.example",))
         self.assertEqual(story.stories(c.g)["stories"], [])
 
+    def test_a_new_domain_on_12_of_300_hosts_with_24_findings_is_still_rare(self):
+        # A fixed cap of 20 findings lost a slow C2 in a 600-host case (2 findings on each
+        # of 12 hosts) that the same pattern on 10 hosts of 150 kept.
+        c = Case(300)
+        for i, h in enumerate(c.hosts):
+            c.hit("BG Service Path", h, T0 + timedelta(days=i % 60), severity="medium")
+        ids = []
+        for k, h in enumerate(c.hosts[:12]):
+            t = T0 + timedelta(days=80 + 11 * k)
+            ids += [c.hit("Task by unusual parent", h, t, ents=("ioc:slow-c2.example",)),
+                    c.hit("Beacon to rare domain", h, t + timedelta(minutes=10), severity="medium",
+                          ents=("ioc:slow-c2.example",))]
+        steps = story.build_steps(c.g)[0]
+        self.assertTrue(all("ioc:slow-c2.example" in s["rare"] for s in steps if s["ids"][0] in ids))
+
     def test_unchanged_story_keeps_its_id(self):
         c, _ = hunt_case()
         a = story.payload(c.g, story.stories(c.g))["stories"][0]["id"]
