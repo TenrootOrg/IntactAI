@@ -2377,9 +2377,13 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
         w = hosts[0]
         wt = [lab for lab in order if lab in _host_tactics(findings, w.id)]
         nf = sum(1 for f in dets if w.id in f.asset_ids)
-        focus = (" — the focal point, where activity spanned " + _tac_nouns(wt[:5])) if wt else ""
-        bits.append(f"**{w.label}** ({w.severity}, {nf} distinct detection(s)) is the most affected "
-                    f"system{focus}.")
+        if calm:
+            bits.append(f"**{w.label}** ({w.severity}, {nf} distinct detection(s)) has the most "
+                        f"findings" + (", covering " + _tac_nouns(wt[:5]) if wt else "") + ".")
+        else:
+            focus = (" — the focal point, where activity spanned " + _tac_nouns(wt[:5])) if wt else ""
+            bits.append(f"**{w.label}** ({w.severity}, {nf} distinct detection(s)) is the most affected "
+                        f"system{focus}.")
     if xh and calm:
         bits.append(f"**{len(xh)} finding(s)** involve more than one host. That is often shared "
                     f"admin accounts or tools; check that it is expected.")
@@ -2388,9 +2392,9 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
                     f"evidence the activity spread laterally or shares adversary infrastructure, "
                     f"so this should be treated as an environment-wide event, not single-host alerts.")
     if (crit or high) and verdict["level"] == "corroborated" and calm:
-        bits.append("**Bottom line:** " + ("the critical finding(s) need prompt review. " if crit else "")
-                    + "Start with the items under What to check; if a check cannot explain what was "
-                    "seen, ask the security team for a full investigation.")
+        bits.append("**Bottom line:** start with the items under What to check"
+                    + (", the critical finding(s) first" if crit else "")
+                    + ". If a check cannot explain what was seen, raise it with the security team.")
     elif (crit or high) and verdict["level"] == "corroborated":
         bits.append("**Bottom line:** immediate containment of the priority hosts and a "
                     "deeper forensic review (memory, full timeline) are recommended before "
@@ -2513,6 +2517,33 @@ def _plain(title):
     if t.startswith("burst of"):     # a burst's title lists member rules; one of them is not what it is
         return None
     return next((txt for rx, txt in _PLAIN if _tf_re.search(rx, t)), None)
+
+
+# Machine accounts (NAME$) and Windows' own accounts sign in on every host; naming
+# them as "the user" would send the reader to nobody.
+_BUILTIN_ACCOUNT = _tf_re.compile(r"(\$$|(^|\\)(system|local service|network service|anonymous logon|"
+                                  r"dwm-\d+|umfd-\d+|-)$)", _tf_re.I)
+_INTERACTIVE = {"2", "10", "11", "interactive", "remoteinteractive", "cachedinteractive"}
+
+
+def _main_users(graph) -> dict:
+    """{asset_id: account label} -- the account with the most interactive logons on
+    each host (then the most logons of any kind), built-in and machine accounts
+    left out. A hint for whom to ask, not a claim about who did what."""
+    from collections import Counter
+    acc = {e.id: e for e in graph.by_type("account")}
+    per: dict = {}
+    for r in graph.relationships:
+        e = acc.get(r.src)
+        if r.kind != "authenticated" or e is None:
+            continue
+        lab = (e.label or "").strip()
+        if not lab or _BUILTIN_ACCOUNT.search(lab):
+            continue
+        lt = str((r.attrs or {}).get("logon_type") or "").replace("_", "").replace(" ", "").lower()
+        per.setdefault(r.dst, Counter())[lab] += (1000 if lt in _INTERACTIVE or "interactive" in lt else 0) \
+            + int(e.attrs.get("logon_count") or 1)
+    return {a: c.most_common(1)[0][0] for a, c in per.items()}
 
 
 def _who_to_ask(title, host):
@@ -2689,8 +2720,8 @@ def _bursts_md(graph, findings, limit=3) -> str:
     if not picked:
         return ""
     out = ["## Activity to look at closely\n",
-           "_Several detections close together on a few computers. If nobody on your side was "
-           "working on these computers at that time, treat this as urgent._\n"]
+           "_Several detections close together on a few computers. Worth checking first with "
+           "whoever was working on them at that time._\n"]
     for win, hosts in sorted(picked, key=lambda p: p[0][0][0]):
         a, b = win[0][0], win[-1][0]
         when = f"{a:%Y-%m-%d}, {a:%H:%M}–{b:%H:%M} UTC" if a.date() == b.date() else f"{a:%Y-%m-%d %H:%M} – {b:%Y-%m-%d %H:%M} UTC"
@@ -2724,10 +2755,9 @@ def _recommendations_md(graph, findings, assets) -> str:
     calm = _CALM.get()
     if hot and calm:
         recs.append(("Check first", "Review these hosts first: " + ", ".join(a.label for a in hot)
-                     + ". If a check cannot explain what was seen, ask the security team for a "
-                     "full investigation."
-                     + (" The critical finding(s) on " + ", ".join(a.label for a in crit)
-                        + " need prompt review." if crit else "")))
+                     + "." + (" Start with the critical finding(s) on " + ", ".join(a.label for a in crit)
+                              + "." if crit else "")
+                     + " If a check cannot explain what was seen, raise it with the security team."))
     elif hot:
         recs.append(("Containment", "Isolate the most-affected host(s) from the network "
                      "pending eradication: " + ", ".join(a.label for a in hot) + "."))
@@ -3100,7 +3130,7 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
         own = [f for f in af if f.ts and f.kind != "cross_host"
                and not graph.before_current_name(f)] or [f for f in af if f.ts]
         ts_list = sorted(fmt_ts(f.ts) for f in own)
-        prof.append({"host": a.label, "sev": a.severity,
+        prof.append({"host": a.label, "sev": a.severity, "aid": a.id,
                      "risk": int(a.attrs.get("risk_score") or 0),
                      "tactics": [l for l in order if l in tac], "tac_map": tac,
                      "first": ts_list[0] if ts_list else None, "n": len(_distinct(af))})
@@ -3173,6 +3203,7 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
     else:
         rest = 0
     verbs = _TACTIC_CALM if calm else _TACTIC_VERB
+    users = _main_users(graph) if calm else {}
     for p in chrono:
         when = f"`{p['first']}` — " if p['first'] else ""
         if sev.at_least(p['sev'], "high") or p['risk'] >= 60:    # malicious → full prose
@@ -3182,8 +3213,10 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
         else:                                                    # lower signal → brief
             body = _tac_nouns(p['tactics']) or "lower-severity activity"
         if calm:     # what was seen, then who can say whether it was expected
+            u = users.get(p["aid"])
             out.append(f"- {when}**{p['host']}** ({p['sev']}): {body[:1].upper() + body[1:]} — worth "
-                       f"checking with its user or IT whether this was expected.")
+                       f"checking with its user" + (f" (most logons: {u})" if u else "")
+                       + " or IT whether this was expected.")
         elif sev.at_least(p['sev'], "high") or p['risk'] >= 60:
             out.append(f"- {when}**{p['host']}** ({p['sev']}): the adversary {body}.")
         else:                # a noun list: "the adversary credential theft." had no verb

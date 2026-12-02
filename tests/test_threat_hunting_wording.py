@@ -42,9 +42,19 @@ def graph():
     return g
 
 
-def report(calm):
+def report(calm, g=None):
     with render.calm_wording(calm):
-        return render.report(graph())
+        return render.report(g or graph())
+
+
+def graph_with_logons():
+    """graph(), plus who signs in on H1: a person (interactively) and the machine itself."""
+    g = graph()
+    for acc, lt, n in (("CORP\\dana", "2", 40), ("CORP\\H1$", "3", 900), ("NT AUTHORITY\\SYSTEM", "5", 5000)):
+        g.upsert(schema.Entity(id=f"acct:{acc}", type="account", label=acc, attrs={"logon_count": n}))
+        g.relationships.append(schema.Relationship(f"acct:{acc}", "asset:h1", "authenticated",
+                                                   attrs={"logon_type": lt}))
+    return g
 
 
 class ThreatHuntingWording(unittest.TestCase):
@@ -52,6 +62,17 @@ class ThreatHuntingWording(unittest.TestCase):
         md = report(False)
         self.assertIn("the adversary", md)
         self.assertIn("corroborated attacker activity", md)
+
+    def test_threat_hunting_is_not_alarming_and_names_whom_to_ask(self):
+        """2026-12-01: "treat this as urgent", "the focal point" and "need prompt review"
+        read as an incident; the reader asked for "worth checking with the user X"."""
+        md = report(True, graph_with_logons())
+        for alarm in ("treat this as urgent", "focal point", "prompt review", "full investigation"):
+            self.assertNotIn(alarm, md)
+        self.assertIn("worth checking with its user (most logons: CORP\\dana) or IT", md)
+        self.assertNotIn("H1$", md.split("Activity by host")[-1].split("\n\n")[0])
+        self.assertIn("is the focal point of the compromise", report(False, graph_with_logons()),
+                      "IR keeps its wording")
 
     def test_threat_hunting_never_says_the_adversary(self):
         md = report(True)

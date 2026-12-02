@@ -104,6 +104,17 @@ class TestNeverFusedIsReported(_Base):
         is_stale = bool(self.stale(d) or self.report_stale(d) or d.get("report_dirty"))
         self.assertTrue(is_stale, "is_stale drives the banner — it must be True here")
 
+    def test_opening_a_fresh_case_first_does_not_hide_its_upload(self):
+        """2026-12-01 (case adatum): just opening a new case cached zero
+        graph_counts, which read as "fused before", so its first upload never
+        auto-fused and raised no banner."""
+        d = {"graph_counts": {"hosts": 0, "entities": 0, "links": 0, "findings": 0}}
+        self.assertFalse(NS["_ever_fused"]("case_x", d))
+        self.assertEqual(self.stale(d), ["velociraptor_upload_1"])
+
+    def test_real_counts_still_mean_fused(self):
+        self.assertTrue(NS["_ever_fused"]("case_x", {"graph_counts": {"entities": 5}}))
+
     def test_a_fresh_case_with_no_runs_is_not_stale(self):
         """An empty new case must not nag about nothing."""
         STATE["runs"] = []

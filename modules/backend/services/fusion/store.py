@@ -3230,7 +3230,11 @@ def _ever_fused(case_id, d) -> bool:
     split; the sidecar file itself covers the rest. Any one of them means a fuse
     has happened at least once.
     """
-    if d.get("graph_counts") or d.get("fusion_graph"):
+    # Counts with no entities prove nothing: graph_counts() used to cache zeros for a
+    # case nobody had fused yet (just opening it was enough), and that read as
+    # "fused before" -- its first upload then never auto-fused (case adatum,
+    # 2026-12-01). A real fuse also writes the sidecar, checked below.
+    if (d.get("graph_counts") or {}).get("entities") or d.get("fusion_graph"):
         return True
     try:
         return os.path.exists(_graph_path(case_id))
@@ -4741,6 +4745,8 @@ def graph_counts(case_id) -> dict:
     if not fg.get("entities") and gc:
         return gc
     counts = _counts_from_graph_dict(fg)
+    if not fg:
+        return counts                  # no graph yet: nothing to cache (see _ever_fused)
     try:
         _merge_case_details(case_id, {"graph_counts": {**counts, "rule": _COUNTS_RULE}})
     except Exception:                                # noqa: BLE001 — a cache, never fatal

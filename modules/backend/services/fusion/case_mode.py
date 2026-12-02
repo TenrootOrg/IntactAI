@@ -40,8 +40,10 @@ HUNT_RULE = (
     "at most once, as one question to ask, never as the likely explanation: testing tools "
     "installed earlier on a host are not evidence that later activity was a test. Calm "
     "wording is not a benign verdict -- for a strong item write e.g. 'If nobody on your side "
-    "ran a test on <host> between <start> and <end>, treat this as urgent.' Anything "
-    "critical is still said plainly. In Recommended Next Steps lead with what to check and "
+    "ran a test on <host> between <start> and <end>, raise it with the security team.' "
+    "Anything critical is still said plainly; do not call a host 'the focal point' or say "
+    "something 'needs urgent/prompt' action. When the evidence shows the account signed in "
+    "on that host, name it as the person to ask. In Recommended Next Steps lead with what to check and "
     "whom to ask; containment only as 'if this was not expected'. Say the environment looks "
     "healthy when nothing stands out.")
 

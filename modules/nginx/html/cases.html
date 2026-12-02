@@ -32,7 +32,13 @@
   .run .t{color:var(--info)} .run .h{color:var(--muted)}
   .caseitem{padding:9px 10px;border:1px solid var(--bd);border-radius:7px;margin:6px 0;cursor:pointer;background:var(--panel2)}
   .caseitem:hover{border-color:var(--acc)} .caseitem.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
-  .caseitem .nm{font-weight:600} .caseitem .meta{font-size:11px;color:var(--muted)}
+  .caseitem .nm{font-weight:600;font-size:14px} .caseitem .meta{font-size:11px;color:var(--muted)}
+  /* The active case: an accent edge and a word, not a 6-px dot (2026-12-02). */
+  .caseitem.active{border-left:3px solid var(--acc);padding-left:8px}
+  .actbadge{font-size:10px;font-weight:600;color:var(--acc);border:1px solid var(--acc);border-radius:8px;padding:1px 6px;margin-left:8px;vertical-align:2px}
+  .casesbar{display:flex;align-items:center;gap:8px;margin:14px 0 6px}
+  .casesbar h2{margin:0;flex:1}
+  .casesbar #casefind{width:240px;max-width:45vw;margin:0;padding:4px 9px;font-size:12px}
   .tabs{display:flex;gap:4px;border-bottom:1px solid var(--bd);margin-bottom:14px}
   .tab{padding:8px 14px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent}
   .tab.on{color:var(--tx);border-color:var(--acc)}
@@ -385,11 +391,11 @@
       </form>
     </dialog>
     <p data-needs="write" style="color:var(--muted);font-size:11px;margin-top:8px">Runs you launch (Agentic, Volatile Memory, cloud…) while this case is active are tagged to it automatically. Open it any time to fuse them.</p>
-    <h2 style="display:flex;align-items:center;justify-content:space-between">Cases
+    <div class="casesbar"><h2>Cases</h2>
+      <input id="casefind" type="search" placeholder="Filter cases…" oninput="filterCases()" aria-label="Filter cases"/>
       <button data-needs="write" class="ghost" style="font-size:11px;padding:4px 10px" onclick="document.getElementById('case-import-file').click()" title="Import a case exported from another Intact appliance — watch it on the Workflows page">⬆ Import</button>
-    </h2>
+    </div>
     <input id="case-import-file" type="file" accept=".zip" style="display:none" onchange="importWorkspace(event)"/>
-    <input id="casefind" type="search" placeholder="Find a case…" oninput="filterCases()" style="width:100%;box-sizing:border-box;margin:0 0 8px"/>
     <div id="caselist"></div>
   </div>
   <div class="main" id="main">
@@ -635,8 +641,8 @@ function loadCases(cb){
   api('/api/cases').then(d=>{const cs=d.cases||[]; const active=window.ActiveCase.get();
     $('#caselist').innerHTML=cs.map(c=>{const isAct=c.case_id===active;
       const nm=jsa(c.name||'');
-      return `<div class="caseitem ${sel===c.case_id?'sel':''}" onclick="rowClick('${c.case_id}')">
-      <div class="casehead"><span class="nm">${isAct?'● ':''}${c.restricted?'<span title="Restricted: only the people on its list and the Super-admin see this case">🔒 </span>':''}${esc(c.name||c.case_id)}</span>
+      return `<div class="caseitem ${sel===c.case_id?'sel':''} ${isAct?'active':''}" onclick="rowClick('${c.case_id}')">
+      <div class="casehead"><span class="nm">${c.restricted?'<span title="Restricted: only the people on its list and the Super-admin see this case">🔒 </span>':''}${esc(c.name||c.case_id)}${isAct?'<span class="actbadge" title="Runs you launch now are tagged to this case">Active</span>':''}</span>
         <div class="row" style="gap:6px">
           <button data-needs="write" class="ghost" style="font-size:11px;padding:3px 8px" onclick="event.stopPropagation();cdEdit('${c.case_id}')" title="Status, owner, description, name">${_cdEdit===c.case_id?'close':'edit'}</button>
           ${expBtn(c.case_id)}
@@ -644,7 +650,7 @@ function loadCases(cb){
             :c.is_system?'<span class="defbadge">system</span>'
                        :`<button data-needs="write" class="del" onclick="delWorkspace('${c.case_id}','${nm}',event)">delete</button>`}
         </div></div>
-      <div class="meta">${c.members} run(s)</div>${caseMetaHtml(c)}${_cdEdit===c.case_id?caseEditForm(c):''}</div>`;}).join('')||'<i style="color:var(--muted)">no cases yet</i>';
+      ${caseMetaHtml(c, false, _caseListExtra(c))}${_cdEdit===c.case_id?caseEditForm(c):''}</div>`;}).join('')||'<i style="color:var(--muted)">no cases yet</i>';
     if(_cdEdit) drawCaseAccess();                  // the redraw emptied the access box
     filterCases();
     if(cb)cb();
@@ -1048,7 +1054,15 @@ function _aiCostChip(info, link){
   const tip=(b?`AI spend of this case: ${Math.round(pct)}% of its budget`:'AI spend of this case (no budget set)')+(link?'. Click for the breakdown.':'');
   return `<span style="color:var(--muted)${link?';cursor:pointer':''}" title="${tip}"${link?` onclick="setTab('config')"`:''}>· AI spend <span style="color:${pct>=80?col:'var(--tx)'}">${_usd(info.ai_cost_usd)}</span>${b?` / ${_usd(b)}`:''}${bar}</span>`;
 }
-function caseMetaHtml(info, link){
+// The list's own facts, in the same line as the rest: runs, Collect from, created.
+function _caseListExtra(c){
+  const n=c.members||0, cf=typeof c.collect_from==='string'?c.collect_from:'';
+  const made=c.created_at?String(c.created_at).slice(0,10):'';
+  return `<span style="color:var(--muted)">· ${n} run${n===1?'':'s'}</span>`
+    +(cf?`<span style="color:var(--muted)" title="Collections and imports of this case start from this date">· collect from ${esc(cf)}</span>`:'')
+    +(made?`<span style="color:var(--muted)">· created ${esc(made)}</span>`:'');
+}
+function caseMetaHtml(info, link, extra){
   info=info||{};
   const key=String(info.case_status||'').toLowerCase(), st=CASE_STATUS_LABEL[key]||'Open';
   // Open green, Closed red (QA 2026-11-08: both were the same amber); Contained keeps amber.
@@ -1057,10 +1071,11 @@ function caseMetaHtml(info, link){
   const desc=typeof info.case_description==='string'?info.case_description.trim():'';
   return `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0;font-size:12px">`
     +`<span class="sg-hint" style="border-style:solid;color:${col};border-color:${col}">${esc(st)}</span>`
-    +(own?`<span style="color:var(--muted)">owner: ${esc(own)}</span>`:'')
     +(info.case_mode==='threat_hunting'?`<span class="sg-hint" style="border-style:solid;color:var(--info);border-color:var(--info)" title="Threat Hunting: a routine check, same severities, calm wording">Threat Hunting</span>`
                                   :`<span class="sg-hint" style="border-style:solid;color:var(--muted);border-color:var(--muted)" title="IR: incident response — everything is read as possible compromise">IR</span>`)
-    +`<span style="color:var(--muted)" title="Velociraptor org of this case">org: ${esc(orgName(info.velo_org))}</span>`
+    +(own?`<span style="color:var(--muted)">owner: ${esc(own)}</span>`:'')
+    +`<span style="color:var(--muted)" title="Velociraptor org of this case">${own?'· ':''}org: ${esc(orgName(info.velo_org))}</span>`
+    +(extra||'')
     +_aiCostChip(info, link)
     +(desc?`<span style="color:var(--muted);max-width:560px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(desc)}">— ${esc(desc)}</span>`:'')
     +`</div>`;
