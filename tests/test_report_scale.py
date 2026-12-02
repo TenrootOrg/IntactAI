@@ -127,5 +127,32 @@ class GroupStory(unittest.TestCase):
         self.assertEqual("all 3 steps between 23:03 and 23:46 UTC, on 3 days", R._time_of_day(steps))
 
 
+class NothingLeftOut(unittest.TestCase):
+    """A group of related activity the AI narrative never mentions is listed under it
+    (2026-12-02: the model left an insider's three nights of uploads out of the report)."""
+
+    def graph(self):
+        g = schema.FusionGraph(case_id="t")
+        g.upsert(schema.Entity(id="account:mallory", type="account", label="mallory"))
+        for h in ("HOSTA", "HOSTB"):
+            g.upsert(schema.Entity(id=f"asset:{h}", type="asset", label=h))
+        for k, (h, rule) in enumerate((("HOSTA", "Encoded PowerShell"), ("HOSTB", "Remote Logon"),
+                                        ("HOSTB", "New Service"))):
+            g.findings.append(schema.Finding(
+                id=f"m{k}", title=f"{rule} on {h}", severity="high", confidence="medium", summary=rule,
+                ts=f"2026-01-0{k + 1}T02:00:00Z", mitre=[], entity_ids=["account:mallory"],
+                asset_ids=[f"asset:{h}"], kind="single"))
+        return g
+
+    def test_an_unmentioned_group_is_listed(self):
+        md = R.uncovered_groups_md(self.graph(), "The case shows routine activity on other machines.")
+        self.assertIn("## Also worth a look", md)
+        self.assertIn("HOSTA", md)
+        self.assertIn("mallory", md)
+
+    def test_a_mentioned_group_is_not_repeated(self):
+        self.assertEqual("", R.uncovered_groups_md(self.graph(), "HOSTA and HOSTB share the account mallory."))
+
+
 if __name__ == "__main__":
     unittest.main()

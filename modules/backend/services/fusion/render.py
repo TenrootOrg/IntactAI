@@ -3916,6 +3916,50 @@ def campaign_candidates(groups) -> list:
     return out
 
 
+def _group_line(graph, z) -> str:
+    """One group of related activity as a bullet: what, where, since when and WHY."""
+    hs = z.get("host_labels") or []
+    tt = z.get("top_titles") or ["activity"]
+    # A real rule name over a "Burst of 3 detections in 2 min — A, B, C …" composite.
+    what = _cut(next((t for t in tt if not t.startswith("Burst of")),
+                     re.sub(r"^Burst of \d+ detections[^—]*—\s*", "", tt[0])), 90)
+    where = ", ".join(hs[:3]) + (f" (+{len(hs) - 3})" if len(hs) > 3 else "")
+    why = "; ".join(([z["pattern"]] if z.get("pattern") else [])
+                    + ([f"rare {', '.join(z['rare_links'])} moving between these hosts"]
+                       if z.get("rare_links") else [])
+                    + ([f"new host{'s' if len(z['new_hosts']) > 1 else ''} {', '.join(z['new_hosts'][:3])}"
+                        + (f" (+{len(z['new_hosts']) - 3})" if len(z['new_hosts']) > 3 else "")]
+                       if z.get("new_hosts") else [])
+                    + ([f"linked by {', '.join(_other)}"] if (_other := [
+                        l for l in (z.get("links") or [])
+                        if l.split(" (")[0] not in {r.split(" (")[0] for r in (z.get("rare_links") or [])}]) else []))
+    if z.get("rare_repeat"):
+        why = "; ".join([f"rare {', '.join(z['rare_repeat'])} coming back"] + ([why] if why else []))
+    tod = _time_of_day(_group_steps(graph, z.get("finding_ids") or []))
+    if tod:
+        why = "; ".join(([why] if why else []) + [tod])
+    return (f"- **{what}** on {len(hs)} host{'' if len(hs) == 1 else 's'} ({where}) from "
+            f"{str(z['window']['start'])[:10]} — {why}.")
+
+
+def uncovered_groups_md(graph, narrative, *, window=None, min_severity="informational", limit=6) -> str:
+    """The groups of related activity the AI narrative never mentions, listed anyway: the
+    model was handed an insider's three nights of uploads and left them out of the report
+    (anonymised-case simulation, 2026-12-02). A group counts as covered when the narrative
+    names one of its hosts. "" when every group is covered, or without episodes."""
+    if not episodes_on() or not narrative:
+        return ""
+    low = narrative.lower()
+    miss = [z for z in linked_groups(graph, window=window, min_severity=min_severity, limit=limit)
+            if (z.get("rare_links") or z.get("rare_repeat") or z.get("pattern"))
+            and not any(h.lower() in low for h in (z.get("host_labels") or []))]
+    if not miss:
+        return ""
+    return ("## Also worth a look\n\n_Related activity the narrative above does not discuss — "
+            "listed from the case data so none of it is missed. Each is worth one question._\n\n"
+            + "\n".join(_group_line(graph, z) for z in miss) + "\n")
+
+
 def _groups_md(graph, *, window=None, min_severity="informational", limit=3) -> str:
     """The first screen's "what belongs together": the top episodes spanning hosts, each
     with WHY (shared rare account / indicator, a push). The offline first screen named
@@ -3923,30 +3967,8 @@ def _groups_md(graph, *, window=None, min_severity="informational", limit=3) -> 
     lacked the critical / tool-name words "What to check" picks on (2026-12-02 simulations)."""
     if not episodes_on():
         return ""
-    rows = []
-    for z in linked_groups(graph, window=window, min_severity=min_severity, limit=limit):
-        hs = z.get("host_labels") or []
-        tt = z.get("top_titles") or ["activity"]
-        # A real rule name over a "Burst of 3 detections in 2 min — A, B, C …" composite.
-        what = _cut(next((t for t in tt if not t.startswith("Burst of")),
-                         re.sub(r"^Burst of \d+ detections[^—]*—\s*", "", tt[0])), 90)
-        where = ", ".join(hs[:3]) + (f" (+{len(hs) - 3})" if len(hs) > 3 else "")
-        why = "; ".join(([z["pattern"]] if z.get("pattern") else [])
-                        + ([f"rare {', '.join(z['rare_links'])} moving between these hosts"]
-                           if z.get("rare_links") else [])
-                        + ([f"new host{'s' if len(z['new_hosts']) > 1 else ''} {', '.join(z['new_hosts'][:3])}"
-                            + (f" (+{len(z['new_hosts']) - 3})" if len(z['new_hosts']) > 3 else "")]
-                           if z.get("new_hosts") else [])
-                        + ([f"linked by {', '.join(_other)}"] if (_other := [
-                            l for l in (z.get("links") or [])
-                            if l.split(" (")[0] not in {r.split(" (")[0] for r in (z.get("rare_links") or [])}]) else []))
-        if z.get("rare_repeat"):
-            why = "; ".join([f"rare {', '.join(z['rare_repeat'])} coming back"] + ([why] if why else []))
-        tod = _time_of_day(_group_steps(graph, z.get("finding_ids") or []))
-        if tod:
-            why = "; ".join(([why] if why else []) + [tod])
-        rows.append(f"- **{what}** on {len(hs)} host{'' if len(hs) == 1 else 's'} ({where}) from "
-                    f"{str(z['window']['start'])[:10]} — {why}.")
+    rows = [_group_line(graph, z) for z in linked_groups(graph, window=window, min_severity=min_severity,
+                                                          limit=limit)]
     if not rows:
         return ""
     head = ("**Activity that belongs together** (worth one question each):" if _CALM.get()

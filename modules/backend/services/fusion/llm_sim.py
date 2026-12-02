@@ -2684,7 +2684,9 @@ def generate_report(graph, *, window=None, min_severity="informational",
                            "activity that STARTS late in the case, with a destination or account first "
                            "seen then (archive, then transfer), is a person -- say so; `rare_repeat` = a rare account / indicator coming back on "
                            "several days, even on one host (an insider returning to the same upload "
-                           "site); `may_relate_to` = other groups whose NEW accounts / hosts / "
+                           "site). COVER EVERY GROUP that has rare_links, rare_repeat, a pattern or a time_of_day: "
+                           "each gets either a finding or one line saying why it looks benign -- a group "
+                           "left out is a lead nobody checks; `may_relate_to` = other groups whose NEW accounts / hosts / "
                            "infrastructure first appeared within 30 days of this one's -- no shared "
                            "entity, so say they may be one campaign and what would confirm it (a shared "
                            "account, source address or tool). Put groups with "
@@ -2880,9 +2882,13 @@ def generate_report(graph, *, window=None, min_severity="informational",
                              + "\n\n" + narrative)
             # Real values throughout: masking protected the data only in transit to
             # the LLM; the operator's report is reverted (narrative) + never-masked facts.
+            # Nothing the model left out goes missing: groups of related activity its
+            # narrative never mentions are listed under it, from the case data.
+            _uncov = render.uncovered_groups_md(graph, narrative, window=window, min_severity=min_severity)
             md = (f"# Incident Case Report — {case_name}\n\n"
                   f"{render.report_header(graph, window=window, min_severity=min_severity)}\n\n"
                   f"{narrative}\n\n"
+                  + (f"{_uncov}\n" if _uncov else "")
                   + gnote + tfnote
                   + (heatmap + "\n" if heatmap else "")
                   + f"{facts}"
