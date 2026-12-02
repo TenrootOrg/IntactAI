@@ -86,18 +86,20 @@ class SuggestDispositions(unittest.TestCase):
         self.assertEqual(line[3].count(";"), 4)                       # five names
         self.assertTrue(line[3].endswith("… +7 more — see the Timeline"))
 
-    def test_only_unjudged_changed_findings_are_asked(self):
-        a, b, c, e = _f("a"), _f("b", occ=3), _f("c"), _f("e", kind="dispositioned")
+    def test_each_finding_is_asked_once_even_after_it_grows(self):
+        a, b, c, e, n_ = _f("a"), _f("b", occ=3), _f("c"), _f("e", kind="dispositioned"), _f("n")
         d = {"timeline_validations": [{"finding_id": "c", "status": "known"}],
              "decision_suggestions": {"a": {"wm": a.watermark(), "label": "known"},
-                                 "b": {"wm": "1|old", "label": "known"},
+                                 "b": {"wm": "1|old", "label": "known", "confidence": 0.9},
                                  "gone": {"wm": "1|x", "label": "known"}}}
-        n, asked, written = self.run_pass(d, [a, b, c, e], {"b": _ans("true_positive")})
-        self.assertEqual(asked, ["b"])          # a unchanged, c judged, e dispositioned
-        self.assertEqual(written["b"]["label"], "true_positive")
-        self.assertEqual(written["b"]["wm"], b.watermark())
+        n, asked, written = self.run_pass(d, [a, b, c, e, n_], {"n": _ans("true_positive")})
+        self.assertEqual(asked, ["n"])          # b grew since it was asked: not asked again
+        self.assertEqual(written["n"]["label"], "true_positive")
+        self.assertEqual(written["b"]["wm"], "1|old", "the stamp of what the model saw")
         self.assertIn("a", written)
-        self.assertNotIn("gone", written)       # findings that vanished are dropped
+        self.assertIn("gone", written, "absent from this graph (a host excluded): kept, never re-asked")
+        self.assertEqual("known", dm.suggestion_for(written, "b", b.watermark())["label"],
+                         "its chip still shows after the finding grew")
 
     def test_a_row_judged_part_by_part_is_not_asked_and_its_notice_knows_its_parts(self):
         judged, open_ = _f("j"), _f("o")
@@ -146,12 +148,12 @@ class Notice(unittest.TestCase):
 
 
 class SuggestionFor(unittest.TestCase):
-    def test_stale_unsure_or_absent_gives_no_chip(self):
+    def test_unsure_or_absent_gives_no_chip_and_growth_keeps_it(self):
         s = {"f": {"wm": "2|t", "label": "known", "p": 0.93, "confidence": 0.9}}
         with mock.patch.object(dm, "min_confidence", return_value=0.8):
             # the chip shows the number it is gated on (confidence), not p
             self.assertEqual(dm.suggestion_for(s, "f", "2|t"), {"label": "known", "p": 0.9})
-            self.assertIsNone(dm.suggestion_for(s, "f", "3|t"))
+            self.assertEqual(dm.suggestion_for(s, "f", "3|t")["label"], "known")   # asked once
             self.assertIsNone(dm.suggestion_for(s, "x", "2|t"))
         with mock.patch.object(dm, "min_confidence", return_value=0.95):
             self.assertIsNone(dm.suggestion_for(s, "f", "2|t"))

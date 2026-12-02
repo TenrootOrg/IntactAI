@@ -43,6 +43,11 @@ phases:
   hub_host_share: 0.2         # max(hub_min_hosts, share x hosts) links nothing: it is everywhere
   episode_max_series: 30      # a bigger episode is split (per host, then at its widest time gap)
   lone_join_days: 30          # a one-rule group joins its host's episode only this close to it
+  # AI report only: episodes beyond the main phases are sent in batches, each filled to
+  # batch_fill of one call's budget, at most further_max_batches calls; the rest are
+  # listed as not reviewed (never dropped).
+  batch_fill: 0.85
+  further_max_batches: 8
 
 entity_rules:
 

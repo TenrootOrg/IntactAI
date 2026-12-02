@@ -2280,6 +2280,159 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
     return results
 
 
+FURTHER_SYSTEM_PROMPT = (
+    "You review the episodes of a digital-forensics case that the report's main phases do "
+    "not cover. `main_phases` names those phases (P1, P2, ...); `episodes` (E1, E2, ...) are "
+    "the ones to review, each with its window, hosts and one row per detection rule; "
+    "`links` lists accounts, addresses and files shared between phases and episodes -- the "
+    "ONLY evidence that two of them are related.\n"
+    "Write one Markdown bullet per episode that deserves attention, starting with its id in "
+    "bold, e.g. `- **E4** ...`: what happened in plain words, whether it looks routine or "
+    "worth checking, and -- only where `links` says so -- which phase or episode it is tied "
+    "to and through what. Never skip an episode with a critical row. Group routine episodes "
+    "into one closing bullet that lists their ids. Use only ids that appear in the data. "
+    "No headings, no introduction, no summary.")
+_ID_RE = re.compile(r"\b[EP]\d+\b")
+
+
+def _further_review(graph, zt, *, window, min_severity, bc, run_id, max_output_tokens,
+                    mask, master_prompt, should_continue=None) -> dict:
+    """Every episode the main phases leave out, read by the model in batches that fill
+    each call's budget -- instead of a one-line total nobody read (a 69-host case: 196
+    episodes). Relations across batches travel as `links` (render.episode_links, from
+    the graph), and a line citing an id that does not exist is dropped before anyone
+    sees it. Returns {"texts", "reviewed", "total", "not_reviewed", "failed"}."""
+    import concurrent.futures as _cf
+    cfg = render.phase_cfg()
+    eps = render.further_episodes(graph, zt, window=window, min_severity=min_severity)
+    out = {"texts": [], "reviewed": 0, "total": len(eps), "not_reviewed": [], "failed": [], "key": {}}
+    if not eps:
+        return out
+    main = [{"id": f"P{z['n']}", "window": [str((z.get('window') or {}).get('start') or '')[:16],
+                                             str((z.get('window') or {}).get('end') or '')[:16]],
+             "hosts": (z.get("host_labels") or [])[:8]} for z in render.analysable(zt)]
+    groups = {f"P{z['n']}": z.get("finding_ids") or [] for z in render.analysable(zt)}
+    groups.update({f"E{k + 1}": ids for k, (_z, ids) in enumerate(eps)})
+    links = render.episode_links(graph, groups)
+    sys_p = FURTHER_SYSTEM_PROMPT + "\n\n" + READABILITY_RULE
+    if master_prompt:
+        sys_p = ("## OPERATOR CONTEXT — treat as ground truth:\n"
+                 f"{_mask_human(master_prompt.strip(), mask)}\n\n---\n\n") + sys_p
+    if mask:
+        sys_p = _MASK_IDENTITY_LEGEND + sys_p
+    # Greedy packing, most important first (further_episodes' order): each batch is filled
+    # to batch_fill of the call's budget; what no batch can take is listed, not dropped.
+    room = int(bc * cfg["batch_fill"]) - len(sys_p) - len(json.dumps(main))
+    keep = max(0, int(cfg["further_max_batches"]))
+    ids_all = [f"E{k + 1}" for k in range(len(eps))]
+    if room < 1500:
+        # The instructions alone nearly fill this model's window (a floor here made an
+        # 8k model's calls overflow): say so instead of sending what cannot fit.
+        out["not_reviewed"] = ids_all
+        _case_event(run_id, "Report · further activity — not reviewed", "info",
+                    f"{len(eps)} episode(s) outside the phases; this model's window is too small "
+                    "to review them -- their detections are in the Timeline")
+        return out
+    # Rules per episode scale with the room all allowed calls have (~200 chars a rule): a
+    # big window gets every rule, a small one the worst few -- never one episode a call.
+    per = max(3, min(40, (room * max(1, keep)) // (200 * len(eps))))
+    by = {f.id: f for f in graph.findings}
+    recs = []
+    for eid, (z, ids) in zip(ids_all, eps):
+        r = render.episode_record(graph, eid, z, ids, max_rules=per, by=by)
+        while len(json.dumps(r)) > room and len(r["rules"]) > 1:   # one episode always fits
+            r = render.episode_record(graph, eid, z, ids, max_rules=len(r["rules"]) // 2, by=by)
+        recs.append(r)
+    # The key the report prints, so "E17" names a window and hosts the reader can open.
+    out["key"] = {r["id"]: {"window": r["window"], "hosts": r["hosts"], "rules": len(r["rules"])
+                            + r.get("more_rules", 0)} for r in recs}
+    batches, cur, size = [], [], 0
+    for r in recs:
+        n = len(json.dumps(r)) + 2
+        if cur and size + n > room:
+            batches.append(cur)
+            cur, size = [], 0
+        cur.append(r)
+        size += n
+    if cur:
+        batches.append(cur)
+    out["not_reviewed"] = [r["id"] for b in batches[keep:] for r in b]
+    batches = batches[:keep]
+    if not batches:
+        return out
+    known = {"P" + str(z["n"]) for z in render.analysable(zt)} | {r["id"] for r in recs}
+
+    def _one(b):
+        ids = {r["id"] for r in b}
+        mine = [l for l in links if ids & set(l["in"])]
+        # The links budget is what is left; the episodes always go whole.
+        while mine and len(json.dumps({"links": mine})) > max(0, room - sum(len(json.dumps(r)) for r in b)):
+            mine = mine[:len(mine) // 2]
+        body = json.dumps({"main_phases": main, "episodes": b, "links": mine})
+        if mask:
+            body = _apply_mask(body, mask)
+        if should_continue and not should_continue():
+            raise GenerationStopped()
+        txt = _with_deadline(lambda: _real_llm(sys_p, body, run_id=run_id, purpose="report",
+                                               max_output_tokens=max_output_tokens,
+                                               reasoning_effort="low"),
+                             _phase_deadline(), "further")
+        if not (txt or "").strip():
+            raise LLMUnavailable("empty_reply")
+        # A line naming an id that is not in the data is the model's invention: dropped.
+        return "\n".join(l for l in txt.strip().splitlines()
+                         if set(_ID_RE.findall(l)) <= known), len(b)
+
+    _case_event(run_id, "Report · further activity — sending", "info",
+                f"{sum(len(b) for b in batches)} of {len(recs)} episode(s) outside the phases, "
+                f"in {len(batches)} call(s)" + (f"; {len(out['not_reviewed'])} beyond the "
+                                                 f"{keep}-call limit are listed, not reviewed"
+                                                 if out["not_reviewed"] else ""))
+    texts = {}
+    with _cf.ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+        futs = {pool.submit(_one, b): k for k, b in enumerate(batches)}
+        for fut in _cf.as_completed(futs):
+            k = futs[fut]
+            try:
+                texts[k], n = fut.result()
+                out["reviewed"] += n
+            except GenerationStopped:
+                raise
+            except Exception as e:                       # noqa: BLE001 -- the phases stand
+                out["failed"] += [r["id"] for r in batches[k]]
+                _case_event(run_id, "Report · further activity — a batch failed", "warning",
+                            f"{_llm_reason_text(_classify_llm_error(e))[0]} "
+                            f"{len(batches[k])} episode(s) not reviewed; the rest of the report is unaffected.")
+            _note_progress(run_id)      # each batch is progress: the watchdog must not write it off
+    # Batch order, not finish order: batch 1 holds the criticals.
+    out["texts"] = [texts[k] for k in sorted(texts)]
+    return out
+
+
+def further_md(rev, mask=None) -> str:
+    """The batched review as its own section, after the phases."""
+    if not rev or not rev.get("total"):
+        return ""
+    parts = ["## Further activity — outside the phases\n",
+             f"_{rev['total']} smaller episode(s) fall outside the phases above; the AI model "
+             f"reviewed {rev['reviewed']}. Ids: P = phase, E = episode._\n"]
+    texts = [_revert_mask(t, mask) for t in rev["texts"] if t.strip()]
+    parts += texts
+    rest = rev.get("not_reviewed", []) + rev.get("failed", [])
+    if rest:
+        parts.append(f"\n_Not reviewed by the model ({len(rest)}) — their detections are in the "
+                     "Timeline; each is in the key below._")
+    # The key: every id the review names or leaves out, with its window and hosts.
+    key = rev.get("key") or {}
+    named = set(_ID_RE.findall("\n".join(texts))) | set(rest)
+    rows = [f"| {i} | {w['window'][0]} → {w['window'][1]} | {', '.join(w['hosts'][:4])}"
+            f"{' …' if len(w['hosts']) > 4 else ''} | {w['rules']} |"
+            for i, w in key.items() if i in named]
+    if rows:
+        parts += ["", "| Episode | Window (UTC) | Hosts | Rules |", "|---|---|---|---|"] + rows
+    return "\n".join(parts) + "\n"
+
+
 def generate_report(graph, *, window=None, min_severity="informational",
                     initial_access=None, case_name="Case", run_id=None,
                     audience="both", language="en", master_prompt=None, mask=None,
@@ -2352,6 +2505,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
             # synthesised -- instead of one call trying to narrate everything, which
             # measured live returned an empty narrative on a 258K-token payload.
             _zt, _phase_out, _mode = [], {}, grouping     # None: the box's phases.engine
+            _further = {"texts": [], "reviewed": 0, "total": 0, "not_reviewed": [], "failed": []}
             if altitude == "macro":
                 if should_continue and not should_continue():
                     raise GenerationStopped()     # stopped before any phase was sent
@@ -2382,6 +2536,21 @@ def generate_report(graph, *, window=None, min_severity="informational",
                                 "offline from the case evidence. "
                                 + (_phase_out.get(_failed[0]["n"]) or {}).get("error", ""))
                     raise (_phase_out.get(_failed[0]["n"]) or {}).get("exc") or LLMUnavailable("llm_error")
+                # Not after a definite failure (key rejected, no credit): the phases
+                # already stopped sending for it, and 8 more calls would only fail the same way.
+                _codes = {_classify_llm_error(r["exc"]) for r in _phase_out.values() if r.get("exc")}
+                if not any(c not in _PHASE_RETRYABLE and c != "model_refused" for c in _codes):
+                    try:
+                        _further = _further_review(
+                            graph, _zt, window=window, min_severity=min_severity, bc=bc,
+                            run_id=run_id, max_output_tokens=max_output_tokens, mask=mask,
+                            master_prompt=master_prompt, should_continue=should_continue)
+                    except GenerationStopped:
+                        raise
+                    except Exception as _fe:             # noqa: BLE001 -- keep the paid-for phases
+                        _case_event(run_id, "Report · further activity skipped", "warning",
+                                    f"{type(_fe).__name__}: the phases are kept; the episodes "
+                                    "outside them are in the Timeline")
                 _outside = render.outside_phases(graph, _zt, window=window,
                                                  min_severity=min_severity)
                 payload = {"case_totals": payload.get("scope", {}),
@@ -2398,6 +2567,9 @@ def generate_report(graph, *, window=None, min_severity="informational",
                            # synthesis cannot mention it, and 40% of the case went
                            # unnarrated on a live run.
                            "outside_phases": render.outside_phases_digest(graph, _outside),
+                           # The model's own review of every episode outside the phases.
+                           **({"further_episodes_review": _further["texts"]}
+                              if _further["texts"] else {}),
                            **({"key_finding_details": _crit} if _crit else {}),
                            **_analyst}
                 payload_str = json.dumps(_with_decoded(payload))
@@ -2408,7 +2580,8 @@ def generate_report(graph, *, window=None, min_severity="informational",
                     # "Mark these hosts as known" came back Person1. Skip just those
                     # values; the evidence and analyst context beside them are read.
                     mask._ner_skip = {_apply_mask(b, mask, ner=False) for b in
-                                      ((_phase_out.get(z["n"]) or {}).get("masked_body") for z in render.analysable(_zt))
+                                      [(_phase_out.get(z["n"]) or {}).get("masked_body") for z in render.analysable(_zt)]
+                                      + _further["texts"]
                                       if b}
                     try:
                         payload_str = _apply_mask(payload_str, mask)
@@ -2431,6 +2604,11 @@ def generate_report(graph, *, window=None, min_severity="informational",
                     pass
             if estimates:
                 system = system + "\n\n" + ESTIMATES_RULE
+            if _further["texts"]:
+                system += ("\n\n`further_episodes_review` is the model's review of the smaller "
+                           "episodes outside the phases (E1, E2, ...). Mention any that is tied to a "
+                           "phase or looks worth checking; the report prints that review in full, "
+                           "so do not repeat it.")
             if master_prompt:
                 system = ("## OPERATOR CONTEXT (from interactive validation) — treat as "
                           "ground truth; apply the removals/focus described:\n"
@@ -2586,6 +2764,9 @@ def generate_report(graph, *, window=None, min_severity="informational",
                     parts.append(render.phase_section_md(graph, z, body, name=nm,
                                                          min_severity=min_severity,
                                                          eff_detail=eff_detail))
+                _fmd = further_md(_further, mask)
+                if _fmd:
+                    parts.append(_fmd)
                 # after the loop: the table names each phase exactly as its heading does
                 parts[4] = render.phases_at_a_glance_md(_zt, _names)
                 # The old "Suspicious Timeframes & Clusters" table is NOT appended:

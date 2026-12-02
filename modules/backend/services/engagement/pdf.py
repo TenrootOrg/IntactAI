@@ -112,6 +112,8 @@ _META_RE = re.compile(
 )
 _CUSTOMER_RE = re.compile(r'^\*\*Prepared for:\*\*\s+(?P<customer>.+?)\s*$', re.MULTILINE)
 _SEVERITY_RE = re.compile(r'^\*\*Severity Summary:\*\*\s+(?P<severity>.+?)\s*$', re.MULTILINE)
+_OWNER_RE = re.compile(r'^\*\*Case owner:\*\*\s+(?P<v>.+?)\s*$', re.MULTILINE)
+_PRODUCT_RE = re.compile(r'^\*\*Intact\.AI version:\*\*\s+(?P<v>.+?)\s*$', re.MULTILINE)
 
 
 def _extract_cover_meta(md: str) -> dict:
@@ -125,7 +127,13 @@ def _extract_cover_meta(md: str) -> dict:
         'generated': datetime.now().strftime('%Y-%m-%d %H:%M UTC'),
         'customer': '',
         'severity': '',
+        'owner': '',
+        'product_version': '',
     }
+    for key, rx in (('owner', _OWNER_RE), ('product_version', _PRODUCT_RE)):
+        m = rx.search(md)
+        if m:
+            out[key] = m.group('v').strip()
     m = _TITLE_RE.search(md)
     if m:
         out['name'] = m.group('name').strip()
@@ -641,7 +649,9 @@ def _build_html(md_body: str, meta: dict, source_run_id: str, customer_logo: str
       <div class="meta-row"><div class="meta-label">Version</div><div class="meta-value">v{meta['version']}</div></div>
       <div class="meta-row"><div class="meta-label">Generated</div><div class="meta-value">{_html_escape(meta['generated'])}</div></div>
       <div class="meta-row"><div class="meta-label">Engagement ID</div><div class="meta-value"><code>{_html_escape(source_run_id)}</code></div></div>
+      {f'<div class="meta-row"><div class="meta-label">Case owner</div><div class="meta-value">{_html_escape(meta["owner"])}</div></div>' if meta.get('owner') else ''}
       <div class="meta-row"><div class="meta-label">Prepared by</div><div class="meta-value">Tenroot · Intact.AI Engagement Builder</div></div>
+      {f'<div class="meta-row"><div class="meta-label">Intact.AI version</div><div class="meta-value">{_html_escape(meta["product_version"])}</div></div>' if meta.get('product_version') else ''}
     </div>
     <div class="footer-line">
       <span>Confidential — handle per TLP marking above.</span>

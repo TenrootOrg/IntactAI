@@ -809,8 +809,13 @@ NOTICE_NAMES = 5          # findings named in the Log's "not reviewed yet" line
 
 
 def suggest_dispositions(case_id, d, g) -> int:
-    """Ask about every unreviewed finding whose occurrences changed since the
-    last ask. Returns how many findings were asked about."""
+    """Ask about every unreviewed finding not asked before. Returns how many were asked.
+
+    ONCE per finding: its id is a hash of what it is, so a re-fuse or more data from
+    another module keeps the id and the answer. Asking again whenever its hit count
+    moved spent a call per grown finding on every fuse for the same verdict ("should
+    only be once even if refused or inserting more data", 2026-12-02). `wm` stays as
+    the stamp of what the model saw. A new model (cached() by provider) asks afresh."""
     have = cached(d, "suggestions")
     validated = {v.get("finding_id") for v in (d.get("timeline_validations") or [])}
     from .correlate import _part_ids
@@ -818,7 +823,7 @@ def suggest_dispositions(case_id, d, g) -> int:
     # part was still asked about, and still listed as "not reviewed yet").
     todo = [f for f in g.findings
             if not (set(f.ids() + _part_ids(f)) & validated) and f.kind != "dispositioned"
-            and (have.get(f.id) or {}).get("wm") != f.watermark()]
+            and f.id not in have]
     new = dict(have)
     if todo:
         mask = mask_for(d, g)
@@ -844,8 +849,10 @@ def suggest_dispositions(case_id, d, g) -> int:
                            " — the rest were answered; these are asked about again on the next fuse")
     # No early return when nothing changed: the notice below must still be built
     # (a case suggested before the notice existed, or a changed threshold).
+    # Answers of findings absent from THIS graph are kept: a host excluded or a window
+    # narrowed and then restored must not be asked again (asked once). Only a model
+    # change (cached()) clears them.
     live = {f.id for f in g.findings}
-    new = {k: v for k, v in new.items() if k in live}      # findings that vanished
     # The notice: findings the model is sure are malicious and nobody has reviewed.
     # Stored with titles so the case payload can show it without the graph.
     floor = min_confidence()
@@ -859,7 +866,7 @@ def suggest_dispositions(case_id, d, g) -> int:
     notice = [{"id": k, "title": title[k], "detection": det[k], "aliases": alias.get(k) or [],
                **({"parts": parts[k]} if parts.get(k) else {})}
               for k, v in new.items()
-              if v.get("label") == "true_positive" and v.get("confidence", 0) >= floor]
+              if k in live and v.get("label") == "true_positive" and v.get("confidence", 0) >= floor]
     fresh = [n for n in notice if n["id"] in {f.id for f in todo}]
     if new != have or notice != (cached(d, "notice") or []):
         _save(case_id, suggestions=new, notice=notice)
@@ -880,9 +887,10 @@ def suggest_dispositions(case_id, d, g) -> int:
 
 
 def suggestion_for(d_suggestions, fid, wm):
-    """The chip for one Timeline row, or None (stale, unsure, or absent)."""
+    """The chip for one Timeline row, or None (unsure or absent). `wm` is unused since
+    verdicts are asked once per finding; kept so callers need not change."""
     s = (d_suggestions or {}).get(fid)
-    if not s or s.get("wm") != wm or s.get("confidence", 0) < min_confidence():
+    if not s or s.get("confidence", 0) < min_confidence():
         return None
     # Show the number the chip is gated on. It showed the label's probability
     # while gating on the model's confidence, so a "74%" chip appeared under an 80% floor.
@@ -1430,6 +1438,25 @@ def wait_idle(case_id, timeout) -> bool:
         if time.monotonic() >= end:
             return False
         time.sleep(0.25)
+
+
+def finding_estimates(d, g) -> dict:
+    """{finding id: {"label", "p"}} for the report's own ordering and lines: the valid
+    chips (above the floor) of findings no analyst has decided. {} when the decision
+    model's report or disposition use is off -- an air-gapped box, or LLM only."""
+    if not (enabled("report") and enabled("disposition")):
+        return {}
+    from .correlate import _part_ids
+    done = {v.get("finding_id") for v in (d.get("timeline_validations") or [])}
+    sug = cached(d, "suggestions")
+    out = {}
+    for f in g.findings:
+        if (set(f.ids() + _part_ids(f)) & done) or f.kind == "dispositioned":
+            continue
+        s = suggestion_for(sug, f.id, f.watermark())
+        if s:
+            out[f.id] = s
+    return out
 
 
 def report_estimates(case_id, d, g) -> dict:

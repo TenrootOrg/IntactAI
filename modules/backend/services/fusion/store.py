@@ -2901,7 +2901,8 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                              args=(case_id, f"{_model_label(_mdl)} ({_prov})", _hb_stop),
                              kwargs={"write_off": False}, daemon=True).start()
         try:
-            with render.calm_wording(_mode.of(d) == _mode.HUNT):
+            with render.calm_wording(_mode.of(d) == _mode.HUNT), \
+                    render.estimates(_finding_estimates(case_id, _d_est, gr)):
                 report = llm_sim.generate_report(
                     gr, estimates=_decision_estimates(case_id, _d_est, gr, _narrate, waited=_dm_waited),
                     window=_rwindow, min_severity=min_sev,
@@ -3103,6 +3104,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                            "the previous graph and case state are kept")
     report = _with_evidence(case_id, report, d)
     if _report_is_new:
+        report = _with_stamp(report, d)     # a reused report keeps the release that wrote it
         try:
             _rh.archive(case_id, report, _gen_scope, _scope_label(get_case(case_id) or d, _gen_scope))
         except Exception as e:                               # noqa: BLE001 — history, never a failed fuse
@@ -3478,6 +3480,18 @@ def view_graph(case_id, d=None, *, scoped=True) -> FusionGraph:
     return g
 
 
+def _with_stamp(report, d) -> str:
+    """Who owns the case and which release wrote this report, under its title: a
+    report passed around on its own said neither (2026-12-02)."""
+    if not (report or "").strip() or "Intact.AI version" in report[:600]:
+        return report          # no report yet stays empty: a stamped stub read as a report
+    from .case_bundle import display_version
+    own = str((d or {}).get("case_owner") or "").strip()
+    line = (f"_Case owner: {own} · " if own else "_") + f"Intact.AI version: {display_version()}_\n"
+    head, nl, rest = report.partition("\n")
+    return f"{head}\n\n{line}{rest}" if head.startswith("# ") and nl else f"{line}\n{report}"
+
+
 def _with_evidence(case_id, report, d) -> str:
     """The report with its "Evidence attached to this case" section (built
     deterministically — see case_files.with_evidence)."""
@@ -3494,6 +3508,17 @@ def _with_evidence(case_id, report, d) -> str:
     except Exception as e:                                   # noqa: BLE001 — never lose a report over it
         print(f"[FUSION] evidence section not added for {case_id}: {e}", flush=True)
         return report
+
+
+def _finding_estimates(case_id, d, g) -> dict:
+    """The per-finding estimates the report orders by -- offline too, from what the
+    decision model already answered (asked once per finding, so no new spend here)."""
+    try:
+        from . import decision_model as dm
+        return dm.finding_estimates(d, g)
+    except Exception as e:                                   # noqa: BLE001 — never a failed report
+        print(f"[FUSION] finding estimates skipped for {case_id}: {e}", flush=True)
+        return {}
 
 
 def _decision_estimates(case_id, d, g, narrating, waited=None) -> dict:
@@ -5360,7 +5385,8 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
     _set_report_phase(case_id, gen_id, "narrative" if will_narrate else "writing")
     _estimates = _decision_estimates(case_id, d, gv, will_narrate, waited=_dm_wait)
     try:
-        with render.calm_wording(_mode.of(d) == _mode.HUNT):
+        with render.calm_wording(_mode.of(d) == _mode.HUNT), \
+                render.estimates(_finding_estimates(case_id, d, gv)):
             report = llm_sim.generate_report(
                 gv, estimates=_estimates, window=window, min_severity=min_sev,
                 initial_access=d.get("initial_access_estimate"), case_name=d.get("name", "Case"),
@@ -5434,7 +5460,7 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
     # "now generating the advisory" reads as the advisory's elapsed and is wrong
     # by however long the narrative took -- measured on a live case: the banner
     # said the advisory was 13 minutes in when it had been running for two.
-    report = _with_evidence(case_id, report, d)
+    report = _with_stamp(_with_evidence(case_id, report, d), d)
     _narrative_patch = {"report_md": report, "report_dirty": False,
                         # What this report was written FROM, for its own scope. The
                         # run-based "new data is not in this report" check could
@@ -5544,6 +5570,7 @@ def engagement_markdown(case_id, pictures="name", body=None) -> str:
     download. Reuses the engagement cover_block so the shared PDF renderer parses it."""
     from datetime import datetime, timezone
     from services.engagement.templates import cover_block
+    from .case_bundle import display_version
     d = get_case(case_id)
     ws = _ws()
     sources = []
@@ -5555,7 +5582,9 @@ def engagement_markdown(case_id, pictures="name", body=None) -> str:
                         datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                         sources, tlp=d.get("tlp", "AMBER"), version=1,
                         customer_name=d.get("customer_name", ""),
-                        include_workflows=False)   # operator: not needed in case reports
+                        include_workflows=False,   # operator: not needed in case reports
+                        owner=str(d.get("case_owner") or "").strip(),
+                        product_version=display_version())
     body = body if body is not None else (d.get("report_md") or "_No report yet — fuse the case first._")
     try:
         from . import case_files

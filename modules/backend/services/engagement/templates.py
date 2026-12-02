@@ -247,7 +247,7 @@ def audience_language_directive(audience: str = 'both', language: str = 'en') ->
 
 
 def cover_block(name, generated_at, sources, tlp='AMBER', version=1, customer_name='',
-                severity_summary='', include_workflows=True):
+                severity_summary='', include_workflows=True, owner='', product_version=''):
     """Return the markdown cover block that opens the assembled
     report. Layered like a professional IR firm deliverable:
 
@@ -293,6 +293,12 @@ def cover_block(name, generated_at, sources, tlp='AMBER', version=1, customer_na
         lines.append("")
     if (severity_summary or '').strip():
         lines.append(f"**Severity Summary:** {severity_summary.strip()}")
+        lines.append("")
+    if (owner or '').strip():
+        lines.append(f"**Case owner:** {owner.strip()}")
+        lines.append("")
+    if (product_version or '').strip():
+        lines.append(f"**Intact.AI version:** {product_version.strip()}")
         lines.append("")
     lines += [
         "Prepared by Intact.AI",

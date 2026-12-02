@@ -3282,10 +3282,13 @@ function logRefresh(){
     if(window._logFollow!==false) box.scrollTop=box.scrollHeight;   // follow newest at the bottom
   }).catch(_=>{const b=$('#logrows');if(b)b.innerHTML='<i style="color:#f85149">could not load the log</i>';});
 }
-function logDownload(){
+async function logDownload(){
   const log=window._logData||[];
   const name=(curInfo&&curInfo.name)||window._logCase||'case';
-  const head=`# ${name} — Case Analysis activity log\n# All times in UTC+00:00\n\n`;
+  const own=(curInfo&&typeof curInfo.case_owner==='string')?curInfo.case_owner.trim():'';
+  let ver='unknown';                 // every export says who owns the case and which release made it
+  try{ver=(await api('/api/version')).display||ver;}catch(_){}
+  const head=`# ${name} — Case Analysis activity log\n${own?`# Case owner: ${own}\n`:''}# Intact.AI version: ${ver}\n# All times in UTC+00:00\n\n`;
   const body=log.map(e=>`[${e.ts||''}] [${(e.status||'ok').toUpperCase()}]${e.by?` [${e.by}]`:''} ${e.action||''}${e.detail?' — '+e.detail:''}${e.code?` (HTTP ${e.code})`:''}`).join('\n');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([head+body],{type:'text/plain'}));

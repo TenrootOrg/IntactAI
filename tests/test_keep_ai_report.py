@@ -74,6 +74,7 @@ class Regenerate(unittest.TestCase):
              mock.patch.object(store, "_llm_payload_budget", return_value=(100, 1000)), \
              mock.patch.object(store, "_llm_identity_budget", return_value=10), \
              mock.patch.object(store, "_effective_output_cap", return_value=4096), \
+             mock.patch.object(store, "_with_stamp", side_effect=lambda r, d: r), \
              mock.patch.object(store, "_configured_fusion_model",
                                return_value=("gpt-x", "openrouter", "online")), \
              mock.patch.object(store, "_active_scope_id", return_value="full"), \

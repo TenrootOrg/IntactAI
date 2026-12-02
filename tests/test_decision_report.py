@@ -35,7 +35,7 @@ class Estimates(unittest.TestCase):
     def setUp(self):
         self.g = schema.FusionGraph(case_id="c")
         self.g.findings = [_f("f1", "Eventlog Cleared"), _f("f2", "Defender disabled"),
-                           _f("f3", "Judged by the analyst"), _f("f4", "Evidence changed since"),
+                           _f("f3", "Judged by the analyst"), _f("f4", "Grew since it was asked"),
                            _f("f5", "The model was unsure")]
         wm = {f.id: f.watermark() for f in self.g.findings}
         self.d = {"timeline_validations": [{"finding_id": "f3", "status": "known"}],
@@ -57,7 +57,8 @@ class Estimates(unittest.TestCase):
 
     def test_only_valid_confident_undecided_estimates_are_given(self):
         est = self.run_it()
-        self.assertEqual(est["findings"], [
+        self.assertEqual(est["findings"], [            # asked once: a finding that grew keeps it
+            {"finding": "Grew since it was asked", "estimate": "likely malicious", "confidence": 0.99},
             {"finding": "Eventlog Cleared", "estimate": "likely malicious", "confidence": 0.93},
             {"finding": "Defender disabled", "estimate": "likely expected or administrative activity", "confidence": 0.85}])
         self.assertEqual(est["identities"], [{"identity": "adatum\\srv", "compromise_probability": 0.91}])

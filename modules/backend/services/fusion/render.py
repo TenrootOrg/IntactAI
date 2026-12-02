@@ -335,7 +335,11 @@ def _split_oversized(cl, *, scale_free=False):
 PHASE_DEFAULTS = {"engine": "episodes", "background_min_hosts": 10, "background_host_share": 0.5,
                   "background_min_days": 14, "background_day_share": 0.2, "host_link_days": 7,
                   "account_link_days": 3, "ioc_link_days": 14, "hub_min_hosts": 5,
-                  "hub_host_share": 0.2, "episode_max_series": 30, "lone_join_days": 30}
+                  "hub_host_share": 0.2, "episode_max_series": 30, "lone_join_days": 30,
+                  # The AI report: episodes beyond the main phases go to the model in
+                  # batches, each filled to this share of one call's budget, at most this
+                  # many calls; the rest are listed as not reviewed, never dropped.
+                  "batch_fill": 0.85, "further_max_batches": 8}
 
 
 def phase_cfg() -> dict:
@@ -2744,6 +2748,10 @@ def narrative_md(graph, *, window=None, min_severity="informational",
     out.append("## Executive Summary\n")
     out.append(_exec_summary(graph, assets, findings,
                              initial_access=initial_access, window=window) + "\n")
+    if not _CALM.get():                      # Threat Hunting says it under Current situation
+        est = _estimates_md(findings)
+        if est:
+            out.append(est)
     # NOTE: the deterministic "Incident Overview" + phase-grouped "Attack Narrative"
     # were removed — they duplicated the Executive Summary + the single Timeline. The
     # live-LLM path replaces this whole function with a real narrative.
@@ -2936,7 +2944,11 @@ def _look_first(graph, findings, limit=8) -> list:
             groups.setdefault(key, []).append(f)
     picked = []
     users = _main_users(graph) if groups else {}
-    for name, fs in list(groups.items())[:limit]:
+    # Within a severity, what the decision model thinks is malicious first (stable: no
+    # estimates, no change).
+    order = sorted(groups.items(), key=lambda kv: (-max(sev.rank(f.severity) for f in kv[1]),
+                                                   _est_rank(kv[1])))
+    for name, fs in order[:limit]:
         hosts = list(dict.fromkeys(_host_label(graph, a) for f in fs for a in (f.asset_ids or []))) or ["the host"]
         aids = list(dict.fromkeys(a for f in fs for a in (f.asset_ids or [])))
         user = users.get(aids[0]) if len(aids) == 1 else None
@@ -2956,7 +2968,8 @@ def _look_first(graph, findings, limit=8) -> list:
                       # A daily repeat is usually a scheduled job (backup, maintenance): say so,
                       # or "files may have been encrypted" reads as an emergency every morning.
                       + (" It repeats on a schedule, which often points to a backup or maintenance job."
-                         if any(getattr(f, "recurring", None) or "(recurring" in (f.title or "") for f in fs) else ""))
+                         if any(getattr(f, "recurring", None) or "(recurring" in (f.title or "") for f in fs) else "")
+                      + _est_note(fs))
     return picked
 
 
@@ -3061,6 +3074,9 @@ def _situation_md(graph, assets, findings) -> str:
            + (f"; {', '.join(kinds)}" if kinds else "") + span + ".\n"]
     if clean:
         out.append("**Nothing stood out in:** " + "; ".join(l[:1].lower() + l[1:] for l in clean) + ".\n")
+    est = _estimates_md(findings)
+    if est:
+        out.append(est)
     return "\n".join(out)
 
 
@@ -3505,6 +3521,133 @@ def calm_wording(on):
         yield
     finally:
         _CALM.reset(tok)
+
+
+# The decision model's estimates for the report being written: {finding id: {"label",
+# "p"}}, set by store around generation. They ORDER (likely malicious first within a
+# severity) and are SHOWN as estimates; they never change a severity or a score and
+# never hide a finding. Empty -- air-gapped, LLM only, or off -- the report is what it
+# was without them.
+_EST = contextvars.ContextVar("fusion_estimates", default=None)
+_EST_WORDS = {"true_positive": "likely malicious", "known": "likely expected activity",
+              "false_positive": "likely a false detection"}
+
+
+@contextlib.contextmanager
+def estimates(est):
+    tok = _EST.set(est or {})
+    try:
+        yield
+    finally:
+        _EST.reset(tok)
+
+
+def _est_of(fs):
+    """The estimate a group of findings is listed with: its strongest "likely malicious",
+    else the most confident other one; None without any."""
+    est = _EST.get() or {}
+    got = [est[f.id] for f in fs if f.id in est]
+    mal = [e for e in got if e["label"] == "true_positive"]
+    return max(mal or got, key=lambda e: e.get("p", 0), default=None)
+
+
+def _est_rank(fs) -> int:
+    """0 likely malicious, 1 no estimate, 2 likely benign -- a tie-break inside a severity."""
+    e = _est_of(fs)
+    return 1 if not e else (0 if e["label"] == "true_positive" else 2)
+
+
+def _est_note(fs) -> str:
+    e = _est_of(fs)
+    return f" _Automated estimate: {_EST_WORDS.get(e['label'], e['label'])} ({e['p']:.2f})._" if e else ""
+
+
+def _estimates_md(findings) -> str:
+    """One line: how many unreviewed findings the decision model thinks are malicious."""
+    est = _EST.get() or {}
+    mal = sorted((f for f in findings if (est.get(f.id) or {}).get("label") == "true_positive"),
+                 key=lambda f: -est[f.id].get("p", 0))
+    if not mal:
+        return ""
+    names = list(dict.fromkeys(_tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title)) for f in mal))
+    return (f"**Automated estimate:** {len(mal)} finding(s) look likely malicious and no analyst has "
+            f"reviewed them yet — {'; '.join(names[:3])}{' …' if len(names) > 3 else ''}. "
+            "An estimate is not a verdict; it only decides what is listed first.\n")
+
+
+def further_episodes(graph, zt, *, window=None, min_severity="informational") -> list:
+    """The episodes the main phases leave out -- the rollup's windows and the small ones
+    -- each as (episode, the ids of its findings no main phase holds). Only these were
+    never read by the model: a 69-host case narrated 7 phases and summed 196 more
+    episodes into one line. [] under the time engine."""
+    if not episodes_on():
+        return []
+    covered = {i for z in analysable(zt) for i in (z.get("finding_ids") or [])}
+    out = []
+    for z in zoom_targets(graph, window=window, min_severity=min_severity, n=10 ** 6):
+        rest = [i for i in (z.get("finding_ids") or []) if i not in covered]
+        if not z.get("rollup") and rest:
+            out.append((z, rest))
+    # Most important first: a cap on calls then leaves out the least of it.
+    est = _EST.get() or {}
+    out.sort(key=lambda zr: (-(zr[0].get("critical_count") or 0),
+                             -sum(1 for i in zr[1] if (est.get(i) or {}).get("label") == "true_positive"),
+                             -sev.rank(zr[0].get("severity")), -len(zr[1])))
+    return out
+
+
+def episode_record(graph, eid, z, ids, max_rules=12, by=None) -> dict:
+    """One episode for the model, compact: its window, hosts and one row per rule. `by`
+    ({id: finding}) is built once by the caller: per episode it was episodes x findings."""
+    from collections import OrderedDict
+    by = by if by is not None else {f.id: f for f in graph.findings}
+    est = _EST.get() or {}
+    rules: "OrderedDict[str, list]" = OrderedDict()
+    for f in sorted((by[i] for i in ids if i in by), key=lambda f: (-sev.rank(f.severity), f.ts or "")):
+        rules.setdefault(_tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title)), []).append(f)
+    rows = []
+    for name, fs in list(rules.items())[:max_rules]:
+        hosts = list(dict.fromkeys(_host_label(graph, a) for f in fs for a in (f.asset_ids or [])))
+        row = {"rule": name[:120], "severity": max((f.severity for f in fs), key=sev.rank),
+               "first": (fmt_ts(min((f.ts for f in fs if f.ts), default="")) or "")[:16],
+               "count": len(fs), "hosts": hosts[:3] + ([f"+{len(hosts) - 3}"] if len(hosts) > 3 else [])}
+        e = _est_of(fs)
+        if e:
+            row["estimate"] = f"{_EST_WORDS.get(e['label'], e['label'])} {e['p']:.2f}"
+        rows.append(row)
+    w = z.get("window") or {}
+    return {"id": eid, "window": [str(w.get("start") or "")[:16], str(w.get("end") or "")[:16]],
+            "hosts": (z.get("host_labels") or [])[:8], "rules": rows,
+            **({"more_rules": len(rules) - max_rules} if len(rules) > max_rules else {})}
+
+
+def episode_links(graph, groups, limit=300) -> list:
+    """What ties episodes together across batches: each account, address, file or
+    other non-host entity found in two or more of `groups` ({label: finding ids}),
+    except hubs (an entity on many hosts links everything, so it links nothing)."""
+    by = {f.id: f for f in graph.findings}
+    cfg = phase_cfg()
+    hosts_all = {a for f in graph.findings for a in (f.asset_ids or [])}
+    hub = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * len(hosts_all))
+    ent_hosts: dict = {}
+    for f in graph.findings:
+        for e in f.entity_ids or []:
+            ent_hosts.setdefault(e, set()).update(f.asset_ids or [])
+    seen: dict = {}
+    for label, ids in groups.items():
+        for i in ids:
+            for e in (by[i].entity_ids if i in by else None) or []:
+                if not str(e).startswith("asset:") and len(ent_hosts.get(e, ())) <= hub:
+                    seen.setdefault(e, set()).add(label)
+    out = []
+    for e, labels in sorted(seen.items(), key=lambda kv: -len(kv[1])):
+        if len(labels) >= 2:
+            ent = graph.entities.get(e)
+            out.append({"entity": getattr(ent, "label", None) or e, "type": getattr(ent, "type", ""),
+                        "in": sorted(labels, key=lambda x: (x[0], int(x[1:]) if x[1:].isdigit() else 0))})
+        if len(out) >= limit:
+            break
+    return out
 
 
 def _tac_nouns(labels) -> str:

@@ -168,6 +168,13 @@ def product_version() -> str:
         return "unknown"
 
 
+def display_version() -> str:
+    """What a report says wrote it: the release, plus the running backend image when a
+    hand-deployed build differs from it (the rule of system_routes.version_payload)."""
+    v, b = product_version(), (os.environ.get("BACKEND_VERSION") or "").strip()
+    return f"{v} (backend {b})" if b and b != v else v
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -557,6 +564,7 @@ def export_case_bundle(case_id, *, run_id=None, cancel=None) -> dict:
                 "exported_at": _now_iso(),
                 "case_id": case_id,
                 "case_name": name,
+                "case_owner": str((plan["case_run"].get("details") or {}).get("case_owner") or "").strip(),
                 "member_run_ids": plan["member_ids"],
                 "baseline_run_ids": plan["baseline_ids"],
                 "has_graph": any(e["path"] == "graph.json" for e in inventory),

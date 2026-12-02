@@ -827,6 +827,7 @@ class ARefusionReportIsTheTimeframes(unittest.TestCase):
             mock.patch.object(store, "_ws", return_value=ws),
             mock.patch.object(store, "_members_for_case", return_value=[]),
             mock.patch.object(store, "_write_graph_sidecar", return_value=True),
+            mock.patch.object(store, "_with_stamp", side_effect=lambda r, d: r),
             mock.patch.object(store.correlate, "assemble", return_value=g),
             mock.patch.object(store.llm_sim, "generate_report", side_effect=_report),
             mock.patch.object(store.llm_sim, "generate_disposition_checklist", return_value=[]),
