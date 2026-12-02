@@ -50,5 +50,5 @@ assert(!/onclick/.test(_aiCostChip({ ai_cost_usd: 1 })), 'not a link on the Case
 // it is refreshed after a chat answer and while a report is being written
 assert(/done\(content\);\s*loadAiCost\(id\);/.test(html), 'after a chat answer');
 assert(/if\(info\.report_generating && curInfo && curInfo\.case_id===id\) loadAiCost\(id\);/.test(html), 'while a report is written');
-assert(/<div id="case-meta">\$\{caseMetaHtml\(info,true\)\}<\/div>/.test(html), 'the header passes link=true');
+assert(/<div id="case-meta">\$\{caseMetaHtml\(info,true[,)]/.test(html), 'the header passes link=true');
 console.log('ok');

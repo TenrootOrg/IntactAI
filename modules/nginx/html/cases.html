@@ -881,6 +881,7 @@ function render(info,md,g){
   // and a no-op when it is already watching this case.
   pollReportGen(info.case_id);
   loadAiCost(info.case_id);                // the header's AI-budget warning (fills in async)
+  _loadCaseRow(info.case_id);              // runs + created for the header line
   $('#llmbadge').textContent='LLM: '+(info.llm_enabled?'real':'simulated (no key)');
   const mk=info.masking||{};
   const opt=(v,l,cur)=>`<option value="${v}" ${cur===v?'selected':''}>${l}</option>`;
@@ -889,9 +890,8 @@ function render(info,md,g){
     <div class="outwrap">
       <div class="row" style="justify-content:space-between">
         <div><h1 id="case-name" style="margin:0;font-size:19px">${esc(info.name||info.case_id)}</h1>
-          <div id="case-meta">${caseMetaHtml(info,true)}</div>
+          <div id="case-meta">${caseMetaHtml(info,true,_headExtra(info))}</div>
           <div id="case-here" class="whoat" title="Signed-in analysts who have this case open now">${asList(info.here).length?'Also here: '+esc(asList(info.here).join(', ')):''}</div>
-          <div id="case-since" style="color:var(--muted);font-size:12px">${scopeSinceHtml(info, tw)}</div>
           <div id="aibudget-warn"></div></div>
       </div>
       <div id="statbar" style="margin:6px 0 14px">${statSpans(g)}</div>
@@ -1056,11 +1056,25 @@ function _aiCostChip(info, link){
 }
 // The list's own facts, in the same line as the rest: runs, Collect from, created.
 function _caseListExtra(c){
-  const n=c.members||0, cf=typeof c.collect_from==='string'?c.collect_from:'';
+  const n=c.members, cf=typeof c.collect_from==='string'?c.collect_from:'';
   const made=c.created_at?String(c.created_at).slice(0,10):'';
-  return `<span style="color:var(--muted)">· ${n} run${n===1?'':'s'}</span>`
+  return (n!=null?`<span style="color:var(--muted)">· ${n} run${n===1?'':'s'}</span>`:'')
     +(cf?`<span style="color:var(--muted)" title="Collections and imports of this case start from this date">· collect from ${esc(cf)}</span>`:'')
     +(made?`<span style="color:var(--muted)">· created ${esc(made)}</span>`:'');
+}
+// Case Analysis header: the same one-line facts as the Case Management row. Runs and
+// the creation date come from the case list (the case GET, polled every few seconds,
+// does not count runs); the scope start joins the line instead of a line of its own.
+let _caseRows={};
+function _headExtra(info){
+  const r=_caseRows[info.case_id]||{};
+  const since=scopeSinceHtml(info, info.effective_window||info.time_window||{});
+  return _caseListExtra({members:r.members, collect_from:info.collect_from, created_at:r.created_at})
+    +(since?`<span style="color:var(--muted)">·</span><span id="case-since" style="color:var(--muted);margin-left:-2px">${since}</span>`:'<span id="case-since"></span>');
+}
+function _loadCaseRow(id){
+  api('/api/cases').then(d=>{ (d&&d.cases||[]).forEach(c=>{_caseRows[c.case_id]=c;});
+    if(curInfo && curInfo.case_id===id){ const m=$('#case-meta'); if(m) m.innerHTML=caseMetaHtml(curInfo,true,_headExtra(curInfo)); } });
 }
 function caseMetaHtml(info, link, extra){
   info=info||{};
@@ -1210,7 +1224,7 @@ function loadAiCost(id){
     const w=$('#aibudget-warn'); if(w) w.innerHTML=_aiBudgetLine(d);
     if(curInfo && curInfo.case_id===id){
       curInfo.ai_cost_usd=d.cost_usd; curInfo.ai_budget_usd=d.budget_usd;
-      const m=$('#case-meta'); if(m) m.innerHTML=caseMetaHtml(curInfo,true);
+      const m=$('#case-meta'); if(m) m.innerHTML=caseMetaHtml(curInfo,true,_headExtra(curInfo));
     }
     const c=$('#cf-aicost'); if(c) c.innerHTML=_aiCostHtml(d);
   }).catch(()=>{});
