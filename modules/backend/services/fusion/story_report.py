@@ -18,7 +18,7 @@ import re
 from . import render
 
 # Bump when the instructions below change: every cached narrative is then rewritten once.
-PROMPT_VERSION = "story-15"
+PROMPT_VERSION = "story-16"
 CACHE_MAX = 50                    # narratives kept in the case details (story_narratives)
 
 _COMMON = (
@@ -53,8 +53,9 @@ STORY_PROMPTS = {
         "window, software installs) and the analyst confirmed none of them, say so in one "
         "sentence and make the first step a check with IT, not isolating servers. Never when "
         "any step is credential theft, encryption, deleted backups, mining, directory "
-        "replication or data sent out: then contain now. End with one "
-        "sentence on the weakest link: what splits the story if it turns out routine.\n\n"
+        "replication or data sent out: then contain now. When the story has more than one step, "
+        "end with one sentence on the weakest link: what splits the story if it turns out "
+        "routine; never call malware, a miner, ransomware or credential theft possibly routine.\n\n"
         + _COMMON),
     "threat_hunting": (
         "You write one part of a threat-hunting review. Nothing is known to have happened. "
@@ -71,8 +72,9 @@ STORY_PROMPTS = {
         "disable the accounts, by name (or 'the N hosts in this story' when there are many). "
         "A benign explanation only when ordinary IT work looks like THESE steps, in one "
         "sentence (an admin's maintenance night for remote service installs, a nightly backup "
-        "for shadow-copy deletion on backup servers). A deployment reaches many hosts within "
-        "minutes; one new host every few days for weeks is not a deployment. Never offer an authorised version "
+        "for shadow-copy deletion on backup servers). No IT process (a deployment, maintenance, "
+        "updates) spreads one new host every few days for weeks: for such a rhythm say no routine "
+        "explanation fits. Never offer an authorised version "
         "of malware or an attack tool (a cryptominer, Mimikatz, ransomware, replication of the "
         "directory from a workstation); if none fits, say no routine explanation fits. End "
         "with what to check first and with whom (start from the questions in the data).\n\n" + _COMMON),
@@ -109,7 +111,8 @@ _RANKED = (" The stories are ranked strongest first by the evidence that links t
            "whole chain: several hosts held together by shared accounts outweigh a few loud "
            "alerts on one host.")
 # "An unidentified account was associated with..." -- the summaries said what is absent too.
-_ABSENT = (" Mention only facts that are present: when a story names no account, leave accounts out of "
+_ABSENT = (" Never call malware, a miner, ransomware or credential theft possibly routine."
+           " Mention only facts that are present: when a story names no account, leave accounts out of "
            "its sentence entirely (no 'unknown', 'unidentified' or 'not named' account); never 'not "
            "confirmed'. Name at most five hosts per story; say how many the rest are.")
 # The guard against instructions planted in case data read the narratives' own "isolate
@@ -275,7 +278,8 @@ def _hosts_short(st, n=8) -> dict:
     """At most n host names and the count: 95 names in, 95 names out -- the summary listed
     every host of a push, and split them over two sentences when told not to (2026-12-02)."""
     hosts = st.get("hosts") or []
-    return {"hosts": hosts if len(hosts) <= n else hosts[:n] + [f"+{len(hosts) - n} more"],
+    # "+1 more" read back as "SRV-DC01 and one other host, SRV-005": one over, name it.
+    return {"hosts": hosts if len(hosts) <= n + 1 else hosts[:n] + [f"+{len(hosts) - n} more"],
             "host_count": len(hosts)}
 
 
