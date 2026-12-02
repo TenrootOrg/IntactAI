@@ -198,24 +198,37 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                     days_of[(h, r, e)].add(d)
 
     def periodic(host, rule, fp):
-        return all(len(ds) >= PERIODIC_DAYS and (max(ds) - min(ds)).days >= PERIODIC_SPAN
-                   for ds in [days_of[(host, rule, e)] for e in [None, *fp]])
+        # Only with a fingerprint that comes back with it (the admin of the patch nights):
+        # by recurrence alone, "Malicious Service Installations" back on a lab client
+        # every few weeks became routine -- which is what a persistent implant looks like.
+        return bool(fp) and all(len(ds) >= PERIODIC_DAYS and (max(ds) - min(ds)).days >= PERIODIC_SPAN
+                                for ds in [days_of[(host, rule, e)] for e in [None, *fp]])
     # Each person's working hours. A known admin used by an intruder at 02:00 looks like
     # every other day of that admin's work -- except for the hour (simulation, 2026-12-02).
-    user_hours = defaultdict(Counter)
+    # Judged without the days around the step: the intruder's own other steps that night
+    # made 03:00 "usual" for the CFO's mailbox, and only its 05:00 step stood out.
+    user_hours, user_day = defaultdict(Counter), defaultdict(lambda: defaultdict(Counter))
     for f in allf:
-        if (h := _hour(f.ts)[0]) is not None:
+        h, d, _t = _hour(f.ts)
+        if h is not None:
             for u in who(f):
                 user_hours[u][h] += 1
+                user_day[u][d][h] += 1
 
     def odd_for(users, fs):
+        from datetime import timedelta
+        h0, d0, _t = _hour(fs[0].ts)
         hours = {h for f in fs if (h := _hour(f.ts)[0]) is not None}
+        if not hours or d0 is None:
+            return set()
         win = {(h + d) % 24 for h in hours for d in (-1, 0, 1)}
+        near = [d0 + timedelta(days=k) for k in range(-2, 3)]
         out = set()
         for u in users:
-            tot = sum(user_hours[u].values()) - len(fs)
-            if hours and tot >= ODD_MIN and \
-                    (sum(user_hours[u][x] for x in win) - len(fs)) / tot < ODD_SHARE:
+            days = user_day[u]
+            tot = sum(user_hours[u].values()) - sum(sum(days[d].values()) for d in near if d in days)
+            hit = sum(user_hours[u][x] for x in win) - sum(days[d][x] for d in near if d in days for x in win)
+            if tot >= ODD_MIN and hit / tot < ODD_SHARE:
                 out.add(u)
         return out
     steps = []
@@ -243,7 +256,9 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         # of it suspect turned months of an admin's daytime work into three "stories" --
         # the intruder is in what is NOT usual for them (simulation, 2026-12-02).
         routine = ((((rule in bg or host_days[(host, rule)] >= HOST_ROUTINE_DAYS) and not rare_here and not new)
-                    or periodic(host, rule, set(rare_here) | {e for e in new if not e.startswith("asset:")}))
+                    or periodic(host, rule, {e for e in ents if e.split(":", 1)[0] in ("account", "ioc", "user")
+                                             and not _HEX.fullmatch(e.rsplit(":", 1)[-1])
+                                             and (e.startswith("ioc:") or _user(e))}))
                    and sev_ != "critical" and not confirmed and not odd)
         if routine:
             b *= ROUTINE_FACTOR
@@ -576,8 +591,18 @@ def _questions(graph, st):
             qs.append({"kind": "finding", "finding_ids": w["ids"],
                        "text": f"Is \"{w['title']}\" expected? It is this story's weakest link "
                                f"({st['weakest']['why']}); if it is routine the story splits here."})
+    # A known account at hours it never works: "is it a known account?" is the wrong
+    # question about a well-known admin -- whether its owner was working then is the one.
+    odd = sorted({u for x in steps for u in x.get("odd", ())})
+    if odd:
+        ts = [x["t"] for x in steps if odd[0] in x.get("odd", ()) and x["t"]]
+        when = f"{min(ts):%Y-%m-%d %H:%M}–{max(ts):%H:%M} UTC" if ts else "those hours"
+        qs.append({"kind": "identity", "account_ids": [a for x in steps for a in x["accounts"]
+                                                         if _user(a) == odd[0]][:1] or [odd[0]],
+                   "text": f"Was the owner of {odd[0][5:]} working at {when}? The account never "
+                           f"works at those hours otherwise."})
     accs = Counter(a for x in steps for a in x["accounts"] if any(r.startswith("account:") for r in x["rare"]) or x["new"])
-    for a, _n in accs.most_common(1):
+    for a, _n in accs.most_common(0 if odd else 1):
         qs.append({"kind": "identity", "account_ids": [a],
                    "text": f"Is {a.split(':')[-1]} a known account? It appears in {_n} step(s) of this story."})
     top = max(steps, key=lambda x: x["belief"])
@@ -614,7 +639,8 @@ def _stands_out(graph, steps, quiet) -> list:
         for u in s.get("odd", ()):
             odd[u].append(s["t"])
     for u, ts in sorted(odd.items()):
-        out.append(f"{u[5:]} was active at {min(ts):%H:%M}–{max(ts):%H:%M} UTC, hours it otherwise never works")
+        when = f"{min(ts):%H:%M}" + (f"–{max(ts):%H:%M}" if max(ts) != min(ts) else "")
+        out.append(f"account {u[5:]} was active at {when} UTC, hours it otherwise never works")
     at_quiet = [s for s in dated if s["hours"] and s["hours"] <= set(quiet)]
     if quiet and len(dated) >= 2 and len(at_quiet) * 3 >= len(dated) * 2:
         tod = sorted(f"{s['t']:%H:%M}" for s in at_quiet)
@@ -650,7 +676,13 @@ def payload(graph, result, *, leads_max=15) -> dict:
                     # How likely the steps are attacker activity, on average. The old figure
                     # (link quality per step + 0.3) said "very likely" for every chain, an
                     # admin's patch night included, and the summary repeated it (2026-12-02).
-                    "strength": belief_word(sum(s["belief"] for s in st["steps"]) / max(len(st["steps"]), 1)),
+                    # A chain that moves through the attack's stages (execution, credentials,
+                    # lateral movement, exfiltration) is more believable than its alerts one by
+                    # one: the lab APT29 and LockBit chains, medium Sigma rules each, read
+                    # "possible". An admin's one-stage patch night gains nothing.
+                    "strength": belief_word(sum(s["belief"] for s in st["steps"]) / max(len(st["steps"]), 1)
+                                            + min(0.2, 0.05 * max(0, len([t for t in st["tactics"]
+                                                                          if t != "Unclassified"]) - 1))),
                     "hosts": [render._host_label(graph, a) for a in hosts],
                     "tactics": st["tactics"], "start": steps[0]["start"], "end": steps[-1]["end"],
                     "steps": steps, "weakest": st["weakest"],

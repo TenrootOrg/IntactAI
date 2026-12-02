@@ -295,8 +295,11 @@ class Stories(unittest.TestCase):
                          ("ir", [{"accounts": ["account:corp\\adm-jlee"], "verdict": "compromised"}])):
             res = story.stories(c.g, mode=mode, identity_verdicts=iv)
             self.assertEqual(story_ids(res), [set(atk)], mode)
-        out = story.payload(c.g, story.stories(c.g))["stories"][0]["stands_out"]
-        self.assertTrue(any("hours it otherwise never works" in x for x in out), out)
+        p = story.payload(c.g, story.stories(c.g))["stories"][0]
+        self.assertTrue(any("hours it otherwise never works" in x for x in p["stands_out"]), p["stands_out"])
+        # The question for a well-known admin is whether its owner was working then.
+        self.assertTrue(any(q["text"].startswith("Was the owner of adm-jlee working at") for q in p["questions"]),
+                        p["questions"])
 
     def test_two_actors_on_one_server_days_apart_are_two_stories(self):
         c = Case(30)

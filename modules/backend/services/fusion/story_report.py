@@ -18,7 +18,7 @@ import re
 from . import render
 
 # Bump when the instructions below change: every cached narrative is then rewritten once.
-PROMPT_VERSION = "story-13"
+PROMPT_VERSION = "story-15"
 CACHE_MAX = 50                    # narratives kept in the case details (story_narratives)
 
 _COMMON = (
@@ -28,6 +28,9 @@ _COMMON = (
     "stands_out) and name the first and last host, instead of listing every date; never "
     "list more than five hosts in a row (say how many, and that the steps list them). "
     "Your first sentence must stand on its own: name the hosts and dates. "
+    "A story with no host is in the cloud or a mailbox: contain the account (sign it out "
+    "everywhere, reset its credentials, remove the rules, app grants and sign-in methods "
+    "it added), never 'isolate the machines'. "
     "Rules: plain language a manager can read; short paragraphs; explain any technical "
     "term in a few words. Every claim points to a step's time (UTC) and host from the data. "
     "Never invent hosts, accounts, times, files or indicators that are not in the data. "
@@ -62,7 +65,8 @@ STORY_PROMPTS = {
         "which machines, what they did in time order, and what it achieved. Open with what "
         "stands out (stands_out: what is new to the case, the hours it ran in, how it spread). "
         "If the story already shows damage (files encrypted, backups deleted, a miner running, "
-        "data sent out), say that first and plainly: it is an incident to respond to now, not "
+        "data sent out) or an attacker already in control (a web shell, credentials dumped, "
+        "commands run from their server), say that first and plainly: it is an incident to respond to now, not "
         "a question, and the first thing to do is to contain it: isolate the hosts and "
         "disable the accounts, by name (or 'the N hosts in this story' when there are many). "
         "A benign explanation only when ordinary IT work looks like THESE steps, in one "
@@ -87,7 +91,8 @@ SUMMARY_PROMPTS = {
     "threat_hunting": ("Write the summary of a threat-hunting review: at most 150 words, plain "
                        "language for a manager. You get each story's narrative and strength. "
                        "If a story shows damage (encryption, deleted backups, mining, data sent "
-                       "out), open with it: that is an incident now, to respond to today, and the first "
+                       "out) or an attacker in control (a web shell, dumped credentials), open with it: "
+                       "that is an incident now, to respond to today, and the first "
                        "step is to contain it (isolate the hosts, disable the accounts). "
                        "Otherwise open with one plain sentence on what Story 1 would be: who, "
                        "where, what, when. Then what to check first and with whom; when "
@@ -123,9 +128,15 @@ def _when(ts) -> str:
     return f"{t[:10]} {t[11:16]} UTC" if t else "undated"
 
 
+def _accounts(st) -> list:
+    return sorted({a for x in st.get("steps") or [] for a in x.get("accounts") or []})
+
+
 def _span(st) -> str:
     hosts = st.get("hosts") or []
     h = ", ".join(hosts[:3]) + (f" +{len(hosts) - 3} more" if len(hosts) > 3 else "")
+    if not h and _accounts(st):                  # a cloud / mailbox story: "unknown host" said nothing
+        h = ", ".join(_accounts(st)[:2]) + " (cloud, no host)"
     a, b = render.fmt_ts(st.get("start"))[:10], render.fmt_ts(st.get("end"))[:10]
     return f"{h or 'unknown host'} · {a}" + (f" → {b}" if b and b != a else "")
 
@@ -140,14 +151,21 @@ def _step_line(s) -> str:
     return line
 
 
+# The words a fact may start with that are not names: "Adm-jlee was active" changed the name.
+_CAP = {"host", "hosts", "account", "accounts", "indicator", "indicators", "it"}
+
+
 def _story_facts(st) -> list:
     steps = st.get("steps") or []
-    out = [f"**How believable:** {st.get('strength')} · {len(steps)} step(s) on "
-           f"{len(st.get('hosts') or [])} host(s)"
-           + (f" · {', '.join(st['tactics'])}" if st.get("tactics") else "")
+    nh = len(st.get("hosts") or [])
+    tactics = [t for t in st.get("tactics") or [] if t != "Unclassified"]
+    out = [f"**How believable:** {st.get('strength')} · {len(steps)} step(s) "
+           + (f"on {nh} host(s)" if nh else "in the cloud, on no host")
+           + (f" · {', '.join(tactics)}" if tactics else "")
            + (" · built on what you confirmed" if st.get("anchored") else ""), ""]
     if st.get("stands_out"):
-        out += ["**What stands out:**", ""] + [f"- {x[:1].upper()}{x[1:]}." for x in st["stands_out"]] + [""]
+        out += ["**What stands out:**", ""] + [f"- {x[:1].upper()}{x[1:]}." if x.split(" ", 1)[0] in _CAP
+                                               else f"- {x}." for x in st["stands_out"]] + [""]
     out += ["**Steps, in order:**", ""]
     out += [_step_line(s) for s in steps]
     w = st.get("weakest")
@@ -177,8 +195,23 @@ def _leads(sp) -> list:
     if not leads:
         return []
     more = max(0, int(sp.get("leads_total") or len(leads)) - len(leads))
+    # One rule on many hosts is one line: fifteen "Local Account Created on WS-0xx" leads
+    # read as fifteen things to chase (healthy simulation, 2026-12-02).
+    by_rule = {}
+    for s in leads:
+        by_rule.setdefault(s.get("rule") or s.get("title"), []).append(s)
+    lines = []
+    for rule, ss in by_rule.items():
+        if len(ss) < 3:
+            lines += [_step_line(s) for s in ss]
+            continue
+        hosts = sorted({h for s in ss for h in s.get("hosts") or []})
+        a = min(render.fmt_ts(s.get("start"))[:10] for s in ss)
+        b = max(render.fmt_ts(s.get("start"))[:10] for s in ss)
+        lines.append(f"- **{a} → {b}** · {rule} · {len(ss)} times on {len(hosts)} host(s) "
+                     f"({', '.join(hosts[:4])}{', …' if len(hosts) > 4 else ''}) · _{ss[0].get('belief_word')}_ at most")
     return (["## Leads", "", "_Steps that look suspicious on their own but link to no story, "
-             "strongest first._", ""] + [_step_line(s) for s in leads]
+             "strongest first._", ""] + lines
             + ([f"- … and {more:,} more"] if more else []) + [""])
 
 

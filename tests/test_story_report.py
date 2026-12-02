@@ -170,5 +170,27 @@ class HostsShort(unittest.TestCase):
         out = sr._hosts_short({"hosts": [f"WS-{i:03d}" for i in range(95)]})
         self.assertEqual((len(out["hosts"]), out["hosts"][-1], out["host_count"]), (9, "+87 more", 95))
 
+
+class CloudAndLeads(unittest.TestCase):
+    def test_a_cloud_story_is_headed_by_its_account_not_unknown_host(self):
+        st = {"hosts": [], "start": "2026-04-27T03:00:00Z", "end": "2026-04-27T05:00:00Z",
+              "steps": [{"accounts": ["m.alvarez@corp.example"]}], "tactics": ["Unclassified"]}
+        self.assertTrue(sr._span(st).startswith("m.alvarez@corp.example (cloud, no host)"))
+        self.assertIn("in the cloud, on no host", "\n".join(sr._story_facts(st)))
+        self.assertNotIn("Unclassified", "\n".join(sr._story_facts(st)))
+
+    def test_one_rule_on_many_hosts_is_one_lead_line(self):
+        leads = [{"rule": "Local Account Created", "title": f"Local Account Created on WS-{i:03d}",
+                  "hosts": [f"WS-{i:03d}"], "start": f"2026-0{1 + i % 5}-0{1 + i % 9}T03:00:00Z",
+                  "belief_word": "possible"} for i in range(15)]
+        lines = sr._leads({"leads": leads, "leads_total": 15})
+        body = [x for x in lines if x.startswith("- ")]
+        self.assertEqual(len(body), 1)
+        self.assertIn("15 times on 15 host(s)", body[0])
+
+    def test_an_account_name_is_not_capitalised(self):
+        st = {"hosts": ["H1"], "steps": [], "stands_out": ["adm-jlee was active at 02:00 UTC, hours it otherwise never works"]}
+        self.assertIn("- adm-jlee was active", "\n".join(sr._story_facts(st)))
+
 if __name__ == "__main__":
     unittest.main()
