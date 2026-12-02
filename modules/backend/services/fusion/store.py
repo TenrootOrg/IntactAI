@@ -3603,6 +3603,8 @@ def _filter_graph_by_window(g, window) -> FusionGraph:
     if not window:
         return g
     gv = FusionGraph(case_id=g.case_id, run_ids=list(g.run_ids))
+    # Rarity and "first seen" are about the whole case, never the scope (render._case_findings).
+    gv._case_findings = getattr(g, "_case_findings", None) or g.findings
     gv.identity_decisions = getattr(g, "identity_decisions", None)
     gv.identity_verdicts = getattr(g, "identity_verdicts", None)
     gv.manual_events = getattr(g, "manual_events", None)
@@ -3718,6 +3720,8 @@ def _filter_graph_by_hosts(g, excluded_labels) -> FusionGraph:
     if not ex_assets:
         return g
     gv = FusionGraph(case_id=g.case_id, run_ids=list(g.run_ids))
+    # Rarity and "first seen" are about the whole case, never the scope (render._case_findings).
+    gv._case_findings = getattr(g, "_case_findings", None) or g.findings
     gv.identity_decisions = getattr(g, "identity_decisions", None)
     gv.identity_verdicts = getattr(g, "identity_verdicts", None)
     gv.manual_events = getattr(g, "manual_events", None)

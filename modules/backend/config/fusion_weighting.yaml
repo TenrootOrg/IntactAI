@@ -37,7 +37,7 @@ phases:
   background_min_days: 14     # the "on many days" test needs this many active days
   background_day_share: 0.2   # ... a rule active on this share of them or more is background
   host_link_days: 7           # two findings on one host this close are one episode
-  account_link_days: 3        # ... sharing a (rare) account
+  account_link_days: 7        # ... sharing a (rare) account
   ioc_link_days: 14           # ... sharing a (rare) hash / IP / domain
   hub_min_hosts: 5            # an account or indicator on more hosts than
   hub_host_share: 0.2         # max(hub_min_hosts, share x hosts) links nothing: it is everywhere
@@ -48,6 +48,12 @@ phases:
   # listed as not reviewed (never dropped).
   batch_fill: 0.85
   further_max_batches: 8
+  # "On most hosts" is routine only when active on this many days or more: one day on
+  # most hosts is a push (deployment or attack). One rule on burst_min_hosts+ hosts
+  # within burst_hours is one episode (a fleet push), never split per host.
+  background_min_spread_days: 3
+  burst_hours: 3
+  burst_min_hosts: 5
 
 entity_rules:
 

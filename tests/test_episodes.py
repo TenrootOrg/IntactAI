@@ -130,6 +130,74 @@ class Episodes(unittest.TestCase):
         self.assertIn("**BG Service Path** (high)", md)
 
 
+class FleetPushes(unittest.TestCase):
+    """2026-12-02 simulations: a coinminer pushed to 95 of 150 hosts in two hours sat in
+    Ongoing activity, and a 60-host ransomware push came back as 60 slivers."""
+
+    def setUp(self):
+        self.p = mock.patch.object(R, "phase_cfg", lambda: dict(CFG))
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+
+    @staticmethod
+    def pushed(_self=None, sev="high", n=15):
+        c = Case(20)
+        for d in range(0, 60, 3):                           # routine noise on every host
+            for h in c.hosts:
+                c.hit("Routine Update", h, T0 + timedelta(days=d))
+        for k, h in enumerate(c.hosts[:n]):
+            c.hit("Miner Service Installed", h, T0 + timedelta(days=30, minutes=7 * k), severity=sev)
+        return c
+
+    def test_a_one_day_push_on_most_hosts_is_not_routine(self):
+        c = FleetPushes.pushed(n=15)
+        bg = R.background(c.g, c.g.findings)
+        self.assertIn("Routine Update", bg)
+        self.assertNotIn("Miner Service Installed", bg, "15 of 20 hosts, but on one day: a push")
+
+    def test_a_push_is_one_episode_never_split_per_host(self):
+        c = FleetPushes.pushed(n=15)
+        zt = [z for z in R.zoom_targets(c.g) if not z.get("rollup")]
+        miners = {f.id for f in c.g.findings if f.title.startswith("Miner")}
+        holders = [z for z in zt if miners & set(z["finding_ids"])]
+        self.assertEqual(1, len(holders), [z["title"] for z in holders])
+        self.assertEqual(miners, miners & set(holders[0]["finding_ids"]))
+        self.assertFalse(set(holders[0]["finding_ids"]) - miners, "no routine noise glued in")
+
+
+class SaysWhy(unittest.TestCase):
+    """Each episode says what links its hosts and whether it was a push (2026-12-02)."""
+
+    def setUp(self):
+        self.p = mock.patch.object(R, "phase_cfg", lambda: dict(CFG))
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+
+    def test_a_rare_shared_account_is_named_and_a_hub_is_not(self):
+        z = next(z for z in R.zoom_targets(fleet_case().g) if z.get("host_labels") == ["H1", "H2"])
+        self.assertEqual(["eve (account)"], z["links"], "svc_admin is on every host: a hub, not a link")
+        self.assertIn("**Linked by:** eve (account)", R.phase_section_md(fleet_case().g, {**z, "n": 1}, "",
+                                                                            name="x"))
+
+    def test_a_push_says_so_and_its_own_domain_links_it(self):
+        c = FleetPushes.pushed(None, n=15)
+        for k, h in enumerate(c.hosts[:15]):
+            c.g.findings[-15 + k].entity_ids = ["ioc:pool.example"]
+        c.g.upsert(schema.Entity(id="ioc:pool.example", type="ioc", label="pool.example"))
+        z = next(z for z in R.zoom_targets(c.g) if len(z.get("host_labels") or []) == 15)
+        self.assertIn("on 15 hosts within", z["pattern"])
+        self.assertEqual(["pool.example (ioc)"], z["links"], "on 15 hosts only because of the push")
+
+    def test_background_goes_to_the_model_with_why(self):
+        rows = R.ongoing_payload(fleet_case().g)
+        self.assertEqual("BG Service Path", rows[0]["rule"])
+        self.assertIn("on 20 of 20 hosts", rows[0]["why_routine"][0])
+
+
 class Depth(unittest.TestCase):
     def setUp(self):
         self.p = mock.patch.object(R, "phase_cfg", lambda: dict(CFG))

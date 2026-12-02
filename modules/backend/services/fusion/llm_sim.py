@@ -1600,7 +1600,12 @@ PHASE_SYSTEM_PROMPT = (
     "only about it. Another pass writes the case-wide assessment; do not attempt it.\n"
     "\n"
     "PAYLOAD (JSON): scope (counts for THIS phase); findings (title, severity, hosts[], "
-    "mitre, ts, summary; evidence[] = the real event lines; members[] = every detection inside a burst / related group, each with its own evidence -- each member is a step of what happened, so narrate it, never just the group title); timeline; top_entities (accounts/processes/IOCs); assets. "
+    "mitre, ts, summary; evidence[] = the real event lines; members[] = every detection inside a burst / related group, each with its own evidence -- each member is a step of what happened, so narrate it, never just the group title); timeline; top_entities (accounts/processes/IOCs); assets; "
+    "phase_linked_by (when present) = accounts / indicators these hosts share that are not on "
+    "most hosts -- "
+    "the reason they are one phase: name it when you say how the hosts connect; "
+    "phase_pattern (when present) = how the activity spread (e.g. many hosts within hours "
+    "= a push): say it in the first sentence. "
     "Where `scope.*_shown` is below `scope.*`, you hold a SAMPLE — cite the total, "
     "never the length of the list you were given.\n"
     "A finding with before_current_name=true happened while the machine had an EARLIER "
@@ -2153,9 +2158,20 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
         #     buys the per-event evidence -- real command lines, decoded
         #     -EncodedCommand -- that a phase section lives on.
         _pme = _phase_entities(me)
+        # An EPISODE's call reads the episode's own findings, as its section does
+        # (render.phase_findings). By window, every phase also got the case's nightly
+        # backup job and the other hosts of those days, and each write-up discussed
+        # them (2026-12-02 simulations).
+        _g = graph
+        if z.get("episode") and z.get("finding_ids"):
+            import copy as _copy
+            _ids = set(z["finding_ids"])
+            _g = _copy.copy(graph)
+            _g._case_findings = render._case_findings(graph)
+            _g.findings = [f for f in graph.findings if f.id in _ids]
 
         def _build(det):
-            return render.distilled(graph, window=z["window"],
+            return render.distilled(_g, window=z["window"],
                                     min_severity=min_severity, max_entities=_pme,
                                     budget_chars=bc, detail=det,
                                     max_identities=max_identities)
@@ -2166,6 +2182,12 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
             if len(json.dumps(alt)) < len(json.dumps(p)):
                 p, chosen = alt, eff_detail
         z["_detail"] = chosen          # reported, so a thin section is never ambiguous
+        if z.get("links"):
+            # What ties this phase's hosts together (render._episode_link_labels): the model
+            # was given three hosts and no reason they are one story.
+            p = {**p, "phase_linked_by": z["links"]}
+        if z.get("pattern"):
+            p = {**p, "phase_pattern": z["pattern"]}
         if analyst:
             p = {**p, **analyst}
         body = json.dumps(_with_decoded(p))
@@ -2289,14 +2311,16 @@ FURTHER_SYSTEM_PROMPT = (
     "Write one Markdown bullet per episode that deserves attention, starting with its id in "
     "bold, e.g. `- **E4** ...`: what happened in plain words, whether it looks routine or "
     "worth checking, and -- only where `links` says so -- which phase or episode it is tied "
-    "to and through what. Never skip an episode with a critical row. Group routine episodes "
+    "to and through what. A row's `analyst` is the analyst's verdict and overrides "
+    "everything; `estimate` is another model's guess, never a verdict. Never skip an episode "
+    "with a critical row unless the analyst marked it benign. Group routine episodes "
     "into one closing bullet that lists their ids. Use only ids that appear in the data. "
     "No headings, no introduction, no summary.")
 _ID_RE = re.compile(r"\b[EP]\d+\b")
 
 
 def _further_review(graph, zt, *, window, min_severity, bc, run_id, max_output_tokens,
-                    mask, master_prompt, should_continue=None) -> dict:
+                    mask, master_prompt, should_continue=None, verdicts=None) -> dict:
     """Every episode the main phases leave out, read by the model in batches that fill
     each call's budget -- instead of a one-line total nobody read (a 69-host case: 196
     episodes). Relations across batches travel as `links` (render.episode_links, from
@@ -2337,11 +2361,15 @@ def _further_review(graph, zt, *, window, min_severity, bc, run_id, max_output_t
     # big window gets every rule, a small one the worst few -- never one episode a call.
     per = max(3, min(40, (room * max(1, keep)) // (200 * len(eps))))
     by = {f.id: f for f in graph.findings}
+    # Episodes fill 85% of a batch; the rest is kept for the links -- packed to the brim,
+    # a batch had no room left for what ties its episodes to the others.
+    rec_room = int(room * 0.85)
     recs = []
     for eid, (z, ids) in zip(ids_all, eps):
-        r = render.episode_record(graph, eid, z, ids, max_rules=per, by=by)
-        while len(json.dumps(r)) > room and len(r["rules"]) > 1:   # one episode always fits
-            r = render.episode_record(graph, eid, z, ids, max_rules=len(r["rules"]) // 2, by=by)
+        r = render.episode_record(graph, eid, z, ids, max_rules=per, by=by, verdicts=verdicts)
+        while len(json.dumps(r)) > rec_room and len(r["rules"]) > 1:   # one episode always fits
+            r = render.episode_record(graph, eid, z, ids, max_rules=len(r["rules"]) // 2, by=by,
+                                      verdicts=verdicts)
         recs.append(r)
     # The key the report prints, so "E17" names a window and hosts the reader can open.
     out["key"] = {r["id"]: {"window": r["window"], "hosts": r["hosts"], "rules": len(r["rules"])
@@ -2349,7 +2377,7 @@ def _further_review(graph, zt, *, window, min_severity, bc, run_id, max_output_t
     batches, cur, size = [], [], 0
     for r in recs:
         n = len(json.dumps(r)) + 2
-        if cur and size + n > room:
+        if cur and size + n > rec_room:
             batches.append(cur)
             cur, size = [], 0
         cur.append(r)
@@ -2492,6 +2520,16 @@ def generate_report(graph, *, window=None, min_severity="informational",
             _crit = render.critical_details(graph, _scoped_r, also_ids=[v.get("finding_id") for v in (validations or []) if v.get("status") == "true_positive"])
             if _crit:
                 payload["key_finding_details"] = _crit
+            if altitude != "macro" and render.episodes_on():
+                # The one-call report gets what the phases get: which hosts form one
+                # activity and WHY (shared rare account / indicator, a push), and the
+                # routine background with why it looks routine (2026-12-02 simulations).
+                _grp = render.linked_groups_payload(graph, window=window, min_severity=min_severity)
+                if _grp:
+                    payload["activity_groups"] = _grp
+                _ong = render.ongoing_payload(graph, window=window, min_severity=min_severity)
+                if _ong:
+                    payload["ongoing_activity"] = _ong
             payload = _with_decoded(payload)
             payload_str = json.dumps(payload)
             _unmasked_payload = payload_str           # keep for the grounding guard (pre-mask)
@@ -2544,7 +2582,8 @@ def generate_report(graph, *, window=None, min_severity="informational",
                         _further = _further_review(
                             graph, _zt, window=window, min_severity=min_severity, bc=bc,
                             run_id=run_id, max_output_tokens=max_output_tokens, mask=mask,
-                            master_prompt=master_prompt, should_continue=should_continue)
+                            master_prompt=master_prompt, should_continue=should_continue,
+                            verdicts=render.analyst_verdict_map(dispositions, validations, graph))
                     except GenerationStopped:
                         raise
                     except Exception as _fe:             # noqa: BLE001 -- keep the paid-for phases
@@ -2553,6 +2592,16 @@ def generate_report(graph, *, window=None, min_severity="informational",
                                     "outside them are in the Timeline")
                 _outside = render.outside_phases(graph, _zt, window=window,
                                                  min_severity=min_severity)
+                _ongoing = render.ongoing_payload(graph, window=window, min_severity=min_severity)
+                if _ongoing:
+                    _bgk = render.background(graph, render.scope(graph, window=window,
+                                                                 min_severity=min_severity)[1])
+                    _nrm = render._title_normaliser(graph)
+                    _rr = render._rare_entities(graph)
+                    _outside_ep = [f for f in _outside if render._rule_key(_nrm, f) not in _bgk
+                                   or _rr.intersection(f.entity_ids or ())]
+                else:
+                    _outside_ep = _outside
                 payload = {"case_totals": payload.get("scope", {}),
                            "phases": [{"n": z["n"], "window": z["window"],
                                        "name": (_phase_out.get(z["n"]) or {}).get("masked_name") or None,
@@ -2566,7 +2615,16 @@ def generate_report(graph, *, window=None, min_severity="informational",
                            # High+ activity NO phase covers. Without this the
                            # synthesis cannot mention it, and 40% of the case went
                            # unnarrated on a live run.
-                           "outside_phases": render.outside_phases_digest(graph, _outside),
+                           # Background is NOT "outside the phases": it goes as its own list
+                           # with why it looks routine, or the overview called nightly backups
+                           # high-impact (2026-12-02 simulations).
+                           "outside_phases": render.outside_phases_digest(graph, _outside_ep),
+                           **({"ongoing_activity": _ongoing} if _ongoing else {}),
+                           # What belongs together across the WHOLE case (rare accounts /
+                           # indicators moving between hosts, pushes) -- a quiet intrusion
+                           # never made the top phases.
+                           **({"activity_groups": _lg} if (_lg := render.linked_groups_payload(
+                               graph, window=window, min_severity=min_severity)) else {}),
                            # The model's own review of every episode outside the phases.
                            **({"further_episodes_review": _further["texts"]}
                               if _further["texts"] else {}),
@@ -2604,6 +2662,30 @@ def generate_report(graph, *, window=None, min_severity="informational",
                     pass
             if estimates:
                 system = system + "\n\n" + ESTIMATES_RULE
+            if "activity_groups" in payload_str:
+                system += ("\n\n`activity_groups` are the groups of hosts that belong to one activity, "
+                           "from the whole case: `rare_links` = an account or indicator seen in only a "
+                           "handful of findings yet on several of these hosts (a new account or C2 moving "
+                           "between hosts -- the strongest sign of lateral movement, even when every rule "
+                           "involved also fires routinely); `linked_by` = other shared entities that are "
+                           "not on most hosts; "
+                           "`pattern` = how it spread (e.g. a push within hours); `new_hosts` and a "
+                           "rare link's \"first seen\" = it appears in this case only from then (a new "
+                           "laptop, a new account, new infrastructure) -- say so, it is what makes a quiet "
+                           "group suspicious; `rare_repeat` = a rare account / indicator coming back on "
+                           "several days, even on one host (an insider returning to the same upload "
+                           "site); `may_relate_to` = other groups whose NEW accounts / hosts / "
+                           "infrastructure first appeared within 30 days of this one's -- no shared "
+                           "entity, so say they may be one campaign and what would confirm it (a shared "
+                           "account, source address or tool). Put groups with "
+                           "rare_links in the summary, and when you say hosts are connected, name what "
+                           "links them.")
+            if "ongoing_activity" in payload_str:
+                system += ("\n\n`ongoing_activity` lists detection rules that fire all the time "
+                           "(on most hosts over many days, or on a schedule), each with why it looks "
+                           "routine. Treat them as things to confirm with IT, not as impact or "
+                           "compromise, unless a phase or the further-episode review ties one to "
+                           "an attack. Never let them drive the case's severity.")
             if _further["texts"]:
                 system += ("\n\n`further_episodes_review` is the model's review of the smaller "
                            "episodes outside the phases (E1, E2, ...). Mention any that is tied to a "

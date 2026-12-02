@@ -1264,8 +1264,10 @@ def _cross_host_findings(g: FusionGraph) -> None:
                     continue
                 # Name the FILE: five rows on jev_test all read "Shared binary seen on 2
                 # hosts" and could only be told apart by opening each one.
-                _fname = (e.attrs.get("source_name") or e.attrs.get("name")
-                          or e.attrs.get("original_name") or "")
+                # What it IS: a copy stored under its hash name is named by its original
+                # ("wmic.exe (renamed 01234567….exe)"), not by the hash (render.py).
+                from .render import binary_display_name
+                _fname = binary_display_name(e.attrs)
                 title = (f"Shared binary: {_fname} (sha256 {str(e.label)[:8]}…) seen on "
                          f"{len(assets)} hosts" if _fname else
                          f"Shared binary (sha256 {str(e.label)[:8]}…) seen on {len(assets)} hosts")

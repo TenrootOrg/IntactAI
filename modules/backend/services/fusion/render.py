@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+from datetime import timedelta as _timedelta
 import json
 from types import SimpleNamespace as _SimpleNS
 
@@ -334,12 +335,19 @@ def _split_oversized(cl, *, scale_free=False):
 # in fusion_weighting.yaml `phases:` (engine: episodes | time).
 PHASE_DEFAULTS = {"engine": "episodes", "background_min_hosts": 10, "background_host_share": 0.5,
                   "background_min_days": 14, "background_day_share": 0.2, "host_link_days": 7,
-                  "account_link_days": 3, "ioc_link_days": 14, "hub_min_hosts": 5,
+                  "account_link_days": 7, "ioc_link_days": 14, "hub_min_hosts": 5,
                   "hub_host_share": 0.2, "episode_max_series": 30, "lone_join_days": 30,
                   # The AI report: episodes beyond the main phases go to the model in
                   # batches, each filled to this share of one call's budget, at most this
                   # many calls; the rest are listed as not reviewed, never dropped.
-                  "batch_fill": 0.85, "further_max_batches": 8}
+                  "batch_fill": 0.85, "further_max_batches": 8,
+                  # "On most hosts" is routine only when spread over days; and one rule on
+                  # burst_min_hosts+ hosts within burst_hours is one push -- an episode.
+                  "background_min_spread_days": 3, "burst_hours": 3, "burst_min_hosts": 5,
+                  # An account / indicator in this many findings of the WHOLE case or fewer
+                  # is rare: it keeps a routine rule's finding in the episodes and links
+                  # findings however far apart they are.
+                  "rare_entity_max_findings": 5}
 
 
 def phase_cfg() -> dict:
@@ -401,12 +409,13 @@ def background(graph, findings) -> dict:
         t = keys.to_utc_dt(f.ts) if f.ts else None
         i = rules.setdefault(r, {"hosts": set(), "days": set(), "rows": 0, "critical": False,
                                  "severity": "informational", "first": None, "last": None,
-                                 "recurring": False})
+                                 "recurring": False, "day_hosts": {}})
         i["rows"] += 1
         i["hosts"].update(f.asset_ids or [])
         hosts_all.update(f.asset_ids or [])
         if t:
             i["days"].add(t.date())
+            i["day_hosts"].setdefault(t.date(), set()).update(f.asset_ids or [])
             days_all.add(t.date())
             i["first"] = min(i["first"], t) if i["first"] else t
             i["last"] = max(i["last"], t) if i["last"] else t
@@ -420,7 +429,16 @@ def background(graph, findings) -> dict:
         if i["critical"]:
             continue
         why = []
-        if H >= cfg["background_min_hosts"] and len(i["hosts"]) >= cfg["background_host_share"] * H:
+        # On most hosts, counting only hosts where it came back on 2+ days: one afternoon
+        # on 95 of 150 hosts is a push (a deployment or an attack), not routine -- even when
+        # the same rule also fired on a few other days somewhere.
+        host_days: dict = {}
+        for d, hs in i["day_hosts"].items():
+            for a in hs:
+                host_days[a] = host_days.get(a, 0) + 1
+        repeat_hosts = sum(1 for n_ in host_days.values() if n_ >= 2)
+        if (H >= cfg["background_min_hosts"] and repeat_hosts >= cfg["background_host_share"] * H
+                and len(i["days"]) >= cfg["background_min_spread_days"]):
             why.append(f"on {len(i['hosts'])} of {H} hosts")
         if D >= cfg["background_min_days"] and len(i["days"]) >= cfg["background_day_share"] * D:
             why.append(f"active on {len(i['days'])} of {D} days")
@@ -452,7 +470,13 @@ def _episode_clusters(graph, dated, *, findings=None, force_phases=False):
     # The SAME set Ongoing activity lists (all scope findings, dated or not): a rule
     # must never leave the phases without being listed there.
     bg = background(graph, findings if findings is not None else [f for _, f in dated])
-    ep = [(t, f) for t, f in dated if not _is_background(f, bg, norm)]
+    # RARE ENTITIES: an account / indicator in only a handful of the case's findings. An
+    # attacker hiding inside routine rules (Base64 PowerShell, a renamed 7-Zip) still
+    # brings new accounts and new infrastructure: on an anonymised 33k-finding case all
+    # 9 of 19,650 routine-rule findings carrying one were the planted intrusion.
+    rare = _rare_entities(graph)
+    ep = [(t, f) for t, f in dated
+          if not _is_background(f, bg, norm) or rare.intersection(f.entity_ids or ())]
     if not ep:
         return []
     hosts_all = {a for _, f in ep for a in (f.asset_ids or [])}
@@ -483,13 +507,16 @@ def _episode_clusters(graph, dated, *, findings=None, force_phases=False):
                 by.setdefault(k, []).append((t, idx, days))
         for rows in by.values():
             rows.sort()
-            for (t1, i1, d), (t2, i2, _) in zip(rows, rows[1:]):
-                if (t2 - t1).total_seconds() <= d * 86400:
+            for (t1, i1, d1), (t2, i2, d2) in zip(rows, rows[1:]):
+                if (t2 - t1).total_seconds() <= min(d1, d2) * 86400:
                     union(i1, i2)
 
     def host_keys(f):
         a = f.asset_ids or []
-        return [] if len(a) > hub else [(("host", x), cfg["host_link_days"]) for x in a]
+        # A burst finding joins its host's other activity only within the burst window:
+        # with the usual week, 95 pushed hosts pulled in 95 hosts' routine noise.
+        d = cfg["burst_hours"] / 24 if f.id in burst_fids else cfg["host_link_days"]
+        return [] if len(a) > hub else [(("host", x), d) for x in a]
 
     def ent_keys(f):
         out = []
@@ -497,12 +524,52 @@ def _episode_clusters(graph, dated, *, findings=None, force_phases=False):
             ent = ents.get(e)
             if ent is None or len(ent_hosts.get(e, ())) > hub or len(ent_hosts.get(e, ())) < 2:
                 continue                       # a hub links nothing; one host is the host link
-            if ent.type == "account":
+            if e in rare:                      # a handful of sightings: linked whenever
+                out.append((("ent", e), 3650))
+            elif ent.type == "account":
                 out.append((("ent", e), cfg["account_link_days"]))
             elif ent.type == "ioc":
                 out.append((("ent", e), cfg["ioc_link_days"]))
         return out
 
+    # A FLEET BURST: one rule on burst_min_hosts+ hosts within burst_hours is one push
+    # (ransomware by GPO, a coinminer by a stolen deploy account) -- one episode, never
+    # split per host. Its account is on every host, so the hub rule could not link it,
+    # and 60 hosts came back as 60 slivers.
+    burst_idx: set = set()
+    win = cfg["burst_hours"] * 3600
+    by_rule: dict = {}
+    for idx, (t, f) in enumerate(ep):
+        # One finding per host: a correlation row ("seen on 6 hosts") is not a push.
+        if f.kind != "cross_host" and len(f.asset_ids or ()) == 1:
+            by_rule.setdefault(_rule_key(norm, f), []).append((t, idx))
+    from collections import Counter as _Counter
+    for rows in by_rule.values():
+        rows.sort()
+        # Sliding window with a running host count: O(n) per rule. The first version
+        # rebuilt the window's host set per row -- 23 s for 8,000 rows of one rule.
+        hc, lo, done, segs = _Counter(), 0, 0, []
+        for hi in range(len(rows)):
+            hc[ep[rows[hi][1]][1].asset_ids[0]] += 1
+            while (rows[hi][0] - rows[lo][0]).total_seconds() > win:
+                a = ep[rows[lo][1]][1].asset_ids[0]
+                hc[a] -= 1
+                if not hc[a]:
+                    del hc[a]
+                lo += 1
+            if len(hc) >= cfg["burst_min_hosts"]:
+                segs.append((max(lo, done), hi, lo))
+                done = hi + 1
+        # A push happens on a day or two; bursts on several days are a fleet's routine
+        # (hourly jobs glued into one giant episode). Counted on the BURSTS' days, so a
+        # push plus the same rule on a few unrelated days is still a push.
+        if not segs or len({rows[a][0].date() for a, _, _ in segs}) >= cfg["background_min_spread_days"]:
+            continue
+        for a, b, anchor in segs:
+            for k in range(a, b + 1):
+                union(rows[anchor][1], rows[k][1])
+                burst_idx.add(rows[k][1])
+    burst_fids = {ep[i][1].id for i in burst_idx}
     link_by(host_keys)
     link_by(ent_keys)
     groups: dict = {}
@@ -513,12 +580,23 @@ def _episode_clusters(graph, dated, *, findings=None, force_phases=False):
         return {_rule_key(norm, ep[i][1]) for i in ix}
 
     # Diversity floor: one rule and no critical is not an episode of its own.
+    def rare_tied(ix):                       # 2+ findings sharing a rare entity: one story
+        seen: set = set()
+        for i in ix:
+            for e in rare.intersection(ep[i][1].entity_ids or ()):
+                if e in seen:
+                    return True
+                seen.add(e)
+        return False
     real = {r: ix for r, ix in groups.items()
-            if len(rules_of(ix)) >= 2 or any(ep[i][1].severity == "critical" for i in ix)}
+            if len(rules_of(ix)) >= 2 or rare_tied(ix)
+            or any(ep[i][1].severity == "critical" or i in burst_idx for i in ix)}
     big = {r: list(ix) for r, ix in real.items()}
     span_of = {r: (min(ep[i][0] for i in ix), max(ep[i][0] for i in ix)) for r, ix in real.items()}
     by_host: dict = {}
     for r, ix in real.items():
+        if any(i in burst_idx for i in ix):
+            continue           # a push takes no stray one-offs: they stretched it to 55 days
         for a in {a for i in ix for a in (ep[i][1].asset_ids or [])}:
             by_host.setdefault(a, []).append(r)
     near = cfg["lone_join_days"] * 86400
@@ -560,11 +638,39 @@ def _episode_clusters(graph, dated, *, findings=None, force_phases=False):
         else:
             merged.append([cl, short])
     clusters = []
+    burst_ids = burst_fids
     for cl in (m[0] for m in merged):
         series = {(_rule_key(norm, f), tuple(f.asset_ids or [])) for _, f in cl}
-        if len(series) <= cfg["episode_max_series"]:
+        # A burst counts as one series per rule, not per host: a 60-host push is one story.
+        bseries = {(_rule_key(norm, f), tuple(f.asset_ids or [])) for _, f in cl if f.id in burst_ids}
+        if len(series) - len(bseries) + len({r for r, _ in bseries}) <= cfg["episode_max_series"]:
             clusters.append(cl)
             continue
+        # ... but first carve out what RARE entities tie together: an intrusion that
+        # touched two busy hosts was glued to their noise by host links, cut per host,
+        # and came back as slivers on four hosts (anonymised-case simulation).
+        core = [(t, f) for t, f in cl if rare.intersection(f.entity_ids or ())]
+        if len(core) >= 2:
+            cp = list(range(len(core)))
+
+            def cfind(i):
+                while cp[i] != i:
+                    cp[i] = cp[cp[i]]
+                    i = cp[i]
+                return i
+            first: dict = {}
+            for i, (_, f) in enumerate(core):
+                for e in rare.intersection(f.entity_ids or ()):
+                    if e in first:
+                        cp[cfind(i)] = cfind(first[e])
+                    else:
+                        first[e] = i
+            comps: dict = {}
+            for i in range(len(core)):
+                comps.setdefault(cfind(i), []).append(core[i])
+            carved = {id(f) for comp in comps.values() if len(comp) >= 2 for _, f in comp}
+            clusters += [sorted(comp, key=lambda x: x[0]) for comp in comps.values() if len(comp) >= 2]
+            cl = [(t, f) for t, f in cl if id(f) not in carved]
         per_host: dict = {}
         for t, f in cl:                       # too big: per host first ...
             per_host.setdefault((f.asset_ids or [""])[0], []).append((t, f))
@@ -684,6 +790,7 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
                     for part in _split_oversized(cl, scale_free=force_phases)]
 
     out = []
+    _znorm = None
     for cl in clusters:
         fs = [f for _, f in cl]
         times = [t for t, _ in cl]
@@ -729,6 +836,9 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
                 break
         dets = _distinct(fs)                      # detections, not episode repeats
         crit_dets = sum(1 for f in dets if f.severity == "critical")
+        _rl = _rare_lateral(graph, fs) if mode == "episode" else []
+        if mode == "episode" and _znorm is None:
+            _znorm = _title_normaliser(graph)      # once per call, not per episode
         title = (f"{lo.strftime('%Y-%m-%d')} — {len(labels)} host"
                  f"{'' if len(labels) == 1 else 's'}, {len(dets)} detection"
                  f"{'' if len(dets) == 1 else 's'}"
@@ -744,6 +854,20 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
             # scope estimate). Not part of the model payload (timeframes_for_payload
             # picks its own keys).
             "finding_ids": [f.id for f in fs],
+            # WHY these hosts are one episode: the rare accounts / indicators they share.
+            # No report said it, so a reader saw "3 hosts" and no reason they belong
+            # together (2026-12-02 simulations).
+            **({"links": _episode_link_labels(graph, fs)} if mode == "episode" else {}),
+            **({"rare_links": _rl} if _rl else {}),
+            **({"rare_repeat": _rr} if mode == "episode" and not _rl and (_rr := _rare_repeat(graph, fs)) else {}),
+            # Hosts that first appear in the case with this episode (a laptop nobody
+            # had seen before): said, because a reader cannot see absence.
+            **({"new_hosts": _nh} if mode == "episode" and (_nh := [
+                f"{_host_label(graph, a)} ({_new_since(graph, a, lo.strftime('%Y-%m-%dT%H:%M:%S'))})"
+                for a in sorted(hosts) if _new_since(graph, a, lo.strftime('%Y-%m-%dT%H:%M:%S'))]) else {}),
+            # Many hosts in a few hours is a PUSH (deployment or attack): say it, or the
+            # model reads 95 hosts as 95 unrelated alerts (2026-12-02 simulations).
+            **({"pattern": _pp} if mode == "episode" and (_pp := _push_pattern(graph, fs, _znorm)) else {}),
             "critical_count": crit_dets,
             # An episode is its hosts AND its window: zooming into it hides the other
             # hosts in that scope, or a busy fleet's other activity in the same days
@@ -753,7 +877,11 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
             # real case every group reads "critical" off a handful of criticals and
             # the column sorts nothing -- measured: all six windows identical. The
             # count of criticals, the cross-host links and the host spread do vary.
-            "_risk": (crit_dets * 1000 + cross * 100 + len(labels) * 25 + len(dets)),
+            "_risk": (crit_dets * 1000 + cross * 100 + len(labels) * 25 + len(dets)
+                      # Episodes only: what a handful of findings share (a new account, new
+                      # C2) outranks size -- a quiet intrusion inside routine rules sank
+                      # below six noise episodes (anonymised-case simulation, 2026-12-02).
+                      + (300 * len(_rl) if mode == "episode" else 0)),
         })
     out.sort(key=lambda z: -z["_risk"])
     for z in out:
@@ -1088,7 +1216,9 @@ def phase_section_md(graph, z, body, *, name, min_severity="informational", eff_
         f"- **Window:** `{z['window']['start']}` → `{z['window']['end']}`\n"
         f"- **Hosts:** {hs or '—'}\n"
         f"- **Detections:** {z['finding_count']} distinct in {rows} timeline rows "
-        f"({z.get('critical_count', 0)} critical)\n",       # blank line: the body is not a bullet
+        f"({z.get('critical_count', 0)} critical)\n"
+        + (f"- **Linked by:** {', '.join(z['links'])}\n" if z.get("links") else "")
+        + (f"- **Pattern:** {z['pattern']}\n" if z.get("pattern") else ""),   # blank line: the body is not a bullet
         (body or "").rstrip() + "\n",
         timeline_md(graph, pf, window=z["window"], eff_detail=eff_detail,
                     max_groups=TIMELINE_MAX_GROUPS, heading="**Timeline — this phase**",
@@ -1174,6 +1304,21 @@ def outside_phases_digest(graph, findings, limit=40):
         if len(rows) >= limit:
             break
     return rows
+
+
+def ongoing_payload(graph, *, window=None, min_severity="informational", limit=25) -> list:
+    """The background for the model, with WHY each rule looks routine -- the overview call
+    saw nightly vssadmin only as "high, outside the phases" and called it impact (2026-12-02
+    simulations). [] under the time engine."""
+    if not episodes_on():
+        return []
+    _, findings = scope(graph, window=window, min_severity=min_severity)
+    bg = background(graph, findings)
+    rows = sorted(bg.items(), key=lambda kv: (-sev.rank(kv[1]["severity"]), -len(kv[1]["hosts"])))
+    return [{"rule": _cut(r, 120), "severity": i["severity"], "hosts": len(i["hosts"]), "rows": i["rows"],
+             "first": i["first"].strftime("%Y-%m-%d") if i["first"] else None,
+             "last": i["last"].strftime("%Y-%m-%d") if i["last"] else None, "why_routine": i["why"]}
+            for r, i in rows[:limit]]
 
 
 def timeframes_for_payload(zt):
@@ -2575,7 +2720,14 @@ def case_verdict(graph, findings) -> dict:
             return True
     hi = [f for f in findings if sev.at_least(f.severity, "high") and counts(f)]
     crit = [f for f in hi if f.severity == "critical"]
-    impact = [f for f in hi if _phase(f) in VERDICT_IMPACT_TACTICS]
+    # Routine background (a nightly vssadmin rotation, on a schedule) is not "high-impact
+    # on its own": it is listed under Ongoing activity. As impact it set the case's
+    # verdict and every model's opening line (2026-12-02 simulations).
+    _bg = background(graph, findings) if episodes_on() else {}
+    _nrm = _title_normaliser(graph) if _bg else None
+    _rare = _rare_entities(graph) if _bg else set()
+    impact = [f for f in hi if _phase(f) in VERDICT_IMPACT_TACTICS
+              and not (_bg and _is_background(f, _bg, _nrm) and not _rare.intersection(f.entity_ids or ()))]
     tools = [f for f in hi if _TOOL_RULE.search(f.title or "")]
     spread = [f for f in hi if f.kind == "cross_host"]
     techs = sorted({str(t).upper().split(".")[0] for f in hi for t in (f.mitre or [])})
@@ -2742,13 +2894,16 @@ def narrative_md(graph, *, window=None, min_severity="informational",
                f"{('`' + str(initial_access) + '`') if initial_access else 'not estimated automatically'} · severity ≥ {min_severity} · "
                f"{len(findings)} findings_\n")
     if _CALM.get():
-        sit = _situation_md(graph, assets, findings)
+        sit = _situation_md(graph, assets, findings, window=window, min_severity=min_severity)
         if sit:
             out.append(sit)
     out.append("## Executive Summary\n")
     out.append(_exec_summary(graph, assets, findings,
                              initial_access=initial_access, window=window) + "\n")
     if not _CALM.get():                      # Threat Hunting says it under Current situation
+        grp = _groups_md(graph, window=window, min_severity=min_severity)
+        if grp:
+            out.append(grp)
         est = _estimates_md(findings)
         if est:
             out.append(est)
@@ -3034,7 +3189,7 @@ _EVIDENCE_KINDS = (
 _AREA_NEEDS = {"Files and tools on many hosts": "programs and files"}     # every other area: event logs
 
 
-def _situation_md(graph, assets, findings) -> str:
+def _situation_md(graph, assets, findings, *, window=None, min_severity="informational") -> str:
     """Threat Hunting, offline: what the review found, what was checked and what looked
     normal, in the first screen and before any list. A report of 181 detections that
     never said what they meant read as "it doesn't show anything" (adatum, 2026-12-02)."""
@@ -3048,6 +3203,12 @@ def _situation_md(graph, assets, findings) -> str:
     _name = lambda f: _tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title))
     if not dets:
         status = "Nothing at medium severity or above was found in the collected evidence."
+    elif first and len(first) > shown:
+        # "99 items need a short answer" read as a to-do list nobody can finish: lead with
+        # the few to answer first and say where the rest are.
+        status = (f"**Start with {shown} item(s)** under **What to check**: they matter most. "
+                  f"{len(first)} detections in all need a short answer from their owners; the rest "
+                  "are grouped by kind under Areas to review.")
     elif first:
         status = (f"**{len(first)} item(s)** need a short answer from their owners before this review "
                   f"can be closed; " + ("they are" if shown == len(first) else f"the {shown} most important are")
@@ -3074,10 +3235,26 @@ def _situation_md(graph, assets, findings) -> str:
            + (f"; {', '.join(kinds)}" if kinds else "") + span + ".\n"]
     if clean:
         out.append("**Nothing stood out in:** " + "; ".join(l[:1].lower() + l[1:] for l in clean) + ".\n")
+    grp = _groups_md(graph, window=window, min_severity=min_severity)
+    if grp:
+        out.append(grp)
     est = _estimates_md(findings)
     if est:
         out.append(est)
     return "\n".join(out)
+
+
+# SECTION BUDGETS, not organisation sizes: a section condenses only when its own content
+# overflows, so a 5-host and a 500-host case follow one rule and nothing jumps at a host
+# count. A 69-host hunt was 80k characters of every host and indicator (2026-12-02).
+HOST_LINES_MAX = 10            # Activity Assessment host lines
+TABLE_ROWS_MAX = 25            # indicator / cross-host rows before rarest-first + "N more"
+AREA_HOSTS_SHOWN = 5           # an area naming more hosts than this shows unusual vs common
+COMMON_HOST_SHARE = 0.25       # on this share of hosts or more: common, said in one line
+
+
+def _common_at(n_hosts) -> int:
+    return max(3, int(COMMON_HOST_SHARE * n_hosts + 0.999))
 
 
 def _areas_md(graph, findings) -> str:
@@ -3091,6 +3268,8 @@ def _areas_md(graph, findings) -> str:
     out = ["## Areas to review\n",
            "_The detections grouped by kind. Severities are as found; each group says who can "
            "confirm whether it was expected._\n"]
+    total = len({a for f in findings for a in (f.asset_ids or ())})
+    common = _common_at(total)
     shown = 0
     for lbl, fs in groups.items():
         if not fs:
@@ -3108,6 +3287,38 @@ def _areas_md(graph, findings) -> str:
                           for n in top)
         hs = [h for h, _ in hosts.most_common(5)]
         host_s = ", ".join(hs) + (f" (+{len(hosts) - 5} more)" if len(hosts) > 5 else "")
+        if len(hosts) > AREA_HOSTS_SHOWN:
+            # The host list would be cut anyway: say what is UNUSUAL instead. A rule on 61
+            # of 69 hosts is tooling or policy; the same area's rule on two hosts is the
+            # question worth asking. "Burst of N detections" rows are made of rules
+            # already counted, so they are not listed as rules of their own.
+            rh: dict = {}
+            for f in fs:
+                if (f.title or "").startswith("Burst of"):
+                    continue
+                rh.setdefault(_tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title)), set()).update(
+                    _host_label(graph, a) for a in (f.asset_ids or []))
+            worst = {**worst, **{n: max((sev.rank(f.severity) for f in fs if _tf_re.sub(
+                r"\s*\(recurring[^)]*\)", "", _clean_det(f.title)) == n), default=0) for n in rh if n not in worst}}
+            rare_r = sorted((n for n in rh if len(rh[n]) < common),
+                            key=lambda n: (-worst[n], -names.get(n, 0)))   # as "Most seen" was
+            wide_r = sorted((n for n in rh if len(rh[n]) >= common), key=lambda n: -len(rh[n]))
+            parts = []
+            if rare_r:
+                seen_r, lines_r = set(), []
+                for n in rare_r:                 # two names that cut to the same text: once
+                    t_ = f"{_cut(n, 60)} on {', '.join(sorted(rh[n])[:3])}" + (f" (+{len(rh[n]) - 3})" if len(rh[n]) > 3 else "")
+                    if t_ not in seen_r:
+                        seen_r.add(t_)
+                        lines_r.append(t_)
+                parts.append("Unusual: " + "; ".join(lines_r[:3])
+                             + (f" (+{len(rare_r) - 3} more rule(s))" if len(rare_r) > 3 else "") + ".")
+            if wide_r:
+                parts.append(f"On many hosts: {len(wide_r)} rule(s), e.g. {_cut(wide_r[0], 60)} on "
+                             f"{len(rh[wide_r[0]])} of {total} hosts — usually tooling or policy, confirm once.")
+            out.append(f"- **{lbl}** — {len(names)} detection(s) ({sevs}) on {len(hosts)} host(s). "
+                       + " ".join(parts) + f" Ask {who[lbl]}.")
+            continue
         out.append(f"- **{lbl}** — {len(names)} detection(s) ({sevs}) on {len(hosts)} host(s): {host_s}. "
                    f"Most seen: {top_s}. Ask {who[lbl]}.")
     if not shown:
@@ -3562,6 +3773,97 @@ def _est_note(fs) -> str:
     return f" _Automated estimate: {_EST_WORDS.get(e['label'], e['label'])} ({e['p']:.2f})._" if e else ""
 
 
+def linked_groups(graph, *, window=None, min_severity="informational", limit=3) -> list:
+    """The episodes that say most about what belongs together, from EVERY episode, not
+    only the top phases: a quiet intrusion tied by a new account sat at rank 14 and 21
+    behind bigger, noisier windows (anonymised-case simulation, 2026-12-02). Rare
+    lateral links first, then pushes, then the rest in rank order."""
+    if not episodes_on():
+        return []
+    key = (len(graph.findings), str(window), min_severity, tuple(sorted(phase_cfg().items())))
+    memo = getattr(graph, "_all_episodes_memo", None)
+    if memo and memo[0] == key:
+        allz = memo[1]
+    else:                    # one full grouping per report, not one per caller
+        allz = zoom_targets(graph, window=window, min_severity=min_severity, n=10 ** 6)
+        try:
+            graph._all_episodes_memo = (key, allz)
+        except Exception:                                # noqa: BLE001
+            pass
+    cands = [z for z in allz
+             if not z.get("rollup") and (z.get("rare_repeat") or (len(z.get("host_labels") or []) >= 2
+             and (z.get("rare_links") or z.get("links") or z.get("pattern"))))]
+    cands.sort(key=lambda z: (-len(z.get("rare_links") or []), -len(z.get("rare_repeat") or []),
+                              not z.get("pattern")))
+    return cands[:limit]
+
+
+def linked_groups_payload(graph, *, window=None, min_severity="informational", limit=6) -> list:
+    out = [{"hosts": z.get("host_labels") or [], "window": z["window"], "detections": z["finding_count"],
+             "top_detections": (z.get("top_titles") or [])[:4],
+             **({"rare_links": z["rare_links"]} if z.get("rare_links") else {}),
+             **({"new_hosts": z["new_hosts"]} if z.get("new_hosts") else {}),
+             **({"rare_repeat": z["rare_repeat"]} if z.get("rare_repeat") else {}),
+             **({"linked_by": z["links"]} if z.get("links") else {}),
+             **({"pattern": z["pattern"]} if z.get("pattern") else {})}
+           for z in linked_groups(graph, window=window, min_severity=min_severity, limit=limit)]
+    # Groups that share no entity but each bring something NEW to the case (a new
+    # account, host or C2) within 30 days of each other: a hint, not a link -- two
+    # halves of one intrusion were read as unrelated (anonymised-case simulation).
+    firsts = []
+    for k, g in enumerate(out):
+        g["id"] = f"G{k + 1}"
+        ds = re.findall(r"first seen (\d{4}-\d{2}-\d{2})", " ".join(
+            (g.get("rare_links") or []) + (g.get("new_hosts") or []) + (g.get("rare_repeat") or [])))
+        firsts.append(min(ds) if ds else None)
+    for i, a in enumerate(out):
+        for j, b in enumerate(out):
+            if i != j and firsts[i] and firsts[j] and abs(
+                    (keys.to_utc_dt(firsts[i]) - keys.to_utc_dt(firsts[j])).days) <= 30:
+                a.setdefault("may_relate_to", []).append(b["id"])
+    return out
+
+
+def _groups_md(graph, *, window=None, min_severity="informational", limit=3) -> str:
+    """The first screen's "what belongs together": the top episodes spanning hosts, each
+    with WHY (shared rare account / indicator, a push). The offline first screen named
+    neither a 10-host low-and-slow intrusion nor a 95-host coinminer push -- both
+    lacked the critical / tool-name words "What to check" picks on (2026-12-02 simulations)."""
+    if not episodes_on():
+        return ""
+    rows = []
+    for z in linked_groups(graph, window=window, min_severity=min_severity, limit=limit):
+        hs = z.get("host_labels") or []
+        tt = z.get("top_titles") or ["activity"]
+        # A real rule name over a "Burst of 3 detections in 2 min — A, B, C …" composite.
+        what = _cut(next((t for t in tt if not t.startswith("Burst of")),
+                         re.sub(r"^Burst of \d+ detections[^—]*—\s*", "", tt[0])), 90)
+        where = ", ".join(hs[:3]) + (f" (+{len(hs) - 3})" if len(hs) > 3 else "")
+        why = "; ".join(([z["pattern"]] if z.get("pattern") else [])
+                        + ([f"rare {', '.join(z['rare_links'])} moving between these hosts"]
+                           if z.get("rare_links") else [])
+                        + ([f"new host{'s' if len(z['new_hosts']) > 1 else ''} {', '.join(z['new_hosts'][:3])}"
+                            + (f" (+{len(z['new_hosts']) - 3})" if len(z['new_hosts']) > 3 else "")]
+                           if z.get("new_hosts") else [])
+                        + ([f"linked by {', '.join(_other)}"] if (_other := [
+                            l for l in (z.get("links") or [])
+                            if l.split(" (")[0] not in {r.split(" (")[0] for r in (z.get("rare_links") or [])}]) else []))
+        if z.get("rare_repeat"):
+            why = "; ".join([f"rare {', '.join(z['rare_repeat'])} coming back"] + ([why] if why else []))
+        rows.append(f"- **{what}** on {len(hs)} host{'' if len(hs) == 1 else 's'} ({where}) from "
+                    f"{str(z['window']['start'])[:10]} — {why}.")
+    if not rows:
+        return ""
+    head = ("**Activity that belongs together** (worth one question each):" if _CALM.get()
+            else "**Activity that belongs together:**")
+    pairs = sorted({tuple(sorted((int(g["id"][1:]), int(r[1:])))) for g in linked_groups_payload(
+        graph, window=window, min_severity=min_severity, limit=limit) for r in (g.get("may_relate_to") or [])})
+    note = "".join(f"\n_Groups {a} and {b} share nothing, but each brings new accounts, hosts or "
+                   f"infrastructure within 30 days of the other: possibly one campaign — check for a "
+                   f"shared source address, tool or account._" for a, b in pairs)
+    return head + "\n" + "\n".join(f"{k + 1}. {r[2:]}" for k, r in enumerate(rows)) + note + "\n"
+
+
 def _estimates_md(findings) -> str:
     """One line: how many unreviewed findings the decision model thinks are malicious."""
     est = _EST.get() or {}
@@ -3573,6 +3875,197 @@ def _estimates_md(findings) -> str:
     return (f"**Automated estimate:** {len(mal)} finding(s) look likely malicious and no analyst has "
             f"reviewed them yet — {'; '.join(names[:3])}{' …' if len(names) > 3 else ''}. "
             "An estimate is not a verdict; it only decides what is listed first.\n")
+
+
+def _cut(text, n) -> str:
+    """At a word boundary: a cut inside a host or user name leaves a fragment the
+    masker's whole-name matching would not catch."""
+    t = str(text or "")
+    return t if len(t) <= n else t[:n].rsplit(" ", 1)[0] + "…"
+
+
+def _case_findings(graph) -> list:
+    """The WHOLE case's findings, also on a scoped or per-episode view: rarity and
+    "first seen" measured on a 60-day scope called a years-old admin account new."""
+    return getattr(graph, "_case_findings", None) or graph.findings
+
+
+def _rare_entities(graph) -> set:
+    """Accounts / indicators in at most rare_entity_max_findings of the case's findings
+    (cached per graph size)."""
+    cfg = phase_cfg()
+    allf = _case_findings(graph)
+    key = (len(allf), cfg["rare_entity_max_findings"])
+    c = getattr(graph, "_rare_cache", None)
+    if c and c[0] == key:
+        return c[1]
+    n: dict = {}
+    for f in allf:
+        for e in f.entity_ids or []:
+            if e.split(":", 1)[0] in ("account", "ioc"):
+                n[e] = n.get(e, 0) + 1
+    out = {e for e, k in n.items() if k <= cfg["rare_entity_max_findings"]}
+    try:
+        graph._rare_cache = (key, out)
+    except Exception:                                    # noqa: BLE001
+        pass
+    return out
+
+
+def _first_seen(graph) -> dict:
+    """{entity or host id: its earliest finding time in the case} (cached), plus the
+    case's own first time under key None."""
+    allf = _case_findings(graph)
+    key = len(allf)
+    c = getattr(graph, "_first_seen_cache", None)
+    if c and c[0] == key:
+        return c[1]
+    out: dict = {}
+    for f in allf:
+        if not f.ts:
+            continue
+        t = str(keys.norm_ts(f.ts) or f.ts)
+        for e in list(f.entity_ids or ()) + list(f.asset_ids or ()):
+            if e not in out or t < out[e]:
+                out[e] = t
+        if None not in out or t < out[None]:
+            out[None] = t
+    try:
+        graph._first_seen_cache = (key, out)
+    except Exception:                                    # noqa: BLE001
+        pass
+    return out
+
+
+def _new_since(graph, eid, start) -> str:
+    """"first seen YYYY-MM-DD" when `eid` first appears in this case at (or after) an
+    episode starting at `start` AND the case has two weeks of evidence before that --
+    a new account / host / C2, not something that was always there. "" otherwise."""
+    fs = _first_seen(graph)
+    first, case0 = fs.get(eid), fs.get(None)
+    if not first or not case0 or not start:
+        return ""
+    try:
+        if keys.to_utc_dt(first) < keys.to_utc_dt(str(start)) - _timedelta(days=1):
+            return ""
+        if (keys.to_utc_dt(first) - keys.to_utc_dt(case0)).days < 14:
+            return ""
+    except Exception:                                    # noqa: BLE001
+        return ""
+    return f"first seen {first[:10]}"
+
+
+def _rare_lateral(graph, fs, limit=3) -> list:
+    """Rare accounts / indicators seen on 2+ hosts of these findings in ORDINARY findings
+    (correlation findings excluded: they already count as cross-host): a new account or
+    C2 moving between hosts -- lateral movement in plain terms."""
+    rare = _rare_entities(graph)
+    hosts: dict = {}
+    for f in fs:
+        if f.kind == "cross_host":
+            continue
+        for e in rare.intersection(f.entity_ids or ()):
+            hosts.setdefault(e, set()).update(f.asset_ids or [])
+    out = []
+    start = min((f.ts for f in fs if f.ts), default=None)
+    for e, hs in sorted(hosts.items(), key=lambda kv: -len(kv[1])):
+        if len(hs) >= 2:
+            ent = graph.entities.get(e)
+            kind = (getattr(ent, 'attrs', None) or {}).get('kind') or getattr(ent, 'type', '')
+            new = _new_since(graph, e, start)
+            out.append(f"{getattr(ent, 'label', e)} ({kind}{', ' + new if new else ''})")
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _rare_repeat(graph, fs, limit=3) -> list:
+    """Rare accounts / indicators that come back on 2+ different days in these findings
+    (one host is enough): an insider returning to the same upload site night after
+    night shares nothing with another host, so _rare_lateral cannot see it."""
+    rare = _rare_entities(graph)
+    days: dict = {}
+    for f in fs:
+        if f.kind == "cross_host" or not f.ts:
+            continue
+        for e in rare.intersection(f.entity_ids or ()):
+            days.setdefault(e, set()).add(str(f.ts)[:10])
+    out = []
+    start = min((f.ts for f in fs if f.ts), default=None)
+    for e, ds in sorted(days.items(), key=lambda kv: -len(kv[1])):
+        if len(ds) >= 2:
+            ent = graph.entities.get(e)
+            kind = (getattr(ent, 'attrs', None) or {}).get('kind') or getattr(ent, 'type', '')
+            new = _new_since(graph, e, start)
+            out.append(f"{getattr(ent, 'label', e)} ({kind}, on {len(ds)} days{', ' + new if new else ''})")
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _push_pattern(graph, fs, norm=None) -> str:
+    """"one rule on N hosts within X h: a push" when this episode's most widespread rule
+    hit burst_min_hosts+ hosts within burst_hours; "" otherwise."""
+    cfg = phase_cfg()
+    if len({a for f in fs for a in (f.asset_ids or [])}) < cfg["burst_min_hosts"]:
+        return ""                          # most episodes: too few hosts to be a push
+    norm = norm or _title_normaliser(graph)
+    by: dict = {}
+    for f in fs:
+        # A correlation finding ("seen on 61 hosts") is ONE row naming many hosts at one
+        # time: not a push. A push is many findings, one per host.
+        if f.ts and f.kind != "cross_host" and len(f.asset_ids or ()) == 1:
+            by.setdefault(_rule_key(norm, f), []).append(f)
+    best = max(by.items(), key=lambda kv: len({a for f in kv[1] for a in (f.asset_ids or [])}), default=None)
+    if not best:
+        return ""
+    hs = {a for f in best[1] for a in (f.asset_ids or [])}
+    ts = sorted(keys.to_utc_dt(f.ts) for f in best[1])
+    hours = (ts[-1] - ts[0]).total_seconds() / 3600
+    if len(hs) < cfg["burst_min_hosts"] or hours > cfg["burst_hours"]:
+        return ""
+    shown_r = re.sub(r"^Burst of \d+ detections[^—]*—\s*", "", best[0])   # the rules, not the wrapper
+    return (f"\"{_cut(shown_r, 80)}\" on {len(hs)} hosts within {max(round(hours, 1), 0.1):g} h: a push to many "
+            "hosts at once (a deployment or an attack)")
+
+
+def _episode_link_labels(graph, fs, limit=3) -> list:
+    """The rare accounts / indicators found on two or more of these findings' hosts,
+    as "label (type)" -- the same rarity rule the episodes link by (hubs excluded)."""
+    hosts = {a for f in fs for a in (f.asset_ids or [])}
+    if len(hosts) < 2:
+        return []
+    cfg = phase_cfg()
+    ent_hosts = getattr(graph, "_ent_hosts_cache", None)
+    if ent_hosts is None or ent_hosts[0] != len(graph.findings):
+        m: dict = {}
+        for f in graph.findings:
+            for e in f.entity_ids or []:
+                m.setdefault(e, set()).update(f.asset_ids or [])
+        ent_hosts = (len(graph.findings), m, len({a for f in graph.findings for a in (f.asset_ids or [])}))
+        try:
+            graph._ent_hosts_cache = ent_hosts
+        except Exception:                                # noqa: BLE001
+            pass
+    _, m, total = ent_hosts
+    hub = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * total)
+    here: dict = {}
+    for f in fs:
+        for e in f.entity_ids or []:
+            here.setdefault(e, set()).update(f.asset_ids or [])
+    out = []
+    for e, hs in sorted(here.items(), key=lambda kv: -len(kv[1])):
+        ent = graph.entities.get(e)
+        # A hub is busy OUTSIDE this episode: a push's own domain is on 95 hosts only
+        # because of the push -- that makes it the link, not noise.
+        if ent is None or ent.type not in ("account", "ioc") or len(hs) < 2 or len(m.get(e, set()) - hosts) > hub:
+            continue
+        kind = (ent.attrs or {}).get("kind") or ent.type
+        lab = ent.label if not re.fullmatch(r"[0-9a-fA-F]{24,}", str(ent.label)) else str(ent.label)[:10] + "…"
+        out.append(f"{lab} ({kind})")
+        if len(out) >= limit:
+            break
+    return out
 
 
 def further_episodes(graph, zt, *, window=None, min_severity="informational") -> list:
@@ -3596,7 +4089,7 @@ def further_episodes(graph, zt, *, window=None, min_severity="informational") ->
     return out
 
 
-def episode_record(graph, eid, z, ids, max_rules=12, by=None) -> dict:
+def episode_record(graph, eid, z, ids, max_rules=12, by=None, verdicts=None) -> dict:
     """One episode for the model, compact: its window, hosts and one row per rule. `by`
     ({id: finding}) is built once by the caller: per episode it was episodes x findings."""
     from collections import OrderedDict
@@ -3608,12 +4101,21 @@ def episode_record(graph, eid, z, ids, max_rules=12, by=None) -> dict:
     rows = []
     for name, fs in list(rules.items())[:max_rules]:
         hosts = list(dict.fromkeys(_host_label(graph, a) for f in fs for a in (f.asset_ids or [])))
-        row = {"rule": name[:120], "severity": max((f.severity for f in fs), key=sev.rank),
+        row = {"rule": _cut(name, 120), "severity": max((f.severity for f in fs), key=sev.rank),
                "first": (fmt_ts(min((f.ts for f in fs if f.ts), default="")) or "")[:16],
                "count": len(fs), "hosts": hosts[:3] + ([f"+{len(hosts) - 3}"] if len(hosts) > 3 else [])}
-        e = _est_of(fs)
-        if e:
-            row["estimate"] = f"{_EST_WORDS.get(e['label'], e['label'])} {e['p']:.2f}"
+        # The analyst's verdict rules: a critical marked benign stays critical, and
+        # without this the review called it "worth checking" again.
+        # Only when EVERY finding of the row has the same verdict: one host's pentest
+        # marked benign must not label the unreviewed criticals beside it.
+        vs = {row_verdict(f, verdicts) for f in fs} if verdicts else {None}
+        v = next(iter(vs)) if len(vs) == 1 else ("mixed" if vs - {None} else None)
+        if v:
+            row["analyst"] = v
+        else:
+            e = _est_of(fs)
+            if e:
+                row["estimate"] = f"{_EST_WORDS.get(e['label'], e['label'])} {e['p']:.2f}"
         rows.append(row)
     w = z.get("window") or {}
     return {"id": eid, "window": [str(w.get("start") or "")[:16], str(w.get("end") or "")[:16]],
@@ -3773,20 +4275,24 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
     # 4. reconstructed progression by host — deeper detail for the malicious ones
     # The blank line after the label: without it markdown ran every host into one paragraph.
     out.append(("\n**Activity by host:**" if calm else "\n**Reconstructed progression:**") + "\n")
-    if calm and len(chrono) > 15:
-        # Threat Hunting on a big case (one review, no phases): 108 host lines is a wall.
-        keep = {id(p) for p in sorted(prof, key=lambda p: (-p["risk"], -sev.rank(p["sev"])))[:15]}
-        rest = len(chrono) - 15
+    cap = HOST_LINES_MAX
+    if len(chrono) > cap:
+        # A big case: 69 host lines of up to 1,471 characters each was a wall. The
+        # riskiest hosts, briefly; the rest are in the Host Risk table.
+        keep = {id(p) for p in sorted(prof, key=lambda p: (-p["risk"], -sev.rank(p["sev"])))[:cap]}
+        rest = len(chrono) - cap
         chrono = [p for p in chrono if id(p) in keep]
     else:
         rest = 0
+    brief = bool(rest)               # condensed only when the hosts do not all fit
     verbs = _TACTIC_CALM if calm else _TACTIC_VERB
     users = _main_users(graph) if calm else {}
     for p in chrono:
         when = f"`{p['first']}` — " if p['first'] else ""
         if sev.at_least(p['sev'], "high") or p['risk'] >= 60:    # malicious → full prose
             clauses = [f"{verbs.get(l, l.lower())} "
-                       f"({', '.join(sorted(p['tac_map'][l])[:2])})" for l in p['tactics']]
+                       f"({', '.join(_cut(t, 60) if brief else t for t in sorted(p['tac_map'][l])[:1 if brief else 2])})"
+                       for l in (p['tactics'][:3] if brief else p['tactics'])]
             body = _join_nat(clauses) if clauses else "suspicious activity recorded"
         else:                                                    # lower signal → brief
             body = _tac_nouns(p['tactics']) or "lower-severity activity"
@@ -3805,6 +4311,24 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
     return "\n".join(out)
 
 
+_HASH_NAME = re.compile(r"^[0-9A-Fa-f]{16,}(\.\w{1,5})?$")
+
+
+def binary_display_name(attrs) -> str:
+    """The name an analyst can act on: a file stored under its own hash
+    ("01234567….exe") is named by what it really is -- "wmic.exe (renamed
+    01234567….exe)". A 69-host hunt listed 76 shared binaries by hash name only (2026-12-02)."""
+    a = attrs or {}
+    shown = str(a.get("source_name") or a.get("name") or "")
+    shown = re.sub(r"\s*\(\d+\)$", "", shown.replace("\\", "/").rsplit("/", 1)[-1])
+    orig = str(a.get("original_name") or "").strip()
+    if orig and orig.lower() != shown.lower():
+        short = (shown[:8] + "…" + (("." + shown.rsplit(".", 1)[-1]) if "." in shown else "")
+                 if _HASH_NAME.match(shown) else shown)
+        return f"{orig} (renamed {short})" if shown else orig
+    return shown or orig
+
+
 def _ioc_source_label(graph, ioc):
     """The file/process NAME behind a hash IOC, so an analyst can act on it instead of a
     bare digest. Generic: it follows the graph relationship the hash was matched from, so
@@ -3814,8 +4338,7 @@ def _ioc_source_label(graph, ioc):
         return None
     sn = (ioc.attrs or {}).get("source_name")
     if sn:
-        base = str(sn).replace("\\", "/").rsplit("/", 1)[-1] or str(sn)
-        return re.sub(r"\s*\(\d+\)$", "", base)          # "sdelete64.exe (4140)": the pid is noise
+        return binary_display_name(ioc.attrs)              # pid dropped; a hash-named copy named
     for r in graph.relationships:
         other = r.src if r.dst == ioc.id else (r.dst if r.src == ioc.id else None)
         if not other:
@@ -4072,8 +4595,76 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
     elif xh or shared_hashes:
         out.append("## Cross-Host Correlation\n")
         from collections import Counter
-        for title, n in Counter(f.title for f in xh).items():   # collapse identical titles
+        # Hash-named copies of system tools ("wmic.exe" stored as 01234567….exe): named,
+        # and grouped per set of hosts -- 76 rows of hash names became a handful of lines
+        # that say what the files are (a 69-host hunt, 2026-12-02).
+        renamed: dict = {}
+        plain = []
+        for f in xh:
+            ent = next((graph.entities.get(e) for e in (f.entity_ids or [])
+                        if (graph.entities.get(e) is not None
+                            and (graph.entities.get(e).attrs or {}).get("original_name"))), None)
+            a = (ent.attrs or {}) if ent is not None else {}
+            nm = str(a.get("source_name") or a.get("name") or "")
+            if ent is not None and _HASH_NAME.match(nm.replace("\\", "/").rsplit("/", 1)[-1]):
+                key = tuple(sorted(_host_label(graph, x) for x in (f.asset_ids or _assets_of(ent))))
+                renamed.setdefault(key, []).append(str(a.get("original_name")))
+            else:
+                plain.append(f)
+        for hs_, names_ in sorted(renamed.items(), key=lambda kv: -len(kv[1])):
+            uniq = list(dict.fromkeys(n_.lower() for n_ in names_))
+            out.append(f"- System tools copied under hash names on {', '.join(hs_[:4])}"
+                       + (f" (+{len(hs_) - 4})" if len(hs_) > 4 else "")
+                       + f": {len(names_)} file(s) — {', '.join(uniq[:8])}"
+                       + (f" (+{len(uniq) - 8} more)" if len(uniq) > 8 else "")
+                       + ". Worth one question: which tool or person makes these copies?")
+        # Indicators (a file-sharing site, an IP scanner's site) first; accounts used on a couple of
+        # hosts -- usually people moving between their machines -- in one line, admin-type
+        # names first. 30 of those rows pushed the indicators below the fold (a 69-host hunt).
+        acct = [f for f in plain if re.match(r"^(Account|Identity) '", f.title or "")]
+        if len(acct) > 5:
+            plain = [f for f in plain if f not in acct]
+            nm = list(dict.fromkeys(re.match(r"^(?:Account|Identity) '([^']+)'", f.title).group(1) for f in acct))
+            adm = [n_ for n_ in nm if re.search(r"adm|admin|svc|service|backup|root", n_, re.I)]
+            rest_n = [n_ for n_ in nm if n_ not in adm]
+            hs_n = [len(f.asset_ids or ()) for f in acct]
+            out.append(f"- {len(nm)} account(s) each used on {min(hs_n)}–{max(hs_n)} hosts — usually people "
+                       "moving between their own machines"
+                       + (f"; admin-type first: {', '.join(adm[:6])}" + (f" (+{len(adm) - 6})" if len(adm) > 6 else "")
+                          if adm else "")
+                       + (f"; others: {', '.join(rest_n[:4])}" + (f" (+{len(rest_n) - 4})" if len(rest_n) > 4 else "")
+                          if rest_n else "") + ".")
+        n_all = len({a for f in findings for a in (f.asset_ids or ())})
+        c_at = _common_at(n_all)
+        ind = [f for f in plain if (f.title or "").startswith("Indicator ")]
+        common_ind = [f for f in ind if len(f.asset_ids or ()) >= c_at and n_all > 2 * c_at]
+        if len(common_ind) >= 2:
+            plain = [f for f in plain if f not in common_ind]
+        else:
+            common_ind = []
+        # Indicators first, rarest first: two hosts reaching an unknown domain is the
+        # question; 37 hosts reaching a cloud-drive domain is business as usual.
+        plain.sort(key=lambda f: (not (f.title or "").startswith("Indicator "), len(f.asset_ids or ())))
+        xh = plain
+        rows_x = list(Counter(f.title for f in xh).items())     # collapse identical titles
+        if len(rows_x) > TABLE_ROWS_MAX:
+            # A big case listed 135 of these. Worst first, then the ones on FEWEST hosts
+            # (the unusual), then a count of the rest.
+            worst_x = {f.title: max(sev.rank(f.severity), 0) for f in xh}
+            hosts_x = {f.title: len(f.asset_ids or ()) for f in xh}
+            rows_x.sort(key=lambda r: (-worst_x[r[0]], hosts_x[r[0]]))
+            more_x, rows_x = len(rows_x) - TABLE_ROWS_MAX, rows_x[:TABLE_ROWS_MAX]
+        else:
+            more_x = 0
+        for title, n in rows_x:
             out.append(f"- {title}" + (f" (×{n})" if n > 1 else ""))
+        if common_ind:
+            cn = [re.sub(r"^Indicator (\S+) seen on (\d+) hosts.*", r"\1 (\2)", f.title or "")
+                  for f in sorted(common_ind, key=lambda f: -len(f.asset_ids or ()))]
+            out.append(f"- {len(cn)} indicator(s) on many hosts — usually business services, confirm "
+                       f"once: {', '.join(cn[:6])}" + (" …" if len(cn) > 6 else ""))
+        if more_x:
+            out.append(f"- … and {more_x} more on more hosts or at lower severity (in the Timeline)")
         if shared_hashes:
             out.append(f"- {len(shared_hashes)} file hash(es) shared across hosts "
                        + ("(the same tools or copies on several hosts)" if _CALM.get() else
@@ -4110,16 +4701,29 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
     calm = _CALM.get()
     # Threat Hunting: on most hosts usually means deployed software (7za.exe on 61 of 69).
     wide_at = max(5, (len(assets) + 1) // 2)
-    if kept_iocs:
+    common_iocs, more_iocs = [], 0
+    if len(kept_iocs) > TABLE_ROWS_MAX:
+        # A big case: two business-service domains on dozens of hosts led a 97-row table.
+        # Rarest first; the ones on many hosts in one line; at most 25 rows.
+        c_at = _common_at(len(assets))
+        common_iocs = [(i, r) for i, r in kept_iocs if len(_assets_of(i)) >= c_at]
+        kept_iocs = sorted([(i, r) for i, r in kept_iocs if len(_assets_of(i)) < c_at],
+                           key=lambda ir: len(_assets_of(ir[0])))
+        more_iocs = max(0, len(kept_iocs) - TABLE_ROWS_MAX)
+        kept_iocs = kept_iocs[:TABLE_ROWS_MAX]
+    if kept_iocs or common_iocs:
         out.append("## Indicators to check\n" if calm else "## Indicators of Compromise (IOCs)\n")
         out.append("_Only validated or high-confidence indicators are listed; "
                    f"{suppressed} merely-observed artefact(s) were suppressed as noise._\n"
                    if suppressed else
                    "_Validated or high-confidence indicators._\n")
-        out.append("| Indicator | Type | Confidence | Hosts | Cross-host |")
-        out.append("|---|---|---|---|---|")
+        if kept_iocs:
+            out.append("| Indicator | Type | Confidence | Hosts | Cross-host |")
+            out.append("|---|---|---|---|---|")
         for i, reason in kept_iocs:
-            hosts = ", ".join(_host_label(graph, x) for x in _assets_of(i))
+            _ha = _assets_of(i)
+            hosts = ", ".join(_host_label(graph, x) for x in (_ha[:3] if common_iocs or more_iocs else _ha)) \
+                + (f" (+{len(_ha) - 3})" if (common_iocs or more_iocs) and len(_ha) > 3 else "")
             src = _ioc_source_label(graph, i)
             label = f"`{i.label}` ({src})" if src else f"`{i.label}`"
             if 'cross_host' not in i.flags:
@@ -4130,6 +4734,15 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
                 xh_cell = "yes" if calm else "⚠ YES"
             out.append(f"| {label} | {i.attrs.get('ioc_kind', '?')} | "
                        f"{_IOC_REASON_TEXT.get(reason, reason)} | {hosts} | {xh_cell} |")
+        if more_iocs:
+            out.append(f"\n_… and {more_iocs} more on more hosts, in the case's indicator export._")
+        if common_iocs:
+            ex = ", ".join(f"`{i.label if len(str(i.label)) <= 40 else str(i.label)[:12] + '…'}` "
+                           f"({len(_assets_of(i))})" for i, _ in
+                           sorted(common_iocs, key=lambda ir: -len(_assets_of(ir[0])))[:6])
+            out.append(f"\n_{len(common_iocs)} indicator(s) are on many hosts — usually business "
+                       f"services or deployed software, confirm once: {ex}"
+                       + (" …" if len(common_iocs) > 6 else "") + "._")
         out.append("")
     if shared:
         # Its own section when there is no indicator table above it: as a "###" it sat
@@ -4166,11 +4779,16 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
         out.append(f"_Techniques mapped for {sum(1 for f in findings if f.mitre)} of "
                    f"{len(findings)} findings — absence of a technique is not absence "
                    "of activity._\n")
-        for t in sorted(techs):
+        # A budget, like every list here: the techniques with the most detections, in id
+        # order, then how many more -- a big hunt listed 60+ (2026-12-02).
+        top_t = sorted(sorted(techs, key=lambda t: -len(techs[t]))[:TABLE_ROWS_MAX - 5])
+        for t in top_t:
             extra = f" (+{len(techs[t]) - 1} more)" if len(techs[t]) > 1 else ""
             name = _mitre_name(t)
             label = f"{t} — {name}" if name else t          # no dangling '— ' when unknown
             out.append(f"- **{label}** · {techs[t][0]}{extra}")
+        if len(techs) > len(top_t):
+            out.append(f"- … and {len(techs) - len(top_t)} more technique(s) with fewer detections")
         out.append("")
     mitre_md = []
     if _CALM.get():     # Threat Hunting: a reference list, at the end, not between the checks

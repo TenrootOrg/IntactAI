@@ -112,6 +112,13 @@ class FurtherEpisodes(unittest.TestCase):
         for i in ["E1"] + rev["not_reviewed"]:
             self.assertIn(f"| {i} |", md)
 
+    def test_an_analyst_verdict_travels_with_its_row(self):
+        g = many_episodes()
+        zt = R.zoom_targets(g)
+        (z, ids), = R.further_episodes(g, zt)[:1]
+        rec = R.episode_record(g, "E1", z, ids, verdicts={ids[0]: "false_positive"})
+        self.assertIn("false_positive", [r.get("analyst") for r in rec["rules"]])
+
     def test_an_invented_id_is_dropped(self):
         _, _, rev = self.run_it(bc=400_000, reply=lambda ids: f"- **{ids[0]}** real\n- **E999** invented")
         text = "\n".join(rev["texts"])

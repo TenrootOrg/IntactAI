@@ -1,0 +1,114 @@
+"""The offline report works for any size of organisation: sections condense only when
+their own content overflows (render.HOST_LINES_MAX / TABLE_ROWS_MAX / AREA_HOSTS_SHOWN),
+never at a host count. A 69-host hunt was 82k characters (2026-12-02)."""
+import os
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion import render as R, schema  # noqa: E402
+
+T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def org(n_hosts):
+    """Each host: one unusual high rule with its own rare domain; every host: one common
+    domain (a business service)."""
+    g = schema.FusionGraph(case_id="t")
+    g.upsert(schema.Entity(id="ioc:common.example", type="ioc", label="common.example",
+                           attrs={"ioc_kind": "domain", "_assets": [f"asset:h{h}" for h in range(n_hosts)]}))
+    for h in range(n_hosts):
+        a = f"asset:h{h}"
+        g.upsert(schema.Entity(id=a, type="asset", label=f"H{h:03d}"))
+        r = f"ioc:rare{h}.example"
+        g.upsert(schema.Entity(id=r, type="ioc", label=f"rare{h}.example", attrs={"ioc_kind": "domain", "_assets": [a]}))
+        t = (T0 + timedelta(days=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for k, (title, ents) in enumerate(((f"Odd Tool {h} Executed", [r]), ("Browser Visit", ["ioc:common.example"]))):
+            g.findings.append(schema.Finding(
+                id=f"f{h}-{k}", title=f"{title} on H{h:03d}", severity="high", confidence="high",
+                summary=title, ts=t, mitre=["T1059"], entity_ids=ents, asset_ids=[a], kind="single"))
+    return g
+
+
+def section(md, head):
+    i = md.find(head)
+    if i < 0:
+        return ""
+    j = md.find("\n## ", i + 3)
+    return md[i:j if j > 0 else len(md)]
+
+
+class AnySize(unittest.TestCase):
+    def report(self, n, calm=True):
+        with R.calm_wording(calm):
+            return R.report(org(n), min_severity="medium", case_name="x")
+
+    def test_a_small_organisation_lists_every_host(self):
+        md = self.report(6)
+        aa = section(md, "## Activity Assessment")
+        self.assertTrue(all(f"H{h:03d}" in aa for h in range(6)), "6 hosts fit: all listed")
+        self.assertNotIn("other host(s) are in the Host Risk table", aa)
+
+    def test_a_big_organisation_stays_bounded(self):
+        md = self.report(80)
+        aa = section(md, "## Activity Assessment")
+        self.assertLessEqual(aa.count("\n- "), R.HOST_LINES_MAX)
+        self.assertIn("other host(s) are in the Host Risk table", aa)
+        small, big = len(self.report(20)), len(md)
+        self.assertLess(big, 2.5 * small, "4x the hosts must not mean 4x the report")
+
+    def test_indicators_rarest_first_and_common_in_one_line(self):
+        ind = section(self.report(80), "## Indicators to check")
+        if not ind:
+            self.skipTest("no indicator kept by _high_confidence_iocs on this fixture")
+        self.assertLessEqual(ind.count("\n| `"), R.TABLE_ROWS_MAX)
+        self.assertIn("more on more hosts", ind)
+        self.assertNotIn("| `common.example`", ind, "on every host: folded into the common line")
+
+    def test_one_rule_at_every_size(self):
+        """No switch at a host count: 9, 10, 11 and 40 hosts all list min(n, HOST_LINES_MAX)
+        host lines, and only an overflowing section says how many more there are."""
+        for n in (9, 10, 11, 40):
+            aa = section(self.report(n), "## Activity Assessment")
+            listed = sum(1 for h in range(n) if f"**H{h:03d}**" in aa)
+            self.assertEqual(min(n, R.HOST_LINES_MAX), listed, n)
+            self.assertEqual(n > R.HOST_LINES_MAX, "other host(s) are in the Host Risk table" in aa, n)
+
+
+class HashNamedBinaries(unittest.TestCase):
+    """A 69-host hunt listed 76 'Shared binary: 01234567….exe' rows: system tools stored under their
+    hash. They are named by what they are, and grouped (2026-12-02)."""
+
+    def test_a_hash_named_copy_is_named_by_its_original(self):
+        n = R.binary_display_name({"source_name": "0123456789ABCDEF0123456789ABCDEF01234567.exe",
+                                   "original_name": "wmic.exe"})
+        self.assertEqual("wmic.exe (renamed 01234567….exe)", n)
+        self.assertEqual("7za.exe", R.binary_display_name({"source_name": "7za.exe", "original_name": "7za.exe"}))
+        self.assertEqual("sdelete64.exe", R.binary_display_name({"source_name": "sdelete64.exe (4140)"}))
+
+    def test_cross_host_groups_them_per_host_set(self):
+        g = schema.FusionGraph(case_id="t")
+        for h in ("A", "B"):
+            g.upsert(schema.Entity(id=f"asset:{h}", type="asset", label=h))
+        for k, tool in enumerate(("net.exe", "wmic.exe", "mshta.exe")):
+            hx = f"{k:040X}.exe"
+            e = f"ioc:h{k}"
+            g.upsert(schema.Entity(id=e, type="ioc", label=f"{k:064x}", attrs={
+                "ioc_kind": "hash", "source_name": hx, "original_name": tool, "_assets": ["asset:A", "asset:B"]}))
+            g.findings.append(schema.Finding(
+                id=f"x{k}", title=f"Shared binary: {hx} (sha256 {k:08x}…) seen on 2 hosts", severity="high",
+                confidence="medium", summary="x", ts="2026-01-01T00:00:00Z", mitre=[], entity_ids=[e],
+                asset_ids=["asset:A", "asset:B"], kind="cross_host"))
+        xh = section(R.report(g, min_severity="medium", case_name="x"), "## Cross-Host Correlation")
+        self.assertIn("System tools copied under hash names on A, B: 3 file(s) — net.exe, wmic.exe, mshta.exe", xh)
+        self.assertNotIn("0000000000000000000000000000000000000000.exe", xh)
+
+
+if __name__ == "__main__":
+    unittest.main()
