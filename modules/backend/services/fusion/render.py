@@ -4917,7 +4917,9 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
 
     # ---- 4. Key Indicators (IOCs) — high-confidence / validated only --------
     kept_iocs, suppressed = _high_confidence_iocs(graph, validations)
-    shared = [(i, r) for i, r in kept_iocs if r == SHARED_SOFTWARE]
+    # Shared means on hosts we can name: a hash flagged cross-host with no host list (an
+    # imported or rebuilt graph) printed "on several hosts … (?; 0 hosts)" (2026-12-03).
+    shared = [(i, r) for i, r in kept_iocs if r == SHARED_SOFTWARE and _assets_of(i)]
     kept_iocs = [(i, r) for i, r in kept_iocs if r != SHARED_SOFTWARE]
     calm = _CALM.get()
     # Threat Hunting: on most hosts usually means deployed software (7za.exe on 61 of 69).
@@ -4972,8 +4974,8 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
         out.append("_These files are on several hosts and no detection names their hash. "
                    + ("Confirm with IT that they are sanctioned software._\n" if calm else
                       "Confirm they are sanctioned software; they are not in the indicator list above._\n"))
-        out.append(", ".join(f"`{i.label}` ({_ioc_source_label(graph, i) or '?'}; "
-                             f"{len(_assets_of(i))} hosts)" for i, _ in shared[:15])
+        out.append(", ".join(f"`{i.label}` (" + (f"{_src}; " if (_src := _ioc_source_label(graph, i)) else "")
+                             + f"{len(_assets_of(i))} hosts)" for i, _ in shared[:15])
                    + (f" … and {len(shared) - 15} more" if len(shared) > 15 else "") + "\n")
 
     # ---- 5. MITRE ATT&CK ----------------------------------------------

@@ -52,6 +52,18 @@ class SharedSoftware(unittest.TestCase):
         self.assertNotIn("a" * 64, ioc_table)
         self.assertIn("cited by a finding", ioc_table)
         self.assertIn("Shared across hosts — review, not confirmed malicious", md)
+        self.assertIn("(OneDrive.exe; 2 hosts)", md)
+
+    def test_no_host_list_is_not_shared_across_hosts(self):
+        # A rebuilt graph kept the cross-host flag but not the host list, and the report
+        # said "on several hosts" over rows of "(?; 0 hosts)" (2026-12-03).
+        g = _graph()
+        g.upsert(schema.Entity(id="ioc:ghost", type="ioc", label="c" * 64, severity="informational",
+                               flags=["cross_host"], attrs={"kind": "hash"}))
+        md = render.facts_md(g)
+        self.assertNotIn("c" * 64, md)
+        self.assertNotIn("0 hosts", md)
+        self.assertNotIn("(?;", md)
 
 
 if __name__ == "__main__":
