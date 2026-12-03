@@ -333,7 +333,7 @@ def _split_oversized(cl, *, scale_free=False):
 # RITA, NoDoze): first set the routine aside by counting, then link what is left by
 # shared hosts and RARE shared entities; time only orders an episode. Settings live
 # in fusion_weighting.yaml `phases:` (engine: episodes | time).
-PHASE_DEFAULTS = {"engine": "episodes", "background_min_hosts": 10, "background_host_share": 0.5,
+PHASE_DEFAULTS = {"engine": "stories", "background_min_hosts": 10, "background_host_share": 0.5,
                   "background_min_days": 14, "background_day_share": 0.2, "host_link_days": 7,
                   "account_link_days": 7, "ioc_link_days": 14, "hub_min_hosts": 5,
                   "hub_host_share": 0.2, "episode_max_series": 30, "lone_join_days": 30,
@@ -366,7 +366,8 @@ def phase_cfg() -> dict:
         v = raw[k]
         try:
             if k == "engine":
-                out[k] = "time" if str(v).strip().lower() == "time" else "episodes"
+                e = str(v).strip().lower()
+                out[k] = e if e in ("time", "episodes", "stories") else dflt
             elif isinstance(dflt, float):
                 out[k] = float(v)
             else:
@@ -377,8 +378,17 @@ def phase_cfg() -> dict:
 
 
 def episodes_on() -> bool:
-    """phases.engine is "episodes" (the default). "time" is the old behaviour, all of it."""
-    return str(phase_cfg().get("engine")).lower() != "time"
+    """phases.engine is "episodes". "time" is the old behaviour, all of it; so is
+    "stories" (the default), but its phases are the attacker stories (story.py)."""
+    return phase_cfg().get("engine") == "episodes"
+
+
+def stories_engine() -> bool:
+    """phases.engine "stories": the 2026-12-02 report and page, with the stories as its
+    phases. The time windows put routine noise in every phase of a big case and the
+    planted intrusion in none; the story report found every attack but its layout was
+    not wanted (2026-12-03)."""
+    return phase_cfg().get("engine") == "stories"
 
 
 def _rule_key(norm, f):
@@ -743,9 +753,22 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
         dated = [(max(t, first_in) if t < w_start else t, f) for t, f in dated]
     dated.sort(key=lambda x: x[0])
 
+    sp = _STORIES.get()
+    if mode is None and sp is not None and stories_engine():
+        mode = "story"
     if mode is None:            # the box's setting (fusion_weighting.yaml phases.engine)
-        mode = "episode" if str(phase_cfg().get("engine")).lower() != "time" else "time"
-    if mode == "episode":
+        mode = "episode" if episodes_on() else "time"
+    if mode == "story":
+        # One phase per story, in the story's own order (strongest first), made of the
+        # story's own findings -- never the routine rows of the same days.
+        at = {f.id: (t, f) for t, f in dated}
+        pairs = [(st, sorted((at[i] for s in st.get("steps") or [] for i in s.get("finding_ids") or [] if i in at),
+                             key=lambda x: x[0]))
+                 for st in sp.get("stories") or []]
+        pairs = [(st, c) for st, c in pairs if c]
+        clusters = [c for _, c in pairs]
+        briefs = [_story_brief(st) for st, _ in pairs]
+    elif mode == "episode":
         clusters = _episode_clusters(graph, dated, findings=findings, force_phases=force_phases)
     elif mode == "activity":
         # Cluster the FIRST sighting of each distinct activity; every later hit of
@@ -798,7 +821,7 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
         for f in fs:
             for a in (f.asset_ids or []):
                 hosts[a] = _host_label(graph, a)
-        if not hosts:
+        if not hosts and mode != "story":      # a cloud story has no host and is still a phase
             continue
         top_sev = max((f.severity for f in fs), key=lambda s: sev.rank(s))
         cross = sum(1 for f in fs if f.kind == "cross_host")
@@ -872,7 +895,8 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
             # An episode is its hosts AND its window: zooming into it hides the other
             # hosts in that scope, or a busy fleet's other activity in the same days
             # pours back in (the time-only zoom of the old phases).
-            "episode": mode == "episode",
+            "episode": mode in ("episode", "story"),
+            **({"story": True, "story_brief": briefs[len(out)]} if mode == "story" else {}),
             # Rank on what DISCRIMINATES. `severity` is the max in the group, so on a
             # real case every group reads "critical" off a handful of criticals and
             # the column sorts nothing -- measured: all six windows identical. The
@@ -881,7 +905,9 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
                       # Episodes only: what a handful of findings share (a new account, new
                       # C2) outranks size -- a quiet intrusion inside routine rules sank
                       # below six noise episodes (anonymised-case simulation, 2026-12-02).
-                      + (300 * len(_rl) if mode == "episode" else 0)),
+                      + (300 * len(_rl) if mode == "episode" else 0)
+                      # Stories keep their own ranking.
+                      - (10 ** 9 * len(out) if mode == "story" else 0)),
         })
     out.sort(key=lambda z: -z["_risk"])
     for z in out:
@@ -951,7 +977,7 @@ def _substantial(z) -> bool:
     # they cannot see is not a map. zoom_targets stamps this, so the report, the
     # glance table and the console's zoom cards all relax together -- they read the
     # same list, which is the property that keeps them agreeing.
-    if z.get("forced_phase"):
+    if z.get("forced_phase") or z.get("story"):
         return True
     return (z.get("finding_count", 0) >= MIN_SUBSTANTIAL_FINDINGS
             or z.get("critical_count", 0) >= 1)
@@ -1329,7 +1355,29 @@ def timeframes_for_payload(zt):
              "critical_count": z.get("critical_count", 0),
              "finding_count": z["finding_count"], "cross_host": z.get("cross_host", 0),
              "severity": z["severity"], "mitre": z.get("mitre") or [],
-             "findings": z.get("top_titles") or []} for z in analysable(zt)]
+             "findings": z.get("top_titles") or [],
+             **({"story": {k: z["story_brief"][k] for k in ("note", "strength", "linked_by", "stands_out")}}
+                if z.get("story_brief") else {})} for z in analysable(zt)]
+
+
+# Sent with a story phase: without it the model read the phase's findings as unrelated
+# ("the account is unidentified", "insufficient evidence to call this one campaign")
+# while the engine had linked them by a new account, domain and address (2026-12-03).
+STORY_NOTE = ("These steps are ONE chain the evidence links: each step says why it is "
+              "linked (linked_because), and stands_out says which accounts and indicators "
+              "are new to the case. Treat those links and accounts as established facts; "
+              "name the account and indicator that tie the steps together. Judge only how "
+              "likely the chain is attacker activity (strength).")
+
+
+def _story_brief(st) -> dict:
+    """What the model needs to tell a story phase as one chain (compact)."""
+    return {"note": STORY_NOTE, "strength": st.get("strength"),
+            "linked_by": st.get("evidence") or [], "stands_out": st.get("stands_out") or [],
+            "steps": [{"when": s.get("start"), "hosts": s.get("hosts"), "what": s.get("title"),
+                       "accounts": s.get("accounts") or [], "how_likely": s.get("belief_word"),
+                       "linked_because": s.get("linked_because") or ""}
+                      for s in (st.get("steps") or [])[:40]]}
 
 
 def suspicious_timeframes_md(graph, *, window=None, min_severity="informational",
@@ -1477,6 +1525,11 @@ def _resolve_altitude(graph, *, window=None, min_severity="informational", mode=
     forced = _forced_altitude(mode)
     if forced:
         return forced
+    sp = _STORIES.get()
+    if sp is not None and stories_engine() and not _CALM.get():
+        n = len(sp.get("stories") or [])
+        return (("macro", f"{n} attacker stor{'y' if n == 1 else 'ies'}, one phase each") if n
+                else ("focused", "no chain of linked steps: one narrative of the case"))
     alt, why = _natural_altitude(graph, window=window, min_severity=min_severity, mode=mode)
     if alt == "macro" and _CALM.get():
         return "focused", why + " — Threat Hunting reads it as one review, not phases"
@@ -3332,11 +3385,45 @@ BURST_MAX_HOSTS = 5    # ... on this many hosts or fewer ...
 BURST_MIN_HIGH = 5     # ... with a critical, or this many different high detections
 
 
+def _story_bursts_md(sp) -> str:
+    """"Activity to look at closely" from the attacker stories, one block each, in the
+    words the time bursts used."""
+    out = []
+    for st in sp.get("stories") or []:
+        steps = st.get("steps") or []
+        a, b = fmt_ts(st.get("start")), fmt_ts(st.get("end"))
+        when = (f"{a[:10]}, {a[11:16]}–{b[11:16]} UTC" if a[:10] == b[:10]
+                else f"{a[:16].replace('T', ' ')} – {b[:16].replace('T', ' ')} UTC")
+        names = list(dict.fromkeys(_clean_det(s.get("title") or "") for s in steps))
+        crit = sum(1 for s in steps if s.get("severity") == "critical")
+        hosts = st.get("hosts") or []
+        host_s = (", ".join(hosts[:5]) + (f" (+{len(hosts) - 5} more)" if len(hosts) > 5 else "")) if hosts \
+            else "no host (cloud or mailbox)"
+        what = list(dict.fromkeys(p for p in (_plain(n) for n in names) if p))
+        accs = sorted({x for s in steps for x in s.get("accounts") or []})
+        out.append(f"- **{when}** on {host_s} — {len(names)} different detection(s)"
+                   + (f", {crit} critical" if crit else "") + ", linked by the evidence"
+                   + (f" (accounts: {', '.join(accs[:3])})" if accs else "") + ". "
+                   + ((what[0][:1].upper() + what[0][1:] + ("; " + "; ".join(what[1:3]) if len(what) > 1 else "") + ". ") if what else "")
+                   + "Rules: " + "; ".join(n if len(n) <= 70 else n[:70].rsplit(" ", 1)[0] + "…" for n in names[:4])
+                   + (f" (+{len(names) - 4})" if len(names) > 4 else "") + ".")
+    if not out:
+        return ""
+    return "\n".join(["## Activity to look at closely\n",
+                      "_Detections the evidence links into one chain (a shared rare account or "
+                      "indicator, a logon from one host to the next). Worth checking first with "
+                      "whoever was working on them at that time._\n"] + out + [""])
+
+
 def _bursts_md(graph, findings, limit=3) -> str:
     """Threat Hunting: the exception to "no phases". Activity that really clusters --
     a critical, or several different high detections on a few hosts within hours --
-    gets a dated block at the top, so an attack during a hunt still stands out."""
+    gets a dated block at the top, so an attack during a hunt still stands out.
+    With the stories engine the blocks are the attacker stories."""
     from datetime import datetime, timedelta
+    sp = _STORIES.get()
+    if sp is not None and stories_engine():
+        return _story_bursts_md(sp)
     rows = []
     # The background the episodes set aside is not a burst either (one fleet-wide rule
     # firing at 01:32 on every host is routine, not "close together").
@@ -3740,6 +3827,19 @@ def calm_wording(on):
 # never hide a finding. Empty -- air-gapped, LLM only, or off -- the report is what it
 # was without them.
 _EST = contextvars.ContextVar("fusion_estimates", default=None)
+# The story payload (story.payload) for the case being written or shown: with the
+# "stories" engine its stories are the phases (zoom_targets) and the Threat Hunting
+# "Activity to look at closely".
+_STORIES = contextvars.ContextVar("fusion_stories", default=None)
+
+
+@contextlib.contextmanager
+def with_stories(sp):
+    tok = _STORIES.set(sp)
+    try:
+        yield
+    finally:
+        _STORIES.reset(tok)
 _EST_WORDS = {"true_positive": "likely malicious", "known": "likely expected activity",
               "false_positive": "likely a false detection"}
 

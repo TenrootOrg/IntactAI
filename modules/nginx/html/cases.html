@@ -298,30 +298,28 @@
   .hppl.c{color:var(--crit);font-weight:600}
   @media (max-width:760px){.pgrid,.pgrid.nodm,.hgrid{grid-template-columns:1fr 1fr}.phead{display:none}}
   .arti{font-size:10px;color:var(--info);background:rgba(88,166,255,.08);border:1px solid var(--bd);border-radius:4px;padding:1px 5px;font-family:var(--mono,monospace)}
-  /* Stories panel (storiesHtml): one card per attacker story, above the report body. */
-  .stwrap{margin:0 0 16px}
-  .sthdr{font-size:13px;font-weight:600;margin:0 0 8px}
-  .stcard{border:1px solid var(--bd);border-left:3px solid var(--muted);border-radius:7px;padding:10px 12px;margin:0 0 10px;background:var(--panel)}
-  .stcard.s-critical{border-left-color:var(--crit)}.stcard.s-high{border-left-color:var(--high)}
-  .stcard.s-medium{border-left-color:var(--med)}.stcard.s-low{border-left-color:var(--low)}
-  .st-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
-  .st-top .chip,.st-step .chip{margin:0;font-size:10px}
-  .st-meta{font-size:11px;color:var(--muted)}
-  .st-narr{margin:6px 0 2px;font-size:13px}
-  .st-ev{margin:6px 0;padding-left:18px;font-size:12px}
-  .st-steps{margin-top:6px}
-  .st-step{display:flex;gap:8px;align-items:baseline;font-size:12px;padding:3px 0;border-top:1px solid var(--bd)}
-  .st-step code{white-space:nowrap;font-size:11px;color:var(--muted)}
-  .st-step .st-h{white-space:nowrap;font-weight:600}
-  .st-step .st-t{flex:1;min-width:0}
-  .st-q{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;padding:6px 0 0;margin-top:6px;border-top:1px solid var(--bd)}
-  .st-q .st-qt{flex:1 1 320px}
-  .st-q .dlbtn{padding:3px 10px;font-size:11px}
-  .stwrap summary{cursor:pointer;font-size:12px;color:var(--info);margin-top:4px}
+  .zoomwrap{margin:0 0 16px;padding:12px 14px;border:1px solid var(--bd);border-radius:8px;background:rgba(88,166,255,.05)}
+  .zoomhdr{font-size:12px;color:var(--muted);margin-bottom:9px}
+  .zoomrow{display:flex;gap:10px;flex-wrap:wrap}
+  .zoomcard{flex:1 1 220px;min-width:200px;border:1px solid var(--bd);border-radius:7px;padding:10px 12px;background:var(--bg,#0d1117);border-left:3px solid var(--muted)}
+  .zoomcard.sev-critical{border-left-color:#f85149}.zoomcard.sev-high{border-left-color:#db6d28}
+  .zoomcard.sev-medium{border-left-color:#d29922}.zoomcard.sev-low{border-left-color:#3fb950}
   .scopebar{display:flex;gap:8px;align-items:center;margin:0 0 12px;flex-wrap:wrap}
   .scopebar .lbl{font-size:12px;color:var(--muted)}
   .scopebar select{font-size:12px;padding:4px 8px;min-width:230px}
   .scopebar .ghost{font-size:11px;padding:3px 9px}
+  .zt-title{font-weight:600;font-size:13px;margin-bottom:3px}
+  .zt-meta{font-size:11px;color:var(--muted)}
+  .zt-win{font-size:10px;color:var(--muted);font-family:var(--mono,monospace);margin:4px 0 8px}
+  .zt-go{cursor:pointer;font-size:12px}
+  /* The further-windows card: full width, and its windows listed on demand. */
+  .zoomcard.zt-rollup{flex-basis:100%}
+  .zt-rest summary{cursor:pointer;font-size:12px;color:var(--ac,#58a6ff);margin-top:8px}
+  .zt-restlist{max-height:260px;overflow-y:auto;margin-top:6px}
+  .zt-restrow{display:flex;align-items:center;gap:10px;padding:4px 0;border-top:1px solid var(--bd)}
+  .zt-restrow .zt-win{margin:0;min-width:210px}
+  .zt-restrow .zt-meta{flex:1}
+  .zt-restrow .chip{margin:0;font-size:10px}
   .tlmeta{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
   .tlmeta .l2{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
   .sg-hint{font-size:10px;color:var(--med,#d29922);border:1px dashed var(--bd);border-radius:4px;padding:0 5px}
@@ -376,7 +374,7 @@
         <h2 style="margin-top:0">New Case</h2>
         <label>Name</label><input id="cname" maxlength="100" required/>
         <label>Owner</label><input id="cowner" maxlength="100" placeholder="who leads this case"/>
-        <label>Mode</label><select id="cmode"><option value="ir" selected>Incident Response</option><option value="threat_hunting">Threat Hunting — routine check</option></select>
+        <label>Mode</label><select id="cmode"><option value="ir" selected>IR — incident response</option><option value="threat_hunting">Threat Hunting — routine check</option></select>
         <div class="cfghint">IR reads everything as possible compromise. Threat Hunting is a routine look through a healthy environment: the same findings at the same severities, said calmly: what was seen, where, and who to check it with.</div>
         <label>Velociraptor org</label><select id="corg"></select>
         <div class="cfghint">Everything this case does in Velociraptor (clients, hunts, collections, imports) runs in this org. It can be changed later by editing the case.</div>
@@ -768,7 +766,7 @@ function openCase(id){
   // only need counts (served on /api/cases/<id> as info.counts). Avoids a slow
   // load on every open.
   // Returned, so a caller can wait for the case to be on screen before doing the
-  // next thing.
+  // next thing (applyZoom selects a scope, then asks for that scope's report).
   return Promise.all([api('/api/cases/'+id),api('/api/cases/'+id+'/report')])
    .then(([info,rep])=>{
      if(seq!==window._openSeq) return;          // a newer open superseded this one
@@ -1088,7 +1086,7 @@ function caseMetaHtml(info, link, extra){
   return `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:3px 0;font-size:12px">`
     +`<span class="sg-hint" style="border-style:solid;color:${col};border-color:${col}">${esc(st)}</span>`
     +(info.case_mode==='threat_hunting'?`<span class="sg-hint" style="border-style:solid;color:var(--info);border-color:var(--info)" title="Threat Hunting: a routine check, same severities, calm wording">Threat Hunting</span>`
-                                  :`<span class="sg-hint" style="border-style:solid;color:var(--crit);border-color:var(--crit)" title="Incident Response: everything is read as possible compromise">Incident Response</span>`)
+                                  :`<span class="sg-hint" style="border-style:solid;color:var(--muted);border-color:var(--muted)" title="IR: incident response — everything is read as possible compromise">IR</span>`)
     +(own?`<span style="color:var(--muted)">owner: ${esc(own)}</span>`:'')
     +`<span style="color:var(--muted)" title="Velociraptor org of this case">${own?'· ':''}org: ${esc(orgName(info.velo_org))}</span>`
     +(extra||'')
@@ -1161,7 +1159,7 @@ function caseEditForm(c){
       <label>Name</label><input id="cdf-name" value="${esc(val('cdf-name', i.name||''))}" maxlength="100" ${builtin?'disabled style="opacity:.5;cursor:not-allowed" title="The built-in cases cannot be renamed"':''}/>
       ${builtin?`<div style="color:var(--muted);font-size:11px;margin-top:2px">The built-in ${esc(i.name||'Default')} case keeps its name.</div>`:''}
       <label>Status</label><select id="cdf-status">${o('open','Open',st)}${o('contained','Contained',st)}${o('closed','Closed',st)}</select>
-      <label>Mode</label><select id="cdf-mode">${o('ir','Incident Response',val('cdf-mode', i.case_mode==='threat_hunting'?'threat_hunting':'ir'))}${o('threat_hunting','Threat Hunting — routine check',val('cdf-mode', i.case_mode==='threat_hunting'?'threat_hunting':'ir'))}</select>
+      <label>Mode</label><select id="cdf-mode">${o('ir','IR — incident response',val('cdf-mode', i.case_mode==='threat_hunting'?'threat_hunting':'ir'))}${o('threat_hunting','Threat Hunting — routine check',val('cdf-mode', i.case_mode==='threat_hunting'?'threat_hunting':'ir'))}</select>
       <label>Owner</label><input id="cdf-owner" value="${esc(val('cdf-owner', typeof i.case_owner==='string'?i.case_owner:''))}" maxlength="100" placeholder="who leads this case"/>
       <label>Velociraptor org</label><select id="cdf-org" data-was="${esc(i.velo_org||'root')}">${orgOptionsHtml(val('cdf-org', i.velo_org||'root'))}</select>
       <label>AI budget (USD)</label><input id="cdf-aibudget" type="number" min="0" step="0.5" style="max-width:160px" value="${esc(val('cdf-aibudget', i.ai_budget_usd??''))}" placeholder="no limit" title="When this case's AI calls have cost this much, no new AI call is made for it until the budget is raised"/>
@@ -1256,7 +1254,7 @@ function renderConfig(info){
       <div class="cfgcol">
         <h4>Scope</h4>
         <label>Mode</label>
-        <select id="cf-mode">${opt('ir','Incident Response',info.case_mode==='threat_hunting'?'threat_hunting':'ir')}${opt('threat_hunting','Threat Hunting — routine check',info.case_mode==='threat_hunting'?'threat_hunting':'ir')}</select>
+        <select id="cf-mode">${opt('ir','IR — incident response',info.case_mode==='threat_hunting'?'threat_hunting':'ir')}${opt('threat_hunting','Threat Hunting — routine check',info.case_mode==='threat_hunting'?'threat_hunting':'ir')}</select>
         <div class="cfghint">IR reads everything as possible compromise. Threat Hunting is a routine look through a healthy environment: the same findings at the same severities, said calmly: what was seen, where, and who to check it with. Changing it: press <b>Regenerate report</b> for the new wording.</div>
         <label>Time window — start</label><input id="cf-start" value="${esc(tw.start||'')}" placeholder="pick date + time…"/>
         <label>Time window — end <span style="color:var(--muted)">(empty = up to now)</span></label><input id="cf-end" value="${esc(tw.end||'')}" placeholder="empty = now / open"/>
@@ -1860,7 +1858,7 @@ function _reportKind(md){                            // pure (tested)
 function _reportModeBadge(md){                       // pure (tested): from the report's own title
   // "# Proactive Security Review": reports written before the 2026-12-01 rename
   if(/^# (Threat Hunting Review|Proactive Security Review)/.test(md||'')) return `<span class="sg-hint" style="border-style:solid;color:var(--info);border-color:var(--info)" title="Written in Threat Hunting mode: a routine check, calm wording">Threat Hunting</span>`;
-  if(/^# Incident Case Report/.test(md||'')) return `<span class="sg-hint" style="border-style:solid;color:var(--crit);border-color:var(--crit)" title="Written in Incident Response mode">Incident Response report</span>`;
+  if(/^# Incident Case Report/.test(md||'')) return `<span class="sg-hint" style="border-style:solid;color:var(--muted);border-color:var(--muted)" title="Written in IR mode: incident response">IR report</span>`;
   return '';
 }
 function _reportKindBadge(kind){                     // pure (tested)
@@ -1920,12 +1918,6 @@ function renderReport(info){
     // exports (case_files.resolve_pictures).
     .replace(/!\[([^\]]*)\]\(evidence:([0-9a-f]{12})\)/g, (m,a,f)=> _evList().some(x=>x.id===f)
       ? `![${a}](/api/cases/${id}/files/${f}?inline=1)` : `_(picture removed: ${a})_`);
-  // The story cards ARE the report's story part (_storySplit); a kept report is shown
-  // whole, since its cards are not the current ones. The markers themselves are for
-  // the page, not for reading: mdToHtml would print them.
-  const parts=viewing?null:_storySplit(mdBody);
-  const mdShow=x=>mdToHtml(x.replace(/^[ \t]*<!--\s*(?:story-ids:|story:|\/story)[^>]*-->[ \t]*$/gm,''));
-  const panel=viewing?'':`<div id="storypanel">${storiesHtml(id, md)}</div>`;
   $('#tabc').innerHTML=`<div id="reportstatus">${reportStatusHtml(info)}</div><div class="row" style="gap:8px;margin-bottom:10px;align-items:center">
     <span id="regenslot">${regenButtonHtml(info)}</span>
     ${md.trim()?`<details class="expmenu"><summary class="dlbtn" title="Download this report">⬇ Export</summary>
@@ -1933,9 +1925,9 @@ function renderReport(info){
       :'<button class="dlbtn" disabled title="No report yet">⬇ Export</button>'}
     <label style="font-size:12px;white-space:nowrap" title="On: the report gets an Evidence section with every item and its pictures (also in the PDF and HTML). The AI is never given the evidence. Regenerate the report after changing it."><input type="checkbox" style="width:auto" ${info.include_evidence?'checked':''} onchange="evToggleInclude('${esc(id)}',this.checked)"/> Include evidence in the report</label>
     <span style="color:var(--muted);font-size:11px;margin-left:auto">auto-generated on first scan · regenerate to apply Timeline changes</span>
-  </div>${reportHistoryHtml(info, viewing)}${parts?'':panel}${(_reportKind(md)||_reportModeBadge(md))?`<div style="margin:0 0 6px;display:flex;gap:6px">${_reportModeBadge(md)}${_reportKindBadge(_reportKind(md))}</div>`:''}<div class="md">${parts?mdShow(parts[0])+'</div>'+panel+'<div class="md">'+mdShow(parts[1]):md.trim()?mdShow(mdBody):`<div class="empty">No report yet. ${_caseHasData(info)?'Click <b>Regenerate report</b> to write one.':'Collect from hosts, or add data on the External data tab: the report is written once it is fused.'}</div>`}</div>`;
+  </div>${reportHistoryHtml(info, viewing)}<div id="zoomcards">${viewing?'':(_zoomHtml.id===id?_zoomHtml.html:'')}</div>${(_reportKind(md)||_reportModeBadge(md))?`<div style="margin:0 0 6px;display:flex;gap:6px">${_reportModeBadge(md)}${_reportKindBadge(_reportKind(md))}</div>`:''}<div class="md">${md.trim()?mdToHtml(mdBody):`<div class="empty">No report yet. ${_caseHasData(info)?'Click <b>Regenerate report</b> to write one.':'Collect from hosts, or add data on the External data tab: the report is written once it is fused.'}</div>`}</div>`;
   clampEvidence($('#tabc'));
-  if(!viewing) loadStories(id);   // the attacker stories: the report's story part
+  loadZoomTargets(id);   // macro report -> clickable "Analyze this scope" presets
   // A page reload (or a tab switch back to Analysis) while a generation is
   // already running elsewhere must resume watching it, not just show a static
   // "generating" label that never updates or refreshes.
@@ -1952,13 +1944,17 @@ function renderReport(info){
 // Switching is a view change on the server (no re-fusion, no model call), so it
 // answers in milliseconds; what a scope stores of its own is its report and its
 // chat.
+function _scopeDates(w){
+  const a=((w||{}).start||'').slice(0,10), b=((w||{}).end||'').slice(0,10);
+  return a ? (b ? a+' → '+b : 'from '+a) : '';
+}
 function scopeBarHtml(info){
   const sc=asList(info&&info.scopes);
   // One scope is just "the whole case" — nothing to choose between yet, so the
   // bar stays out of the way until the first window is saved.
   if(sc.length<2) return '';
   // No button to add a scope: one opens on its own when the time window changes
-  // (Configuration).
+  // (Configuration) or from a phase card's "Analyze this scope".
   // The label IS the timeframe (the backend names every scope by its dates), so
   // nothing is appended to it but whether it has been written up yet.
   // "[N hosts]" is LIVE — the hosts with evidence in that timeframe of the case as
@@ -2004,133 +2000,90 @@ async function scopeDelete(id,sid){
   }catch(e){ toast('The scope could not be deleted: '+((e&&e.message)||e)); }
 }
 
-// ── Stories: the attacker's chains of steps (GET /stories, fusion/story.py) ──
-// They replaced the time-window scope cards (2026-12-02): a window led with whatever
-// was loudest in it, a story leads with the evidence that links the attacker's steps.
-// Deterministic, no model. The panel is drawn from the last answer kept here, so a
-// redraw of the tab never starts it empty (the scope cards blinked that way), and a
-// refetch repaints only when the answer changed.
-let _stData={id:null, d:null, j:''}; let _stFresh=0;
-// Which "show all steps" / Leads lists are open: a redraw while reading keeps them.
-const _stOpen=new Set();
-const _ST_SEV={'very likely':'critical','likely':'high','possible':'medium','unlikely':'low'};
-function _stWhen(a,b){
-  const f=x=>String(x||'').replace('T',' ').replace(/Z$/,'').slice(0,16);
-  return f(a) ? (f(b)&&f(b)!==f(a) ? f(a)+' → '+f(b) : f(a)) : '';
+// Macro report -> the macro->micro loop: the backend's deterministic zoom_targets
+// (suspicious host-cluster + time-window hotspots) as one-click "Analyze this scope"
+// presets. Clicking narrows the case (time window + host subset) and re-fuses, which
+// drops the altitude to focused and yields the single explicit theory. Focused cases
+// get no cards (nothing to zoom into).
+let _zoomTargets=[];
+// The cards come from a separate, slow request (zoom_targets on a large graph). Every
+// redraw of the Analysis tab used to start them EMPTY and refill them when it
+// answered, so they blinked whenever the tab redrew. The last cards stay on screen
+// until a different answer arrives.
+let _zoomHtml={id:null, html:''};
+// The decision model's estimate for a scope card (Settings → Agentic → Decision model). Present
+// only when it is on and answered for exactly this window's findings.
+// The decision model's estimate on a phase card, on the app's own severity scale and colours, so
+// the phases read apart at a glance (they were all one blue line: 66% looked like 86%).
+const _DM_SEV=[[0.85,'critical'],[0.75,'high'],[0.55,'medium'],[0.35,'low']];   // stricter: the model runs high (every window it scores has detections); 60% is medium, not high
+function _dmSev(p){ for(const [t,s] of _DM_SEV) if(p>=t) return s; return 'informational'; }
+function _ztDecision(t){
+  if(!t || typeof t.decision_p!=='number') return '';
+  const p=Math.round(t.decision_p*100), sev=_dmSev(t.decision_p);
+  const col={critical:'var(--crit)',high:'var(--high)',medium:'var(--med)',low:'var(--low)'}[sev]||'var(--info)';
+  return `<div class="zt-meta" style="display:flex;gap:6px;align-items:center" title="The decision model's estimate from this window's findings — a second opinion to help pick where to zoom, not a verdict. Critical ≥ 85%, high ≥ 75%, medium ≥ 55%, low ≥ 35%.">`
+    +`<span class="chip c-${sev}" style="margin:0;font-size:10px">${sev}</span>`
+    +`<span style="color:${col};font-weight:600">${p}%</span> likely attacker activity (decision model${t.decision_by?` · <span title="From ${esc(t.decision_by)}, the model chosen before. The current one replaces it after its next pass (a Refusion).">from ${esc(t.decision_by)}</span>`:''})</div>`;
 }
-function _stHosts(h){ h=asList(h); return esc(h.slice(0,5).join(', '))+(h.length>5?` +${h.length-5} more`:''); }
-function _stStep(s){
-  return `<div class="st-step"><code>${esc(_stWhen(s.start,s.end))}</code><span class="st-h">${_stHosts(s.hosts)}</span>`
-    +`<span class="st-t">${esc(s.title||s.rule||'')}${s.linked_because?` <span class="st-meta">· linked because ${esc(s.linked_because)}</span>`:''}</span>`
-    +(s.belief_word?`<span class="chip c-${_ST_SEV[s.belief_word]||'informational'}">${esc(s.belief_word)}</span>`:'')+`</div>`;
+function loadZoomTargets(id){
+  api('/api/cases/'+id+'/zoom_targets').then(d=>{
+    const el=$('#zoomcards'); if(!el) return;
+    _zoomTargets = (d && d.altitude==='macro' && Array.isArray(d.targets)) ? d.targets : [];
+    const html = !_zoomTargets.length ? '' : `<div class="zoomwrap">
+      <div class="zoomhdr">🔎 Broad scope — zoom into a suspicious window to get the focused analysis</div>
+      <div class="zoomrow">`+ _zoomTargets.map((t,i)=>`
+        <div class="zoomcard sev-${esc(t.severity||'')}${t.rollup?' zt-rollup':''}">
+          <div class="zt-title">${t.rollup ? esc(t.rollup_windows+' smaller window(s) — '+t.finding_count+' detection(s)') : t.name ? esc('Phase '+t.n+' — '+t.name) : esc(t.title)}</div>
+          <div class="zt-meta">${(t.host_labels||[]).length} host(s) · ${t.finding_count} detection(s)${t.row_count&&t.row_count!==t.finding_count?` (${t.row_count} rows)`:''}${t.cross_host?` · ${t.cross_host} cross-host`:''}${(t.mitre&&t.mitre.length)?` · ${esc(t.mitre.slice(0,3).join(', '))}`:''}</div>
+          <div class="zt-win">${esc((t.window||{}).start||'')} → ${esc((t.window||{}).end||'')}</div>
+          ${_ztDecision(t)}
+          ${t.rollup ? _ztRest(id, t, i) : `<button data-needs="write" class="dlbtn zt-go" onclick="applyZoom('${esc(id)}',${i})">Analyze this scope →</button>`}
+        </div>`).join('')+`</div></div>`;
+    _zoomHtml={id, html};
+    if(el.innerHTML!==html) el.innerHTML=html;
+  }).catch(()=>{});      // a failed refresh keeps the cards already on screen
 }
-function _stDetails(key, summary, body){
-  return `<details ${_stOpen.has(key)?'open ':''}ontoggle="_stOpen[this.open?'add':'delete']('${jsa(key)}')"><summary>${summary}</summary>${body}</details>`;
+// A phase card creates a SCOPE and selects it — instant, nothing is fused — and
+// then generates that scope's report, which is what the button promises.
+// The windows ranked below the phases, summed in one card. It used to read
+// "Accounting row ... Not a scope" with nothing to click (2026-11-22): it now
+// says what they are and lists them, each one zoomable like a phase.
+function _ztRest(id,t,i){
+  const ws=t.windows||[];
+  const note=`<div class="zt-meta" style="margin-top:6px">Ranked below the phases above, so they are not in them — their detections are still in the Timeline.${ws.length?' Open the list to analyze any one of them.':''}</div>`;
+  if(!ws.length) return note;
+  return note+`<details class="zt-rest"><summary>Show the ${ws.length} window(s)</summary><div class="zt-restlist">`
+    +ws.map((w,j)=>`<div class="zt-restrow">
+        <span class="chip c-${esc(w.severity||'')}">${esc(w.severity||'')}</span>
+        <span class="zt-win">${esc(_scopeDates(w.window))}</span>
+        <span class="zt-meta">${(w.host_labels||[]).length} host(s) · ${w.finding_count} detection(s)</span>
+        <button data-needs="write" class="dlbtn zt-go" onclick="applyZoomRest('${esc(id)}',${i},${j})">Analyze →</button></div>`).join('')
+    +((t.rollup_windows||0)>ws.length?`<div class="zt-meta" style="padding-top:4px">…and ${t.rollup_windows-ws.length} more (the oldest ${ws.length} are listed)</div>`:'')
+    +`</div></details>`;
 }
-function _stQuestion(cid,si,qi,q){
-  const b=(v,l)=>`<button data-needs="write" class="dlbtn" onclick="storyAnswer('${jsa(cid)}',${si},${qi},'${v}',this)">${l}</button>`;
-  return `<div class="st-q"><span class="st-qt">${esc(q.text)}</span>`
-    +(q.kind==='identity' ? b('not_compromised','Known (not compromised)')+b('compromised','Compromised')
-                          : b('true_positive','Malicious')+b('known','Expected (IT)')+b('false_positive','Not real'))+`</div>`;
+function applyZoomRest(id,i,j){
+  const w=((_zoomTargets[i]||{}).windows||[])[j];
+  return w ? _zoomInto(id,w) : undefined;
 }
-function _stCard(cid,st,si,changed){
-  const sev=_ST_SEV[st.strength]||'informational', steps=asList(st.steps), w=st.weakest;
-  return `<div class="stcard s-${sev}">
-    <div class="st-top"><b>Story ${esc(st.n)}</b><span class="chip c-${sev}">${esc(st.strength||'')}</span>
-      ${changed?'<span class="chip c-medium" title="This story is not the one the report told: Re-tell changed stories brings the report up to date">changed since the report</span>':''}
-      <span>${_stHosts(st.hosts)}</span><span class="st-meta">${esc(_stWhen(st.start,st.end))}</span>
-      <span class="st-meta">${esc(asList(st.tactics).join(' → '))}</span></div>
-    ${st.narrative?`<div class="md st-narr">${mdToHtml(String(st.narrative))}</div>`:''}
-    ${asList(st.evidence).length?`<ul class="st-ev">${st.evidence.map(e=>`<li>${esc(e)}</li>`).join('')}</ul>`:''}
-    <div class="st-steps">${steps.slice(0,6).map(_stStep).join('')}
-      ${steps.length>6?_stDetails(cid+':'+st.id, `show all ${steps.length} steps`, steps.slice(6).map(_stStep).join('')):''}</div>
-    ${w?`<div class="st-meta" style="margin-top:6px">Weakest link: ${esc(w.from)} → ${esc(w.to)}${w.why?` (${esc(w.why)})`:''}</div>`:''}
-    ${asList(st.questions).map((q,qi)=>_stQuestion(cid,si,qi,q)).join('')}
-  </div>`;
+async function applyZoom(id,i){
+  const t=_zoomTargets[i]; return t ? _zoomInto(id,t) : undefined;
 }
-// The ids of the stories the report told, from its <!-- story-ids: a,b --> line; null
-// for a report written before stories (nothing in it to be out of date).
-function _storyIds(md){
-  const m=String(md||'').match(/<!--\s*story-ids:\s*([^>]*?)\s*-->/);
-  return m ? m[1].split(',').map(x=>x.trim()).filter(Boolean) : null;
-}
-// The report's story sections (<!-- story:<id> --> … <!-- /story -->) are drawn as the
-// cards, which carry the live verdict buttons, so the markdown's own copy is cut out
-// and the cards go after its Summary (before its first section when it has none).
-// Returns [head, tail], or null for a report without the markers. pure (tested)
-function _storySplit(md){
-  if(!/<!--\s*story:/.test(md||'')) return null;
-  // The story sections leave their "## The story" heading behind: the cards are it.
-  const body=md.replace(/<!--\s*story:[^>]*-->[\s\S]*?<!--\s*\/story\s*-->[ \t]*\n?/g,'')
-               .replace(/^## (?:The story|Stories)[ \t]*\n\s*(?=^## |$(?![\s\S]))/m,'');
-  const s=body.search(/^## Summary\b/m), after=s<0?0:s+3;
-  const n=body.slice(after).search(/^## /m);
-  const cut=n>=0 ? after+n : (s<0 ? 0 : body.length);
-  return [body.slice(0,cut), body.slice(cut)];
-}
-function storiesHtml(cid, md){
-  const d=_stData.id===cid&&_stData.d; if(!d) return '';
-  const S=asList(d.stories), L=asList(d.leads), n=+d.leads_total||L.length, a=d.accounting||{};
-  if(!S.length && !n && !a.total) return '';       // nothing fused yet: no empty panel
-  const hunt=d.mode!=='ir';
-  const head=hunt ? (S.length?'What the hunt found':`No attack story found — ${n.toLocaleString()} lead${n===1?'':'s'} to review`)
-                  : 'How the attack unfolded'+(S.length?'':' — no attack story found yet');
-  // A story the report did not tell (its id is not in the report's list), or told
-  // without a narrative in an AI report, is marked. A story the report told that is
-  // gone counts too: its section is stale. Re-telling is the analyst's call: the
-  // backend reuses the cached narratives, so only the changed stories cost tokens.
-  const told=_storyIds(md), ai=_reportKind(md)==='ai', now=new Set(S.map(s=>s.id));
-  const chg=S.map(st=>!!told && (!told.includes(st.id) || (ai && !st.narrative)));
-  const nChg=chg.filter(Boolean).length + (told||[]).filter(x=>!now.has(x)).length;
-  const busy=!!(curInfo && curInfo.case_id===cid && curInfo.report_generating);
-  const num=k=>typeof a[k]==='number'?a[k].toLocaleString():null;
-  const acc=num('total')?`${num('total')} detections: `+[['routine','routine set aside'],['you_marked_benign','you marked benign'],
-      ['informational','informational'],['considered','considered']].filter(([k])=>a[k]).map(([k,l])=>num(k)+' '+l).join(', '):'';
-  return `<div class="stwrap"><div class="sthdr">${esc(head)}</div>
-    ${nChg?`<div style="margin:0 0 8px"><button data-needs="write" class="dlbtn" ${busy?'disabled title="A report is already being generated"':`onclick="regenReport('${jsa(cid)}')" title="Regenerate the report. Stories already told keep their narrative; only the changed ones are sent to the model."`}>↻ Re-tell changed stories (${nChg})</button></div>`:''}
-    ${S.map((st,si)=>_stCard(cid,st,si,chg[si])).join('')}
-    ${told?'':(n?_stDetails(cid+':leads', `Leads (${n.toLocaleString()})`, L.map(_stStep).join('')
-        +(n>L.length?`<div class="st-meta" style="padding-top:4px">…and ${(n-L.length).toLocaleString()} more on the Timeline</div>`:'')):'')
-      +(acc?`<div class="st-meta" style="margin-top:6px">${esc(acc)}</div>`:'')}</div>`;
-}
-// One request per redraw. A failed or refused refresh keeps the panel on screen.
-function loadStories(id, fresh){
-  // fresh: past api()'s 1.5 s GET memo (a new URL), so the answer after a verdict is the new one.
-  return api('/api/cases/'+id+'/stories'+(fresh?'?n='+(++_stFresh):'')).then(d=>{
-    if(!d || d.error || !Array.isArray(d.stories)) return;
-    const j=JSON.stringify(d);
-    if(_stData.id===id && _stData.j===j) return;
-    _stData={id, d, j};
-    const el=$('#storypanel');
-    if(el && curInfo && curInfo.case_id===id) el.innerHTML=storiesHtml(id, window._md||'');
-  }).catch(()=>{});
-}
-const _ST_ANS={true_positive:'Malicious', known:'Expected (IT)', false_positive:'Not real'};
-async function storyAnswer(cid,si,qi,verdict,btn){
-  const st=asList(((_stData.id===cid&&_stData.d)||{}).stories)[si], q=st&&asList(st.questions)[qi];
-  if(!q) return;
-  const lock=on=>((btn&&btn.parentElement)?btn.parentElement.querySelectorAll('button'):[]).forEach(b=>b.disabled=on);
-  const post=(p,body)=>api('/api/cases/'+cid+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  let r;
+async function _zoomInto(id,t){
+  const label=_scopeDates(t.window);     // the timeframe is the name
+  // One click used to start a paid report run with no warning (QA E-052, owner
+  // decision 6): say what it costs before anything is sent.
+  if(!confirm(`Analyze the timeframe ${label}?\n\nThis selects it and writes its report. When an AI model is configured that is a model run: it spends tokens and can take minutes.`)) return;
   try{
-    if(q.kind==='identity'){
-      if(!confirm(`${q.text}\n\nAnswer: ${verdict==='compromised'?'Compromised':'Known (not compromised)'}.\n\nThis sets the verdict on this person in Identities. You can change it there later.`)) return;
-      lock(true);
-      r=await post('/identities/verdict',{account_ids:asList(q.account_ids),verdict,name:''});
-    } else {
-      // The Timeline's own verdict: the same records as its buttons, ONE re-fuse for
-      // every finding of the question. A re-fuse is felt, so ask first.
-      const ids=asList(q.finding_ids);
-      if(!ids.length || !confirm(`${q.text}\n\nAnswer: ${_ST_ANS[verdict]}${ids.length>1?` (on ${ids.length} findings)`:''}.\n\nThis saves the verdict on the Timeline and re-fuses the case. No AI model is used. You can change it later on the Timeline.`)) return;
-      lock(true); toast('Saving — the case is being re-fused…', 6000);
-      r=await post('/timeline/validate',{finding_ids:ids,status:verdict,notes:'story question'});
-    }
-    if(!r || (r.error && !r.busy)) throw new Error((r&&r.error)||'not saved');
-    // Same wording as the Timeline's batch when a fuse is already running.
-    toast(r.busy ? 'Saved — a fuse is already running; the stories catch up after it.' : 'Verdict saved. The stories are recalculated.');
-  }catch(e){ lock(false); toast('The verdict could not be saved: '+((e&&e.message)||e)); return; }
-  await loadStories(cid, true);
-  lock(false);           // an unchanged answer is not repainted: the buttons must come back
+    const z=await api('/api/cases/'+id+'/zoom',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({window:t.window, host_labels:t.host_labels, name:t.name||''})});
+    // A refused scope (403 for Read-only, 400, 404) must not go on to ask for a report.
+    if(z && z.error){ toast('The scope could not be created: '+(z.message||z.error)); return; }
+  }catch(e){ toast('The scope could not be created: '+((e&&e.message)||e)); return; }
+  toast('Timeframe '+label+' selected. Writing its report — progress is in the Log.');
+  // Re-read first, so the page is ON the new scope before the report is asked
+  // for: regenReport takes over the redraw and the generating banner from here.
+  await openCase(id);
+  regenReport(id);                         // the report this scope was asked for
 }
 
 // A real case is several model calls (one per phase, then a synthesis) over the

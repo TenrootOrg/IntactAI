@@ -174,13 +174,12 @@ console.log(JSON.stringify([caseMetaHtml({}), caseMetaHtml({case_mode:'threat_hu
             out = json.loads(subprocess.run([node, t.name], capture_output=True, text=True, check=True).stdout)
         finally:
             os.unlink(t.name)
-        self.assertIn(">Incident Response</span>", out[0])
-        self.assertIn("color:var(--crit)", out[0])
+        self.assertIn(">IR</span>", out[0])          # the 2026-12-02 page (phases.engine "stories")
         self.assertIn(">Threat Hunting</span>", out[1])
-        self.assertIn('<option value="ir" selected>Incident Response</option>', out[2])
+        self.assertIn('<option value="ir" selected>IR — incident response</option>', out[2])
         self.assertIn('<option value="threat_hunting" selected>Threat Hunting — routine check</option>', out[3])
         self.assertIn(">Threat Hunting</span>", out[4])
-        self.assertIn(">Incident Response report</span>", out[5])
+        self.assertIn(">IR report</span>", out[5])
         self.assertEqual(out[6], "")
         self.assertIn(">Threat Hunting</span>", out[7], "a report written before the rename")
 

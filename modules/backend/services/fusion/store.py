@@ -319,12 +319,14 @@ def _expected_llm_calls(graph, d, window, min_sev) -> int:
     try:
         from . import render
         mode = report_altitude_mode(d)
-        alt = render._resolve_altitude(graph, window=window, min_severity=min_sev,
-                                       mode=mode)[0]
-        if alt != "macro":
-            return 2                                    # narrative + checklist
-        zt = render.zoom_targets(graph, window=window, min_severity=min_sev,
-                                 force_phases=(mode == "macro"))
+        sp = _stories_for_engine(d["case_id"], d) if (d or {}).get("case_id") else None
+        with render.with_stories(sp):
+            alt = render._resolve_altitude(graph, window=window, min_severity=min_sev,
+                                           mode=mode)[0]
+            if alt != "macro":
+                return 2                                # narrative + checklist
+            zt = render.zoom_targets(graph, window=window, min_severity=min_sev,
+                                     force_phases=(mode == "macro"))
         return len(render.analysable(zt)) + 2           # phases + synthesis + checklist
     except Exception:                                   # noqa: BLE001
         return _RESCAN_LLM_CALLS
@@ -6834,14 +6836,28 @@ def scope_cards(case_id, d=None):
     win = view_window(d)
     ms = d.get("min_severity") or "informational"
     mode = report_altitude_mode(d)
-    altitude, reason = render._resolve_altitude(g, window=win, min_severity=ms, mode=mode)
-    # analysable() drops the coverage rollup and any window too small to be a scope;
-    # the rollup is appended back as a non-clickable accounting row so the operator
-    # can still see what was left out.
-    zt = (render.zoom_targets(g, window=win, min_severity=ms, force_phases=(mode == "macro"))
-          if altitude == "macro" else [])
+    with render.with_stories(_stories_for_engine(case_id, d)):
+        altitude, reason = render._resolve_altitude(g, window=win, min_severity=ms, mode=mode)
+        # analysable() drops the coverage rollup and any window too small to be a scope;
+        # the rollup is appended back as a non-clickable accounting row so the operator
+        # can still see what was left out.
+        zt = (render.zoom_targets(g, window=win, min_severity=ms, force_phases=(mode == "macro"))
+              if altitude == "macro" else [])
     cards = render.analysable(zt) + [z for z in zt if z.get("rollup")]
     return altitude, reason, _cards_inside_scope(cards, active_scope_window(d)), g
+
+
+def _stories_for_engine(case_id, d):
+    """The case's stories when the phase engine is "stories" (the cards are then the
+    report's phases), else None. A failure gives the old cards, never an error."""
+    from . import render
+    if not render.stories_engine():
+        return None
+    try:
+        return case_stories(case_id, d)
+    except Exception as e:                                   # noqa: BLE001
+        print(f"[FUSION] stories for the cards skipped on {case_id}: {e}", flush=True)
+        return None
 
 
 def _cards_inside_scope(cards, win) -> list:

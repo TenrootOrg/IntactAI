@@ -2188,6 +2188,8 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
             p = {**p, "phase_linked_by": z["links"]}
         if z.get("pattern"):
             p = {**p, "phase_pattern": z["pattern"]}
+        if z.get("story_brief"):
+            p = {**p, "phase_story": z["story_brief"]}
         if analyst:
             p = {**p, **analyst}
         body = json.dumps(_with_decoded(p))
@@ -2575,8 +2577,11 @@ def generate_report(graph, *, window=None, min_severity="informational",
     back to the deterministic narrator on any failure (or when mode='simulated').
 
     With `case_mode` (store passes the case's) and phases.story_report on, the report
-    is the attacker's stories (story_report.py) instead of the phases below."""
-    if case_mode is not None and _story_report_on():
+    is the attacker's stories (story_report.py) instead of the phases below. With the
+    "stories" phase engine (the default) the report is the phase report below, its
+    phases the stories."""
+    _args = dict(locals())
+    if case_mode is not None and (render.stories_engine() or _story_report_on()):
         try:
             from . import story as _story
             # The same inputs as store.case_stories, so the ids match the Analysis tab's.
@@ -2587,6 +2592,9 @@ def generate_report(graph, *, window=None, min_severity="informational",
             _case_event(run_id, "Report · stories skipped", "warning",
                         f"{type(_e).__name__}: {_e} — the report is written by phases instead")
             _sp = None
+        if _sp is not None and render.stories_engine():
+            with render.with_stories(_sp):
+                return generate_report(**{**_args, "case_mode": None})
         if _sp is not None:
             return _story_report(graph, _sp, prefer_llm=prefer_llm, case_name=case_name,
                                  case_mode=case_mode, run_id=run_id, window=window,
@@ -2623,6 +2631,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
                                        max_identities=max_identities,
                                        include_timeframes=True,
                                        altitude_mode=altitude_mode)
+            _base_keys = set(payload)
             # give the model the analyst's triage so the narrative reflects it
             _analyst = analyst_context(dispositions, validations, manual_events, graph, checklist, reported)
             if estimates:
@@ -2649,6 +2658,25 @@ def generate_report(graph, *, window=None, min_severity="informational",
                 _ong = render.ongoing_payload(graph, window=window, min_severity=min_severity)
                 if _ong:
                     payload["ongoing_activity"] = _ong
+            _sp_now = render._STORIES.get()
+            if altitude != "macro" and _sp_now and render.stories_engine():
+                # The one-call report (Threat Hunting) reads the whole case: the chains the
+                # evidence links go first, or the attack drowns in the routine rows.
+                payload["linked_activity"] = [render._story_brief(st) for st in _sp_now.get("stories") or []]
+            _over = len(json.dumps(payload, default=str)) - bc
+            if _over > 0:
+                # The case is trimmed to the budget BEFORE the analyst's triage, the key
+                # finding details and the stories are added: on a 33k-finding case that
+                # put the payload 48k over the Codex CLI's 1 MiB limit and every report
+                # failed (2026-12-03). Trim the case again, leaving room for them.
+                _extra = {k: v for k, v in payload.items() if k not in _base_keys}
+                # Half the entities too: the budget loop stops after its last step-down,
+                # and on that case 1,819 entities were 238k chars of what was left.
+                payload = render.distilled(graph, window=window, min_severity=min_severity,
+                                           max_entities=max(20, me // 2), budget_chars=max(bc // 4, bc - _over - 2000),
+                                           detail=eff_detail, max_identities=max_identities,
+                                           include_timeframes=True, altitude_mode=altitude_mode)
+                payload.update(_extra)
             payload = _with_decoded(payload)
             payload_str = json.dumps(payload)
             _unmasked_payload = payload_str           # keep for the grounding guard (pre-mask)

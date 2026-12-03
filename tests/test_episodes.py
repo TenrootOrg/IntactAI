@@ -22,7 +22,7 @@ import _optional_deps  # noqa: F401,E402
 from services.fusion import render as R, schema  # noqa: E402
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
-CFG = dict(R.PHASE_DEFAULTS)
+CFG = {**R.PHASE_DEFAULTS, "engine": "episodes"}   # these tests are the episodes engine's
 
 
 def iso(t):
@@ -310,7 +310,7 @@ class ReviewFixes(unittest.TestCase):
         self.assertEqual(R.PHASE_DEFAULTS["hub_min_hosts"], cfg["hub_min_hosts"])
         self.assertEqual("time", cfg["engine"])
         with mock.patch.object(weighting, "load", lambda *a, **k: {"phases": "time"}):
-            self.assertEqual("episodes", self.p.temp_original()["engine"])
+            self.assertEqual(R.PHASE_DEFAULTS["engine"], self.p.temp_original()["engine"])
 
     def test_the_route_matches_hosts_as_the_filter_does(self):
         # The page half (the scope cards' _zoomInto) went with the cards (2026-12-02).

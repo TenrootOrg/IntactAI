@@ -33,7 +33,10 @@ class Mask:
 
 
 def _gen(g, mode="threat_hunting", **kw):
-    return L.generate_report(g, prefer_llm=True, case_mode=mode, case_name="Synthetic", **kw)
+    # The story report sits behind the "stories" phase engine (test_story_phases.py),
+    # which writes the phase report instead; these tests are the story report's.
+    with mock.patch.object(L.render, "stories_engine", lambda: False):
+        return L.generate_report(g, prefer_llm=True, case_mode=mode, case_name="Synthetic", **kw)
 
 
 class Offline(unittest.TestCase):

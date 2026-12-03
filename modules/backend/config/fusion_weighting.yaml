@@ -28,10 +28,11 @@ version: 1
 # no gap. "episodes" first sets that background aside (it is listed as Ongoing
 # activity, ranked lower, never hidden; a critical is never background), then links
 # what is left by shared host / rare account / rare indicator. "time" is the old
-# behaviour, kept as an instant switch back. A box can override any key in
-# <data>/fusion_weighting.local.yaml.
+# behaviour, kept as an instant switch back. "stories" (2026-12-03) is the "time"
+# report and page with the attacker stories (story.py) as its phases. A box can
+# override any key in <data>/fusion_weighting.local.yaml.
 phases:
-  engine: episodes            # episodes | time
+  engine: stories             # stories | episodes | time
   background_min_hosts: 10    # the "on many hosts" test needs at least this many hosts
   background_host_share: 0.5  # ... a rule on this share of them or more is background
   background_min_days: 14     # the "on many days" test needs this many active days

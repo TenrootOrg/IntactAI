@@ -16,7 +16,7 @@ import _optional_deps  # noqa: F401,E402
 from services.fusion import llm_sim as L, render as R, schema  # noqa: E402
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
-CFG = dict(R.PHASE_DEFAULTS)
+CFG = {**R.PHASE_DEFAULTS, "engine": "episodes"}   # these tests are the episodes engine's
 
 
 def many_episodes(n=15):
