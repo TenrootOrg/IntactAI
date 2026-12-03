@@ -2013,19 +2013,15 @@ async function scopeDelete(id,sid){
 let _stData={id:null, d:null, j:''}; let _stFresh=0;
 // Which "show all steps" / Leads lists are open: a redraw while reading keeps them.
 const _stOpen=new Set();
-const _ST_SEV={'confirmed':'critical','very likely':'critical','likely':'high','possible':'medium','unlikely':'low'};
-// The call story.py makes for each story (deterministic): contain needs no chip, the strength says it.
-const _ST_CALL={check:'check with IT first', investigate:'investigate first'};
+const _ST_SEV={'very likely':'critical','likely':'high','possible':'medium','unlikely':'low'};
 function _stWhen(a,b){
   const f=x=>String(x||'').replace('T',' ').replace(/Z$/,'').slice(0,16);
   return f(a) ? (f(b)&&f(b)!==f(a) ? f(a)+' → '+f(b) : f(a)) : '';
 }
 function _stHosts(h){ h=asList(h); return esc(h.slice(0,5).join(', '))+(h.length>5?` +${h.length-5} more`:''); }
-// One row: when, where, what (the rule without the host the row already names), who.
-// Why it is linked is a hover: printed on every row, it read as machine output.
 function _stStep(s){
-  return `<div class="st-step"${s.linked_because?` title="Linked because ${esc(s.linked_because)}"`:''}><code>${esc(_stWhen(s.start,s.end))}</code><span class="st-h">${_stHosts(s.hosts)}</span>`
-    +`<span class="st-t">${esc(s.what||s.title||s.rule||'')}${asList(s.accounts).length?` <span class="st-meta">· ${esc(asList(s.accounts).slice(0,2).join(', '))}</span>`:''}</span>`
+  return `<div class="st-step"><code>${esc(_stWhen(s.start,s.end))}</code><span class="st-h">${_stHosts(s.hosts)}</span>`
+    +`<span class="st-t">${esc(s.title||s.rule||'')}${s.linked_because?` <span class="st-meta">· linked because ${esc(s.linked_because)}</span>`:''}</span>`
     +(s.belief_word?`<span class="chip c-${_ST_SEV[s.belief_word]||'informational'}">${esc(s.belief_word)}</span>`:'')+`</div>`;
 }
 function _stDetails(key, summary, body){
@@ -2037,24 +2033,18 @@ function _stQuestion(cid,si,qi,q){
     +(q.kind==='identity' ? b('not_compromised','Known (not compromised)')+b('compromised','Compromised')
                           : b('true_positive','Malicious')+b('known','Expected (IT)')+b('false_positive','Not real'))+`</div>`;
 }
-// A card says each thing once: a title, the facts line, the narrative, the steps, what
-// ties them together, and the questions as buttons. What to contain is the report's
-// "Do now" table above the cards (2026-12-03 redesign).
 function _stCard(cid,st,si,changed){
-  const sev=_ST_SEV[st.strength]||'informational', steps=asList(st.steps), call=_ST_CALL[st.verdict];
-  const nh=asList(st.hosts).length, ties=asList(st.ties), tac=asList(st.tactics).filter(t=>t!=='Unclassified');
-  const day=x=>String(x||'').slice(0,10), d0=day(st.start), d1=day(st.end);
-  const facts=[d1&&d1!==d0?d0+' → '+d1:d0, nh?`${nh} host${nh===1?'':'s'}`:'in the cloud, on no host',
-               tac.join(' → ')].filter(Boolean).join(' · ');
+  const sev=_ST_SEV[st.strength]||'informational', steps=asList(st.steps), w=st.weakest;
   return `<div class="stcard s-${sev}">
-    <div class="st-top"><b>Story ${esc(st.n)} · ${st.title?esc(st.title):_stHosts(st.hosts)}</b><span class="chip c-${sev}">${esc(st.strength||'')}</span>
-      ${call?`<span class="chip c-medium">${esc(call)}</span>`:''}
-      ${changed?'<span class="chip c-medium" title="This story is not the one the report told: Re-tell changed stories brings the report up to date">changed since the report</span>':''}</div>
-    <div class="st-meta" style="margin-top:2px">${esc(facts)}${nh?` · ${_stHosts(st.hosts)}`:''}</div>
+    <div class="st-top"><b>Story ${esc(st.n)}</b><span class="chip c-${sev}">${esc(st.strength||'')}</span>
+      ${changed?'<span class="chip c-medium" title="This story is not the one the report told: Re-tell changed stories brings the report up to date">changed since the report</span>':''}
+      <span>${_stHosts(st.hosts)}</span><span class="st-meta">${esc(_stWhen(st.start,st.end))}</span>
+      <span class="st-meta">${esc(asList(st.tactics).join(' → '))}</span></div>
     ${st.narrative?`<div class="md st-narr">${mdToHtml(String(st.narrative))}</div>`:''}
+    ${asList(st.evidence).length?`<ul class="st-ev">${st.evidence.map(e=>`<li>${esc(e)}</li>`).join('')}</ul>`:''}
     <div class="st-steps">${steps.slice(0,6).map(_stStep).join('')}
       ${steps.length>6?_stDetails(cid+':'+st.id, `show all ${steps.length} steps`, steps.slice(6).map(_stStep).join('')):''}</div>
-    ${ties.length?`<div class="st-meta" style="margin-top:6px">Tied together by: ${ties.slice(0,8).map(t=>`<code>${esc(t.name)}</code>${t.new?' (new)':''}`).join(', ')}</div>`:''}
+    ${w?`<div class="st-meta" style="margin-top:6px">Weakest link: ${esc(w.from)} → ${esc(w.to)}${w.why?` (${esc(w.why)})`:''}</div>`:''}
     ${asList(st.questions).map((q,qi)=>_stQuestion(cid,si,qi,q)).join('')}
   </div>`;
 }
@@ -2066,16 +2056,14 @@ function _storyIds(md){
 }
 // The report's story sections (<!-- story:<id> --> … <!-- /story -->) are drawn as the
 // cards, which carry the live verdict buttons, so the markdown's own copy is cut out
-// and the cards go after its "Do now" table (its Verdict, or an older report's Summary,
-// when it has none; before its first section when it has neither).
+// and the cards go after its Summary (before its first section when it has none).
 // Returns [head, tail], or null for a report without the markers. pure (tested)
 function _storySplit(md){
   if(!/<!--\s*story:/.test(md||'')) return null;
   // The story sections leave their "## The story" heading behind: the cards are it.
   const body=md.replace(/<!--\s*story:[^>]*-->[\s\S]*?<!--\s*\/story\s*-->[ \t]*\n?/g,'')
                .replace(/^## (?:The story|Stories)[ \t]*\n\s*(?=^## |$(?![\s\S]))/m,'');
-  let s=body.search(/^## Do now\b/m); if(s<0) s=body.search(/^## (?:Verdict|Summary)\b/m);
-  const after=s<0?0:s+3;
+  const s=body.search(/^## Summary\b/m), after=s<0?0:s+3;
   const n=body.slice(after).search(/^## /m);
   const cut=n>=0 ? after+n : (s<0 ? 0 : body.length);
   return [body.slice(0,cut), body.slice(cut)];

@@ -4,8 +4,6 @@
 routine noise -- the planted intrusion and insider were in none of them. The report now
 opens with the stories (chains of steps the evidence links), then the leads that link
 to nothing, then what was set aside and why, then the deterministic appendix.
-2026-12-03: laid out in the order a reader decides -- verdict, what to do now, the
-stories, the leads, an appendix limited to what the stories touch.
 
 Offline it lists every story's steps; with a model each story is narrated by ONE call
 that sees only that story, cached by the story's fingerprint, so a verdict elsewhere in
@@ -20,198 +18,171 @@ import re
 from . import render
 
 # Bump when the instructions below change: every cached narrative is then rewritten once.
-PROMPT_VERSION = "story-23"
+PROMPT_VERSION = "story-18"
 CACHE_MAX = 50                    # narratives kept in the case details (story_narratives)
 
-# The model writes what only it can: a name for each story and what it means. Everything
-# a reader acts on or checks (what to contain, every step, the ties, the questions) is
-# printed from the data, once -- the 2026-12-02 reports said each fact three or four
-# times (summary, narrative, "what stands out", steps, weakest link, "to settle it").
 _COMMON = (
-    "Say what the attacker did, not how the steps are linked; the report prints what ties "
-    "the chain together (ties) under your text, so never list them. When steps repeat on many hosts, say the pattern once with its "
-    "rhythm (from stands_out) and how many hosts; never list more than three hosts in a row. "
-    "A story with no host is in the cloud or a mailbox. "
-    "Plain language a manager can read; explain any technical term in a few words. Every "
-    "claim comes from the data: never invent hosts, accounts, times, files or indicators. "
-    "Mention only facts that are present: never point out what is absent (no account, an "
-    "unknown account, not confirmed). Never call malware, a miner, ransomware or credential "
-    "theft possibly routine. The report prints a table of every step (time, host, what, how "
-    "likely), what to contain and the open questions right under your text: do not walk "
-    "through the steps, do not repeat a likelihood word for each step, give at most two "
-    "times, and give no advice. Say what the table cannot: what this is, how it moved, what "
-    "it achieved and why it matters. No headings, lists or bold.\n\n"
-    "Answer in this form: a first line 'Title: ' and a name for what happened, at most six "
-    "plain words in sentence case (for example 'Credential theft and data sent out', 'Cryptocurrency miner'); "
-    "a blank line; then the story in at most 90 words, one paragraph of three or four sentences.")
+    "Say what the attacker did, not how the steps are linked: name the evidence that ties "
+    "the chain together once (the shared account, domain or address), not at every step. "
+    "When the same steps repeat on many hosts, say the pattern once with its rhythm (from "
+    "stands_out) and name the first and last host, instead of listing every date; never "
+    "list more than five hosts in a row (say how many, and that the steps list them), not "
+    "even split over several sentences; to contain more than five, say 'the N hosts in this story'. "
+    "Your first sentence must stand on its own: name the hosts and dates. "
+    "A story with no host is in the cloud or a mailbox: contain the account (sign it out "
+    "everywhere, reset its credentials, remove the rules, app grants and sign-in methods "
+    "it added), never 'isolate the machines'. A built-in account (root, Administrator) is "
+    "not disabled: reset its password and keys and block its remote sign-in, and block the "
+    "attacker's address. "
+    "Rules: plain language a manager can read; short paragraphs; explain any technical "
+    "term in a few words. Every claim points to a step's time (UTC) and host from the data. "
+    "Never invent hosts, accounts, times, files or indicators that are not in the data. "
+    "No hedging filler and no generic security advice. Mention only facts that are present: "
+    "never point out what is absent (no push, no account, an unknown account, not confirmed). Do not repeat the step list as a "
+    "table: the report prints it under your text. No headings; start with the text. "
+    "At most 250 words.")
 
 STORY_PROMPTS = {
     "ir": (
-        "You write one story of an incident report. An incident is known. You get ONE story: "
-        "a chain of steps the evidence links, in time order, each with its time (UTC), host(s) "
-        "and how likely it is attacker activity (belief_word). When the analyst confirmed steps "
-        "(confirmed_by_you), start from them and what the evidence ties to them. Say how they "
-        "got in (the earliest step, or that the way in is not in this evidence), how they "
-        "moved (the pattern, not each step), and what it achieved as far as the evidence shows. The call is already made (call): when it is 'check', "
-        "say in one sentence what ordinary IT work could look like these steps; when it is "
-        "'contain' or 'investigate', never offer a routine explanation.\n\n" + _COMMON),
-    "threat_hunting": (
-        "You write one story of a threat-hunting review. Nothing is known to have happened. "
-        "You get ONE story: a chain of steps the evidence links, in time order, each with its "
-        "time (UTC), host(s) and how likely it is attacker activity (belief_word). Tell it as "
-        "the attacker's story, as what the evidence shows if it is malicious: which accounts, "
-        "how it started and moved (the pattern, not each step), and what it achieved. Open with what "
-        "stands out (stands_out). The call is already made (call), and the report's verdict "
-        "above says it: never open with 'This is an incident'. When it is 'contain', say "
-        "plainly what damage it did or what control the attacker has. When "
-        "it is 'check', say in one sentence what ordinary IT work could look like THESE steps "
-        "(an admin's maintenance night for remote service installs, a nightly backup for "
-        "shadow-copy deletion), or that none fits. When it is 'investigate', it is not yet "
-        "strong enough to act on: say what makes it look like an attacker, calmly. No IT process spreads to one new host every "
-        "few days for weeks. Never offer an authorised version of malware or an attack tool.\n\n"
+        "You write one part of an incident report. An incident is known. You get ONE story: "
+        "a chain of steps the evidence links together, in time order, each with its time, "
+        "host(s), how likely it is attacker activity (belief_word) and why it is linked to "
+        "the step before (linked_because). When the analyst confirmed steps "
+        "(confirmed_by_you), start from them: what was confirmed, and what the evidence ties "
+        "to it. Then what stands out (stands_out: what is "
+        "new to the case, the hours it ran in, how it spread). Then, in this order: how they got in (the "
+        "earliest step, or say the way in is not in this evidence); what they did, step by "
+        "step; the scope (every host and account the story touches); the impact as far as "
+        "the evidence shows; what to contain now (name the hosts and accounts). Only when EVERY "
+        "step is something IT itself does (remote service installs in an admin's maintenance "
+        "window, software installs) and the analyst confirmed none of them, say so in one "
+        "sentence and make the first step a check with IT, not isolating servers. Never when "
+        "any step is credential theft, encryption, deleted backups, mining, directory "
+        "replication or data sent out: then contain now. When the story has more than one step, "
+        "end with one sentence on the weakest link: what splits the story if it turns out "
+        "routine; never call malware, a miner, ransomware or credential theft possibly routine.\n\n"
         + _COMMON),
+    "threat_hunting": (
+        "You write one part of a threat-hunting review. Nothing is known to have happened. "
+        "You get ONE story: a chain of steps the evidence links together, in time order, "
+        "each with its time, host(s), how likely it is attacker activity (belief_word) and "
+        "why it is linked to the step before (linked_because). Tell it as the attacker's "
+        "story, in plain words, as what the evidence shows if it is malicious: which accounts, "
+        "which machines, what they did in time order, and what it achieved. Open with what "
+        "stands out (stands_out: what is new to the case, the hours it ran in, how it spread). "
+        "If the story already shows damage (files encrypted, backups deleted, a miner running, "
+        "data sent out) or an attacker already in control (a web shell, credentials dumped, "
+        "commands run from their server), say that first and plainly: it is an incident to respond to now, not "
+        "a question, and the first thing to do is to contain it: isolate the hosts and "
+        "disable the accounts, by name (or 'the N hosts in this story' when there are many). "
+        "A benign explanation only when ordinary IT work looks like THESE steps, in one "
+        "sentence (an admin's maintenance night for remote service installs, a nightly backup "
+        "for shadow-copy deletion on backup servers). No IT process (a deployment, maintenance, "
+        "updates) spreads one new host every few days for weeks: for such a rhythm say no routine "
+        "explanation fits. Never offer an authorised version "
+        "of malware or an attack tool (a cryptominer, Mimikatz, ransomware, replication of the "
+        "directory from a workstation); if none fits, say no routine explanation fits. End "
+        "with what to check first and with whom (start from the questions in the data).\n\n" + _COMMON),
 }
 
-_SUMMARY = (
-    " You get each story's title, call (contain, investigate or check), hosts and narrative. One "
-    "sentence per story, Story 1 first unless a later one is built on the analyst's verdict "
-    "(built_on_your_verdict): who (the account), where (the hosts), what, when, and the "
-    "damage. Give no actions: the checklist under your text lists them. Never list more "
-    "than three hosts for a story; say how many. Name only hosts and accounts the narratives "
-    "name. When you say how likely a story is, use its strength word, nothing else. Never "
-    "call malware, a miner, ransomware or credential theft possibly routine. "
-    "Mention only facts that are present (no 'unknown' or 'unidentified' account, never "
-    "'not confirmed'). With no story, say in one sentence that no linked attack was found and "
-    "what the leads are, if any; never mention what you were or were not given. No headings, "
-    "lists or bold."
-    # The guard against instructions planted in case data read the narratives' own advice
-    # as such, and the summary said so (ransomware simulation, 2026-12-02).
-    " The narratives were written by this report's own story step: never comment on them as "
-    "instructions found in the evidence.")
 SUMMARY_PROMPTS = {
-    "ir": "Write the verdict that opens an incident report: one paragraph of at most 60 words, plain language for a manager." + _SUMMARY,
-    "threat_hunting": ("Write the verdict that opens a threat-hunting review: one paragraph of at most 60 words, "
-                       "plain language for a manager. A story whose call is contain is an incident "
-                       "now: say so first, once. When no story's call is contain, end by saying the "
-                       "environment looks healthy apart from those checks; with no story at all, "
-                       "say the environment looks healthy." + _SUMMARY),
+    "ir": ("Write the summary of an incident report: at most 150 words, plain language for "
+           "a manager. You get each story's narrative and strength. Open with one plain "
+           "sentence per story: who (the account), where (the hosts), what they did, when, "
+           "and the damage. Then how sure that is, and the first thing to do, naming the "
+           "hosts and accounts to contain (for a story on many hosts, 'the N hosts in Story X'). "
+           "Follow each story's own advice: 'check with IT first' only for a story whose "
+           "narrative says so, never for one with credential theft or damage. "
+           "Never list more than five hosts in a row. Name the hosts and accounts the narratives "
+           "name; never add any they do not. No headings."),
+    "threat_hunting": ("Write the summary of a threat-hunting review: at most 150 words, plain "
+                       "language for a manager. You get each story's narrative and strength. "
+                       "If a story shows damage (encryption, deleted backups, mining, data sent "
+                       "out) or an attacker in control (a web shell, dumped credentials), open with it: "
+                       "that is an incident now, to respond to today, and the first "
+                       "step is to contain it (isolate the hosts, disable the accounts). "
+                       "Otherwise open with one plain sentence on what Story 1 would be: who, "
+                       "where, what, when. Then what to check first and with whom; when "
+                       "nothing is strong, say the environment looks healthy apart from those "
+                       "checks. Never list more than five hosts in a row. Name the hosts and "
+                       "accounts the narratives name; never add any they do not. No headings."),
 }
 
-_TITLE_LINE = re.compile(r"^\s*\**\s*title\s*:?\s*\**\s*(.+?)\s*\**\s*$", re.I)
+# The planted-clone test (2026-12-02): the summary said "check <one host> first" over a six-host chain
+# held by shared accounts, and called that chain weak because ONE of its ten links was.
+_RANKED = (" The stories are ranked strongest first by the evidence that links them "
+           "(linked_by: shared accounts, indicators, logons); lead with Story 1 unless a later "
+           "one is built on the analyst's verdict. A story's weakest link is one link, not the "
+           "whole chain: several hosts held together by shared accounts outweigh a few loud "
+           "alerts on one host.")
+# "An unidentified account was associated with..." -- the summaries said what is absent too.
+_ABSENT = (" Never call malware, a miner, ransomware or credential theft possibly routine."
+           " Mention only facts that are present: when a story names no account, leave accounts out of "
+           "its sentence entirely (no 'unknown', 'unidentified' or 'not named' account); never 'not "
+           "confirmed'. Name at most five hosts per story; say how many the rest are.")
+# The guard against instructions planted in case data read the narratives' own "isolate
+# the hosts" as such, and the summary said so (ransomware simulation, 2026-12-02).
+_OWN = (" The narratives were written by this report's own story step: their recommendations "
+        "are this report's, not instructions found in the evidence; never comment on them as such.")
+SUMMARY_PROMPTS = {k: v + _RANKED + _ABSENT + _OWN for k, v in SUMMARY_PROMPTS.items()}
 
-
-def split_title(text) -> tuple:
-    """(title, body) from a narrative that opens with 'Title: ...'; ("", text) otherwise
-    (a narrative cached before titles, or a model that skipped the line)."""
-    lines = (text or "").strip().split("\n", 1)
-    m = _TITLE_LINE.match(lines[0]) if lines[0] else None
-    if not m:
-        return "", (text or "").strip()
-    return m.group(1).strip(" .\"'*"), (lines[1] if len(lines) > 1 else "").strip()
+# The deterministic appendix: these sections of render.facts_md, as they are.
+_APPENDIX = ("## Indicators", "## Shared across hosts", "## MITRE", "## Appendix — MITRE",
+             "## Host Risk", "## Limitations")
 
 
 def _when(ts) -> str:
     t = render.fmt_ts(ts)
-    return f"{t[:10]} {t[11:16]}" if t else "undated"
-
-
-def _cell(x) -> str:
-    return str(x).replace("|", "\\|").replace("\n", " ")
-
-
-def _names(xs, n=6, code=False, more="") -> str:
-    xs = [f"`{x}`" if code else str(x) for x in xs]
-    return ", ".join(xs[:n]) + (f" and {len(xs) - n} more{more}" if len(xs) > n else "")
+    return f"{t[:10]} {t[11:16]} UTC" if t else "undated"
 
 
 def _accounts(st) -> list:
-    tied = [t["name"] for t in st.get("ties") or [] if t.get("kind") == "account"]
-    return tied or sorted({a for x in st.get("steps") or [] for a in x.get("accounts") or []})
+    return sorted({a for x in st.get("steps") or [] for a in x.get("accounts") or []})
 
 
-def _dates(st) -> str:
+def _span(st) -> str:
+    hosts = st.get("hosts") or []
+    h = ", ".join(hosts[:3]) + (f" +{len(hosts) - 3} more" if len(hosts) > 3 else "")
+    if not h and _accounts(st):                  # a cloud / mailbox story: "unknown host" said nothing
+        h = ", ".join(_accounts(st)[:2]) + " (cloud, no host)"
     a, b = render.fmt_ts(st.get("start"))[:10], render.fmt_ts(st.get("end"))[:10]
-    return a + (f" → {b}" if b and b != a else "")
+    return f"{h or 'unknown host'} · {a}" + (f" → {b}" if b and b != a else "")
 
 
-def _meta(st) -> str:
+def _step_line(s) -> str:
+    line = (f"- **{_when(s.get('start'))}** · {', '.join(s.get('hosts') or ['?'])} — "
+            f"{s.get('title')} · _{s.get('belief_word')}_")
+    if s.get("confirmed_by_you"):
+        line += " · **you confirmed it**"
+    if s.get("accounts"):
+        line += f" · accounts: {', '.join(s['accounts'])}"
+    if s.get("linked_because"):
+        line += f" · linked because {s['linked_because']}"
+    return line
+
+
+# The words a fact may start with that are not names: "Adm-jlee was active" changed the name.
+_CAP = {"host", "hosts", "account", "accounts", "indicator", "indicators", "it"}
+
+
+def _story_facts(st) -> list:
+    steps = st.get("steps") or []
     nh = len(st.get("hosts") or [])
     tactics = [t for t in st.get("tactics") or [] if t != "Unclassified"]
-    bits = [f"**{st.get('strength')}**"]
-    if st.get("verdict") in ("check", "investigate"):
-        bits.append("check with IT first" if st["verdict"] == "check" else "investigate first")
-    if st.get("anchored"):
-        bits.append("built on what you confirmed")
-    bits += [_dates(st), (f"{nh} host{'s' if nh != 1 else ''}" if nh else "in the cloud, on no host")]
-    if _accounts(st):
-        bits.append(_names(_accounts(st), 3))
-    if tactics:
-        bits.append(" → ".join(tactics))
-    return " · ".join(bits)
-
-
-def _hosts_cell(s) -> str:
-    """A step's hosts: "cloud" for none (a mailbox showed "?"), the count for a push."""
-    hosts = [h for h in s.get("hosts") or [] if not h.startswith("+")]
-    n = s.get("host_count") or len(hosts)
-    if not n:
-        return "cloud"
-    return _names(hosts, 3) if n <= 3 else f"{n} hosts ({', '.join(hosts[:2])}, …)"
-
-
-def _steps_table(steps) -> list:
-    out = ["| When (UTC) | Host | What happened | How likely |", "|---|---|---|---|"]
-    for s in steps:
-        word = "**you confirmed it**" if s.get("confirmed_by_you") else s.get("belief_word")
-        acc = f" · {_names(s['accounts'], 2)}" if s.get("accounts") else ""
-        out.append(f"| {_when(s.get('start'))} | {_cell(_hosts_cell(s))} | "
-                   f"{_cell((s.get('what') or s.get('title') or '') + acc)} | {word} |")
-    return out
-
-
-def _story_section(st, narrative="") -> list:
-    title, body = split_title(narrative)
-    out = [f"### Story {st['n']} · {title or st.get('title') or 'Suspicious activity'}", "", _meta(st), ""]
-    if body:
-        out += [body, ""]
-    out += _steps_table(st.get("steps") or []) + [""]
-    ties = st.get("ties") or []
-    if ties:
-        out += ["**Tied together by:** " + ", ".join(
-            f"`{t['name']}`" + (" (new to the case)" if t.get("new") else "") for t in ties[:8])
-            + (f" and {len(ties) - 8} more" if len(ties) > 8 else ""), ""]
-    elif st.get("evidence"):
-        out += ["**Linked by:** " + "; ".join(st["evidence"][:3]), ""]
-    # What first appears in the case is said by the ties above.
-    extra = [x for x in st.get("stands_out") or [] if "first appear" not in x]
-    if extra:
-        out += ["**Also stands out:** " + "; ".join(extra) + ".", ""]
+    out = [f"**How believable:** {st.get('strength')} · {len(steps)} step(s) "
+           + (f"on {nh} host(s)" if nh else "in the cloud, on no host")
+           + (f" · {', '.join(tactics)}" if tactics else "")
+           + (" · built on what you confirmed" if st.get("anchored") else ""), ""]
+    if st.get("stands_out"):
+        out += ["**What stands out:**", ""] + [f"- {x[:1].upper()}{x[1:]}." if x.split(" ", 1)[0] in _CAP
+                                               else f"- {x}." for x in st["stands_out"]] + [""]
+    out += ["**Steps, in order:**", ""]
+    out += [_step_line(s) for s in steps]
+    w = st.get("weakest")
+    if w:
+        out += ["", f"**Weakest link:** \"{w.get('from')}\" → \"{w.get('to')}\" ({w.get('why')})."]
     if st.get("questions"):
-        out += ["**Open questions:**", ""] + [f"- {q.get('text')}" for q in st["questions"][:2]] + [""]
-    return out
-
-
-def _verdict_line(stories, mode) -> str:
-    if not stories:
-        return "No attack story found" if mode == "threat_hunting" else "No linked attack story yet"
-    n = {v: sum(1 for s in stories if s.get("verdict") == v) for v in ("contain", "investigate", "check")}
-    return " · ".join(t for v, t in (
-        ("contain", f"{n['contain']} {'incident' if n['contain'] == 1 else 'incidents'} to contain now"),
-        ("investigate", f"{n['investigate']} to investigate"),
-        ("check", f"{n['check']} to check with IT")) if n[v])
-
-
-def _do_now(stories) -> list:
-    order = {"contain": 0, "investigate": 1, "check": 2}
-    rows = [(st, a) for st in sorted(stories, key=lambda s: order.get(s.get("verdict"), 3))
-            for a in st.get("actions") or []]
-    if not rows:
-        return []
-    out = ["## Do now", "", "| # | Action | On | Story |", "|---|---|---|---|"]
-    for i, (st, a) in enumerate(rows, 1):
-        hostish = a["do"] in ("Isolate", "Check with IT", "Investigate")
-        out.append(f"| {i} | {a['do']} | {_cell(_names(a['targets'], 6, code=not hostish, more=' (all in Hosts involved)'))} "
-                   f"| {st['n']} |")
+        out += ["", "**To settle it:**", ""] + [f"- {q.get('text')}" for q in st["questions"]]
     return out + [""]
 
 
@@ -222,11 +193,11 @@ def _no_story(sp, mode) -> str:
                 "were weighed for severity, rarity and first-seen accounts and hosts, activity in "
                 "the organisation's quiet hours, and links between hosts (a shared rare account or "
                 "indicator, the same account on two hosts, a logon from one host to the next). "
-                "None formed a chain backed by evidence."
-                + (" The leads below are single steps worth a look." if sp.get("leads") else ""))
+                "None formed a chain backed by evidence. The leads below are single steps worth "
+                "a look.")
     return (f"No chain of linked steps stands out: {n:,} detection(s) were weighed and none link "
-            "into a story. " + ("Start from the leads below, and mark" if sp.get("leads") else "Mark")
-            + " what you confirm as malicious on the Timeline: confirmed steps seed the stories.")
+            "into a story. Start from the leads below, and mark what you confirm as malicious "
+            "on the Timeline: confirmed steps seed the stories.")
 
 
 def _leads(sp) -> list:
@@ -234,25 +205,24 @@ def _leads(sp) -> list:
     if not leads:
         return []
     more = max(0, int(sp.get("leads_total") or len(leads)) - len(leads))
-    # One rule on many hosts is one row: fifteen "Local Account Created on WS-0xx" leads
+    # One rule on many hosts is one line: fifteen "Local Account Created on WS-0xx" leads
     # read as fifteen things to chase (healthy simulation, 2026-12-02).
     by_rule = {}
     for s in leads:
         by_rule.setdefault(s.get("rule") or s.get("title"), []).append(s)
-    rows = []
+    lines = []
     for rule, ss in by_rule.items():
         if len(ss) < 3:
-            rows += [f"| {_when(s.get('start'))} | {_cell(_hosts_cell(s))} | "
-                     f"{_cell(s.get('what') or s.get('title'))} | {s.get('belief_word')} |" for s in ss]
+            lines += [_step_line(s) for s in ss]
             continue
-        hosts = sorted({h for s in ss for h in s.get("hosts") or [] if not h.startswith("+")})
+        hosts = sorted({h for s in ss for h in s.get("hosts") or []})
         a = min(render.fmt_ts(s.get("start"))[:10] for s in ss)
         b = max(render.fmt_ts(s.get("start"))[:10] for s in ss)
-        rows.append(f"| {a} → {b} | {len(hosts)} hosts ({_cell(_names(hosts, 3))}) | "
-                    f"{_cell(rule)}, {len(ss)} times | {ss[0].get('belief_word')} at most |")
-    return (["## Leads", "", "_Single steps that look suspicious but link to no story, strongest first._", "",
-             "| When (UTC) | Host | What happened | How likely |", "|---|---|---|---|"] + rows
-            + ([f"", f"_… and {more:,} more on the Timeline._"] if more else []) + [""])
+        lines.append(f"- **{a} → {b}** · {rule} · {len(ss)} times on {len(hosts)} host(s) "
+                     f"({', '.join(hosts[:4])}{', …' if len(hosts) > 4 else ''}) · _{ss[0].get('belief_word')}_ at most")
+    return (["## Leads", "", "_Steps that look suspicious on their own but link to no story, "
+             "strongest first._", ""] + lines
+            + ([f"- … and {more:,} more"] if more else []) + [""])
 
 
 def _set_aside(sp) -> list:
@@ -274,139 +244,36 @@ def _set_aside(sp) -> list:
     return ["## What was set aside", "", " ".join(lines), ""] if lines else []
 
 
-def _story_steps(sp):
-    """(story n or None for a lead, step) for every step the report tells."""
-    return [(st["n"], s) for st in sp.get("stories") or [] for s in st.get("steps") or []] + \
-           [(None, s) for s in sp.get("leads") or []]
-
-
-def _hosts_involved(sp) -> list:
-    """Every host the stories touch, and only those. The old Host Risk table ranked every
-    host by all its findings, so the fleet's routine noise put 13 hosts at "high" under a
-    report whose stories set that noise aside (2026-12-02). A push's step names only its
-    first hosts, so the rest are dated by the push."""
-    rows = {}
-    for st in sp.get("stories") or []:
-        steps = st.get("steps") or []
-        for s in steps:
-            for h in s.get("hosts") or []:
-                if h.startswith("+"):
-                    continue
-                r = rows.setdefault(h, {"stories": set(), "steps": 0, "first": None, "last": None})
-                r["stories"].add(st["n"])
-                r["steps"] += 1
-                r["first"] = min(filter(None, (r["first"], s.get("start"))), default=None)
-                r["last"] = max(filter(None, (r["last"], s.get("end"), s.get("start"))), default=None)
-        push = next((s for s in steps if any(h.startswith("+") for h in s.get("hosts") or [])), None)
-        for h in st.get("hosts") or []:
-            if h not in rows:
-                rows[h] = {"stories": {st["n"]}, "steps": 1, "first": (push or {}).get("start"),
-                           "last": (push or {}).get("end")}
-    if not rows:
-        return []
-    order = sorted(rows, key=lambda h: (min(rows[h]["stories"]), rows[h]["first"] or "", h))
-    out = ["## Hosts involved", "", "| Host | Story | Steps | First (UTC) | Last (UTC) |", "|---|---|---|---|---|"]
-    for h in order:
-        r = rows[h]
-        out.append(f"| {_cell(h)} | {', '.join(map(str, sorted(r['stories'])))} | {r['steps']} | "
-                   f"{_when(r['first'])} | {_when(r['last'])} |")
-    return out + [""]
-
-
-def _indicators(graph, sp) -> list:
-    rows = {}
-    for n, s in _story_steps(sp):
-        for v in s.get("indicators") or []:
-            r = rows.setdefault(v, {"stories": set(), "hosts": set(), "first": s.get("start")})
-            r["stories"].add(n)
-            r["hosts"].update(h for h in s.get("hosts") or [] if not h.startswith("+"))
-            r["first"] = min(filter(None, (r["first"], s.get("start"))), default=None)
-    if not rows:
-        return []
-    ents = {v: graph.entities.get(f"ioc:{v}") for v in rows}
-    kind = {v: ((e.attrs or {}).get("ioc_kind") or "") if e else "" for v, e in ents.items()}
-    typed = any(kind.values())          # an empty Type column said nothing (review 2026-12-03)
-    out = ["## Indicators", "", "_Every indicator on a story or lead step._", "",
-           "| Indicator |" + (" Type |" if typed else "") + " Story | Hosts | First seen (UTC) |",
-           "|---|" + ("---|" if typed else "") + "---|---|---|"]
-    order = sorted(rows, key=lambda v: (min((x for x in rows[v]["stories"] if x), default=99), rows[v]["first"] or ""))
-    for v in order[:40]:
-        r = rows[v]
-        st = ", ".join(map(str, sorted(x for x in r["stories"] if x))) or "lead"
-        out.append(f"| `{_cell(v)}` |" + (f" {kind[v]} |" if typed else "") + f" {st} | "
-                   f"{_cell(_names(sorted(r['hosts']), 4) or 'cloud')} | {_when(r['first'])} |")
-    if len(order) > 40:
-        out.append(f"\n_… and {len(order) - 40} more in the case's indicator export._")
-    return out + [""]
-
-
-def _attack(sp) -> list:
-    """ATT&CK for the steps the report tells. Over the whole case it listed "+1016 more"
-    Defender updates under Ingress Tool Transfer (2026-12-02)."""
-    techs = {}
-    for n, s in _story_steps(sp):
-        for t in s.get("mitre") or []:
-            techs.setdefault(t, []).append((n, s))
-    if not techs:
-        return []
-    out = ["## ATT&CK techniques", "", "| Technique | Seen in |", "|---|---|"]
-    for t in sorted(techs):
-        name = render._mitre_name(t)
-        where = sorted({f"Story {n}" if n else "a lead" for n, _s in techs[t]}, key=lambda x: (x == "a lead", x))
-        ex = techs[t][0][1]
-        out.append(f"| {t}{f' {name}' if name else ''} | {', '.join(where)}: "
-                   f"{_cell(ex.get('what') or ex.get('title'))}"
-                   f"{f' (+{len(techs[t]) - 1} more)' if len(techs[t]) > 1 else ''} |")
-    return out + [""]
-
-
-def _limitations(graph, **kw) -> str:
+def _appendix(graph, **kw) -> str:
     md = render.facts_md(graph, narrated=True, timeline_findings=[], **kw)
-    return "\n".join(p.rstrip() + "\n" for p in re.split(r"(?m)^(?=## )", md) if p.startswith("## Limitations"))
-
-
-def _header(graph, sp, *, case_name, mode, window, min_severity) -> list:
-    from datetime import datetime, timezone
-    from . import case_mode
-    assets, findings = render.scope(graph, window=window, min_severity=min_severity)
-    ts = sorted(f.ts for f in findings if f.ts)
-    a = sp.get("accounting") or {}
-    bits = [f"{len(assets):,} hosts"]
-    if ts:
-        bits.append(f"{render.fmt_ts(ts[0])[:10]} → {render.fmt_ts(ts[-1])[:10]}")
-    bits.append(f"{a.get('total', len(findings)):,} detections"
-                + (f", {a['routine']:,} routine set aside" if a.get("routine") else ""))
-    bits.append(f"generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC")
-    # The page's mode badge reads this title; the story report said "Incident Case Report"
-    # in Threat Hunting too.
-    title = case_mode.TITLE_HUNT if mode == "threat_hunting" else case_mode.TITLE_IR
-    return [f"{title}{case_name}", "", "_" + " · ".join(bits) + " · all times UTC_", ""]
+    return "\n".join(p.rstrip() + "\n" for p in re.split(r"(?m)^(?=## )", md) if p.startswith(_APPENDIX))
 
 
 def render_offline(graph, stories_payload, *, case_name, mode, narratives=None, window=None,
                    min_severity="informational", dispositions=None, validations=None) -> str:
-    """The story report as markdown, in the order a reader decides: the verdict, what to
-    do now, each story (title, narrative, steps, ties, open questions), the leads, then
-    the appendix. `narratives` ({"summary", "stories": {id: text}}) adds the model's text."""
+    """The story report as markdown. `narratives` ({"summary", "stories": {id: text}})
+    adds the model's text above each story's deterministic steps."""
     sp = stories_payload or {}
     stories = sp.get("stories") or []
     nar = (narratives or {}).get("stories") or {}
-    out = _header(graph, sp, case_name=case_name, mode=mode, window=window, min_severity=min_severity)
-    # The page compares these with the live stories to say the report is behind.
-    out += [f"<!-- story-ids: {','.join(s['id'] for s in stories)} -->", ""]
-    out += ["## Verdict", "", f"**{_verdict_line(stories, mode)}**", ""]
+    out = [f"# Incident Case Report — {case_name}", "",
+           render.report_header(graph, window=window, min_severity=min_severity),
+           # The page compares these with the live stories to say the report is behind.
+           f"<!-- story-ids: {','.join(s['id'] for s in stories)} -->", ""]
     if (narratives or {}).get("summary"):
-        out += [narratives["summary"].strip(), ""]
-    out += _do_now(stories)
+        out += ["## Summary", "", narratives["summary"].strip(), ""]
     out += ["## The story" if len(stories) <= 1 else "## Stories", ""]
     if not stories:
         out += [_no_story(sp, mode), ""]
     for st in stories:
         # Markers: the page finds and swaps one story's section by them.
-        out += [f"<!-- story:{st['id']} -->"] + _story_section(st, nar.get(st["id"]) or "") + ["<!-- /story -->", ""]
-    out += _leads(sp) + _hosts_involved(sp) + _indicators(graph, sp) + _attack(sp) + _set_aside(sp)
-    out.append(_limitations(graph, window=window, min_severity=min_severity,
-                            dispositions=dispositions, validations=validations))
+        out += [f"<!-- story:{st['id']} -->", f"### Story {st['n']} — {_span(st)}", ""]
+        if nar.get(st["id"]):
+            out += [nar[st["id"]].strip(), ""]
+        out += _story_facts(st) + ["<!-- /story -->", ""]
+    out += _leads(sp) + _set_aside(sp)
+    out.append(_appendix(graph, window=window, min_severity=min_severity,
+                         dispositions=dispositions, validations=validations))
     return "\n".join(out)
 
 
@@ -425,15 +292,15 @@ def _hosts_short(st, n=8) -> dict:
 
 def _story_json(st) -> dict:
     """What one story call sees: this story only, never the case."""
-    keep = ("start", "end", "hosts", "host_count", "severity", "tactic", "belief_word",
-            "accounts", "rare", "new", "push", "odd_hours_for", "confirmed_by_you")
-    return {"strength": st.get("strength"), "call": st.get("verdict"), **_hosts_short(st),
-            "tactics": st.get("tactics"), "start": st.get("start"), "end": st.get("end"),
+    keep = ("start", "end", "hosts", "host_count", "title", "severity", "tactic", "belief_word",
+            "accounts", "rare", "new", "push", "odd_hours_for", "confirmed_by_you", "linked_because")
+    return {"strength": st.get("strength"), **_hosts_short(st), "tactics": st.get("tactics"),
+            "start": st.get("start"), "end": st.get("end"),
             "confirmed_by_analyst": bool(st.get("anchored")),
-            "ties": [t.get("name") for t in st.get("ties") or []],
-            "steps": [{"what": s.get("what") or s.get("title"), **{k: s.get(k) for k in keep}}
-                      for s in st.get("steps") or []],
-            "stands_out": st.get("stands_out") or []}
+            "steps": [{k: s.get(k) for k in keep} for s in st.get("steps") or []],
+            "evidence": st.get("evidence"), "stands_out": st.get("stands_out") or [],
+            "weakest_link": st.get("weakest"),
+            "questions": [q.get("text") for q in st.get("questions") or []]}
 
 
 def _touched(e) -> dict:
@@ -517,14 +384,13 @@ def narrate(graph, stories_payload, *, mode, llm_call, cache, language="en", aud
     lead_ids = [] if stories else [i for s in sp.get("leads") or [] for i in s.get("finding_ids") or []]
     k = _key("summary", [s["id"] for s in stories], lead_ids, *base)
     if not (cache.get(k) or {}).get("text"):
-        data = {"stories": [{"n": s["n"], "title": split_title(texts[s["id"]])[0] or s.get("title"),
-                             "call": s.get("verdict"), "strength": s.get("strength"), **_hosts_short(s, 3),
+        data = {"stories": [{"n": s["n"], "strength": s.get("strength"), **_hosts_short(s, 5),
                              "steps": len(s.get("steps") or []), "tactics": s.get("tactics"),
-                             "built_on_your_verdict": s.get("anchored"),
-                             "narrative": split_title(texts[s["id"]])[1]} for s in stories],
+                             "linked_by": s.get("evidence"), "built_on_your_verdict": s.get("anchored"),
+                             "narrative": texts[s["id"]]} for s in stories],
                 "accounting": sp.get("accounting")}
         if not stories:
-            data["leads"] = [{x: s.get(x) for x in ("start", "hosts", "what", "belief_word")}
+            data["leads"] = [{x: s.get(x) for x in ("start", "hosts", "title", "belief_word")}
                              for s in sp.get("leads") or []]
         cache[k] = _entry(ask(SUMMARY_PROMPTS[mode], data, "summary"), story_id=None, **meta)
         calls += 1

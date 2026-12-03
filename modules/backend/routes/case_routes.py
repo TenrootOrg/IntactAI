@@ -997,13 +997,8 @@ def get_stories(case_id):
         told = _sr.narratives_for(d, res, mode=res.get("mode"), language=d.get("language", "en"),
                                   audience=d.get("audience", "both"))
     except Exception:                                    # noqa: BLE001 -- the stories still show
-        told, _sr = {}, None
-
-    def _told(s):
-        # The model's "Title:" line names the story; the rest is its narrative.
-        t, body = _sr.split_title(told.get(s["id"], "")) if _sr else ("", "")
-        return {**s, "title": t or s.get("title", ""), "narrative": body}
-    res = {**res, "stories": [_told(s) for s in res.get("stories", [])]}
+        told = {}
+    res = {**res, "stories": [{**s, "narrative": told.get(s["id"], "")} for s in res.get("stories", [])]}
     return jsonify({"case_id": case_id, **res})
 
 

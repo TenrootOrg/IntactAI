@@ -42,23 +42,17 @@ class Offline(unittest.TestCase):
         sp = story.for_case(c.g, mode="threat_hunting")
         self.assertGreaterEqual(len(sp["stories"]), 1)
         md = sr.render_offline(c.g, sp, case_name="Synthetic", mode="threat_hunting")
-        # The page's mode badge reads the title: a hunt said "Incident Case Report" too.
-        self.assertTrue(md.startswith("# Threat Hunting Review — Synthetic"))
+        self.assertTrue(md.startswith("# Incident Case Report — Synthetic"))
         self.assertIn("<!-- story-ids: " + ",".join(s["id"] for s in sp["stories"]) + " -->", md)
         for st in sp["stories"]:
-            self.assertIn(f"<!-- story:{st['id']} -->\n### Story {st['n']} · ", md)
+            self.assertIn(f"<!-- story:{st['id']} -->\n### Story {st['n']} — ", md)
             for s in st["steps"]:
-                self.assertIn(s["what"], md)
+                self.assertIn(s["title"], md)
         self.assertEqual(md.count("<!-- /story -->"), len(sp["stories"]))
         self.assertIn("are routine for this organisation", md)
         self.assertIn("## What was set aside", md)
         self.assertIn("## Limitations", md)               # the deterministic appendix
         self.assertNotIn("## Timeline of Events", md)
-        # The appendix covers what the stories touch: the old Host Risk ranked the fleet's noise.
-        self.assertNotIn("## Host Risk", md)
-        self.assertNotIn("BG Service Path", md)
-        self.assertLess(md.index("## Verdict"), md.index("## Do now"))
-        self.assertLess(md.index("## Do now"), md.index("### Story 1"))
 
     def test_no_story_in_a_hunt_is_said_plainly(self):
         sp = {"mode": "threat_hunting", "stories": [], "leads": [], "leads_total": 0,
@@ -112,7 +106,7 @@ class WithModel(unittest.TestCase):
         n = len(story.for_case(self.c.g, mode="threat_hunting")["stories"])
         md = _gen(self.c.g)
         self.assertEqual(len(self.calls), n + 1)
-        self.assertIn("## Verdict", md)
+        self.assertIn("## Summary", md)
         self.assertIn("_Narrative by live LLM", md)
         for _sys, user in self.calls[:n]:
             self.assertNotIn("BG Service Path", user)    # one story only, never the case
@@ -141,7 +135,7 @@ class WithModel(unittest.TestCase):
         self.calls.clear()
         _gen(self.c.g, mode="threat_hunting")
         th = self.calls[0][0]
-        self.assertIn("confirmed_by_you", ir)
+        self.assertIn("contain now", ir)
         # A benign explanation only when IT work looks like it: "a deployment or backup" was offered for
         # credential theft and directory replication (planted clone, 2026-12-02).
         self.assertIn("Never offer an authorised version of malware", th)
@@ -178,66 +172,25 @@ class HostsShort(unittest.TestCase):
 
 
 class CloudAndLeads(unittest.TestCase):
-    def test_a_cloud_story_says_so_and_names_its_account(self):
-        st = {"hosts": [], "start": "2026-04-27T03:00:00Z", "end": "2026-04-27T05:00:00Z", "strength": "likely",
+    def test_a_cloud_story_is_headed_by_its_account_not_unknown_host(self):
+        st = {"hosts": [], "start": "2026-04-27T03:00:00Z", "end": "2026-04-27T05:00:00Z",
               "steps": [{"accounts": ["m.alvarez@corp.example"]}], "tactics": ["Unclassified"]}
-        meta = sr._meta(st)
-        self.assertIn("in the cloud, on no host", meta)
-        self.assertIn("m.alvarez@corp.example", meta)
-        self.assertNotIn("Unclassified", meta)
+        self.assertTrue(sr._span(st).startswith("m.alvarez@corp.example (cloud, no host)"))
+        self.assertIn("in the cloud, on no host", "\n".join(sr._story_facts(st)))
+        self.assertNotIn("Unclassified", "\n".join(sr._story_facts(st)))
 
-    def test_one_rule_on_many_hosts_is_one_lead_row(self):
+    def test_one_rule_on_many_hosts_is_one_lead_line(self):
         leads = [{"rule": "Local Account Created", "title": f"Local Account Created on WS-{i:03d}",
                   "hosts": [f"WS-{i:03d}"], "start": f"2026-0{1 + i % 5}-0{1 + i % 9}T03:00:00Z",
                   "belief_word": "possible"} for i in range(15)]
-        rows = [x for x in sr._leads({"leads": leads, "leads_total": 15}) if x.startswith("| 2026")]
-        self.assertEqual(len(rows), 1)
-        self.assertIn("15 hosts", rows[0])
-        self.assertIn("15 times", rows[0])
+        lines = sr._leads({"leads": leads, "leads_total": 15})
+        body = [x for x in lines if x.startswith("- ")]
+        self.assertEqual(len(body), 1)
+        self.assertIn("15 times on 15 host(s)", body[0])
 
     def test_an_account_name_is_not_capitalised(self):
-        st = {"n": 1, "hosts": ["H1"], "steps": [], "strength": "likely",
-              "stands_out": ["adm-jlee was active at 02:00 UTC, hours it otherwise never works"]}
-        self.assertIn("adm-jlee was active", "\n".join(sr._story_section(st)))
-
-
-class Layout(unittest.TestCase):
-    def test_the_model_title_line_names_the_story(self):
-        self.assertEqual(sr.split_title("Title: Cryptocurrency miner\n\nA miner ran."),
-                         ("Cryptocurrency miner", "A miner ran."))
-        self.assertEqual(sr.split_title("**Title:** Data theft.\nText"), ("Data theft", "Text"))
-        self.assertEqual(sr.split_title("A narrative with no title."), ("", "A narrative with no title."))
-        st = {"n": 2, "title": "Damage", "hosts": ["WS-031"], "steps": [], "strength": "likely"}
-        out = "\n".join(sr._story_section(st, "Title: Cryptocurrency miner\n\nA miner ran."))
-        self.assertIn("### Story 2 · Cryptocurrency miner", out)
-        self.assertNotIn("Title:", out)
-        self.assertIn("### Story 2 · Damage", "\n".join(sr._story_section(st)))
-
-    def test_verdict_and_do_now_put_containment_first(self):
-        sts = [{"n": 1, "verdict": "check", "actions": [{"do": "Check with IT", "targets": ["Was it planned?"]}]},
-               {"n": 2, "verdict": "contain", "actions": [{"do": "Isolate", "targets": [f"WS-{i}" for i in range(9)]},
-                                                         {"do": "Disable account", "targets": ["svc-x"]}]}]
-        self.assertEqual(sr._verdict_line(sts, "ir"), "1 incident to contain now · 1 to check with IT")
-        rows = [x for x in sr._do_now(sts) if x.startswith("| 1") or x.startswith("| 2") or x.startswith("| 3")]
-        self.assertTrue(rows[0].startswith("| 1 | Isolate | WS-0, WS-1"))
-        self.assertIn("and 3 more", rows[0])
-        self.assertIn("`svc-x`", rows[1])
-        self.assertIn("Check with IT", rows[2])
-        self.assertEqual(sr._verdict_line([], "threat_hunting"), "No attack story found")
-
-
-class Appendix(unittest.TestCase):
-    def test_every_host_of_a_push_is_in_hosts_involved(self):
-        # "and 89 more (listed in the story)" pointed at a step that named five (review 2026-12-03).
-        hosts = [f"WS-{i:03d}" for i in range(40)]
-        sp = {"stories": [{"n": 1, "hosts": hosts, "steps": [
-            {"hosts": hosts[:5] + ["+35 more"], "host_count": 40, "start": "2026-01-01T00:00:00Z",
-             "end": "2026-01-01T01:00:00Z"}]}]}
-        rows = [x for x in sr._hosts_involved(sp) if x.startswith("| WS-")]
-        self.assertEqual(len(rows), 40)
-        self.assertIn("40 hosts (WS-000, WS-001, …)", sr._hosts_cell(sp["stories"][0]["steps"][0]))
-        self.assertEqual(sr._hosts_cell({"hosts": [], "host_count": 0}), "cloud")
-
+        st = {"hosts": ["H1"], "steps": [], "stands_out": ["adm-jlee was active at 02:00 UTC, hours it otherwise never works"]}
+        self.assertIn("- adm-jlee was active", "\n".join(sr._story_facts(st)))
 
 if __name__ == "__main__":
     unittest.main()

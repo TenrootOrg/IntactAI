@@ -18,11 +18,11 @@ for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import schema, story  # noqa: E402
-from services.fusion.story_report import _steps_table  # noqa: E402
+from services.fusion.story_report import _step_line  # noqa: E402
 
 
 def sr_step_lines(steps):
-    return _steps_table(steps)
+    return [_step_line(s) for s in steps]
 
 T0 = datetime(2026, 1, 1, 10, tzinfo=timezone.utc)
 
@@ -370,62 +370,6 @@ class Stories(unittest.TestCase):
         c.g._story_cache = None
         b = story.payload(c.g, story.stories(c.g))["stories"][0]["id"]
         self.assertEqual(a, b)
-
-
-class Actions(unittest.TestCase):
-    """The call each story gets and what to do, with no model (2026-12-03 redesign)."""
-    def _st(self, tactics, accounts=(), anchored=False, title="Rule on H1"):
-        step = {"title": title, "accounts": list(accounts), "belief": 0.7, "t": T0, "confirmed": False,
-                "hosts": {"asset:h0"}}
-        return {"steps": [step], "anchored": anchored, "tactics": tactics}
-
-    def setUp(self):
-        self.g = Case(1).g
-        for v, kind in (("ioc:45.142.212.61", "ip"), ("ioc:10.0.0.5", "ip"), ("ioc:bad.example", "domain"),
-                        ("ioc:anydesk-id-1", "ip"), ("ioc:203.0.113.77", "ip")):
-            self.g.upsert(schema.Entity(id=v, type="ioc", label=v[4:], attrs={"ioc_kind": kind}))
-
-    def test_damage_is_contained_by_name(self):
-        ties = ["account:corp\\svc-x", "account:root", "ioc:45.142.212.61", "ioc:10.0.0.5", "ioc:bad.example",
-                "ioc:anydesk-id-1", "ioc:203.0.113.77"]
-        v, acts = story._actions(self.g, self._st(["Credential Access"]), ties, ["H1", "H2"], "likely")
-        self.assertEqual(v, "contain")
-        got = {a["do"]: a["targets"] for a in acts}
-        self.assertEqual(got["Isolate"], ["H1", "H2"])
-        self.assertEqual(got["Disable account"], ["corp\\svc-x"])
-        self.assertEqual(got["Reset password and keys, block remote sign-in"], ["root"])
-        # A private address is the organisation's own host; a label that is no address is not blocked.
-        self.assertEqual(got["Block"], ["45.142.212.61", "bad.example", "203.0.113.77"])
-
-    def test_a_cloud_story_contains_the_account(self):
-        v, acts = story._actions(self.g, self._st(["Credential Access"]), ["account:m@corp.example"], [], "likely")
-        self.assertEqual((v, acts[0]["targets"]), ("contain", ["m@corp.example"]))
-        self.assertTrue(acts[0]["do"].startswith("Sign out everywhere"))
-
-    def test_weak_attacker_steps_are_investigated_not_asked_of_it(self):
-        v, acts = story._actions(self.g, self._st(["Command & Control"], ["corp\\a"]), [], ["H1"], "possible")
-        self.assertEqual(v, "investigate")
-        self.assertIn("malicious?", acts[0]["targets"][0])
-
-    def test_an_admins_night_is_checked_with_it(self):
-        st = self._st(["Execution"], ["account:corp\\it-admin"], title="PsExec Service Installed on H0")
-        v, acts = story._actions(self.g, st, [], ["H0"], "likely")
-        self.assertEqual((v, acts[0]["do"]), ("check", "Check with IT"))
-        self.assertIn('"PsExec Service Installed" by corp\\it-admin on H0', acts[0]["targets"][0])
-
-    def test_a_confirmed_story_is_contained_whatever_its_stages(self):
-        v, _ = story._actions(self.g, self._st(["Execution"], anchored=True), [], ["H1"], "possible")
-        self.assertEqual(v, "contain")
-
-    def test_a_very_likely_story_is_contained_whatever_its_stages(self):
-        v, _ = story._actions(self.g, self._st(["Defense Evasion"]), [], ["H1"], "very likely")
-        self.assertEqual(v, "contain")
-
-    def test_the_title_names_the_damage(self):
-        steps = [{"title": "Cryptominer Process Detected on WS-031", "tactic": "Impact"}]
-        self.assertEqual(story._title(["Persistence", "Impact"], steps), "Cryptocurrency mining and persistence")
-        self.assertEqual(story._title(["Credential Access", "Exfiltration"]), "Data sent out and credential theft")
-        self.assertEqual(story._title([]), "Suspicious activity")
 
 
 if __name__ == "__main__":
