@@ -154,5 +154,21 @@ class Judgement(unittest.TestCase):
         self.assertNotIn("confirmed_by_analyst", R._story_brief({"steps": [{"title": "Beacon"}]}))
 
 
+class Size(unittest.TestCase):
+    def test_explicit_evidence_only_within_the_event_budget(self):
+        # adatum's 727 findings made a 111k-char timeline; past the budget it is grouped
+        # and the Timeline tab keeps every event (2026-12-03).
+        from test_story_engine import Case
+        c = Case(3)
+        for k in range(R.EXPLICIT_MAX_EVENTS + 20):
+            c.hit(f"Rule {k % 7}", f"asset:h{k % 3}", T0 + timedelta(hours=k))
+        big = R.timeline_md(c.g, c.g.findings, eff_detail="explicit")
+        self.assertIn("every event with its evidence is on the Timeline tab", big)
+        self.assertLess(big.count("\n- `"), 20)          # grouped rows, not 120 events
+        small = R.timeline_md(c.g, c.g.findings[:10], eff_detail="explicit")
+        self.assertNotIn("Timeline tab", small)
+        self.assertEqual(small.count("\n- `"), 10)
+
+
 if __name__ == "__main__":
     unittest.main()

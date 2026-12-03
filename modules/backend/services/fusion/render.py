@@ -169,6 +169,10 @@ def _phase(f) -> str:
 # detection repeating. Collapse to recurring groups and cap them; the count + span
 # preserve the information a raw repeat list carried.
 TIMELINE_MAX_GROUPS = 40
+# Per-event evidence ("explicit") is for a timeline a reader can go through: past this
+# many events it is summarised (grouped), and the Timeline tab keeps every line. adatum's
+# 727 findings made a 111k-char timeline, TEST C's outside-phases list 1 MB (2026-12-03).
+EXPLICIT_MAX_EVENTS = 100
 # Below this share of findings carrying an ATT&CK technique, a technique matrix
 # implies coverage the data does not have — state the coverage instead.
 MITRE_MIN_COVERAGE_PCT = 25
@@ -4746,6 +4750,11 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
                  # signals under the floor are visible at all — so it belongs here.
                  and sev.at_least(f.severity, "high")),
                 key=lambda f: (f.ts, -sev.rank(f.severity)))
+    _too_many = eff_detail != "summary" and len(tl) > EXPLICIT_MAX_EVENTS
+    if _too_many:
+        eff_detail = "summary"
+        out.append(f"_{len(tl)} events: grouped below; every event with its evidence is on the "
+                   "Timeline tab._\n")
     if not tl:
         out.append("_No time-anchored high/critical activity in window._\n")
     elif eff_detail == "summary":
@@ -5215,6 +5224,10 @@ def report(graph, *, window=None, min_severity="informational", initial_access=N
     why = None
     if hunt_flattened(graph, window=window, min_severity=min_severity, mode=altitude_mode):
         detail, why = "summary", "a large case, read as one Threat Hunting review"
+    elif phases:
+        # The phases carry the evidence; what falls outside them is summarised, as the
+        # model's report does (the explicit list was 1 MB on a 108-host case, 2026-12-03).
+        detail, why = "summary", "the phases above carry the per-event evidence"
     return (head + "\n" + (phases + "\n" if phases else "")
             + facts_md(graph, window=window, min_severity=min_severity,
                        dispositions=dispositions, validations=validations,
