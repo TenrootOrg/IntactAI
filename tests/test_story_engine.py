@@ -372,5 +372,42 @@ class Stories(unittest.TestCase):
         self.assertEqual(a, b)
 
 
+class RealDomainLinks(unittest.TestCase):
+    """2026-12-03, a real domain: two months of routine admin work became "chains"."""
+
+    def _step(self, host, t, people=()):
+        return {"t": t, "t_end": t, "hosts": {host}, "links": set(), "people": set(people), "odd": [],
+                "push": False, "users": list(people), "routine": False, "rare": [], "new": [],
+                "quiet": False, "hours": {t.hour}, "calm": False, "tactic": "Execution"}
+
+    def test_a_logon_links_two_steps_only_days_apart(self):
+        a = self._step("asset:h1", T0, ["user:alice"])
+        logons = {"user:alice": {"asset:h2": [T0 + timedelta(hours=5)]}}
+        near = story._link(a, self._step("asset:h2", T0 + timedelta(days=1)), logons, set())
+        far = story._link(a, self._step("asset:h2", T0 + timedelta(days=20)), logons, set())
+        self.assertGreater(near[0], 0)
+        self.assertIn("logged on to the next host", near[1])
+        self.assertEqual(far[0], 0.0)
+
+    def test_an_account_seen_on_two_hosts_is_spread_not_an_attack(self):
+        c = Case(4)
+        c.g.findings.append(schema.Finding(
+            id="x1", title="Account 'corp\\bob' used across 2 hosts", severity="high", confidence="high",
+            summary="", ts=iso(T0), mitre=[], entity_ids=["account:corp\\bob"],
+            asset_ids=["asset:h1", "asset:h2"], kind="cross_host"))
+        steps = story.build_steps(c.g)[0]
+        spread = [s for s in steps if "x1" in s["ids"]]
+        self.assertTrue(spread and spread[0]["spread"])
+        self.assertLessEqual(spread[0]["belief"], story.CROSS_HOST_MAX)
+
+    def test_a_weekly_burst_is_one_rule_whatever_its_counts(self):
+        c = Case(2)
+        for k, extra in enumerate(("Rule X, Rule Y +2 more", "Rule Z", "Rule Y, Rule Q +1 more")):
+            c.hit(f"Burst of {5 + k} detections in {3 + k} h — Shadow Copies Creation, {extra}", "asset:h0",
+                  T0 + timedelta(days=7 * k, hours=4))
+        rules = {s["rule"] for s in story.build_steps(c.g)[0] if "Shadow" in s["rule"]}
+        self.assertEqual(rules, {"Burst — Shadow Copies Creation"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -39,6 +39,12 @@ RARE_BONUS, NEW_BONUS, COMPROMISED_BONUS, PUSH_BONUS = 0.2, 0.15, 0.25, 0.1
 ROUTINE_FACTOR = 0.3          # a background rule, nothing rare in it
 NEW_MAX_FINDINGS = 20         # a new account with this many findings or fewer is still rare
 SAME_HOST_DAYS, QUIET_DAYS, LINK_DAYS, NEAR_HOURS = 3, 30, 60, 2
+# A logon from one step's host to the next links them only this close in time. Without a
+# limit, "someone who was on A logged on to B within the next six weeks" -- true of any
+# admin or user on a real domain -- tied two months of routine admin work into "chains"
+# (2026-12-03); lateral movement by logon takes hours or days.
+LOGON_LINK_DAYS = 2
+CROSS_HOST_MAX = 0.45            # a step of cross-host account summaries alone: at most "possible"
 CALM_MAX = 6                  # steps within +-NEAR_HOURS (itself included) for a stretch to be calm
 PUSH_MINUTES, PUSH_HOSTS, HOST_ROUTINE_DAYS, MASS_HOSTS = 10, 3, 5, 10
 QUIET_SHARE = 0.02            # an hour with < 2% of the case's non-routine activity is quiet
@@ -185,6 +191,12 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         # One step per rule, not per hash name: 25 binaries copied under hash names in
         # one hour are one step.
         rule = _BURST.sub("Burst — ", _TAIL.sub("", _HEX.sub("#", render._rule_key(norm, f))).strip())
+        if rule.startswith("Burst — "):
+            # A burst is its leading detection: "Burst of 7 … — Shadow Copies Creation …, X
+            # +2 more" lists other rules and counts that differ each week, so a weekly
+            # backup's burst never read as the same rule again and never as routine
+            # (2026-12-03).
+            rule = re.split(r",| \+\d+ more|…", rule, 1)[0].strip()
         # The same rule on one host on one day is one step -- unless the findings carry
         # different fingerprints: the routine 06:00 AnyDesk alert and an intruder's 01:00
         # session with a new AnyDesk ID were one step, "a session from 01:00 to 06:00".
@@ -283,6 +295,13 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         if p:
             b = (b + max(p)) / 2
         b = 0.99 if confirmed else max(0.02, min(b, 0.95))
+        spread = all(f.kind == "cross_host" for f in fs)
+        if not confirmed and spread:
+            # "Account X used across 2 hosts" is spread, not an attacker step: on a real
+            # domain almost every user is on two hosts, and 33 such summaries ranked as
+            # "very likely" leads above a C2 detection pushed to 5 hosts (2026-12-03).
+            # They still link the steps they share an account with.
+            b = min(b, CROSS_HOST_MAX)
         steps.append({"host": host, "hosts": set(host.split(",")) - {""}, "rule": rule, "ids": [f.id for f in fs],
                       "accounts": sorted({a for f in fs for a in accounts(f) if _user(a)}),
                       "title": worst.title, "severity": sev_, "start": start, "end": fs[-1].ts,
@@ -292,7 +311,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                       "links": set(rare_here) | (ents & comp if comp_hit else set()), "people": users & people,
                       "odd": sorted(odd),
                       "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or comp_hit,
-                      "confirmed": confirmed,
+                      "confirmed": confirmed, "spread": spread,
                       "belief": round(b, 3)})
         acc["routine" if routine else "considered"] += len(fs)
     steps = _fold_pushes(steps)
@@ -413,7 +432,7 @@ def _link(a, b, logons, busy):
         # "rare" -- yet the same account taking over a DC and then pushing ransomware an
         # hour later is one attack (simulation, 2026-12-02).
         s, why, ev = 0.65, f"the same account {u[5:]}, then pushed to many hosts", True
-    elif other_host and a["people"] and (
+    elif other_host and a["people"] and gap <= LOGON_LINK_DAYS and (
             u := _logged_on(logons, a["people"], next(iter(sorted(b["hosts"]))), a["t"], b["t_end"] or b["t"])):
         s, why, ev = 0.8, f"{u[5:]} logged on to the next host in between", True
     elif (a["hosts"] and a["hosts"] == b["hosts"]   # a 30-host push is not "the same host" as everything
@@ -688,6 +707,9 @@ def payload(graph, result, *, leads_max=15) -> dict:
     for n, st in enumerate(result["stories"], 1):
         steps = [_step_out(graph, s, s.get("_why", "")) for s in st["steps"]]
         hosts = sorted({h for s in st["steps"] for h in s["hosts"] - {"?"}})
+        # Spread-only steps (cross-host account summaries) link the chain; they do not
+        # rate it (APT29 day 2 read "possible" for its one such step, 2026-12-03).
+        _rated = [x for x in st["steps"] if not x.get("spread")] or st["steps"]
         out.append({"n": n, "id": _fingerprint(st["steps"]), "anchored": st["anchored"],
                     "confidence": st["confidence"], "quality": st["quality"],
                     # How likely the steps are attacker activity, on average. The old figure
@@ -697,7 +719,7 @@ def payload(graph, result, *, leads_max=15) -> dict:
                     # lateral movement, exfiltration) is more believable than its alerts one by
                     # one: the lab APT29 and LockBit chains, medium Sigma rules each, read
                     # "possible". An admin's one-stage patch night gains nothing.
-                    "strength": belief_word(sum(s["belief"] for s in st["steps"]) / max(len(st["steps"]), 1)
+                    "strength": belief_word(sum(s["belief"] for s in _rated) / max(len(_rated), 1)
                                             + min(0.2, 0.05 * max(0, len([t for t in st["tactics"]
                                                                           if t != "Unclassified"]) - 1))),
                     "hosts": [render._host_label(graph, a) for a in hosts],
