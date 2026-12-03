@@ -122,5 +122,22 @@ class Budget(unittest.TestCase):
         self.assertEqual(budgets, [400_000])                 # within budget: built once
 
 
+class Judgement(unittest.TestCase):
+    def test_every_report_call_carries_the_judgement_rule(self):
+        # 2026-12-03: in the phase design's prompts a slow C2 read "authorised administration
+        # remains plausible"; the story report's judgement goes with every call.
+        for mode in ("ir", "threat_hunting"):
+            c, _atk, _ins = case()
+            systems = []
+            with mock.patch.object(L, "_real_llm", lambda s, u, **k: systems.append(s) or "narrative"), \
+                    mock.patch.object(L, "_use_real", lambda: True), R.calm_wording(mode == "threat_hunting"):
+                L.generate_report(c.g, prefer_llm=True, case_mode=mode, case_name="Synthetic", budget_chars=400_000)
+            report_calls = [x for x in systems if "WEIGHTING:" in x]
+            self.assertTrue(report_calls, mode)
+            for x in report_calls:
+                self.assertIn(L.JUDGEMENT_RULE, x, mode)
+            self.assertIn("No IT process spreads to one new host every few days", L.JUDGEMENT_RULE)
+
+
 if __name__ == "__main__":
     unittest.main()

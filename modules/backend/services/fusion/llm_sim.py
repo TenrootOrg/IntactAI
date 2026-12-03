@@ -1661,6 +1661,35 @@ WEIGHTING_RULE = (
     "the case Risk is at most the strongest finding in scope."
 )
 
+# The story report's judgement, kept when the report went back to the phase design
+# (2026-12-03): told in that design's prompts, the slow C2 spreading to 12 hosts read
+# "authorised administration remains plausible", an AnyDesk break-in "could have been
+# authorised support", and every sentence hedged on the raw events not being sent.
+JUDGEMENT_RULE = (
+    "JUDGEMENT. When the payload carries a linked chain (phase_story, a phase's story, or "
+    "linked_activity), lead with it: the evidence ties those steps together through the "
+    "accounts and indicators it names, so name them, treat the link as established, and "
+    "rank a linked chain above single alerts however loud. Damage already done (files "
+    "encrypted, backups deleted as a step of a linked chain, a cryptominer running, data "
+    "sent out) or an attacker in "
+    "control (a web shell, credentials dumped from memory or the directory, commands run "
+    "from their server) is an incident to respond to now: say so plainly, also in a "
+    "routine threat hunt, where this wins over the calm wording. Offer an ordinary "
+    "explanation only when ordinary IT work looks like THESE steps (an admin's maintenance "
+    "night for remote service installs, a nightly backup job for shadow-copy deletion on "
+    "backup or file servers). Shadow-copy deletion that recurs at the same time every day "
+    "on backup or file servers, in no linked chain, is that job: not damage and not an "
+    "incident. Never offer an authorised version of malware or an attack "
+    "tool: a cryptominer, Mimikatz or credential dumping, ransomware, directory "
+    "replication from a host that is not a domain controller, or a web shell is never "
+    "'possibly routine' or 'authorised administration'. No IT process spreads to one new "
+    "host every few days for weeks: for such a rhythm say no routine explanation fits. A "
+    "remote-access session (AnyDesk, TeamViewer) at hours its account never works, followed "
+    "by credential dumping or disabled defences, is not support. Raw event lines not being "
+    "in the payload does not weaken detections that agree with each other: say once that "
+    "the raw events should be preserved and checked, not in every sentence."
+)
+
 SYNTHESIS_SYSTEM_PROMPT = (
     "You are a senior DFIR consultant writing the EXECUTIVE LAYER of an incident "
     "report. The case has already been split into PHASES and each analysed; you are "
@@ -2195,7 +2224,7 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
         body = json.dumps(_with_decoded(p))
         if mask:
             body = _apply_mask(body, mask)
-        sys_p = _family_skills(PHASE_SYSTEM_PROMPT, graph) + "\n\n" + WEIGHTING_RULE + "\n\n" + READABILITY_RULE
+        sys_p = _family_skills(PHASE_SYSTEM_PROMPT, graph) + "\n\n" + WEIGHTING_RULE + "\n\n" + READABILITY_RULE + "\n\n" + JUDGEMENT_RULE
         if (analyst or {}).get("automated_estimates"):
             sys_p = sys_p + "\n\n" + ESTIMATES_RULE
         if master_prompt:
@@ -2795,7 +2824,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
                         mask._ner_skip = set()
             system = _family_skills(SYNTHESIS_SYSTEM_PROMPT if altitude == "macro"
                                     else REPORT_SYSTEM_PROMPT_FOCUSED, graph, final=True) + "\n\n" + WEIGHTING_RULE
-            system += "\n\n" + READABILITY_RULE
+            system += "\n\n" + READABILITY_RULE + "\n\n" + JUDGEMENT_RULE
             if altitude == "macro" and _zt and any((_phase_out.get(z["n"]) or {}).get("error")
                                                    for z in render.analysable(_zt)):
                 system += ("\n\nSome phases carry `not_analysed` instead of an analysis: the "
