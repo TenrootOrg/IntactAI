@@ -1196,8 +1196,9 @@ def phase_brief_md(graph, z, pf, *, verdicts=None, people=None) -> str:
         more = f"  - _… and {len(dets) - 8} more rule(s)_" if len(dets) > 8 else ""
         # By RULE across hosts (one line per rule) — a different count from the
         # "N distinct detections" above, which counts a rule once per host.
-        out.append(f"- **Rules matched ({len(dets)}):**")
-        out += lines + ([more] if more else [])
+        if not z.get("story"):          # a story phase's own timeline lists the same steps
+            out.append(f"- **Rules matched ({len(dets)}):**")
+            out += lines + ([more] if more else [])
     stages = Counter(_phase(f) for f in pf if _phase(f) not in ("Unclassified",))
     if stages:
         out.append("- **Stages (ATT&CK):** " + " · ".join(f"{t} ({n})" for t, n in stages.most_common(5)))
@@ -2780,7 +2781,7 @@ def case_verdict(graph, findings) -> dict:
     # Routine background (a nightly vssadmin rotation, on a schedule) is not "high-impact
     # on its own": it is listed under Ongoing activity. As impact it set the case's
     # verdict and every model's opening line (2026-12-02 simulations).
-    _bg = background(graph, findings) if episodes_on() else {}
+    _bg = background(graph, findings) if (episodes_on() or stories_engine()) else {}
     _nrm = _title_normaliser(graph) if _bg else None
     _rare = _rare_entities(graph) if _bg else set()
     impact = [f for f in hi if _phase(f) in VERDICT_IMPACT_TACTICS
@@ -2800,8 +2801,9 @@ def case_verdict(graph, findings) -> dict:
         # listed under "high-impact" and again under "spanning hosts".
         fs = sorted(fs, key=lambda f: (f.kind == "cross_host", -sev.rank(f.severity)))  # account use last
         fresh = [f for f in fs if _clean_det(f.title) not in named]
-        if _CALM.get():                     # TEST C: "Defender Alert (Severe)" three times in one list
-            fresh = list({_clean_det(f.title): f for f in reversed(fresh)}.values())[::-1]
+        # TEST C: "Defender Alert (Severe)" three times in one list; IR listed "vssadmin
+        # (recurring daily)" three times too (2026-12-03), so both modes name it once.
+        fresh = list({_clean_det(f.title): f for f in reversed(fresh)}.values())[::-1]
         named.update(_clean_det(f.title) for f in fresh)
         shown = [short(_clean_det(f.title)) for f in fresh[:3]]
         return (_join_nat(shown) + (f" (+{len(fresh) - 3})" if len(fresh) > 3 else "")) if shown else ""
@@ -2886,7 +2888,8 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
         f"{', across ' + str(len(findings)) + ' Timeline rows' if len(findings) != len(dets) else ''})"
         + ('. ' if calm else ', ')
         + (f"The highest severity found is **{sev_word}**"
-           + (f" ({len(crit)} critical) — those come first under What to check." if crit else ".")
+           + ((f" ({len(crit)} critical) — " + ("the linked chains come first." if story_finding_ids()
+                                                  else "those come first under What to check.")) if crit else ".")
            if calm else f"placing the overall severity of this incident at **{sev_word}**."))
     if first_ts:
         span = (f"between `{first_ts}` and `{last_ts}`" if last_ts and last_ts != first_ts
@@ -2894,6 +2897,19 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
         bits.append("The earliest time-anchored activity runs " + span
                     + (f", with initial access estimated near `{initial_access}`." if initial_access
                        else "."))
+    _sp_told = _STORIES.get() if stories_engine() else None
+    _chains = (_sp_told or {}).get("stories") or []
+    if _chains:
+        # The stories already say which hosts and stages belong together; the sentences
+        # below read every finding as one "environment-wide" intrusion (offline review,
+        # 2026-12-03: "the adversary executed code across 45 of 45 hosts").
+        _ch = sorted({h for st in _chains for h in st.get("hosts") or []})
+        bits.append(f"The evidence links **{len(_chains)} chain(s)** of related steps on "
+                    f"{len(_ch)} host(s); "
+                    + ("they are listed first under Activity to look at closely" if calm
+                       else "each is one phase below")
+                    + ". The other detections are reviewed separately.")
+        objectives, hosts, xh = [], [], []
     if objectives and calm:
         bits.append(f"Across the environment the detections show {_tac_nouns(objectives)}; each is "
                     f"worth checking with the host's user or IT.")
@@ -3253,12 +3269,21 @@ def _situation_md(graph, assets, findings, *, window=None, min_severity="informa
     arts = {str(e.attrs.get("artifact") or "").lower() for e in graph.entities.values()
             if e.attrs.get("artifact")}
     kinds = [k for k, rx in _EVIDENCE_KINDS if any(_tf_re.search(rx, a) for a in arts)]
+    _told = story_finding_ids()
+    _sp = _STORIES.get() if _told else None
+    _n = len((_sp or {}).get("stories") or [])
+    # Counted as What to check lists them: a chain's steps are under Activity to look at
+    # closely, not there ("3 items listed first under What to check" over an empty list).
+    first = _look_first(graph, [f for f in findings if f.id not in _told] if _told else findings, limit=99)
     groups = _area_groups(findings)
     dets = _distinct([f for fs in groups.values() for f in fs])
-    first = _look_first(graph, findings, limit=99)
     shown = min(len(first), 8)                       # what _recommendations_md lists
     _name = lambda f: _tf_re.sub(r"\s*\(recurring[^)]*\)", "", _clean_det(f.title))
-    if not dets:
+    if _n:
+        status = (f"**{_n} linked chain(s)** of related steps come first, under **Activity to look at "
+                  "closely**." + (f" Then {min(len(first), 8)} other item(s) under **What to check**." if first else "")
+                  + " The other detections are grouped by kind under Areas to review.")
+    elif not dets:
         status = "Nothing at medium severity or above was found in the collected evidence."
     elif first and len(first) > shown:
         # "99 items need a short answer" read as a to-do list nobody can finish: lead with
@@ -3538,6 +3563,12 @@ def _recommendations_md(graph, findings, assets) -> str:
     # Only recommend blocking VALIDATED / high-confidence indicators — never the
     # merely-observed hashes (don't send the SOC to block a benign binary).
     kept_iocs = [i for i, r in _high_confidence_iocs(graph)[0] if r != SHARED_SOFTWARE]
+    _told = story_finding_ids()
+    if _told and calm:
+        # A linked chain's own addresses are not "sanctioned software" to confirm: the
+        # chain above says what they are.
+        _theirs = {e for f in graph.findings if f.id in _told for e in (f.entity_ids or [])}
+        kept_iocs = [i for i in kept_iocs if i.id not in _theirs]
     if kept_iocs and calm:
         recs.append(("Destinations and files", "Confirm with IT that these are sanctioned: "
                      + ", ".join(f"`{e.label}`" for e in kept_iocs[:8]) + "."))
@@ -3559,7 +3590,10 @@ def _recommendations_md(graph, findings, assets) -> str:
                 ("Evidence preservation", "Capture disk + memory images and relevant logs for "
                  "the hosts above before remediation."))     # nothing here is "confirmed"
     out = ["## What to check\n" if calm else "## Recommendations\n"]
-    first = _look_first(graph, findings) if calm else []
+    first = _look_first(graph, [f for f in findings if f.id not in _told] if _told else findings) if calm else []
+    if _told and calm:
+        out.append("_The linked activity under **Activity to look at closely** comes first; "
+                   "below are the other findings._\n")
     if first:
         out.append("**Look at these first** — each needs a short answer from the person named:\n")
         out += first
@@ -3716,6 +3750,13 @@ def risk_table_md(graph, *, window=None, min_severity="informational") -> str:
     # puts what matters on top, so show that and COUNT the tail rather than
     # printing a page of nominal hosts (the tail is still in the console).
     shown = rows[:RISK_TABLE_MAX_ROWS]
+    _sp = _STORIES.get() if stories_engine() else None
+    _ch = {h for st in (_sp or {}).get("stories") or [] for h in st.get("hosts") or []}
+    if _ch:
+        # The hosts of the linked chains: the full ranking put the fleet's routine noise at
+        # "high" under a report whose phases had set it aside (2026-12-02/03).
+        shown = [r for r in rows if r["host"] in _ch][:RISK_TABLE_MAX_ROWS]
+        out.insert(2, "_The hosts in the linked chains; the full ranking is in the console._\n")
     for i, r in enumerate(shown, 1):
         cov = ", ".join(r["modules"]) or "—"
         # Words, not a 🔺 that rendered as an empty box in the exports.
@@ -3727,7 +3768,10 @@ def risk_table_md(graph, *, window=None, min_severity="informational") -> str:
             why = why[:140].rsplit(" ", 1)[0].rstrip(" —-,;:(") + "…"
         out.append(f"| {i} | **{r['host']}** | {r['risk_score']} | {r['severity']} | "
                    f"{chm} | {why} | {cov} |")
-    if len(rows) > RISK_TABLE_MAX_ROWS:
+    if _ch and len(rows) > len(shown):
+        out.append("")
+        out.append(f"_… and {len(rows) - len(shown)} other host(s) — full ranking in the console._")
+    elif len(rows) > RISK_TABLE_MAX_ROWS:
         rest = rows[RISK_TABLE_MAX_ROWS:]
         top = max((r["risk_score"] for r in rest), default=0)
         out.append("")
@@ -3844,6 +3888,16 @@ def with_stories(sp):
         yield
     finally:
         _STORIES.reset(tok)
+
+
+def story_finding_ids() -> set:
+    """The findings the stories already tell (empty without the stories engine): the
+    lists that would repeat them leave them out (offline review, 2026-12-03 -- one
+    finding was in 7 of 12 sections)."""
+    sp = _STORIES.get()
+    if not (sp and stories_engine()):
+        return set()
+    return {i for st in sp.get("stories") or [] for s in st.get("steps") or [] for i in s.get("finding_ids") or []}
 _EST_WORDS = {"true_positive": "likely malicious", "known": "likely expected activity",
               "false_positive": "likely a false detection"}
 
@@ -4785,14 +4839,20 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
     out.append(f"_Report detail: **{eff_detail}** ({detail_reason or reason})._\n")
     if _CALM.get():                     # Threat Hunting: sort by what to check, not by phase
         out.append(_bursts_md(graph, findings))
-        out.append(_areas_md(graph, findings))
+        _told = story_finding_ids()
+        out.append(_areas_md(graph, [f for f in findings if f.id not in _told] if _told else findings))
 
     # ---- Attack Assessment (infrastructure-wide story from the timeline) ----
     # Suppressed when the model wrote the narrative: it reconstructs the same
     # intrusion the LLM's "Attack Narrative" just told, in weaker prose, directly
     # underneath it. The per-host progression it carried is not lost — it now goes
     # INTO the payload as host_coverage, where it does more good.
-    if not narrated:
+    # Also suppressed when the attacker stories are the phases: rebuilt from every
+    # finding, it read "a single campaign across 45 hosts ... WS-001 is the focal point"
+    # (fleet noise) under phases that told the real chains, and repeated each of them
+    # (offline review, 2026-12-03).
+    _sp = _STORIES.get()
+    if not narrated and not (_sp and _sp.get("stories") and stories_engine()):
         aa = _attack_assessment(graph, assets, findings, window=window,
                                 initial_access=initial_access)
         if aa:
@@ -4981,9 +5041,15 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
     # ---- 5. MITRE ATT&CK ----------------------------------------------
     _mitre_at = len(out)
     techs: dict[str, list] = {}
+    _told = story_finding_ids()
+    _others = set()
     for f in findings:
         for t in f.mitre:
+            if _told and f.id not in _told:
+                _others.add(t)          # the chains' techniques are mapped; the rest counted
+                continue
             techs.setdefault(t, []).append(f.title)
+    _others -= set(techs)
     if techs:
         # HONESTY: state the mapping COVERAGE. Most findings carry no technique id,
         # and a bare technique list silently implies the whole case is mapped. A
@@ -5012,6 +5078,9 @@ def facts_md(graph, *, window=None, min_severity="informational", initial_access
             out.append(f"- **{label}** · {techs[t][0]}{extra}")
         if len(techs) > len(top_t):
             out.append(f"- … and {len(techs) - len(top_t)} more technique(s) with fewer detections")
+        if _others:
+            out.append(f"- _{len(_others)} more technique(s) appear only in detections outside the "
+                       "linked chains (see the Timeline)._")
         out.append("")
     mitre_md = []
     if _CALM.get():     # Threat Hunting: a reference list, at the end, not between the checks

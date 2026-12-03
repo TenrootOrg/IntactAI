@@ -136,7 +136,15 @@ class Judgement(unittest.TestCase):
             self.assertTrue(report_calls, mode)
             for x in report_calls:
                 self.assertIn(L.JUDGEMENT_RULE, x, mode)
-            self.assertIn("No IT process spreads to one new host every few days", L.JUDGEMENT_RULE)
+            self.assertIn("phased rollout", L.JUDGEMENT_RULE)
+
+    def test_the_rule_is_generic(self):
+        # Rules match generic behaviour, never a product: tuned on synthetic cases, a named
+        # tool or a case's own wording over-detects elsewhere (2026-12-03).
+        low = L.JUDGEMENT_RULE.lower()
+        for name in ("anydesk", "teamviewer", "mimikatz", "vssadmin", "psexec", "insider", "7-zip"):
+            self.assertNotIn(name, low)
+        self.assertIn("a single detection that no chain links is a lead", low)
 
     def test_confirmed_steps_reach_the_model(self):
         # Big-case IR never said the analyst had confirmed a task (2026-12-03).

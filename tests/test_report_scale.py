@@ -145,7 +145,10 @@ class NothingLeftOut(unittest.TestCase):
         return g
 
     def test_an_unmentioned_group_is_listed(self):
-        md = R.uncovered_groups_md(self.graph(), "The case shows routine activity on other machines.")
+        # An episodes-engine section ("stories" is the default and tells the chains itself).
+        from unittest import mock
+        with mock.patch.object(R, "phase_cfg", lambda: {**R.PHASE_DEFAULTS, "engine": "episodes"}):
+            md = R.uncovered_groups_md(self.graph(), "The case shows routine activity on other machines.")
         self.assertIn("## Also worth a look", md)
         self.assertIn("HOSTA", md)
         self.assertIn("mallory", md)
