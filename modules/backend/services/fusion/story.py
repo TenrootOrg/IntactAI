@@ -293,6 +293,8 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                       "odd": sorted(odd),
                       "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or comp_hit,
                       "confirmed": confirmed,
+                      "iocs": sorted({e for f in fs for e in f.entity_ids or [] if e.startswith("ioc:")}),
+                      "mitre": sorted({t for f in fs for t in f.mitre or []}),
                       "belief": round(b, 3)})
         acc["routine" if routine else "considered"] += len(fs)
     steps = _fold_pushes(steps)
@@ -358,6 +360,8 @@ def _fold_pushes(steps):
                             "people": set().union(*(g["people"] for g in grp)),
                             "odd": sorted(set().union(*(g.get("odd", ()) for g in grp))),
                             "confirmed": any(g.get("confirmed") for g in grp),
+                            "iocs": sorted(set().union(*(g.get("iocs", ()) for g in grp))),
+                            "mitre": sorted(set().union(*(g.get("mitre", ()) for g in grp))),
                             "routine": all(g["routine"] for g in grp), "push": True})
                 gone.update(id(g) for g in grp)
             i = j + 1
@@ -578,6 +582,16 @@ def _fingerprint(steps) -> str:
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
+# "SIGMA: T1059.001-Use of Base64 Commands": the source and technique id are the
+# appendix's; the steps table reads "Use of Base64 Commands".
+_SRC = re.compile(r"^(?:[A-Z][A-Za-z]{2,10}:\s+)?(?:T\d{4}(?:\.\d{3})?\s*[-:]\s*)?")
+
+
+def _what(title) -> str:
+    t = _TAIL.sub("", title or "").strip()
+    return _SRC.sub("", t, count=1).strip() or t
+
+
 def _step_out(graph, s, why=""):
     hosts = sorted(s["hosts"] - {"?"})
     labels = [render._host_label(graph, a) for a in hosts]
@@ -592,7 +606,19 @@ def _step_out(graph, s, why=""):
                     for e in s["new"]][:5],
             "push": bool(s.get("push")), "odd_hours_for": [u[5:] for u in s.get("odd", ())],
             "confirmed_by_you": bool(s.get("confirmed")),
+            # The rule without the host it ran on: the report prints the host beside it.
+            "what": _what(s["title"]) + (f" (pushed to {len(labels)} hosts)" if s.get("push") else ""),
+            "indicators": [e.split(":", 1)[1] for e in s.get("iocs", ())],
+            "mitre": list(s.get("mitre", ())),
             "linked_because": why}
+
+
+def _named(graph, s) -> str:
+    """'"Local Account Created" on SRV-002': a step as a question names it."""
+    hosts = sorted(s["hosts"] - {"?"})
+    where = (", ".join(render._host_label(graph, h) for h in hosts) if len(hosts) <= 2
+             else f"{len(hosts)} hosts")
+    return f"\"{_what(s['title'])}\"" + (f" on {where}" if where else "")
 
 
 def _questions(graph, st):
@@ -602,11 +628,12 @@ def _questions(graph, st):
     steps = st["steps"]
     if st["weakest"]:
         w = next((x for x in steps if x["ids"] == st["weakest"].get("to_ids")), None)
-        if w and w["ids"][0] not in seen:
+        # Never about a step the analyst already confirmed (review 2026-12-03).
+        if w and w["ids"][0] not in seen and not w.get("confirmed"):
             seen.add(w["ids"][0])
             qs.append({"kind": "finding", "finding_ids": w["ids"],
-                       "text": f"Is \"{w['title']}\" expected? It is this story's weakest link "
-                               f"({st['weakest']['why']}); if it is routine the story splits here."})
+                       "text": f"Was {_named(graph, w)} expected? It is the least certain link in "
+                               f"this story ({st['weakest']['why']}); if it was expected, the story is weaker."})
     # A known account at hours it never works: "is it a known account?" is the wrong
     # question about a well-known admin -- whether its owner was working then is the one.
     odd = sorted({u for x in steps for u in x.get("odd", ())})
@@ -621,12 +648,12 @@ def _questions(graph, st):
     accs = Counter(a for x in steps for a in x["accounts"] if any(r.startswith("account:") for r in x["rare"]) or x["new"])
     for a, _n in accs.most_common(0 if odd else 1):
         qs.append({"kind": "identity", "account_ids": [a],
-                   "text": f"Is {a.split(':')[-1]} a known account? It appears in {_n} step(s) of this story."})
+                   "text": f"Is {a.split(':')[-1]} a known account? It is in {_n} of this story's steps."})
     top = max(steps, key=lambda x: x["belief"])
-    if top["ids"][0] not in seen:
+    if top["ids"][0] not in seen and not any(x.get("confirmed") for x in steps):
         qs.append({"kind": "finding", "finding_ids": top["ids"],
-                   "text": f"Is \"{top['title']}\" malicious? It is the strongest step; "
-                           "confirming or dismissing it moves the whole story."})
+                   "text": f"Is {_named(graph, top)} malicious? It is the strongest step: your "
+                           "answer moves the whole story."})
     return qs[:3]
 
 
@@ -682,25 +709,132 @@ def _stands_out(graph, steps, quiet) -> list:
     return out
 
 
+# A story title when no model names it: its two weightiest stages, damage first.
+_TITLE_WORDS = (("Impact", "damage"), ("Exfiltration", "data sent out"),
+                ("Credential Access", "credential theft"), ("Command & Control", "remote control"),
+                ("Lateral Movement", "lateral movement"), ("Privilege Escalation", "privilege escalation"),
+                ("Persistence", "persistence"), ("Initial Access", "a way in"),
+                ("Defense Evasion", "hiding from defences"), ("Execution", "suspicious commands"),
+                ("Discovery", "reconnaissance"), ("Collection", "data gathered"))
+# A story with one of these stages is contained, not asked about: the IR report said "check
+# with IT first" for ransomware when the model alone made that call (simulation, 2026-12-02).
+CONTAIN_TACTICS = {"Credential Access", "Impact", "Exfiltration", "Command & Control", "Lateral Movement"}
+_BUILTIN = {"root", "administrator", "admin", "guest", "krbtgt"}
+_BLOCKABLE = {"ip", "domain", "url", "email"}
+_LAN = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7")
+
+
+# "Damage" says nothing: the impact step says which damage.
+_IMPACT_WORDS = ((re.compile(r"miner|mining|xmrig", re.I), "cryptocurrency mining"),
+                 (re.compile(r"ransom|encrypt", re.I), "files encrypted"),
+                 (re.compile(r"shadow|vssadmin|backup", re.I), "backups deleted"))
+
+
+def _title(tactics, steps=()) -> str:
+    whats = " ".join(s["title"] for s in steps if s.get("tactic") == "Impact")
+    impact = next((w for rx, w in _IMPACT_WORDS if rx.search(whats)), "damage")
+    words = [impact if t == "Impact" else w for t, w in _TITLE_WORDS if t in tactics][:2]
+    t = " and ".join(words) or "suspicious activity"
+    return t[:1].upper() + t[1:]
+
+
+def _blockable(graph, e) -> bool:
+    """An address, domain or URL the attacker used -- never a private address (that is a
+    host of the organisation) nor a file hash (the indicator table lists those)."""
+    import ipaddress
+    ent = graph.entities.get(e)
+    kind = ((ent.attrs or {}).get("ioc_kind") if ent else None) or ""
+    v = e.split(":", 1)[1]
+    try:
+        ip = ipaddress.ip_address(v)
+        # The organisation's own ranges only: is_private also covers the documentation
+        # ranges (203.0.113.0/24), and an attacker address there went unblocked.
+        return not (ip.is_loopback or ip.is_link_local or any(ip in ipaddress.ip_network(n) for n in _LAN
+                                                               if ipaddress.ip_network(n).version == ip.version))
+    except ValueError:
+        return kind in _BLOCKABLE - {"ip"} or (not kind and "." in v and not _HEX.fullmatch(v))
+
+
+def _ties(steps) -> list:
+    """The accounts and indicators that hold the story together: rare or new ones, an
+    account at hours it never works, and the accounts on a step the analyst confirmed."""
+    out = set()
+    for s in steps:
+        out |= {e for e in set(s["links"]) | set(s["new"]) if e.startswith(("account:", "ioc:"))}
+        out |= {a for a in s["accounts"] if _user(a) in s.get("odd", ()) or s.get("confirmed")}
+    return sorted(out)
+
+
+def _actions(graph, st, ties, hosts, strength) -> tuple:
+    """(verdict, actions), deterministic so the report says it with no model and every
+    story of the same kind gets the same call:
+    - "contain": what to isolate, disable and block;
+    - "investigate": attacker-like steps not yet strong enough -- confirm one first ("was
+      this expected work?" is no question for IT about a beacon to a rare domain);
+    - "check": an account's work that IT can confirm (an admin's maintenance night)."""
+    steps = st["steps"]
+    hostile = bool(set(st["tactics"]) & CONTAIN_TACTICS)
+    # "very likely" beside "investigate first" read as a contradiction (planted clone, WS-028).
+    contain = st["anchored"] or any(s.get("confirmed") for s in steps) or strength == "very likely" or (
+        strength == "likely" and hostile)
+    if not contain:
+        accs = sorted({a.split(":")[-1] for s in steps for a in s["accounts"]})
+        top = _TAIL.sub("", max(steps, key=lambda s: s["belief"])["title"]).strip()
+        ts = sorted(s["t"] for s in steps if s["t"])
+        when = ("" if not ts else f" at {ts[0]:%Y-%m-%d %H:%M} UTC" if (ts[-1] - ts[0]).days < 1
+                else f" from {ts[0]:%Y-%m-%d} to {ts[-1]:%Y-%m-%d}")
+        # The hosts in the order the story reached them: WS-112 started it, not WS-011.
+        first = list(dict.fromkeys(render._host_label(graph, h) for s in steps for h in sorted(s["hosts"] - {"?"})))
+        what = (f"\"{top}\"{' by ' + ', '.join(accs[:2]) if accs else ''} on "
+                f"{', '.join(first[:3])}{f' (+{len(first) - 3} more)' if len(first) > 3 else ''}{when}")
+        if hostile or not accs:
+            return "investigate", [{"do": "Investigate", "targets": [
+                f"Is {what} malicious? Confirm on one host, then contain the story."]}]
+        return "check", [{"do": "Check with IT", "targets": [f"Was {what} planned work?"]}]
+    acts = []
+    accs = [e.split(":")[-1] for e in ties if e.startswith("account:")]
+    if hosts:
+        acts.append({"do": "Isolate", "targets": hosts})
+        builtin = [a for a in accs if a.split("\\")[-1].lower() in _BUILTIN]
+        if builtin:
+            acts.append({"do": "Reset password and keys, block remote sign-in", "targets": builtin})
+        if len(builtin) < len(accs):
+            acts.append({"do": "Disable account", "targets": [a for a in accs if a not in builtin]})
+    elif accs:                                    # a cloud or mailbox story: the account is the host
+        acts.append({"do": "Sign out everywhere, reset credentials, remove added rules, app grants "
+                           "and sign-in methods", "targets": accs})
+    block = [e.split(":", 1)[1] for e in ties if e.startswith("ioc:") and _blockable(graph, e)]
+    if block:
+        acts.append({"do": "Block", "targets": block})
+    return "contain", acts
+
+
 def payload(graph, result, *, leads_max=15) -> dict:
     """JSON-safe stories for the report, the LLM and the Analysis tab."""
     out = []
     for n, st in enumerate(result["stories"], 1):
         steps = [_step_out(graph, s, s.get("_why", "")) for s in st["steps"]]
         hosts = sorted({h for s in st["steps"] for h in s["hosts"] - {"?"}})
+        labels = [render._host_label(graph, a) for a in hosts]
+        ties = _ties(st["steps"])
+        # How likely the steps are attacker activity, on average. The old figure
+        # (link quality per step + 0.3) said "very likely" for every chain, an
+        # admin's patch night included, and the summary repeated it (2026-12-02).
+        # A chain that moves through the attack's stages (execution, credentials,
+        # lateral movement, exfiltration) is more believable than its alerts one by
+        # one: the lab APT29 and LockBit chains, medium Sigma rules each, read
+        # "possible". An admin's one-stage patch night gains nothing.
+        strength = belief_word(sum(s["belief"] for s in st["steps"]) / max(len(st["steps"]), 1)
+                               + min(0.2, 0.05 * max(0, len([t for t in st["tactics"]
+                                                             if t != "Unclassified"]) - 1)))
+        verdict, actions = _actions(graph, st, ties, labels, strength)
         out.append({"n": n, "id": _fingerprint(st["steps"]), "anchored": st["anchored"],
+                    "title": _title(st["tactics"], st["steps"]), "verdict": verdict, "actions": actions,
+                    "ties": [{"kind": e.split(":", 1)[0], "name": e.split(":")[-1] if e.startswith("account:")
+                              else e.split(":", 1)[1],
+                              "new": any(e in s["new"] for s in st["steps"])} for e in ties],
                     "confidence": st["confidence"], "quality": st["quality"],
-                    # How likely the steps are attacker activity, on average. The old figure
-                    # (link quality per step + 0.3) said "very likely" for every chain, an
-                    # admin's patch night included, and the summary repeated it (2026-12-02).
-                    # A chain that moves through the attack's stages (execution, credentials,
-                    # lateral movement, exfiltration) is more believable than its alerts one by
-                    # one: the lab APT29 and LockBit chains, medium Sigma rules each, read
-                    # "possible". An admin's one-stage patch night gains nothing.
-                    "strength": belief_word(sum(s["belief"] for s in st["steps"]) / max(len(st["steps"]), 1)
-                                            + min(0.2, 0.05 * max(0, len([t for t in st["tactics"]
-                                                                          if t != "Unclassified"]) - 1))),
-                    "hosts": [render._host_label(graph, a) for a in hosts],
+                    "strength": strength, "hosts": labels,
                     "tactics": st["tactics"], "start": steps[0]["start"], "end": steps[-1]["end"],
                     "steps": steps, "weakest": st["weakest"],
                     "evidence": sorted({l["why"] for l in st["links"] if l.get("evidence")}),
