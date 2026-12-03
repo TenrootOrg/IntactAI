@@ -409,5 +409,34 @@ class RealDomainLinks(unittest.TestCase):
         self.assertEqual(rules, {"Burst — Shadow Copies Creation"})
 
 
+class AttackTechniques(unittest.TestCase):
+    """2026-12-03: by severity alone a credential-dumping detection weighed 0.52."""
+
+    def _case(self, title, mitre, sev="high"):
+        c = Case(3)
+        fid = c.hit(title, "asset:h1", T0, severity=sev)
+        c.g.findings[-1].mitre = list(mitre)
+        return c, fid
+
+    def _belief(self, c, fid):
+        return next(s["belief"] for s in story.build_steps(c.g)[0] if fid in s["ids"])
+
+    def test_an_attack_technique_weighs_more_than_severity_alone(self):
+        dump, d = self._case("Credential dump via LSASS", ["T1003.001"])
+        plain, p = self._case("Odd service path", ["T1543.003"])
+        self.assertAlmostEqual(self._belief(dump, d) - self._belief(plain, p), story.ATTACK_BONUS, places=3)
+
+    def test_a_burst_bundle_does_not_get_it(self):
+        c, fid = self._case("Burst of 5 detections in 1 h — Credential dump, Odd service path", ["T1003.001"])
+        plain, p = self._case("Odd service path", ["T1543.003"])
+        self.assertAlmostEqual(self._belief(c, fid), self._belief(plain, p), places=3)
+
+    def test_a_lone_critical_attack_alert_stays_a_lead(self):
+        c, fid = self._case("Credential dump via LSASS", ["T1003.001"], sev="critical")
+        res = story.stories(c.g, mode="threat_hunting")
+        self.assertFalse([st for st in res["stories"] if any(fid in s["ids"] for s in st["steps"])])
+        self.assertTrue([s for s in res["leads"] if fid in s["ids"]])
+
+
 if __name__ == "__main__":
     unittest.main()

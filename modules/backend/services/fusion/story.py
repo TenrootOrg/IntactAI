@@ -36,6 +36,12 @@ from . import keys, render
 SEV_BASE = {"critical": 0.75, "high": 0.45, "medium": 0.3, "low": 0.15, "informational": 0.05}
 CONF = {"high": 1.15, "medium": 1.0, "low": 0.8}
 RARE_BONUS, NEW_BONUS, COMPROMISED_BONUS, PUSH_BONUS = 0.2, 0.15, 0.25, 0.1
+# Hands-on attacker techniques: a detection mapped to one weighs more than its severity
+# alone. Rated by severity, a Mimikatz detection weighed 0.52, under an account seen on two
+# hosts (2026-12-03). Techniques, not tool names; a routine one (recurring on a schedule or
+# across the fleet) is still routine.
+ATTACK_TECHNIQUES = ("T1003", "T1558", "T1550", "T1055", "T1505.003", "T1486")
+ATTACK_BONUS = 0.2
 ROUTINE_FACTOR = 0.3          # a background rule, nothing rare in it
 NEW_MAX_FINDINGS = 20         # a new account with this many findings or fewer is still rare
 SAME_HOST_DAYS, QUIET_DAYS, LINK_DAYS, NEAR_HOURS = 3, 30, 60, 2
@@ -274,6 +280,13 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         # admin it is the one thing that sets the intruder apart (simulation, 2026-12-02).
         b += min(RARE_BONUS * len([e for e in rare_here if e not in cleared]) + (RARE_BONUS if odd else 0), 0.3) \
             + (NEW_BONUS if new else 0)
+        # On the detection itself: a burst bundles several rules and carries the union of
+        # their techniques, so every busy hour of a domain read as "credential access".
+        attack = any(not _BURST.match(f.title or "") and (
+            any(str(t).upper().startswith(ATTACK_TECHNIQUES) for t in (f.mitre or []))
+            or render._TOOL_RULE.search(f.title or "")) for f in fs)
+        if attack:
+            b += ATTACK_BONUS
         # An account at an hour it never works is not routine, whatever the rule. A person
         # the analyst marked compromised keeps the routine of their usual hours: making all
         # of it suspect turned months of an admin's daytime work into three "stories" --
@@ -311,7 +324,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                       "links": set(rare_here) | (ents & comp if comp_hit else set()), "people": users & people,
                       "odd": sorted(odd),
                       "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or comp_hit,
-                      "confirmed": confirmed, "spread": spread,
+                      "confirmed": confirmed, "spread": spread, "attack": attack,
                       "belief": round(b, 3)})
         acc["routine" if routine else "considered"] += len(fs)
     steps = _fold_pushes(steps)
@@ -520,7 +533,11 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
                 if l2[0] and (k not in frontier or l2[0] > frontier[k][1]):
                     frontier[k] = (j,) + l2
         mass = lambda i: _mass(live[i])                                  # noqa: E731
-        if len(members) < 2 and live[seed]["belief"] < 0.8 and not live[seed]["anchor"] and not mass(seed):
+        # A lone step is a story only on its own weight: the attack-technique weight helps a
+        # step join and rate a chain, but one unlinked alert stays a lead (a stray critical
+        # false positive became a "story" with it, 2026-12-03).
+        _alone = live[seed]["belief"] - (ATTACK_BONUS if live[seed].get("attack") else 0)
+        if len(members) < 2 and _alone < 0.8 and not live[seed]["anchor"] and not mass(seed):
             continue
         # A chain held together only by proximity (same host, quiet hours, close in time)
         # is not a story while hunting: it needs evidence, a critical step or something
