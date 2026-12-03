@@ -1356,7 +1356,8 @@ def timeframes_for_payload(zt):
              "finding_count": z["finding_count"], "cross_host": z.get("cross_host", 0),
              "severity": z["severity"], "mitre": z.get("mitre") or [],
              "findings": z.get("top_titles") or [],
-             **({"story": {k: z["story_brief"][k] for k in ("note", "strength", "linked_by", "stands_out")}}
+             **({"story": {k: z["story_brief"][k] for k in ("note", "strength", "linked_by", "stands_out",
+                                                             "confirmed_by_analyst") if k in z["story_brief"]}}
                 if z.get("story_brief") else {})} for z in analysable(zt)]
 
 
@@ -1372,12 +1373,15 @@ STORY_NOTE = ("These steps are ONE chain the evidence links: each step says why 
 
 def _story_brief(st) -> dict:
     """What the model needs to tell a story phase as one chain (compact)."""
+    steps = st.get("steps") or []
+    confirmed = [f"{s.get('title')} at {s.get('start')}" for s in steps if s.get("confirmed_by_you")]
     return {"note": STORY_NOTE, "strength": st.get("strength"),
             "linked_by": st.get("evidence") or [], "stands_out": st.get("stands_out") or [],
+            **({"confirmed_by_analyst": confirmed} if confirmed else {}),
             "steps": [{"when": s.get("start"), "hosts": s.get("hosts"), "what": s.get("title"),
                        "accounts": s.get("accounts") or [], "how_likely": s.get("belief_word"),
                        "linked_because": s.get("linked_because") or ""}
-                      for s in (st.get("steps") or [])[:40]]}
+                      for s in steps[:40]]}
 
 
 def suspicious_timeframes_md(graph, *, window=None, min_severity="informational",

@@ -138,6 +138,13 @@ class Judgement(unittest.TestCase):
                 self.assertIn(L.JUDGEMENT_RULE, x, mode)
             self.assertIn("No IT process spreads to one new host every few days", L.JUDGEMENT_RULE)
 
+    def test_confirmed_steps_reach_the_model(self):
+        # Big-case IR never said the analyst had confirmed a task (2026-12-03).
+        b = R._story_brief({"steps": [{"title": "Task", "start": "2026-12-04T03:00:00Z", "confirmed_by_you": True},
+                                      {"title": "Beacon", "start": "2026-12-04T03:10:00Z"}]})
+        self.assertEqual(b["confirmed_by_analyst"], ["Task at 2026-12-04T03:00:00Z"])
+        self.assertNotIn("confirmed_by_analyst", R._story_brief({"steps": [{"title": "Beacon"}]}))
+
 
 if __name__ == "__main__":
     unittest.main()
