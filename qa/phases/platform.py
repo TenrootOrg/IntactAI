@@ -205,7 +205,9 @@ def register(runner, cfg):
         """
         detail = {}
 
-        for tool in ("docker", "git", "python3"):
+        # No git: install treats it as optional (a newer PPA git-man blocks the
+        # bundle's), and the commit lookup already copes without it (2026-12-04).
+        for tool in ("docker", "python3"):
             path = shutil.which(tool)
             ctx.check(f"{tool} is installed", bool(path), actual=path)
 
