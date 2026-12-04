@@ -31,6 +31,9 @@ INTACT_HOST_DEPS=(
     "dnsutils|command -v dig"
     "lsb-release|command -v lsb_release"
 )
+# Used by tools and scripts around the appliance, not by an install: one the
+# bundle cannot install (see install_dependencies_from_package) is a warning.
+INTACT_HOST_DEPS_OPTIONAL="git wget jq dnsutils python3-pip lsb-release"
 
 # Which of INTACT_HOST_DEPS are missing right now. Echoes apt package names,
 # space separated; empty output means everything is present.
@@ -380,7 +383,8 @@ _apt_install_from_bundle() {
     # The same source restriction as the update: without it, install resolves
     # against every list on the box, and a mirror's newer version wins over
     # the bundle's (and is then not there to download).
-    if ! apt-get install -y -qq "${sandbox[@]}" -o Dir::Etc::sourcelist="sources.list.d/intact-system-bundle.list" \
+    # -qq hides apt's "unmet dependencies" reason; a caller wanting it sets -q.
+    if ! apt-get install -y "${_BUNDLE_APT_QUIET:--qq}" "${sandbox[@]}" -o Dir::Etc::sourcelist="sources.list.d/intact-system-bundle.list" \
             -o Dir::Etc::sourceparts="-" "$@" 2>> "$LOG_FILE"; then
         log_error "  Failed installing from the bundled dependency repo — see $LOG_FILE"
         rm -f "$list_file"
@@ -446,14 +450,42 @@ install_dependencies_from_package() {
     _verify_system_bundle_os_match "$bundle_dir" || return 1
 
     log_info "  Installing from the release's bundled dependency repo: ${missing}"
-    # Word splitting on $missing is the intent, not a bug.
+    local p why out fatal=0
+    declare -A _why=()
+    # Captured, not shown: a batch the one-at-a-time pass recovers is not an
+    # error for the end-of-install report. Word splitting on $missing is the intent.
     # shellcheck disable=SC2086
-    if ! _apt_install_from_bundle "$bundle_dir" $missing; then
-        return 1
+    local rc=0
+    out="$(_apt_install_from_bundle "$bundle_dir" $missing 2>&1)" || rc=$?
+    printf '%s\n' "$out" >> "$LOG_FILE"
+    if (( rc != 0 )); then
+        # One package apt cannot satisfy fails the whole call. The usual cause
+        # is a box NEWER than the bundle: curl and git require their libcurl /
+        # git-man at exactly their own version, so a later update (or a PPA)
+        # leaves one the bundle's package cannot sit next to (2026-12-03: PPA
+        # git-man 2.55 vs the bundle's git 2.43). Never downgrade the
+        # operator's packages: install the others one at a time.
+        log_warn "  Installing them together failed — trying one at a time"
+        for p in $missing; do
+            # apt's own reason ("git : Depends: git-man (< ...) but ... is installed").
+            _why[$p]="$(_BUNDLE_APT_QUIET=-q _apt_install_from_bundle "$bundle_dir" "$p" 2>&1 \
+                | grep -E '(Pre)?Depends:|Breaks:|Conflicts:' | head -3 | sed 's/^ *//' | tr -s ' ' | paste -sd ';')"
+        done
     fi
     local still; still="$(_missing_host_deps)"
-    if [[ -n "$still" ]]; then
-        log_error "  Still missing after installing from the bundle: ${still}"
+    for p in $still; do
+        why="${_why[$p]:-no reason given by apt, see $LOG_FILE}"
+        if [[ " $INTACT_HOST_DEPS_OPTIONAL " == *" $p "* ]]; then
+            log_warn "  $p could not be installed from the bundle (${why}); the install does not need it, continuing"
+        else
+            log_error "  $p could not be installed from the bundle: ${why}"
+            fatal=1
+        fi
+    done
+    if (( fatal )); then
+        log_error "  A newer version of a package it depends on is usually already on this box."
+        log_error "  Install it from the same source as that newer version, or remove the"
+        log_error "  stale package, then re-run. The installer never downgrades packages."
         return 1
     fi
     log_success "System dependencies installed from the bundled package"

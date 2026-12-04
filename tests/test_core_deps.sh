@@ -350,4 +350,42 @@ test_config_reader_still_missing_fails() {
     assert_eq "$rc" "1" "must fail, not carry on into a misleading placeholder-domain error"
 }
 
+# U7 (2026-12-03): one package apt cannot satisfy from the bundle (a newer
+# git-man / libcurl already on the box) failed the whole dependency step.
+# The batch fails here; each package then goes alone, and only `$1` stays
+# missing, with apt's reason.
+_bundle_batch_fails_leaving() {
+    _reset
+    source ../lib/deps.sh   # _reset stubs the function under test
+    LEFT="$1"
+    stub _verify_system_bundle_os_match 0
+    _missing_host_deps() { if grep -q '^bundle-one ' "$STUB_LOG"; then echo "$LEFT"; else echo "curl git jq"; fi; }
+    _apt_install_from_bundle() {
+        shift
+        if (( $# > 1 )); then echo "bundle-batch $*" >> "$STUB_LOG"; return 1; fi
+        echo "bundle-one $1" >> "$STUB_LOG"
+        [[ "$1" == "$LEFT" ]] || return 0
+        echo " $1 : Depends: $1-dep (= 1.0) but 2.0 is to be installed"
+        return 1
+    }
+}
+
+test_bundle_one_bad_optional_package_does_not_block_the_rest() {
+    _bundle_batch_fails_leaving git
+    local out rc=0
+    out="$(install_dependencies_from_package /b 2>&1)" || rc=$?
+    assert_eq "$rc" "0" "git is not needed by an install: warn, continue"
+    assert_eq "$(grep -c '^bundle-one ' "$STUB_LOG")" "3" "each package retried alone"
+    assert_contains "$out" "git-dep (= 1.0) but 2.0" "apt's reason is shown"
+}
+
+test_bundle_one_bad_required_package_stops_with_reason() {
+    _bundle_batch_fails_leaving curl
+    local out rc=0
+    out="$(install_dependencies_from_package /b 2>&1)" || rc=$?
+    assert_eq "$rc" "1" "curl is needed: stop"
+    assert_contains "$out" "curl could not be installed from the bundle: curl : Depends: curl-dep"
+    assert_contains "$out" "never downgrades"
+}
+
 run_all_tests
