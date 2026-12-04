@@ -141,6 +141,25 @@ test_compose_publishes_configurable_host_ports() {
     done
 }
 
+# proxy_intercept_errors in a backend location turned the backend's own
+# 502/503 answers ("no API key", "pdf render failed") into "backend is
+# restarting (upgrade in progress)" (2026-12-03).
+test_backend_errors_reach_the_dashboard() {
+    local f out
+    for f in nginx.conf nginx-safe.conf; do
+        out="$(python3 - "${NGX_DIR}/config/${f}" <<'EOF'
+import re, sys
+for loc in re.split(r"\n\s+location ", open(sys.argv[1]).read())[1:]:
+    if "@backend_unavailable;" in loc and re.search(r"^\s*proxy_intercept_errors\s+on", loc, re.M):
+        print(loc.split("{", 1)[0].strip())
+EOF
+)"
+        assert_eq "$out" "" "${f}: no backend location intercepts the backend's errors"
+        assert_eq "$(grep -c 'error_page 502 503 504 = @backend_unavailable;' "${NGX_DIR}/config/${f}")" "3" \
+            "${f}: nginx's own 502/504 still answer JSON"
+    done
+}
+
 test_both_configs_pass_nginx_t() {
     _docker_ready || { echo "  (skipped: no docker or no ${IMAGE})"; return 0; }
     assert_true _nginx_t "${NGX_DIR}/config/nginx.conf"
