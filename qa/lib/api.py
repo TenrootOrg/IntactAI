@@ -11,7 +11,12 @@ correctly installed box. Nothing here is on an untrusted network: the harness
 runs on the appliance and talks to its own address.
 """
 
+import base64
+import hashlib
+import hmac
 import json
+import os
+import struct
 import time
 
 import requests
@@ -125,11 +130,31 @@ class Client:
         body = {"username": username, "password": password, "confirm": password}
         if setup_token:
             body[SETUP_TOKEN_FIELD] = setup_token
-        return self.post("/api/auth/setup", body)
+        return self._mfa(self.post("/api/auth/setup", body), password)
 
     def login(self, username, password):
-        return self.post("/api/auth/login",
-                         {"username": username, "password": password})
+        return self._mfa(self.post("/api/auth/login",
+                                   {"username": username, "password": password}),
+                         password)
+
+    def _mfa(self, body, password):
+        """Admin roles must use TOTP: answer the second step, or enrol on the
+        first login. The secret is kept in QA_MFA_SECRET_FILE (mode 600) so a
+        later run, or the login after an upgrade, can make codes."""
+        if isinstance(body, dict) and body.get("mfa_required"):
+            with open(_mfa_secret_path()) as fh:
+                secret = fh.read().strip()
+            time.sleep(2.5)   # the login throttle refuses a 2nd attempt within ~2 s
+            body = self.post("/api/auth/mfa", {"code": _totp(secret)})
+        st = self.auth_status()
+        if st.get("mfa_required") and not st.get("mfa_enabled"):
+            secret = self.post("/api/auth/mfa/setup", {})["secret"]
+            fd = os.open(_mfa_secret_path(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as fh:
+                fh.write(secret)
+            time.sleep(2.5)
+            self.post("/api/auth/mfa/confirm", {"password": password, "code": _totp(secret)})
+        return body
 
     def ensure_session(self, username, password, setup_token=None):
         """Claim the appliance if it is unclaimed, otherwise log in.
@@ -219,3 +244,24 @@ def run_succeeded(run):
     if not isinstance(run, dict):
         return False
     return (run.get("status") or "").lower() in ("completed", "success", "succeeded")
+
+
+def _mfa_secret_path():
+    return os.environ.get("QA_MFA_SECRET_FILE") or os.path.expanduser("~/.qa-mfa-secret")
+
+
+_LAST_STEP = [None]
+
+
+def _totp(secret):
+    """RFC 6238 code. A code is accepted once, so wait for the next 30 s step
+    rather than send the one just used."""
+    step = int(time.time() // 30)
+    if _LAST_STEP[0] is not None and step <= _LAST_STEP[0]:
+        time.sleep(30 - time.time() % 30 + 1)
+        step = int(time.time() // 30)
+    _LAST_STEP[0] = step
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8), casefold=True)
+    h = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    o = h[-1] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 10**6)

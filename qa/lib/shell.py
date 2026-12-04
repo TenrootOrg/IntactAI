@@ -31,7 +31,7 @@ class CommandResult:
 def run(argv, timeout=300, cwd=None, env=None, check=False, input_text=None):
     """Plain command, output captured. For quick probes."""
     proc = subprocess.run(
-        argv, capture_output=True, text=True, timeout=timeout, cwd=cwd,
+        argv, capture_output=True, text=True, errors="replace", timeout=timeout, cwd=cwd,
         env={**os.environ, **(env or {})} if env else None,
         input=input_text)
     out = (proc.stdout or "") + (proc.stderr or "")
@@ -102,7 +102,7 @@ def stream(argv, timeout=7200, cwd=None, log_path=None, tl=None, env=None,
     proc = subprocess.Popen(
         argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         stdin=subprocess.PIPE if stdin_text is not None else None,
-        text=True, bufsize=1, cwd=cwd,
+        text=True, errors="replace", bufsize=1, cwd=cwd,  # binary output (btmp) killed the pump
         env={**os.environ, **(env or {})} if env else None)
 
     if stdin_text is not None:

@@ -634,9 +634,8 @@ def _download_size(c, path):
 def _wait_for_upload_run(c, upload_id, filename, timeout_s, tl):
     """Find and await the run a tus upload started.
 
-    The upload API returns no run id -- `/api/uploads/status/<id>` reports only
-    size -- so the run has to be recognised in the automations list by its
-    upload id or filename. Matching on either, because which one lands in
+    The upload API returns no run id, so the run has to be recognised in the
+    automations list by its upload id or filename. Matching on either, because which one lands in
     details depends on the purpose.
     """
     deadline = time.time() + timeout_s

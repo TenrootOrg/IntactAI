@@ -195,18 +195,17 @@ def register(runner, cfg):
         return detail
 
     # ------------------------------------------------------------------ 3 --
-    # LAST, and destructive on purpose: it re-scopes the case.
+    # LAST: it selects a different scope of the case, and puts it back.
     @runner.phase("case_zoom",
-                  "Drill from the macro report into one phase, then re-scope back",
+                  "Drill from the macro report into one phase, then back to the full case",
                   needs=("case_report",))
     def case_zoom(ctx):
         """THE macro-report drill-down: a zoom card carries a target's hosts and
-        window, and applying it narrows the case to them and RE-FUSES.
+        window, and applying it saves that window as a SCOPE and selects it.
 
-        Two things are on test and only one of them is the zoom. The other is
-        that a second fuse of a case that already holds a report does not 500 --
-        the exact defect shipped in intact-20260903, which no phase reached
-        through this door.
+        Since the scopes rework a zoom no longer re-fuses or rewrites the case's
+        own settings (that destroyed the case's view and could not be undone),
+        so this checks the scope it saves, not a fuse.
         """
         c, cid = ctx.get("client"), _case(ctx)
         if not cid:
@@ -226,43 +225,26 @@ def register(runner, cfg):
                            "ladder, so there is no macro card to click")
             return detail
 
-        # Remember the scope so the case can be put back as it was found.
-        case_before = c.get(base, expect=_SOFT) or {}
-        acfg = case_before.get("analysis_config") or {}
-        prev = {"time_window": acfg.get("time_window") or {},
-                "excluded_hosts": acfg.get("excluded_hosts") or []}
-        detail["scope_before"] = {"excluded": len(prev["excluded_hosts"])}
+        before = c.get(base, expect=_SOFT) or {}
+        prev_scope = before.get("active_scope") or "full"
+        known = {s.get("id") for s in before.get("scopes") or []}
 
-        # From here the case gets NARROWED. Everything below runs under a
-        # `finally` that puts the scope back, because a phase that dies partway
-        # would otherwise leave the case scoped to one host — and case_pdf,
-        # purge_scan and the run report all read that case afterwards. A failed
-        # assertion is a finding; a mangled case is a corrupted run.
+        # Everything below runs under a `finally` that selects the old scope
+        # again, because case_pdf, purge_scan and the run report read this case
+        # afterwards. A scope that existed before (same window) is kept.
         try:
-            return _zoom_body(ctx, c, base, targets, prev, detail)
+            return _zoom_body(ctx, c, base, targets, detail)
         finally:
-            # TWO steps, because the first alone is not a restore. Saving the
-            # config rail persists the scope but deliberately does NOT re-fuse
-            # (that is the difference between Save and Rescan), so the stored
-            # GRAPH would stay narrowed to one host until something else fused
-            # it — and the phases after this one read that graph. Put the
-            # settings back, then fuse once at the restored scope.
-            restored = probe.attempt(
-                ctx, "the case scope was restored after the zoom",
-                lambda: c.post(f"{base}/config", prev, expect=(200, 201)),
-                note="the zoom narrows the case to one target; leaving it that "
-                     "way would silently change what every later phase sees")
-            detail["restored"] = (restored or {}).get("status")
-            refused = probe.attempt(
-                ctx, "the case was re-fused back to its full scope",
-                lambda: c.post(f"{base}/fuse", {}, expect=(200, 201, 202, 409)),
-                note="Save persists settings without fusing, so without this "
-                     "the graph stays at the zoomed scope. 409 is accepted: a "
-                     "fuse already running will land on the restored config "
-                     "anyway")
-            detail["refused_entities"] = (refused or {}).get("entities")
+            sid = detail.get("scope")
+            probe.attempt(
+                ctx, "the case's previous scope was selected again",
+                lambda: c.post(f"{base}/scope", {"id": prev_scope}, expect=(200,)),
+                note="leaving the zoomed scope selected would silently change "
+                     "what every later phase sees")
+            if sid and sid not in known and sid != prev_scope:
+                probe.cleanup(c, [f"{base}/scopes/{sid}"])
 
-    def _zoom_body(ctx, c, base, targets, prev, detail):
+    def _zoom_body(ctx, c, base, targets, detail):
         t = targets[0]
         labels = t.get("host_labels") or []
         win = t.get("window") or {}
@@ -274,6 +256,32 @@ def register(runner, cfg):
                        "card missing either half is a dead button in the UI")
         if not (labels and win.get("start") and win.get("end")):
             return detail
+
+        res = c.post(f"{base}/zoom", {"host_labels": labels, "window": win},
+                     expect=(200, 201))
+        detail["scope"] = (res or {}).get("scope")
+        ctx.check("applying a zoom saves its window as a scope",
+                  (res or {}).get("status") == "scoped" and bool(detail["scope"]),
+                  expected="status scoped + a scope id", actual=res,
+                  note="THE ASSERTION THIS PHASE EXISTS FOR: the card is the "
+                       "drill-down from the macro report")
+        ctx.check("the zoom kept exactly the target's hosts",
+                  sorted((res or {}).get("hosts_in_window") or []) == sorted(labels),
+                  expected=sorted(labels), actual=(res or {}).get("hosts_in_window"))
+
+        # What the server now serves, not what the route echoed.
+        after = c.get(base, expect=_SOFT) or {}
+        ctx.check("the zoomed scope is the selected one",
+                  after.get("active_scope") == detail["scope"],
+                  expected=detail["scope"], actual=after.get("active_scope"),
+                  note="every tab reads the selected scope; a zoom that saves "
+                       "a scope without selecting it shows nothing new")
+        mine = next((s for s in after.get("scopes") or []
+                     if s.get("id") == detail["scope"]), {})
+        ctx.check("the scope keeps the card's window",
+                  (mine.get("window") or {}).get("start") == win["start"],
+                  expected=win["start"], actual=mine.get("window"))
+        return detail
 
         # THE RE-FUSE. expect=200 only: a 500 here is the shipped bug.
         res = c.post(f"{base}/zoom", {"host_labels": labels, "window": win},

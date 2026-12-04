@@ -168,7 +168,8 @@ def register(runner, cfg):
         ctx.check("the documented dashboard password works", works,
                   expected="login accepted", actual="accepted" if works
                   else "REJECTED",
-                  note=f"{username} / {'<rotated>' if rotated else password}")
+                  # never the password itself: the run log is shared
+                  note=f"{username}, password in dashboard-credentials.txt")
 
         path = os.path.join(ctx.run_dir, "dashboard-credentials.txt")
         with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),

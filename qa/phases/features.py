@@ -94,8 +94,8 @@ TIER0 = [
     ("GET", "/api/memory/blueprints", (200, 400), "same disabled-module code"),
     ("GET", "/api/upgrade/active", (200,), None),
     ("GET", "/api/db/export", (200,), None),
-    ("GET", "/api/client/C.0000000000000000", (501,),
-     "documented stub — asserting 200 here would be the bug"),
+    ("GET", "/api/client/C.0000000000000000", (404,),
+     "the old 501 stub was removed (fdb46d80); 200 here would be the bug"),
 ]
 
 # Velociraptor must be up for these to mean anything; they self-skip otherwise.

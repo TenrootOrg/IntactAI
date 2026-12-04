@@ -46,7 +46,7 @@ REQUIRED_ALWAYS = (
     "concurrency",      # a second fuse is refused, and costs no report
     "case_surfaces",    # the per-click drill-downs resolve
     "case_timeline_edit",  # an out-of-band fact can be added AND removed
-    "case_zoom",        # the macro drill-down re-fuses without erroring
+    "case_zoom",        # the macro drill-down saves and selects a scope
     "scheduler",        # recurring collection survives being written
     "cloud_offline",    # a shipped SIGMA rule actually fires
     "cloud_azure",      # the Azure module has its detection content

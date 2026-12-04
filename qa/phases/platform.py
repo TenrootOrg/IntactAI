@@ -333,7 +333,9 @@ def register(runner, cfg):
             shell.sudo(["docker", "rm", "-f"] + names, cfg.sudo_password,
                        timeout=300, tl=tl, stage="wipe")
 
-        for args in (["docker", "volume", "prune", "-f"],
+        # -a: since Docker 23 a plain prune keeps every NAMED volume, so the
+        # old box's data survived the wipe into the "fresh" install.
+        for args in (["docker", "volume", "prune", "-a", "-f"],
                      ["docker", "network", "prune", "-f"]):
             shell.sudo(args, cfg.sudo_password, timeout=300, tl=tl, stage="wipe")
 
@@ -377,7 +379,9 @@ def register(runner, cfg):
         r = shell.sudo(argv, cfg.sudo_password,
                        timeout=cfg.timeout("install", 90) * 60,
                        cwd=REPO_DIR, log_path=log_path, tl=tl, stage="install",
-                       preserve_env=("GITHUB_TOKEN",))
+                       # INTACT_GH_*: point an install at a locally served release
+                       preserve_env=("GITHUB_TOKEN", "INTACT_GH_API_BASE",
+                                     "INTACT_GH_DL_BASE", "INTACT_REPO"))
 
         ctx.check("install.sh exited 0", r.ok, actual=r.rc)
         ctx.check("install marker written", os.path.exists(INSTALL_MARKER))

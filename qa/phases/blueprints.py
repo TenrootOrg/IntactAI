@@ -89,8 +89,10 @@ def register(runner, cfg):
                                "flag becomes undeletable, and the operator "
                                "cannot clean up their own mistake")
 
+                # A PUT is the whole blueprint, as the editor sends it: the
+                # velociraptor family refuses one without its artifacts.
                 c.request("PUT", f"/api/blueprints/{fam}/{bid}",
-                          json={"name": "QA CI renamed"}, expect=(200, 201))
+                          json={"name": "QA CI renamed", **extra}, expect=(200, 201))
                 after = c.get(f"/api/blueprints/{fam}/{bid}", expect=(200, 404))
                 ctx.check(f"editing a {fam} blueprint persists",
                           (after or {}).get("name") == "QA CI renamed",
