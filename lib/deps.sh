@@ -560,6 +560,36 @@ _stage_system_bundle_from_source() {
     _STAGED_BUNDLE_DIR="$extract_dir"
 }
 
+# install.sh reads config.yaml with python3 + yaml (check_config, the versions
+# record, the summary) from its first steps, long before
+# ensure_core_dependencies installs python3-yaml. On a box without it every
+# read came back empty, and an air-gapped install stopped with "config.yaml
+# still has the placeholder domain" although the domain was set (2026-12-03).
+# Same chain scripts/migrate/risx_to_intact.sh:ensure_yaml uses.
+_have_yaml() { python3 -c 'import yaml' >/dev/null 2>&1; }
+ensure_config_reader() {
+    _have_yaml && return 0
+    log_info "python3-yaml is missing (it reads config.yaml) — installing it first"
+    if [[ "$INTACT_AIRGAP" == "1" ]]; then
+        # shortcut: a .tar bundle is extracted here and again by
+        # ensure_core_dependencies; seconds, and only on a box without yaml.
+        [[ -n "${INTACT_SYSTEM_BUNDLE_SRC:-}" ]] \
+            && _stage_system_bundle_from_source "$INTACT_SYSTEM_BUNDLE_SRC" \
+            && _verify_system_bundle_os_match "$_STAGED_BUNDLE_DIR" \
+            && _apt_install_from_bundle "$_STAGED_BUNDLE_DIR" python3-yaml
+    elif wait_for_dpkg_lock; then
+        apt-get update -qq 2>>"$LOG_FILE" || true
+        apt-get install -y -qq python3-yaml 2>>"$LOG_FILE" || true
+    fi
+    _have_yaml && return 0
+    log_error "python3-yaml is not installed and could not be installed — the"
+    log_error "  installer cannot read config.yaml without it. Install it, then re-run:"
+    log_error "    sudo apt-get install -y python3-yaml"
+    [[ "$INTACT_AIRGAP" == "1" ]] && \
+        log_error "  (air-gapped: from the release package's system bundle, or a .deb)"
+    return 1
+}
+
 ensure_core_dependencies() {
     INTACT_BUNDLE_DIR=""
 

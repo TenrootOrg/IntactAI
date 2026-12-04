@@ -132,6 +132,7 @@ main() {
     check_root
     check_initialization_marker
     check_ubuntu
+    ensure_config_reader || exit 1
     check_config
     # The box's record of installed versions (data/state/versions.yaml), before
     # anything reads a version: an old box's config.yaml versions: block is

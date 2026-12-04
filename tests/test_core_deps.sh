@@ -300,4 +300,54 @@ test_bundle_apt_calls_fetch_as_root() {
     rm -rf "$b"
 }
 
+# ensure_config_reader (U6, 2026-12-03): python3-yaml must be there before
+# install.sh's first config.yaml read. _have_yaml answers "missing" until apt
+# has run, then "present" -- unless the test says the install did nothing.
+_yaml_after_apt() {
+    _have_yaml() { grep -q '^apt-get .*install' "$STUB_LOG" || grep -q '^_apt_install_from_bundle ' "$STUB_LOG"; }
+}
+
+test_config_reader_present_runs_no_apt() {
+    _reset
+    _have_yaml() { return 0; }
+    stub apt-get 0
+    ensure_config_reader
+    assert_eq "$?" "0"
+    assert_eq "$(stub_call_count apt-get)" "0" "yaml present: no apt at all"
+}
+
+test_config_reader_airgap_installs_yaml_from_bundle() {
+    _reset
+    INTACT_AIRGAP=1
+    INTACT_SYSTEM_BUNDLE_SRC="$(mktemp -d)"
+    _yaml_after_apt
+    stub _verify_system_bundle_os_match 0
+    stub _apt_install_from_bundle 0
+    stub apt-get 0
+    ensure_config_reader
+    assert_eq "$?" "0"
+    assert_true stub_called_with _apt_install_from_bundle "$INTACT_SYSTEM_BUNDLE_SRC python3-yaml"
+    assert_eq "$(stub_call_count apt-get)" "0" "air gap: never the live mirror"
+    rm -rf "$INTACT_SYSTEM_BUNDLE_SRC"
+}
+
+test_config_reader_online_installs_yaml_with_apt() {
+    _reset
+    _yaml_after_apt
+    stub wait_for_dpkg_lock 0
+    stub apt-get 0
+    ensure_config_reader
+    assert_eq "$?" "0"
+    assert_true stub_called_with apt-get "install -y -qq python3-yaml"
+}
+
+test_config_reader_still_missing_fails() {
+    _reset
+    INTACT_AIRGAP=1   # air gap with no bundle: nothing can supply it
+    _have_yaml() { return 1; }
+    local rc=0
+    ensure_config_reader 2>/dev/null || rc=$?
+    assert_eq "$rc" "1" "must fail, not carry on into a misleading placeholder-domain error"
+}
+
 run_all_tests
