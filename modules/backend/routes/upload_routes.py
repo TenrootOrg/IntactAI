@@ -1206,21 +1206,3 @@ def handle_tus_hook():
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
 
-
-@upload_bp.route('/api/uploads/status/<upload_id>', methods=['GET'])
-def get_upload_status(upload_id):
-    """Check if an upload file exists and get its size"""
-    # Defense-in-depth: Flask's default converter blocks literal '/' in this
-    # segment, but a bare ".." would still resolve to the parent dir — pin to
-    # just the basename so this can never escape /data/uploads.
-    file_path = os.path.join("/data/uploads", os.path.basename(upload_id))
-
-    if os.path.exists(file_path):
-        size = os.path.getsize(file_path)
-        return jsonify({
-            "exists": True,
-            "size": size,
-            "size_mb": size / (1024 * 1024)
-        })
-    else:
-        return jsonify({"exists": False})

@@ -2001,6 +2001,11 @@ def yara_rulesets_status():
         from services.memory.volweb_client import VolWebClient
         client = VolWebClient()
         rulesets = client._get_json("/api/yararulesets/")
+        # compiled_rules is the whole compiled set as base64, ~10 MB a ruleset:
+        # it made this a 29 MB reply that nothing reads (2026-12-03).
+        if isinstance(rulesets, list):
+            rulesets = [{k: v for k, v in r.items() if k != "compiled_rules"}
+                        if isinstance(r, dict) else r for r in rulesets]
         return jsonify({"available": True, "rulesets": rulesets})
     except Exception as e:
         return jsonify({"available": False, "reason": str(e)}), 200

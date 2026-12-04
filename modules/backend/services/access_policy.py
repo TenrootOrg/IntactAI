@@ -337,7 +337,6 @@ POLICY = {
     "scheduler.delete_job": OPERATOR,
     "scheduler.toggle_job": OPERATOR,
     "scheduler.trigger_job": OPERATOR,
-    "uploads.get_upload_status": OPERATOR,
 
     # --- settings: routes/config_routes.py, agentic_cli_routes.py,
     #     maintenance_routes.py ------------------------------------------------
