@@ -50,6 +50,8 @@ That's all. Their PCs already trust their own CA, so users see the padlock.
 
 ## The test we ran (2026-12-06)
 
+Full steps to repeat it: [CUSTOM_CERTIFICATE_TEST.md](CUSTOM_CERTIFICATE_TEST.md).
+
 1. Made our own test CA, a root plus an issuing CA, and a certificate for the
    box's IPs.
 2. Installed it with `install-cert.sh`. All six ports verified (`openssl
