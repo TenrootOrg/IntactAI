@@ -119,6 +119,7 @@
       serversText: '', caPem: '', mappable: [], available: true, myRole: '',
       testUser: '', testPw: '',
       busy: false, msg: '', msgOk: true,
+      open: false,                 // the section starts collapsed (Settings > Users)
 
       init() {
         const acc = window.IntactAccess;

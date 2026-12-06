@@ -365,8 +365,17 @@
                         <!-- Directory sign-in: Active Directory over LDAPS (js/components/security-panel.js
                              directoryLogin, services/directory_auth.py, docs/DIRECTORY_LOGIN.md). -->
                         <div x-data="directoryLogin()" id="directory-login" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
-                            <div class="mb-4">
+                            <!-- Collapsed until opened: most boxes never use it. The header says On/Off. -->
+                            <button type="button" @click="open = !open" :aria-expanded="open"
+                                    class="w-full flex items-center justify-between text-left">
                                 <h3 class="text-lg font-semibold text-white">Directory login (LDAPS)</h3>
+                                <span class="flex items-center gap-3 text-sm">
+                                    <span :class="cfg.enabled ? 'text-green-400' : 'text-gray-400'" x-text="cfg.enabled ? 'On' : 'Off'"></span>
+                                    <span class="text-gray-400" x-text="open ? '▾ Hide' : '▸ Show'"></span>
+                                </span>
+                            </button>
+                            <div x-show="open" x-transition class="mt-3">
+                            <div class="mb-4">
                                 <p class="text-gray-400 text-sm">Let people sign in with their Active Directory account. Their AD groups decide their role, at every sign-in. Encrypted LDAPS only, checked against your CA certificate.</p>
                                 <p class="text-gray-400 text-sm mt-1">The Super-admin always stays a local account, so you can still sign in when the domain controller cannot be reached. Admins (and directory users mapped to Admin) must use two-step login.</p>
                                 <p x-show="!available" class="text-sm text-red-400 mt-2">Not available: this backend image has no LDAP library (ldap3). Update the appliance.</p>
@@ -440,6 +449,7 @@
                                 </div>
                             </form>
                             <p x-show="msg" class="text-sm mt-2" :class="msgOk ? 'text-green-400' : 'text-red-400'" x-text="msg"></p>
+                            </div>
                         </div>
 
                         <!-- The other half of a SIEM/SOAR hookup: what calls the dashboard API.
