@@ -107,6 +107,15 @@ services:
       # itself), never needed from outside.
       - "127.0.0.1:5001:5001"
     restart: unless-stopped
+    # One runaway job must not take the whole box down with it: on 2026-12-06 a
+    # report on a 69-host case grew the backend past 5.7 GB, the host swapped to a
+    # standstill and only a reboot brought it back. Over the limit the kernel
+    # ends the backend alone, it restarts, and the run log names the job.
+    # A big fuse peaks near 2 GB. Swap is capped too, or the limit just moves the
+    # thrash into swap. A box with more memory and bigger cases sets
+    # BACKEND_MEM_LIMIT in modules/backend/.env.
+    mem_limit: ${BACKEND_MEM_LIMIT:-6g}
+    memswap_limit: ${BACKEND_MEM_LIMIT:-6g}
     # Flask + celery workers cache one SQLite connection per worker
     # thread in threading.local() (services/storage/base.py,
     # a long-lived backend). Over a long-lived backend the

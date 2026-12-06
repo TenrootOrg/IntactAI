@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import copy
 import os
 import re
 import threading
@@ -2557,7 +2558,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
         )
         if _incremental_ok:
             try:
-                seed_graph = load_graph(case_id)
+                seed_graph = load_graph(case_id, writable=True)   # it is merged into
                 _cap = int(d.get("max_entities") or DEFAULT_MAX_ENTITIES)
                 if not seed_graph.entities or len(seed_graph.entities) >= _cap:
                     # A graph at the storage cap was PRUNED on the way to disk, so
@@ -3419,6 +3420,7 @@ def _delete_graph_sidecar(case_id) -> None:
             os.remove(p)
         except Exception:                                # noqa: BLE001 — incl. FileNotFoundError
             pass
+    forget_graph(case_id)
 
 
 def _counts_from_graph_dict(fg) -> dict:
@@ -3446,11 +3448,74 @@ def _counts_from_graph_dict(fg) -> dict:
             "evidence_span_days": span_days}
 
 
-def load_graph(case_id) -> FusionGraph:
-    fg = _read_graph_sidecar(case_id)
-    if fg is None:   # legacy / imported cases stored the graph inline in details
-        fg = (get_case(case_id) or {}).get("fusion_graph") or {"case_id": case_id}
-    return FusionGraph.from_dict(fg)
+# ---- One graph per case in memory (2026-12-06) ------------------------------
+# A 69-host case's graph is a 235 MB file, ~1 GB and ~20 s to load. Every reader
+# (Risk, Timeline, Identities, chat, the report, scope cards ...) loaded its own
+# copy, so a case page open while a report ran held 3-6 of them: the backend
+# passed 5.7 GB and the host swapped to a standstill. Now the file is read once
+# per version (its mtime and size: a fuse writes a new file), concurrent readers
+# of one case wait for that single load, and each gets a SHALLOW graph -- its own
+# lists and maps over the shared entities, links and findings -- so a reader that
+# adds, removes or sorts, or sets view fields (view_graph), cannot touch another's.
+# The shared objects themselves are read-only by contract:
+# tests/test_graph_cache.py fingerprints them across every read path.
+GRAPH_CACHE_CASES = int(os.environ.get("BACKEND_GRAPH_CACHE_CASES", "2"))
+_graph_cache = {}                  # case_id -> (version, FusionGraph), most recent last
+_graph_cache_guard = threading.Lock()
+_graph_load_locks = {}             # case_id -> Lock: one load per case at a time
+
+
+def _graph_version(case_id):
+    try:
+        st = os.stat(_graph_path(case_id))
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None                # no sidecar: a legacy inline graph, never cached
+
+
+def _shallow_graph(g: FusionGraph) -> FusionGraph:
+    v = copy.copy(g)
+    v.entities, v.relationships = dict(g.entities), list(g.relationships)
+    v.findings, v.run_ids = list(g.findings), list(g.run_ids)
+    v._rel_index, v._src_index, v._dst_index = dict(g._rel_index), dict(g._src_index), dict(g._dst_index)
+    v._ev_seen = {}
+    return v
+
+
+def forget_graph(case_id) -> None:
+    with _graph_cache_guard:
+        _graph_cache.pop(case_id, None)
+
+
+def load_graph(case_id, *, writable=False) -> FusionGraph:
+    """The case graph. Readers share one copy per case (see above); `writable=True`
+    is a private one read from the file, for a caller that changes the entities,
+    links or findings themselves (the incremental fuse merges into its seed)."""
+    ver = _graph_version(case_id)
+    if writable or ver is None or GRAPH_CACHE_CASES <= 0:
+        fg = _read_graph_sidecar(case_id)
+        if fg is None:   # legacy / imported cases stored the graph inline in details
+            fg = (get_case(case_id) or {}).get("fusion_graph") or {"case_id": case_id}
+        return FusionGraph.from_dict(fg)
+    with _graph_cache_guard:
+        lock = _graph_load_locks.setdefault(case_id, threading.Lock())
+    with lock:
+        with _graph_cache_guard:
+            hit = _graph_cache.get(case_id)
+            if hit and hit[0] == ver:
+                _graph_cache[case_id] = _graph_cache.pop(case_id)      # most recent last
+                return _shallow_graph(hit[1])
+            _graph_cache.pop(case_id, None)    # an older version: let it go before loading
+        fg = _read_graph_sidecar(case_id)
+        if fg is None:
+            fg = (get_case(case_id) or {}).get("fusion_graph") or {"case_id": case_id}
+        g = FusionGraph.from_dict(fg)
+        del fg
+        with _graph_cache_guard:
+            _graph_cache[case_id] = (ver, g)
+            while len(_graph_cache) > GRAPH_CACHE_CASES:
+                _graph_cache.pop(next(iter(_graph_cache)))
+        return _shallow_graph(g)
 
 
 def view_graph(case_id, d=None, *, scoped=True) -> FusionGraph:
