@@ -61,6 +61,11 @@ After `chrome://restart`, `https://10.0.0.50` showed the padlock. Click it
 > Connection is secure > Certificate is valid shows the chain: sample_org
 Root CA > sample_org Issuing CA > 10.0.0.50.
 
+What we saw on the test box (its CA was named "Intact Lab Test", the box
+192.168.120.11): issued to the box by the issuing CA, valid for 13 months.
+
+![The browser's certificate viewer on the dashboard: issued to 192.168.120.11 by Intact Lab Test Issuing CA](images/custom-certificate-chain.png)
+
 **What went wrong on the way:** we ran the removal command (step 5) right
 after the import, and the browser said "Not secure" again. Importing again
 and restarting fixed it.

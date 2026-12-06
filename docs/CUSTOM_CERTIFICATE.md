@@ -60,6 +60,9 @@ Full steps to repeat it: [CUSTOM_CERTIFICATE_TEST.md](CUSTOM_CERTIFICATE_TEST.md
    - imported the root with `Import-Certificate ... Cert:\CurrentUser\Root`.
      The LocalMachine store gave `Access is denied` without admin;
    - ran `chrome://restart`;
-   - the padlock appeared.
+   - the padlock appeared, and the certificate viewer showed the box's
+     certificate issued by our test CA:
+
+     ![Certificate viewer: issued to 192.168.120.11 by Intact Lab Test Issuing CA](images/custom-certificate-chain.png)
 4. Lesson: remove the test root only after the demo. Removing it brings the
    warning back.
