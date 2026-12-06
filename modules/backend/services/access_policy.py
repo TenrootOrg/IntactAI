@@ -11,7 +11,8 @@ only place a role is enforced (the UI only hides what a role cannot use).
     operator    everything an Admin does except the Settings page and users:
                 cases, runs, uploads, chat, blueprints, collector configs
     admin       the Settings page (LLM, cloud, tools, network...), users below
-    superadmin  host-level power: upgrade, restore, data move, Docker, Portainer
+    superadmin  host-level power: upgrade, restore, data move, Docker
+                (Portainer: Admins too, owner decision 2026-12-06)
 
 A route that is not in POLICY needs SUPERADMIN (fail closed), and
 tests/test_access_policy.py fails the build for any route left out, so a new
@@ -47,8 +48,9 @@ TOOLS = {
     "volweb": OPERATOR,
     "uploads": OPERATOR,
     "iris": OPERATOR,
-    # Portainer drives Docker: root on the host, so above every role below it.
-    "portainer": SUPERADMIN,
+    # Portainer drives Docker: root on the host. Admins and the Super-admin
+    # (owner decision 2026-12-06); never Operators or Read-only.
+    "portainer": ADMIN,
     # VolWeb's Django /admin/ can change any VolWeb password (the Super-admin's
     # tool account included): its own gate, above everyone who uses VolWeb.
     "volweb_admin": SUPERADMIN,

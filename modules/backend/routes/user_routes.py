@@ -29,12 +29,15 @@ def _provision_soon(*names):
     """Make these users' tool accounts now, not at the next full pass (owner
     decision 11, QA A-167): a pass over every user takes minutes and a new user
     met "Not authorized" in every tool meanwhile. Never fails the user write."""
-    try:
-        from services import tool_accounts
-        for name in names:
-            tool_accounts.reconcile_soon(name)
-    except Exception as exc:                # noqa: BLE001
-        print(f"[TOOL-ACCOUNTS] could not queue {names}: {exc}", flush=True)
+    # Switched off 2026-12-06 (owner decision): tools open with their install admin
+    # account (tool_accounts.SHARED_INSTALL_LOGIN), so no per-user account is made.
+    # try:
+    #     from services import tool_accounts
+    #     for name in names:
+    #         tool_accounts.reconcile_soon(name)
+    # except Exception as exc:                # noqa: BLE001
+    #     print(f"[TOOL-ACCOUNTS] could not queue {names}: {exc}", flush=True)
+    return None
 
 
 def _refuse(message, status=403):

@@ -65,6 +65,11 @@ class Reconciler(unittest.TestCase):
         vault._invalidate()
         self.tool = fake()
         ta._providers = {"fake": self.tool}
+        # The per-user path is kept but off on a live box (SHARED_INSTALL_LOGIN,
+        # 2026-12-06); these pin it for when it is switched back on.
+        self._shared = ta.SHARED_INSTALL_LOGIN
+        ta.SHARED_INSTALL_LOGIN = False
+        self.addCleanup(setattr, ta, "SHARED_INSTALL_LOGIN", self._shared)
         self.boss = users.create("tenroot", "h", users.SUPERADMIN, "t", False)
         self.op = users.create("anna", "h", users.OPERATOR, "t", False)
         self.ro = users.create("rita", "h", users.READONLY, "t", False)
@@ -247,6 +252,62 @@ class ToolNames(unittest.TestCase):
         self.assertIsNotNone(users.name_problem("__earlier__"))
         self.assertIsNotNone(users.name_problem("_kobi"))
         self.assertIsNone(users.name_problem("kobi_l"))
+
+
+class SharedInstallLogin(unittest.TestCase):
+    """2026-12-06 (owner decision): every user opens a tool as its install admin
+    account; nobody gets a per-user account, and nothing is made at boot or on
+    user creation."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        os.makedirs(os.path.join(self.dir, "modules", "velociraptor", "secrets"))
+        os.makedirs(os.path.join(self.dir, "modules", "iris", "secrets"))
+        with open(os.path.join(self.dir, "modules", "velociraptor", "secrets", "creds.env"), "w") as f:
+            f.write("VELOX_PASSWORD=velo-pw-123\nVELOX_PASSWORD_2=api-pw\n")
+        with open(os.path.join(self.dir, "modules", "iris", "secrets", "IRIS_ADM_PASSWORD"), "w") as f:
+            f.write("iris-pw-456\n")
+        old = os.environ.get("INTACT_PATH")
+        os.environ["INTACT_PATH"] = self.dir
+        self.addCleanup(lambda: os.environ.__setitem__("INTACT_PATH", old) if old is not None
+                        else os.environ.pop("INTACT_PATH", None))
+        self.assertTrue(ta.SHARED_INSTALL_LOGIN, "the live default")
+
+    def test_install_logins_are_read_from_the_box(self):
+        self.assertEqual(ta.install_login("velociraptor")[1], "velo-pw-123")
+        self.assertEqual(ta.install_login("iris")[1], "iris-pw-456")
+        self.assertIsNone(ta.install_login("nothing"))
+
+    def test_every_user_gets_the_install_login(self):
+        import base64
+        seen = []
+
+        class Prov:
+            def auth_value(self, user, pw):
+                seen.append((user, pw))
+                return "Basic " + base64.b64encode(f"{user}:{pw}".encode()).decode()
+        saved = ta._providers
+        ta._providers = {"velociraptor": Prov(), "iris": Prov()}
+        self.addCleanup(setattr, ta, "_providers", saved)
+        a = ta.auth_value({"username": "anna", "role": users.OPERATOR}, "velociraptor")
+        b = ta.auth_value({"username": "bob", "role": users.ADMIN}, "velociraptor")
+        self.assertEqual(a, b, "one shared account, whoever asks")
+        self.assertEqual(seen[0][1], "velo-pw-123")
+        self.assertIsNone(ta.auth_value({"username": "anna"}, "iris"),
+                          "IRIS signs in by its session (/__intact_sso), not a header")
+
+    def test_nothing_is_created_per_user(self):
+        root = os.path.join(ROOT, "modules", "backend")
+        app_src = open(os.path.join(root, "app.py")).read()
+        self.assertNotRegex(app_src, r"(?m)^\s*_tool_accounts\.start\(\)", "no reconciler at boot")
+        routes = open(os.path.join(root, "routes", "user_routes.py")).read()
+        self.assertNotRegex(routes, r"(?m)^\s*tool_accounts\.reconcile_soon\(", "none on user creation")
+
+    def test_portainer_is_admin_and_up_read_only_gets_no_tool(self):
+        from services import access_policy as ap
+        self.assertEqual(ap.TOOLS["portainer"], users.ADMIN)
+        self.assertTrue(all(r != users.READONLY for r in ap.TOOLS.values()))
 
 
 if __name__ == "__main__":

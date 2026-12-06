@@ -198,12 +198,75 @@ def reconcile_all() -> Dict[str, Dict[str, str]]:
         return result
 
 
+# 2026-12-06 (owner decision): every Intact user opens a tool as that tool's
+# INSTALL admin account -- the login generated at install, in the backend's
+# environment or modules/<m>/secrets/ -- not as a per-user account of their own.
+# The per-user reconciler below is kept but switched off (app.py, user_routes):
+# set SHARED_INSTALL_LOGIN False and uncomment those calls to bring it back.
+# Inside each tool everyone is the same admin; Intact's audit log names who
+# opened which tool, and case restrictions are not enforced inside the tools.
+SHARED_INSTALL_LOGIN = True
+
+
+def _secret_value(module: str, key: str) -> str:
+    """One value from modules/<module>/secrets/: KEY=VALUE in creds.env, else a
+    single-value file named KEY. Empty when absent. Never logged."""
+    import os
+    base = os.path.join(os.environ.get("INTACT_PATH", "/app/workdir"), "modules", module, "secrets")
+    try:
+        with open(os.path.join(base, "creds.env")) as f:
+            for line in f:
+                if line.startswith(key + "="):
+                    return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(base, key)) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def install_login(tool: str):
+    """(user, password) of the tool's install admin account, or None. Timesketch
+    signs in by header with the user name alone (its password is not needed)."""
+    from config import module_admin_user
+    if tool == "kibana":
+        from config import ELASTICSEARCH_CONFIG as c
+        user, pw = c.get("user") or "elastic", c.get("password") or ""
+    elif tool == "timesketch":
+        from config import TIMESKETCH_CONFIG as c
+        user = str(c.get("username") or "").strip()
+        return (user, None) if user else None
+    elif tool == "velociraptor":
+        user, pw = module_admin_user("velociraptor"), _secret_value("velociraptor", "VELOX_PASSWORD")
+    elif tool == "volweb":
+        from services.memory.volweb_client import _volweb_user, _volweb_pass
+        user, pw = _volweb_user(), _volweb_pass()
+    elif tool == "iris":
+        user, pw = module_admin_user("iris"), _secret_value("iris", "IRIS_ADM_PASSWORD")
+    else:
+        return None
+    return (user, pw) if user and pw else None
+
+
 def auth_value(row: dict, tool: str) -> Optional[str]:
     """What nginx injects for this user in this tool, or None (nginx then sends
     no credential at all and the tool shows its own login)."""
     prov = providers().get(tool)
     if prov is None or not row:
         return None
+    if SHARED_INSTALL_LOGIN:
+        # IRIS's header is an API key, which the install password is not: its pages
+        # run on the session /__intact_sso opens (sso_cookies), so no header.
+        if tool == "iris":
+            return None
+        try:
+            login = install_login(tool)
+            return prov.auth_value(*login) if login else None
+        except Exception as exc:            # noqa: BLE001
+            print(f"[TOOL-ACCOUNTS] install login for {tool}: {exc}", flush=True)
+            return None
     try:
         stored = vault.get(row["username"], tool)
         if not stored or stored.get("state") != "ok":
@@ -220,6 +283,9 @@ def sso_cookies(row: dict, tool: str) -> Optional[Dict[str, str]]:
     prov = providers().get(tool)
     if prov is None or not row or not hasattr(prov, "sso_cookies"):
         return None
+    if SHARED_INSTALL_LOGIN:
+        login = install_login(tool)
+        return prov.sso_cookies(*login) if login else None
     stored = vault.get(row["username"], tool)
     if not stored or stored.get("state") != "ok" or not stored.get("password"):
         return None

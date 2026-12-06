@@ -191,7 +191,9 @@
                                         <th class="py-2 px-2">Role</th>
                                         <th class="py-2 px-2">Status</th>
                                         <th class="py-2 px-2">MFA</th>
-                                        <th class="py-2 px-2">Tool accounts</th>
+                                        <!-- Tool accounts column off 2026-12-06: tools open with their install
+                                             admin account for everyone (tool_accounts.SHARED_INSTALL_LOGIN).
+                                        <th class="py-2 px-2">Tool accounts</th> -->
                                         <th class="py-2 px-2">Last login</th>
                                         <th class="py-2 px-2"></th>
                                     </tr>
@@ -230,6 +232,7 @@
                                                 <span x-show="!u.mfa_enabled && mfaRequired(u)" class="text-xs text-yellow-300"
                                                       title="This role must set up two-step login at its next sign-in">· required</span>
                                             </td>
+                                            <!-- Tool accounts cell, off with its column above.
                                             <td class="py-2 px-2 text-xs">
                                                 <template x-for="x in toolsOf(u)" :key="x.tool">
                                                     <div class="whitespace-nowrap" :title="toolTitle(x)">
@@ -237,7 +240,7 @@
                                                         <span :class="toolClass(x)" x-text="toolText(x)"></span>
                                                     </div>
                                                 </template>
-                                            </td>
+                                            </td> -->
                                             <td class="py-2 px-2 text-gray-400 whitespace-nowrap" x-text="when(u.last_login)"></td>
                                             <td class="py-2 px-2 text-right whitespace-nowrap">
                                                 <template x-if="canManage(u)">

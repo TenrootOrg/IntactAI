@@ -41,7 +41,7 @@ window.usersCard = function () {
         this.roles = d.roles || [];
         this.me = d.me || '';
         this.toolTries = 0;
-        this.loadTools();
+        // this.loadTools();   // off 2026-12-06: no per-user tool accounts (Tool accounts column)
         this.loadLocks();
         if (!this.grantable().some(x => x.role === this.addRole)) {
           const g = this.grantable();
