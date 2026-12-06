@@ -160,7 +160,8 @@ class DirectRead(_StoreCase):
         self.assertFalse(issubclass(_base.FetchCancelled, Exception))
 
     def test_what_is_never_read_directly(self):
-        self.assertFalse(_base._direct_ok("Windows.EventLogs.CondensedAccountUsage", None))   # grouped
+        self.assertTrue(_base._direct_ok("Windows.EventLogs.CondensedAccountUsage", None))    # grouped here
+        self.assertFalse(_base._direct_ok("Windows.EventLogs.CondensedAccountUsage", "2026-01-01"))  # date cut
         self.assertFalse(_base._direct_ok("Windows.Hayabusa.Rules", "2026-01-01T00:00:00Z"))  # date cut
         self.assertTrue(_base._direct_ok("Windows.Hayabusa.Rules", None))
         self.assertTrue(_base._direct_ok("Windows.Forensics.SAM/Parsed", "2026-01-01T00:00:00Z"))
@@ -183,6 +184,52 @@ class DirectRead(_StoreCase):
         self.assertTrue(any("A.B on C.2" in m and "Velociraptor query instead" in m for m in logs), logs)
         rows = list(sp.finish()["A.B"])
         self.assertEqual([(1, "H1"), (2, "H1"), (3, "H3")], [(r["i"], r["_hostname"]) for r in rows])
+
+
+class GroupedHere(_StoreCase):
+    """Account usage grouped from the store as the server's GROUP BY groups it."""
+    SRC = "Windows.EventLogs.CondensedAccountUsage"
+
+    def row(self, user, t, desc="d", ip="10.0.0.1"):
+        return {"Computer": "H1", "EventID": 4624, "Description": desc, "DomainName": "D",
+                "UserName": user, "LogonType": 3, "LogonTypeDescription": "Network",
+                "AuthenticationPackageName": "NTLM", "IpAddress": ip, "ClientName": "",
+                "CredentialsUsedFor4648": None, "EventTime": t, "Other": "dropped"}
+
+    def test_groups_counts_and_times(self):
+        rows = [self.row("bob", "2026-01-02T00:00:00Z", "first"), self.row("amy", "2026-01-05T00:00:00Z"),
+                self.row("bob", "2026-01-01T00:00:00Z", "last"), self.row("bob", "2026-01-03T00:00:00Z", "later")]
+        self.store.put(self.SRC, _lines(rows))
+        sp = _base._Spool(self.dest)
+        (n, why), = _base._read_store_files([(CID, FID, "HOST-1")], self.SRC, sp)
+        got = list(sp.finish()[self.SRC])
+        self.assertEqual((2, ""), (n, why))
+        self.assertEqual(["bob", "amy"], [g["UserName"] for g in got])        # first-seen order
+        bob = got[0]
+        self.assertEqual((3, "2026-01-01T00:00:00Z", "2026-01-03T00:00:00Z", "2026-01-01T00:00:00Z"),
+                         (bob["Count"], bob["FirstSeen"], bob["LastSeen"], bob["EventTime"]))
+        self.assertEqual("later", bob["Description"])                         # the last row's, as VQL
+        self.assertNotIn("Other", bob)
+        self.assertEqual((CID, "HOST-1"), (bob["_client_id"], bob["_hostname"]))
+
+    def test_a_bad_row_sends_the_host_to_the_query(self):
+        self.store.put(self.SRC, _lines([self.row("bob", "t")]) + b"{oops\n")
+        sp = _base._Spool(self.dest)
+        (n, why), = _base._read_store_files([(CID, FID, "HOST-1")], self.SRC, sp)
+        self.assertIsNone(n)
+        self.assertIn("failed", why)
+        self.assertEqual({}, sp.finish())
+
+    def test_the_spec_matches_the_servers_query(self):
+        for base, (keys, cols, tcol) in _base._GROUPED_SPEC.items():
+            vql = _base._GROUPED_SOURCES[base]
+            group_by = vql.split("GROUP BY", 1)[1]
+            self.assertEqual(set(keys), {k.strip() for k in group_by.split(",")})
+            select = vql.split("FROM", 1)[0]
+            for c in cols:
+                self.assertIn(c, select)
+            self.assertIn(f"min(item={tcol}) AS FirstSeen", vql)
+            self.assertIn(f"max(item={tcol}) AS LastSeen", vql)
 
 
 class StoreDir(unittest.TestCase):
@@ -261,9 +308,13 @@ class Progress(unittest.TestCase):
         self.assertEqual(n, len(logs), "the heartbeat stops with the source")
 
     def test_how_each_source_is_read_is_named(self):
+        au = "Windows.EventLogs.CondensedAccountUsage"
         with mock.patch.object(_base, "_store_dir", lambda: "/var."):
-            self.assertIn("grouped on the Velociraptor server",
-                          _base._how("Windows.EventLogs.CondensedAccountUsage", None))
+            self.assertIn("grouped here", _base._how(au, None))
+            self.assertIn("grouped on the Velociraptor server", _base._how(au, "2026-01-01"))
+        with mock.patch.object(_base, "_store_dir", lambda: None):
+            self.assertIn("grouped on the Velociraptor server", _base._how(au, None))
+        with mock.patch.object(_base, "_store_dir", lambda: "/var."):
             self.assertIn("Collect-from", _base._how("Windows.Hayabusa.Rules", "2026-01-01"))
             self.assertEqual("straight from Velociraptor's store", _base._how("Windows.Hayabusa.Rules", None))
         with mock.patch.object(_base, "_store_dir", lambda: None):

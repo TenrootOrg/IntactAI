@@ -1194,7 +1194,9 @@ def _direct_path(client_id, flow_id, source):
 def _direct_ok(source, since):
     """True when the stored rows are exactly what the VQL read would send."""
     base = str(source or "").split("/")[0].lower()
-    return base not in _GROUPED_SOURCES and not (since and base in _READBACK_TIME_COLUMNS)
+    if base in _GROUPED_SOURCES and base not in _GROUPED_SPEC:
+        return False
+    return not (since and base in _READBACK_TIME_COLUMNS)
 
 
 # One `docker exec` reads every file of a source in turn (per file it was ~0.2 s, about
@@ -1218,6 +1220,7 @@ def _read_store_files(items, source, spool, limit=None, stop=None, done=None):
         return out
     if stop is not None and stop():
         raise FetchCancelled()
+    spec = _GROUPED_SPEC.get(str(source or "").split("/")[0].lower())
     proc = subprocess.Popen(["docker", "exec", _VELO_CONTAINER, "sh", "-c", _CAT_ALL, "sh",
                              *[p for _, p in todo]],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=1 << 20)
@@ -1226,7 +1229,8 @@ def _read_store_files(items, source, spool, limit=None, stop=None, done=None):
     def begin():
         i = todo[k][0]
         return {"i": i, "mark": spool.mark(source), "n": 0, "batch": [], "bad": "", "full": False,
-                "cid": items[i][0], "host": items[i][2]}
+                "cid": items[i][0], "host": items[i][2], "seen": 0,
+                "grp": _Grouper(spec) if spec else None}
 
     def flush(st):
         if st["batch"] and not st["bad"]:
@@ -1245,6 +1249,13 @@ def _read_store_files(items, source, spool, limit=None, stop=None, done=None):
                 # written, and source() does not return it either.
                 flush(cur)
                 rc = line[end + len(_END):].strip()
+                if cur["grp"] is not None and not cur["bad"] and rc == b"0":
+                    try:
+                        rows = cur["grp"].rows()
+                        cur["n"] += spool.add(source, rows[:limit] if limit else rows,
+                                              cur["cid"], cur["host"])
+                    except Exception as e:  # noqa: BLE001
+                        cur["bad"] = f"grouping its stored rows failed ({e})"
                 if not cur["bad"] and rc != b"0":
                     cur["bad"] = f"its stored rows could not be read directly (exit {rc.decode(errors='replace')})"
                 if cur["bad"]:
@@ -1264,6 +1275,15 @@ def _read_store_files(items, source, spool, limit=None, stop=None, done=None):
                 continue
             line = line.strip()
             if not line:
+                continue
+            if cur["grp"] is not None:
+                try:
+                    cur["grp"].add(json.loads(line))
+                except Exception as e:  # noqa: BLE001 -- an odd row: VQL reads this flow
+                    cur["bad"] = f"reading its stored rows directly failed ({e})"
+                cur["seen"] += 1
+                if stop is not None and cur["seen"] % 5000 == 0 and stop():
+                    raise FetchCancelled()
                 continue
             if limit is not None and cur["n"] + len(cur["batch"]) >= limit:
                 cur["full"] = True        # the rest of this file is read past, not kept
@@ -1406,9 +1426,11 @@ class _Progress:
 def _how(source, since):
     """How one source is read, said in the run log before it starts."""
     base = str(source or "").split("/")[0].lower()
-    if base in _GROUPED_SOURCES:
+    if base in _GROUPED_SOURCES and not (_store_dir() and _direct_ok(source, since)):
         return ("grouped on the Velociraptor server, one row per logon group; on hosts with "
                 "large logs this takes minutes and nothing arrives until a host is done")
+    if base in _GROUPED_SOURCES:
+        return "straight from Velociraptor's store, grouped here, one row per logon group"
     if since and base in _READBACK_TIME_COLUMNS:
         return "through a Velociraptor query, from the case's Collect-from date on"
     if _store_dir():
@@ -1429,6 +1451,51 @@ _GROUPED_SOURCES = {
         "FROM {src} GROUP BY Computer, EventID, DomainName, UserName, LogonType, "
         "AuthenticationPackageName, IpAddress, ClientName, CredentialsUsedFor4648"),
 }
+
+
+# The same grouping done here, on rows read straight from the store: (the GROUP BY
+# keys, the columns kept, the time column). Velociraptor groups at ~2-3 MB/s on one
+# core -- account usage was 13 of a 69-host upload's 16 minutes of read-back
+# (2026-12-06); here it is a JSON parse per row. Same rows, same order, same values
+# as the query, checked on that upload. Must match _GROUPED_SOURCES (a test reads
+# both). A plain column keeps the value of the group's LAST row, as VQL's GROUP BY.
+_GROUPED_SPEC = {
+    "windows.eventlogs.condensedaccountusage": (
+        ("Computer", "EventID", "DomainName", "UserName", "LogonType", "AuthenticationPackageName",
+         "IpAddress", "ClientName", "CredentialsUsedFor4648"),
+        ("Computer", "EventID", "Description", "DomainName", "UserName", "LogonType",
+         "LogonTypeDescription", "AuthenticationPackageName", "IpAddress", "ClientName",
+         "CredentialsUsedFor4648"),
+        "EventTime"),
+}
+
+
+class _Grouper:
+    """One file's rows grouped as _GROUPED_SOURCES groups them on the server: groups
+    in first-seen order, FirstSeen/LastSeen the min/max of the time column, Count,
+    and EventTime = FirstSeen."""
+
+    def __init__(self, spec):
+        self.keys, self.cols, self.tcol = spec
+        self.groups = {}
+
+    def add(self, r):
+        k = json.dumps([r.get(x) for x in self.keys], sort_keys=True, default=str)
+        t = r.get(self.tcol)
+        g = self.groups.get(k)
+        if g is None:
+            g = self.groups[k] = dict({c: r.get(c) for c in self.cols},
+                                      FirstSeen=t, LastSeen=t, Count=0)
+        else:
+            for c in self.cols:
+                g[c] = r.get(c)
+            if t is not None:
+                g["FirstSeen"] = t if g["FirstSeen"] is None else min(g["FirstSeen"], t)
+                g["LastSeen"] = t if g["LastSeen"] is None else max(g["LastSeen"], t)
+        g["Count"] += 1
+
+    def rows(self):
+        return [dict(g, EventTime=g["FirstSeen"]) for g in self.groups.values()]
 
 
 # Event sources whose rows before the case's "Collect from" date are left in
@@ -2053,7 +2120,9 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
 
             fetched = {}                 # (client_id, flow_id, source) -> rows
             if spool is not None:
+                # grouped sources write a few KB per host: not counted
                 _check_disk(run_id, spool, [p for s in wanted if _direct_ok(s, since)
+                                            and s.split("/")[0].lower() not in _GROUPED_SOURCES
                                             for f in flows if s in flow_sources[f]
                                             for p in [_direct_path(f[0], f[1], s)] if p])
             for _done, source_name in enumerate(wanted, 1):
