@@ -23,6 +23,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
@@ -79,6 +80,18 @@ _flask.send_file = lambda *a, **k: None
 _flask.Response = object
 _flask.after_this_request = lambda fn: fn
 _flask.jsonify = lambda body=None, **k: body if body is not None else k
+
+
+class _Resp:
+    def __init__(self, body="", status=200, location=None):
+        self.body, self.status, self.location, self.headers, self.cookies = body, status, location, {}, {}
+
+    def set_cookie(self, name, value, **kw):
+        self.cookies[name] = (value, kw)
+
+
+_flask.make_response = lambda body, status=200: _Resp(body, status)
+_flask.redirect = lambda location, code=302: _Resp("", code, location)
 _flask.request = REQUEST
 _flask.session = SESSION
 sys.modules["flask"] = _flask
@@ -678,6 +691,37 @@ class Roles(Base):
         REQUEST.args = {}
         SESSION.clear()
         self.assertEqual(call(routes.auth_verify)[1], 401)
+
+    def test_a_tools_own_session_is_for_this_sessions_user_only(self):
+        # IRIS's /__intact_sso (auth_routes.auth_tool_sso): the account is picked by
+        # the dashboard session, the redirect stays on the tool, and IRIS's cookie
+        # comes with a short marker that stops nginx looping through it.
+        from services import tool_accounts
+        self.make("op", users.OPERATOR)
+        self.make("ro", users.READONLY)
+        REQUEST.host = "box:8444"
+        seen = []
+        fake = lambda row, tool: seen.append((row["username"], tool)) or {"session": "iris-sess"}
+        with mock.patch.object(tool_accounts, "sso_cookies", fake):
+            SESSION.clear()
+            REQUEST.args = {"tool": "iris"}
+            r = routes.auth_tool_sso()
+            self.assertEqual((302, "https://box/login.html?reason=expired"), (r.status, r.location))
+            self.login("ro", STRONG)
+            self.assertEqual(403, routes.auth_tool_sso()[1])
+            self.login("op", STRONG)
+            for nxt, where in (("/case?cid=3", "/case?cid=3"), ("//evil.example/x", "/"),
+                               ("https://evil.example/", "/"), ("/\\evil", "/"), (None, "/")):
+                REQUEST.args = {"tool": "iris", **({"next": nxt} if nxt else {})}
+                r = routes.auth_tool_sso()
+                self.assertEqual((302, where), (r.status, r.location), nxt)
+            self.assertEqual("iris-sess", r.cookies["session"][0])
+            self.assertTrue(r.cookies["session"][1]["secure"] and r.cookies["session"][1]["httponly"])
+            self.assertEqual(20, r.cookies["intact_sso_iris"][1]["max_age"])
+        self.assertEqual({("op", "iris")}, set(seen))
+        with mock.patch.object(tool_accounts, "sso_cookies", side_effect=RuntimeError("down")):
+            self.assertEqual(502, routes.auth_tool_sso().status)       # a page, never a loop
+        REQUEST.args = {}
 
     def test_tool_writes_from_another_origin_are_refused(self):
         self.make("op", users.OPERATOR)

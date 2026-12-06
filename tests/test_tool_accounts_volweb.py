@@ -42,6 +42,10 @@ class VolwebProvider(unittest.TestCase):
         p = mock.patch.object(volweb.subprocess, "run", self.run)
         p.start()
         self.addCleanup(p.stop)
+        # ensure() logs in once (the token up front); a test that cares patches it itself
+        q = mock.patch.object(volweb.requests, "post", mock.Mock(return_value=resp()))
+        q.start()
+        self.addCleanup(q.stop)
 
     def test_roles(self):
         for r in ("superadmin", "admin", "operator"):
@@ -84,6 +88,15 @@ class VolwebProvider(unittest.TestCase):
         with mock.patch.object(volweb.requests, "post", post):
             volweb.auth_value("anna", "pw1")
             self.assertEqual(volweb.auth_value("anna", "pw2"), "Bearer b")
+
+    def test_the_token_is_ready_before_the_first_click(self):
+        # Right after a restart the first click's login timed out on a busy backend
+        # and VolWeb showed its own login page (2026-12-06).
+        post = mock.Mock(return_value=resp(access="warm"))
+        with mock.patch.object(volweb.requests, "post", post):
+            volweb.ensure("anna", SECRET, "superuser", set_password=False)
+            self.assertEqual("Bearer warm", volweb.auth_value("anna", SECRET))
+        self.assertEqual(1, post.call_count)
 
     def test_failure_is_remembered_briefly(self):
         # VolWeb down: one failed login per FAIL_TTL, not one 3 s wait per request.

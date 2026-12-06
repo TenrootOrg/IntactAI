@@ -58,7 +58,7 @@ from typing import Dict, Optional
 from services import users
 from services.tool_accounts import vault
 
-PROVIDER_MODULES = ("kibana", "velociraptor", "timesketch", "volweb")
+PROVIDER_MODULES = ("kibana", "velociraptor", "timesketch", "volweb", "iris")
 NIGHTLY_SECONDS = 24 * 3600
 # After a pass with errors (a tool still starting after a reboot or an upgrade,
 # which recreates the backend minutes before the tools come back): retry soon,
@@ -212,6 +212,18 @@ def auth_value(row: dict, tool: str) -> Optional[str]:
     except Exception as exc:                # noqa: BLE001
         print(f"[TOOL-ACCOUNTS] auth value {tool} / {row['username']}: {exc}", flush=True)
         return None
+
+
+def sso_cookies(row: dict, tool: str) -> Optional[Dict[str, str]]:
+    """The tool's own session cookies for this user (providers with sso_cookies(),
+    see routes/auth_routes.auth_tool_sso), or None."""
+    prov = providers().get(tool)
+    if prov is None or not row or not hasattr(prov, "sso_cookies"):
+        return None
+    stored = vault.get(row["username"], tool)
+    if not stored or stored.get("state") != "ok" or not stored.get("password"):
+        return None
+    return prov.sso_cookies(stored["tool_user"], stored["password"])
 
 
 def status() -> dict:

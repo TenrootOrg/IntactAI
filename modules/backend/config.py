@@ -55,6 +55,7 @@ _ADMIN_USER = {
     # module: (env key, fresh-install default)
     'velociraptor': ('VELOX_USER', 'admin'),
     'volweb': ('VOLWEB_USER', 'admin'),
+    'iris': ('IRIS_ADM_USERNAME', 'administrator'),
 }
 
 

@@ -1340,6 +1340,9 @@ EXEMPT_PATHS = frozenset({
     '/api/auth/setup',
     '/api/auth/logout',
     '/api/auth/verify',
+    # A tool's own session (auth_routes.auth_tool_sso): the same checks as verify,
+    # answered with a redirect to the dashboard login, not the gate's JSON 401.
+    '/api/auth/tool_sso',
     '/api/health',
     # tusd (a separate container) posts upload lifecycle hooks here — see
     # -hooks-http in modules/backend/docker-compose.yaml. Not reachable from a

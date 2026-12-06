@@ -35,7 +35,7 @@ HTTP_TIMEOUT = 3            # nginx's auth_request waits on this
 EXEC_TIMEOUT = 60
 # A failed login is remembered this long: with VolWeb down, every VolWeb request's
 # auth_request would otherwise wait HTTP_TIMEOUT for the same failure.
-FAIL_TTL = 30
+FAIL_TTL = 10
 
 _cache: Dict[str, Tuple[str, str, float]] = {}   # tool_user -> (password, token, expires)
 _cache_lock = threading.Lock()
@@ -94,6 +94,11 @@ print('VW_OK')
 def ensure(tool_user: str, password: str, role: str, set_password: bool = True) -> None:
     _shell(_ENSURE, user=tool_user, password=password, role=role,
            setpw="1" if set_password else "0")
+    # The token now, not on the user's first click: right after a backend restart
+    # that click waited on a busy backend, the login timed out, nginx sent no
+    # credential and the SPA dropped to its own login page (2026-12-06).
+    forget(tool_user)
+    auth_value(tool_user, password)
 
 
 def disable(tool_user: str) -> None:

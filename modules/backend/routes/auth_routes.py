@@ -668,6 +668,47 @@ def auth_verify():
     return '', 200, who
 
 
+@auth_bp.route('/api/auth/tool_sso', methods=['GET'])
+def auth_tool_sso():
+    """A tool's own session, for a tool whose pages need more than the injected
+    credential (IRIS: tool_accounts/iris.py). nginx sends the tool's /__intact_sso
+    here; the user is THIS request's dashboard session, never a header, so nothing
+    a browser can forge picks the account. Same gate as auth_verify. Answers a 302
+    to `next` (a path on the tool) carrying the tool's session cookie."""
+    from flask import make_response, redirect
+    tool = request.args.get('tool') or ''
+    if (auth.evaluate_session(session) != auth.SESSION_OK or auth.must_change(session)
+            or auth.must_enroll(users.get(session.get('uid')))):
+        return redirect('https://' + request.host.split(':')[0] + '/login.html?reason=expired')
+    if not auth.tool_allowed(session, tool):
+        return 'Your role cannot open this tool.', 403
+    from services import tool_accounts
+    try:
+        cookies = tool_accounts.sso_cookies(users.get(session.get('uid')), tool)
+    except Exception as exc:            # noqa: BLE001 -- shown, never a redirect loop
+        print(f"[TOOL-SSO] {tool} / {session.get('user')}: {exc}", flush=True)
+        cookies = None
+    if not cookies:
+        resp = make_response('<!doctype html><title>Could not sign in</title><p>Intact.AI could '
+                             'not sign you in to this tool just now. Wait a minute and open it '
+                             'again from the dashboard; Settings ▸ Users shows its account.', 502)
+        resp.headers['Cache-Control'] = 'no-store'
+        return resp
+    nxt = request.args.get('next') or '/'
+    # Only a path on the tool itself: never another host (//x, /\x) or a scheme.
+    if not nxt.startswith('/') or nxt.startswith('//') or '\\' in nxt:
+        nxt = '/'
+    resp = redirect(nxt)
+    for name, value in cookies.items():
+        resp.set_cookie(name, value, path='/', secure=True, httponly=True, samesite='Lax')
+    # nginx sends IRIS's GET /login here only without this: a session the tool did
+    # not keep shows its own form instead of looping through here.
+    resp.set_cookie(f'intact_sso_{tool}', '1', max_age=20, path='/', secure=True,
+                    httponly=True, samesite='Lax')
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
 def _humanize(seconds: int) -> str:
     minutes = max(1, int(round(seconds / 60.0)))
     if minutes < 60:

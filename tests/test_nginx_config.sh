@@ -94,6 +94,12 @@ test_every_proxied_tool_is_gated() {
     for port in 9444 8444 5443; do
         assert_contains "$(_server_block "listen ${port} ssl")" 'proxy_set_header Upgrade $http_upgrade;' "${port} passes WebSocket upgrades"
     done
+    # Signed in as the dashboard user: the tool's own credential, from the verify.
+    for port in 8444 8002; do
+        blk="$(_server_block "listen ${port} ssl")"
+        assert_contains "$blk" 'auth_request_set $intact_auth $upstream_http_x_intact_auth;' "${port} takes the user's tool credential"
+        assert_contains "$blk" 'proxy_set_header Authorization $intact_tool_authz;' "${port} injects it"
+    done
     assert_contains "$(_server_block "listen 5602 ssl")" 'proxy_pass https://$kibana_upstream$request_uri;' "5602 proxies Kibana at its root"
     assert_contains "$(_server_block "listen 5602 ssl")" '"intact_kibana:5601"' "5602 proxies to Kibana"
     assert_contains "$(_server_block "listen 9444 ssl")" 'proxy_pass https://$portainer_upstream$request_uri;' "9444 proxies Portainer at its root"

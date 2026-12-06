@@ -13,7 +13,9 @@ window.services = {
     // loadServicePorts() picks the real ones up after login.
     timesketch: { port: 5443, protocol: 'https' },
     kibana: { port: 5602, protocol: 'https' },
-    iris: { port: 8444, protocol: 'https' },
+    // /__intact_sso (nginx -> backend) signs IRIS in through its own form: its pages
+    // need IRIS's session, not just the key nginx injects.
+    iris: { port: 8444, protocol: 'https', entry: '__intact_sso' },
     portainer: { port: 9444, protocol: 'https' },
     // /__intact_sso (nginx) primes VolWeb's SPA so it skips its own login: nginx
     // signs every VolWeb request in as the dashboard user.
