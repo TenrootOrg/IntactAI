@@ -9,6 +9,40 @@ IRIS, Timesketch, Portainer and VolWeb ports, and IRIS's own copy. The
 Velociraptor agent port (8000) is not affected. It has its own CA, and
 changing that CA would disconnect every deployed agent.
 
+## In a real organisation
+
+The examples use an organisation called **sample_org** with its own Windows
+CA (AD Certificate Services) and domain-joined PCs. That is the usual case:
+public CAs do not issue certificates for internal names or private
+addresses, so the certificate comes from the organisation's own CA. DNS names
+cannot contain `_`, so its domain is written `sample-org.local`.
+
+1. **Pick the name.** sample_org's IT gives the box a DNS name, for example
+   `intact.sample-org.local`, and creates its DNS record. Use a name, not the
+   IP. If the box's address changes later, only the DNS record changes and
+   the certificate stays valid.
+2. **Get the certificate from sample_org's CA.** Either create a request on
+   the box and have their CA admin sign it with a Web Server template (see
+   [Getting a certificate from your CA](#getting-a-certificate-from-your-ca)),
+   or receive a `.pfx` from the CA admin (see
+   [If you received a PFX / .p12 file](#if-you-received-a-pfx--p12-file)).
+3. **Install it on the box** with `install-cert.sh` (see [Install](#install)).
+   The web UIs are unavailable for about a minute, once.
+4. **Users' PCs: usually nothing to do.** sample_org's domain-joined PCs
+   already trust its root CA, because Active Directory or Group Policy hands
+   it out. Analysts open `https://intact.sample-org.local` and see the
+   padlock. Importing the root by hand is only for PCs outside the domain,
+   such as an external consultant's laptop (see
+   [Make users' PCs trust it](#make-users-pcs-trust-it)).
+5. **Renew before it expires.** Internal certificates typically last one to
+   two years. When one expires, every browser warns again. `install-cert.sh`
+   warns within 30 days of expiry, but only when someone runs it, so put the
+   date in sample_org's calendar. Renewing repeats steps 2 and 3.
+
+What to ask sample_org for, in one line: *"A Web Server certificate for
+`intact.sample-org.local` from your internal CA (a PFX is fine). Your domain
+PCs already trust it."*
+
 ## What you need
 
 - **The certificate in PEM format**, with the full chain: your certificate
@@ -30,13 +64,13 @@ listed as an IP entry, not a DNS entry.
 
 Each site does this differently. A common path is to create the key and a
 request (CSR) on the box, have the CA sign it, and install the result. The
-examples use `ir.example.local` and `10.0.0.50`. Put in your own names and
+examples use `intact.sample-org.local` and `10.0.0.50`. Put in your own names and
 every address users will type.
 
 ```bash
 openssl req -new -newkey rsa:2048 -nodes -keyout key.pem -out intact.csr \
-  -subj "/CN=ir.example.local" \
-  -addext "subjectAltName=DNS:ir.example.local,IP:10.0.0.50" \
+  -subj "/CN=intact.sample-org.local" \
+  -addext "subjectAltName=DNS:intact.sample-org.local,IP:10.0.0.50" \
   -addext "extendedKeyUsage=serverAuth"
 chmod 600 key.pem
 ```
@@ -193,7 +227,7 @@ Click "Not secure" > Certificate details. The error says what is wrong:
 
 - **The name does not match** (`NET::ERR_CERT_COMMON_NAME_INVALID`): the
   address in the browser is not in the subjectAltName. Example: the
-  certificate lists `10.0.0.50` and the user typed `ir.example.local`, or
+  certificate lists `10.0.0.50` and the user typed `intact.sample-org.local`, or
   the reverse. Browse by a listed name, or reissue with every name.
 - **The authority is not trusted** (`NET::ERR_CERT_AUTHORITY_INVALID`): the PC
   does not trust the root. Check the store as above. An elevated PowerShell
