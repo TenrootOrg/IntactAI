@@ -341,7 +341,9 @@ def auth_login():
             auth.audit('account_slowed', request, username_value=user)
         if lock_seconds:
             auth.audit('locked', request, username_value=user,
-                       locked_for_seconds=lock_seconds)
+                       locked_for_seconds=lock_seconds,
+                       failures=auth.failures_for(client, key) or None,
+                       locked_from=client)
             return jsonify({
                 'success': False,
                 'error': 'locked',

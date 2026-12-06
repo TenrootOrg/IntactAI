@@ -225,7 +225,7 @@ class StoreAndAck(Base):
         super().setUp()
         self.forwarded = []
         self._orig = audit_forward.forward_alert
-        audit_forward.forward_alert = self.forwarded.append
+        audit_forward.forward_alert = lambda alert, source=None: self.forwarded.append(alert)
 
     def tearDown(self):
         audit_forward.forward_alert = self._orig

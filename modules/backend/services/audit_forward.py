@@ -44,7 +44,7 @@ DEFAULTS = {"enabled": False, "protocol": "udp", "host": "", "port": 514,
 
 # Audit events a SOC wants to see stand out (syslog severity 5 = notice);
 # everything else is 6 = informational.
-_NOTICE_EVENTS = {"login_failed", "locked", "login_blocked", "denied", "reauth_failed",
+_NOTICE_EVENTS = {"login_failed", "locked", "login_blocked", "denied", "token_denied", "reauth_failed",
                   "setup_rejected", "setup_failed", "password_change_failed",
                   "superadmin_transfer_failed"}
 ALERT_SEVERITY = {"high": 3, "medium": 4, "low": 5}     # err / warning / notice
@@ -196,13 +196,26 @@ def frame(data, protocol):
     return (str(len(data)).encode() + b" " + data) if protocol == "tcp" else data
 
 
+# Sent as warning: a lockout (or a sign-in refused while locked) is what a SOC
+# watches for brute force; failures alone are notice.
+_WARNING_EVENTS = {"locked", "login_blocked"}
+
+
 def _entry_message(entry, facility):
-    sev = 5 if entry.get("event") in _NOTICE_EVENTS else 6
+    ev = entry.get("event")
+    sev = 4 if ev in _WARNING_EVENTS else 5 if ev in _NOTICE_EVENTS else 6
     return format_message(entry, entry.get("event"), sev, facility, entry.get("ts"))
 
 
-def alert_message(alert, facility):
-    body = dict(alert, type="security_alert")
+def alert_message(alert, facility, source=None):
+    # The line that raised it: where from, as whom, and its hash in the chained
+    # log -- an alert alone said only what, not from where (2026-12-06).
+    src = source or {}
+    body = dict(alert, type="security_alert", category="Security", action=alert.get("text"),
+                result="alert", **{k: src[k] for k in ("ip", "actor_role", "user_agent", "session")
+                                   if src.get(k) is not None})
+    if src.get("hash"):
+        body["source_event"], body["source_hash"] = src.get("event"), src["hash"]
     return format_message(body, "alert", ALERT_SEVERITY.get(alert.get("severity"), 4),
                           facility, alert.get("ts"))
 
@@ -231,10 +244,11 @@ def sink(entry):
         pass
 
 
-def forward_alert(alert):
-    """Called by services.security_alerts when an alert is raised. Never raises."""
+def forward_alert(alert, source=None):
+    """Called by services.security_alerts when an alert is raised, with the audit
+    entry that raised it. Never raises."""
     try:
-        _enqueue(lambda fac: alert_message(alert, fac))
+        _enqueue(lambda fac: alert_message(alert, fac, source))
     except Exception:                           # noqa: BLE001
         pass
 

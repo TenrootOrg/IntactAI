@@ -215,7 +215,8 @@ def describe(e):
         cat, act = e.get("category") or category(e.get("endpoint")), e.get("action") or label(e.get("endpoint"))
     else:
         cat, act = EVENTS.get(ev, ("Other", (ev or "?").replace("_", " ").capitalize()))
-    res = e.get("result") or ("refused" if ev in ("denied", "token_denied", "login_blocked", "setup_rejected")
+    res = e.get("result") or ("locked" if ev == "locked" else "slowed" if ev == "account_slowed"
+                              else "refused" if ev in ("denied", "token_denied", "login_blocked", "setup_rejected")
                               else "failed" if ev and ev.endswith("_failed") else "done")
     details = {k: v for k, v in e.items() if k not in (
         "ts", "event", "user", "actor_role", "ip", "user_agent", "prev", "hash", "category", "action",

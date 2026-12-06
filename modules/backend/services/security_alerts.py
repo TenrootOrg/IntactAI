@@ -220,7 +220,7 @@ def sink(entry):
             alert = _store(kind, severity, user, detail)
             print(f"[SECURITY-ALERT] {severity}: {alert['text']}", flush=True)
             from services import audit_forward
-            audit_forward.forward_alert(alert)
+            audit_forward.forward_alert(alert, entry)
     except Exception as exc:                    # noqa: BLE001 -- see AUDIT_SINKS
         print(f"[SECURITY-ALERT] Could not record an alert: {exc}", flush=True)
 

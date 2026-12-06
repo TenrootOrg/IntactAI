@@ -768,6 +768,17 @@ def lock_duration_minutes(strikes: int) -> int:
     return min(minutes, LOCKOUT_CAP_MINUTES)
 
 
+# Sign-in events about the account typed: its name is also the line's target.
+_SELF_TARGET_EVENTS = frozenset({"login_failed", "locked", "login_blocked", "account_slowed",
+                                 "directory_login_failed", "reauth_failed"})
+
+
+def failures_for(client: str, user: Optional[str] = None) -> int:
+    """Failed sign-ins counted for `user` from `client` (for the audit line)."""
+    with _attempt_lock:
+        return int((_clients.get(lock_key(client, user)) or {}).get("failed") or 0)
+
+
 def register_failure(client: str, user: Optional[str] = None) -> int:
     """Count one failed attempt at `user` from `client`. Returns the lock
     duration in seconds if this attempt locked the pair or the whole address,
@@ -1163,6 +1174,9 @@ def start_session(session, row: dict) -> None:
     session.permanent = True
     now = time.time()
     session["uid"] = row["id"]
+    # An opaque id for this sign-in, written on every audit line it causes, so a
+    # SIEM can follow one session. Random, never derived from the cookie.
+    session["sid"] = os.urandom(8).hex()
     session["user"] = row["username"]
     session["gen"] = _session_gen(row)
     session["iat"] = now
@@ -1713,9 +1727,24 @@ def audit(event: str, request=None, username_value: str = None, **extra) -> None
             row = users.get(_sess.get("uid")) if _sess.get("uid") else None
             if row and "actor_role" not in extra:
                 entry["actor_role"] = row["role"]
+            if _sess.get("sid") and "session" not in extra:
+                entry["session"] = _sess.get("sid")
         except Exception:
             pass
     entry.update({k: (v[:2000] if isinstance(v, str) else v) for k, v in extra.items()})
+    # The same category / action / result / target the Audit log page shows, on the
+    # line itself: a SIEM reading the forwarded copy saw a bare "locked" with
+    # nothing saying who was blocked (2026-12-06).
+    try:
+        from services import audit_trail
+        if event not in ("action", "read"):
+            d = audit_trail.describe(entry)
+            for k in ("category", "action", "result"):
+                entry.setdefault(k, d[k])
+            if event in _SELF_TARGET_EVENTS and entry.get("user"):
+                entry.setdefault("target", entry["user"])
+    except Exception:
+        pass
 
     try:
         with _audit_lock:
