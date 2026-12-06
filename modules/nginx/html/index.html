@@ -6,7 +6,7 @@
     <title>TenRoot Intact.AI</title>
     <link rel="icon" type="image/png" href="img/tenroot-logo.png">
     <!-- Local scripts - no CDN dependencies -->
-    <link rel="stylesheet" href="css/tailwind.css?v=11">
+    <link rel="stylesheet" href="css/tailwind.css?v=12">
     <!-- Alpine is started by js/bootstrap/partial-loader.js AFTER partials are
          injected (not auto-started here), so it walks the fully-assembled DOM. -->
     <link rel="stylesheet" href="css/styles.css?v=13">
@@ -340,8 +340,8 @@
                     <button x-show="me && me.mfa_enabled && !me.mfa_required" type="button" role="menuitem"
                             @click="open = false; IntactAccess.mfaOff()"
                             class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Turn off two-step login</button>
-                    <!-- Every role: below Admin the dialog lists and revokes only the user's own (G-033). -->
-                    <button type="button" role="menuitem" @click="open = false; IntactApiTokens.open()" class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">My API tokens</button>
+                    <!-- API tokens are not in this menu (2026-12-06): they are for wiring up a
+                         SIEM/SOAR or script, an Admin job, so they live in Settings -> Security only. -->
                     <button type="button" role="menuitem" @click="IntactAccess.logout()"
                             class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Log out</button>
                 </div>
@@ -677,8 +677,8 @@
     <!-- MUST be last: injects partials/*.html then starts Alpine over the full DOM. -->
     <script src="js/components/users-card.js?v=6"></script>
     <script src="js/components/api-tokens.js?v=3"></script>
-    <script src="js/components/security-panel.js?v=5"></script>
-    <script src="js/bootstrap/partial-loader.js?v=349"></script>
+    <script src="js/components/security-panel.js?v=6"></script>
+    <script src="js/bootstrap/partial-loader.js?v=350"></script>
 
     <!-- ======================================================================
          Workflow Log Viewer Modal (body-level placement).
