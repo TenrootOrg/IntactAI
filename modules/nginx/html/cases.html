@@ -2324,9 +2324,13 @@ function regenReport(id, force){
      if(r && r.status==='offline'){
        // Already written, synchronously. Nothing is generating; just show it.
        if(!backgroundRefresh(id, null)) pollReportGen(id);
+       // Why, in the operator's words: turned off, not set up, or set up but unreachable.
+       const code = (r.llm && r.llm.code) || '';
+       const why = code==='ai_off' ? 'The AI model is turned off (Settings ▸ Agentic)'
+                 : (code && code!=='ok') ? 'No AI model is set up' : 'No AI model is reachable';
        toast(r.kept_ai_report
-         ? 'No AI model is reachable, so your AI report was kept. The note above the report says why.'
-         : 'No AI model is reachable. The report was generated offline from the case evidence.');
+         ? why+', so your AI report was kept. The note above the report says why.'
+         : why+'. The report was written offline from the case evidence.');
        return;
      }
      if(r && r.busy){ toast(`A report is already being generated${r.by&&r.by!=='system'?' by '+r.by:''}. It will appear here when it is ready.`); }

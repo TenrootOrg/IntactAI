@@ -1123,6 +1123,18 @@
                         <h3 class="text-lg font-semibold text-white">AI model — chat, report &amp; investigations</h3>
                         <p class="text-xs text-gray-500 mb-4">The model that writes the case chat, the report and investigations.</p>
 
+                        <!-- Off by default: nothing is sent to a model until this is ticked.
+                             Unticked keeps the settings below; chat and reports then use the
+                             case data alone. Test connection still works, to try a key first. -->
+                        <label class="flex items-center gap-2 text-sm text-white mb-1">
+                            <input type="checkbox" x-model="$store.settings.config.agentic.ai_enabled"
+                                   class="w-4 h-4 rounded bg-gray-700 border-gray-600 text-blue-500">
+                            Enable the AI model
+                        </label>
+                        <p class="text-xs text-gray-500 mb-4" x-show="!$store.settings.config.agentic.ai_enabled">
+                            Off: nothing is sent to any model. Reports and chat use the case data alone.
+                        </p>
+
                         <div class="mb-4">
                             <label class="block text-sm text-gray-400 mb-1">Mode</label>
                             <select x-model="$store.settings.config.agentic.llm_mode" class="w-full bg-gray-900 text-white border border-gray-700 rounded px-3 py-2 text-sm">

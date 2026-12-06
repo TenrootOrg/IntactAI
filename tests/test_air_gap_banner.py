@@ -27,7 +27,7 @@ def _messages():
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Name) and t.id in (
-                    "LLM_PINNED", "LLM_NO_MODEL", "LLM_MISSING_KEY",
+                    "LLM_PINNED", "LLM_NO_MODEL", "LLM_MISSING_KEY", "LLM_OFF",
                     "_LLM_CONFIG_REASONS", "_LLM_ERR_MESSAGES") for t in node.targets):
             exec(compile(ast.Module(body=[node], type_ignores=[]), LLM_SIM, "exec"), ns)
     out = dict(ns["_LLM_ERR_MESSAGES"])

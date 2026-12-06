@@ -5321,10 +5321,21 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None) -
         finally:
             _release_report_run(case_id, lock)
 
+    # No model to call (none set up, or the AI model turned off): the offline
+    # report, now. This case went to the AI path anyway -- "Generating the report
+    # with the AI model" on a box with no key, and a 69-host case's phase-by-phase
+    # preparation took the backend past 5.7 GB for nothing (2026-12-06).
+    if not llm_sim._use_real():
+        try:
+            res = regenerate_report(case_id, audience=audience, use_llm=False)
+            return {"status": "offline", "case_id": case_id, "llm": llm_sim.llm_status(), **res}
+        finally:
+            _release_report_run(case_id, lock)
+
     # No route to the provider: write the report offline, now, from this thread --
     # before anything tells the operator a model is being called.
     try:
-        route = llm_sim.preflight() if llm_sim._use_real() else None
+        route = llm_sim.preflight()
     except Exception:                                     # noqa: BLE001
         route = None
     if route and not route["ok"]:

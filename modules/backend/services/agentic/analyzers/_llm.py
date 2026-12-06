@@ -697,11 +697,36 @@ def resolve_model_alias(model_name: str, provider: str) -> str:
     return model_name
 
 
+class AIDisabled(RuntimeError):
+    """The AI model is turned off in Settings ▸ Agentic: no call is made."""
+
+
+def ai_enabled(agentic_config) -> bool:
+    """Settings ▸ Agentic "Enable the AI model". Off by default (2026-12-06): nothing
+    goes to a model until an operator ticks it. A config saved before the switch
+    existed has no `ai_enabled`: it counts as on only where a model route was already
+    set up, so an upgrade does not take AI away from a box that was using it."""
+    v = (agentic_config or {}).get('ai_enabled')
+    if v is None:
+        return _transport_configured(agentic_config or {})
+    return v is True
+
+
+def ai_switched_off(agentic_config) -> bool:
+    """The operator turned the AI model off (not merely left it unconfigured)."""
+    return (agentic_config or {}).get('ai_enabled') is False
+
+
 def is_llm_configured(config) -> bool:
-    """True iff an LLM transport is usable (online has an api_key, or offline has a URL).
-    The single gate the pipeline consults to decide LLM vs COLLECT-ONLY. Mirrors the
-    fusion layer's llm_sim._use_real precedent so the whole product is LLM-optional."""
+    """True iff the AI model is enabled and an LLM transport is usable (online has an
+    api_key, or offline has a URL). The single gate the pipeline consults to decide LLM
+    vs COLLECT-ONLY. Mirrors the fusion layer's llm_sim._use_real precedent so the
+    whole product is LLM-optional."""
     agentic_config = (config or {}).get('agentic', {}) or {}
+    return ai_enabled(agentic_config) and _transport_configured(agentic_config)
+
+
+def _transport_configured(agentic_config) -> bool:
     mode = agentic_config.get('llm_mode', 'online')
     if mode == 'online':
         online = agentic_config.get('online_llm') or {}
@@ -737,7 +762,11 @@ def call_llm(prompt, system_prompt, config, run_id=None, model_override=None,
     """Call the configured LLM provider -- after the case's AI budget allows it
     (services/llm_usage.check_budget raises AIBudgetExceeded when it is used
     up). `purpose` ("report", "chat", ...) labels the call in the AI-call ledger.
+    Refused (AIDisabled) while the AI model is turned off, except the operator's own
+    connection test (purpose "probe"), which must work before the switch is ticked.
     """
+    if purpose != "probe" and not ai_enabled((config or {}).get('agentic') or {}):
+        raise AIDisabled("The AI model is turned off (Settings ▸ Agentic).")
     if run_id:
         from services import llm_usage
         llm_usage.check_budget(run_id)

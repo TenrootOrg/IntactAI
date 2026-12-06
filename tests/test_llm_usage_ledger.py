@@ -151,6 +151,9 @@ class Recorder(unittest.TestCase):
         self.assertEqual([r[5:7] for r in _rows()], [(0.02, "estimated"), (0.0, "local"), (0.0, "subscription")])
 
 
+_ON = {"agentic": {"ai_enabled": True}}   # "Enable the AI model" ticked
+
+
 class CallLlmGate(unittest.TestCase):
     def setUp(self):
         _clear()
@@ -161,10 +164,10 @@ class CallLlmGate(unittest.TestCase):
             with mock.patch.object(llm_usage, "check_budget",
                                    side_effect=llm_usage.AIBudgetExceeded("case_1", 1.0, 1.5)):
                 with self.assertRaises(llm_usage.AIBudgetExceeded):
-                    _llm.call_llm("p", "s", {}, run_id="case_1", purpose="chat")
+                    _llm.call_llm("p", "s", _ON, run_id="case_1", purpose="chat")
             self.assertEqual(seen, [], "no model call once the budget is used up")
             with mock.patch.object(llm_usage, "check_budget", return_value=None):
-                self.assertEqual(_llm.call_llm("p", "s", {}, run_id="case_1", purpose="chat"), "ok")
+                self.assertEqual(_llm.call_llm("p", "s", _ON, run_id="case_1", purpose="chat"), "ok")
             self.assertEqual(seen, ["chat"])
             self.assertIsNone(_llm._LLM_PURPOSE.get(), "the label does not leak to the next call")
 

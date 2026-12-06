@@ -656,8 +656,9 @@ def test_llm_connection():
 
     started = _time.time()
     try:
+        # purpose "probe": the operator tests a key before ticking Enable the AI model
         reply = call_llm("Reply with exactly: OK", "You are a connectivity probe.",
-                         {'agentic': agentic})
+                         {'agentic': agentic}, purpose="probe")
     except Exception as e:      # noqa: BLE001 — every failure is a REPORTABLE result
         # Classify through the SAME vocabulary chat, report generation and the
         # Analysis-tab reachability banner already use, so an operator sees one
@@ -804,6 +805,12 @@ def get_config():
             if shared:
                 on['api_key'] = shared
                 on['key_from_shared'] = True
+        # "Enable the AI model" saved before the switch existed: show the setting in
+        # force (on where a model route is set up), so a Save keeps the box as it was.
+        if isinstance(config.get('agentic'), dict) and 'ai_enabled' not in config['agentic']:
+            from services.agentic.analyzers._llm import ai_enabled
+            config = json.loads(json.dumps(config))
+            config['agentic']['ai_enabled'] = ai_enabled(config['agentic'])
         # Mask the LLM key the same way GET /api/config/cloud already masks
         # its cloud secrets — this endpoint previously returned it unmasked.
         if config.get('agentic', {}).get('online_llm', {}).get('api_key'):

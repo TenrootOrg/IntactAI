@@ -207,6 +207,8 @@ def _use_real() -> bool:
     cfg = _agentic_cfg()
     if str(cfg.get("fusion_llm_mode", "")).lower() == "simulated":
         return False              # explicit opt-out, kept for existing boxes
+    if not _ai_enabled(cfg):
+        return False              # Settings ▸ Agentic: the AI model is turned off
     # need a usable transport: online needs an api_key (or a connected
     # subscription CLI, which has no key), offline (ollama) is self-hosted
     if str(cfg.get("llm_mode", "online")).lower() == "offline":
@@ -215,6 +217,22 @@ def _use_real() -> bool:
     if _subscription_ready(online.get("provider")):
         return True
     return _has_credential(online)
+
+
+def _ai_enabled(cfg) -> bool:
+    try:
+        from services.agentic.analyzers._llm import ai_enabled
+        return ai_enabled(cfg)
+    except Exception:  # noqa: BLE001 -- the switch cannot be read: no AI
+        return False
+
+
+def _ai_switched_off(cfg) -> bool:
+    try:
+        from services.agentic.analyzers._llm import ai_switched_off
+        return ai_switched_off(cfg)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _has_credential(online) -> bool:
@@ -471,6 +489,7 @@ LLM_OK = "ok"
 LLM_PINNED = "pinned"
 LLM_NO_MODEL = "no_model"
 LLM_MISSING_KEY = "missing_key"          # same code chat uses
+LLM_OFF = "ai_off"                       # Settings ▸ Agentic: "Enable the AI model" unticked
 
 # Every message is a (problem, fix) PAIR, written for the operator: the problem
 # in one plain sentence, then exactly what to do and where. The Analysis banner
@@ -484,6 +503,9 @@ _LLM_CONFIG_REASONS = {
                  "Ask Support to turn AI reports back on for this appliance, then try again."),
     LLM_NO_MODEL: ("No AI model is selected.",
                    "Choose one in Settings ▸ Agentic, then try again."),
+    LLM_OFF: ("The AI model is turned off.",
+              "Reports and chat use the case data alone, which needs no network. To use "
+              "a model, tick Enable the AI model in Settings ▸ Agentic, then try again."),
     LLM_MISSING_KEY: ("No API key is set for the AI model.",
                       "Until then, reports use the case data alone, which needs no "
                       "network. Add a key in Settings ▸ Agentic, then try again."),
@@ -532,6 +554,8 @@ def llm_status() -> dict:
     cfg = _agentic_cfg()
     if str(cfg.get("fusion_llm_mode", "")).lower() == "simulated":
         code = LLM_PINNED
+    elif _ai_switched_off(cfg):
+        code = LLM_OFF
     elif str(cfg.get("llm_mode", "online")).lower() == "offline":
         code = LLM_OK                         # self-hosted; nothing to key or reach
     else:

@@ -9,6 +9,8 @@ document.addEventListener('alpine:init', () => {
                 // so before a saved config existed the page showed Offline
                 // while the backend would have run Online against OpenRouter —
                 // the screen described a setup that was not the one in force.
+                // Off by default: nothing goes to a model until it is ticked.
+                ai_enabled: false,
                 llm_mode: 'online',
                 offline_llm: { provider: 'ollama', model: 'llama3.3:70b', url: 'http://localhost:11434' },
                 online_llm: { provider: 'openrouter', api_key: '', model: '~anthropic/claude-haiku-latest' },
@@ -125,6 +127,9 @@ document.addEventListener('alpine:init', () => {
                 if (agenticResponse.ok) {
                     const data = await agenticResponse.json();
                     this.config.agentic = {
+                        // Listed here or Save drops it. The backend sends the setting in
+                        // force for a config saved before the switch existed.
+                        ai_enabled: data.agentic?.ai_enabled === true,
                         llm_mode: data.agentic?.llm_mode || 'online',
                         offline_llm: { ...this.config.agentic.offline_llm, ...data.agentic?.offline_llm },
                         online_llm: { ...this.config.agentic.online_llm, ...data.agentic?.online_llm },
