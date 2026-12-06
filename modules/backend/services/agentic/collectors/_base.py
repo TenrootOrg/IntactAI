@@ -7,6 +7,8 @@ import re
 import json
 import logging
 import os
+import shutil
+import subprocess
 import time
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -913,9 +915,15 @@ def _query_rows(stub, query, timeout):
     # early, which closes normally and looks complete.
     req = api_pb2.VQLCollectorArgs(max_wait=10, max_row=VELO_FETCH_BATCH_ROWS, timeout=int(timeout),
                                    Query=[api_pb2.VQLRequest(VQL=query)])
-    for response in stub.Query(req, timeout=timeout):
-        if response.Response:
-            yield from json.loads(response.Response)
+    call = stub.Query(req, timeout=timeout)
+    try:
+        for response in call:
+            if response.Response:
+                yield from json.loads(response.Response)
+    finally:
+        # A reader that stops early (Stop, an error) must end the query too: an
+        # abandoned stream kept Velociraptor reading for minutes (2026-12-06).
+        getattr(call, "cancel", lambda: None)()
 
 
 def _hunt_flow_sources(stub, flows_vql, flows):
@@ -992,7 +1000,6 @@ class _Spool:
     def add(self, source, rows, client_id=None, hostname=None):
         """Write rows (tagged like the in-memory path tags them); returns how many."""
         f = self._target(source)
-        main = f is self._f
         n = 0
         for r in rows or []:
             if not isinstance(r, dict):
@@ -1001,18 +1008,46 @@ class _Spool:
                 r['_client_id'] = client_id
             if hostname is not None:
                 r.setdefault('_hostname', hostname)
-            line = json.dumps(r, default=str).encode("utf-8")
-            if not main:
-                f.write(line + b"\n")
-            elif self.cur_n:
-                f.write(b",\n" + line)
-            else:
-                f.write((b",\n" if self.done else b"") + json.dumps(source).encode("utf-8") + b": [\n" + line)
-            if main:
-                self.cur_n += 1
+            self._put(f, source, json.dumps(r, default=str).encode("utf-8"))
             n += 1
         self.counts[source] = self.counts.get(source, 0) + n
         return n
+
+    def add_lines(self, source, lines, client_id=None, hostname=None):
+        """Rows as Velociraptor stored them (each one JSON object, bytes), tagged the
+        way add() tags them but without decoding them: the fields go before the
+        closing brace. A row that already has either field, or is not one object, is
+        decoded and goes through add(). Returns how many."""
+        tags = []
+        if client_id is not None:
+            tags.append(b'"_client_id":' + json.dumps(client_id).encode("utf-8"))
+        if hostname is not None:
+            tags.append(b'"_hostname":' + json.dumps(hostname).encode("utf-8"))
+        tail = b",".join(tags) + b"}"
+        f, n, fast = self._target(source), 0, 0
+        for line in lines:
+            if (line[:1] != b"{" or line[-1:] != b"}"
+                    or b'"_client_id"' in line or b'"_hostname"' in line):
+                n += self.add(source, [json.loads(line)], client_id, hostname)   # counts itself
+                continue
+            body = line[:-1].rstrip()
+            if not tags:
+                self._put(f, source, body + b"}")
+            else:
+                self._put(f, source, body + (tail if body.endswith(b"{") else b"," + tail))
+            fast += 1
+        self.counts[source] = self.counts.get(source, 0) + fast
+        return n + fast
+
+    def _put(self, f, source, line):
+        if f is not self._f:
+            f.write(line + b"\n")
+            return
+        if self.cur_n:
+            f.write(b",\n" + line)
+        else:
+            f.write((b",\n" if self.done else b"") + json.dumps(source).encode("utf-8") + b": [\n" + line)
+        self.cur_n += 1
 
     def mark(self, source):
         """Where the next row of `source` would start (to drop a partial flow)."""
@@ -1104,6 +1139,283 @@ class _Spool:
             pass
 
 
+# ---- Direct read (2026-12-06) ----------------------------------------------------
+# Read back through VQL, every row is decoded and re-encoded in this process on one
+# core: ~20 MB/s, 7 MB/s on a loaded box, so the 69-host upload's 7.9 GB took 19+ min.
+# Parallel queries did not help (1/3/6 queries: 20/24/20 MB/s). The rows already sit
+# one JSON object a line in Velociraptor's file store; streaming that file and adding
+# the two tag fields to each line ran 111 MB/s and gave the same 102,849 Hayabusa rows
+# as source(). Anything it cannot do exactly goes to VQL: grouped sources, a "Collect
+# from" cut, a name the store would escape, a file it cannot read whole.
+# VELO_DIRECT_READ=0 turns it off.
+VELO_DIRECT_READ = os.environ.get("VELO_DIRECT_READ", "1") != "0"
+_VELO_CONTAINER = "intact_velociraptor"
+_PLAIN_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
+_PROGRESS_BYTES = 256 * 1024 * 1024
+
+
+class FetchCancelled(BaseException):
+    """Stop was pressed. A BaseException so the many `except Exception` that keep a
+    fetch going past one bad source do not swallow it."""
+
+
+def _stopper(run_id):
+    """A callable that answers whether Stop was pressed for this run."""
+    try:
+        from services.workflow_service import is_cancelled
+    except ImportError:
+        return lambda: False
+    return lambda: bool(run_id) and is_cancelled(run_id)
+
+
+def _store_dir():
+    """The current org's datastore in the Velociraptor container (velo_org), or None."""
+    if not VELO_DIRECT_READ:
+        return None
+    try:
+        from services import velo_org
+        return velo_org.datastore().rstrip("/") or None
+    except Exception:  # noqa: BLE001 -- unknown org: VQL only
+        return None
+
+
+def _direct_path(client_id, flow_id, source):
+    """The file-store path of one flow's rows of one source, or None to use VQL."""
+    root = _store_dir()
+    art, _, sub = str(source or "").partition("/")
+    names = [client_id, flow_id, art] + ([sub] if sub else [])
+    if not root or not all(_PLAIN_NAME.match(str(x or "")) and str(x).strip(".") for x in names):
+        return None
+    if sub:
+        return f"{root}/clients/{client_id}/artifacts/{art}/{flow_id}/{sub}.json"
+    return f"{root}/clients/{client_id}/artifacts/{art}/{flow_id}.json"
+
+
+def _direct_ok(source, since):
+    """True when the stored rows are exactly what the VQL read would send."""
+    base = str(source or "").split("/")[0].lower()
+    return base not in _GROUPED_SOURCES and not (since and base in _READBACK_TIME_COLUMNS)
+
+
+# One `docker exec` reads every file of a source in turn (per file it was ~0.2 s, about
+# 3 minutes of 15 small sources x 69 hosts), each file followed by an end line: RS
+# (0x1E, which JSON writes escaped, so no row holds it raw), "END", cat's exit code.
+_END = b"\x1eEND "
+_CAT_ALL = 'for f in "$@"; do cat -- "$f"; printf "\\036END %s\\n" "$?"; done'
+
+
+def _read_store_files(items, source, spool, limit=None, stop=None, done=None):
+    """Rows of one source for several flows, in order, from the file store into the
+    spool. `items` = [(client_id, flow_id, hostname)]. Returns [(rows, why)] per item:
+    rows is None when the file could not be read whole (its rows are taken back out
+    of the spool; `why` says why, "" when the store layout does not fit this name)
+    and the caller reads that flow through VQL. `done(i)` after each file. Raises
+    FetchCancelled on Stop, with the file being read taken back out."""
+    out = [(None, "")] * len(items)
+    todo = [(i, _direct_path(c, f, source)) for i, (c, f, _) in enumerate(items)]
+    todo = [(i, p) for i, p in todo if p]
+    if not todo:
+        return out
+    if stop is not None and stop():
+        raise FetchCancelled()
+    proc = subprocess.Popen(["docker", "exec", _VELO_CONTAINER, "sh", "-c", _CAT_ALL, "sh",
+                             *[p for _, p in todo]],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=1 << 20)
+    k, cur = 0, None
+
+    def begin():
+        i = todo[k][0]
+        return {"i": i, "mark": spool.mark(source), "n": 0, "batch": [], "bad": "", "full": False,
+                "cid": items[i][0], "host": items[i][2]}
+
+    def flush(st):
+        if st["batch"] and not st["bad"]:
+            try:
+                st["n"] += spool.add_lines(source, st["batch"], st["cid"], st["host"])
+            except Exception as e:  # noqa: BLE001 -- an odd row: VQL reads this flow
+                st["bad"] = f"reading its stored rows directly failed ({e})"
+        st["batch"] = []
+
+    try:
+        cur = begin()
+        for line in proc.stdout:
+            end = line.find(_END)
+            if end >= 0:
+                # Text before the end mark is a last row with no newline: still being
+                # written, and source() does not return it either.
+                flush(cur)
+                rc = line[end + len(_END):].strip()
+                if not cur["bad"] and rc != b"0":
+                    cur["bad"] = f"its stored rows could not be read directly (exit {rc.decode(errors='replace')})"
+                if cur["bad"]:
+                    spool.rewind(source, cur["mark"])
+                    out[cur["i"]] = (None, cur["bad"])
+                else:
+                    out[cur["i"]] = (cur["n"], "")
+                if done is not None:
+                    done(cur["i"])
+                k, cur = k + 1, None
+                if k < len(todo):
+                    if stop is not None and stop():
+                        raise FetchCancelled()
+                    cur = begin()
+                continue
+            if cur is None or cur["bad"] or cur["full"]:
+                continue
+            line = line.strip()
+            if not line:
+                continue
+            if limit is not None and cur["n"] + len(cur["batch"]) >= limit:
+                cur["full"] = True        # the rest of this file is read past, not kept
+                continue
+            cur["batch"].append(line)
+            if len(cur["batch"]) >= VELO_FETCH_BATCH_ROWS:
+                if stop is not None and stop():
+                    raise FetchCancelled()
+                flush(cur)
+        if cur is not None:               # the stream ended inside a file
+            spool.rewind(source, cur["mark"])
+            out[cur["i"]] = (None, "reading its stored rows directly ended early")
+            for j, _ in todo[k + 1:]:
+                out[j] = (None, "reading its stored rows directly ended early")
+    except BaseException:
+        if cur is not None:
+            spool.rewind(source, cur["mark"])
+        if proc.poll() is None:
+            proc.kill()                   # Stop or an error: end the read now
+        raise
+    finally:
+        proc.wait()
+        proc.stdout.close()
+    return out
+
+
+def _stream_direct(client_id, flow_id, source, spool, hostname, limit=None, stop=None, why=None):
+    """One flow's rows of one source from the file store (see _read_store_files).
+    Returns the count or None; the reason for a None goes into `why`."""
+    (n, reason), = _read_store_files([(client_id, flow_id, hostname)], source, spool, limit, stop)
+    if n is None and reason and why is not None:
+        why.append(reason)
+    return n
+
+
+def _hunt_source_direct(run_id, flows, source, spool, hostnames, stop, tick):
+    """Every flow's rows of one source straight from the file store, in flow order.
+    {(client_id, flow_id): rows} for the flows read, or None when none could be.
+    Each flow that could not be read is named in the run log; the caller reads it
+    through VQL."""
+    start = spool.mark(source)[0]
+    items = [(c, f, hostnames.get(c, c)) for c, f in flows]
+    seen = [0]
+
+    def done(i):
+        seen[0] += 1
+        tick(spool.mark(source)[0] - start, seen[0])
+
+    counts = {}
+    for (cid, fid, host), (n, why) in zip(items, _read_store_files(
+            items, source, spool, limit=VELO_MAX_ROWS_PER_ARTIFACT, stop=stop, done=done)):
+        if n is not None:
+            counts[(cid, fid)] = n
+            if n >= VELO_MAX_ROWS_PER_ARTIFACT:
+                add_log_to_run(run_id, f"[Velociraptor] {source} on {host}: reached the "
+                                       f"{VELO_MAX_ROWS_PER_ARTIFACT:,}-row limit; any rows past it "
+                                       f"stay in Velociraptor", "warning")
+        elif why:
+            add_log_to_run(run_id, f"[Velociraptor] {source} on {host}: {why}; reading it "
+                                   f"through a Velociraptor query instead", "warning")
+    return counts or None
+
+
+def _store_bytes(paths):
+    """Total size of these file-store files (one docker exec), or None."""
+    if not paths:
+        return 0
+    try:
+        r = subprocess.run(["docker", "exec", "-i", _VELO_CONTAINER, "xargs", "-0", "stat", "-c", "%s", "--"],
+                           input=b"\0".join(p.encode("utf-8") for p in paths),
+                           capture_output=True, timeout=120)
+        return sum(int(x) for x in r.stdout.split())   # a missing file prints nothing
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _check_disk(run_id, spool, paths):
+    """Refuse before reading when the rows cannot fit where they are written."""
+    need = _store_bytes(paths)
+    if not need:
+        return
+    free = shutil.disk_usage(os.path.dirname(spool.tmp) or ".").free
+    want = int(need * 1.05) + (1 << 30)   # the tags, plus 1 GB left for everything else
+    if free < want:
+        raise RuntimeError(f"not enough disk space to read this collection into the case: it "
+                           f"needs about {want / 1e9:.1f} GB and {free / 1e9:.1f} GB is free. Free "
+                           f"space, then use Fetch results on this run")
+    add_log_to_run(run_id, f"[Velociraptor] Reading {need / 1e9:.1f} GB of rows straight from "
+                           f"Velociraptor's store ({free / 1e9:.0f} GB free)", "info")
+
+
+_PROGRESS_SECONDS = 60
+
+
+class _Progress:
+    """The run log while one source is read: a line saying what is read and how, a
+    line every _PROGRESS_BYTES written, and "Still reading" every _PROGRESS_SECONDS
+    even when nothing arrives. A source grouped on the Velociraptor server sends
+    nothing until a host is done; account usage was silent for minutes and an
+    operator could not tell working from stuck (2026-12-06). Call it as
+    tick(bytes_written, hosts_done); close() (or `with`) ends the heartbeat."""
+
+    def __init__(self, run_id, source, hosts, how, every=_PROGRESS_SECONDS):
+        import threading
+        self.run_id, self.source, self.hosts = run_id, source, hosts
+        self.bytes = self.done = 0
+        self.t0, self.nxt = time.monotonic(), _PROGRESS_BYTES
+        add_log_to_run(run_id, f"[Velociraptor] Reading {source} from {hosts} host(s): {how}", "info")
+        self._end = threading.Event()
+        self._beat = threading.Thread(target=self._heartbeat, args=(every,), daemon=True)
+        self._beat.start()
+
+    def __call__(self, nbytes, done):
+        self.bytes, self.done = nbytes, done
+        if nbytes >= self.nxt:
+            self.nxt = nbytes + _PROGRESS_BYTES
+            self._log("Reading")
+
+    def _log(self, what):
+        el = int(time.monotonic() - self.t0)
+        add_log_to_run(self.run_id, f"[Velociraptor] {what} {self.source}: {self.done}/{self.hosts} "
+                                    f"host(s) done, {self.bytes / 1e9:.1f} GB written, "
+                                    f"{el // 60} min {el % 60} s so far", "info")
+
+    def _heartbeat(self, every):
+        while not self._end.wait(every):
+            self._log("Still reading")
+
+    def close(self):
+        self._end.set()
+        self._beat.join(timeout=5)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def _how(source, since):
+    """How one source is read, said in the run log before it starts."""
+    base = str(source or "").split("/")[0].lower()
+    if base in _GROUPED_SOURCES:
+        return ("grouped on the Velociraptor server, one row per logon group; on hosts with "
+                "large logs this takes minutes and nothing arrives until a host is done")
+    if since and base in _READBACK_TIME_COLUMNS:
+        return "through a Velociraptor query, from the case's Collect-from date on"
+    if _store_dir():
+        return "straight from Velociraptor's store"
+    return "through a Velociraptor query"
+
+
 # Sources whose rows are grouped on the Velociraptor server before they are sent.
 # CondensedAccountUsage returns one row per logon (48 on a laptop, 1.25 M across the
 # 69-host upload); the mapper turns each into an "authenticated" link and already
@@ -1150,14 +1462,14 @@ def _source_select(src_call, source, extra="", since=None):
 
 
 def _stream_flow_source(stub, client_id, flow_id, source, spool, hostname, errors=None, vql_log=None,
-                        since=None):
+                        since=None, stop=None):
     """One flow's rows of one source, straight into the spool. Returns the count."""
     src = f"source(client_id='{client_id}', flow_id='{flow_id}', artifact='{source}')"
     req = api_pb2.VQLCollectorArgs(max_wait=60, max_row=VELO_FETCH_BATCH_ROWS,
                                    Query=[api_pb2.VQLRequest(VQL=_source_select(src, source, since=since))])
     n = 0
     try:
-        for response in stub.Query(req, timeout=VELO_QUERY_TIMEOUT_SECONDS):
+        for response in _stoppable(stub.Query(req, timeout=VELO_QUERY_TIMEOUT_SECONDS), stop):
             if vql_log is not None:
                 vql_log.extend(_vql_log_lines(response))
             if response.Response:
@@ -1174,7 +1486,19 @@ def _stream_flow_source(stub, client_id, flow_id, source, spool, hostname, error
     return n
 
 
-def _hunt_source_stream(stub, flows_vql, flows, source, spool, hostnames, since=None):
+def _stoppable(call, stop):
+    """The responses of a Query call; Stop ends the call (and the query in Velociraptor)."""
+    try:
+        for response in call:
+            if stop is not None and stop():
+                raise FetchCancelled()
+            yield response
+    finally:
+        getattr(call, "cancel", lambda: None)()
+
+
+def _hunt_source_stream(stub, flows_vql, flows, source, spool, hostnames, since=None,
+                        stop=None, tick=None):
     """_hunt_source_rows, streamed: every flow's rows of one source go to the spool as
     they arrive. Returns {(client_id, flow_id): rows written} or None (the caller
     then reads per client). Same partial-stream rule: a stream that ends before
@@ -1200,6 +1524,10 @@ def _hunt_source_stream(stub, flows_vql, flows, source, spool, hostnames, since=
             counts[buf_key] = counts.get(buf_key, 0) + spool.add(
                 source, buf, buf_key[0], hostnames.get(buf_key[0], buf_key[0]))
             buf.clear()
+            if stop is not None and stop():
+                raise FetchCancelled()
+            if tick is not None:
+                tick(spool.mark(source)[0] - start[0], len(counts))
 
     for row in _query_rows(stub, q, VELO_QUERY_TIMEOUT_SECONDS * max(1, len(flows))):
         key = (row.pop('IntactCid', None), row.pop('IntactFid', None))
@@ -1380,6 +1708,7 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
 
     stub = api_pb2_grpc.APIStub(channel)
     spool = _Spool(stream_to) if stream_to else None
+    stop = _stopper(run_id)
     since = case_collect_from(run_id=run_id)
     if since:
         add_log_to_run(run_id, f"[Velociraptor] Case 'Collect from' {since[:10]}: older event-log "
@@ -1519,9 +1848,19 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
 
                     rows = []
                     vql_log = []
-                    n_streamed = 0
+                    n_direct = None
+                    if spool is not None and _direct_ok(source, since):
+                        why = []
+                        n_direct = _stream_direct(located_client_id, fid, source, spool,
+                                                  located_hostname, stop=stop, why=why)
+                        if n_direct is None and why:
+                            add_log_to_run(run_id, f"[Velociraptor] {source} (flow {fid}): {why[0]}; "
+                                                   f"reading it through a Velociraptor query instead",
+                                           "warning")
+                    n_streamed = n_direct or 0
                     try:
-                        for response in stub.Query(src_req, timeout=VELO_QUERY_TIMEOUT_SECONDS):
+                        for response in (() if n_direct is not None else _stoppable(
+                                stub.Query(src_req, timeout=VELO_QUERY_TIMEOUT_SECONDS), stop)):
                             # A failing source() plugin answers with an empty
                             # Response and its reason here. Dropping it made an
                             # unreadable source look like an empty one.
@@ -1713,30 +2052,44 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
                                        f"{_names_preview([x for x in union if x not in wanted])}", "info")
 
             fetched = {}                 # (client_id, flow_id, source) -> rows
+            if spool is not None:
+                _check_disk(run_id, spool, [p for s in wanted if _direct_ok(s, since)
+                                            for f in flows if s in flow_sources[f]
+                                            for p in [_direct_path(f[0], f[1], s)] if p])
             for _done, source_name in enumerate(wanted, 1):
                 have = [f for f in flows if source_name in flow_sources[f]]
                 if spool is not None:
                     # To disk as it arrives (see _Spool): this loop held all 15 sources
                     # of a 69-host hunt in memory and the kernel killed the backend.
-                    got_n = None
-                    try:
-                        got_n = _hunt_source_stream(stub, flows_vql, have, source_name, spool,
-                                                    hunt_hostnames, since=since)
-                    except Exception as e:  # noqa: BLE001
-                        add_log_to_run(run_id, f"[Velociraptor] Hunt-wide read of {source_name} "
-                                               f"failed ({e})", "warning")
-                    if got_n is None:
-                        add_log_to_run(run_id, f"[Velociraptor] Reading {source_name} per client instead", "info")
-                        got_n = {}
-                    missing = [f for f in have if f not in got_n]
-                    if missing and len(missing) < len(have):
-                        add_log_to_run(run_id, f"[Velociraptor] Hunt-wide read of {source_name} came back "
-                                               f"without {len(missing)} of {len(have)} client(s); reading "
-                                               f"those per client", "warning")
-                    for f in missing:
-                        got_n[f] = _stream_flow_source(stub, f[0], f[1], source_name, spool,
-                                                       hunt_hostnames.get(f[0], f[0]), errors=errors,
-                                                       since=since)
+                    if stop():
+                        raise FetchCancelled()
+                    t0 = time.monotonic()
+                    with _Progress(run_id, source_name, len(have), _how(source_name, since)) as tick:
+                        got_n, how = None, "query"
+                        if _direct_ok(source_name, since):
+                            got_n = _hunt_source_direct(run_id, have, source_name, spool,
+                                                        hunt_hostnames, stop, tick)
+                            how = "read directly" if got_n else how
+                        if got_n is None:
+                            try:
+                                got_n = _hunt_source_stream(stub, flows_vql, have, source_name, spool,
+                                                            hunt_hostnames, since=since, stop=stop,
+                                                            tick=tick)
+                            except Exception as e:  # noqa: BLE001
+                                add_log_to_run(run_id, f"[Velociraptor] Hunt-wide read of {source_name} "
+                                                       f"failed ({e})", "warning")
+                        if got_n is None:
+                            add_log_to_run(run_id, f"[Velociraptor] Reading {source_name} per client instead", "info")
+                            got_n = {}
+                        missing = [f for f in have if f not in got_n]
+                        if missing and len(missing) < len(have):
+                            add_log_to_run(run_id, f"[Velociraptor] The {how} of {source_name} came back "
+                                                   f"without {len(missing)} of {len(have)} client(s); reading "
+                                                   f"those per client", "warning")
+                        for f in missing:
+                            got_n[f] = _stream_flow_source(stub, f[0], f[1], source_name, spool,
+                                                           hunt_hostnames.get(f[0], f[0]), errors=errors,
+                                                           since=since, stop=stop)
                     n_rows = sum(got_n.values())
                     n_clients = sum(1 for v in got_n.values() if v)
                     for f, v in got_n.items():
@@ -1745,7 +2098,8 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
                     add_log_to_run(
                         run_id,
                         (f"[Fetch] {_done}/{len(wanted)} " if progress_log else "[Velociraptor] ")
-                        + f"{source_name} — {n_rows:,} row(s) from {n_clients} client(s)",
+                        + f"{source_name} — {n_rows:,} row(s) from {n_clients} client(s) "
+                          f"({how}, {time.monotonic() - t0:.0f} s)",
                         "info")
                     continue
                 got = None
@@ -1817,6 +2171,18 @@ def get_existing_collection_results(run_id, flow_id=None, hunt_id=None, time_fil
                         all_results[source_name].extend(rows)
 
             add_log_to_run(run_id, f"[Velociraptor] Hunt contained {len(artifacts)} artifacts from {len(client_info)} clients", "info")
+
+    except FetchCancelled:
+        # Stop ends the read here; a half-read case is worse than none, so nothing is kept.
+        add_log_to_run(run_id, "[Velociraptor] Stop pressed: reading the results stopped, "
+                               "nothing was saved to the case (the data stays in Velociraptor)",
+                       "warning", force=True)   # the run is 'cancelled': say that Stop took
+        if spool is not None:
+            spool.cleanup()
+            spool = None
+        all_results, artifacts, client_info = {}, [], {}
+        if errors is not None:
+            errors.append("stopped")
 
     except Exception as e:
         add_log_to_run(run_id, f"[Velociraptor] Error fetching existing results: {str(e)}", "error")
