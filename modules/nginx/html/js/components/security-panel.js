@@ -109,7 +109,7 @@
     };
   };
 
-  // Settings -> Security: sign-in with the organisation's Active Directory over
+  // Settings -> Users: sign-in with the organisation's Active Directory over
   // LDAPS (services/directory_auth.py, routes/user_routes.py). The CA certificate
   // is write-only: the server returns only its subject, expiry and fingerprint.
   window.directoryLogin = function () {

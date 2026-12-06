@@ -66,6 +66,10 @@ _NETBIOS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,14}$")
 MAX_PEM = 64 * 1024
 MAX_GROUPS = 50
 MAX_DN = 1024
+# A group by its name (sAMAccountName, unique within the domain) instead of its
+# full DN: what an admin knows. AD's own forbidden characters, and no '=' so a
+# name can never be mistaken for a DN.
+_GROUP_NAME_RE = re.compile(r'^[^"/\\\[\]:;|=,+*?<>\x00-\x1f]{1,256}$')
 
 
 def ldap3_module():
@@ -192,8 +196,8 @@ def validate(data: dict, old: Optional[dict] = None) -> Tuple[Optional[dict], Op
         if not isinstance(r, dict):
             return None, "Each group mapping needs a group DN and a role."
         dn, role = str(r.get("group_dn") or "").strip(), r.get("role")
-        if not _dn_ok(dn):
-            return None, "Each group must be its full DN, like CN=IR-Analysts,OU=Groups,DC=corp,DC=com."
+        if not (_dn_ok(dn) or _GROUP_NAME_RE.match(dn)):
+            return None, "Each group is its name in AD, like IR-Analysts (a full DN also works)."
         if role not in MAPPABLE:
             return None, ("A group can map to Read-only, Operator or Admin. The Super-admin is "
                           "always a local account.")
@@ -383,6 +387,30 @@ def explain_error(exc) -> str:
     return "the connection failed (details in the backend log)"
 
 
+def _domain_root(base_dn: str) -> str:
+    """DC=corp,DC=com from any base DN: groups often live outside the users' OU."""
+    dcs = re.findall(r"(?i)(?:^|,)\s*(DC=[^,]+)", base_dn)
+    return ",".join(d.strip() for d in dcs) or base_dn
+
+
+def _group_dn(conn, cfg: dict, group: str) -> Optional[str]:
+    """The DN of a mapped group: given as-is, or looked up by its name. None
+    when the name matches no group (or, impossibly, two): then nobody is a
+    member through it, and the log says why."""
+    if "=" in group:
+        return group
+    from ldap3 import SUBTREE
+    from ldap3.utils.conv import escape_filter_chars
+    conn.search(_domain_root(cfg["base_dn"]),
+                f"(&(objectClass=group)(sAMAccountName={escape_filter_chars(group)}))",
+                search_scope=SUBTREE, attributes=["cn"], size_limit=2)
+    found = list(conn.entries)
+    if len(found) != 1:
+        print(f"[DIRECTORY] mapped group {group!r}: {len(found)} groups with that name in AD", flush=True)
+        return None
+    return found[0].entry_dn
+
+
 def _member_of(conn, group_dn: str, user_dn: str) -> bool:
     """Is the user a member of the group, nested membership included?"""
     from ldap3 import BASE
@@ -400,9 +428,10 @@ def _attr(entry, name):
     return val[0] if isinstance(val, list) and val else val
 
 
-def _lookup(conn, cfg: dict, sam: str) -> dict:
+def _lookup(conn, cfg: dict, sam: str, report: Optional[list] = None) -> dict:
     """The bound user's own entry (by the sAMAccountName AD said the bind was)
-    and their role from the mapped groups. _Fail if refused."""
+    and their role from the mapped groups. _Fail if refused. With `report`,
+    every mapped group is checked and listed there (Test connection)."""
     from ldap3 import SUBTREE
     from ldap3.utils.conv import escape_filter_chars
     conn.search(cfg["base_dn"], f"(&(objectClass=user)(sAMAccountName={escape_filter_chars(sam)}))",
@@ -425,18 +454,25 @@ def _lookup(conn, cfg: dict, sam: str) -> dict:
         raise _Fail("not_found", f"entry for {sam} has sAMAccountName {found!r}, objectGUID {guid!r}")
     user_dn = entry.entry_dn
     # Highest mapped role first, so the first hit is the one that wins.
+    role = None
     for row in sorted(cfg["group_roles"], key=lambda r: -users.rank(r["role"])):
-        if _member_of(conn, row["group_dn"], user_dn):
+        gdn = _group_dn(conn, cfg, row["group_dn"])
+        member = bool(gdn) and _member_of(conn, gdn, user_dn)
+        if report is not None:
+            report.append({"group": row["group_dn"], "role": row["role"], "found": bool(gdn), "member": member})
+        if member and role is None:
             role = row["role"]
-            break
-    else:
+            if report is None:
+                break
+    if role is None:
         raise _Fail("no_group", "in none of the mapped groups")
     return {"username": found, "role": role, "dn": user_dn, "guid": guid,
             "display_name": str(_attr(entry, "displayName") or found),
             "upn": str(_attr(entry, "userPrincipalName") or "")}
 
 
-def authenticate(username: str, password: str, cfg: Optional[dict] = None, use_down_mark: bool = True):
+def authenticate(username: str, password: str, cfg: Optional[dict] = None, use_down_mark: bool = True,
+                 report: Optional[list] = None):
     """(info, None, detail) on success, info = {username (sAMAccountName,
     lower-case), role, display_name, upn, dn, guid}; else (None, reason, detail).
 
@@ -473,7 +509,7 @@ def authenticate(username: str, password: str, cfg: Optional[dict] = None, use_d
             print(f"[DIRECTORY] WARNING: AD says {username!r} is in domain {m.group(1)!r}, "
                   f"but the NetBIOS domain configured is {cfg['netbios_domain']!r}", flush=True)
             raise _Fail("domain_mismatch", m.group(1))
-        info = _lookup(conn, cfg, m.group(2))
+        info = _lookup(conn, cfg, m.group(2), report)
         if info["role"] not in MAPPABLE:            # belt and braces: never the Super-admin
             raise _Fail("no_group", "mapped to a role a group may not grant")
         return info, None, f"{info['dn']} -> {info['role']}"
@@ -522,7 +558,9 @@ def test_connection(cfg: dict, username: str = "", password: str = ""):
             ok = False
             lines.append(f"{f.detail}.")
     if ok and (username or password):
-        info, why, detail = authenticate(username, password, dict(cfg, enabled=True), use_down_mark=False)
+        groups = []
+        info, why, detail = authenticate(username, password, dict(cfg, enabled=True), use_down_mark=False,
+                                         report=groups)
         if info:
             label = users.ROLE_LABELS.get(info["role"], info["role"])
             lines.append(f"Test sign-in worked: role {label}. They would sign in here as "
@@ -535,4 +573,10 @@ def test_connection(cfg: dict, username: str = "", password: str = ""):
             ok = False
             print(f"[DIRECTORY] test sign-in failed: {why}: {detail}", flush=True)
             lines.append(f"Test sign-in failed: {_REASON_TEXT.get(why, 'refused')}.")
-    return ok, " ".join(lines), why
+        # Which mapped groups AD knows and this account is in: a typo in a
+        # group name shows here instead of as a mystery "no group".
+        for g in groups:
+            label = users.ROLE_LABELS.get(g["role"], g["role"])
+            state = ("member" if g["member"] else "not a member") if g["found"] else "not found in AD"
+            lines.append(f"Group {g['group']} ({label}): {state}.")
+    return ok, "\n".join(lines), why

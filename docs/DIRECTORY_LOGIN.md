@@ -20,7 +20,7 @@ controller can be reached.
 | Base DN | `DC=corp,DC=example,DC=com` | Users are searched under this DN. |
 | NetBIOS domain | `CORP` | Required. A bare name signs in as `CORP\user`, a typed `OTHER\user` is refused, and every sign-in is checked to be an account of this domain. |
 | UPN suffix (optional) | `corp.example.com` | Shown as the login hint. Typed `user@domain` names are accepted as long as AD says the account belongs to the NetBIOS domain. |
-| Group → role list | `CN=IR-Admins,OU=Groups,DC=corp,DC=example,DC=com` → Admin | Use full group DNs. Nested membership counts. |
+| Group → role list | `IR-Admins` → Admin | The group's name in AD (its pre-Windows 2000 name, unique in the domain). It is found anywhere in the domain. A full DN also works. Nested membership counts. |
 | Name resolution | | The backend container must be able to resolve the DC name. Docker uses the host's resolvers. A slow resolver is not bounded by the timeout, so use a resolver that answers quickly or list the DCs in the host's `/etc/hosts`. |
 
 No service account is needed. The appliance binds as the person signing in and
@@ -92,18 +92,20 @@ password" is not offered for them, and they cannot become Super-admin.
 
 ## Configure and test
 
-Settings → Security → **Directory login (LDAPS)** (Admins and up):
+Settings → Users → **Directory login (LDAP)** (Admins and up):
 
 1. Enter the servers (one per line, `ldaps://dc1.corp.example.com:636`), the
    base DN, the NetBIOS domain, the optional UPN suffix, the timeout (5 s by
    default, at most 10) and the re-check interval.
 2. Upload or paste the CA certificate. After saving, the page shows only its
    subject, expiry and fingerprint. The certificate is never sent back.
-3. Add the group → role rows.
+3. Add a row per group: type the group's name as in AD and pick its role.
+   A name that matches no group grants nothing.
 4. Click **Test connection**. This makes a TLS connection to every server and
    checks the certificate and host name. If you also enter an AD user name and
    password, it does a full test sign-in and shows the role that user would
-   get. Nothing is stored and no user is created. Failed test sign-ins are
+   get, and for each mapped group: member, not a member, or not found in AD
+   (a typo in a name shows here). Nothing is stored and no user is created. Failed test sign-ins are
    throttled by the same lockout machinery as the login page, but under their
    own counter (the Admin's address plus that name), so an Admin's tests never
    lock the real user out. The page shows only a short

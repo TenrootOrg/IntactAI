@@ -424,7 +424,9 @@ class SettingsRoutes(h.Base):
     def test_invalid_inputs_refused(self):
         for over in ({"ca_pem": "-----BEGIN CERTIFICATE-----\nnope\n-----END CERTIFICATE-----"},
                      {"group_roles": [{"group_dn": GROUPS["admins"], "role": users.SUPERADMIN}]},
-                     {"group_roles": [{"group_dn": "IR-Admins", "role": users.ADMIN}]},
+                     # A group is its name or its full DN: nothing AD forbids in a name.
+                     {"group_roles": [{"group_dn": "IR/Admins", "role": users.ADMIN}]},
+                     {"group_roles": [{"group_dn": "IR,Admins", "role": users.ADMIN}]},
                      {"base_dn": "corp.example"}, {"timeout": 0}, {"timeout": 30}, {"group_roles": []},
                      {"recheck_hours": 0}, {"recheck_hours": 48},
                      # Finding 1: every sign-in is checked to be an account of this domain.
@@ -566,7 +568,8 @@ class AgainstMockDirectory(unittest.TestCase):
             "objectGUID": self.uuid.uuid5(self.uuid.NAMESPACE_DNS, sam).bytes_le})
 
     def group(self, dn, members):
-        self.conn.strategy.add_entry(dn, {"objectClass": "group", "member": members})
+        sam = dn.split(",")[0].split("=", 1)[1]
+        self.conn.strategy.add_entry(dn, {"objectClass": "group", "member": members, "sAMAccountName": sam})
 
     def fake_connect(self, cfg, bind_name, password):
         """The DC's bind. AD resolves a UPN to whichever account holds it (any
@@ -599,6 +602,36 @@ class AgainstMockDirectory(unittest.TestCase):
         self.assertIsNone(why)
         self.assertEqual((info["username"], info["role"], info["upn"]), ("jdoe", users.OPERATOR, "jdoe@corp.example"))
         self.assertEqual(info["guid"], "{" + str(self.uuid.uuid5(self.uuid.NAMESPACE_DNS, "jdoe")) + "}")
+
+    # 2026-12-06: Settings > Users takes a group's plain name, as an admin knows it.
+    def by_name(self, **over):
+        return config(group_roles=[{"group_dn": "IR-Admins", "role": users.ADMIN},
+                                   {"group_dn": "IR-Analysts", "role": users.OPERATOR},
+                                   {"group_dn": "IR-Viewers", "role": users.READONLY}], **over)
+
+    def test_group_by_name_maps_to_its_role(self):
+        self.assertEqual(directory_auth.authenticate("jdoe", "jdoe-pw", self.by_name())[0]["role"], users.OPERATOR)
+        self.assertEqual(directory_auth.authenticate("anna", "anna-pw", self.by_name())[0]["role"], users.ADMIN)
+        # Groups are found anywhere in the domain, even with users under an OU.
+        info, why, _ = directory_auth.authenticate("bob", "bob-pw", self.by_name(base_dn="OU=Staff,DC=corp,DC=example"))
+        self.assertEqual((why, info["role"]), (None, users.READONLY))
+
+    def test_unknown_group_name_grants_nothing_and_the_test_says_so(self):
+        cfg = config(group_roles=[{"group_dn": "IR-Analysts-typo", "role": users.OPERATOR},
+                                  {"group_dn": "IR-Viewers", "role": users.READONLY}])
+        self.assertEqual(directory_auth.authenticate("jdoe", "jdoe-pw", cfg)[1], "no_group")
+        ok, msg, why = directory_auth.test_connection(cfg, "jdoe", "jdoe-pw")
+        self.assertEqual((ok, why), (False, "no_group"))
+        self.assertIn("Group IR-Analysts-typo (Operator): not found in AD.", msg)
+        self.assertIn("Group IR-Viewers (Read-only): not a member.", msg)
+
+    def test_connection_test_lists_every_group(self):
+        ok, msg, _ = directory_auth.test_connection(self.by_name(), "anna", "anna-pw")
+        self.assertTrue(ok, msg)
+        self.assertIn("role Admin", msg)
+        self.assertIn("Group IR-Admins (Admin): member.", msg)
+        self.assertIn("Group IR-Analysts (Operator): not a member.", msg)
+        self.assertIn("Group IR-Viewers (Read-only): member.", msg)
 
     def test_highest_role_wins(self):
         info, _, _ = directory_auth.authenticate("anna@corp.example", "anna-pw", config())
