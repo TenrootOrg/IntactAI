@@ -14,6 +14,7 @@ cross-host truth is established.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
 import traceback
@@ -398,8 +399,15 @@ _TITLE_TECHNIQUES = (
 
 def _techniques_for_title(title) -> list:
     t = str(title or "").lower().split(" on ")[0]    # the host is not part of the rule
-    return [tid for tid, alts in _TITLE_TECHNIQUES
-            if any(all(w in t for w in alt) for alt in alts)]
+    return list(_techniques_for_rule(t))             # a fresh list: callers may keep and change it
+
+
+@functools.lru_cache(maxsize=16384)
+def _techniques_for_rule(t: str) -> tuple:
+    # Once per rule title, not per row: the Timeline called this for every one of
+    # a 69-host case's 33k rows, 85% of a 1.3 s open (2026-12-06).
+    return tuple(tid for tid, alts in _TITLE_TECHNIQUES
+                 if any(all(w in t for w in alt) for alt in alts))
 
 
 def _mitre_from_rule_titles(g: FusionGraph) -> None:

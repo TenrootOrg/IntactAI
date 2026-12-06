@@ -44,7 +44,7 @@ console.log(JSON.stringify(out));""" % fns
     def test_the_box_repaints_rows_only(self):
         # tlSet -> tlPaint keeps the bar (and the caret) in place; tlBuild would not.
         self.assertIn("""oninput="tlSet('q',this.value)\"""", SRC)
-        self.assertIn("function tlSet(k,v){window._tlf[k]=v;tlPaint();}", SRC)
+        self.assertIn("function tlSet(k,v){window._tlf[k]=v;window._tlShown=0;tlPaint();}", SRC)
 
 
 if __name__ == "__main__":

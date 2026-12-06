@@ -2612,6 +2612,7 @@ function renderTimeline(id){
     if(reload && $('#tlrows')) tlPaint(); else tlBuild();});
 }
 function tlBuild(){
+  window._tlShown=0;                                  // a new case or filter set: from the top
   const rows=window._tlData||[], f=window._tlf;
   const arts=[...new Set(rows.flatMap(r=>r.artifacts||[]))].sort();
   const hosts=[...new Set(rows.flatMap(r=>(r.host||'').split(',').map(s=>s.trim()).filter(Boolean)))].sort();
@@ -2804,28 +2805,77 @@ function tlMarkSeen(ids){
 // Groups start COLLAPSED — the header says everything a row would; expanding is
 // the analyst's choice (remembered while the page is open).
 function tlToggleGroup(gid){ window._tlOpen=window._tlOpen||{}; window._tlOpen[gid]=!window._tlOpen[gid]; tlPaint(); }
-function tlPaint(){
-  const rows=tlVisible(), opened=window._tlOpen||{}, emitted=new Set();
-  const out=[];
+// A big case has tens of thousands of rows: drawing them all at once froze the
+// tab (a 69-host case, 33,453 rows, 2026-12-06). Draw TL_PAGE entries, add the next
+// TL_PAGE as the list scrolls near its end, and build those in idle time first so
+// they land at once. Search and filters still cover every row.
+const TL_PAGE=300;
+function _tlEntries(rows){
+  const opened=window._tlOpen||{}, emitted=new Set(), byGrp=new Map(), out=[];
+  for(const x of rows){ const g=x.group&&x.group.id; if(g){ if(!byGrp.has(g)) byGrp.set(g,[]); byGrp.get(g).push(x); } }  // one pass, not a scan per group
   let undated=((window._tlf||{}).order==='severity');   // interleaved there: no divider
   for(const r of rows){
     // Undated rows sort last; say why they sit there instead of letting them read
     // as the newest events.
-    if(!r.ts && !undated){ undated=true; out.push(`<div class="tlundated" style="color:var(--muted);font-size:11px;margin:10px 0 4px;border-top:1px dashed var(--bd);padding-top:6px"><b>Undated</b> — no timestamp in the evidence, so these cannot be placed in time</div>`); }
+    if(!r.ts && !undated){ undated=true; out.push(()=>`<div class="tlundated" style="color:var(--muted);font-size:11px;margin:10px 0 4px;border-top:1px dashed var(--bd);padding-top:6px"><b>Undated</b> — no timestamp in the evidence, so these cannot be placed in time</div>`); }
     const grp=r.group;
-    if(!grp || !grp.id){ out.push(_tlRow(r,false)); continue; }
+    if(!grp || !grp.id){ out.push(()=>_tlRow(r,false)); continue; }
     if(emitted.has(grp.id)) continue;
     emitted.add(grp.id);
-    const members=rows.filter(x=>x.group && x.group.id===grp.id);
-    if(members.length<2){ out.push(_tlRow(r,false)); continue; }   // filters left one: a plain row
+    const members=byGrp.get(grp.id);
+    if(members.length<2){ out.push(()=>_tlRow(r,false)); continue; }   // filters left one: a plain row
     const open=!!opened[grp.id];
     const hasNew=((grp.news||{}).new||[]).length+((grp.news||{}).grown||[]).length>0;
-    out.push(`<div class="tlgrp${hasNew?' hasnew':''}">`+_tlGroupHead(grp, members, open)
+    out.push(()=>`<div class="tlgrp${hasNew?' hasnew':''}">`+_tlGroupHead(grp, members, open)
              +(open?`<div class="tlgkids">${members.map(m=>_tlRow(m,true)).join('')}</div>`:'')+'</div>');
   }
-  const html = out.length ? out.join('')
-    : `<i style="color:var(--muted)">${(window._tlData||[]).length?'nothing matches the current filters':'No events yet.'}</i>`;
-  $('#tlrows').innerHTML=`<div style="color:var(--muted);font-size:11px;margin:4px 0">${rows.length} of ${(window._tlData||[]).length} events · Grouped rows (<span class="chip agg" style="margin:0;padding:0 5px">dashed</span> severity) are rated by their highest-severity part</div>`+html;
+  return out;
+}
+// A repaint (a verdict, opening a group) keeps as many entries as were on screen,
+// so the list does not jump back to the top; a new filter starts from the top.
+function tlPaint(){
+  const rows=tlVisible(), entries=_tlEntries(rows);
+  const want=Math.max(TL_PAGE, window._tlShown||0);
+  window._tlView={entries, shown:0, next:null};
+  const head=`<div style="color:var(--muted);font-size:11px;margin:4px 0">${rows.length} of ${(window._tlData||[]).length} events · Grouped rows (<span class="chip agg" style="margin:0;padding:0 5px">dashed</span> severity) are rated by their highest-severity part</div>`;
+  if(!entries.length){
+    $('#tlrows').innerHTML=head+`<i style="color:var(--muted)">${(window._tlData||[]).length?'nothing matches the current filters':'No events yet.'}</i>`;
+    return;
+  }
+  $('#tlrows').innerHTML=head+'<div id="tlbody"></div><div id="tlmore" style="color:var(--muted);font-size:11px;margin:8px 0"></div>';
+  _tlMore(want);
+}
+function _tlChunk(v, from, n){
+  let s=''; const end=Math.min(from+n, v.entries.length);
+  for(let i=from;i<end;i++) s+=v.entries[i]();
+  return s;
+}
+function _tlMore(n){
+  const v=window._tlView, body=$('#tlbody'), more=$('#tlmore');
+  if(!v||!body||v.shown>=v.entries.length) return;
+  n=n||TL_PAGE;
+  const html=(v.next && v.next.from===v.shown && n===TL_PAGE) ? v.next.html : _tlChunk(v, v.shown, n);
+  v.next=null;
+  body.insertAdjacentHTML('beforeend', html);
+  v.shown=Math.min(v.shown+n, v.entries.length); window._tlShown=v.shown;
+  if(more) more.textContent = v.shown<v.entries.length ? `showing ${v.shown} of ${v.entries.length} — more appear as you scroll` : '';
+  if(v.shown<v.entries.length){
+    // the next page, built while the analyst reads this one
+    (window.requestIdleCallback||(f=>setTimeout(f,50)))(()=>{
+      if(window._tlView===v && !v.next && v.shown<v.entries.length) v.next={from:v.shown, html:_tlChunk(v, v.shown, TL_PAGE)};
+    });
+    _tlWatch(more);
+  }
+}
+// Re-observing makes the observer report again even if the end is still in view
+// (a tall screen after one page), so the list keeps filling until it is not.
+function _tlWatch(more){
+  if(!more || !('IntersectionObserver' in window)) return;
+  if(!window._tlObs) window._tlObs=new IntersectionObserver(es=>{
+    if(es.some(e=>e.isIntersecting && e.target.isConnected)) _tlMore();
+  }, {rootMargin:'0px 0px 1200px 0px'});
+  window._tlObs.disconnect();
+  window._tlObs.observe(more);
 }
 // On-demand per-occurrence detail (side drawer) — keeps the timeline table lean.
 function openFindingDetail(fid){
@@ -2911,7 +2961,7 @@ document.addEventListener('paste',e=>{
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeFindingDetail();});
 function tlToggleStatus(k){window._tlf.status[k]=!window._tlf.status[k];tlBuild();}
-function tlSet(k,v){window._tlf[k]=v;tlPaint();}
+function tlSet(k,v){window._tlf[k]=v;window._tlShown=0;tlPaint();}
 function tlAddToggle(){document.getElementById('tladd').classList.toggle('open');}
 function _tlEachRow(fn){ for(const r of (window._tlData||[])){ fn(r); for(const p of (r.parts||[])) fn(p); } }
 // Verdicts are HELD and sent together (2026-10-21). Each click used to save at once

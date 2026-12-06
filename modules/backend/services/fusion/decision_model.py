@@ -1315,9 +1315,10 @@ def suggest_compromise(case_id, d) -> int:
         if sid == FULL_SCOPE_ID:
             g_full = g
         verdicts = analyst_verdicts(d, g)
+        rix = idf.reach_index(g)                          # once per scope, not per person
         for c in cards:
             ids = [a["id"] for a in c.get("accounts") or [] if not a.get("disabled")]
-            fs = idf.person_findings(g, ids)
+            fs = idf.person_findings(g, ids, rix)
             sig = compromise_sig(ids, fs, verdicts)
             if sig and sig not in live:
                 live.add(sig)

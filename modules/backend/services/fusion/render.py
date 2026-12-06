@@ -1268,12 +1268,13 @@ def phases_md(graph, zt, *, min_severity="informational", eff_detail="summary",
     verdicts = analyst_verdict_map(dispositions, validations, graph)
     people = []
     try:
-        from .identities import resolve_identities, person_findings
+        from .identities import resolve_identities, person_findings, reach_index
+        rix = reach_index(graph)                            # once, not per person
         owned = {a for r in (getattr(graph, "identity_verdicts", None) or [])
                  if r.get("verdict") == "compromised" for a in (r.get("accounts") or [])}
         for it in resolve_identities(graph):
             acc = [a["id"] for a in it["accounts"]]
-            fids = {i for f in person_findings(graph, acc) for i in f.ids()}
+            fids = {i for f in person_findings(graph, acc, rix) for i in f.ids()}
             if fids:
                 people.append((it["name"], fids, bool(owned & set(acc))))
     except Exception:  # noqa: BLE001 — people are a detail, never a failure

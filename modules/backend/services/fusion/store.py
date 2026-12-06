@@ -3485,6 +3485,8 @@ def _shallow_graph(g: FusionGraph) -> FusionGraph:
 def forget_graph(case_id) -> None:
     with _graph_cache_guard:
         _graph_cache.pop(case_id, None)
+    with _identity_base_guard:
+        _identity_base_cache.pop(case_id, None)
 
 
 def load_graph(case_id, *, writable=False) -> FusionGraph:
@@ -6300,6 +6302,38 @@ def undo_identity_decision(case_id, decision_id) -> dict:
     return {"removed": decision_id}
 
 
+# What the Identities tab derives from the graph alone (buckets, link candidates,
+# the person -> findings index), kept per case until the graph or the slice of it
+# the case shows changes: a new fuse rewrites the graph file (its version), and
+# excluded hosts or the selected scope change the key. Analyst decisions are
+# applied on every open, after this. Re-deriving it took 7-9 s on every open of
+# a 69-host case (2026-12-06).
+_identity_base_cache = {}          # case_id -> (key, (buckets, cands, reach index))
+_identity_base_guard = threading.Lock()
+
+
+def _identity_base(case_id, d, g):
+    from . import identities as _idf
+    ver = _graph_version(case_id)
+    key = None if ver is None else (ver, repr(sorted(d.get("excluded_hosts") or [])),
+                                    repr(active_scope_hidden_hosts(d)), repr(active_scope_window(d)))
+    with _identity_base_guard:
+        hit = _identity_base_cache.get(case_id)
+    if key is not None and hit and hit[0] == key:
+        buckets, cands, rix = hit[1]
+    else:
+        buckets, cands, rix = _idf.case_buckets(g), _idf.compute_candidates(g), _idf.reach_index(g)
+        if key is not None and GRAPH_CACHE_CASES > 0:
+            with _identity_base_guard:
+                _identity_base_cache.pop(case_id, None)
+                _identity_base_cache[case_id] = (key, (buckets, cands, rix))
+                while len(_identity_base_cache) > GRAPH_CACHE_CASES:      # oldest out, like the graphs
+                    _identity_base_cache.pop(next(iter(_identity_base_cache)))
+    # Each caller gets its own copies: the cards built from them must never write
+    # back into the cache.
+    return copy.deepcopy(buckets), copy.deepcopy(cands), rix
+
+
 def identity_view(case_id, d=None) -> dict:
     """The Identities tab model — a unified IDENTITY PAGE (like UEBA/identity platforms):
     one card per resolved person (their accounts across AWS/Azure/Endpoint + the hosts
@@ -6314,8 +6348,7 @@ def identity_view(case_id, d=None) -> dict:
     try:
         from . import identities as _idf
         g = view_graph(case_id, d)
-        buckets = _idf.case_buckets(g)
-        cands = _idf.compute_candidates(g)
+        buckets, cands, rix = _identity_base(case_id, d, g)
     except Exception as e:  # noqa: BLE001
         return {"case_id": case_id, "buckets": [], "multi_infra": False, "identities": [],
                 "counts": {"identities": 0, "suggestions": 0}, "error": str(e)}
@@ -6391,7 +6424,7 @@ def identity_view(case_id, d=None) -> dict:
     from . import severity as _sev
     for it in idents:
         live = [a["id"] for a in it["accounts"] if not a.get("disabled")]
-        fs = sorted(_idf.person_findings(g, live), key=lambda f: (-_sev.rank(f.severity), f.ts or ""))
+        fs = sorted(_idf.person_findings(g, live, rix), key=lambda f: (-_sev.rank(f.severity), f.ts or ""))
         # The decision model's "is this person compromised?" — computed after the fuse, only read here
         it["decision_compromise"] = _dm.compromise_estimate(d, live, fs)
         if it["decision_compromise"] is not None:
@@ -6411,7 +6444,7 @@ def identity_view(case_id, d=None) -> dict:
             _ents = getattr(g, "entities", None) or {}
             _in_f = {x for f in fs for x in (f.entity_ids or [])}
             _floor = d.get("min_severity") or "medium"
-            _od = [_ents[x] for x in _idf.person_reach(g, live)
+            _od = [_ents[x] for x in _idf.person_reach(g, live, rix)
                    if x in _ents and x not in _in_f and _ents[x].type == "event"
                    and {"sigma", "detection"} & set(_ents[x].flags or [])
                    and _sev.at_least(_ents[x].severity or "info", _floor)]

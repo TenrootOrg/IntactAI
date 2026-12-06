@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import re
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 try:
     from .llm_sim import _MASK_STOPWORDS as _STOP     # reuse the generic-word filter
@@ -40,6 +41,7 @@ _NON_PERSON = frozenset({
 })
 
 
+@lru_cache(maxsize=65536)   # pure; called once per account PAIR in compute_candidates
 def _norm_user(label) -> str:
     """Bare username stem: strip DOMAIN\\ / @domain / trailing $, lowercase."""
     s = (label or "").strip().lower()
@@ -90,23 +92,46 @@ def account_kind(stem):
     return "service" if _SERVICE_NAME.search(stem or "") else "test" if _TEST_NAME.search(stem or "") else None
 
 
-def person_reach(graph, account_ids) -> set:
+def reach_index(graph) -> dict:
+    """The lookups person_reach / person_findings need, built ONCE per graph. Per
+    person they used to scan every relationship and every finding: on a 69-host
+    case (33k findings) that was persons x findings, about half of a 7-9 s
+    Identities open. Findings are kept as positions in graph.findings."""
+    ex, ab, fby = {}, {}, {}
+    for r in (getattr(graph, "relationships", None) or []):
+        if r.kind == "executed":
+            ex.setdefault(r.src, set()).add(r.dst)
+        elif r.kind == "event_about":
+            ab.setdefault(r.src, set()).add(r.dst)
+    for i, f in enumerate(getattr(graph, "findings", None) or []):
+        for eid in set(f.entity_ids or []):
+            fby.setdefault(eid, []).append(i)
+    return {"executed": ex, "event_about": ab, "findings_by_entity": fby}
+
+
+def person_reach(graph, account_ids, index=None) -> set:
     """The accounts, every event / process they EXECUTED, and the detection events
     ABOUT those processes. Findings are built on events: matching the account
     alone found 6 of 273 findings on jev_test ("1 detection" on every card), and
     stopping at the process missed the detections raised on it (srv: 10 -> 14)."""
     ids = set(account_ids or [])
-    rels = getattr(graph, "relationships", None) or []
-    ran = {r.dst for r in rels if r.kind == "executed" and r.src in ids}
+    ix = index or reach_index(graph)
+    ran = set().union(*(ix["executed"].get(i, ()) for i in ids)) if ids else set()
     # ...and events ABOUT the account itself (a 4732 adding it to Administrators).
-    about = {r.dst for r in rels if r.kind == "event_about" and r.src in ran | ids}
+    about = set().union(*(ix["event_about"].get(x, ()) for x in ran | ids)) if ran | ids else set()
     return ids | ran | about
 
 
-def person_findings(graph, account_ids) -> list:
-    """Findings on a person: on their accounts or on anything those executed."""
-    reach = person_reach(graph, account_ids)
-    return [f for f in (getattr(graph, "findings", None) or []) if reach & set(f.entity_ids or [])]
+def person_findings(graph, account_ids, index=None) -> list:
+    """Findings on a person: on their accounts or on anything those executed, in
+    the graph's own order."""
+    ix = index or reach_index(graph)
+    fby = ix["findings_by_entity"]
+    pos = set()
+    for eid in person_reach(graph, account_ids, ix):
+        pos.update(fby.get(eid, ()))
+    fs = getattr(graph, "findings", None) or []
+    return [fs[i] for i in sorted(pos)]
 
 
 def _local_host(e):
@@ -156,6 +181,7 @@ def _is_person(label) -> bool:
 _ENDPOINT_SOURCES = {"agentic", "velociraptor", "memory", "timesketch"}
 
 
+@lru_cache(maxsize=65536)   # pure; called once per account PAIR in compute_candidates
 def _email(label) -> str | None:
     s = (label or "").strip().lower()
     return s if "@" in s and "." in s.split("@", 1)[1] else None
@@ -254,6 +280,7 @@ def _account_ips(acc_id, graph, adj) -> set:
     return ips
 
 
+@lru_cache(maxsize=65536)   # pure; called once per account PAIR in compute_candidates
 def _initials(n):
     """'john.smith' / 'john_smith' / 'john smith' -> 'jsmith' (first initial + last).
     Lets the two commonest org conventions for one person match."""
@@ -269,6 +296,7 @@ _ROLE_AFFIX = re.compile(r"^(?:adm|admin|svc|tst|test)[._-]"
                          r"|[._-]?(?:noadmin|admin|adm|std|tst|test|svc)$")
 
 
+@lru_cache(maxsize=65536)   # pure; called once per account PAIR in compute_candidates
 def _role_stem(n):
     """The name without a role prefix/suffix, or None if it has none (or too little left)."""
     t = _ROLE_AFFIX.sub("", n or "", count=1)
@@ -303,7 +331,12 @@ def _match(a_label, b_label):
     # prefix / containment at a token boundary (alon vs alonm)
     if (nb.startswith(na) or na.startswith(nb)) and abs(len(na) - len(nb)) <= 4:
         return (0.6, "username prefix", False)
-    ratio = SequenceMatcher(None, na, nb).ratio()
+    sm = SequenceMatcher(None, na, nb)
+    # real_quick_ratio / quick_ratio are upper bounds of ratio(): below the bar they
+    # rule a pair out without the full (slow) comparison, never wrongly rule one in.
+    if sm.real_quick_ratio() < 0.85 or sm.quick_ratio() < 0.85:
+        return None
+    ratio = sm.ratio()
     if ratio >= 0.85:
         return (round(ratio, 2), f"fuzzy {ratio:.2f}", False)   # fuzzy alone never auto
     return None
@@ -535,6 +568,12 @@ def compute_candidates(graph) -> list:
         return (u in htok or hn.split("-")[0] == u or hn.split(".")[0] == u
                 or (len(u) >= 4 and hn.startswith(u) and len(hn) > len(u) + 1))
 
+    _lhc: dict = {}
+    def _lh(e):                                       # _local_host once per account, not per pair
+        if e.id not in _lhc:
+            _lhc[e.id] = _local_host(e)
+        return _lhc[e.id]
+
     _hc: dict = {}
     def _hostc(e):                                    # host ids linked to an account (resident + name-operated)
         if e.id in _hc:
@@ -579,7 +618,7 @@ def compute_candidates(graph) -> list:
                         continue
                     # The same LOCAL account name on two different hosts: two local
                     # principals that may be one person — a suggestion, never a merge.
-                    la, lb = _local_host(ea), _local_host(eb)
+                    la, lb = _lh(ea), _lh(eb)
                     if _na == _nb and (la or lb) and la != lb \
                             and not (la and lb is None and la in (eb.assets() or [])) \
                             and not (lb and la is None and lb in (ea.assets() or [])):
