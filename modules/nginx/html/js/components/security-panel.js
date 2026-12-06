@@ -226,4 +226,65 @@
       },
     };
   };
+
+  // Settings -> Security -> Audit log: who did what, to what or whom, when, from
+  // where and how it went (GET /api/security/audit, services/audit_trail.py).
+  window.auditLog = function () {
+    const PERIODS = { '24h': 1, '7d': 7, '30d': 30, '90d': 90, '365d': 365 };
+    return {
+      rows: [], more: false, offset: 0, limit: 100, oldest: null, chainOk: null,
+      categories: [], period: '7d', from: '', to: '', user: '', category: '', result: '', q: '',
+      open: {}, busy: false, err: '',
+
+      init() {
+        const acc = window.IntactAccess;
+        if (!acc) return this.load(true);
+        acc.ready.then(s => { if (isAdmin(s)) this.load(true); });
+      },
+
+      query(extra) {
+        const p = new URLSearchParams();
+        if (this.period === 'custom') {
+          if (this.from) p.set('since', new Date(this.from).toISOString());
+          if (this.to) p.set('until', new Date(this.to).toISOString());
+        } else if (PERIODS[this.period]) {
+          p.set('since', new Date(Date.now() - PERIODS[this.period] * 86400000).toISOString());
+        }
+        for (const k of ['user', 'category', 'result', 'q']) if (this[k]) p.set(k, this[k].trim());
+        for (const [k, v] of Object.entries(extra || {})) p.set(k, v);
+        return p.toString();
+      },
+
+      async load(first) {
+        if (first) this.offset = 0;
+        this.busy = true; this.err = '';
+        try {
+          const r = await api('/api/security/audit?' + this.query({ limit: this.limit, offset: this.offset,
+                                                                      verify: first ? '1' : '0' }));
+          if (r.ok) {
+            this.rows = r.d.rows || []; this.more = !!r.d.more; this.oldest = r.d.oldest || null;
+            if (r.d.categories) this.categories = r.d.categories;
+            if (first && typeof r.d.chain_ok === 'boolean') this.chainOk = r.d.chain_ok;
+            this.open = {};
+          } else this.err = r.d.message || ('Error ' + r.status);
+        } catch (e) { this.err = 'Could not reach the backend.'; }
+        this.busy = false;
+      },
+
+      page(dir) { this.offset = Math.max(0, this.offset + dir * this.limit); this.load(false); },
+      exportCsv() { window.location.href = '/api/security/audit/export?' + this.query(); },
+      when(ts) { return when(ts); },
+      resultClass(r) {
+        return { done: 'text-green-400', refused: 'text-yellow-300', rejected: 'text-yellow-300',
+                 failed: 'text-red-400' }[r.result] || 'text-gray-300';
+      },
+      changes(r) { return (r.details && r.details.changes) || []; },
+      detailText(r) {
+        const d = Object.assign({}, r.details || {});
+        delete d.changes;
+        return Object.entries(d).filter(([, v]) => v !== null && v !== '' && v !== undefined)
+          .map(([k, v]) => k + ': ' + (typeof v === 'object' ? JSON.stringify(v) : v)).join('\n');
+      },
+    };
+  };
 })();

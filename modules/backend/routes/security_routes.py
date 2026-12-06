@@ -109,3 +109,51 @@ def ack_security_alert(alert_id):
     auth_service.audit('security_alert_acknowledged', request, username_value=who,
                        alert_id=alert_id, kind=alert['kind'], alert_user=alert.get('user'))
     return jsonify({'success': True, 'alert': alert})
+
+
+# ---- the audit log, read back (Settings > Security) ------------------------------
+
+_AUDIT_FILTERS = ('since', 'until', 'user', 'category', 'result', 'q')
+
+
+def _audit_query():
+    a = request.args
+    return {k: (a.get(k) or None) for k in _AUDIT_FILTERS}
+
+
+@security_bp.route('/api/security/audit', methods=['GET'])
+def audit_log():
+    """Who did what, to what or whom, when, from where and how it went: the
+    auth audit log, newest first, filtered (services/audit_trail.read_log)."""
+    from services import audit_trail
+    try:
+        limit = max(1, min(int(request.args.get('limit') or 200), 1000))
+        offset = max(0, int(request.args.get('offset') or 0))
+    except ValueError:
+        return jsonify({'error': 'limit and offset are numbers'}), 400
+    out = audit_trail.read_log(auth_service.AUDIT_LOG, limit=limit, offset=offset, **_audit_query())
+    if request.args.get('verify') in ('1', 'true'):
+        out['chain_ok'] = audit_trail.chain_ok(auth_service.AUDIT_LOG)
+    out['categories'] = sorted(set(audit_trail.CATEGORIES.values()) | {c for c, _ in audit_trail.EVENTS.values()})
+    return jsonify(out)
+
+
+@security_bp.route('/api/security/audit/export', methods=['GET'])
+def audit_log_export():
+    """The same lines as CSV, up to 100,000 of them, for an auditor or a SIEM."""
+    import csv
+    import io
+    from flask import Response
+    from services import audit_trail
+    rows = audit_trail.read_log(auth_service.AUDIT_LOG, limit=100000, **_audit_query())['rows']
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(['time_utc', 'user', 'role', 'category', 'action', 'target', 'result', 'ip', 'details'])
+    for r in rows:
+        w.writerow([r['ts'], r['user'], r['role'], r['category'], r['action'], r['target'], r['result'],
+                    r['ip'], json.dumps(r['details'], default=str)])
+    auth_service.audit('read', request, username_value=users.caller_name(session), category='Settings',
+                       action='Audit log exported', result='done', endpoint=request.endpoint,
+                       rows=len(rows))
+    return Response(buf.getvalue(), mimetype='text/csv',
+                    headers={'Content-Disposition': 'attachment; filename="intact-audit-log.csv"'})

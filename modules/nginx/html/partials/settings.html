@@ -217,7 +217,7 @@
                                                       title="A one-time password was issued and not used yet">· one-time password pending</span>
                                             </td>
                                             <td class="py-2 px-2 whitespace-nowrap">
-                                                <span :class="u.mfa_enabled ? 'text-green-400' : 'text-gray-400'" x-text="u.mfa_enabled ? 'On' : 'Off'"></span>
+                                                <span :class="u.mfa_enabled ? 'text-green-400' : 'text-gray-400'" x-text="u.mfa_enabled ? 'On' : (u.mfa_setup_pending ? 'Setting up' : 'Off')"></span>
                                                 <span x-show="!u.mfa_enabled && mfaRequired(u)" class="text-xs text-yellow-300"
                                                       title="This role must set up two-step login at its next sign-in">· required</span>
                                             </td>
@@ -240,8 +240,9 @@
                                                                 class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-3 py-1 rounded text-xs">Reject</button>
                                                         <button type="button" x-show="u.source !== 'directory'" @click="reset(u)" :disabled="busy"
                                                                 class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-3 py-1 rounded text-xs">Reset password</button>
-                                                        <template x-if="u.mfa_enabled">
+                                                        <template x-if="u.mfa_enabled || u.mfa_setup_pending">
                                                             <button type="button" @click="resetMfa(u)" :disabled="busy"
+                                                                    :title="u.mfa_enabled ? 'Lost authenticator: they set two-step login up again at their next sign-in' : 'Two-step setup was started and not finished: start it over'"
                                                                     class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-3 py-1 rounded text-xs">Reset 2-step</button>
                                                         </template>
                                                     </span>
@@ -450,6 +451,114 @@
                                     <p class="text-gray-400 text-sm">For a SOAR, ticketing system or script that calls the dashboard API on its own. A token acts as the Admin who made it (or as Read-only), expires, and is shown once.</p>
                                 </div>
                                 <button type="button" @click="IntactApiTokens.open()" class="bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded text-sm text-white whitespace-nowrap shrink-0">Manage tokens</button>
+                            </div>
+                        </div>
+
+                        <!-- Audit log (js/components/security-panel.js auditLog): every change and
+                             every sensitive download, who did it, on what, when, from where,
+                             and how it went. Hash-chained on disk; the badge checks the chain. -->
+                        <div x-data="auditLog()" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
+                            <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+                                <div>
+                                    <h3 class="text-lg font-semibold text-white">Audit log</h3>
+                                    <p class="text-gray-400 text-sm">Every change in the dashboard, every sign-in and every download of evidence, reports or exports: who, what, on what, when, from where and the outcome. Newest first.</p>
+                                </div>
+                                <div class="flex items-center gap-2">
+                                    <span x-show="chainOk === true" class="text-xs text-green-400 border border-green-700 rounded px-2 py-0.5"
+                                          title="Every line still chains to the one before it: nothing was edited or removed">Integrity verified</span>
+                                    <span x-show="chainOk === false" class="text-xs text-red-400 border border-red-700 rounded px-2 py-0.5"
+                                          title="A line no longer chains to the one before it: the log was edited or a file is missing">Integrity check FAILED</span>
+                                    <button type="button" @click="load(true)" :disabled="busy" class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-3 py-1.5 rounded text-sm">Refresh</button>
+                                    <button type="button" @click="exportCsv()" class="bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded text-sm">Export CSV</button>
+                                </div>
+                            </div>
+                            <form @submit.prevent="load(true)" class="flex flex-wrap items-end gap-2 p-3 bg-gray-900 rounded-lg border border-gray-700 mb-3 text-sm">
+                                <label class="flex flex-col text-xs text-gray-400">Period
+                                    <select x-model="period" @change="period !== 'custom' && load(true)" class="bg-gray-800 text-white border border-gray-700 rounded px-2 py-1 text-sm">
+                                        <option value="24h">Last 24 hours</option><option value="7d">Last 7 days</option>
+                                        <option value="30d">Last 30 days</option><option value="90d">Last 90 days</option>
+                                        <option value="365d">Last 12 months</option><option value="all">Everything</option>
+                                        <option value="custom">Custom…</option>
+                                    </select>
+                                </label>
+                                <label x-show="period === 'custom'" class="flex flex-col text-xs text-gray-400">From
+                                    <input type="datetime-local" x-model="from" class="bg-gray-800 text-white border border-gray-700 rounded px-2 py-1 text-sm">
+                                </label>
+                                <label x-show="period === 'custom'" class="flex flex-col text-xs text-gray-400">To
+                                    <input type="datetime-local" x-model="to" class="bg-gray-800 text-white border border-gray-700 rounded px-2 py-1 text-sm">
+                                </label>
+                                <label class="flex flex-col text-xs text-gray-400">User
+                                    <input type="text" x-model="user" placeholder="any" class="bg-gray-800 text-white border border-gray-700 rounded px-2 py-1 text-sm w-28">
+                                </label>
+                                <label class="flex flex-col text-xs text-gray-400">Category
+                                    <select x-model="category" @change="load(true)" class="bg-gray-800 text-white border border-gray-700 rounded px-2 py-1 text-sm">
+                                        <option value="">All</option>
+                                        <template x-for="c in categories" :key="c"><option :value="c" x-text="c"></option></template>
+                                    </select>
+                                </label>
+                                <label class="flex flex-col text-xs text-gray-400">Result
+                                    <select x-model="result" @change="load(true)" class="bg-gray-800 text-white border border-gray-700 rounded px-2 py-1 text-sm">
+                                        <option value="">All</option><option value="done">Done</option><option value="refused">Refused</option>
+                                        <option value="rejected">Rejected</option><option value="failed">Failed</option>
+                                    </select>
+                                </label>
+                                <label class="flex flex-col text-xs text-gray-400 flex-1 min-w-[10rem]">Search
+                                    <input type="text" x-model="q" placeholder="case, target, IP, field…" class="bg-gray-800 text-white border border-gray-700 rounded px-2 py-1 text-sm">
+                                </label>
+                                <button type="submit" :disabled="busy" class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-3 py-1.5 rounded text-sm">Apply</button>
+                            </form>
+                            <p x-show="err" class="text-sm text-red-400 mb-3" x-text="err"></p>
+                            <p x-show="!err && !rows.length && !busy" class="text-sm text-gray-500">Nothing in this period.</p>
+                            <div x-show="rows.length" class="overflow-x-auto">
+                                <table class="w-full text-sm">
+                                    <thead>
+                                        <tr class="text-left text-xs text-gray-400 border-b border-gray-700">
+                                            <th class="py-2 px-2">Time</th><th class="py-2 px-2">User</th><th class="py-2 px-2">Category</th>
+                                            <th class="py-2 px-2">Action</th><th class="py-2 px-2">On</th><th class="py-2 px-2">Result</th>
+                                            <th class="py-2 px-2">IP</th><th class="py-2 px-2"></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <template x-for="(r, i) in rows" :key="i + (r.ts || '')">
+                                            <tr class="border-b border-gray-700 align-top">
+                                                <td class="py-2 px-2 text-gray-400 whitespace-nowrap" x-text="when(r.ts)"></td>
+                                                <td class="py-2 px-2 text-white whitespace-nowrap">
+                                                    <span x-text="r.user || '-'"></span>
+                                                    <span x-show="r.role" class="text-xs text-gray-500" x-text="'(' + r.role + ')'"></span>
+                                                </td>
+                                                <td class="py-2 px-2 text-gray-300" x-text="r.category"></td>
+                                                <td class="py-2 px-2 text-white">
+                                                    <span x-text="r.action"></span>
+                                                    <template x-if="open[i]">
+                                                        <div class="mt-1 text-xs text-gray-400">
+                                                            <template x-for="c in changes(r)" :key="c.field">
+                                                                <div><span class="text-gray-300" x-text="c.field"></span>:
+                                                                    <span x-show="c.changed" class="text-yellow-300">changed (secret, value not logged)</span>
+                                                                    <span x-show="!c.changed" x-text="(c.from ?? '∅') + ' → ' + (c.to ?? '∅')"></span></div>
+                                                            </template>
+                                                            <pre class="whitespace-pre-wrap break-all mt-1" x-text="detailText(r)"></pre>
+                                                            <div x-show="r.user_agent" class="mt-1 text-gray-500" x-text="r.user_agent"></div>
+                                                        </div>
+                                                    </template>
+                                                </td>
+                                                <td class="py-2 px-2 text-gray-300 break-all" x-text="r.target || '-'"></td>
+                                                <td class="py-2 px-2 font-medium" :class="resultClass(r)" x-text="r.result"></td>
+                                                <td class="py-2 px-2 text-gray-400 whitespace-nowrap" x-text="r.ip || '-'"></td>
+                                                <td class="py-2 px-2 text-right">
+                                                    <button type="button" @click="open[i] = !open[i]" class="text-xs text-blue-400 hover:text-blue-300"
+                                                            x-text="open[i] ? 'Hide' : (changes(r).length ? 'Changes' : 'Details')"></button>
+                                                </td>
+                                            </tr>
+                                        </template>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div class="flex items-center justify-between mt-3 text-xs text-gray-500">
+                                <span x-text="oldest ? 'The log goes back to ' + when(oldest) + '.' : ''"></span>
+                                <span class="flex gap-2">
+                                    <button type="button" x-show="offset > 0" @click="page(-1)" :disabled="busy" class="bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded">Newer</button>
+                                    <button type="button" x-show="more" @click="page(1)" :disabled="busy" class="bg-gray-700 hover:bg-gray-600 px-3 py-1 rounded">Older</button>
+                                </span>
                             </div>
                         </div>
 

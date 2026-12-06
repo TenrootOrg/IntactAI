@@ -16,6 +16,9 @@ Security) and, when audit forwarding is on, sent to syslog too.
     superadmin_transferred superadmin_transferred                             high
     superadmin_setup       setup (first setup, or scripts/reset-login.sh)     high
     mfa_removed            user_mfa_reset or mfa_disabled                     medium
+    secret_changed         a settings save that replaced a key, password or token
+                           (an `action` line whose changes mark one)          medium
+    directory_login_changed  directory_login_changed                          medium
     csrf_rejected          denied, reason csrf_rejected (one per user+IP
                            per 10 min)                                        medium
     forbidden_burst        >= 10 refused WRITES for one user in 10 min        medium
@@ -141,6 +144,14 @@ def evaluate(entry, now=None):
             if old.get("enabled") and (not new.get("enabled") or moved):
                 out.append(("audit_forward_changed", "high", user,
                             dict(base, old_host=old.get("host"), new_host=new.get("host") if new.get("enabled") else None)))
+        elif ev == "action" and entry.get("result") == "done" and any(
+                c.get("changed") for c in (entry.get("changes") or []) if isinstance(c, dict)):
+            # A key, password or token in the settings was replaced (2026-12-06).
+            out.append(("secret_changed", "medium", user,
+                        dict(base, action=entry.get("action"),
+                             fields=[c["field"] for c in entry["changes"] if c.get("changed")][:10])))
+        elif ev == "directory_login_changed":
+            out.append(("directory_login_changed", "medium", user, dict(base)))
         elif ev == "token_denied" and entry.get("reason") in ("token_invalid", "token_expired",
                                                               "disabled", "credentials_changed"):
             # A dead token still being tried (a leaked one?): counted like failed sign-ins.
@@ -185,6 +196,8 @@ def describe(kind, user, detail):
         "audit_forward_changed": (f"{who} moved audit forwarding from {d.get('old_host')} to {d.get('new_host')}"
                                   if d.get("new_host") else f"{who} turned audit forwarding off (was {d.get('old_host')})"),
         "forbidden_burst": f"{who} was refused {d.get('count')} times in 10 minutes (role does not allow it)",
+        "secret_changed": f"{who} changed a secret in the settings ({', '.join(d.get('fields') or [])})",
+        "directory_login_changed": f"{who} changed the directory (Active Directory) login settings",
     }
     return texts.get(kind, kind)
 

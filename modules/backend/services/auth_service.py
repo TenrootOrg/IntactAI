@@ -166,8 +166,10 @@ AUDIT_LOG = os.path.join(AUTH_DIR, "audit.jsonl")
 # hammering it would otherwise write unbounded lines into a host bind mount and
 # fill the operator's disk.
 AUDIT_MAX_BYTES = 5 * 1024 * 1024
-# Every write by every user lands here now, not only logins: keep 50 MB.
-AUDIT_KEEP = 10
+# Every write and every sensitive download by every user lands here, and
+# Settings > Security reads it back: keep 200 MB, a year and more at normal
+# use, while a sign-in flood still cannot fill the disk (2026-12-06).
+AUDIT_KEEP = 40
 
 _audit_lock = threading.Lock()
 
@@ -1699,6 +1701,16 @@ def audit(event: str, request=None, username_value: str = None, **extra) -> None
         try:
             entry["ip"] = ip
             entry["user_agent"] = (request.headers.get("User-Agent") or "")[:200]
+        except Exception:
+            pass
+        try:
+            # The actor's role, on every line; and this request has its line, so
+            # app.py's catch-all after_request does not write a second one.
+            from flask import g, session as _sess
+            g.audit_written = True
+            row = users.get(_sess.get("uid")) if _sess.get("uid") else None
+            if row and "actor_role" not in extra:
+                entry["actor_role"] = row["role"]
         except Exception:
             pass
     entry.update({k: (v[:2000] if isinstance(v, str) else v) for k, v in extra.items()})

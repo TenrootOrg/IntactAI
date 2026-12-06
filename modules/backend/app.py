@@ -273,18 +273,42 @@ def _handle_workspace_error(e):
     return jsonify({"error": str(e), "code": getattr(e, "code", "workspace_system_blocked")}), 409
 
 
+@app.before_request
+def _audit_snapshot():
+    """A settings save's values before it, for the old -> new in its audit line."""
+    try:
+        from services import audit_trail
+        snap = audit_trail.SNAPSHOTS.get(request.endpoint or '')
+        if snap and request.method in ('POST', 'PUT', 'PATCH'):
+            from flask import g
+            g.audit_before = snap()
+    except Exception:
+        pass
+
+
 @app.after_request
 def _audit_write(resp):
-    """Every state change by a person, under their name (NIST AU-2/AU-3). Reads
-    are not logged: pages poll every few seconds. Auth routes log themselves."""
+    """Every state change by a person, and every sensitive download, under their
+    name (NIST AU-2/AU-3): what, on what, the outcome, and for a settings save
+    what changed (services/audit_trail.py). Refused and failed attempts too.
+    Ordinary reads are not logged: pages poll every few seconds. A route that
+    wrote its own, richer line (sign-in, users, tokens) is not logged twice."""
     try:
-        if (request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and session.get('user')
-                and resp.status_code < 400
-                and request.path.startswith('/api/')
-                and not (request.endpoint or '').startswith(('auth.', 'users.'))):
-            auth_service.audit('action', request, username_value=session.get('user'),
-                               method=request.method, endpoint=request.endpoint,
-                               path=request.path[:300], status=resp.status_code)
+        from flask import g
+        from services import audit_trail
+        write = request.method in ('POST', 'PUT', 'PATCH', 'DELETE')
+        read = (request.method == 'GET' and resp.status_code < 400
+                and (request.endpoint or '') in audit_trail.SENSITIVE_READS)
+        if ((write or read) and session.get('user') and request.path.startswith('/api/')
+                and not (request.endpoint or '').startswith('auth.')
+                and not getattr(g, 'audit_written', False)):
+            before = getattr(g, 'audit_before', None)
+            after = None
+            if before is not None and resp.status_code < 400:
+                after = audit_trail.SNAPSHOTS[request.endpoint]()
+            auth_service.audit('read' if read else 'action', request,
+                               username_value=session.get('user'),
+                               **audit_trail.entry_for(request, resp.status_code, before, after))
     except Exception:
         pass
     return resp

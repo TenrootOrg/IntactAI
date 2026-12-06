@@ -403,6 +403,9 @@ POLICY = {
     "security.list_security_alerts": ADMIN,
     "security.security_alert_count": ADMIN,
     "security.ack_security_alert": ADMIN,
+    # The audit log (Settings > Security): who did what. Its own export is logged too.
+    "security.audit_log": ADMIN,
+    "security.audit_log_export": ADMIN,
     "system.get_system_actions": ADMIN,
     "system.network_get": ADMIN,
     "versions.get_current_versions_route": ADMIN,

@@ -160,6 +160,9 @@ def public(u: dict) -> dict:
     return {"username": u["username"], "role": u["role"], "enabled": bool(u["enabled"]),
             "temp_password_pending": bool(u.get("temp_expires")),
             "mfa_enabled": bool(u.get("mfa_enabled")),
+            # Started setting it up and stopped (e.g. a lost phone mid-setup): an
+            # Admin can reset that too.
+            "mfa_setup_pending": bool(u.get("mfa_pending")) and not u.get("mfa_enabled"),
             "mfa_required": u["role"] in MFA_REQUIRED_ROLES,
             "source": u.get("source") or LOCAL,
             "pending": bool(u.get("pending")),
