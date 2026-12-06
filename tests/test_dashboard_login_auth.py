@@ -692,6 +692,22 @@ class Roles(Base):
         SESSION.clear()
         self.assertEqual(call(routes.auth_verify)[1], 401)
 
+    def test_add_user_can_require_two_step_login(self):
+        # Add user > "Require two-step login" (ticked by default in the form): the
+        # new Operator must set it up before opening anything; unticked, the role
+        # decides as before; an API call that does not say keeps the old behaviour.
+        for name, body, must in (("op1", {"require_mfa": True}, True), ("op2", {"require_mfa": False}, False),
+                                 ("op3", {}, False)):
+            body, status = call(uroutes.create_user, dict(body, username=name, role=users.OPERATOR))
+            self.assertEqual(200, status, body)
+            row = users.by_name(name)
+            self.assertEqual(must, auth.mfa_required(row), name)
+            self.assertEqual(must, auth.must_enroll(row), name)
+            self.assertEqual(must, users.public(row)["mfa_required"], name)
+            self.assertEqual(must, users.public(row)["mfa_enforced"], name)
+        # and turning it off yourself is refused while it is required
+        self.assertTrue(auth.mfa_required(dict(users.by_name("op1"), mfa_enabled=1)))
+
     def test_a_tools_own_session_is_for_this_sessions_user_only(self):
         # IRIS's /__intact_sso (auth_routes.auth_tool_sso): the account is picked by
         # the dashboard session, the redirect stays on the tool, and IRIS's cookie

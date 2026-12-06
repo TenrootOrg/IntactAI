@@ -71,9 +71,12 @@ def create_user():
         return _refuse('A user with that name already exists. Names are never reused.', 409)
     if not users.may_grant(actor, role):
         return _refuse('You can only create users with a role below your own.')
-    temp = auth.create_user(name, role, actor['username'])
+    # "Require two-step login" (Add user, ticked by default in the form). An API
+    # caller that does not send it keeps the old behaviour: the role decides.
+    require_mfa = data.get('require_mfa') is True
+    temp = auth.create_user(name, role, actor['username'], require_mfa=require_mfa)
     auth.audit('user_created', request, username_value=actor['username'],
-               target=name, role=role)
+               target=name, role=role, require_mfa=require_mfa or role in users.MFA_REQUIRED_ROLES)
     _provision_soon(name)
     # Shown once. Only its hash is stored, and it works only to choose a password.
     return jsonify({'success': True, 'username': name, 'temporary_password': temp,

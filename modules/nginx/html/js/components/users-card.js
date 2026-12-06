@@ -13,6 +13,7 @@ window.usersCard = function () {
     users: [], roles: [], me: '', myRole: '',
     loading: false, busy: false, err: '',
     addName: '', addRole: '',
+    addRequireMfa: true,        // Add user > "Require two-step login": on by default
     otp: null, copied: false,
     transferTo: '', transferPw: '',
     // Tool accounts per user (GET /api/users/tool-accounts, decision 11): a new
@@ -119,6 +120,7 @@ window.usersCard = function () {
     },
     // Mirrors the backend's rule (admin and up must use two-step login) for the hint only.
     // The backend says (users.MFA_REQUIRED_ROLES); the role list is the fallback for an older one.
+    roleNeedsMfa(role) { return role === 'admin' || role === 'superadmin'; },
     mfaRequired(u) { return 'mfa_required' in u ? !!u.mfa_required : (u.role === 'admin' || u.role === 'superadmin'); },
     // The Super-admin stays local (break-glass), so no directory user is offered.
     admins() { return this.users.filter(u => u.role === 'admin' && u.enabled && u.username !== this.me && u.source !== 'directory'); },
@@ -154,9 +156,11 @@ window.usersCard = function () {
     async add() {
       const name = this.addName.trim().toLowerCase();
       if (!name || !this.addRole) return;
-      const d = await this.send('/api/users', 'POST', { username: name, role: this.addRole });
+      const d = await this.send('/api/users', 'POST', { username: name, role: this.addRole,
+                                                          require_mfa: this.addRequireMfa || this.roleNeedsMfa(this.addRole) });
       if (!d) return;
       this.addName = '';
+      this.addRequireMfa = true;
       this.showOtp(d);
       this.load();
     },

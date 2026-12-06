@@ -170,6 +170,15 @@
                                     <option :value="r.role" x-text="r.label"></option>
                                 </template>
                             </select>
+                            <!-- The new user must set up two-step login at first sign-in. On by
+                                 default; Admins always must, so it is locked on for them. -->
+                            <label class="flex items-center gap-2 text-sm text-gray-300 mx-1"
+                                   :title="roleNeedsMfa(addRole) ? 'Admins always use two-step login' : 'The user sets up two-step login (an authenticator app) at their first sign-in'">
+                                <input type="checkbox" :checked="addRequireMfa || roleNeedsMfa(addRole)" :disabled="roleNeedsMfa(addRole)"
+                                       @change="addRequireMfa = $event.target.checked"
+                                       class="w-4 h-4 rounded bg-gray-700 border-gray-600 text-blue-500 cursor-pointer disabled:opacity-50">
+                                Require two-step login
+                            </label>
                             <button type="submit" :disabled="busy || !addName.trim() || !addRole"
                                     class="bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-4 py-1.5 rounded text-sm text-white">Add user</button>
                         </form>

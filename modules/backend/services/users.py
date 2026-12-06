@@ -91,7 +91,11 @@ def ensure_table() -> None:
                       # Directory rows: AD's objectGUID (a renamed or reused
                       # sAMAccountName is someone else), and "waiting for the
                       # Super-admin's approval" (a new Admin from AD).
-                      ("ext_id", "TEXT"), ("pending", "INTEGER NOT NULL DEFAULT 0")):
+                      ("ext_id", "TEXT"), ("pending", "INTEGER NOT NULL DEFAULT 0"),
+                      # Two-step login required for this user even when the role
+                      # does not require it (Add user > "Require two-step login",
+                      # ticked by default, 2026-12-06). Rows from before: 0.
+                      ("mfa_enforced", "INTEGER NOT NULL DEFAULT 0")):
         if col not in cols:
             conn.execute(f"ALTER TABLE users ADD COLUMN {col} {decl}")
     conn.commit()
@@ -163,11 +167,17 @@ def public(u: dict) -> dict:
             # Started setting it up and stopped (e.g. a lost phone mid-setup): an
             # Admin can reset that too.
             "mfa_setup_pending": bool(u.get("mfa_pending")) and not u.get("mfa_enabled"),
-            "mfa_required": u["role"] in MFA_REQUIRED_ROLES,
+            "mfa_required": mfa_required(u),
+            "mfa_enforced": bool(u.get("mfa_enforced")),
             "source": u.get("source") or LOCAL,
             "pending": bool(u.get("pending")),
             "created_at": u.get("created_at"), "created_by": u.get("created_by"),
             "last_login": u.get("last_login")}
+
+
+def mfa_required(u: Optional[dict]) -> bool:
+    """Two-step login is required: by the role (Admin and up) or for this user."""
+    return bool(u) and (u["role"] in MFA_REQUIRED_ROLES or bool(u.get("mfa_enforced")))
 
 
 def list_all() -> List[dict]:
@@ -215,13 +225,14 @@ def new_temp_password() -> str:
 
 def create(username: str, pw_hash: str, role: str, created_by: Optional[str],
            temporary: bool, source: str = LOCAL, pending: bool = False,
-           ext_id: Optional[str] = None) -> int:
+           ext_id: Optional[str] = None, mfa_enforced: bool = False) -> int:
     """A pending row is created disabled: enabling it (set_enabled) approves it."""
     expires = time.time() + TEMP_PASSWORD_HOURS * 3600 if temporary else None
     return _write("INSERT INTO users (username, pw_hash, role, enabled, generation, temp_expires, "
-                  "created_at, created_by, source, pending, ext_id) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
+                  "created_at, created_by, source, pending, ext_id, mfa_enforced) "
+                  "VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)",
                   (username.strip().lower(), pw_hash, role, 0 if pending else 1, expires, time.time(),
-                   created_by, source, 1 if pending else 0, ext_id))
+                   created_by, source, 1 if pending else 0, ext_id, 1 if mfa_enforced else 0))
 
 
 def set_directory_fields(uid: int, role: str, pending: bool, ext_id: Optional[str]) -> None:

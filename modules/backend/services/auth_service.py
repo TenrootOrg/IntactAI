@@ -572,11 +572,13 @@ def set_user_password(row: dict, password: str, temporary: bool = False) -> None
         _sync_legacy()
 
 
-def create_user(username_value: str, role: str, created_by: str) -> str:
+def create_user(username_value: str, role: str, created_by: str, require_mfa: bool = False) -> str:
     """Create a user with a one-time temporary password and return it. The
-    caller shows it ONCE; only its hash is stored."""
+    caller shows it ONCE; only its hash is stored. `require_mfa`: two-step login
+    for this user even if the role does not require it (Admin and up always do)."""
     temp = users.new_temp_password()
-    users.create(username_value, generate_password_hash(temp), role, created_by, True)
+    users.create(username_value, generate_password_hash(temp), role, created_by, True,
+                 mfa_enforced=require_mfa)
     return temp
 
 
@@ -1185,7 +1187,7 @@ MFA_PENDING_SECONDS = 5 * 60
 
 
 def mfa_required(row: Optional[dict]) -> bool:
-    return bool(row) and row["role"] in users.MFA_REQUIRED_ROLES
+    return users.mfa_required(row)
 
 
 def must_enroll(row: Optional[dict]) -> bool:
