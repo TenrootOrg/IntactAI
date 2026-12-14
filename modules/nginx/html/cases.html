@@ -2990,7 +2990,8 @@ function _tlFlush(){
    .then(async r=>{ const d=await r.json().catch(()=>({}));
      if(r.status===409 && d.busy){ toast(`Saved ${n} verdict${n>1?'s':''} — a fuse is already running; the analysis catches up after it.`); return; }
      if(!r.ok||d.error) throw new Error(d.error||('HTTP '+r.status));
-     toast(`Saved ${n} verdict${n>1?'s':''}`+(d.warning?' — '+d.warning:'.')); })
+     // refused: the re-fuse runs after this reply; the page redraws when it lands (fused_at)
+     toast(`Saved ${n} verdict${n>1?'s':''}`+(d.warning?' — '+d.warning:d.refused?' — the analysis updates in a moment.':'.')); })
    .catch(e=>toast('Not saved: '+(e&&e.message||e)+' — the timeline shows what is saved.'))
    .finally(()=>{ window._tlSaving--;
      // refetch once, unless more clicks are already held (their batch refetches)

@@ -1712,6 +1712,7 @@ def timeline_validate(case_id):
     if isinstance(batch, list) and batch:
         # The Timeline's held burst of clicks: [{finding_id, status, title}], one re-fuse.
         many, status = [str((x or {}).get("finding_id")) for x in batch], "(batch)"
+    store.TRIAGE_FUSE_IN_BACKGROUND.on = True     # answer once saved; re-fuse after (store._triage_fuse)
     try:
         if isinstance(batch, list) and batch:
             res = store.validate_timeline_batch(case_id, batch, b.get("notes", ""))
@@ -1731,6 +1732,8 @@ def timeline_validate(case_id):
         store.log_case_event(case_id, "Timeline · validation", "error", f"{what} — {status} NOT saved: {why}")
         flask_g.case_logged = True             # one line, not a second "failed" from the audit hook
         return jsonify({"error": f"not saved: {why}"}), 500
+    finally:
+        store.TRIAGE_FUSE_IN_BACKGROUND.on = False
     if (res or {}).get("error"):
         store.log_case_event(case_id, "Timeline · validation", "error",
                              f"{fid} — {status} NOT saved: {res['error']}")
@@ -2187,10 +2190,14 @@ def disposition(case_id):
         return jsonify({"error": "target (finding_id or entity_id) required"}), 400
     if not store.get_case(case_id):
         return jsonify({"error": "case not found"}), 404
-    disp = store.set_disposition(
-        case_id, target, verdict=(d.get("verdict") or "benign"),
-        attribution=(d.get("attribution") or "it_admin"), reason=(d.get("reason") or ""),
-        scope=(d.get("scope") or "case"), by=_caller_name())
-    return jsonify({"case_id": case_id, "disposition": disp})
+    store.TRIAGE_FUSE_IN_BACKGROUND.on = True     # answer once saved; re-fuse after (store._triage_fuse)
+    try:
+        disp = store.set_disposition(
+            case_id, target, verdict=(d.get("verdict") or "benign"),
+            attribution=(d.get("attribution") or "it_admin"), reason=(d.get("reason") or ""),
+            scope=(d.get("scope") or "case"), by=_caller_name())
+    finally:
+        store.TRIAGE_FUSE_IN_BACKGROUND.on = False
+    return jsonify({"case_id": case_id, "disposition": disp, "refusing": True})
 
 

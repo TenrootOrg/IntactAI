@@ -513,7 +513,7 @@ class TestFusionBusyHandler(unittest.TestCase):
         FusionBusy before its catch-all, for the blueprint handler's 409."""
         st = ast.parse(_src(STORE))
         fusing = {f.name for f in ast.walk(st) if isinstance(f, ast.FunctionDef)
-                  and any(isinstance(c, ast.Call) and getattr(c.func, "id", None) == "fuse_case"
+                  and any(isinstance(c, ast.Call) and getattr(c.func, "id", None) in ("fuse_case", "_triage_fuse")
                           for c in ast.walk(f))}
         self.assertIn("validate_timeline_batch", fusing)
         for node in ast.walk(self.tree):

@@ -483,6 +483,31 @@ def _env_key_from_members(members) -> str | None:
     return None
 
 
+# A Timeline verdict or a disposition saved from the page re-fused inside the
+# request: 332 s for 200 verdicts on a 69-host case (2026-12-14), past nginx's
+# 300 s, so the page said "Not saved" for verdicts that were saved. Its routes set
+# this, and the re-fuse then runs after the reply. A busy case is still owed one
+# (fuse_case records it). Other callers (chat, IT answers) keep fusing inline.
+TRIAGE_FUSE_IN_BACKGROUND = threading.local()
+
+
+def _triage_fuse(case_id, trigger):
+    if not getattr(TRIAGE_FUSE_IN_BACKGROUND, "on", False):
+        return fuse_case(case_id, trigger=trigger)
+
+    def run():
+        try:
+            fuse_case(case_id, trigger=trigger)
+        except FusionBusy:
+            pass                                  # owed: the fuse in flight runs again (_FUSE_OWED)
+        except Exception as e:                    # noqa: BLE001 -- a thread must say why, not die
+            log_case_event(case_id, "Refusion", "error",
+                           f"the re-fuse after saved verdicts failed ({type(e).__name__}: {e})"[:300]
+                           + " — click Refusion to apply them")
+    threading.Thread(target=run, daemon=True, name=f"triage-fuse-{case_id}").start()
+    return None
+
+
 def set_disposition(case_id, target, *, verdict="benign", attribution="it_admin",
                     reason="", scope="case", by="operator", watermark=None,
                     trigger=None) -> dict:
@@ -523,7 +548,7 @@ def set_disposition(case_id, target, *, verdict="benign", attribution="it_admin"
                    f"{target} → {verdict} ({attribution}, scope={scope}); re-fusing")
     if scope == "environment" and verdict == "benign":
         _promote_disposition_to_baseline(case_id, target)
-    fuse_case(case_id, trigger=trigger or TRIGGER_DISPOSITION)
+    _triage_fuse(case_id, trigger or TRIGGER_DISPOSITION)
     return disp
 
 
@@ -6786,7 +6811,7 @@ def validate_timeline_many(case_id, finding_ids, status, notes="", *, fuse=True,
                            "info", f"{len(ids)} row(s) → {status}; re-fusing")
         if not fuse:                                          # validate_timeline_batch fuses once
             return {"finding_ids": ids, "status": status, "refuse": trigger}
-        fuse_case(case_id, trigger=trigger)
+        _triage_fuse(case_id, trigger)
         return {"finding_ids": ids, "status": status}
     _hint = ["re-fuse the case"]
     try:
@@ -6834,7 +6859,7 @@ def validate_timeline_batch(case_id, items, notes="") -> dict:
            "refused": bool(trigger)}
     if trigger:
         try:
-            fuse_case(case_id, trigger=trigger)
+            _triage_fuse(case_id, trigger)
         except FusionBusy:
             raise                                             # saved; the route says "deferred" (409)
         except Exception as e:                                # noqa: BLE001 -- the verdicts ARE saved

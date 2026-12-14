@@ -25,7 +25,7 @@ def _f(fid):
 
 
 class Batch(unittest.TestCase):
-    def run_it(self, items, fuse_side=None, dispositions=()):
+    def run_it(self, items, fuse_side=None, dispositions=(), background=False):
         state = {"timeline_validations": [], "dispositions": list(dispositions)}
         ws = mock.Mock()
         ws.mutate_run_details.side_effect = lambda cid, fn: fn(state)
@@ -44,10 +44,22 @@ class Batch(unittest.TestCase):
              mock.patch.dict(sys.modules, {"services.fusion.decision_model": dm}), \
              mock.patch.object(store, "log_case_event", side_effect=lambda cid, a, s, d, **k: logs.append((a, s, d))), \
              mock.patch.object(store, "fuse_case", side_effect=fuse_side) as fuse:
+            store.TRIAGE_FUSE_IN_BACKGROUND.on = background
+            import time
+            t0 = time.monotonic()
             try:
                 res = store.validate_timeline_batch("c1", items)
             except store.FusionBusy as e:
                 res = e
+            finally:
+                store.TRIAGE_FUSE_IN_BACKGROUND.on = False
+            self.took = time.monotonic() - t0
+            if background:
+                if hasattr(fuse_side, "release"):
+                    fuse_side.release.set()
+                import threading
+                for t in [t for t in threading.enumerate() if t.name == "triage-fuse-c1"]:
+                    t.join(5)
         return res, logs, state, fuse
 
     def test_three_verdicts_one_refuse(self):
@@ -86,6 +98,49 @@ class Batch(unittest.TestCase):
         self.assertIn("saved, but the re-fuse failed (RuntimeError: graph write failed) — re-fuse the case", res["warning"])
         self.assertFalse(res["refused"])
         self.assertEqual([], logs, "said once, in the route's line (as a warning)")
+
+
+
+class InBackground(unittest.TestCase):
+    """From the page (the route sets TRIAGE_FUSE_IN_BACKGROUND) the reply comes once
+    the verdicts are saved: 200 verdicts on a 69-host case re-fused for 332 s inside
+    the request, past nginx's 300 s, and the page said "Not saved" (2026-12-14)."""
+    run_it = Batch.run_it
+
+    def test_the_reply_comes_before_the_refuse_ends(self):
+        import threading
+
+        class Slow:
+            def __init__(self):
+                self.running, self.release = threading.Event(), threading.Event()
+
+            def __call__(self, *a, **k):
+                self.running.set()
+                self.release.wait(5)
+        slow = Slow()
+        res, _, state, fuse = self.run_it([{"finding_id": "b", "status": "false_positive"}],
+                                          fuse_side=slow, background=True)
+        self.assertLess(self.took, 1.0, "answered while the re-fuse (up to 5 s here) still ran")
+        self.assertEqual(1, res["saved"])
+        self.assertTrue(res["refused"])
+        self.assertEqual(1, fuse.call_count, "the re-fuse still runs, once")
+        self.assertEqual("false_positive", state["timeline_validations"][0]["status"])
+
+    def test_a_busy_case_is_not_an_error_in_the_background(self):
+        res, logs, state, fuse = self.run_it([{"finding_id": "b", "status": "known"}],
+                                             fuse_side=store.FusionBusy("busy"), background=True)
+        self.assertNotIsInstance(res, store.FusionBusy, "saved: the fuse in flight is owed one")
+        self.assertEqual(1, res["saved"])
+        self.assertFalse([l for l in logs if l[1] == "error"], logs)
+
+    def test_a_failed_background_refuse_is_said_in_the_log(self):
+        res, logs, _, _ = self.run_it([{"finding_id": "b", "status": "known"}],
+                                      fuse_side=RuntimeError("disk full"), background=True)
+        self.assertEqual(1, res["saved"])
+        self.assertTrue([l for l in logs if l[1] == "error" and "click Refusion" in l[2]], logs)
+
+    def test_off_by_default(self):
+        self.assertFalse(getattr(store.TRIAGE_FUSE_IN_BACKGROUND, "on", False))
 
 
 if __name__ == "__main__":
