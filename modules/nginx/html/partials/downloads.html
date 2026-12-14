@@ -143,7 +143,9 @@
                 </div>
 
                 <div class="bg-gray-800 rounded-lg p-6 border border-gray-700 max-w-3xl">
-                    <h3 class="text-xl font-semibold text-white mb-4">Installation</h3>
+                    <h3 class="text-xl font-semibold text-white mb-2">Installation</h3>
+                    <!-- The names the Download buttons save (client_routes / _org_named); a non-root org adds -<org>. -->
+                    <p class="text-gray-400 text-xs mb-4">Run from the folder the file was downloaded to. A file downloaded for an organization other than root ends in <span class="font-mono">-&lt;org&gt;</span>: use that name.</p>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
                         <div class="flex flex-col">
                             <h4 class="text-lg font-semibold text-blue-400 mb-2">Windows</h4>
@@ -157,7 +159,7 @@
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
                                         <p class="text-blue-300 text-xs font-semibold">Install (MSI, recommended)</p>
-                                        <p class="text-gray-400 text-xs truncate font-mono">msiexec /i velociraptor_client.msi /qn</p>
+                                        <p class="text-gray-400 text-xs truncate font-mono">msiexec /i velociraptor-client-windows.msi /qn</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
                                         <button onclick="toggleCmd(this, 'win-cmd-install-msi')" title="Show full command" aria-expanded="false" class="bg-gray-700 hover:bg-gray-600 text-gray-200 w-7 py-1.5 rounded text-xs leading-none">&#9662;</button>
@@ -167,7 +169,7 @@
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
                                         <p class="text-blue-300 text-xs font-semibold">Uninstall</p>
-                                        <p class="text-gray-400 text-xs truncate font-mono">msiexec /x velociraptor_client.msi /qn</p>
+                                        <p class="text-gray-400 text-xs truncate font-mono">msiexec /x velociraptor-client-windows.msi /qn</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
                                         <button onclick="toggleCmd(this, 'win-cmd-uninstall')" title="Show full command" aria-expanded="false" class="bg-gray-700 hover:bg-gray-600 text-gray-200 w-7 py-1.5 rounded text-xs leading-none">&#9662;</button>
@@ -177,8 +179,8 @@
                             </div>
                             <!-- Hidden command bodies. Run from an *elevated* PowerShell
                                  or cmd (right-click -> Run as administrator). -->
-                            <template id="win-cmd-install-msi">msiexec /i velociraptor_client.msi /qn</template>
-                            <template id="win-cmd-uninstall">msiexec /x velociraptor_client.msi /qn</template>
+                            <template id="win-cmd-install-msi">msiexec /i velociraptor-client-windows.msi /qn</template>
+                            <template id="win-cmd-uninstall">msiexec /x velociraptor-client-windows.msi /qn</template>
                         </div>
                         <div class="flex flex-col">
                             <h4 class="text-lg font-semibold text-orange-400 mb-2">Linux</h4>
@@ -188,7 +190,7 @@
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
                                         <p class="text-orange-300 text-xs font-semibold">Foreground test</p>
-                                        <p class="text-gray-400 text-xs truncate font-mono">chmod +x velociraptor &amp;&amp; sudo ./velociraptor client -v</p>
+                                        <p class="text-gray-400 text-xs truncate font-mono">chmod +x velociraptor-client-linux &amp;&amp; sudo ./velociraptor-client-linux client -v</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
                                         <button onclick="toggleCmd(this, 'lx-cmd-test')" title="Show full command" aria-expanded="false" class="bg-gray-700 hover:bg-gray-600 text-gray-200 w-7 py-1.5 rounded text-xs leading-none">&#9662;</button>
@@ -218,8 +220,8 @@
                             </div>
                             <!-- Hidden command bodies. Verified working on Ubuntu host
                                  (install → Active: active (running) → clean uninstall). -->
-                            <template id="lx-cmd-test">chmod +x velociraptor && sudo ./velociraptor client -v</template>
-                            <template id="lx-cmd-install">sudo install -m 0755 ./velociraptor /usr/local/bin/velociraptor && sudo tee /etc/systemd/system/velociraptor_client.service >/dev/null <<'EOF'
+                            <template id="lx-cmd-test">chmod +x velociraptor-client-linux && sudo ./velociraptor-client-linux client -v</template>
+                            <template id="lx-cmd-install">sudo install -m 0755 ./velociraptor-client-linux /usr/local/bin/velociraptor && sudo tee /etc/systemd/system/velociraptor_client.service >/dev/null <<'EOF'
 [Unit]
 Description=Velociraptor Client
 After=network-online.target
