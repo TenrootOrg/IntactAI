@@ -964,15 +964,102 @@ def tools_not_served_locally():
             pass
 
 
-def hunt_tool_preflight(logger):
-    """Clear pre-hunt error handling for the air-gap tool case.
+def artifact_tool_needs(artifacts):
+    """{artifact: set(tool names)} for the artifacts that need a tool, each with
+    the tools of every artifact it calls (Velociraptor's own dependency list).
+    None when Velociraptor cannot be asked (callers then keep the artifacts).
 
-    If endpoint tools aren't served locally AND there's no internet, warn —
-    naming the at-risk tools — so a failed collection reads as "tool X not
-    served locally / needs internet" instead of a cryptic endpoint DNS error.
-    It's a warning, not a hard stop: the hunt may not use any of those tools.
-    """
+    From the server's definitions, not a table of ours: an artifact must declare
+    a tool before it can use one, so this follows every Velociraptor version and
+    custom artifact. The 20-artifact agentic blueprint needs none at all, yet the
+    old check warned about every tool on the box (35 on one, 2026-12)."""
+    names = [a for a in dict.fromkeys(artifacts or []) if isinstance(a, str) and a]
+    if not names:
+        return {}
+    channel = setup_velociraptor_connection()
+    if not channel:
+        return None
     try:
+        stub = api_pb2_grpc.APIStub(channel)
+        vql = ("SELECT * FROM foreach(row={SELECT _value AS top FROM items(item=%s)}, "
+               "query={SELECT top, name, tools FROM artifact_definitions(names=top, deps=TRUE) "
+               "WHERE tools})" % json.dumps(names))
+        req = api_pb2.VQLCollectorArgs(max_wait=20, max_row=10000,
+                                       Query=[api_pb2.VQLRequest(VQL=vql)])
+        needs = {}
+        for resp in stub.Query(req, timeout=60):
+            if resp.Response:
+                for row in json.loads(resp.Response):
+                    tools = {t.get("name") for t in (row.get("tools") or []) if isinstance(t, dict)}
+                    tools.discard(None)
+                    if tools and row.get("top"):
+                        needs.setdefault(row["top"], set()).update(tools)
+        return needs
+    except Exception:
+        return None
+    finally:
+        try:
+            channel.close()
+        except Exception:
+            pass
+
+
+def artifacts_missing_tools(artifacts):
+    """{artifact: [tools it needs that the endpoint cannot get]}: only on a box
+    with no internet, and only tools that are neither served locally nor
+    reachable. {} when nothing is missing; None when it could not be decided."""
+    from services.connectivity import has_internet
+    if has_internet():
+        return {}
+    needs = artifact_tool_needs(artifacts)
+    if needs is None:
+        return None
+    if not needs:
+        return {}
+    unavailable = set(tools_not_served_locally())
+    out = {a: sorted(t & unavailable) for a, t in needs.items()}
+    return {a: t for a, t in out.items() if t}
+
+
+_TOOL_FIX = ("Fix: Settings → Maintenance → Refresh Tool Inventory while online "
+             "(it serves the tools from this appliance), then re-run.")
+
+
+def drop_artifacts_missing_tools(artifacts, logger):
+    """The artifacts that can run, in order, minus those whose tool the endpoint
+    cannot get (no internet, not served locally). Those failed on the endpoint and
+    took the run with them; now they are left out and named, and the rest runs.
+    Anything that cannot be decided keeps the list as it is."""
+    try:
+        missing = artifacts_missing_tools(artifacts)
+    except Exception:
+        missing = None
+    if missing is None:
+        logger("Could not check which tools these artifacts need; sending them as they are",
+               "warning")
+        return list(artifacts)
+    if not missing:
+        return list(artifacts)
+    for a, tools in missing.items():
+        logger(f"Skipped {a}: it needs {', '.join(tools)}, which is not served locally "
+               f"and there is no internet. {_TOOL_FIX}", "warning")
+    return [a for a in artifacts if a not in missing]
+
+
+def hunt_tool_preflight(logger, artifacts=None):
+    """Warn when an artifact of THIS run needs a tool the endpoint cannot get (no
+    internet, not served locally), naming the artifact and the tool. For a run
+    already sent (the KAPE collection), where nothing can be left out.
+
+    Without `artifacts` (an older caller) it names every such tool, as before."""
+    try:
+        if artifacts is not None:
+            missing = artifacts_missing_tools(artifacts) or {}
+            for a, tools in missing.items():
+                logger(f"⚠ {a} needs {', '.join(tools)}, which is not served locally and "
+                       f"there is no internet: it will fail on the endpoint. {_TOOL_FIX}",
+                       "warning")
+            return
         from services.connectivity import has_internet
         missing = tools_not_served_locally()
         if not missing or has_internet():
@@ -981,8 +1068,7 @@ def hunt_tool_preflight(logger):
         logger(
             f"⚠ {len(missing)} tool(s) are not served locally and there is no "
             f"internet ({shown}). Any artifact that needs one of these will fail "
-            f"on the endpoint. Fix: run Settings → Maintenance → Refresh Tool "
-            f"Inventory while online, then re-run.",
+            f"on the endpoint. {_TOOL_FIX}",
             "warning",
         )
     except Exception:

@@ -57,7 +57,9 @@ def _load(blueprints):
     vs = types.ModuleType("services.velociraptor_service")
     vs.setup_velociraptor_connection = lambda: types.SimpleNamespace(close=lambda: None)
     vs.get_artifact_definitions = None
-    vs.hunt_tool_preflight = lambda log: None
+    vs.hunt_tool_preflight = lambda log, artifacts=None: None
+    vs.drop_artifacts_missing_tools = lambda arts, log: list(arts)   # nothing missing here
+    vs.artifacts_missing_tools = lambda arts: {}
     init = types.ModuleType("services.velociraptor_init_service")
     init.initialize_velociraptor_artifacts = None
     fss = types.ModuleType("services.file_storage_service")

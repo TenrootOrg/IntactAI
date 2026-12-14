@@ -261,6 +261,18 @@ def run_velociraptor_hunt(job_name: str, blueprint_id: str, client_ids: list, op
 
         stub = api_pb2_grpc.APIStub(channel)
 
+        # Offline, an artifact whose tool the endpoint cannot fetch is left out
+        # (named in the run's Log) instead of failing the hunt on every client.
+        from services.velociraptor_service import drop_artifacts_missing_tools
+        artifacts = drop_artifacts_missing_tools(
+            artifacts, lambda m, lvl="info": add_log_to_run(run_id, m, lvl))
+        if not artifacts:
+            add_log_to_run(run_id, "Every artifact needs a tool this appliance cannot "
+                                   "provide offline: nothing to hunt", "error")
+            update_run_status(run_id, "failed")
+            channel.close()
+            return
+
         # Build VQL for hunt
         expire_seconds = expire_minutes * 60
         artifacts_list = json.dumps(artifacts)

@@ -137,10 +137,12 @@ def run_timesketch_collection():
         add_log_to_run(run_id, f"Starting TimeSketch automation for {client_name}", "info")
         add_log_to_run(run_id, f"KAPE Target: {kape_target}", "info")
         add_log_to_run(run_id, f"Collection timeout: {timeout_seconds}s, CPU limit: {cpu_limit}%", "info")
-        # Air-gap preflight: KAPE triage needs the KAPE tool served locally.
+        # Air-gap preflight, for this collection's own artifact only (it is
+        # already sent: nothing can be left out, so this only warns).
         try:
             from services.velociraptor_service import hunt_tool_preflight
-            hunt_tool_preflight(lambda m, lvl="info": add_log_to_run(run_id, m, lvl))
+            hunt_tool_preflight(lambda m, lvl="info": add_log_to_run(run_id, m, lvl),
+                                ["Windows.Triage.Targets"])
         except Exception:
             pass
         update_run_status(run_id, "running", progress=5)
@@ -443,6 +445,11 @@ def run_bestpractice_hunts():
             # Stop the per-artifact dispatch loop mid-flight (e.g. when
             # they picked 30 artifacts and want to cancel after 3 hunts).
             from services.workflow_service import register_cancel_event, is_cancelled
+            from services.velociraptor_service import artifacts_missing_tools
+            try:
+                missing_tools = artifacts_missing_tools(artifacts) or {}
+            except Exception:
+                missing_tools = {}
             try:
                 for a in artifacts:
                     rid = create_automation_run(
@@ -468,6 +475,16 @@ def run_bestpractice_hunts():
                     if is_cancelled(rid):
                         update_run_status(rid, "cancelled")
                         results.append({"artifact": a, "run_id": rid, "hunt_id": None, "status": "cancelled"})
+                        continue
+                    if a in missing_tools:
+                        # Offline and its tool cannot be fetched: this row only, the rest run.
+                        why = (f"Skipped: needs {', '.join(missing_tools[a])}, which is not served "
+                               f"locally and there is no internet. Fix: Settings → Maintenance → "
+                               f"Refresh Tool Inventory while online, then re-run.")
+                        add_log_to_run(rid, why, "warning")
+                        update_run_status(rid, "failed", progress=0, error=why)
+                        results.append({"artifact": a, "run_id": rid, "hunt_id": None,
+                                        "status": "skipped", "error": why})
                         continue
                     add_log_to_run(rid, f"Starting per-artifact hunt for `{a}`")
                     add_log_to_run(rid, f"Settings: Expire={expire_minutes}m, Timeout={timeout_seconds}s, CPU={cpu_limit}%")
@@ -518,15 +535,6 @@ def run_bestpractice_hunts():
         )
         add_log_to_run(run_id, f"Starting hunt with {len(artifacts)} artifacts")
         add_log_to_run(run_id, f"Settings: Expire={expire_minutes}m, Timeout={timeout_seconds}s, CPU={cpu_limit}%")
-        # Air-gap preflight: warn clearly if endpoint tools aren't served
-        # locally and there's no internet (those artifacts would otherwise fail
-        # on the endpoint with a cryptic DNS error).
-        try:
-            from services.velociraptor_service import hunt_tool_preflight
-            hunt_tool_preflight(lambda m, lvl="info": add_log_to_run(run_id, m, lvl))
-        except Exception:
-            pass
-
         channel = setup_velociraptor_connection()
         if not channel:
             add_log_to_run(run_id, "ERROR: Failed to connect to Velociraptor", "error")
@@ -541,6 +549,17 @@ def run_bestpractice_hunts():
             update_run_status(run_id, "failed", progress=0)
             channel.close()
             return jsonify({"error": "Velociraptor knows none of the requested artifacts", "run_id": run_id}), 400
+        # Offline, an artifact whose tool the endpoint cannot fetch failed there and
+        # took the hunt's results with it: leave those out, name them, run the rest.
+        from services.velociraptor_service import drop_artifacts_missing_tools
+        artifacts = drop_artifacts_missing_tools(artifacts, lambda m, lvl="info": add_log_to_run(run_id, m, lvl))
+        if not artifacts:
+            add_log_to_run(run_id, "ERROR: every artifact of this blueprint needs a tool this "
+                                   "appliance cannot provide offline", "error")
+            update_run_status(run_id, "failed", progress=0)
+            channel.close()
+            return jsonify({"error": "every requested artifact needs a tool that is not available offline",
+                            "run_id": run_id}), 400
 
         # Convert expire_minutes to seconds for VQL
         expire_seconds = expire_minutes * 60

@@ -591,6 +591,16 @@ def create_collections(run_id, artifacts, settings, client_ids):
         start_time, _ = calculate_time_range(time_filter)
         add_log_to_run(run_id, f"[Velociraptor] Time filter enabled: collecting data since {start_time}", "info")
 
+    # Offline, an artifact whose tool the endpoint cannot fetch failed on it and
+    # took the collection with it: left out and named here, the rest collect.
+    from services.velociraptor_service import drop_artifacts_missing_tools
+    artifacts = drop_artifacts_missing_tools(
+        artifacts, lambda m, lvl="info": add_log_to_run(run_id, f"[Velociraptor] {m}", lvl))
+    if not artifacts:
+        add_log_to_run(run_id, "[Velociraptor] Every artifact needs a tool this appliance "
+                               "cannot provide offline: nothing to collect", "error")
+        return []
+
     results = []
     for i, client_id in enumerate(client_ids):
         hostname = client_hostnames.get(client_id, client_id)
