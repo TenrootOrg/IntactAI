@@ -22,6 +22,10 @@ class BestPracticeTemplate(unittest.TestCase):
         self.assertIn("Windows.Hayabusa.Rules", arts)
         self.assertNotIn("Windows.EventLogs.Hayabusa", arts)
 
+    def test_no_binary_hayabusa_left_in_the_tool_lists(self):
+        self.assertNotIn("hayabusa", _list("EMBEDDABLE_TOOLS"))
+        self.assertNotIn("Windows.EventLogs.Hayabusa", _list("TOOL_DEPENDENT_ARTIFACTS"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -314,13 +314,6 @@ OFFLINE_SAFE_ARTIFACTS = [
 # These are downloaded once to the server and bundled in the collector ZIP
 # Format: tool_name -> { windows: download_url, local_path, artifact_param }
 EMBEDDABLE_TOOLS = {
-    "hayabusa": {
-        "download_url": "https://github.com/Yamato-Security/hayabusa/releases/download/v2.18.0/hayabusa-2.18.0-win-x64.zip",
-        "local_dir": "/app/downloads/tools",
-        "binary_name": "hayabusa.exe",
-        "artifact": "Windows.EventLogs.Hayabusa",
-        "param_name": "HayabusaExe"  # Parameter to pass local path
-    },
     "zircolite": {
         "download_url": "https://github.com/wagga40/Zircolite/releases/download/v2.20.0/zircolite_win10.exe",
         "local_dir": "/app/downloads/tools",
@@ -339,7 +332,6 @@ EMBEDDABLE_TOOLS = {
 
 # Artifacts that need external tools (will be embedded if tools are available locally)
 TOOL_DEPENDENT_ARTIFACTS = [
-    "Windows.EventLogs.Hayabusa",
     "Windows.EventLogs.Zircolite",
     "Windows.EventLogs.Chainsaw",
     "Windows.Forensics.PersistenceSniper",
@@ -355,7 +347,7 @@ LARGE_YARA_ARTIFACTS = [
 ]
 
 # Artifacts that truly cannot work offline (dynamic rule downloads - NOT tools)
-# Tools like Autoruns, Hayabusa, etc. should be served locally via serve_locally=true
+# Tools like Autoruns should be served locally via serve_locally=true
 ONLINE_REQUIRED_ARTIFACTS = [
     "Windows.Detection.Yara.Process",        # Downloads YARA rules dynamically (not a tool)
 ]
