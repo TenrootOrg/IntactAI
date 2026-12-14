@@ -1364,6 +1364,21 @@
                                     <input type="number" x-model.number="$store.settings.config.agentic.ollama_timeout" min="60" max="1800" class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                 </div>
                             </div>
+                            <!-- A LiteLLM proxy (or any gateway in front of vLLM / LM Studio) usually
+                                 requires a key, sent as "Authorization: Bearer". The backend always
+                                 sent one when set, but there was no field to set it (2026-12-14).
+                                 Saved in the box's DB like the other keys; shown masked. -->
+                            <div x-show="$store.settings.config.agentic.offline_llm.provider === 'openai-compatible'"
+                                 class="grid grid-cols-5 gap-3 mt-3">
+                                <div class="col-span-2">
+                                    <label class="block text-xs text-gray-400 mb-1">API key <span class="text-gray-500">(optional: LiteLLM master or virtual key)</span></label>
+                                    <input type="password" autocomplete="off"
+                                           x-model="$store.settings.config.agentic.offline_llm.api_key"
+                                           @change="$store.settings.loadOfflineModels()"
+                                           placeholder="sk-... (empty if the server needs no key)"
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
+                                </div>
+                            </div>
                         </div>
 
                         <!-- Online LLM -->

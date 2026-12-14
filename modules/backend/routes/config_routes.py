@@ -158,6 +158,14 @@ def _keep_azure_secret(on, stored):
     return on
 
 
+def _keep_offline_key(off, stored):
+    """The offline (self-hosted) server's key: a masked one is the saved key.
+    A LiteLLM proxy needs one; the form had no field for it until 2026-12-14."""
+    if isinstance(off, dict) and str(off.get('api_key') or '').startswith(_API_KEY_MASK_PREFIX):
+        off['api_key'] = (stored or {}).get('api_key', '') if isinstance(stored, dict) else ''
+    return off
+
+
 def _stored_online_key(incoming, stored):
     """The real key behind a masked online_llm.api_key.
 
@@ -539,8 +547,10 @@ def get_gemini_models():
 def get_ollama_models():
     """Models a SELF-HOSTED server actually has, asked live.
 
-    Query params: `url` (required), `kind` (ollama | openai-compatible),
-    `api_key` (optional, for gateways that require auth).
+    Query params: `url` (required), `kind` (ollama | openai-compatible). The key
+    for a gateway that requires auth (a LiteLLM proxy) comes in the
+    X-LLM-Api-Key header, not the URL, so it never lands in nginx's access log;
+    a masked one means the saved offline key. `api_key` in the query still works.
 
     Deliberately not routed through _serve_catalog: that machinery serves one
     global on-disk catalog per provider, which is the wrong shape here. The
@@ -556,9 +566,11 @@ def get_ollama_models():
     from services.llm_catalogs.ollama import list_models, OllamaListError
     url = (request.args.get('url') or '').strip()
     kind = (request.args.get('kind') or 'ollama').strip()
-    api_key = (request.args.get('api_key') or '').strip() or None
+    api_key = (request.headers.get('X-LLM-Api-Key') or request.args.get('api_key') or '').strip()
+    if api_key.startswith(_API_KEY_MASK_PREFIX):
+        api_key = ((_load_config().get('agentic') or {}).get('offline_llm') or {}).get('api_key') or ''
     try:
-        models = list_models(url, kind=kind, api_key=api_key)
+        models = list_models(url, kind=kind, api_key=api_key or None)
     except OllamaListError as e:
         return jsonify({"ok": False, "reason": e.reason, "error": e.message,
                         "models": []})
@@ -645,6 +657,8 @@ def test_llm_connection():
         agentic['online_llm'] = on
     agentic['online_llm'] = _keep_azure_secret(dict(agentic.get('online_llm') or {}),
                                                (cfg.get('agentic') or {}).get('online_llm'))
+    agentic['offline_llm'] = _keep_offline_key(dict(agentic.get('offline_llm') or {}),
+                                               (cfg.get('agentic') or {}).get('offline_llm'))
 
     # One token is all this needs; the saved cap would otherwise let a test
     # bill like a real report.
@@ -817,6 +831,11 @@ def get_config():
             config = json.loads(json.dumps(config))  # cheap deep copy
             key = config['agentic']['online_llm']['api_key']
             config['agentic']['online_llm']['api_key'] = '••••••••' + key[-4:] if len(key) > 4 else '••••••••'
+        # The self-hosted server's key (a LiteLLM proxy): masked the same way.
+        if (config.get('agentic', {}).get('offline_llm') or {}).get('api_key'):
+            config = json.loads(json.dumps(config))
+            key = config['agentic']['offline_llm']['api_key']
+            config['agentic']['offline_llm']['api_key'] = '••••••••' + key[-4:] if len(key) > 8 else '••••••••'
         # Azure OpenAI's Entra ID client secret: masked the same way, never sent back.
         if config.get('agentic', {}).get('online_llm', {}).get('azure_client_secret'):
             config = json.loads(json.dumps(config))
@@ -875,6 +894,8 @@ def save_config():
                 on['api_key'] = _stored_online_key(
                     on, (_load_config().get('agentic') or {}).get('online_llm'))
             _keep_azure_secret(on, (_load_config().get('agentic') or {}).get('online_llm'))
+        _keep_offline_key((config.get('agentic') or {}).get('offline_llm'),
+                          (_load_config().get('agentic') or {}).get('offline_llm'))
         # A Settings page cached from before the rename (2026-10) sends a `jev`
         # block filled with its own defaults (enabled: false): saving it would switch
         # the decision model off. Ignore it and keep what is stored. (An export

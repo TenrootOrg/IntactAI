@@ -211,8 +211,10 @@ document.addEventListener('alpine:init', () => {
             this.offlineModelsLoading = true;
             try {
                 const qs = new URLSearchParams({ url, kind: off.provider || 'ollama' });
-                if (off.api_key) qs.set('api_key', off.api_key);
-                const r = await fetch('/api/config/ollama/models?' + qs.toString());
+                // The key in a header, never the URL: query strings land in nginx's access log.
+                const headers = (off.provider === 'openai-compatible' && off.api_key)
+                    ? { 'X-LLM-Api-Key': off.api_key } : {};
+                const r = await fetch('/api/config/ollama/models?' + qs.toString(), { headers });
                 const d = await r.json();
                 if (d && d.ok) {
                     this.offlineModels = d.models || [];
