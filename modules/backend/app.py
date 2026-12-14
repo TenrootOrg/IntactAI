@@ -828,5 +828,14 @@ if __name__ == '__main__':
     from services.workflow_service import start_housekeeping
     start_housekeeping()
 
+    # Audit line per `docker exec` into this container. Started here, not in
+    # run_startup_initialization, so the slow init steps don't widen the window
+    # in which an exec goes unrecorded. It runs in its own thread and never raises.
+    try:
+        from services.docker_exec_audit import start as start_docker_exec_audit
+        start_docker_exec_audit()
+    except Exception as e:
+        print(f"[STARTUP] docker exec audit not started: {e}", flush=True)
+
     # Run Flask without debug/reloader
     app.run(host='0.0.0.0', port=5001, debug=False, use_reloader=False, threaded=True)
