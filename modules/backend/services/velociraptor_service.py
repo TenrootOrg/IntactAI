@@ -1035,17 +1035,36 @@ def drop_artifacts_missing_tools(artifacts, logger):
     """The artifacts that can run, in order, minus those whose tool the endpoint
     cannot get (no internet, not served locally). Those failed on the endpoint and
     took the run with them; now they are left out and named, and the rest runs.
+    Every run logs one "Tools check" line, so the Log shows which tools were
+    checked and where each comes from even when nothing is missing.
     Anything that cannot be decided keeps the list as it is."""
+    from services.connectivity import has_internet
     try:
-        missing = artifacts_missing_tools(artifacts)
+        needs = artifact_tool_needs(artifacts)
+        if needs:
+            online = has_internet()
+            local_missing = set(tools_not_served_locally())
     except Exception:
-        missing = None
-    if missing is None:
+        needs = None
+    if needs is None:
         logger("Could not check which tools these artifacts need; sending them as they are",
                "warning")
         return list(artifacts)
-    if not missing:
+    n = len(dict.fromkeys(artifacts))
+    if not needs:
+        logger(f"Tools check: none of the {n} artifacts needs an external tool", "info")
         return list(artifacts)
+
+    def where(tool):
+        if tool not in local_missing:
+            return "served locally"
+        return "from the internet" if online else "MISSING"
+    parts = [f"{a} → " + ", ".join(f"{t} ({where(t)})" for t in sorted(needs[a]))
+             for a in dict.fromkeys(artifacts) if a in needs]
+    logger(f"Tools check: {len(parts)} of {n} artifacts need a tool: " + "; ".join(parts),
+           "info")
+    missing = {} if online else {a: sorted(t & local_missing) for a, t in needs.items()
+                                 if t & local_missing}
     for a, tools in missing.items():
         logger(f"Skipped {a}: it needs {', '.join(tools)}, which is not served locally "
                f"and there is no internet. {_TOOL_FIX}", "warning")

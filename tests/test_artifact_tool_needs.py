@@ -145,10 +145,13 @@ class Skip(_Clean):
             ["Windows.EventLogs.Hayabusa", "Custom.Calls.Autoruns", "Windows.Forensics.SAM"],
             lambda m, lvl="info": logs.append((lvl, m)))
         self.assertEqual(["Windows.EventLogs.Hayabusa", "Windows.Forensics.SAM"], kept)
-        self.assertEqual(1, len(logs))
-        self.assertEqual("warning", logs[0][0])
-        self.assertIn("Skipped Custom.Calls.Autoruns: it needs Autorun_386", logs[0][1])
-        self.assertIn("Refresh Tool Inventory", logs[0][1])
+        self.assertEqual(2, len(logs))
+        self.assertEqual(("info", "Tools check: 2 of 3 artifacts need a tool: "
+                          "Windows.EventLogs.Hayabusa → Hayabusa-3.9.0 (served locally); "
+                          "Custom.Calls.Autoruns → Autorun_386 (MISSING)"), logs[0])
+        self.assertEqual("warning", logs[1][0])
+        self.assertIn("Skipped Custom.Calls.Autoruns: it needs Autorun_386", logs[1][1])
+        self.assertIn("Refresh Tool Inventory", logs[1][1])
 
     def test_undecided_keeps_every_artifact(self):
         logs = []
@@ -157,12 +160,27 @@ class Skip(_Clean):
         self.assertEqual(arts, ns["drop_artifacts_missing_tools"](arts, lambda m, lvl="info": logs.append(m)))
         self.assertEqual(1, len(logs), "one line saying it could not check")
 
-    def test_nothing_missing_changes_nothing_and_says_nothing(self):
+    def test_nothing_missing_changes_nothing_and_logs_one_check_line(self):
         logs = []
         ns = _load(_Stub(DEFS), unavailable=[])
         arts = ["Windows.EventLogs.Hayabusa", "Windows.Forensics.SAM"]
-        self.assertEqual(arts, ns["drop_artifacts_missing_tools"](arts, lambda m, lvl="info": logs.append(m)))
-        self.assertEqual([], logs)
+        self.assertEqual(arts, ns["drop_artifacts_missing_tools"](arts, lambda m, lvl="info": logs.append((lvl, m))))
+        self.assertEqual([("info", "Tools check: 1 of 2 artifacts need a tool: "
+                                   "Windows.EventLogs.Hayabusa → Hayabusa-3.9.0 (served locally)")], logs)
+
+    def test_online_a_tool_not_served_locally_comes_from_the_internet_and_runs(self):
+        logs = []
+        ns = _load(_Stub(DEFS), unavailable=["Hayabusa-3.9.0"], internet=True)
+        arts = ["Windows.Forensics.SAM", "Windows.EventLogs.Hayabusa"]
+        self.assertEqual(arts, ns["drop_artifacts_missing_tools"](arts, lambda m, lvl="info": logs.append((lvl, m))))
+        self.assertEqual([("info", "Tools check: 1 of 2 artifacts need a tool: "
+                                   "Windows.EventLogs.Hayabusa → Hayabusa-3.9.0 (from the internet)")], logs)
+
+    def test_no_tool_needed_says_so(self):
+        logs = []
+        ns = _load(_Stub(DEFS), unavailable=["Hayabusa-3.9.0"])
+        ns["drop_artifacts_missing_tools"](["Windows.Forensics.SAM"], lambda m, lvl="info": logs.append((lvl, m)))
+        self.assertEqual([("info", "Tools check: none of the 1 artifacts needs an external tool")], logs)
 
 
 if __name__ == "__main__":
