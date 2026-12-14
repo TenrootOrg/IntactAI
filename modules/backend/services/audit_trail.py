@@ -189,6 +189,9 @@ EVENTS = {
     "directory_login_failed": ("Sign-in", "Directory sign-in failed"),
     "setup": ("Users", "Super-admin login set up"), "setup_rejected": ("Users", "Setup refused"),
     "setup_failed": ("Users", "Setup failed"),
+    "setup_token_rejected": ("Users", "Setup token file ignored"),
+    "setup_flag_ignored": ("Users", "Setup flag ignored: users exist"),
+    "reset_requested": ("Users", "Login reset started on the appliance"),
     "user_created": ("Users", "User created"), "user_role_changed": ("Users", "Role changed"),
     "user_enabled": ("Users", "User enabled or disabled"), "user_password_reset": ("Users", "Password reset"),
     "user_mfa_reset": ("Users", "Two-step login reset"), "superadmin_transferred": ("Users", "Super-admin handed over"),
@@ -205,6 +208,8 @@ EVENTS = {
     "security_alert_acknowledged": ("Settings", "Security alert acknowledged"),
     "denied": ("Sign-in", "Access refused"), "case_access": ("Cases", "Case access changed"),
     "migrated_from_basic_auth": ("Users", "Login migrated"), "audit_suppressed": ("System", "Audit lines suppressed (flood)"),
+    "docker_exec": ("System", "Command run in a container"),
+    "docker_exec_suppressed": ("System", "Container command lines suppressed (flood)"),
 }
 
 
@@ -216,7 +221,8 @@ def describe(e):
     else:
         cat, act = EVENTS.get(ev, ("Other", (ev or "?").replace("_", " ").capitalize()))
     res = e.get("result") or ("locked" if ev == "locked" else "slowed" if ev == "account_slowed"
-                              else "refused" if ev in ("denied", "token_denied", "login_blocked", "setup_rejected")
+                              else "refused" if ev in ("denied", "token_denied", "login_blocked", "setup_rejected",
+                                                 "setup_token_rejected")
                               else "failed" if ev and ev.endswith("_failed") else "done")
     details = {k: v for k, v in e.items() if k not in (
         "ts", "event", "user", "actor_role", "ip", "user_agent", "prev", "hash", "category", "action",

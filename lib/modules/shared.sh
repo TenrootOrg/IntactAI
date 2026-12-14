@@ -78,7 +78,7 @@ PYFIX
         # so reopening setup means minting one. Shown with the credentials at the
         # end of the install (_show_credentials_once in install.sh), never here:
         # this output is teed into the install log.
-        if new_setup_token >/dev/null; then
+        if new_setup_token 604800 >/dev/null; then      # 7 days, like the install token
             log_warn "  Done — open the dashboard with the setup token shown at the end of the install."
         else
             log_error "  Could not create a setup token; run sudo scripts/reset-login.sh on the appliance."

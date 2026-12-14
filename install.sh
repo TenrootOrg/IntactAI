@@ -439,7 +439,7 @@ _rotate_known_defaults() {
 _show_credentials_once() {
     local tok="" url
     if is_enabled "$(read_config "['first_login']")"; then
-        tok="$(ensure_setup_token)" || tok=""
+        tok="$(ensure_setup_token 604800)" || tok=""
     fi
     # risx_to_intact.sh shows them itself after its last steps (the token made
     # above): printed here too, they were on screen twice (mssp-demo, 2026-11-18).

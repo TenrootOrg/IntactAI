@@ -22,6 +22,7 @@ hole. Each is commented at its implementation:
 """
 
 import collections
+import errno
 import hashlib
 import hmac
 import json
@@ -29,6 +30,7 @@ import os
 import re
 import shutil
 import socket
+import stat
 import threading
 import time
 from datetime import datetime, timezone
@@ -915,13 +917,131 @@ def setup_token_path() -> str:
             or os.path.join(STORAGE_BASE, "state", "backend", "setup_token"))
 
 
-def read_setup_token() -> Optional[str]:
-    """The current token, or None when there is none (spent, or never made)."""
+TOKEN_OK = "ok"
+TOKEN_ABSENT = "absent"
+TOKEN_EXPIRED = "expired"
+# lib/setup_token.sh writes 43 characters; anything far bigger is not its file.
+SETUP_TOKEN_MAX_BYTES = 256
+# A token from before the .expires sidecar: its file time + this. Those were
+# printed by an install or a reset-login.sh, and lived forever until spent.
+SETUP_TOKEN_LEGACY_LIFE = 7 * 24 * 60 * 60
+
+PURPOSE_RESET = "reset"       # scripts/reset-login.sh: may reopen setup on a box with users
+PURPOSE_INSTALL = "install"   # install.sh and the rest: claims a box with no users only
+
+_TOKEN_REJECTED_NOTED: set = set()  # one audit line per rejected file, not per request
+_MISSING = object()
+
+
+def _reject_token_file(why: str, st) -> None:
+    ident = (why, st.st_dev, st.st_ino, st.st_mtime_ns) if st else (why,)
+    if ident in _TOKEN_REJECTED_NOTED:
+        return
+    _TOKEN_REJECTED_NOTED.add(ident)
+    print(f"[AUTH] Ignoring the setup token file ({why}): run sudo scripts/reset-login.sh "
+          f"for a new one", flush=True)
     try:
-        with open(setup_token_path(), "r", encoding="utf-8") as handle:
-            return handle.read().strip() or None
+        audit("setup_token_rejected", reason=why)
+    except Exception:                      # noqa: BLE001 -- a note, never a failure
+        pass
+
+
+def _read_guarded(path: str, label: str):
+    """(stat, bytes) of a file lib/setup_token.sh made, _MISSING when there is
+    none, None when it is there but not trusted.
+
+    These files sit under the backend's data mount, which uploads, imports and
+    extractions also write into. So only what lib/setup_token.sh makes counts:
+    not a symlink (O_NOFOLLOW), a regular file (O_NONBLOCK: a FIFO must not
+    hang the request), owned by root or by this process (the tests run
+    unprivileged), no group/other bits, small.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return _MISSING
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            try:
+                st = os.lstat(path)
+            except OSError:
+                st = None
+            _reject_token_file(label + "symlink", st)
+        return None
+    try:
+        st = os.fstat(fd)
+        why = ("not a regular file" if not stat.S_ISREG(st.st_mode) else
+               "wrong owner" if st.st_uid not in (0, os.getuid()) else
+               "group/other access" if st.st_mode & 0o077 else
+               "too large" if st.st_size > SETUP_TOKEN_MAX_BYTES else None)
+        if why:
+            _reject_token_file(label + why, st)
+            return None
+        return st, os.read(fd, SETUP_TOKEN_MAX_BYTES + 1)
     except OSError:
         return None
+    finally:
+        os.close(fd)
+
+
+def _token_expires_at(path: str, st) -> float:
+    """The earlier of lib/setup_token.sh's <token>.expires (an epoch) and the
+    token's file time + SETUP_TOKEN_LEGACY_LIFE: a stale or planted sidecar can
+    shorten a token's life, never lengthen it. No sidecar (older code): the
+    file time + that. An unreadable one: already expired."""
+    cap = st.st_mtime + SETUP_TOKEN_LEGACY_LIFE
+    got = _read_guarded(path + ".expires", "expiry file: ")
+    if got is _MISSING:
+        return cap
+    try:
+        return min(cap, float(int(got[1].strip())))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def setup_token_state() -> Tuple[str, Optional[str]]:
+    """(TOKEN_OK, token) / (TOKEN_EXPIRED, token) / (TOKEN_ABSENT, None).
+    A file _read_guarded() does not trust is absent."""
+    path = setup_token_path()
+    got = _read_guarded(path, "")
+    if got is None or got is _MISSING:
+        return TOKEN_ABSENT, None
+    st, raw = got
+    token = raw.decode("utf-8", "replace").strip()
+    if not token:
+        return TOKEN_ABSENT, None
+    if _token_expires_at(path, st) <= time.time():
+        return TOKEN_EXPIRED, token
+    return TOKEN_OK, token
+
+
+def setup_token_purpose() -> str:
+    """PURPOSE_RESET only when <token>.purpose says exactly that; anything else
+    (missing, odd, a file we do not trust) is PURPOSE_INSTALL, the narrower one.
+
+    Why it exists: re-running install.sh on a claimed box with a stale
+    first_login: true minted a token, and flag + token reopened setup over a
+    box with users -- one login replaced by another, the incident the token was
+    meant to end. Only reset-login.sh, the deliberate recovery, may do that."""
+    got = _read_guarded(setup_token_path() + ".purpose", "purpose file: ")
+    if got is None or got is _MISSING:
+        return PURPOSE_INSTALL
+    return PURPOSE_RESET if got[1].strip() == PURPOSE_RESET.encode() else PURPOSE_INSTALL
+
+
+def reset_token_expired() -> bool:
+    """A login reset was started (flag on, a reset token) but its token expired:
+    login.html says so, or the operator only sees a login page."""
+    return (read_first_login() == FIRST_LOGIN_TRUE
+            and setup_token_state()[0] == TOKEN_EXPIRED
+            and setup_token_purpose() == PURPOSE_RESET)
+
+
+def read_setup_token() -> Optional[str]:
+    """The current token, or None when there is none (spent, never made,
+    expired, or a file that is not lib/setup_token.sh's)."""
+    state, token = setup_token_state()
+    return token if state == TOKEN_OK else None
 
 
 def setup_token_matches(given) -> bool:
@@ -943,6 +1063,10 @@ def forgive_lockouts_on_new_token() -> None:
     attacker cannot use this to shed a lock.
     """
     global _token_stamp
+    # Only a token setup would accept: a stray or planted file must not be a
+    # way to wipe every lock.
+    if read_setup_token() is None:
+        return
     try:
         st = os.stat(setup_token_path())
     except OSError:
@@ -957,12 +1081,20 @@ def forgive_lockouts_on_new_token() -> None:
 
 def consume_setup_token() -> bool:
     """Delete the token. True only for the caller whose unlink removed it, so
-    two concurrent setups with the right token cannot both succeed."""
+    two concurrent setups with the right token cannot both succeed.
+
+    The sidecars go first: removed after the token, they could be the ones a
+    reset-login.sh running at that moment had just written for ITS token."""
+    for side in (".expires", ".purpose"):
+        try:
+            os.unlink(setup_token_path() + side)
+        except OSError:
+            pass
     try:
         os.unlink(setup_token_path())
-        return True
     except OSError:
         return False
+    return True
 
 
 # =============================================================================
@@ -1601,6 +1733,16 @@ def _rotate_if_needed() -> None:
 # the chain where it happened (verify_audit_chain). It cannot stop root on the
 # host from rewriting the whole file; an off-box copy is what does that.
 _last_hash: Optional[str] = None
+_last_written: Optional[tuple] = None   # (inode, size) right after this process's last line
+
+
+def _lock_file(handle) -> None:
+    """An exclusive lock held until the handle closes; best effort (no fcntl: no lock)."""
+    try:
+        import fcntl
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    except (ImportError, OSError):
+        pass
 
 # Called with each audit entry (a dict, after it is written) -- e.g. a syslog
 # forwarder or the security alerts. A sink must be quick and must not raise
@@ -1693,7 +1835,7 @@ def audit(event: str, request=None, username_value: str = None, **extra) -> None
 
     Never raises — an unwritable log must not be able to break login.
     """
-    global _last_hash
+    global _last_hash, _last_written
     ip = None
     if request is not None:
         try:
@@ -1750,12 +1892,23 @@ def audit(event: str, request=None, username_value: str = None, **extra) -> None
         with _audit_lock:
             os.makedirs(AUTH_DIR, exist_ok=True)
             _rotate_if_needed()
-            if _last_hash is None:
-                _last_hash = _tail_hash()
-            entry["prev"] = _last_hash
-            entry["hash"] = _entry_hash(_last_hash, entry)
             with _open_audit_append() as handle:
+                # Other processes append too: scripts/reset-login.sh (through
+                # docker exec) and one-off tools. The cached hash then pointed at
+                # the wrong line and every reset read as a broken chain. Locked
+                # across processes, and re-read whenever the file is not as this
+                # process left it (another writer, or a rotation: _tail_hash
+                # falls back to the rotated file, so the chain carries over).
+                _lock_file(handle)
+                st = os.fstat(handle.fileno())
+                if _last_hash is None or (st.st_ino, st.st_size) != _last_written:
+                    _last_hash = _tail_hash()
+                entry["prev"] = _last_hash
+                entry["hash"] = _entry_hash(_last_hash, entry)
                 handle.write(json.dumps(entry, default=str) + "\n")
+                handle.flush()
+                st = os.fstat(handle.fileno())
+                _last_written = (st.st_ino, st.st_size)
             _last_hash = entry["hash"]
     except Exception as exc:
         print(f"[AUTH] Could not write audit log: {exc}", flush=True)
@@ -1805,7 +1958,8 @@ MODE_ERROR = "error"
 
 def auth_mode() -> str:
     """MODE_SETUP when the appliance is waiting to be claimed, MODE_LOGIN when a
-    credential is expected, MODE_ERROR when config.yaml can't be read.
+    credential is expected, MODE_ERROR when config.yaml or the user table
+    can't be read. Never raises: /api/auth/status must answer either way.
 
     ABSENT maps to MODE_LOGIN, not MODE_SETUP: a box upgraded from a pre-auth
     version has its existing nginx Basic Auth credential migrated in by
@@ -1816,19 +1970,32 @@ def auth_mode() -> str:
     flag = read_first_login()
     if flag == FIRST_LOGIN_ERROR:
         return MODE_ERROR
+    try:
+        have_users = users.count()
+    except Exception as exc:              # noqa: BLE001 -- fail closed, not a 500
+        print(f"[AUTH] The user database could not be read: {exc}", flush=True)
+        return MODE_ERROR
     if flag == FIRST_LOGIN_TRUE:
-        # A box with users opens setup only while a setup token waits: install.sh
-        # and reset-login.sh write the token with the flag. The flag alone (a hand
-        # edit of config.yaml) hid every login behind "Create your login", and the
-        # page's own advice, reset-login.sh, then really reset the login (a
-        # customer box, Dec 2026). Said once in the audit log, with the file's
+        # A box with users opens setup only while a reset token waits:
+        # reset-login.sh writes it with the flag. The flag alone (a hand edit of
+        # config.yaml) hid every login behind "Create your login", and the
+        # page's own advice, reset-login.sh, then really reset the login (a box
+        # in the field, Dec 2026). An install token is not enough either: a
+        # re-run install on a claimed box with a stale flag mints one
+        # (setup_token_purpose). Said once in the audit log, with the file's
         # time: that edit time was the one clue lost there.
-        if users.count() and not read_setup_token():
+        if have_users and not (read_setup_token() and setup_token_purpose() == PURPOSE_RESET):
             _note_setup_flag_ignored()
             return MODE_LOGIN
         _SETUP_FLAG_NOTED.clear()
         return MODE_SETUP
     _SETUP_FLAG_NOTED.clear()
+    # Nobody to sign in as: a wiped or restored-empty DB with first_login: false
+    # showed a login page nobody could pass. Setup still needs the root-only
+    # token. A legacy hash means a box mid-upgrade (migrate_legacy_credential
+    # makes the Super-admin at boot): that one keeps the login page.
+    if not have_users and not get_secret(_K_HASH):
+        return MODE_SETUP
     return MODE_LOGIN
 
 
@@ -1845,7 +2012,7 @@ def _note_setup_flag_ignored() -> None:
     _SETUP_FLAG_NOTED.add(mtime)
     changed = (datetime.fromtimestamp(mtime, timezone.utc).isoformat(timespec="seconds")
                if mtime else "unknown")
-    print(f"[AUTH] config.yaml has first_login: true but users exist and no setup token "
+    print(f"[AUTH] config.yaml has first_login: true but users exist and no reset token "
           f"waits (file last changed {changed}): showing the login page. To reset the "
           f"Super-admin, run sudo scripts/reset-login.sh", flush=True)
     try:
@@ -1864,7 +2031,7 @@ def recovery_hint() -> str:
     read_setup_token() re-read the files on every call.
     """
     return ("Forgotten your password? Ask an Admin for a one-time password. "
-            "Super-admin locked out? On the appliance, run "
-            "sudo scripts/reset-login.sh, then open the setup page and enter "
-            "the setup token it prints. It resets only the Super-admin. "
-            "No restart needed.")
+            "If nobody can sign in (or the Super-admin is locked out), run "
+            "sudo scripts/reset-login.sh on the appliance, then open the setup "
+            "page and enter the setup token it prints. It resets only the "
+            "Super-admin. No restart needed.")

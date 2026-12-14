@@ -77,7 +77,11 @@ def auth_status():
     redirect. Unauthenticated by necessity — so it must not leak anything an
     attacker could use. The username is only returned once authenticated."""
     mode = auth.auth_mode()
-    state = auth.evaluate_session(session)
+    try:
+        state = auth.evaluate_session(session)
+        row = auth.session_user(session)
+    except Exception:              # noqa: BLE001 -- user DB unreadable: auth_mode said so
+        state, row = auth.SESSION_NONE, None
     locked = auth.lock_remaining_seconds(_client_ip())
 
     body = {
@@ -95,11 +99,16 @@ def auth_status():
         # box drifts, and a few minutes off makes every code look wrong.
         'server_time': int(time.time()),
     }
-    if mode == auth.MODE_ERROR:
+    if mode == auth.MODE_LOGIN and auth.reset_token_expired():
+        body['setup_token_expired'] = True      # login.html explains; nothing more is said
+    if mode == auth.MODE_ERROR and auth.read_first_login() == auth.FIRST_LOGIN_ERROR:
         body['message'] = ('config.yaml could not be read, so the appliance '
                            'cannot tell whether it has been set up. Fix the '
                            'file on the host, then reload.')
-    row = auth.session_user(session)
+    elif mode == auth.MODE_ERROR:
+        body['message'] = ('The user database could not be read, so nobody can '
+                           'sign in or set up right now. Check the backend log '
+                           '(docker logs intact_backend), then reload.')
     if row:
         body['user'] = row['username']
         body['role'] = row['role']
@@ -135,7 +144,12 @@ def auth_setup():
     first visitor from the network could claim the box (QA): reaching the page
     is not proof of standing at the host, reading a root-only file is.
     """
-    if auth.auth_mode() != auth.MODE_SETUP:
+    mode = auth.auth_mode()
+    # A box with users shows the login page once a reset token expires, so this
+    # is where an operator who ran reset-login.sh too long ago learns why --
+    # answered after the lock and throttle below, like every other token answer.
+    reset_expired = mode == auth.MODE_LOGIN and auth.reset_token_expired()
+    if mode != auth.MODE_SETUP and not reset_expired:
         auth.audit('setup_rejected', request, reason='not_in_setup_mode')
         return jsonify({
             'success': False,
@@ -163,7 +177,10 @@ def auth_setup():
         return jsonify({'success': False, 'error': 'too_fast',
                         'message': 'Slow down and try again.'}), 429
 
-    if auth.read_setup_token() is None:
+    token_state, _ = auth.setup_token_state()
+    if reset_expired or token_state == auth.TOKEN_EXPIRED:
+        return _setup_token_expired()
+    if token_state != auth.TOKEN_OK:
         # Spent by an earlier setup, or a box that reached setup mode without
         # one (hand-edited first_login, upgrade migration). Fail closed.
         auth.audit('setup_rejected', request, reason='no_setup_token')
@@ -257,11 +274,23 @@ def auth_setup():
     return _expire_tool_sessions(jsonify({'success': True, 'user': row['username']}))
 
 
+def _setup_token_expired():
+    # Not a guess, so no strike: the token was right once, it is just old.
+    auth.audit('setup_rejected', request, reason='setup_token_expired')
+    return jsonify({
+        'success': False,
+        'error': 'setup_token_expired',
+        'message': ('The setup token has expired. On the appliance, run sudo '
+                    'scripts/reset-login.sh again and enter the new token it prints.'),
+    }), 403
+
+
 @auth_bp.route('/api/auth/login', methods=['POST'])
 def auth_login():
     if auth.auth_mode() == auth.MODE_ERROR:
         return jsonify({'success': False, 'error': 'config_error',
-                        'message': 'config.yaml could not be read.'}), 503
+                        'message': ('config.yaml or the user database could not be '
+                                    'read. Check the backend log.')}), 503
 
     client = _client_ip()
     data = request.get_json(silent=True) or {}
