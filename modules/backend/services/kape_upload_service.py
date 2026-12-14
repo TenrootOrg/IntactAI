@@ -136,6 +136,30 @@ def extract_client_info(zip_path, format_type, original_filename=None):
         return 'UnknownClient'
 
 
+def _safe_upload_dest(dest_dir, rel_path):
+    """dest_dir joined with rel_path's URL-decoded parts, or None when a decoded
+    part could leave dest_dir.
+
+    zipfile's own extraction strips ".." and absolute names, but the parts are
+    decoded AFTER it: a member named uploads/%2E%2E/%2E%2E/... or uploads/%2Fapp/...
+    let any user who can upload a collection make the root backend write anywhere
+    in the container (the database, the setup token, the backend's own code;
+    review 2026-12-14). A backslash stays allowed: Velociraptor exports a Windows
+    device path as %5C%5C.%5CC%3A, and on this host a backslash is no separator."""
+    import urllib.parse
+    parts = []
+    for part in rel_path.split(os.sep):
+        name = urllib.parse.unquote(part)
+        if name in ("", ".", "..") or "/" in name or "\x00" in name:
+            return None
+        parts.append(name)
+    dest = os.path.join(dest_dir, *parts)
+    root = os.path.realpath(dest_dir)
+    if os.path.commonpath([root, os.path.realpath(dest)]) != root:
+        return None
+    return dest
+
+
 def decompress_velociraptor_uploads(uploads_dir, dest_dir, logger=None, should_stop=None):
     """Decompress Velociraptor's zlib-compressed files
 
@@ -164,6 +188,7 @@ def decompress_velociraptor_uploads(uploads_dir, dest_dir, logger=None, should_s
     file_count = 0
     error_count = 0
     skipped_count = 0
+    unsafe_count = 0
 
     # Skip metadata files
     skip_extensions = {'.chunk', '.idx'}
@@ -183,13 +208,14 @@ def decompress_velociraptor_uploads(uploads_dir, dest_dir, logger=None, should_s
             src_path = os.path.join(root, filename)
             rel_path = os.path.relpath(src_path, uploads_dir)
 
-            # URL-decode the path components
-            decoded_parts = []
-            for part in rel_path.split(os.sep):
-                decoded_parts.append(urllib.parse.unquote(part))
-            decoded_rel_path = os.sep.join(decoded_parts)
-
-            dest_path = os.path.join(dest_dir, decoded_rel_path)
+            # URL-decode the path components, never leaving dest_dir
+            dest_path = _safe_upload_dest(dest_dir, rel_path)
+            if dest_path is None:
+                unsafe_count += 1
+                if unsafe_count == 1:
+                    log(f"Refused an upload path that leaves the destination: {rel_path[:200]!r}",
+                        "warning")
+                continue
 
             # Create destination directory
             os.makedirs(os.path.dirname(dest_path), exist_ok=True)
@@ -214,6 +240,8 @@ def decompress_velociraptor_uploads(uploads_dir, dest_dir, logger=None, should_s
                 error_count += 1
                 log(f"Error decompressing {filename}: {e}", "warning")
 
+    if unsafe_count:
+        log(f"Refused {unsafe_count} file(s) whose path leaves the destination folder", "warning")
     log(f"Decompressed {file_count} files ({skipped_count} metadata skipped, {error_count} errors)")
 
     return (file_count > 0, file_count, error_count)
