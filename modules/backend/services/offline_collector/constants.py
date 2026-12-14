@@ -159,7 +159,10 @@ DEFAULT_ARTIFACTS = [
     "Generic.Collectors.File",
     "Windows.Registry.Sysinternals.Eulacheck",
     # Additional detection artifacts
-    "Windows.EventLogs.Hayabusa",            # Sigma rule detection
+    # Sigma over the event logs through Velociraptor's built-in engine, the same
+    # artifact the hunt blueprints use. Windows.EventLogs.Hayabusa pushes the real
+    # hayabusa.exe, which no package ships, so an air-gapped collector failed it.
+    "Windows.Hayabusa.Rules",
     "Windows.EventLogs.Zircolite",           # Event log analysis
     "Windows.Forensics.PersistenceSniper",   # Persistence detection (Exchange artifact)
 ]
