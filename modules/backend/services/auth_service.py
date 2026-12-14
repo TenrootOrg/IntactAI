@@ -1817,8 +1817,41 @@ def auth_mode() -> str:
     if flag == FIRST_LOGIN_ERROR:
         return MODE_ERROR
     if flag == FIRST_LOGIN_TRUE:
+        # A box with users opens setup only while a setup token waits: install.sh
+        # and reset-login.sh write the token with the flag. The flag alone (a hand
+        # edit of config.yaml) hid every login behind "Create your login", and the
+        # page's own advice, reset-login.sh, then really reset the login (a
+        # customer box, Dec 2026). Said once in the audit log, with the file's
+        # time: that edit time was the one clue lost there.
+        if users.count() and not read_setup_token():
+            _note_setup_flag_ignored()
+            return MODE_LOGIN
+        _SETUP_FLAG_NOTED.clear()
         return MODE_SETUP
+    _SETUP_FLAG_NOTED.clear()
     return MODE_LOGIN
+
+
+_SETUP_FLAG_NOTED: set = set()      # one audit line per config.yaml edit, not per request
+
+
+def _note_setup_flag_ignored() -> None:
+    try:
+        mtime = os.stat(config_path() or "").st_mtime
+    except OSError:
+        mtime = None
+    if mtime in _SETUP_FLAG_NOTED:
+        return
+    _SETUP_FLAG_NOTED.add(mtime)
+    changed = (datetime.fromtimestamp(mtime, timezone.utc).isoformat(timespec="seconds")
+               if mtime else "unknown")
+    print(f"[AUTH] config.yaml has first_login: true but users exist and no setup token "
+          f"waits (file last changed {changed}): showing the login page. To reset the "
+          f"Super-admin, run sudo scripts/reset-login.sh", flush=True)
+    try:
+        audit("setup_flag_ignored", config_changed=changed, users=users.count())
+    except Exception:                      # noqa: BLE001 -- a note, never a failure
+        pass
 
 
 def recovery_hint() -> str:

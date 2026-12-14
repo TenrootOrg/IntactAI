@@ -284,10 +284,11 @@ class SetupToken(Base):
         # Second setup: closed by the flag...
         body, status = call(routes.auth_setup, setup_body(tok))
         self.assertEqual((status, body["error"]), (403, "setup_closed"))
-        # ...and still refused if someone hand-edits first_login back on.
+        # ...and a hand edit of first_login back on does not reopen it: users
+        # exist and no token waits, so the login page stays (HandEditedFlag).
         auth.write_first_login(True)
         body, status = call(routes.auth_setup, setup_body(tok))
-        self.assertEqual((status, body["error"]), (403, "setup_token_missing"))
+        self.assertEqual((status, body["error"]), (403, "setup_closed"))
 
     def test_wrong_tokens_count_toward_the_client_lockout(self):
         write_token()
@@ -1148,6 +1149,60 @@ class TwoStep(Base):
 
 
 STRONG_PW = "another long passphrase"
+
+
+class HandEditedFlag(Base):
+    """first_login: true typed into config.yaml on a box that has users, with no
+    setup token, showed "Create your login" to everyone; the page sent the
+    operator to reset-login.sh, which really reset the login (a customer box,
+    Dec 2026). Now the login page stays; reset-login.sh (token + flag) and a
+    box with no users still open setup."""
+
+    def setUp(self):
+        super().setUp()
+        self.claim()                       # a Super-admin, set up through the real flow
+
+    def _audit_events(self):
+        if not os.path.exists(auth.AUDIT_LOG):
+            return []
+        import json as _json
+        with open(auth.AUDIT_LOG) as fh:
+            return [_json.loads(l)["event"] for l in fh if l.strip()]
+
+    def test_hand_edit_keeps_the_login_page_and_sign_in_works(self):
+        self.assertTrue(users.count())
+        auth.write_first_login(True)
+        if os.path.exists(TOKEN):
+            os.remove(TOKEN)
+        self.assertEqual(auth.auth_mode(), auth.MODE_LOGIN)
+        body, status = call(routes.auth_status, {})
+        self.assertEqual(body["mode"], "login", body)
+        body, status = call(routes.auth_login, {"username": "admin", "password": GOOD})
+        self.assertEqual(status, 200, body)
+        body, status = call(routes.auth_setup, setup_body("anything"))
+        self.assertEqual((status, body["error"]), (403, "setup_closed"))
+
+    def test_it_is_audited_once_per_edit_with_the_file_time(self):
+        auth.write_first_login(True)
+        if os.path.exists(TOKEN):
+            os.remove(TOKEN)
+        before = self._audit_events().count("setup_flag_ignored")
+        for _ in range(5):
+            auth.auth_mode()
+        self.assertEqual(before + 1, self._audit_events().count("setup_flag_ignored"),
+                         "one line per edit, not one per request")
+
+    def test_reset_login_still_opens_setup(self):
+        auth.write_first_login(True)
+        write_token()
+        self.assertEqual(auth.auth_mode(), auth.MODE_SETUP, "reset-login.sh writes the token and the flag")
+
+    def test_a_box_with_no_users_still_opens_setup(self):
+        auth.write_first_login(True)
+        if os.path.exists(TOKEN):
+            os.remove(TOKEN)
+        with mock.patch.object(users, "count", return_value=0):
+            self.assertEqual(auth.auth_mode(), auth.MODE_SETUP, "first install")
 
 if __name__ == "__main__":
     unittest.main()
