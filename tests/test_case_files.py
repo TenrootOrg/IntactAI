@@ -357,8 +357,9 @@ renderData(curInfo); console.log(JSON.stringify(OUT));""")
         out = self.run_js("""
 const mk=s=>new Blob([new Uint8Array(20*1024*1024), s]);
 Promise.all([_isVeloZip(mk('PK..results/x.json..collection_context.json..')), _isVeloZip(mk('PK..data.zip..metadata.json')),
-             _isVeloZip(mk('PK..export.csv..readme.txt'))]).then(r=>console.log(JSON.stringify(r)));""")
-        self.assertEqual([True, True, False], out)
+             _isVeloZip(mk('PK..export.csv..readme.txt')),
+             _isVeloZip(mk('PK..hunt_info.json..H-C.1/F.1/collection_context.json..'))]).then(r=>console.log(JSON.stringify(r)));""")
+        self.assertEqual([True, True, False, False], out, "a Full hunt download is not one collection")
 
     def test_the_warning_before_a_file_over_100_mb(self):
         out = self.run_js("""
@@ -367,9 +368,8 @@ curInfo={model_window:{model:'gpt-x', provider:'openrouter', context_tokens:2720
   usd_per_m_input:1.25, subscription:false, model_max_chars:{log:918000, notes:240000}}};
 const log=_evBigWarning(f,'auto'), notes=_evBigWarning(f,'notes');
 curInfo.model_window.subscription=true; curInfo.model_window.provider='codex'; const sub=_evBigWarning(f,'auto');
-curInfo.model_window={}; const none=_evBigWarning(f,'auto');
-console.log(JSON.stringify([log, notes, sub, none]));""")
-        log, notes, sub, none = out
+console.log(JSON.stringify([log, notes, sub]));""")
+        log, notes, sub = out  # AI off: no warning at all (_evPost skips it)
         self.assertIn("about 91,750,400 tokens", log)
         self.assertIn("338 × the context window of gpt-x (272,000 tokens)", log)
         self.assertIn("at most 918,000 characters (~229,500 tokens, 1 window(s))", log)
@@ -379,7 +379,6 @@ console.log(JSON.stringify([log, notes, sub, none]));""")
         self.assertIn("at most 240,000 characters", notes)
         self.assertNotIn("memory", notes)
         self.assertIn("billed to your codex subscription", sub)
-        self.assertIn("No AI model is configured", none)
 
     def test_log_data_shows_how_it_was_read_and_its_switch(self):
         out = self.run_js("""

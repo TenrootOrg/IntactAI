@@ -18,6 +18,8 @@ data/intact.db-wal
 data/agentic_cli/
 data/reports/
 data/scheduler_jobs.db
+# Evidence attached to cases (Case Analysis -> Evidence / External data): customer data.
+data/case_files/
 
 # NVD CVE lookup cache populated at runtime by services/cve_scan/nvd.py.
 # 100+ MB; expensive to rebuild but pure cache, not source.

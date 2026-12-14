@@ -2089,6 +2089,15 @@ def _contribution_for_run_in_org(run, log=None, refetch=False):
             fp = _raw_results_path(rid, det)
             if not fp:
                 return [], []
+            from .external_logs import HUNT_FORMAT
+            if det.get("format") == HUNT_FORMAT:
+                # A hunt download's rows are a live hunt's rows: the same mapper, per host.
+                def _map_hunt(cd):
+                    ents, rels = map_agentic(_filter_supported(cd), run_id=rid,
+                                             hostnames=det.get("hostnames") or {})
+                    _relabel_source(ents, rels, "agentic", "velociraptor")
+                    return ents, rels
+                return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log), _map_hunt)
             from .mappers.external import map_external
             return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log),
                                lambda rows: map_external(rows, run_id=rid,

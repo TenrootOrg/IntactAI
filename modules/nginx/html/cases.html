@@ -1494,7 +1494,7 @@ function patchReportStatus(info){
 // model never gets it": it is parsed into the case and fused like a collection
 // (services/fusion/external_logs.py); its "Use in analysis" switch takes it in or out.
 const EV_LOGTYPES=[['siem','SIEM export'],['firewall','Firewall'],['edr','EDR alerts'],['idp','Identity provider (Okta, Entra…)'],['proxy','Proxy / DNS'],['other','Other logs']];
-const EV_VIA={parser:'read by the parser',llm:"read by the case's model (each value checked against its line)",indicators:'kept as lines with an IP, account, hash or domain'};
+const EV_VIA={parser:'read by the parser',llm:"read by the case's model (each value checked against its line)",indicators:'kept as lines with an IP, account, hash or domain','velociraptor-hunt':'a Velociraptor hunt download, read host by host like the hunt'};
 const EV_SOURCES=[['timeline','Timeline'],['timesketch','TimeSketch'],['kibana','Kibana'],['iris','IRIS'],['velociraptor','Velociraptor'],['memory','Volatile Memory'],['other','Other']];
 function _evSize(n){ n=+n||0; return n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?Math.round(n/1024)+' KB':n+' B'; }
 function _evList(){ return Array.isArray(curInfo&&curInfo.case_files)?curInfo.case_files.filter(x=>x&&x.id&&x.name):[]; }
@@ -1618,7 +1618,7 @@ function _dtWindow(info){
 function renderData(info){
   const L=_dataList(), notes=L.filter(x=>x.data_type===EV_NOTES), logs=L.filter(x=>x.data_type!==EV_NOTES);
   const o=(k,l)=>`<option value="${k}">${l}</option>`;
-  $('#tabc').innerHTML=`<p class="ent-cap">What the analysis reads besides the collections. <b>Log data</b> — a SIEM, firewall, EDR, identity-provider or proxy export, any vendor and format — is read into the case: only its detections reach the Timeline, the hosts, accounts and addresses it shares with the case are joined, and chat can search every row; run <b>Refusion</b> after adding one.
+  $('#tabc').innerHTML=`<p class="ent-cap">What the analysis reads besides the collections. <b>Log data</b> — a SIEM, firewall, EDR, identity-provider or proxy export, any vendor and format — is read into the case: only its detections reach the Timeline, the hosts, accounts and addresses it shares with the case are joined, and chat can search every row; run <b>Refusion</b> after adding one. A <b>Velociraptor collection</b> zip is imported into Velociraptor; a <b>Velociraptor hunt download</b> (Summary or Full, JSON or CSV) is read host by host like the hunt itself, with no model.
     <b>Incident notes</b> — the customer's own account: a chat with them, interview notes, an e-mail thread — are condensed by the case's model into short facts (impact, what they did, what they saw), each tied to its line, and chat and the report read those as <i>reported, not verified</i>; never a detection. Both are listed in the report under <b>External data</b>.</p>
     <div class="row" data-needs="write" style="gap:8px;margin:6px 0"><button onclick="window._dtAdd=!window._dtAdd;renderData(curInfo)">${window._dtAdd?'Close':'+ Add external data'}</button>
       <span style="color:var(--muted);font-size:12px">${L.length} file(s) · over 100 MB is sent in chunks</span></div>
@@ -1711,7 +1711,8 @@ function evSubmit(pre, findingId){
 function _isVeloZip(file){
   return file.slice(Math.max(0, file.size-16*1024*1024)).arrayBuffer().then(b=>{
     const t=new TextDecoder('latin1').decode(b);
-    return t.includes('collection_context.json')||t.includes('data.zip');
+    // A hunt download (hunt_info.json) is read as the hunt, not imported as one collection
+    return !t.includes('hunt_info.json') && (t.includes('collection_context.json')||t.includes('data.zip'));
   }).catch(()=>false);
 }
 function _dtVeloUpload(file, name, desc){

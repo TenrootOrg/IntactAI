@@ -53,6 +53,10 @@ def is_velociraptor_collection(path) -> bool:
             names = zf.namelist()
     except Exception:                                      # noqa: BLE001 — not a zip
         return False
+    if "hunt_info.json" in names:
+        # A Full hunt download holds one collection per host: the importer takes one.
+        # Its results/ rows are read as the hunt instead (external_logs.hunt_results).
+        return False
     return "data.zip" in names or any(n.rsplit("/", 1)[-1] == "collection_context.json" for n in names)
 
 

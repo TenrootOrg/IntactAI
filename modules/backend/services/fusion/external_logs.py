@@ -191,6 +191,133 @@ def _ts(v) -> str | None:
 
 
 # -- reading ----------------------------------------------------------------------
+# A Velociraptor hunt download (the hunt's "Download Results"). Summary and Full both
+# hold hunt_info.json and results/All <artifact>.json (.csv in a CSV-only summary):
+# every host's rows of that artifact, each with ClientId and Fqdn, the same rows a
+# live hunt gives. A Full one adds a folder per host, which those files already hold.
+# Read as text it was a binary blob: one core and 3 GB for 15 min, nothing out.
+HUNT_FORMAT = "velociraptor-hunt"
+_HUNT_RESULT = re.compile(r"results/All (.+)\.(json|csv)")
+
+
+def hunt_results(path):
+    """{artifact: zip entry} of a hunt download, or None when `path` is not one.
+    The JSON copy of an artifact wins over its CSV copy (the "csv" format has both)."""
+    import zipfile
+    from urllib.parse import unquote
+    try:
+        with zipfile.ZipFile(path) as zf:
+            names = zf.namelist()
+    except (zipfile.BadZipFile, OSError):
+        return None
+    if "hunt_info.json" not in names:
+        return None
+    out = {}
+    for n in names:
+        m = _HUNT_RESULT.fullmatch(n)
+        if m and (m.group(2) == "json" or unquote(m.group(1)) not in out):
+            out[unquote(m.group(1))] = n
+    return out
+
+
+def _hunt_rows(zf, entry, bad):
+    """One results file's rows, a line at a time (one artifact can be GBs)."""
+    with zf.open(entry) as raw:
+        f = io.TextIOWrapper(raw, encoding="utf-8", errors="replace", newline="")
+        if entry.endswith(".csv"):
+            yield from csv.DictReader(f)
+            return
+        for line in f:
+            if line.strip():
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    bad[0] += 1
+                    continue
+                if isinstance(r, dict):
+                    yield r
+
+
+def _ingest_hunt(run_id, path, entries, data_type, log) -> dict:
+    """Every artifact's rows to raw_results.json, as a live hunt saves them. No model:
+    fusion maps them per host like a hunt (store, HUNT_FORMAT); the artifacts it
+    has no mapper for stay searchable from chat."""
+    import zipfile
+    from services import raw_results
+    from . import store
+    if not entries:
+        raise ValueError("a Velociraptor hunt download with no results/ files: download the hunt's "
+                         "results again (Summary or Full)")
+    import shutil
+    from services.agentic.collectors._base import _GROUPED_SPEC, _Grouper
+    spec_of = {a: _GROUPED_SPEC.get(a.split("/")[0].lower()) for a in entries}
+    with zipfile.ZipFile(path) as zf:
+        try:
+            info = json.loads(zf.read("hunt_info.json"))
+        except (KeyError, ValueError):
+            info = {}
+        # The rows are kept unzipped, like a live hunt's: a 367 MB summary is 8.4 GB.
+        # Refused up front rather than filling the disk Elasticsearch shares: read-only
+        # at 95%. A grouped source (below) shrinks to almost nothing, so it is not counted.
+        need = sum(zf.getinfo(e).file_size for a, e in entries.items() if not spec_of[a])
+        os.makedirs(downloads_dir(run_id), exist_ok=True)
+        du = shutil.disk_usage(downloads_dir(run_id))
+        if need + max(2 << 30, du.total // 20) > du.free:
+            raise ValueError(f"its rows need about {need / 1e9:.1f} GB unzipped and the appliance has "
+                             f"{du.free / 1e9:.1f} GB free (5% is kept so the search engine can still "
+                             f"write): free disk space, or download the hunt with fewer artifacts")
+        w, bad, hosts = raw_results.Writer(os.path.join(downloads_dir(run_id), raw_results.FILE_NAME)), [0], {}
+        try:
+            for art, entry in sorted(entries.items()):
+                # Account usage is one row per logon (5.7 M in a 69-host hunt): grouped
+                # per host as a live hunt's read-back groups it (_GROUPED_SPEC), or the
+                # fuse held them all and the kernel killed the backend (2026-12-14).
+                groups = {} if spec_of[art] else None
+                n = seen = 0
+                for r in _hunt_rows(zf, entry, bad):
+                    cid = r.get("ClientId")
+                    if cid and cid not in hosts and len(hosts) < 100_000:
+                        hosts[cid] = r.get("Fqdn") or r.get("ClientName") or ""
+                    seen += 1
+                    if groups is not None:
+                        g = groups.get(cid)
+                        if g is None:
+                            g = groups[cid] = _Grouper(spec_of[art])
+                        g.add(r)
+                        continue
+                    if not n:
+                        w.start(art)
+                    w.row(r)
+                    n += 1
+                for cid, g in (groups or {}).items():
+                    for r in g.rows():
+                        if not n:
+                            w.start(art)
+                        w.row(dict(r, ClientId=cid, Fqdn=hosts.get(cid) or ""))
+                        n += 1
+                if n:
+                    log(f"{art}: {n:,} row(s)" + (f", grouped from {seen:,} logon(s)" if groups else ""), "info")
+            w.close()
+        except BaseException:
+            w.abort()
+            raise
+    counts = w.counts
+    mapped = sorted(store._filter_supported(dict(counts)))
+    rows = sum(counts.values())
+    log(f"Velociraptor hunt {info.get('hunt_id') or ''} {(info.get('hunt_description') or '').strip()}: "
+        f"{rows:,} row(s) from {len(hosts):,} host(s) in {len(counts)} artifact(s); "
+        f"{len(mapped)} the case maps per host"
+        + (f"; kept for chat search only: {', '.join(a for a in sorted(counts) if a not in mapped)}"
+           if len(mapped) < len(counts) else ""), "success" if mapped else "warning")
+    if bad[0]:
+        log(f"{bad[0]:,} line(s) were not JSON rows — skipped", "warning")
+    return {"format": HUNT_FORMAT, "via": HUNT_FORMAT, "data_type": data_type, "rows": rows, "alerts": 0,
+            "row_errors": bad[0], "first_ts": None, "last_ts": None,
+            "hostnames": {c: h for c, h in hosts.items() if h},
+            "hunt": {"hunt_id": info.get("hunt_id"), "description": info.get("hunt_description"),
+                     "hosts": len(hosts), "artifacts": counts, "mapped": mapped}}
+
+
 def read_text(path) -> str:
     """The file as text: gzip by its magic bytes, UTF-16 by its BOM, else UTF-8
     with undecodable bytes replaced (a log is evidence, never refused for one)."""
@@ -2259,6 +2386,14 @@ def ingest(case_id, run_id, path, data_type, log) -> dict:
     not take, and a file it could not read at all, go to the model or are kept as
     indicator lines."""
     import os
+    import zipfile
+    hunt = hunt_results(path)
+    if hunt is not None:
+        return _ingest_hunt(run_id, path, hunt, data_type, log)
+    if zipfile.is_zipfile(path):
+        raise ValueError("this is a zip, not log data. A Velociraptor collection or hunt download is "
+                         "read as it is; anything else: unzip it and add the log files (a spreadsheet: "
+                         "save it as CSV)")
     text = read_text(path)
     if data_type == NOTES:
         out, facts, summary = _ingest_notes(case_id, run_id, text, log)
