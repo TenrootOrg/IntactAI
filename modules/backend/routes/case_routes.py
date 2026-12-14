@@ -902,7 +902,11 @@ def download_case_file(case_id, file_id):
 
 def _model_window():
     """The selected model's context window, for the External data tab (what an
-    unrecognised attachment can be given to the model whole)."""
+    unrecognised attachment can be given to the model whole). None while the AI
+    switch is off or has no key: the page then showed a model's tokens and cost for
+    a file no model would ever read."""
+    if not _llm_enabled():
+        return None
     try:
         from services.fusion import external_logs
         return external_logs.model_window()

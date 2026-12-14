@@ -1747,7 +1747,8 @@ function _evPost(pre, findingId, file){
   const fd=new FormData(); fd.append('name',v('name')); fd.append('description',v('desc'));
   if(findingId) fd.append('finding_id',findingId); else { fd.append('host',v('host')); fd.append('time',v('time')); fd.append('source',v('src')); fd.append('source_other',v('srcother').trim()); if(v('dtype')) fd.append('data_type',v('dtype')); }
   if(file.size<=EV_CHUNKED){ fd.append('file',file); toast('Uploading '+file.name+'…'); _evSendForm(fd); return; }
-  if(v('dtype') && !confirm(_evBigWarning(file, v('dtype')))) return;
+  // AI off (model_window null): no model reads it, so nothing to warn about
+  if(v('dtype') && (curInfo.model_window||{}).model && !confirm(_evBigWarning(file, v('dtype')))) return;
   window._dtAdd=false; window._evAdd=false;
   _evSendChunked(fd, file, v('dtype'), _evSendForm);
 }
@@ -1774,8 +1775,7 @@ function _evBigWarning(file, dtype){
   const W=(curInfo&&curInfo.model_window)||{}, tok=Math.round(file.size/4), n=x=>Math.round(x).toLocaleString();
   const notes=dtype===EV_NOTES;
   const lines=[`${file.name} is ${_evSize(file.size)} — about ${n(tok)} tokens.`, 'It is sent in chunks, so its size is not limited.'];
-  if(!W.model){ lines.push('No AI model is configured: nothing in it is sent to a model.'); }
-  else {
+  {
     const ctx=+W.context_tokens||0, maxc=+((W.model_max_chars||{})[notes?'notes':'log'])||0, mt=Math.round(maxc/4);
     lines.push(ctx?`That is ${n(Math.ceil(tok/ctx))} × the context window of ${W.model} (${n(ctx)} tokens).`:`The context window of ${W.model} is unknown.`);
     lines.push(`The model is never given all of it: at most ${n(maxc)} characters (~${n(mt)} tokens, ${ctx?Math.max(1,Math.ceil(mt/ctx)):'?'} window(s))`
