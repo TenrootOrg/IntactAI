@@ -225,7 +225,27 @@ def _hunt_rows(zf, entry, bad):
     with zf.open(entry) as raw:
         f = io.TextIOWrapper(raw, encoding="utf-8", errors="replace", newline="")
         if entry.endswith(".csv"):
-            yield from csv.DictReader(f)
+            # Velociraptor's CSV holds whole event details in one cell (over csv's
+            # 128 KB default: "field larger than field limit", 2026-12-14) and nested
+            # values as JSON text, which the mappers read as dicts and lists.
+            csv.field_size_limit(max(csv.field_size_limit(), 1 << 30))
+            rd = csv.reader(f)
+            head = next(rd, None) or []
+            for vals in rd:
+                # The combined file is each flow's CSV in turn, its header line
+                # included: read as a row, it was a host called "ClientId", and a flow
+                # with its columns in another order was read under the wrong names.
+                if "ClientId" in vals and "FlowId" in vals:
+                    head = vals
+                    continue
+                r = dict(zip(head, vals))
+                for k, v in r.items():
+                    if isinstance(v, str) and v[:1] in "{[":
+                        try:
+                            r[k] = json.loads(v)
+                        except ValueError:
+                            pass
+                yield r
             return
         for line in f:
             if line.strip():

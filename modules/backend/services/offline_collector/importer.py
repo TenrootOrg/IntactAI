@@ -286,6 +286,21 @@ def import_results(zip_file_path, original_filename="import.zip", run_id=None, p
 
         update_run_status(run_id, "running", progress=15)
 
+        # A hunt download: many hosts' collections (Full) or none (Summary). Checked
+        # before decryption, which took a Summary for a password container.
+        # ImportCollection takes one collection; External data reads the hunt.
+        try:
+            with zipfile.ZipFile(zip_file_path) as zf:
+                is_hunt = 'hunt_info.json' in zf.namelist()
+        except Exception:                                  # noqa: BLE001 -- not a zip: decided below
+            is_hunt = False
+        if is_hunt:
+            msg = ("This is a Velociraptor hunt download, not a collection: add it under "
+                   "Case Analysis → External data, which reads every host's rows.")
+            add_log_to_run(run_id, msg, "error")
+            update_run_status(run_id, "failed", error=msg)
+            return {"success": False, "run_id": run_id, "error": msg}
+
         # Decrypt first if this is an encrypted container (ImportCollection can't
         # read encrypted ones — it has no password/key parameter).
         try:
@@ -305,14 +320,6 @@ def import_results(zip_file_path, original_filename="import.zip", run_id=None, p
         try:
             with zipfile.ZipFile(zip_file_path, 'r') as zf:
                 file_list = zf.namelist()
-                if 'hunt_info.json' in file_list:
-                    # A hunt download: many hosts' collections (Full) or none (Summary).
-                    # ImportCollection takes one collection; External data reads the hunt.
-                    msg = ("This is a Velociraptor hunt download, not a collection: add it under "
-                           "Case Analysis → External data, which reads every host's rows.")
-                    add_log_to_run(run_id, msg, "error")
-                    update_run_status(run_id, "failed", error=msg)
-                    return {"success": False, "run_id": run_id, "error": msg}
                 has_context = any('collection_context.json' in f for f in file_list)
                 print(f"[OFFLINE] ZIP contents: {file_list[:10]}...", flush=True)
                 add_log_to_run(run_id, f"ZIP contains {len(file_list)} files")

@@ -92,6 +92,42 @@ class Ingest(unittest.TestCase):
         self.assertEqual(3, s["rows"])
         self.assertEqual("evil.exe", data[MALFIND][0]["Name"])
 
+    def test_csv_with_big_cells_and_nested_values(self):
+        """Real Velociraptor CSV: a cell over csv's 128 KB default, and a nested value
+        written as JSON text (read back as the dict the mappers expect)."""
+        import csv as _csv
+        import io as _io
+        buf = _io.StringIO()
+        w = _csv.writer(buf)
+        w.writerow(["ClientId", "Fqdn", "Details", "ParsedF", "Note"])
+        w.writerow(["C.aaaa000000000001", "ws-one.example.test", "x" * 300_000,
+                    json.dumps({"LastLoginTime": "2026-10-01T10:00:00Z"}), "{not json"])
+        p = os.path.join(self.tmp, "big.zip")
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("hunt_info.json", "{}")
+            z.writestr(_entry("Windows.Forensics.SAM/Parsed", "csv"), buf.getvalue())
+        s, data = self._ingest(p)
+        row = data["Windows.Forensics.SAM/Parsed"][0]
+        self.assertEqual(300_000, len(row["Details"]))
+        self.assertEqual({"LastLoginTime": "2026-10-01T10:00:00Z"}, row["ParsedF"])
+        self.assertEqual("{not json", row["Note"], "text that only looks like JSON stays text")
+
+    def test_csv_of_several_flows_repeats_its_header(self):
+        """Velociraptor's combined CSV is each flow's CSV in turn, header included,
+        and a later flow may order its columns differently."""
+        text = ("Pid,Name,ClientId,FlowId,Fqdn\n4242,evil.exe,C.aaaa000000000001,F.1,ws-one.example.test\n"
+                "Name,ClientId,Fqdn,FlowId,Pid\nother.exe,C.aaaa000000000002,ws-two.example.test,F.2,77\n")
+        p = os.path.join(self.tmp, "flows.zip")
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr("hunt_info.json", "{}")
+            z.writestr(_entry(MALFIND, "csv"), text)
+        s, data = self._ingest(p)
+        rows = data[MALFIND]
+        self.assertEqual(2, len(rows), "a repeated header is not a row")
+        self.assertEqual(("other.exe", "77", "C.aaaa000000000002"),
+                         (rows[1]["Name"], rows[1]["Pid"], rows[1]["ClientId"]), "read under its own header")
+        self.assertNotIn("ClientId", s["hostnames"], "no host called ClientId")
+
     def test_full_download_is_read_as_the_hunt_not_imported(self):
         path = _zip(os.path.join(self.tmp, "f.zip"), full=True)
         self.assertFalse(case_files.is_velociraptor_collection(path),

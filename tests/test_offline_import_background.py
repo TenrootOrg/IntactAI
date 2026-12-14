@@ -118,6 +118,43 @@ class RouteRunsInBackground(unittest.TestCase):
         self.assertIn("/api/uploads/", body["error"])
 
 
+class HuntDownloadRefused(unittest.TestCase):
+    """A hunt download is not one collection: refused before decryption (which took a
+    Summary for a password container) and before anything reaches Velociraptor."""
+
+    def _run(self, names):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "h.zip")
+        with zipfile.ZipFile(p, "w") as z:
+            for n in names:
+                z.writestr(n, "{}")
+        calls, logs, status = [], [], []
+        grpc = sys.modules["grpc"]
+        with mock.patch.object(importer.subprocess, "run",
+                               side_effect=lambda c, *a, **k: calls.append(c) or types.SimpleNamespace(
+                                   returncode=1, stdout="", stderr="x")), \
+                mock.patch.object(ws, "add_log_to_run", side_effect=lambda r, m, *a: logs.append(m)), \
+                mock.patch.object(ws, "update_run_status", side_effect=lambda r, st, **k: status.append((st, k))), \
+                mock.patch.object(grpc, "RpcError", type("RpcError", (Exception,), {}), create=True):
+            res = importer.import_results(p, "h.zip", run_id="r1")
+        return res, calls, logs, status
+
+    def test_summary_and_full_are_refused_before_anything_runs(self):
+        for names in (["hunt_info.json", "results/All X.json"],
+                      ["hunt_info.json", "results/All X.json", "host-C.1/F.1/collection_context.json"]):
+            res, calls, logs, status = self._run(names)
+            self.assertFalse(res["success"])
+            self.assertIn("External data", res["error"])
+            self.assertEqual([], calls, "nothing copied to Velociraptor")
+            self.assertFalse([m for m in logs if "ENCRYPTED" in m], logs)
+            self.assertEqual("failed", status[-1][0])
+
+    def test_a_collection_still_goes_on(self):
+        res, calls, logs, _ = self._run(["collection_context.json", "results/X.json"])
+        self.assertNotIn("External data", res.get("error") or "")
+        self.assertTrue(calls, "a plain collection reaches the copy step")
+
+
 class ContainerTempName(unittest.TestCase):
     def _import_once(self, zpath):
         calls = []
