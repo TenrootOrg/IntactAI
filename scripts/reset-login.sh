@@ -31,7 +31,97 @@ if [[ ! -f "$CONFIG_FILE" ]]; then
     exit 1
 fi
 
-if ! token="$(new_setup_token)"; then
+# Who asked, from where. On a customer box a reset replaced the existing
+# login and nothing said who had run it, so every run leaves a
+# line first. Written by the backend so it lands in the hash-chained audit log
+# that Settings -> Security shows; with no backend, a root-only file on the
+# host. Never fatal, and never given the token: the reset must work as before.
+audit_reset() {
+    local by from tty_name ok f="${SCRIPT_DIR}/data/auth/reset-login.log"
+    by="${SUDO_USER:-${USER:-$(id -un 2>/dev/null)}}"
+    from="${SSH_CLIENT%% *}"
+    # sudo's env_reset drops SSH_CLIENT; the terminal's login record keeps the address.
+    [[ -n "$from" ]] || from="$(who -m 2>/dev/null | sed -n 's/.*(\(.*\)).*/\1/p' | head -1)"
+    from="${from:-console}"
+    tty_name="$(tty 2>/dev/null)" || tty_name=none
+    # Values go in through the env, not the code. "[STORAGE] ..." banners share
+    # stdout, hence the sentinel; it is printed only once the line is on disk
+    # (audit() never raises, it just prints when it cannot write).
+    ok="$(timeout 30 docker exec -e R_BY="$by" -e R_FROM="$from" -e R_TTY="$tty_name" \
+        intact_backend python3 -c '
+import json, os, sys, time; sys.path.insert(0, "/app")
+from datetime import datetime, timezone
+from services import auth_service as a
+e = os.environ
+try:
+    who = a.username()
+except Exception:
+    who = None
+# The backend registers its sinks (syslog forwarder, security alerts) at start,
+# inside its own process; without them this line would never leave the box.
+fwd = None
+try:
+    from services import audit_forward
+    audit_forward.install()
+    fwd = audit_forward
+except Exception:
+    pass
+try:
+    from services import security_alerts
+    security_alerts.install()
+except Exception:
+    pass
+f = {"by": e["R_BY"], "from": e["R_FROM"], "tty": e["R_TTY"]}
+t0 = datetime.now(timezone.utc).isoformat()
+a.audit("reset_requested", None, username_value=who, **f)
+# The forwarder sends from a daemon thread that dies with this process: give it
+# up to 5 s. shortcut: a syslog server down longer than that misses this line.
+for _ in range(25):
+    if fwd is None or not getattr(fwd, "_queue", None):
+        break
+    time.sleep(0.2)
+# Not just the last line: a concurrent line (the backend, a docker-exec watcher)
+# can land after ours. ts >= t0 so an older identical reset does not count.
+def ours(line):
+    try:
+        x = json.loads(line)
+    except ValueError:
+        return False
+    return (x.get("event") == "reset_requested" and str(x.get("ts", "")) >= t0
+            and all(x.get(k) == v for k, v in f.items()))
+with open(a.AUDIT_LOG, "rb") as h:
+    h.seek(0, 2); h.seek(max(0, h.tell() - 65536))
+    tail = h.read().splitlines()[-20:]
+if any(ours(l) for l in tail):
+    print("INTACT_AUDIT:ok")
+' 2>/dev/null | grep -o 'INTACT_AUDIT:ok' | tail -1)"
+    if [[ "$ok" == "INTACT_AUDIT:ok" ]]; then
+        echo "Recorded in the dashboard audit log: reset requested by ${by} from ${from}."
+        return 0
+    fi
+    if python3 - "$f" "$by" "$from" "$tty_name" <<'PYLOG'
+import json, os, sys
+from datetime import datetime, timezone
+path, by, frm, tty = sys.argv[1:5]
+os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+os.fchmod(fd, 0o600)
+with os.fdopen(fd, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(), "event": "reset_requested",
+                         "by": by, "from": frm, "tty": tty}) + "\n")
+PYLOG
+    then
+        echo "The dashboard backend did not answer: reset recorded in ${f} instead of the audit log."
+    else
+        echo "Could not record this reset (backend down, ${f} not writable); continuing." >&2
+    fi
+    return 0
+}
+audit_reset
+
+# 24 h; "reset": the backend lets only a reset token reopen setup on a box that
+# already has users. An older new_setup_token ignores the arguments.
+if ! token="$(new_setup_token 86400 reset)"; then
     echo "Could not write the setup token to $(setup_token_file)" >&2
     exit 1
 fi

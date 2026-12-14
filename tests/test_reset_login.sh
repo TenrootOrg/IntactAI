@@ -19,6 +19,9 @@ mkbox() {
     cp "$REPO/lib/setup_token.sh" "$box/lib/"
     printf '#!/bin/bash\n[[ "$1" == "-u" ]] && { echo "${FAKE_UID:-0}"; exit 0; }\nexec /usr/bin/id "$@"\n' >"$box/bin/id"
     chmod +x "$box/bin/id"
+    # Never the live backend: the reset's audit line would land in a real box's log.
+    printf '#!/bin/bash\nexit 1\n' >"$box/bin/docker"
+    chmod +x "$box/bin/docker"
     echo "$box"
 }
 

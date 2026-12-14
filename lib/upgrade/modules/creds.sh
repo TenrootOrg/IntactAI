@@ -304,12 +304,72 @@ _u_creds_after_all() {
 # the dashboard's setup now needs one (lib/setup_token.sh), and on a box
 # installed before it existed none was ever made -- the dashboard could never
 # be set up. Made here and shown with the other credentials.
+#
+# But first_login: true is not proof nobody claimed it: on a customer box the
+# flag came back true while a login existed, and a token minted then is what
+# re-opened setup ("Create your login"); the operator followed the page, ran
+# reset-login.sh, and the existing login was replaced. So the running
+# backend is asked first. Only its definite "a login is stored" skips the token
+# and puts the flag back; anything else (backend down, starting, an older image
+# without the answer) keeps the old behaviour, so no upgrade can lose its token.
 _u_creds_setup_token() {
     is_enabled "$(read_config "['first_login']" 2>/dev/null)" || return 0
     declare -F new_setup_token >/dev/null || source "${SCRIPT_DIR}/lib/setup_token.sh" 2>/dev/null || return 0
-    [[ -s "$(setup_token_file)" ]] && return 0
+    # A waiting token is kept, unless it has expired: a box installed and never
+    # claimed still holds its install token long after it died, and keeping it
+    # would leave the box with no working way into setup. An older
+    # setup_token.sh without setup_token_expired keeps it, as before.
+    if [[ -s "$(setup_token_file)" ]]; then
+        declare -F setup_token_expired >/dev/null || return 0
+        setup_token_expired || return 0
+    fi
+    if [[ "$(_u_creds_login_stored)" == "INTACT_LOGIN:yes" ]]; then
+        if _u_creds_first_login_false; then
+            log_info "  dashboard: a login is already stored, so no setup token; config.yaml first_login set back to false"
+        else
+            log_warn "  dashboard: a login is already stored (no setup token made), but first_login could not be set to false in ${CONFIG_FILE}"
+        fi
+        return 0
+    fi
     local tok
-    tok="$(new_setup_token)" || { log_warn "  could not create the dashboard setup token: sudo scripts/reset-login.sh"; return 0; }
+    # 7 days, not the 24 h default: an upgrade is often run ahead of the day
+    # anyone opens the dashboard. "install": the box has no login, so this is
+    # the first claim, not a reset. An older new_setup_token ignores the arguments.
+    tok="$(new_setup_token 604800 install)" || { log_warn "  could not create the dashboard setup token: sudo scripts/reset-login.sh"; return 0; }
     log_info "  dashboard setup: open https://$(read_config "['domain']")/setup.html and enter the setup token"
     _u_creds_show "Dashboard setup token|-|${tok}"
+}
+
+# Prints INTACT_LOGIN:yes|no, or nothing when the backend cannot say. Importing
+# services prints "[STORAGE] ..." banners on stdout, so the answer is fished out
+# by sentinel (as ensure_dashboard_login_is_reachable does). Any exception, e.g.
+# an image without services.users, prints no sentinel: inconclusive, not "no".
+_u_creds_login_stored() {
+    timeout 60 "${DOCKER_BIN:-docker}" exec intact_backend python3 -c "
+import sys; sys.path.insert(0, '/app')
+from services import users
+from services.storage.secret_store import get_secret
+print('INTACT_LOGIN:' + ('yes' if users.count() > 0 or get_secret('auth_password_hash') else 'no'))
+" 2>/dev/null | grep -o 'INTACT_LOGIN:[a-z]*' | tail -1
+}
+
+# first_login: false, IN PLACE (truncate + write, same inode): config.yaml is
+# bind-mounted into the backend by inode, and a temp+mv would leave the
+# container reading first_login: true forever. Only the one top-level line.
+_u_creds_first_login_false() {
+    python3 - "$CONFIG_FILE" <<'PYFL'
+import re, sys
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as fh:
+    lines = fh.read().splitlines(keepends=True)
+hits = [i for i, l in enumerate(lines) if re.match(r"first_login\s*:", l)]
+if len(hits) != 1:
+    sys.exit(1)
+nl = "\n" if lines[hits[0]].endswith("\n") else ""
+lines[hits[0]] = "first_login: false" + nl
+with open(path, "r+", encoding="utf-8") as fh:
+    fh.seek(0)
+    fh.write("".join(lines))
+    fh.truncate()
+PYFL
 }
