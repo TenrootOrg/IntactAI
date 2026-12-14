@@ -504,6 +504,31 @@ class TestFusionBusyHandler(unittest.TestCase):
                     "-- let the blueprint handler do it so every route agrees"
                     % node.lineno)
 
+    def test_a_local_catch_all_lets_fusionbusy_through(self):
+        """timeline_validate caught Exception around validate_timeline_batch, so a
+        busy case came back 500 "not saved: FusionBusy" and the Log said NOT saved,
+        while the verdicts WERE saved and the fuse in flight runs them after
+        (_FUSE_OWED). Marking several rows False Positive during a fuse read as
+        failing (2026-12-14). Any try around a store call that fuses must re-raise
+        FusionBusy before its catch-all, for the blueprint handler's 409."""
+        st = ast.parse(_src(STORE))
+        fusing = {f.name for f in ast.walk(st) if isinstance(f, ast.FunctionDef)
+                  and any(isinstance(c, ast.Call) and getattr(c.func, "id", None) == "fuse_case"
+                          for c in ast.walk(f))}
+        self.assertIn("validate_timeline_batch", fusing)
+        for node in ast.walk(self.tree):
+            if not isinstance(node, ast.Try):
+                continue
+            calls = {c.func.attr for b in node.body for c in ast.walk(b) if isinstance(c, ast.Call)
+                     and isinstance(c.func, ast.Attribute) and getattr(c.func.value, "id", None) == "store"}
+            if not calls & fusing:
+                continue
+            names = [getattr(h.type, "attr", None) or getattr(h.type, "id", None) for h in node.handlers]
+            if "Exception" in names:
+                self.assertIn("FusionBusy", names[:names.index("Exception")],
+                              "line %d: a catch-all around %s swallows FusionBusy -- re-raise it first"
+                              % (node.lineno, sorted(calls & fusing)))
+
     def test_the_catch_all_still_returns_500_for_everything_else(self):
         """Guard against 'fixing' the 500 by making the catch-all lenient."""
         for node in ast.walk(self.tree):

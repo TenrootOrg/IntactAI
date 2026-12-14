@@ -1719,6 +1719,10 @@ def timeline_validate(case_id):
             res = store.validate_timeline_many(case_id, many, status, b.get("notes", ""))
         else:
             res = store.validate_timeline(case_id, fid, status, b.get("notes", ""))
+    except store.FusionBusy:
+        # The verdicts ARE saved and the fuse in flight runs again for them
+        # (_FUSE_OWED): the blueprint handler's 409 "busy", not "NOT saved" (2026-12-14).
+        raise
     except Exception as e:                                    # noqa: BLE001
         # A verdict that did not save is said in the case Log (2026-10-21), not only
         # in a toast the operator may miss: the Log is the case's record of review.
