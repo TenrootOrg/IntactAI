@@ -6,6 +6,7 @@ Velociraptor Service - gRPC connection, VQL queries, client operations
 import base64
 import subprocess
 import json
+import re
 import shlex
 import time
 import yaml
@@ -973,7 +974,9 @@ def artifact_tool_needs(artifacts):
     a tool before it can use one, so this follows every Velociraptor version and
     custom artifact. The 20-artifact agentic blueprint needs none at all, yet the
     old check warned about every tool on the box (35 on one, 2026-12)."""
-    names = [a for a in dict.fromkeys(artifacts or []) if isinstance(a, str) and a]
+    # Only artifact-name characters: the list goes into a VQL string literal.
+    names = [a for a in dict.fromkeys(artifacts or [])
+             if isinstance(a, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", a)]
     if not names:
         return {}
     channel = setup_velociraptor_connection()
@@ -981,9 +984,12 @@ def artifact_tool_needs(artifacts):
         return None
     try:
         stub = api_pb2_grpc.APIStub(channel)
-        vql = ("SELECT * FROM foreach(row={SELECT _value AS top FROM items(item=%s)}, "
+        # split(), not items([...]): VQL reads a one-element list literal as a
+        # scalar, so a run with ONE artifact never saw its tools (2026-12-14).
+        vql = ("SELECT * FROM foreach(row={SELECT _value AS top FROM foreach("
+               "row=split(string='%s', sep=','))}, "
                "query={SELECT top, name, tools FROM artifact_definitions(names=top, deps=TRUE) "
-               "WHERE tools})" % json.dumps(names))
+               "WHERE tools})" % ",".join(names))
         req = api_pb2.VQLCollectorArgs(max_wait=20, max_row=10000,
                                        Query=[api_pb2.VQLRequest(VQL=vql)])
         needs = {}

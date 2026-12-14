@@ -34,7 +34,7 @@ class _Stub:
         self.sent.append(vql)
         if self.fail:
             raise RuntimeError("velociraptor down")
-        names = json.loads(vql.split("items(item=", 1)[1].split(")}", 1)[0])
+        names = vql.split("split(string='", 1)[1].split("'", 1)[0].split(",")
         rows = [{"top": top, "name": dep, "tools": [{"name": t} for t in tools]}
                 for top in names for dep, tools in self.defs.get(top, []) if tools]
         return [types.SimpleNamespace(Response=json.dumps(rows))]
@@ -48,7 +48,7 @@ def _load(stub, unavailable=(), internet=False, connected=True):
     conn = types.ModuleType("services.connectivity")
     conn.has_internet = lambda: internet
     sys.modules["services.connectivity"] = conn
-    ns = {"json": json,
+    ns = {"json": json, "re": __import__("re"),
           "api_pb2": types.SimpleNamespace(VQLCollectorArgs=lambda **k: k, VQLRequest=lambda **k: k),
           "api_pb2_grpc": types.SimpleNamespace(APIStub=lambda ch: stub),
           "setup_velociraptor_connection": (lambda: types.SimpleNamespace(close=lambda: None))
@@ -88,6 +88,28 @@ class ToolNeeds(_Clean):
                          "a tool of a called artifact belongs to the caller; no-tool artifacts absent")
         self.assertIn("deps=TRUE", stub.sent[0])
         self.assertEqual(1, len(stub.sent), "one query for the whole list")
+
+    def test_a_single_artifact_is_asked_as_a_list(self):
+        """VQL reads a one-element list literal as a scalar, so items([...]) gave
+        nothing for a run with one artifact; split() always yields a list."""
+        stub = _Stub(DEFS)
+        ns = _load(stub)
+        self.assertEqual({"Windows.EventLogs.Hayabusa": {"Hayabusa-3.9.0"}},
+                         ns["artifact_tool_needs"](["Windows.EventLogs.Hayabusa"]))
+        self.assertIn("split(string='Windows.EventLogs.Hayabusa', sep=',')", stub.sent[0])
+        self.assertNotIn("items(", stub.sent[0])
+
+    def test_a_name_that_could_break_the_query_is_not_sent(self):
+        stub = _Stub(DEFS)
+        ns = _load(stub)
+        ns["artifact_tool_needs"](["Windows.Forensics.SAM", "X') FROM scope() --", "a,b"])
+        self.assertIn("split(string='Windows.Forensics.SAM', sep=',')", stub.sent[0])
+
+    def test_the_module_imports_what_these_functions_use(self):
+        """The harness hands json/re in itself: check the real module does too."""
+        tree = ast.parse(open(SRC, encoding="utf-8").read())
+        imported = {a.name for n in tree.body if isinstance(n, ast.Import) for a in n.names}
+        self.assertTrue({"json", "re"} <= imported, imported)
 
     def test_cannot_ask_is_none_not_empty(self):
         self.assertIsNone(_load(_Stub(DEFS, fail=True))["artifact_tool_needs"](["Windows.Forensics.SAM"]))
