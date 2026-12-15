@@ -1186,6 +1186,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      anomaly=anom, first=keys.norm_ts(ct or ts), flags=pflags,
                                      pid=str(pid), name=name, cmdline=F.get(r, *F.CMDLINE),
                                      createtime=keys.norm_ts(ct), sha256=phash,
+                                     exe=F.get(r, "Exe", default=None),   # rules_process: name vs folder
                                      elevated=F.get(r, "TokenIsElevated", default=None),
                                      signed=(not untrusted) if F.get(r, "Authenticode") else None, artifact=artifact))
                     # Cross-host pivot: hash an UNSIGNED binary only (signed system
@@ -2016,4 +2017,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
             map_skip("detection linking", _x)
             continue
 
+    # Processes a process rule will judge must survive the case's severity floor.
+    try:
+        from ..rules_process import keep_for_rules
+        keep_for_rules(ents, rels)
+    except Exception as _x:                       # noqa: BLE001 -- never loses the mapping
+        map_skip("process rules", _x)
     return ents, rels
