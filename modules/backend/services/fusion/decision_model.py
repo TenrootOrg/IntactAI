@@ -757,6 +757,9 @@ def finding_state(g, f) -> dict:
         state["pattern"] = (f"the same detection about the same object, {r.get('days')} times over "
                             f"{r.get('span_days')} days, only version numbers changing — the "
                             f"pattern of software updating itself")
+    elif r and r.get("period") == "routine":
+        state["pattern"] = (f"the same detection about the same object on {r.get('days')} days on "
+                            f"this host, at no fixed time -- a routine such as an agent's script")
     elif r:
         weekly = r.get("period") == "weekly"
         state["pattern"] = (f"recurring every {'week' if weekly else 'day'} at about {r.get('tod')} "
