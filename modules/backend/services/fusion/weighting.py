@@ -156,14 +156,17 @@ def norm_path(v) -> str:
     return v
 
 
-_VARIABLE_PART = re.compile(r"\d{2,}|(?=[0-9a-f]*\d)[0-9a-f]{4,}", re.I)
+# The last alternative: a short hex suffix after _ or - (msagent_f8, postex_ab,
+# status_4f) is a C2 framework's default per-run part too; it read as a fixed name.
+_VARIABLE_PART = re.compile(r"\d{2,}|(?=[0-9a-f]*\d)[0-9a-f]{4,}|[_-][0-9a-f]{2,}$", re.I)
 
 
 def fixed_pipe_name(pipe) -> bool:
     """The pipe name has no variable part (no run of 2+ digits, no hex run of 4+ with a
-    digit). Windows' own pipes are fixed words (SearchTextHarvester); a C2 framework's
-    post-exploitation pipes carry a per-run suffix (postex_1a2b, MSSE-1234-server), and
-    one of those in an OS program is an injected beacon, not the program's own pipe."""
+    digit, no short hex suffix). Windows' own pipes are fixed words (SearchTextHarvester);
+    a C2 framework's post-exploitation pipes carry a per-run suffix (postex_1a2b,
+    msagent_f8, MSSE-1234-server), and one of those in an OS program is an injected
+    beacon, not the program's own pipe."""
     name = str(pipe or "").rsplit("\\", 1)[-1]
     return bool(name) and not _VARIABLE_PART.search(name)
 

@@ -8,6 +8,8 @@ carries (Hayabusa `ev_cmdline`/`details`, PSReadline `command`, fold variants):
   MR-1  PowerShell that runs downloaded code, plain or behind base64/-EncodedCommand.
   MR-2  Commands that destroy the means of recovery (shadow copies, backup catalogue,
         boot recovery).
+  MR-3  Credential dumping: LSASS memory (comsvcs MiniDump, procdump -ma), the SAM /
+        SECURITY / SYSTEM hives, the AD database (ntdsutil ifm).
 
 A row that already shows the record is raised and retitled in place (one record,
 one row). A record no row shows yet gets a new `derived` row, so a burst can still
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import collections
 import re
 import zlib
 
@@ -108,30 +111,78 @@ def _expand(text: str) -> str:
     return out if out != text else ""
 
 
+def _literal_mask(text: str) -> str:
+    """`text` with comments and single-quoted strings blanked (same length): what
+    PowerShell would not run as code. Double quotes stay transparent: on a command line
+    they wrap the -Command argument, and PowerShell expands what is inside them.
+    shortcut: a scanner, not the PowerShell parser (a cradle in a double-quoted string
+    that is only printed still reads as code); upgrade to a tokenizer if that bites."""
+    out, i, n, dq = list(text), 0, len(text), False
+    while i < n:
+        c = text[i]
+        if c == "`":                                       # escape character
+            i += 2
+            continue
+        if c == '"':
+            dq = not dq
+        elif not dq and c == "'":
+            j = i + 1
+            while j < n and not (text[j] == "'" and text[j + 1:j + 2] != "'"):
+                j += 2 if text[j] == "'" else 1            # '' is a quote inside the string
+            j = min(j, n)
+            out[i + 1:j] = " " * (j - i - 1)
+            i = j + 1
+            continue
+        elif not dq and text.startswith("<#", i):
+            j = text.find("#>", i + 2)
+            j = n if j < 0 else j
+            out[i:j] = " " * (j - i)
+            i = j + 2
+            continue
+        elif not dq and c == "#" and (i == 0 or text[i - 1].isspace() or text[i - 1] in ";({"):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out[i:j] = " " * (j - i)
+            i = j
+            continue
+        i += 1
+    return "".join(out)
+
+
 def _cradle(text: str):
-    """The fetch-and-execute span of `text`, or None."""
+    """(the fetch-and-execute span of `text`, whether its execute word is code), or
+    None. The words inside a comment or a quoted string are text, not execution:
+    `Write-Output 'iex (iwr https://...)'` was a high download-and-execute (2026-12-15
+    review)."""
     fetch = [m.start() for m in _FETCH.finditer(text)]
     if not fetch:
         return None
+    hit, masked = None, None
     for m in _EXEC.finditer(text):
         near = [p for p in fetch if abs(p - m.start()) <= _NEAR]
         if near:
             lo, hi = min(near + [m.start()]), max(near + [m.end()])
-            return text[lo:hi + 120]
-    return None
+            masked = _literal_mask(text) if masked is None else masked
+            if _EXEC.match(masked, m.start()):
+                return text[lo:hi + 120], True
+            hit = hit or (text[lo:hi + 120], False)
+    return hit
 
 
 def download_exec(e):
-    """(decoded: bool, snippet) when the row's command fetches and executes code."""
+    """(decoded: bool, snippet, code: bool) when the row's command holds fetch-and-
+    execute; code is False when the words sit only in a comment or a quoted string."""
+    text_only = None
     for t in _texts(e):
-        snip = _cradle(t)
-        if snip:
-            return False, snip
+        r = _cradle(t)
+        if r and r[1]:
+            return False, r[0], True
         x = _expand(t)
-        snip = _cradle(x) if x else None
-        if snip:
-            return True, snip
-    return None
+        d = _cradle(x) if x else None
+        if d and d[1]:
+            return True, d[0], True
+        text_only = text_only or (r and (False,) + r) or (d and (True,) + d)
+    return text_only
 
 
 # MR-2. Each pattern is the destructive form only: `vssadmin create/list shadows`,
@@ -145,8 +196,13 @@ _RECOVERY = (
     ("boot recovery disabled", re.compile(r"(?i)\bbcdedit(?:\.exe)?[\"']?[^|&;\r\n]*?(?:recoveryenabled\s+(?:no|off|0)\b|bootstatuspolicy\s+ignoreallfailures)")),
 )
 # Deleting ONE copy (the oldest, or a named id) is what backup software does to make room.
-_SELECTIVE = re.compile(r"(?i)/oldest\b|/shadow\s*=|\bwhere\b|-filter\b")
+# A WMI where / -Filter counts only when its predicate picks a copy (an id, or an age):
+# `wmic shadowcopy where "ID is not null" delete` deletes every copy (2026-12-15 review).
+_SELECTIVE = re.compile(r"(?i)/oldest\b|/shadow\s*=|(?:\bwhere\b|-filter\b)[^|&;\r\n]*?(?:"
+                        r"\b(?:shadow)?id\b\s*(?:=|-eq\b|\blike\b)\s*[\"']*\{?[0-9a-f]"
+                        r"|\binstalldate\b\s*(?:<|-lt\b))")
 _CRITICAL_SPAN_S = 3600
+_MANY_SELECTIVE = 3           # this many copies deleted one by one within the hour is every copy
 
 
 def recovery_hits(e) -> list:
@@ -228,24 +284,28 @@ def _download_exec_rule(g) -> None:
         r = download_exec(e)
         if r:
             for a in _assets_of(e) or ["?"]:
-                groups.setdefault((a, _norm(r[1])), []).append((e, r[0], r[1]))
+                groups.setdefault((a, _norm(r[1])), []).append((e, r[0], r[1], r[2]))
     if not groups:
         return
     routine = _routine_keys(g, [(k[1], h[0]) for k, hs in groups.items() for h in hs])
     for (asset_id, key), hs in groups.items():
         host = _host_label(g, asset_id)
         decoded = any(h[1] for h in hs)
-        what = "PowerShell decodes to download-and-execute" if decoded else "PowerShell download-and-execute"
+        code = any(h[3] for h in hs)
+        what = ("PowerShell contains download-and-execute text" if not code else
+                "PowerShell decodes to download-and-execute" if decoded else "PowerShell download-and-execute")
         fleet = key in routine
         shown = secret_args.hide(" ".join(hs[0][2].split()))[0][:220]
-        note = (f"The command {'decodes to' if decoded else 'holds'} code that fetches and runs "
-                f"content: {shown}"
+        note = ((f"The command {'decodes to' if decoded else 'holds'} code that fetches and runs "
+                 f"content: {shown}" if code else
+                 f"The command {'decodes to' if decoded else 'holds'} fetch-and-run words only inside "
+                 f"a comment or a quoted string, text it does not run as written: {shown}")
                 + (" The same command runs on most hosts on several days: a deployment or "
                    "management tool is the likely source; confirm it is yours." if fleet else ""))
         ents = list({h[0].id: h[0] for h in hs}.values())
         first = min((e.first_seen for e in ents if e.first_seen), default=None)
-        _show(g, ents, prefix=what, severity="medium" if fleet else "high",
-              mitre=["T1059.001", "T1105"] + (["T1027"] if decoded else []),
+        _show(g, ents, prefix=what, severity="high" if code and not fleet else "medium",
+              mitre=["T1059.001"] + (["T1105"] if code else []) + (["T1027"] if decoded else []),
               note=note, new_title=f"{what} on {host}", new_id=_fid("mr1", asset_id, key), ts=first)
 
 
@@ -270,17 +330,13 @@ def _recovery_rule(g) -> None:
             clusters[-1].append(h)
             last = t or last
         for cl in clusters:
-            strong = [h for h in cl if not h[3] and _norm(h[2]) not in routine]
+            many = len({_norm(h[2]) for h in cl if h[3]}) >= _MANY_SELECTIVE
+            strong = [h for h in cl if (many or not h[3]) and _norm(h[2]) not in routine]
             # Critical takes two different destructive acts from two different records;
             # one command line naming both is one signal. History lines carry the file's
             # time, not the command's, so they never pair on time.
             timed = [h for h in strong if "psreadline" not in _weighting._artifact_of(h[0]).lower()]
-            def _gap(a, b):
-                ta, tb = keys.to_utc_dt(a[0].first_seen), keys.to_utc_dt(b[0].first_seen)
-                return abs((ta - tb).total_seconds()) if ta and tb else None
-            two = any(a[1] != b[1] and a[0].id != b[0].id and _norm(a[2]) != _norm(b[2])
-                      and (_gap(a, b) is not None and _gap(a, b) <= _CRITICAL_SPAN_S)
-                      for a in timed for b in timed)
+            two = _two_acts(timed)
             severity = "critical" if two else "high" if strong else "medium"
             kinds = list(dict.fromkeys(h[1] for h in cl))
             cmds = list(dict.fromkeys(secret_args.hide(h[2])[0] for h in cl))
@@ -296,9 +352,80 @@ def _recovery_rule(g) -> None:
                   new_id=_fid("mr2", asset_id, str(cl[0][0].first_seen)), ts=cl[0][0].first_seen)
 
 
+def _record(e) -> set:
+    """What names the Windows record under a row: its Windows ids, else its record key,
+    else the row. Two rules (two entities) on one process creation are one record; they
+    counted as two acts and made critical (2026-12-15 review)."""
+    a = e.attrs or {}
+    return set(a.get("win_ids") or []) or {a.get("record_key") or e.id}
+
+
+def _two_acts(hits) -> bool:
+    """Two different destructive acts on two different records within _CRITICAL_SPAN_S.
+    One pass in time order with a window per kind: the pairwise scan was quadratic over
+    thousands of same-kind deletions that can never pair (2026-12-15 review)."""
+    timed = sorted(((t, h) for h in hits for t in [keys.to_utc_dt(h[0].first_seen)] if t),
+                   key=lambda x: x[0])
+    win: dict = {}                                     # kind -> deque of (time, hit) in the window
+    for t, b in timed:
+        for kind, q in win.items():
+            while q and (t - q[0][0]).total_seconds() > _CRITICAL_SPAN_S:
+                q.popleft()
+            if kind != b[1] and any(not (_record(a[0]) & _record(b[0])) and _norm(a[2]) != _norm(b[2])
+                                    for _, a in q):
+                return True
+        win.setdefault(b[1], collections.deque()).append((t, b))
+    return False
+
+
+# MR-3. Credential dumping, by what the command does; a rule NAME is not evidence (a
+# DetectRaptor-only whoami -> comsvcs MiniDump -> reg save SAM -> PsExec chain was five
+# medium rows, 2026-12-15 review). Counterweight: the same command on most hosts on
+# several days (a backup or management product) is medium, as for MR-1.
+_CRED_DUMP = (
+    ("LSASS memory dumped through comsvcs.dll MiniDump", "T1003.001",
+     re.compile(r"(?i)\bcomsvcs(?:\.dll)?[\"']?\s*,?\s*#?(?:minidump|0*24)\b[^|&;\r\n]*")),
+    ("LSASS memory dumped with procdump", "T1003.001",
+     re.compile(r"(?i)\bprocdump(?:64)?(?:\.exe)?[\"']?\s[^|&;\r\n]*?-ma\b[^|&;\r\n]*?\blsass[^|&;\r\n]*")),
+    ("registry hive holding credentials saved", "T1003.002",
+     re.compile(r"(?i)\breg(?:\.exe)?[\"']?\s+(?:save|export)\s+[\"']?(?:hklm|hkey_local_machine)"
+                r"\\(?:sam|security|system)\b[^|&;\r\n]*")),
+    ("AD database copied with ntdsutil", "T1003.003",
+     re.compile(r"(?i)\bntdsutil(?:\.exe)?[\"']?\s[^|&;\r\n]*?\bifm\b[^|&;\r\n]*")),
+)
+
+
+def cred_dump_hits(e) -> list:
+    """[(what, technique, command)] for each credential-dumping command in the row."""
+    return list(dict.fromkeys((what, tid, " ".join(m.group(0).split())[:160])
+                              for t in _texts(e) for what, tid, rx in _CRED_DUMP for m in rx.finditer(t)))
+
+
+def _cred_dump_rule(g) -> None:
+    groups: dict = {}
+    for e in g.by_type("event"):
+        for what, tid, cmd in cred_dump_hits(e):
+            for a in _assets_of(e) or ["?"]:
+                groups.setdefault((a, what, _norm(cmd)), []).append((e, tid, cmd))
+    if not groups:
+        return
+    routine = _routine_keys(g, [(k[2], h[0]) for k, hs in groups.items() for h in hs])
+    for (asset_id, what, key), hs in groups.items():
+        host = _host_label(g, asset_id)
+        fleet = key in routine
+        note = (f"Credential dumping on {host}, {what}: {secret_args.hide(hs[0][2])[0]}."
+                + (" The same command runs on most hosts on several days: a backup or management "
+                   "product is the likely source; confirm it is yours." if fleet else ""))
+        ents = list({h[0].id: h[0] for h in hs}.values())
+        first = min((e.first_seen for e in ents if e.first_seen), default=None)
+        _show(g, ents, prefix="Credential dumping", severity="medium" if fleet else "high",
+              mitre=sorted({h[1] for h in hs}), note=note, new_title=f"Credential dumping: {what} on {host}",
+              new_id=_fid("mr3", asset_id, what, key), ts=first)
+
+
 def derive(g, **_ctx) -> None:
     """Every rule here, each on its own: one failing never takes the others down."""
-    for rule in (_download_exec_rule, _recovery_rule):
+    for rule in (_download_exec_rule, _recovery_rule, _cred_dump_rule):
         try:
             rule(g)
         except Exception:                               # noqa: BLE001

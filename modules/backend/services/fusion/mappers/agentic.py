@@ -277,6 +277,9 @@ def _thor_ts(value):
         return None
 
 
+_THOR_IP_KEYS = frozenset({"ip", "ips", "rip", "addr", "address", "ipaddress"})
+
+
 def _thor_finding(line):
     """One THOR log line as a finding dict, or None unless it is a scored Alert or
     Warning. Status lines at those levels carry no score or reason and are dropped."""
@@ -334,7 +337,13 @@ def _thor_finding(line):
     # When the FILE appeared (its modified time) is when the attack happened; the
     # scan's own time is only when THOR looked. The timeline wants the first.
     ftimes = subj if subj.get("modified") else (image if image.get("modified") else low)
-    return {"severity": sev, "rule": (rule or f"{meta.get('module') or 'Scanner'} detection")[:70],
+    # Public addresses the line names (a C2-connection or IOC match): the THOR Alert is a
+    # verdict on them (keys.is_flagged_indicator).
+    ips = sorted({str(v).strip() for src in (low, subj) for k, vs in src.items()
+                  if set(re.split(r"[_\W]+", str(k).lower())) & _THOR_IP_KEYS
+                  for v in (vs if isinstance(vs, list) else [vs])
+                  if isinstance(v, str) and keys.classify_indicator(v.strip()) == "ip"})
+    return {"severity": sev, "ips": ips, "rule": (rule or f"{meta.get('module') or 'Scanner'} detection")[:70],
             "path": str(path)[:200] if path else None, "score": score,
             "sha256": hashes.get("sha256") or low.get("sha256"), "ts": _thor_ts(meta.get("time")),
             "file_ts": _thor_ts(ftimes.get("modified")) if path else None,
@@ -968,15 +977,21 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     yh = F.get(r, "YaraHit", "Rule", "rule", default=None)
                     # 0.77 returns every hit as a list of {Rule, Meta}: str() of that list
                     # became the hit's name (rule metadata and all) in finding titles.
+                    hits = [h for h in (yh if isinstance(yh, list) else [yh]) if isinstance(h, dict)]
                     if isinstance(yh, list):
-                        rule = ", ".join(sorted({str(h.get("Rule")) for h in yh
-                                                 if isinstance(h, dict) and h.get("Rule")})) or None
+                        rule = ", ".join(sorted({str(h.get("Rule")) for h in hits if h.get("Rule")})) or None
                     else:
                         rule = (yh.get("Rule") if isinstance(yh, dict) else yh) if yh else None
                     if rule:
+                        from ..rules_process import family_classified
+                        # The hit's own Meta/Tags naming a family: the only family
+                        # evidence besides a family-per-rule naming scheme.
+                        fam = sorted({str(h["Rule"]) for h in hits if h.get("Rule")
+                                      and family_classified(h.get("Meta"), h.get("Tags"))})
                         yid = keys.yarahit_id(asset, rule, pid)
                         ents.append(_ent(yid, "yarahit", str(rule), asset, run_id, loc,
-                                         anomaly=50, first=ts, rule=rule, artifact=artifact))
+                                         anomaly=50, first=ts, rule=rule, artifact=artifact,
+                                         family_rules=fam or None))
                         rels.append(Relationship(yid, eid, "matched", sources=[MODULE], ts=ts))
 
                 # ---- Windows Defender exclusion / tamper (current config via WMI) ---
@@ -1160,6 +1175,12 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             _te.first_seen = min(_te.first_seen or _when, _when)
                             _te.last_seen = max(_te.last_seen or _when, _when)
                         _te.attrs["occurrences"] += 1
+                        for _ip in _tf["ips"][:10]:
+                            _iid = keys.ioc_id("ip", _ip)
+                            ents.append(_ent(_iid, "ioc", _ip, asset, run_id, loc, ioc_kind="ip", first=_when,
+                                             artifact=artifact, from_detection=True,
+                                             flags=["detection"] if _tf["severity"] in ("high", "critical") else None))
+                            rels.append(Relationship(_te.id, _iid, "event_about", sources=[MODULE], ts=_when))
                         if _tf["path"] and len(_te.attrs["_entries"]) < _THOR_SAMPLE:
                             _bits = [f"score {_tf['score']}"] if _tf["score"] is not None else []
                             if _tf["sha256"]:
@@ -2117,7 +2138,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                         wids.update(h[5])
                     if h[0] == first:
                         first_wids.update(h[5])
-                sigs = sorted({h[6] for h in ep})
+                # Low/informational rows carry no signature (None): sorting None with
+                # str raised TypeError and the WHOLE episode, its high row too, was
+                # skipped (2026-12-15 review). They never reach a finding; drop the None.
+                sigs = sorted({h[6] for h in ep} - {None})
                 _episodes.append(((a_id, title, logged), {
                     "n": len(ep), "first": first,
                     "last": max((h[0] for h in dated), default=None),
@@ -2298,10 +2322,18 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     rels.append(Relationship(aeid, eid, kind, sources=[MODULE], ts=ts))
             tip = DET.tgtip(pd)
             if tip and keys.classify_indicator(tip) == "ip":
-                # link only — anomaly 0 so benign cloud telemetry never auto-finds
+                # link only — anomaly 0 so benign cloud telemetry never auto-finds. A
+                # HIGH rule naming the address is a verdict on it: flag `detection`
+                # (keys.is_flagged_indicator). Nothing set that flag, so "flagged" could
+                # only ever mean "rare in a big fleet" (2026-12-15 review).
+                named = isinstance(_row, dict) and from_string(
+                    str(F.get(_row, "Level", "Severity", default=""))) in ("high", "critical")
                 iid = keys.ioc_id("ip", tip)
                 ents.append(_ent(iid, "ioc", str(tip), asset, run_id, _det_locator(src_artifact),
-                                 anomaly=0, ioc_kind="ip", first=ts, from_detection=True, artifact=src_artifact))
+                                 anomaly=0, ioc_kind="ip", first=ts, from_detection=True, artifact=src_artifact,
+                                 flags=["detection"] if named else None))
+                if named:
+                    rels.append(Relationship(eid, iid, "event_about", sources=[MODULE], ts=ts))
                 if proc_eid:
                     rels.append(Relationship(proc_eid, iid, "connected", sources=[MODULE], ts=ts))
             # Details carry MD5+SHA256 together -> the bridge's alias fuel (anomaly 0).

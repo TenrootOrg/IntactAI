@@ -123,9 +123,9 @@ class LinuxTmpfsExecution(unittest.TestCase):             # M7
 
     def test_an_upgraded_system_binary_is_low(self):
         row = self._row("/usr/sbin/sshd (deleted)")
-        self.assertEqual([], _titled(_fuse({"Linux.Sys.Pslist": [row]}), "/usr/sbin/sshd"))
-        (f,) = _titled(_fuse({"Linux.Sys.Pslist": [row]}, floor="low"), "replaced on disk")
-        self.assertEqual("low", f.severity)
+        # lowered, so kept past a new case's medium floor (batch 6 item 1)
+        (f,) = _titled(_fuse({"Linux.Sys.Pslist": [row]}), "replaced on disk")
+        self.assertEqual(("low", "high"), (f.severity, f.lowered_by["from"]))
 
     def test_an_appimage_is_medium(self):
         (f,) = _titled(_fuse({"Linux.Sys.Pslist": [self._row("/tmp/.mount_EditorAbc/usr/bin/editor")]}),
@@ -214,6 +214,33 @@ class InjectedProcessWithC2Pipe(unittest.TestCase):       # M2
         self.assertTrue(rp.pipe_has_variable_part("MSSE-1234-server"))
         self.assertFalse(rp.pipe_has_variable_part("SearchTextHarvester"))
         self.assertFalse(rp.pipe_has_variable_part("mojo.ffff"))   # hex run with no digit
+
+    def test_a_short_hex_suffix_is_a_per_run_name(self):                 # batch 6 item 12
+        for pipe in ("msagent_f8", "status_4f", "postex_ab", "postex_ssh_3c"):
+            self.assertTrue(rp.pipe_has_variable_part(pipe), pipe)
+        (f,) = _titled(_fuse(self._data("win_beacon_family_auto", "msagent_f8")), "holds a pipe")
+        self.assertEqual("critical", f.severity)
+
+    def test_family_evidence_needs_a_classification(self):              # batch 6 item 3
+        (f,) = _titled(_fuse(self._data("suspicious", "postex_1a2b")), "holds a pipe")
+        self.assertEqual("high", f.severity)                 # a bare generic name is no family
+        self.assertEqual(["mal_beacon_x"], rp._specific_rules([type("Y", (), {
+            "flags": [], "label": "mal_beacon_x", "attrs": {"rule": "mal_beacon_x"}})()]))
+        self.assertTrue(rp.family_classified({"malware_family": "FamX"}))
+        self.assertTrue(rp.family_classified(None, ["Backdoor", "memory"]))
+        self.assertFalse(rp.family_classified({"description": "suspicious stub"}, ["memory"]))
+
+
+class BaselineLowersProcessRows(unittest.TestCase):       # batch 6 item 1
+    def test_a_baseline_match_is_lowered_not_deleted(self):
+        exe = r"C:\Users\Public\Copy on Desk\svchost.exe"         # " on " inside the path
+        rows = {"Windows.System.Pslist": [_proc(900, "svchost.exe", exe)]}
+        (clean,) = _titled(_fuse(rows), "running outside its Windows folder")
+        base = {"finding_titles": [clean.title.rsplit(" on ", 1)[0]]}
+        fs = correlate.assemble("t", [map_agentic(store._filter_supported(rows), run_id="r1")], ["r1"],
+                                min_severity="medium", baseline=base).findings
+        (f,) = _titled(fs, "running outside its Windows folder")
+        self.assertEqual(("low", "baseline", "high"), (f.severity, f.lowered_by["rule"], f.lowered_by["from"]))
 
 
 if __name__ == "__main__":

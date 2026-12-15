@@ -53,6 +53,7 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
     agg: dict = {}                  # id -> [type, label, attrs, first, last, count, locs]
     rels: dict = {}
     alerts: dict = {}
+    named: set = set()              # ioc ids a high alert names
 
     def add(eid, etype, lab, attrs, ts, loc, assets):
         a = agg.get(eid)
@@ -107,6 +108,11 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
                         add(_BARE + name, "account", name, {"bare_name": name}, ts, loc, assets)
                         joins.append(_BARE + name)
             sev = n.get("severity")
+            if sev in ("high", "critical"):
+                # A high vendor alert (SIEM, EDR, a THOR log) naming an address or domain
+                # is a verdict on it (keys.is_flagged_indicator): nothing set that flag,
+                # so "flagged" could only mean "rare" (2026-12-15 review).
+                named.update(j for j in joins if j.startswith("ioc:") and not j.startswith("ioc:hash:"))
             if sev in ALERT_LEVELS:
                 rule = n.get("rule") or n.get("action") or "alert"
                 alerts.setdefault(((assets or [anchor])[0], str(rule)[:200], sev), []).append((ts, loc, n, joins))
@@ -122,7 +128,7 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
         attrs["external_rows"] = cnt
         ents.append(Entity(id=eid, type=etype, label=lab, attrs=attrs, sources=[MODULE],
                            evidence=[EvidenceRef(MODULE, run_id, x) for x in locs],
-                           first_seen=first, last_seen=last))
+                           first_seen=first, last_seen=last, flags=["detection"] if eid in named else []))
 
     for (asset, rule, sev), hits in alerts.items():
         for ep in keys.split_episodes(hits, lambda h: h[0]):

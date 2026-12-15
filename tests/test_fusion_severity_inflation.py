@@ -45,9 +45,9 @@ def host(i):
     return {"_hostname": f"WS{i:02d}", "_client_id": f"C.{i}"}
 
 
-def fuse(data, floor="medium", window=None):
+def fuse(data, floor="medium", window=None, baseline=None):
     ents, rels = map_agentic(data, run_id="r1")
-    return correlate.assemble("c", [(ents, rels)], ["r1"], min_severity=floor, window=window)
+    return correlate.assemble("c", [(ents, rels)], ["r1"], min_severity=floor, window=window, baseline=baseline)
 
 
 def titled(g, text):
@@ -182,6 +182,31 @@ class Bursts(unittest.TestCase):                                           # B1-
         self.assertEqual(6, len(b.parts))
         self.assertEqual(6, len(b.asset_ids))
 
+    def test_the_baseline_takes_a_detection_out_only_for_the_same_object(self):   # batch 6 item 1
+        rows = self._rows()
+        clean = [hay(self.TITLES[0], "2026-02-01T10:00:00Z", "Cmdline: other-object.exe -q", rec=9)]
+        base = correlate.baseline_fingerprint(fuse({HAY: clean}, window=WIN))
+        bursts = [f for f in fuse({HAY: rows}, window=WIN, baseline=base).findings if f.title.startswith("Burst of")]
+        self.assertEqual(["Burst of 3"], [b.title[:10] for b in bursts])
+        same = [hay(self.TITLES[0], "2026-02-01T10:00:00Z", "Cmdline: x0.exe", rec=9)]
+        base = correlate.baseline_fingerprint(fuse({HAY: same}, window=WIN))
+        g = fuse({HAY: rows}, window=WIN, baseline=base)
+        self.assertFalse([f for f in g.findings if f.title.startswith("Burst of")])
+        (f,) = [f for f in g.findings if self.TITLES[0] in f.title]     # its own row, lowered, kept
+        self.assertEqual(("low", "baseline"), (f.severity, f.lowered_by["rule"]))
+
+    def test_a_straggler_does_not_dilute_a_tight_high_core(self):          # batch 6 item 1
+        rows = self._rows()
+        rows[1]["Level"] = "high"                         # its own row, inside the span
+        late = hay("Base64 Encoded Command", "2026-03-01T11:27:00Z", "Cmdline: y.exe", rec=150, level="medium")
+        (b,) = self._bursts(rows + [late])
+        self.assertIn("Burst of 3 detections in 87 min", b.title)
+        self.assertEqual("high", b.severity)
+        # no high detection at all: medium, however tight
+        late = hay("Base64 Encoded Command", "2026-03-01T10:02:00Z", "Cmdline: y.exe", rec=150, level="medium")
+        (b,) = self._bursts(self._rows() + [late])
+        self.assertEqual("medium", b.severity)
+
     def test_an_undated_segment_does_not_lose_every_burst(self):
         g = FusionGraph(case_id="c")
         g.upsert(Entity(id="asset:endpoint:C.1", type="asset", label="WS01", attrs={"_assets": []}))
@@ -281,6 +306,33 @@ class FileCopies(unittest.TestCase):                                       # P27
         self.assertEqual("fleet-routine", rows[0].lowered_by["rule"])
         (same,) = [f for t, f in fs.items() if t.startswith("Same file")]
         self.assertEqual(("low", []), (same.severity, same.mitre))
+
+    def test_a_hex_or_guid_name_in_a_writable_folder_is_a_disguise(self):    # batch 6 item 12
+        for path in (r"C:\Users\Public\3f2a9c1d4e5b6a7f8091a2b3c4d5e6f7.exe",
+                     r"C:\ProgramData\{0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0}.exe"):
+            fs = self._rows({REN: [renamed(path.rsplit("\\", 1)[1], "mimikatz.exe", path, "c" * 64)]})
+            (f,) = [f for t, f in fs.items() if t.startswith("Renamed binary")]
+            self.assertEqual("high", f.severity, path)
+        # its own hash as its name is a content-addressed copy, wherever it sits
+        path = "C:\\Users\\Public\\store\\" + "c" * 64 + ".exe"
+        fs = self._rows({REN: [renamed("c" * 64 + ".exe", "certutil.exe", path, "c" * 64)]})
+        (f,) = [f for t, f in fs.items() if t.startswith("Renamed binary")]
+        self.assertEqual(("low", "content-addressed-store"), (f.severity, f.lowered_by["rule"]))
+
+    def test_a_versioned_tool_shown_running_gets_its_rating_back(self):     # batch 6 item 9
+        path = r"C:\Users\bob\AppData\Local\Temp\mimikatz_2.2.0.exe"
+        ren = renamed("mimikatz_2.2.0.exe", "mimikatz.exe", path, "ab" * 32)
+        fs = self._rows({REN: [ren]})
+        self.assertEqual("medium", fs["Renamed binary: mimikatz.exe copied as mimikatz_2.2.0.exe"].severity)
+        fs = self._rows({REN: [ren], PSL: [proc(600, 4, "mimikatz_2.2.0.exe", path, "2026-03-01T10:01:00Z")]})
+        f = fs["Renamed binary: mimikatz.exe copied as mimikatz_2.2.0.exe"]
+        self.assertEqual("high", f.severity)
+        self.assertIn("not the installer", f.summary)
+        # an installer that ran is what an installer does: it keeps the lowered rating
+        path = r"C:\Users\bob\Downloads\putty-64bit-0.81-installer.exe"
+        fs = self._rows({REN: [renamed("putty-64bit-0.81-installer.exe", "PuTTY.exe", path, "cd" * 32)],
+                         PSL: [proc(601, 4, "putty-64bit-0.81-installer.exe", path, "2026-03-01T10:01:00Z")]})
+        self.assertEqual("medium", fs["Renamed binary: PuTTY.exe copied as putty-64bit-0.81-installer.exe"].severity)
 
     def test_an_unsigned_tool_running_on_hosts_within_a_day_is_a_transfer(self):
         un = {"Authenticode": {"Trusted": "untrusted"}, "Hash": {"SHA256": "9" * 64}}

@@ -55,6 +55,17 @@ def from_string(level) -> str:
     return alias.get(s, "informational")
 
 
+def lowered(rated: str, to: str, rule: str, reason: str) -> tuple:
+    """(severity, lowered_by) for a counterweight that takes a finding from `rated` to
+    `to`. Every counterweight goes through this: the stamp is what keeps a lowered row
+    past the case's severity floor (correlate._findings_floor). Rows set to "low" with
+    no stamp were deleted at a new case's medium floor -- a LOLBin beaconing from three
+    hosts, a forged machine-account ticket (2026-12-15 review)."""
+    if rank(to) >= rank(rated):
+        return rated, None
+    return to, {"rule": rule, "from": rated, "reason": reason}
+
+
 def max_level(*levels: str) -> str:
     best = "informational"
     for lv in levels:
