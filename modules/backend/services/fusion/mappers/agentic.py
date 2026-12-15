@@ -28,6 +28,11 @@ MODULE = "agentic"
 # Lossy ontology truncates here; 2000 chars holds a full cmdline + hashes + paths.
 _EV_DETAILS_CAP = 2000
 
+# GTFOBins-style binaries that hand out a root shell when SUID. The stock SUID set
+# (sudo, passwd, su, mount, ping) is not here, so a clean box never matches.
+_SUID_SHELL = re.compile(r"^(?:bash|sh|dash|zsh|ksh|python[0-9.]*|perl|ruby|find|vim?|env|awk|nmap"
+                         r"|less|more|cp|tar)$")
+
 _LOCAL_DOMAINS = {"", "nt authority", "workgroup", "builtin", "font driver host",
                   "window manager", "local service", "network service"}
 
@@ -1140,13 +1145,18 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     path = str(F.get(r, "OSPath", *F.PATH, default="?"))
                     std = any(path.startswith(p) for p in ("/usr/bin/", "/bin/", "/usr/sbin/",
                                                            "/sbin/", "/usr/lib/", "/lib/"))
+                    # A SUID shell or interpreter is a root shell for any user, in /usr/bin
+                    # too, where the "standard path" test let it pass as stock (MR-4).
+                    shell = bool(_SUID_SHELL.match(path.rsplit("/", 1)[-1]))
                     eid = keys.event_key(asset, f"suid:{path}", f"{path}")
                     ents.append(_ent(eid, "event", f"SUID: {path[:50]}", asset, run_id, loc,
-                                     anomaly=60 if not std else 2,
+                                     anomaly=60 if not std or shell else 2,
                                      first=keys.norm_ts(F.get(r, "Mtime", default=ts)), artifact=artifact,
-                                     flags=(["detection", "privilege_escalation", "linux"] if not std
+                                     flags=(["detection", "privilege_escalation", "linux"] if not std or shell
                                             else ["linux"]),
-                                     title="SUID binary in non-standard path" if not std else None, path=path))
+                                     title=(f"SUID shell or interpreter: {path[:60]}" if shell
+                                            else "SUID binary in non-standard path" if not std else None),
+                                     mitre=["T1548.001"] if shell else None, path=path))
 
                 elif ab == "linux.sys.getcap":
                     path = str(F.get(r, "OSPath", *F.PATH, default="?"))
