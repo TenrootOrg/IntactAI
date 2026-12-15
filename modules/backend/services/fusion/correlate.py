@@ -1297,9 +1297,22 @@ def _infer_host_roles(g: FusionGraph) -> None:
     in the case keeps out setup leftovers (WORKGROUP/... local names, a host's own earlier name).
     The bar is relative to the case: two other hosts, or the only other one in a
     two-host case. The evidence is stored with the role; the name hint stays a fallback.
+
+    A host that reports its own domain role (Windows.System.DomainRole) is decided by
+    it. The vote is only an inference: on a real 69-host case it made the file and
+    application servers "domain controllers" too (36 and 6 votes; every member server
+    the workstations map drives on gets them), so a voted role says so.
     """
     assets = {a.id: _short_host(_host_label(g, a.id)) for a in g.entities.values() if a.type == "asset"}
     shorts = set(assets.values())
+    told = set()
+    for a in g.entities.values():
+        dr = str((a.attrs or {}).get("domain_role") or "") if a.type == "asset" else ""
+        if dr:
+            told.add(a.id)
+            if "domain controller" in dr.lower():
+                a.attrs["role"] = "domain controller"
+                a.attrs["role_evidence"] = f"the host reports its domain role: {dr}"
     votes: dict = {}
     for e in g.entities.values():
         if e.type != "account":
@@ -1308,46 +1321,169 @@ def _infer_host_roles(g: FusionGraph) -> None:
         if not user.endswith("$") or user[:-1] not in shorts:
             continue
         for a in _assets_of(e):
-            if assets.get(a) and assets[a] != user[:-1]:
+            if assets.get(a) and assets[a] != user[:-1] and a not in told:
                 votes.setdefault(a, set()).add(user[:-1])
     need = min(2, max(1, len(assets) - 1))
     for a, hosts in votes.items():
         if len(hosts) >= need and a in g.entities:
-            g.entities[a].attrs["role"] = "domain controller"
+            g.entities[a].attrs["role"] = "domain controller or file server (inferred)"
             g.entities[a].attrs["role_evidence"] = (
                 f"machine accounts of {len(hosts)} other host(s) in this case log on here: "
                 + ", ".join(sorted(hosts)[:5]))
 
 
-def _host_role_of(g: FusionGraph, asset_id) -> str:
-    """The role a host has: from its evidence (_infer_host_roles), else its name."""
-    from .render import _host_role
-    a = g.entities.get(asset_id)
-    return ((a.attrs or {}).get("role") if a else None) or _host_role(_host_label(g, asset_id))
+# Logon types as Windows writes them (number) or describes them.
+_CONSOLE_LOGON = {"2", "11", "interactive", "cachedinteractive"}
+_RDP_LOGON = {"10", "remoteinteractive"}
+_NETWORK_LOGON = {"3", "8", "network", "networkcleartext"}
 
 
-def _account_spread_severity(g: FusionGraph, accounts, assets) -> str:
-    """ONE rule for "this account / person is on several hosts", whichever of the
-    two findings reports it. They disagreed (jev_test): `kobia` on two workstations
-    was high (one account entity, hard-coded), while `nofl` on three hosts including
-    two DCs was informational (written differently per host, so it took the
-    accounts' own severity) and the floor dropped it.
+def _logon_kind(attrs) -> str:
+    """What one logon row says about the account on that host."""
+    a = attrs or {}
+    eid = keys.event_id_int(a.get("event_id"))
+    if eid in keys.FAILED_LOGON_EIDS:
+        return "failed"
+    if eid in keys.LOGOFF_EIDS or eid == 4672:      # 4672 rides on another logon
+        return "logoff"
+    lt = str(a.get("logon_type") or "").replace("_", "").replace(" ", "").strip().lower()
+    if lt in _RDP_LOGON:
+        return "rdp"
+    if lt in _CONSOLE_LOGON or lt in ("7", "unlock"):
+        return "console"
+    if lt in _NETWORK_LOGON:
+        return "net"
+    if eid == 4648:
+        return "explicit"
+    return "other" if lt in ("", "-", "none") else "batch"   # 4/5/9: a job, a service, runas /netonly
 
-    Medium by default. High when a server-role host is involved (DC, CA, MECM…:
-    render._host_role, a naming hint) or an account is itself at least medium —
-    and never below what the accounts already carry."""
+
+def _logon_index(g: FusionGraph) -> dict:
+    """What the logs say each account did on each host, built once per pass.
+
+    server_like: a host max(hub_min_hosts, hub_host_share x hosts) or more accounts reach
+    by network logon -- a DC or file server every user maps a drive on -- or one that
+    reports itself a DC. A network logon there is how a domain works, not use."""
+    from .render import phase_cfg
+    logons, execd, failed, start = {}, {}, {}, {}
+    ents = g.entities
+    for r in g.relationships:
+        if r.kind == "executed" and r.src.startswith("account:") and r.dst in ents:
+            execd.setdefault(r.src, set()).update(_assets_of(ents[r.dst]))
+        elif r.kind in ("authenticated", "failed_logon") and r.dst.startswith("asset:"):
+            kind = "failed" if r.kind == "failed_logon" else _logon_kind(r.attrs)
+            t = keys.to_utc_dt(r.ts) if r.ts else None
+            if kind == "failed":
+                failed.setdefault(r.src, set()).add(r.dst)
+            logons.setdefault((r.src, r.dst), []).append((kind, t))
+            if t and (r.dst not in start or t < start[r.dst]):
+                start[r.dst] = t
+    cfg = phase_cfg()
+    n_hosts = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
+    share = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * n_hosts)
+    reach: dict = {}
+    for (acct, host), ls in logons.items():
+        if not acct.split("\\")[-1].endswith("$") and any(k == "net" for k, _ in ls):
+            reach.setdefault(host, set()).add(acct)
+    server = {h for h, accts in reach.items() if len(accts) >= share}
+    server |= {a.id for a in g.by_type("asset") if (a.attrs or {}).get("role") == "domain controller"}
+    return {"logons": logons, "exec": execd, "failed": failed, "start": start, "server": server}
+
+
+def _used_hosts(ix, e) -> list:
+    """The hosts an account USED: logged on interactively or by RDP, ran something, or
+    a network logon to a host that is not server-like. A host it is on only through
+    other evidence (a listing, a detection naming it) counts as before."""
+    out = []
+    for a in _assets_of(e):
+        kinds = {k for k, _ in ix["logons"].get((e.id, a), ())}
+        if (a in ix["exec"].get(e.id, ()) or kinds & {"rdp", "console", "explicit", "other"}
+                or ("net" in kinds and a not in ix["server"]) or not kinds):
+            out.append(a)
+    return out
+
+
+def _first_use(ix, acct_id, host, kinds):
+    """When the account first reached `host` by one of `kinds`, if that was on a day
+    after the host's logs began (a first use, not the account's routine); else None."""
+    ts = [t for k, t in ix["logons"].get((acct_id, host), ()) if t and k in kinds]
+    s = ix["start"].get(host)
+    return min(ts) if ts and s and min(ts).date() > s.date() else None
+
+
+def _account_spread_severity(g: FusionGraph, accounts, assets, ix=None) -> tuple:
+    """(severity, lateral) -- ONE rule for "this account / person is on several hosts",
+    whichever of the two findings reports it (jev_test: the same situation was high one
+    way and informational the other).
+
+    Medium by default, never below what the accounts already carry. High only when an
+    account FIRST reaches a server-like host or a DC (a day after that host's logs begin)
+    by RDP, console, explicit credentials, or a network logon and something run there. A
+    role or a name alone said high for every admin on every DC. `lateral` (T1021, the
+    lateral-movement sentence): a first use of any host by RDP, or network logon + run."""
+    ix = ix or _logon_index(g)
     worst = max((a.severity for a in accounts if a.severity),
                 key=lambda s: sev.rank(s), default="informational")
-    level = "medium"
-    if any(_host_role_of(g, a) for a in assets) or sev.at_least(worst, "medium"):
-        level = "high"
-    return max(level, worst, key=lambda s: sev.rank(s))
+    high = lateral = False
+    for a in accounts:
+        ran = ix["exec"].get(a.id, set())
+        for h in assets:
+            kinds = {"rdp"} | ({"net"} if h in ran else set())
+            if _first_use(ix, a.id, h, kinds):
+                lateral = True
+            if h in ix["server"] and _first_use(ix, a.id, h, kinds | {"console", "explicit"}):
+                high = True
+    return max("high" if high else "medium", worst, key=lambda s: sev.rank(s)), lateral
+
+
+def _account_spread_findings(g: FusionGraph) -> None:
+    """An account that USED 2+ hosts (_used_hosts), and, as its own low row, failed
+    logons on 2+ hosts. Measured on a real 69-host case: 30 of 37 "used across" rows
+    had fewer than two hosts with a successful logon; merging the account's name forms
+    (DOMAIN, domain.local, UPN) raised it to 88, and leaving out network logons to the
+    server-like hosts every user reaches brought it to 29."""
+    ix = _logon_index(g)
+    for e in g.by_type("account"):
+        # A computer's own account (NAME$) logging on to its domain controllers and
+        # file servers is how a domain works, not lateral movement: APT29's reports
+        # carried four "scranton$ / nashua$ used across 2 hosts" findings for it.
+        # (identities._is_person already keeps these out of the identity variant.)
+        if str(e.attrs.get("user") or e.label).strip().endswith("$"):
+            continue
+        assets = _used_hosts(ix, e)
+        if len(assets) >= 2:
+            if "cross_host" not in e.flags:
+                e.flags.append("cross_host")
+            hosts = ", ".join(_host_label(g, a) for a in assets)
+            severity, lateral = _account_spread_severity(g, [e], assets, ix)
+            g.add_finding(Finding(
+                id=_fid("xhost", e.id),
+                title=f"Account '{e.label}' logged on interactively or ran processes on {len(assets)} hosts",
+                severity=severity, confidence="medium",
+                summary=(f"The account {e.label} logged on to or ran processes on {hosts}."
+                         + (" It reached one of them for the first time by remote desktop, or by a "
+                            "network logon and ran something there: possible lateral movement with "
+                            "its credentials." if lateral else "")),
+                entity_ids=[e.id], asset_ids=assets, sources=e.sources, evidence=list(e.evidence),
+                mitre=["T1021", "T1078"] if lateral else [], ts=_entity_ts(g, e), kind="cross_host"))
+        bad = sorted(ix["failed"].get(e.id, ()))
+        if len(bad) >= 2:
+            g.add_finding(Finding(
+                id=_fid("xfail", e.id), title=f"Failed logons for '{e.label}' on {len(bad)} hosts",
+                severity="low", confidence="medium",
+                summary=(f"Logons as {e.label} failed on "
+                         f"{', '.join(_host_label(g, a) for a in bad)}: often a stale saved "
+                         "password (a mapped drive, a service); many accounts failing from one "
+                         "source is a password-guessing pattern."),
+                entity_ids=[e.id], asset_ids=bad, sources=e.sources, evidence=list(e.evidence),
+                mitre=[], ts=_entity_ts(g, e), kind="cross_host"))
 
 
 def _cross_host_findings(g: FusionGraph) -> None:
+    _account_spread_findings(g)
     for e in g.entities.values():
         assets = _assets_of(e)
-        if len(assets) < 2 or e.type not in ("ioc", "account", "yarahit"):
+        if len(assets) < 2 or e.type not in ("ioc", "yarahit"):
             continue
         # A pure-context domain/IP (anomaly 0 — e.g. benign cloud telemetry, every
         # host hits microsoft.com) on N hosts is NOT lateral movement; skip it.
@@ -1356,22 +1492,10 @@ def _cross_host_findings(g: FusionGraph) -> None:
         # through regardless of anomaly (severity is graded below).
         if e.type == "ioc" and e.anomaly < 1 and e.attrs.get("ioc_kind") != "hash":
             continue
-        # A computer's own account (NAME$) logging on to its domain controllers and
-        # file servers is how a domain works, not lateral movement: APT29's reports
-        # carried four "scranton$ / nashua$ used across 2 hosts" findings for it.
-        # (identities._is_person already keeps these out of the identity variant.)
-        if e.type == "account" and str(e.attrs.get("user") or e.label).strip().endswith("$"):
-            continue
         if "cross_host" not in e.flags:
             e.flags.append("cross_host")
         hosts = ", ".join(_host_label(g, a) for a in assets)
-        if e.type == "account":
-            title = f"Account '{e.label}' used across {len(assets)} hosts"
-            summ = (f"The account {e.label} authenticated / executed on multiple assets "
-                    f"({hosts}) — consistent with lateral movement using shared credentials.")
-            mitre = ["T1021", "T1078"]
-            severity = _account_spread_severity(g, [e], assets)
-        elif e.type == "ioc":
+        if e.type == "ioc":
             kind = e.attrs.get("ioc_kind")
             if kind == "hash":
                 # A SUSPICIOUS shared binary (unsigned/renamed/detection, anomaly>=1)
@@ -1444,6 +1568,9 @@ def _identity_cross_host_findings(g: FusionGraph) -> None:
     try:
         from .identities import resolve_identities, _local_host
         idents = resolve_identities(g) or []
+        from .render import phase_cfg
+        ix = _logon_index(g)
+        link_days = phase_cfg()["account_link_days"]
     except Exception:                                   # noqa: BLE001
         return
     for ident in idents:
@@ -1457,7 +1584,7 @@ def _identity_cross_host_findings(g: FusionGraph) -> None:
             ids = [a.get("id") for a in accts]
             if len(accts) < 2 or len(hosts) < 2 or len(ids) < 2:
                 continue
-            if any(len(_assets_of(g.entities[i])) >= 2 for i in ids):
+            if any(len(_used_hosts(ix, g.entities[i])) >= 2 for i in ids):
                 continue                                # already covered above
             ents = [g.entities[i] for i in ids]
             # AMBIGUITY GUARD (measured FP): resolve_identities clusters on the
@@ -1476,28 +1603,40 @@ def _identity_cross_host_findings(g: FusionGraph) -> None:
                     roots.add(lbl.split("@", 1)[1].split(".", 1)[0])
             if len({r for r in roots if r}) > 1:
                 continue                                # ambiguous: possibly two people
-            assets = sorted({a for e in ents for a in _assets_of(e)})
+            assets = sorted({a for e in ents for a in _used_hosts(ix, e)})
             if len(assets) < 2:
                 continue
             conf = float(ident.get("confidence") or 0)
             name = str(ident.get("name") or "?")
             forms = ", ".join(sorted({str(e.label) for e in ents}))[:120]
             # The same rule as a single account on several hosts (above).
-            worst = _account_spread_severity(g, ents, assets)
+            worst, lateral = _account_spread_severity(g, ents, assets, ix)
+            # Forms active years apart are not one actor moving between hosts: a DC's
+            # logon row from this month and a server's shell history from 2022 were a
+            # high "identity active on 2 hosts" on a real case. A form with no time
+            # cannot be ruled out, so it counts as close.
+            spans = [(keys.to_utc_dt(e.first_seen), keys.to_utc_dt(e.last_seen or e.first_seen))
+                     for e in ents]
+            close = any(not (a0 and a1 and b0 and b1)
+                        or (max(a0, b0) - min(a1, b1)).days <= link_days
+                        for i, (a0, a1) in enumerate(spans) for b0, b1 in spans[i + 1:])
+            title = (f"Identity '{name}' active on {len(hosts)} hosts under different account forms"
+                     if close else
+                     f"Same user name '{name}' on {len(hosts)} hosts (different account forms)")
             g.add_finding(Finding(
                 id=_fid("idxhost", str(ident.get("key") or name)),
-                title=f"Identity '{name}' active on {len(hosts)} hosts under different "
-                      "account forms",
-                severity=worst,
-                confidence="high" if conf >= 1.0 else "medium",
+                title=title, severity=worst if close else "low",
+                confidence="high" if conf >= 1.0 and close else "medium",
                 summary=(f"One person ({name}) appears as {len(ents)} different account "
-                         f"forms ({forms}) across {', '.join(hosts)}. The same identity "
-                         "moving between hosts — written differently on each, so it does "
-                         "not surface as a single shared account."),
+                         f"forms ({forms}) across {', '.join(hosts)}"
+                         + (". The same identity on several hosts, written differently on "
+                            "each, so it does not surface as a single shared account."
+                            if close else f", more than {link_days} days apart: the same "
+                            "name, not shown to be one actor moving between hosts.")),
                 entity_ids=ids, asset_ids=assets,
                 sources=sorted({s for e in ents for s in (e.sources or [])}),
                 evidence=[ev for e in ents for ev in (e.evidence or [])][:6],
-                mitre=["T1021", "T1078"],
+                mitre=["T1021", "T1078"] if close and lateral else [],
                 ts=min((e.first_seen for e in ents if e.first_seen), default=None),
                 kind="cross_host"))
         except Exception:                               # noqa: BLE001
@@ -1696,21 +1835,39 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
                 entity_ids=[e.id], asset_ids=asset, sources=e.sources,
                 evidence=list(e.evidence), mitre=["T1542"], ts=e.first_seen, kind="single"))
 
-    # suspicious Kerberos tickets (Golden/Silver-Ticket triage)
+    # suspicious Kerberos tickets (Golden/Silver-Ticket triage). One row per host and
+    # client, saying WHICH sign it was: the enctype printed as if it were the reason,
+    # and every ticket of a session was its own high "possible Golden Ticket".
+    krb: dict = {}
     for e in g.by_type("event"):
-        if "kerberos_suspicious" not in e.flags or "context" in e.flags:
-            continue
-        asset = _assets_of(e)
-        host = _host_label(g, asset[0]) if asset else "?"
+        if "kerberos_suspicious" in e.flags and "context" not in e.flags:
+            asset = _assets_of(e)
+            krb.setdefault((asset[0] if asset else "?", str(e.attrs.get("client"))), []).append(e)
+    for (aid, client), es in krb.items():
+        host = _host_label(g, aid) if aid != "?" else "?"
+        days = max((int(e.attrs["lifetime_days"]) for e in es
+                    if str(e.attrs.get("lifetime_days", "")).lstrip("-").isdigit()), default=None)
+        servers = ", ".join(sorted({str(e.attrs.get("server")) for e in es}))[:200]
+        if any(e.attrs.get("flag_long_lifetime") for e in es):
+            title = f"Kerberos ticket valid for {days} days on {host} (forged-ticket indicator)"
+            severity, why = "high", f"a lifetime of {days} days, far beyond any domain ticket policy"
+        elif any(e.attrs.get("flag_empty_kdc") for e in es):
+            title = f"Kerberos ticket with no issuing KDC recorded on {host}"
+            severity, why = "medium", "no issuing KDC recorded (also seen with cached or S4U logons)"
+        else:   # an older artifact version: only its Suspicious column, no reason
+            title = f"Kerberos ticket flagged by triage on {host}"
+            severity, why = "medium", "flagged by the triage artifact, which gave no reason"
+        # A computer's own account or SYSTEM holding the ticket is how a domain works.
+        if client.split("@")[0].strip().endswith("$") or client.strip().lower() == "system":
+            severity = "low"
         g.add_finding(Finding(
-            id=_fid("krb", e.id),
-            title=f"Suspicious Kerberos {e.attrs.get('ticket_type', 'ticket')} on {host}",
-            severity="high", confidence="medium",
-            summary=f"Kerberos {e.attrs.get('ticket_type')} {e.attrs.get('client')} -> "
-                    f"{e.attrs.get('server')} on {host} flagged suspicious "
-                    f"(enctype {e.attrs.get('enctype')}) — possible Golden/Silver Ticket.",
-            entity_ids=[e.id], asset_ids=asset, sources=e.sources,
-            evidence=list(e.evidence), mitre=["T1558"], ts=e.first_seen, kind="single"))
+            id=_fid("krb", es[0].id),
+            title=title, severity=severity, confidence="medium",
+            summary=f"Kerberos ticket(s) of {client} on {host} for {servers}: {why}.",
+            entity_ids=[e.id for e in es], asset_ids=[aid] if aid != "?" else [],
+            sources=sorted({s for e in es for s in e.sources}),
+            evidence=[ev for e in es for ev in e.evidence][:6], mitre=["T1558"],
+            ts=min((e.first_seen for e in es if e.first_seen), default=None), kind="single"))
 
     # suspicious / rogue ACCOUNTS on a single host. Cross-host account abuse already
     # surfaces via _cross_host_findings (which stamps 'cross_host'); this catches the
@@ -2513,7 +2670,7 @@ def _routine_account_spread(g: FusionGraph, params: dict | None = None) -> int:
     to_sev = str(p.get("severity", "low"))
     n = 0
     for f in g.findings:
-        if f.kind != "cross_host" or not sev.at_least(f.severity, to_sev) or f.severity == "critical":
+        if f.kind != "cross_host" or sev.rank(f.severity) <= sev.rank(to_sev) or f.severity == "critical":
             continue
         accts = [g.entities[e] for e in f.entity_ids or [] if e in g.entities
                  and g.entities[e].type == "account"]

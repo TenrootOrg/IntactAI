@@ -67,7 +67,7 @@ ENTITY_TYPES: tuple[str, ...] = (
 REL_KINDS: tuple[str, ...] = (
     "spawned", "loaded", "connected", "executed", "ran_service",
     "matched", "accessed", "runs_software", "has_cve", "event_about",
-    "authenticated",
+    "authenticated", "failed_logon",
 )
 
 SCHEMA_VERSION = 1

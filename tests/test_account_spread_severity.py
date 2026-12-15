@@ -28,26 +28,89 @@ def _graph(hosts, accounts):
     return g
 
 
+DAY1, DAY3 = "2026-03-01T09:00:00Z", "2026-03-03T22:00:00Z"
+
+
+def _logon(g, acct, host, lt, ts, kind="authenticated", eid=4624):
+    g.relate(schema.Relationship(acct, f"asset:{host}", kind, sources=["velociraptor"], ts=ts,
+                                 attrs={"logon_type": lt, "event_id": eid}))
+
+
 class Rule(unittest.TestCase):
     def sev(self, g):
+        correlate._infer_host_roles(g)
         correlate._cross_host_findings(g)
         correlate._identity_cross_host_findings(g)
         return {f.title: f.severity for f in g.findings}
 
     def test_one_account_on_two_workstations_is_medium(self):
         g = _graph(["WS1", "WS2"], [("account:domain:corp\\kobia", "CORP\\kobia", ["WS1", "WS2"])])
-        self.assertEqual(self.sev(g), {"Account 'CORP\\kobia' used across 2 hosts": "medium"})
+        self.assertEqual(self.sev(g), {"Account 'CORP\\kobia' logged on interactively or ran processes "
+                                       "on 2 hosts": "medium"})
 
-    def test_a_dc_makes_it_high_whichever_rule_fires(self):
+    def test_a_dc_name_alone_is_medium_a_first_rdp_to_a_dc_is_high(self):
+        # A role or a name made every admin on every DC high (2026-12 audit).
         g = _graph(["WS1", "ALDC02"], [("account:domain:corp\\kobia", "CORP\\kobia", ["WS1", "ALDC02"])])
-        self.assertEqual(list(self.sev(g).values()), ["high"])
-        # written differently per host: the person rule, same answer
+        self.assertEqual(list(self.sev(g).values()), ["medium"])
+        # its first remote-desktop logon to the DC, two days into the DC's logs
+        g = _graph(["WS1", "ALDC02"], [("account:domain:corp\\kobia", "CORP\\kobia", ["WS1", "ALDC02"]),
+                                       ("account:domain:corp\\other", "CORP\\other", ["ALDC02"])])
+        g.entities["asset:ALDC02"].attrs["domain_role"] = "Primary Domain Controller"
+        _logon(g, "account:domain:corp\\other", "ALDC02", 2, DAY1)
+        _logon(g, "account:domain:corp\\kobia", "ALDC02", 10, DAY3)
+        got = self.sev(g)
+        self.assertEqual(list(got.values()), ["high"], got)
+        self.assertEqual(g.findings[0].mitre, ["T1021", "T1078"])
+        # written differently per host (a second global form, as older fuses keyed it):
+        # the person rule, same answer
         g = _graph(["WS1", "ALDC02"], [("account:domain:corp\\nofl", "CORP\\nofl", ["ALDC02"]),
-                                       ("account:asset:WS1:nofl@corp.local", "nofl@corp.local", ["WS1"])])
+                                       ("account:domain:corp.local\\nofl", "corp.local\\nofl", ["WS1"]),
+                                       ("account:domain:corp\\other", "CORP\\other", ["ALDC02"])])
+        g.entities["asset:ALDC02"].attrs["domain_role"] = "Primary Domain Controller"
+        for e in g.by_type("account"):
+            e.first_seen = DAY3
+        _logon(g, "account:domain:corp\\other", "ALDC02", 2, DAY1)
+        _logon(g, "account:domain:corp\\nofl", "ALDC02", 10, DAY3)
         got = self.sev(g)
         self.assertEqual(len(got), 1, got)
         self.assertIn("under different account forms", next(iter(got)))
         self.assertEqual(list(got.values()), ["high"])
+
+    def test_forms_years_apart_are_the_same_name_not_one_actor(self):
+        g = _graph(["WS1", "SRV"], [("account:domain:corp\\nofl", "CORP\\nofl", ["WS1"]),
+                                    ("account:domain:corp.local\\nofl", "corp.local\\nofl", ["SRV"])])
+        g.entities["account:domain:corp\\nofl"].first_seen = "2026-10-07T10:00:00Z"
+        g.entities["account:domain:corp.local\\nofl"].first_seen = "2022-06-19T10:00:00Z"
+        correlate._identity_cross_host_findings(g)
+        self.assertEqual([(f.title, f.severity, f.mitre) for f in g.findings],
+                         [("Same user name 'nofl' on 2 hosts (different account forms)", "low", [])])
+
+    def test_failed_logons_are_not_use(self):
+        # A stale mapped-drive password: 4625s on two servers.
+        g = _graph(["WS1", "SRV1", "SRV2"], [("account:domain:corp\\u", "CORP\\u", ["WS1"])])
+        _logon(g, "account:domain:corp\\u", "WS1", 2, DAY1)
+        for h in ("SRV1", "SRV2"):
+            _logon(g, "account:domain:corp\\u", h, 3, DAY1, kind="failed_logon", eid=4625)
+        self.assertEqual(self.sev(g), {"Failed logons for 'CORP\\u' on 2 hosts": "low"})
+        # an older fuse kept them as `authenticated` with the event id: the same answer
+        g = _graph(["WS1", "SRV1"], [("account:domain:corp\\u", "CORP\\u", ["WS1", "SRV1"])])
+        _logon(g, "account:domain:corp\\u", "WS1", 2, DAY1)
+        _logon(g, "account:domain:corp\\u", "SRV1", 3, DAY1, eid=4625)
+        _logon(g, "account:domain:corp\\u", "SRV1", "-", DAY1, eid=4634)
+        self.assertEqual(self.sev(g), {})
+
+    def test_network_logons_to_a_server_most_accounts_reach_are_not_use(self):
+        hosts = ["WS1", "FS"] + [f"PC{i}" for i in range(5)]
+        g = _graph(hosts, [(f"account:domain:corp\\u{i}", f"CORP\\u{i}", ["FS"]) for i in range(5)])
+        for i in range(5):                                     # five users map a drive on FS
+            _logon(g, f"account:domain:corp\\u{i}", "FS", 3, DAY1)
+        g.entities["account:domain:corp\\u0"].attrs["_assets"].append("asset:WS1")
+        _logon(g, "account:domain:corp\\u0", "WS1", 2, DAY1)
+        self.assertEqual(self.sev(g), {})
+        # the same network logon to a host few accounts reach is use
+        g.entities["account:domain:corp\\u0"].attrs["_assets"].append("asset:PC1")
+        _logon(g, "account:domain:corp\\u0", "PC1", 3, DAY3)
+        self.assertEqual(list(self.sev(g).values()), ["medium"])
 
     def test_never_below_what_the_accounts_carry(self):
         g = _graph(["WS1", "WS2"], [("account:domain:corp\\x", "CORP\\x", ["WS1", "WS2"])])

@@ -78,8 +78,8 @@ def select(graph, d, *, stories=None, limit=MAX_QUESTIONS) -> list:
         sev = getattr(f, "orig_severity", None) or f.severity
         if f.id not in in_story and sev not in FLOOR:
             continue
-        users = sorted({u[5:] for e in (f.entity_ids or []) for u in ran.get(e, ()) if u.startswith("user:")}
-                       | {story._user(e)[5:] for e in (f.entity_ids or []) if e.startswith("account:") and story._user(e)})
+        users = sorted({story._uname(u) for e in (f.entity_ids or []) for u in ran.get(e, ()) if u.startswith("user:")}
+                       | {story._uname(story._user(e)) for e in (f.entity_ids or []) if e.startswith("account:") and story._user(e)})
         hosts = [render._host_label(graph, a) for a in (f.asset_ids or [])]
         rule = story._TAIL.sub("", render._rule_key(norm, f)).strip()
         key = (rule, tuple(hosts), tuple(users[:1]))

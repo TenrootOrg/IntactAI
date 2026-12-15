@@ -382,12 +382,51 @@ class RealDomainLinks(unittest.TestCase):
 
     def test_a_logon_links_two_steps_only_days_apart(self):
         a = self._step("asset:h1", T0, ["user:alice"])
-        logons = {"user:alice": {"asset:h2": [T0 + timedelta(hours=5)]}}
+        logons = {"user:alice": {"asset:h2": [(T0 + timedelta(hours=5), "asset:h1")]}}
         near = story._link(a, self._step("asset:h2", T0 + timedelta(days=1)), logons, set())
         far = story._link(a, self._step("asset:h2", T0 + timedelta(days=20)), logons, set())
         self.assertGreater(near[0], 0)
         self.assertIn("logged on to the next host", near[1])
         self.assertEqual(far[0], 0.0)
+
+    def test_a_logon_links_only_from_the_earlier_steps_host(self):
+        # A user's routine logon to the DC from their own laptop, not from step a's host.
+        a = self._step("asset:h1", T0, ["user:alice"])
+        for src in ("asset:h9", None):
+            logons = {"user:alice": {"asset:h2": [(T0 + timedelta(hours=5), src)]}}
+            self.assertEqual(story._link(a, self._step("asset:h2", T0 + timedelta(days=1)), logons, set())[0], 0.0)
+
+    def test_confidence_is_the_best_step_times_the_weakest_link(self):
+        # 1 - prod(1 - belief) grew with every step: benign chains read 0.93-0.99.
+        c, _ = hunt_case()
+        for s in story.stories(c.g)["stories"]:
+            best = max(x["belief"] for x in s["steps"])
+            weakest = min((l["strength"] for l in s["links"]), default=1.0)
+            self.assertAlmostEqual(s["confidence"], round(best * weakest, 2), places=2)
+
+    def test_failed_logons_and_logoffs_are_not_logons(self):
+        c = Case(2)
+        for eid in (4625, 4634, 4624):
+            c.g.relate(schema.Relationship("account:domain:corp\\alice", "asset:h2", "authenticated",
+                                           sources=["velociraptor"], ts="2026-03-01T10:00:00Z",
+                                           attrs={"logon_type": "3", "event_id": eid, "workstation": "H1"}))
+        logons = story._relations(c.g)[1]
+        self.assertEqual(len(logons["user:alice"]["asset:h2"]), 1)          # the 4624, "3" as a string
+
+    def test_local_accounts_of_two_hosts_are_two_users(self):
+        self.assertNotEqual(story._user("account:asset:asset:h1:administrator"),
+                            story._user("account:asset:asset:h2:administrator"))
+        self.assertEqual(story._uname(story._user("account:asset:asset:h1:administrator")), "administrator")
+        self.assertEqual(story._user("account:domain:corp\\alice"), "user:alice")
+
+    def test_a_push_links_only_through_its_actor(self):
+        hosts = {f"asset:h{i}" for i in range(4)}
+        push = {**self._step("asset:h0", T0 + timedelta(hours=1), ["user:bob"]), "hosts": hosts, "push": True,
+                "users": ["user:bob", "user:eve"],
+                "users_by_host": {h: {"user:bob"} for h in hosts} | {"asset:h0": {"user:bob", "user:eve"}}}
+        for who, linked in (("user:bob", True), ("user:eve", False)):
+            a = {**self._step("asset:h9", T0, [who]), "users": [who]}
+            self.assertEqual(story._link(a, push, {}, set())[0] > 0, linked, who)
 
     def test_an_account_seen_on_two_hosts_is_spread_not_an_attack(self):
         c = Case(4)

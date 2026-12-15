@@ -232,6 +232,21 @@ def split_domain_user(user, domain=None) -> tuple:
         return "", ""
 
 
+# Logon events that are not USE of a host: a failed or pre-auth-failed logon, and a
+# logoff/disconnect. Counted as use, stale mapped-drive credentials and session ends
+# made 30 of 37 "account used across N hosts" findings on a real 69-host case.
+FAILED_LOGON_EIDS = frozenset({4625, 4771, 529, 530, 531, 532, 533, 534, 535, 536, 537, 539})
+LOGOFF_EIDS = frozenset({4634, 4647, 4779, 538, 551})
+
+
+def event_id_int(v):
+    """A Windows event id as an int (rows carry 4624 or "4624"); None when absent."""
+    try:
+        return int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+
+
 def account_id(asset: str, domain, user) -> str:
     d = (str(domain) if domain else "").strip().lower()
     u = (str(user) if user else "").strip().lower()

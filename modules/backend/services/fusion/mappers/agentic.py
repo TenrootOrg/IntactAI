@@ -33,8 +33,12 @@ _EV_DETAILS_CAP = 2000
 _SUID_SHELL = re.compile(r"^(?:bash|sh|dash|zsh|ksh|python[0-9.]*|perl|ruby|find|vim?|env|awk|nmap"
                          r"|less|more|cp|tar)$")
 
-_LOCAL_DOMAINS = {"", "nt authority", "workgroup", "builtin", "font driver host",
-                  "window manager", "local service", "network service"}
+# "." and "-" are how a log writes "this machine" (.\andrei on two hosts is two local
+# accounts, not one global one); NT SERVICE / IIS APPPOOL / NT VIRTUAL MACHINE are
+# per-host virtual accounts.
+_LOCAL_DOMAINS = {"", ".", "-", "nt authority", "nt service", "nt virtual machine", "iis apppool",
+                  "workgroup", "builtin", "font driver host", "window manager", "local service",
+                  "network service"}
 
 # Roots a legitimately-installed Windows service binary lives under. A service
 # pointing here is NOT suspicious on path alone (svchost, Defender's signed
@@ -697,7 +701,7 @@ def _event_sids(row):
     return actor, about
 
 
-def _account_eid(asset, domain, user, local_hosts=()):
+def _account_eid(asset, domain, user, local_hosts=(), case_hosts=()):
     """Domain accounts -> global node (cross-host); local -> asset-scoped.
 
     A qualified `DOMAIN\\user` arriving in `user` with no separate `domain` is
@@ -709,14 +713,26 @@ def _account_eid(asset, domain, user, local_hosts=()):
     u = _scalar(user).lower()
     if not d:
         d, u = keys.split_domain_user(u)
+    # One account, one key, whatever the form (cloud._account_key does the same): CORP,
+    # corp.local and a UPN in the user field (CORP\\u@corp.com) were three accounts, 199
+    # users of a real case had two of them.
+    if "@" in u:
+        u, _, upn_dom = u.partition("@")
+        d = upn_dom.strip() if d in ("", "-") else d
+    d = d.split(".", 1)[0] or d                          # "." (this machine) stays "."
     if not u or u in ("-", "n/a"):
         return None, d, u
     # A domain that is this machine's own name (now, or as a log recorded it)
     # is a LOCAL account. `win-uk1gv882ok6\\administrator` from the logon log and
-    # `administrator` from SAM were two identities for one account.
+    # `administrator` from SAM were two identities for one account. A log keeps the
+    # 15-character NetBIOS name, so a longer host name is compared on that prefix.
     try:
-        if d and keys.norm_host(d) in {keys.norm_host(h) for h in (local_hosts or ()) if h}:
+        if d and d[:15] in {keys.norm_host(h)[:15] for h in (local_hosts or ()) if h}:
             d = ""
+        elif d and d[:15] in {keys.norm_host(h)[:15] for h in (case_hosts or ()) if h}:
+            # Another host's local account (WS1\admin seen on this host): local, and
+            # kept apart from this host's own account of the same name.
+            return keys.account_id(asset, d, u), d, u
     except Exception:                                  # noqa: BLE001
         pass
     if d and d not in _LOCAL_DOMAINS and not d.endswith("$"):
@@ -1279,7 +1295,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                            "accountusage")):
                     user = F.get(r, *F.USER)
                     aeid, d, u = _account_eid(asset, F.get(r, *F.DOMAIN), user,
-                                              local_hosts=(host, r.get("Computer")))
+                                              local_hosts=(host, r.get("Computer")),
+                                              case_hosts=hostnames.values())
                     if aeid:
                         # .strip(): Windows pads LogonProcessName to 8 ("Advapi  ").
                         lproc = str(F.get(r, *F.LOGON_PROC) or "").strip().lower()
@@ -1304,16 +1321,25 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                     artifact=artifact, logon_count=n_logons)
                         if last:
                             acct.last_seen = last
+                        # A failed logon or a logoff is not use of this host: the row
+                        # stays on the account (evidence, count), the host does not.
+                        # A failure keeps its own edge kind; a logoff adds nothing.
+                        _eid = keys.event_id_int(F.get(r, *F.EVENT_ID, default=None))
+                        _failed = _eid in keys.FAILED_LOGON_EIDS
+                        if _failed or _eid in keys.LOGOFF_EIDS:
+                            acct.attrs["_assets"] = []
                         ents.append(acct)
-                        rels.append(Relationship(
-                            aeid, asset, "authenticated", sources=[MODULE], ts=ts,
-                            attrs={"logon_type": F.get(r, "LogonType", "LogonTypeDescription", default=None),
-                                   "src_ip": F.get(r, *F.IP_ADDR, default=None),
-                                   "workstation": F.get(r, *F.WORKSTATION, default=None),
-                                   "auth_package": F.get(r, *F.AUTH_PKG, default=None),
-                                   "logon_process": F.get(r, *F.LOGON_PROC, default=None),
-                                   "event_id": F.get(r, *F.EVENT_ID, default=None),
-                                   "dest_host": F.get(r, "DestinationHost", default=None)}))
+                        if _eid not in keys.LOGOFF_EIDS:
+                            rels.append(Relationship(
+                                aeid, asset, "failed_logon" if _failed else "authenticated",
+                                sources=[MODULE], ts=ts,
+                                attrs={"logon_type": F.get(r, "LogonType", "LogonTypeDescription", default=None),
+                                       "src_ip": F.get(r, *F.IP_ADDR, default=None),
+                                       "workstation": F.get(r, *F.WORKSTATION, default=None),
+                                       "auth_package": F.get(r, *F.AUTH_PKG, default=None),
+                                       "logon_process": F.get(r, *F.LOGON_PROC, default=None),
+                                       "event_id": F.get(r, *F.EVENT_ID, default=None),
+                                       "dest_host": F.get(r, "DestinationHost", default=None)}))
 
                 # ---- Kerberos tickets -> suspicious-TGT event/finding ---------
                 elif "kerberos" in an or "goldenticket" in an:
@@ -1322,13 +1348,28 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     client = F.get(r, "Client", default="?")
                     server = F.get(r, "Server", default="?")
                     kid = keys.event_key(asset, f"krb:{tt}:{server}", f"{client}")
-                    truthy = str(susp).strip().lower() in ("true", "1", "yes") or susp is True
+                    _yes = lambda v: v is True or str(v).strip().lower() in ("true", "1", "yes")  # noqa: E731
+                    truthy = _yes(susp)
+                    # The triage artifact's long-lifetime flag is a calendar-YEAR difference:
+                    # a normal 10 h ticket from 31 Dec to 1 Jan is "1 year" and Suspicious.
+                    # Judge the lifetime by its real length in days; the flags say why.
+                    try:
+                        _days = int(F.get(r, "LifetimeDays", default=None))
+                    except (TypeError, ValueError):
+                        _days = None
+                    _long = _days is not None and _days >= 365
+                    _nokdc = _yes(F.get(r, "Flag_EmptyKdcCalled", default=None))
+                    if any(k in r for k in ("LifetimeDays", "Flag_LongLifetime", "Flag_EmptyKdcCalled")):
+                        truthy = _long or _nokdc
                     ents.append(_ent(kid, "event", f"Kerberos {tt}: {client} -> {server}", asset,
                                      run_id, loc, anomaly=60 if truthy else 1, first=ts,
                                      artifact=artifact, flags=(["kerberos_suspicious"] if truthy
                                                                else ["kerberos"]),
                                      ticket_type=str(tt), client=str(client), server=str(server),
-                                     enctype=F.get(r, "EncType", default=None)))
+                                     enctype=F.get(r, "EncType", default=None),
+                                     lifetime_days=_days, flag_long_lifetime=_long,
+                                     flag_empty_kdc=_nokdc,
+                                     kdc_called=F.get(r, "KdcCalled", default=None)))
 
                 # ---- user inventory (Sys.Users / AllUsers / SAM) -> account ---
                 elif "sys.users" in an or "allusers" in an or "localusers" in an \
@@ -2040,7 +2081,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     rels.append(Relationship(parent, proc_eid, "spawned", sources=[MODULE], ts=ts))
             dom, usr = DET.user(pd)
             if usr:
-                aeid, d, u = _account_eid(asset, dom, usr, local_hosts=_hosts)
+                aeid, d, u = _account_eid(asset, dom, usr, local_hosts=_hosts, case_hosts=hostnames.values())
                 if aeid:
                     ents.append(_ent(aeid, "account", (f"{d}\\{u}" if d else u), asset, run_id,
                                      _det_locator(src_artifact), user=u, domain=d, artifact=src_artifact, first=ts))
@@ -2058,7 +2099,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                 named = _sid_names.get((asset, sid)) if sid else None
                 if not named:
                     continue
-                aeid, d, u = _account_eid(asset, named[0], named[1], local_hosts=_hosts)
+                aeid, d, u = _account_eid(asset, named[0], named[1], local_hosts=_hosts, case_hosts=hostnames.values())
                 if aeid:
                     ents.append(_ent(aeid, "account", (f"{d}\\{u}" if d else u), asset, run_id,
                                      _det_locator(src_artifact), user=u, domain=d, artifact=src_artifact,
