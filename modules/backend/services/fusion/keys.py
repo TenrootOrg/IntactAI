@@ -86,6 +86,11 @@ def norm_ts(v) -> str | None:
         t = to_utc_dt(s)
         if t:
             return t.strftime("%Y-%m-%dT%H:%M:%S")
+    return _norm_ts_cut(s)
+
+
+def _norm_ts_cut(s: str) -> str:
+    """norm_ts before 2026-12-15: an offset was cut off, not converted."""
     # epoch (s or ms)?
     if s.isdigit():
         try:
@@ -223,10 +228,46 @@ def merge_logon_groups(a: list, b: list) -> list:
     return list(out.values())
 
 
+# -- ids under an older keying --------------------------------------------------
+# A keying change moves ids, while an analyst's verdict, merge or split stays stored
+# against the old one (2026-12-15: offsets converted to UTC, account name forms
+# merged). The mapper notes each new id's old form here as it builds the id; `_ent`
+# stamps them on the entity as `legacy_ids` (so a cached mapping keeps them), and
+# correlate._legacy_aliases carries decisions across. Keyed by the new id, which
+# holds its asset: an entry is that object's own old id, whichever case mapped it.
+_LEGACY: dict = {}
+_LEGACY_MAX = 200_000
+
+
+def note_legacy(new_id, old_id) -> None:
+    # shortcut: past _LEGACY_MAX ids nothing more is noted (those decisions orphan, as
+    # before); only offset times and merged account forms land here.
+    if old_id and new_id and old_id != new_id and len(_LEGACY) < _LEGACY_MAX:
+        _LEGACY.setdefault(new_id, set()).add(old_id)
+
+
+def legacy_of(new_id) -> list | None:
+    """The ids `new_id` had under an older keying (None: none known)."""
+    old = _LEGACY.get(new_id)
+    return sorted(old) if old else None
+
+
+def _legacy_ts(v):
+    """What norm_ts gave for `v` before offsets were converted, when that differs."""
+    s = "" if v in (None, "") else str(v).strip()
+    if not _OFFSET_TS_RE.fullmatch(s):
+        return None                          # only an offset time changed its form
+    old = _norm_ts_cut(s)
+    return old if old != norm_ts(s) else None
+
+
 def process_id(asset: str, pid, createtime=None, image=None) -> str:
     pid = str(pid)
     ct = ct_bucket(createtime)
     if ct != "?":
+        old = _legacy_ts(createtime)
+        if old:
+            note_legacy(f"process:{asset}:{pid}:{ct}", f"process:{asset}:{pid}:{old}")
         return f"process:{asset}:{pid}:{ct}"
     if image:
         return f"process:{asset}:{pid}:img={norm_path(image).split('/')[-1]}"
@@ -508,4 +549,8 @@ def event_id(asset: str, ts, msg) -> str:
     node (only the artifact's run time changed), while the same event on a
     DIFFERENT asset stays a separate node. Generic — every mapper uses this one
     function for every artifact/module."""
-    return f"event:{asset}:{norm_ts(ts) or '?'}:{_h(str(msg), 10)}"
+    eid = f"event:{asset}:{norm_ts(ts) or '?'}:{_h(str(msg), 10)}"
+    old = _legacy_ts(ts)
+    if old:
+        note_legacy(eid, f"event:{asset}:{old}:{_h(str(msg), 10)}")
+    return eid

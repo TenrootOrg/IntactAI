@@ -120,7 +120,8 @@ class TestTheMapperUsesIt(unittest.TestCase):
     def setUp(self):
         with open(os.path.join(FUSION, "mappers/agentic.py"), encoding="utf-8") as fh:
             self.src = fh.read()
-        self.fn = self._func("_account_eid")
+        # _account_eid wraps it (and notes the old id, keys.note_legacy); the key is made here
+        self.fn = self._func("_account_key")
 
     def _func(self, name):
         tree = ast.parse(self.src)

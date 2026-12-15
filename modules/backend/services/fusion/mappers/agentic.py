@@ -567,7 +567,8 @@ def _keep_logon(store: dict, key, rec: dict) -> dict:
 def _ent(eid, etype, label, asset, run_id, locator, *, anomaly=0, first=None,
          flags=None, **attrs):
     a = {"_assets": [asset]}
-    a.update({k: v for k, v in attrs.items() if v not in (None, "", [])})
+    a.update({k: v for k, v in dict(attrs, legacy_ids=keys.legacy_of(eid)).items()
+              if v not in (None, "", [])})
     return Entity(id=eid, type=etype, label=label, attrs=a, sources=[MODULE],
                   evidence=[EvidenceRef(MODULE, run_id, locator)], anomaly=anomaly,
                   severity=from_anomaly(anomaly), first_seen=first,
@@ -894,6 +895,38 @@ def _event_sids(row):
 
 
 def _account_eid(asset, domain, user, local_hosts=(), case_hosts=()):
+    """(account id, domain, user) -- _account_key's, with the id the account had
+    before name forms were merged noted for decisions stored against it."""
+    eid, d, u = _account_key(asset, domain, user, local_hosts, case_hosts)
+    if eid:
+        try:
+            keys.note_legacy(eid, _account_eid_v1(asset, domain, user, local_hosts))
+        except Exception:                              # noqa: BLE001 -- never costs the account
+            pass
+    return eid, d, u
+
+
+# The keying before 2026-12-15, frozen: an analyst's merge, split or verdict saved
+# then names `corp.local\\u`, a UPN or `.\\x` by these ids (keys.note_legacy).
+_LOCAL_DOMAINS_V1 = {"", "nt authority", "workgroup", "builtin", "font driver host",
+                     "window manager", "local service", "network service"}
+
+
+def _account_eid_v1(asset, domain, user, local_hosts=()):
+    d = _scalar(domain).lower()
+    u = _scalar(user).lower()
+    if not d:
+        d, u = keys.split_domain_user(u)
+    if not u or u in ("-", "n/a"):
+        return None
+    if d and keys.norm_host(d) in {keys.norm_host(h) for h in (local_hosts or ()) if h}:
+        d = ""
+    if d and d not in _LOCAL_DOMAINS_V1 and not d.endswith("$"):
+        return f"account:domain:{d}\\{u}"
+    return keys.account_id(asset, None, u)
+
+
+def _account_key(asset, domain, user, local_hosts=(), case_hosts=()):
     """Domain accounts -> global node (cross-host); local -> asset-scoped.
 
     A qualified `DOMAIN\\user` arriving in `user` with no separate `domain` is
@@ -1397,6 +1430,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                             else ["linux"]),
                                      title=(f"SUID shell or interpreter: {path[:60]}" if shell
                                             else "SUID binary in non-standard path" if not std else None),
+                                     legacy_title="SUID binary in non-standard path" if shell and not std else None,
                                      mitre=["T1548.001"] if shell else None, path=path))
 
                 elif ab == "linux.sys.getcap":
@@ -1459,6 +1493,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      flags=(["detection", "c2", "named_pipe"] if detn else None),
                                      title=(f"Named pipe matches a public C2 profile name: {pipe} (held by {holder})"
                                             if detn else f"Named pipe {pipe}"),
+                                     # the row's title before 2026-12-15 (correlate._legacy_aliases)
+                                     legacy_title=str(detn) if detn else None,
                                      pipe=str(pipe), detection=str(detn) if detn else None,
                                      proc_name=F.get(r, "ProcName", default=None),
                                      # The owner's path: config/fusion_weighting.yaml lowers a
@@ -1998,6 +2034,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                         if isinstance(info, dict) else []
                     _fold = r.get("Folder") if isinstance(r.get("Folder"), list) else []
                     eid = keys.event_key(asset, f"hijacklib:{dll}", f"{_hpath or dll}")
+                    keys.note_legacy(eid, keys.event_key(asset, f"hijacklib:{dll}", f"{dll}"))   # keyed by name until 2026-12-15
                     ents.append(_ent(eid, "event", f"DLL sideload: {str(dll)[:50]}", asset, run_id,
                                      loc, anomaly=15 if historical else 40, first=hj_ts, artifact=artifact,
                                      flags=["dll_hijack"], dll=str(dll),
