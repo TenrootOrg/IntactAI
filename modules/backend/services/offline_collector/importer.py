@@ -15,6 +15,10 @@ import zipfile
 from services.offline_collector.constants import VELOCIRAPTOR_CONTAINER, get_velo_client_path
 
 
+
+class _SkipLookup(Exception):
+    """A hunt import has no single host to look up."""
+
 def _org_channel(*args):
     """A Velociraptor channel in the operator's org: an import lands in the org
     selected when it was started (services/velo_org.py)."""
@@ -286,20 +290,33 @@ def import_results(zip_file_path, original_filename="import.zip", run_id=None, p
 
         update_run_status(run_id, "running", progress=15)
 
-        # A hunt download: many hosts' collections (Full) or none (Summary). Checked
-        # before decryption, which took a Summary for a password container.
-        # ImportCollection takes one collection; External data reads the hunt.
+        # A hunt download: one collection per host (Full) or only the merged rows
+        # (Summary). Checked before decryption, which took a Summary for a password
+        # container. A Full one is imported whole, like an offline collection:
+        # ImportCollection has a hunt branch that recreates the hunt with one flow per
+        # host under the hosts' own client ids (from each folder's client_info.json),
+        # and the caller reads the hunt back. A Summary has nothing to import: External
+        # data reads its rows host by host.
         try:
             with zipfile.ZipFile(zip_file_path) as zf:
-                is_hunt = 'hunt_info.json' in zf.namelist()
+                _names = zf.namelist()
         except Exception:                                  # noqa: BLE001 -- not a zip: decided below
-            is_hunt = False
-        if is_hunt:
-            msg = ("This is a Velociraptor hunt download, not a collection: add it under "
-                   "Case Analysis → External data, which reads every host's rows.")
+            _names = []
+        is_hunt = 'hunt_info.json' in _names
+        # Any depth: the host folder holds it (Host-C.x/), older versions one flow
+        # folder deeper (Host-C.x/F.y/).
+        hunt_import = is_hunt and any(n.endswith('/collection_context.json') for n in _names)
+        if is_hunt and not hunt_import:
+            msg = ("This is a Velociraptor hunt download with no per-host collections (a "
+                   "Summary): add it under Case Analysis → External data, which reads every "
+                   "host's rows. A Full download is imported here.")
             add_log_to_run(run_id, msg, "error")
             update_run_status(run_id, "failed", error=msg)
             return {"success": False, "run_id": run_id, "error": msg}
+        if hunt_import:
+            _hosts = sorted({n.split('/', 1)[0] for n in _names if n.endswith('/collection_context.json')})
+            add_log_to_run(run_id, f"Velociraptor hunt download (Full): {len(_hosts)} host collection(s), "
+                                    f"imported as one hunt")
 
         # Decrypt first if this is an encrypted container (ImportCollection can't
         # read encrypted ones — it has no password/key parameter).
@@ -400,6 +417,9 @@ def import_results(zip_file_path, original_filename="import.zip", run_id=None, p
         # exists and reuse it instead of always minting a new one.
         existing_client_id = None
         try:
+            if hunt_import:
+                # Each host keeps its own client id; one id here would merge them all.
+                raise _SkipLookup
             # host: is a PREFIX search ('host:ALClient0' returned five clients) and
             # rows[0] was taken: a WS1 import merged into WS10's client. Only an exact
             # hostname / FQDN match is the same machine.
@@ -418,6 +438,8 @@ def import_results(zip_file_path, original_filename="import.zip", run_id=None, p
                     if rows and rows[0].get("client_id"):
                         existing_client_id = rows[0]["client_id"]
                         break
+        except _SkipLookup:
+            pass
         except Exception as e:
             print(f"[OFFLINE] existing-client lookup failed (will import as new): {e}", flush=True)
 
@@ -708,6 +730,11 @@ def import_results(zip_file_path, original_filename="import.zip", run_id=None, p
 
             if artifacts:
                 detail_msg += f", {len(artifacts)} artifact(s)"
+            if hunt_import:
+                # The import's own flow runs on "server" with no rows: each host's rows
+                # sit in the hunt, so "Client: OfflineClient (server), 0 rows" misled.
+                detail_msg = f"hunt {imported_hunt_id} with every host's flows, {len(artifacts)} artifact(s)"
+                hostname = "every host in the hunt"
 
             add_log_to_run(run_id, f"Import complete: {detail_msg}")
             add_log_to_run(run_id, f"Artifacts: {', '.join(artifacts) if artifacts else 'Check Velociraptor UI for details'}")

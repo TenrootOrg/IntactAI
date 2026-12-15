@@ -54,9 +54,11 @@ def is_velociraptor_collection(path) -> bool:
     except Exception:                                      # noqa: BLE001 — not a zip
         return False
     if "hunt_info.json" in names:
-        # A Full hunt download holds one collection per host: the importer takes one.
-        # Its results/ rows are read as the hunt instead (external_logs.hunt_results).
-        return False
+        # A Full hunt download (one collection per host) is imported into Velociraptor
+        # whole, like an offline collection (ImportCollection's hunt branch). A Summary
+        # has no per-host collections: its results/ rows are read as the hunt instead
+        # (external_logs.hunt_results).
+        return any(n.endswith("/collection_context.json") for n in names)   # Host-C.x/ (or /F.y/)
     return "data.zip" in names or any(n.rsplit("/", 1)[-1] == "collection_context.json" for n in names)
 
 
@@ -280,7 +282,7 @@ def add(case_id, stream, file_name, *, name, description, host="", time="", sour
                     size += len(chunk)
                     if size > MAX_BYTES:
                         raise ValueError(f"the file is larger than {MAX_BYTES // (1024 * 1024)} MB "
-                                         f"-- larger files are sent in chunks")
+                                         f"-- larger files go through the shared uploader")
                     h.update(chunk)
                     out.write(chunk)
         if not size:

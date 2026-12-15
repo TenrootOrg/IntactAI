@@ -128,12 +128,17 @@ class Ingest(unittest.TestCase):
                          (rows[1]["Name"], rows[1]["Pid"], rows[1]["ClientId"]), "read under its own header")
         self.assertNotIn("ClientId", s["hostnames"], "no host called ClientId")
 
-    def test_full_download_is_read_as_the_hunt_not_imported(self):
+    def test_full_download_is_imported_into_velociraptor(self):
+        # Like an offline collection: ImportCollection recreates the hunt, one flow per
+        # host. Its rows can still be read as the hunt.
         path = _zip(os.path.join(self.tmp, "f.zip"), full=True)
-        self.assertFalse(case_files.is_velociraptor_collection(path),
-                         "a Full download holds a collection per host: not the one-collection importer")
+        self.assertTrue(case_files.is_velociraptor_collection(path))
         s, _ = self._ingest(path)
         self.assertEqual(3, s["rows"])
+
+    def test_a_summary_download_is_read_as_the_hunt(self):
+        path = _zip(os.path.join(self.tmp, "s.zip"), full=False)
+        self.assertFalse(case_files.is_velociraptor_collection(path))
 
     def test_a_plain_collection_still_goes_to_the_importer(self):
         p = os.path.join(self.tmp, "col.zip")

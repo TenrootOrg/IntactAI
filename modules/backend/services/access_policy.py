@@ -128,6 +128,9 @@ POLICY = {
     "case.create_case": OPERATOR,
     "case.update_case": OPERATOR,
     "case.upload_case_file": OPERATOR,
+    # One-shot uploads (routes/upload_routes.py upload_direct): the same role as the
+    # chunked path's nginx gate (TOOLS "uploads"); each purpose's own checks still run.
+    "uploads.upload_direct": OPERATOR,
     # Uploaded evidence: Read-only gets only ?inline=1 raster pictures (the
     # report shows them); the route refuses anything else below Operator.
     "case.download_case_file": READONLY,

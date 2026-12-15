@@ -147,6 +147,8 @@ def diff(old, new, prefix=""):
 
 def fields_set(req):
     """The names of the fields a write sent (never their values)."""
+    if (req.content_length or 0) > (1 << 20):  # an upload body: never read GBs into memory here
+        return None
     try:
         body = req.get_json(silent=True)
     except Exception:  # noqa: BLE001

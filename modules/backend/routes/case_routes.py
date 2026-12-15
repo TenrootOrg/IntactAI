@@ -852,6 +852,13 @@ def upload_case_file(case_id):
     if upload_id:
         src = _case_files.finished_upload(upload_id)
         if not src:
+            # An upload sent for another use (a hunt zip first tried as a Velociraptor
+            # collection) is not "incomplete": say what it is.
+            from services.upload_purpose import upload_purpose
+            other = upload_purpose(upload_id, _case_files.UPLOADS_DIR)
+            if other and other != "case_file":
+                return jsonify({"error": f"that upload was sent for another use ({other}), not as external "
+                                         "data -- send the file again from here"}), 400
             return jsonify({"error": "that upload is not complete on the server -- send the file again"}), 400
         stream, file_name = None, fm.get("file_name", "")
     else:

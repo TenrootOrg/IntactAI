@@ -354,7 +354,7 @@
 <script src="vendor/flatpickr/flatpickr.min.js"></script>
 <!-- resumable chunked upload, for importing a case bundle (multi-GB) -->
 <script src="vendor/tus/tus.min.js"></script>
-<script src="js/upload.js?v=7"></script>
+<script src="js/upload.js?v=9"></script>
 </head>
 <body>
 <header>
@@ -1621,7 +1621,7 @@ function renderData(info){
   $('#tabc').innerHTML=`<p class="ent-cap">What the analysis reads besides the collections. <b>Log data</b> — a SIEM, firewall, EDR, identity-provider or proxy export, any vendor and format — is read into the case: only its detections reach the Timeline, the hosts, accounts and addresses it shares with the case are joined, and chat can search every row; run <b>Refusion</b> after adding one. A <b>Velociraptor collection</b> zip is imported into Velociraptor; a <b>Velociraptor hunt download</b> (Summary or Full, JSON or CSV) is read host by host like the hunt itself, with no model.
     <b>Incident notes</b> — the customer's own account: a chat with them, interview notes, an e-mail thread — are condensed by the case's model into short facts (impact, what they did, what they saw), each tied to its line, and chat and the report read those as <i>reported, not verified</i>; never a detection. Both are listed in the report under <b>External data</b>.</p>
     <div class="row" data-needs="write" style="gap:8px;margin:6px 0"><button onclick="window._dtAdd=!window._dtAdd;renderData(curInfo)">${window._dtAdd?'Close':'+ Add external data'}</button>
-      <span style="color:var(--muted);font-size:12px">${L.length} file(s) · over 100 MB is sent in chunks</span></div>
+      <span style="color:var(--muted);font-size:12px">${L.length} file(s) · any size, sent in one upload — keep the page open until it finishes</span></div>
     ${_dtWindow(info)}
     <div id="dt-upload">${_dtUpHtml()}</div>
     ${window._dtAdd?`<div class="cfgcol" style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;max-width:640px">
@@ -1652,7 +1652,7 @@ function renderEvidence(info){
     Log exports and the customer's own account (a chat, interview notes) are not evidence — add them on the <span class="elink" onclick="setTab('data')">External data</span> tab.</p>
     ${f?`<div class="agnote">Evidence for: <b>${esc(fl)}</b> · <span class="elink" onclick="window._evFilter='';renderEvidence(curInfo)">show all</span></div>`:''}
     <div class="row" data-needs="write" style="gap:8px;margin:6px 0"><button onclick="window._evAdd=!window._evAdd;renderEvidence(curInfo)">${window._evAdd?'Close':'+ Add evidence'}</button>
-      <span style="color:var(--muted);font-size:12px">${all.length} item(s) · over 100 MB is sent in chunks</span></div>
+      <span style="color:var(--muted);font-size:12px">${all.length} item(s) · any size, sent in one upload — keep the page open until it finishes</span></div>
     <div id="dt-upload">${_dtUpHtml()}</div>
     ${window._evAdd?`<div class="cfgcol" data-needs="write" style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;max-width:640px">${_evFields('evn',{},true,false)}
       <div class="row" style="margin-top:6px"><button onclick="evSubmit('evn','')">Add</button></div></div>`:''}
@@ -1711,8 +1711,11 @@ function evSubmit(pre, findingId){
 function _isVeloZip(file){
   return file.slice(Math.max(0, file.size-16*1024*1024)).arrayBuffer().then(b=>{
     const t=new TextDecoder('latin1').decode(b);
-    // A hunt download (hunt_info.json) is read as the hunt, not imported as one collection
-    return !t.includes('hunt_info.json') && (t.includes('collection_context.json')||t.includes('data.zip'));
+    // A Full hunt download (a collection per host folder) is imported into Velociraptor
+    // whole, like an offline collection; a Summary (no per-host collections) is read
+    // as the hunt under External data.
+    if(t.includes('hunt_info.json')) return t.includes('/collection_context.json');
+    return t.includes('collection_context.json')||t.includes('data.zip');
   }).catch(()=>false);
 }
 function _dtVeloUpload(file, name, desc){
@@ -1740,7 +1743,7 @@ function _dtReload(cid){
     if(tab==='data' && !window._dtAdd && !window._evEdit) renderData(curInfo);
   }).catch(()=>{});
 }
-// Over 100 MB a file is sent in chunks (the resumable upload every module uses)
+// Over 100 MB a file goes through the shared uploader (js/upload.js, one request of any size)
 // and then added by its upload id: same checks and answer, no size cap.
 const EV_CHUNKED=100*1024*1024;
 function _evPost(pre, findingId, file){
@@ -1753,11 +1756,11 @@ function _evPost(pre, findingId, file){
   window._dtAdd=false; window._evAdd=false;
   _evSendChunked(fd, file, v('dtype'), _evSendForm);
 }
-// Send `file` in chunks, then hand `fd` (now carrying upload_id + file_name) to
+// Send `file` through the shared uploader, then hand `fd` (now carrying upload_id + file_name) to
 // `then`, which adds it like the small path does. Progress shows on the tab.
 function _evSendChunked(fd, file, dtype, then){
   const cid=curInfo.case_id;
-  window._dtUp={file:file.name, pct:0, line:'starting…', what:'in chunks'};
+  window._dtUp={file:file.name, pct:0, line:'starting…', what:'in one upload'};
   if(tab==='data') renderData(curInfo); else if(tab==='evidence') renderEvidence(curInfo);
   const draw=()=>{ const el=document.getElementById('dt-upload'); if(el) el.innerHTML=_dtUpHtml(); };
   new TusUploader({purpose:'case_file', metadata:{data_type:dtype||''},
@@ -1766,7 +1769,7 @@ function _evSendChunked(fd, file, dtype, then){
       fd.append('upload_id', String(up&&up.url||'').split('/').pop()); fd.append('file_name', file.name); then(fd); },
     onError:e=>{ window._dtUp=null; draw(); toast('Upload failed: '+(e&&e.message||e)); }
   }).upload(file);
-  toast('Sending '+file.name+' in chunks — keep this page open until it is uploaded.', 5000);
+  toast('Sending '+file.name+' — keep this page open until it is uploaded (a dropped connection means sending it again).', 5000);
 }
 // What a file over 100 MB means for the model, before it is sent. The model is
 // never given a whole big file: log data is capped (an unrecognised file once, up
@@ -1775,7 +1778,7 @@ function _evSendChunked(fd, file, dtype, then){
 function _evBigWarning(file, dtype){
   const W=(curInfo&&curInfo.model_window)||{}, tok=Math.round(file.size/4), n=x=>Math.round(x).toLocaleString();
   const notes=dtype===EV_NOTES;
-  const lines=[`${file.name} is ${_evSize(file.size)} — about ${n(tok)} tokens.`, 'It is sent in chunks, so its size is not limited.'];
+  const lines=[`${file.name} is ${_evSize(file.size)} — about ${n(tok)} tokens.`, 'It is sent in one upload, so its size is not limited.'];
   {
     const ctx=+W.context_tokens||0, maxc=+((W.model_max_chars||{})[notes?'notes':'log'])||0, mt=Math.round(maxc/4);
     lines.push(ctx?`That is ${n(Math.ceil(tok/ctx))} × the context window of ${W.model} (${n(ctx)} tokens).`:`The context window of ${W.model} is unknown.`);

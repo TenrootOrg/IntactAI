@@ -13,6 +13,9 @@
  */
 
 class TusUploader {
+    // false sends everything through tus again (the old path, still served).
+    static DIRECT = true;
+
     /**
      * Create a new TusUploader instance
      * @param {Object} options Configuration options
@@ -63,7 +66,7 @@ class TusUploader {
         }
 
         // Check if tus library is loaded
-        if (typeof tus === 'undefined') {
+        if (typeof tus === 'undefined' && this.purpose === 'upgrade_package') {
             this.onError(new Error('tus library not loaded. Include tus-js-client before upload.js'));
             return null;
         }
@@ -109,6 +112,12 @@ class TusUploader {
         console.log('[TusUploader] Starting upload:', file.name);
         console.log('[TusUploader] Metadata:', uploadMetadata);
 
+        // One request, any size (routes/upload_routes.py upload_direct). Chunks had to
+        // be matched up and resumed, and a resume could pick another purpose's
+        // finished upload (2026-12-15). The upgrade package keeps tus (stores/settings.js
+        // sends it itself; it is part of the general upgrade path).
+        if (TusUploader.DIRECT && this.purpose !== 'upgrade_package') return this._sendDirect(file, uploadMetadata);
+
         const upload = new tus.Upload(file, {
             endpoint: this.endpoint,
             retryDelays: [0, 1000, 3000, 5000, 10000],
@@ -121,6 +130,14 @@ class TusUploader {
             // restarts at most 32 MB, not the whole file).
             chunkSize: 32 * 1024 * 1024,
             metadata: uploadMetadata,
+            // Resume only an upload of the same file FOR THE SAME PURPOSE, and forget
+            // it once finished. tus's default fingerprint is the file alone, so a hunt
+            // zip first sent as a Velociraptor collection (refused: "a hunt download,
+            // add it under External data") was "resumed" by External data as already
+            // done, and the server refused that upload id every time (2026-12-15).
+            fingerprint: (f, opts) => Promise.resolve(['tus-intact', this.purpose, f.name, f.type,
+                                                         f.size, f.lastModified, opts.endpoint].join('-')),
+            removeFingerprintOnSuccess: true,
 
             onError: (error) => {
                 if (this._registeredId) TusUploader._active.delete(this._registeredId);
@@ -232,6 +249,66 @@ class TusUploader {
         return upload;
     }
 
+    /** Send `file` as the body of one request; same callbacks as the tus path. */
+    _sendDirect(file, meta) {
+        const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                              b => b.toString(16).padStart(2, '0')).join('');
+        const xhr = new XMLHttpRequest();
+        this._xhr = xhr;
+        this._registeredId = id;                  // Stop (abortUpload) works from the first byte
+        TusUploader._active.set(id, this);
+        const done = () => TusUploader._active.delete(id);
+        xhr.open('POST', '/api/upload-direct');
+        xhr.setRequestHeader('X-Upload-Id', id);
+        xhr.setRequestHeader('X-Upload-Meta', btoa(unescape(encodeURIComponent(JSON.stringify(meta)))));
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.upload.onprogress = (e) => {
+            if (!e.lengthComputable) return;
+            const speed = this._calculateSpeed(e.loaded);
+            const eta = this._calculateETA(e.loaded, e.total, speed);
+            this.onProgress({
+                bytesUploaded: e.loaded, bytesTotal: e.total,
+                percentage: parseFloat(((e.loaded / e.total) * 100).toFixed(1)),
+                speed, speedFormatted: this._formatSpeed(speed), eta, etaFormatted: this._formatETA(eta)
+            });
+        };
+        xhr.onload = () => {
+            done();
+            let d = {};
+            try { d = JSON.parse(xhr.responseText || '{}'); } catch (e) { /* not JSON */ }
+            if (xhr.status >= 200 && xhr.status < 300) {
+                console.log('[TusUploader] Upload complete:', d.url);
+                this.onSuccess({ url: d.url || ('/api/upload-direct/' + id), id });
+            } else if (xhr.status === 401) {
+                console.error('[TusUploader] Session expired mid-upload — redirecting to login');
+                try { location.replace('/login.html?reason=expired'); }
+                catch (e) { location.href = '/login.html?reason=expired'; }
+            } else {
+                this.onError(new Error(d.error || d.message || ('Upload failed (HTTP ' + xhr.status + ')')));
+            }
+        };
+        xhr.onerror = () => {
+            done();
+            this.onError(new Error('The connection dropped during the upload: send the file again.'));
+        };
+        xhr.onabort = () => done();
+        // Ask first, with no body: a refusal (wrong file type, no disk space, closed
+        // case) answered while GBs are being sent arrives as a dropped connection.
+        const hdrs = { 'X-Upload-Id': id, 'X-Upload-Meta': btoa(unescape(encodeURIComponent(JSON.stringify(meta)))),
+                       'X-Upload-Check': '1', 'X-Upload-Size': String(file.size) };
+        fetch('/api/upload-direct', { method: 'POST', headers: hdrs, credentials: 'same-origin' })
+            .then(r => r.json().catch(() => ({})).then(d => ({ r, d })))
+            .then(({ r, d }) => {
+                if (r.ok) { xhr.send(file); return; }
+                done();
+                this.onError(new Error(d.error || d.message || ('Upload refused (HTTP ' + r.status + ')')));
+            })
+            .catch(() => { done(); this.onError(new Error('Could not reach the server: try again.')); });
+        if (this.systemGuard && window.ActiveCase && window.ActiveCase.warnIfDefault) window.ActiveCase.warnIfDefault();
+        this.onAccepted();
+        return xhr;
+    }
+
     /** Remember this upload under the id tusd assigned it. */
     _registerActive(upload) {
         if (this._registeredId) return;
@@ -255,6 +332,13 @@ class TusUploader {
      * Abort the current upload
      */
     abort() {
+        if (this._xhr) {                          // one-shot: the server drops the partial file
+            console.log('[TusUploader] Aborting upload');
+            try { this._xhr.abort(); } catch (e) { /* already over */ }
+            this._xhr = null;
+            this.onCancel();
+            return;
+        }
         if (this.currentUpload) {
             console.log('[TusUploader] Aborting upload');
             // true = also DELETE the upload on the server, which fires tusd's

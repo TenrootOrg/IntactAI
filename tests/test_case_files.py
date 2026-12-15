@@ -358,8 +358,10 @@ renderData(curInfo); console.log(JSON.stringify(OUT));""")
 const mk=s=>new Blob([new Uint8Array(20*1024*1024), s]);
 Promise.all([_isVeloZip(mk('PK..results/x.json..collection_context.json..')), _isVeloZip(mk('PK..data.zip..metadata.json')),
              _isVeloZip(mk('PK..export.csv..readme.txt')),
-             _isVeloZip(mk('PK..hunt_info.json..H-C.1/F.1/collection_context.json..'))]).then(r=>console.log(JSON.stringify(r)));""")
-        self.assertEqual([True, True, False, False], out, "a Full hunt download is not one collection")
+             _isVeloZip(mk('PK..hunt_info.json..H-C.1/F.1/collection_context.json..')),
+             _isVeloZip(mk('PK..hunt_info.json..results/All X.json..'))]).then(r=>console.log(JSON.stringify(r)));""")
+        self.assertEqual([True, True, False, True, False], out,
+                         "a Full hunt download is imported into Velociraptor; a Summary is not")
 
     def test_the_warning_before_a_file_over_100_mb(self):
         out = self.run_js("""

@@ -119,8 +119,9 @@ class RouteRunsInBackground(unittest.TestCase):
 
 
 class HuntDownloadRefused(unittest.TestCase):
-    """A hunt download is not one collection: refused before decryption (which took a
-    Summary for a password container) and before anything reaches Velociraptor."""
+    """A Summary hunt download has no per-host collections: refused before decryption
+    (which took a Summary for a password container) and before anything reaches
+    Velociraptor. A Full one is imported whole, like an offline collection."""
 
     def _run(self, names):
         d = tempfile.mkdtemp()
@@ -139,15 +140,21 @@ class HuntDownloadRefused(unittest.TestCase):
             res = importer.import_results(p, "h.zip", run_id="r1")
         return res, calls, logs, status
 
-    def test_summary_and_full_are_refused_before_anything_runs(self):
-        for names in (["hunt_info.json", "results/All X.json"],
+    def test_a_summary_is_refused_before_anything_runs(self):
+        res, calls, logs, status = self._run(["hunt_info.json", "results/All X.json"])
+        self.assertFalse(res["success"])
+        self.assertIn("External data", res["error"])
+        self.assertEqual([], calls, "nothing copied to Velociraptor")
+        self.assertFalse([m for m in logs if "ENCRYPTED" in m], logs)
+        self.assertEqual("failed", status[-1][0])
+
+    def test_a_full_download_goes_on_to_the_import(self):
+        for names in (["hunt_info.json", "results/All X.json", "host-C.1/collection_context.json"],
                       ["hunt_info.json", "results/All X.json", "host-C.1/F.1/collection_context.json"]):
-            res, calls, logs, status = self._run(names)
-            self.assertFalse(res["success"])
-            self.assertIn("External data", res["error"])
-            self.assertEqual([], calls, "nothing copied to Velociraptor")
-            self.assertFalse([m for m in logs if "ENCRYPTED" in m], logs)
-            self.assertEqual("failed", status[-1][0])
+            res, calls, logs, _ = self._run(names)
+            self.assertNotIn("External data", res.get("error") or "")
+            self.assertTrue(calls, "a Full hunt reaches the copy step, like a collection")
+            self.assertTrue([m for m in logs if "imported as one hunt" in m], logs)
 
     def test_a_collection_still_goes_on(self):
         res, calls, logs, _ = self._run(["collection_context.json", "results/X.json"])

@@ -444,7 +444,20 @@ def handle_tus_hook():
     """
     try:
         data = request.get_json(force=True) or {}
+    except Exception:                                      # noqa: BLE001
+        return jsonify({"error": "bad hook body"}), 400
+    refused = _hook_refused((data.get('Event') or {}).get('Upload') or {})
+    if refused:
+        print(f"[TUS HOOK] Refused: {refused}", flush=True)
+        return jsonify({"error": "forbidden"}), 403
+    return _process_hook(data)
 
+
+def _process_hook(data):
+    """One tusd hook event: tusd's own (handle_tus_hook, after checking it IS tusd)
+    or a one-shot upload's (upload_direct, which builds the same events), so both
+    paths run the same checks, open the same run and start the same import."""
+    try:
         # tusd sends event type in body, not header
         event_type = data.get('Type', '')
 
@@ -453,11 +466,6 @@ def handle_tus_hook():
         upload_info = event_data.get('Upload', {})
 
         # Metadata is already decoded by tusd
-        refused = _hook_refused(upload_info)
-        if refused:
-            print(f"[TUS HOOK] Refused: {refused}", flush=True)
-            return jsonify({"error": "forbidden"}), 403
-
         metadata = upload_info.get('MetaData', {})
         # This webhook comes from tusd, not the browser: the upload's case rides
         # in the metadata (js/upload.js) and its org is that case's. Runs created
@@ -1206,3 +1214,125 @@ def handle_tus_hook():
         traceback.print_exc()
         return jsonify({"error": str(e)}), 500
 
+
+
+# ---- one-shot uploads (no chunks) -------------------------------------------
+# Every upload page but the upgrade package (which stays on tus: it is part of the
+# general upgrade path) sends its file in ONE request, any size. Chunks had to be
+# matched up and resumed, and a resume could pick another purpose's finished upload
+# (2026-12-15: External data kept "resuming" a zip first sent as a Velociraptor
+# collection). The trade-off: a dropped connection starts the file again.
+DIRECT_PURPOSES = {'velociraptor', 'timesketch', 'agentic_external', 'case_import', 'memory',
+                   'case_file', 'memory_symbols'}
+DIRECT_READ = 4 << 20                  # bytes read from the socket at a time
+DIRECT_PROGRESS = 32 << 20             # a progress step (and Stop check) every 32 MB, as tus did
+DIRECT_FREE_MARGIN = 1 << 30           # never fill the disk to the last GB
+
+
+class _DirectStopped(Exception):
+    """Stop was pressed on the upload's run while it was streaming."""
+
+
+@upload_bp.route('/api/upload-direct', methods=['POST'])
+def upload_direct():
+    """One upload of any size: the request body IS the file, streamed to the upload
+    folder. Headers: X-Upload-Id (32 hex, chosen by the browser so Stop can find it
+    from the first byte) and X-Upload-Meta (base64 JSON, the same metadata tus sent).
+    The same hook steps as tusd's then run (_process_hook), so every importer sees
+    exactly what it saw from tusd; the reply carries the upload's url like tus."""
+    uid = (request.headers.get('X-Upload-Id') or '').strip().lower()
+    path = f"/data/uploads/{uid}"
+    # A finished upload's files are deleted, so "no file" is not "never used": a reused
+    # id would reach that upload's run (and another user's) through _resolve_upload_run.
+    if (not re.fullmatch(r'[0-9a-f]{32}', uid) or os.path.lexists(path) or os.path.lexists(path + '.info')
+            or uid in _finished_uploads or _resolve_upload_run(uid)):
+        return jsonify({"error": "bad or reused upload id"}), 400
+    try:
+        meta = json.loads(base64.b64decode(request.headers.get('X-Upload-Meta') or '').decode('utf-8'))
+        if not isinstance(meta, dict):
+            raise ValueError
+        meta = {str(k): str(v) for k, v in meta.items()}
+    except Exception:                                      # noqa: BLE001
+        return jsonify({"error": "bad upload metadata"}), 400
+    if meta.get('purpose') not in DIRECT_PURPOSES:
+        return jsonify({"error": "this kind of upload is not taken here"}), 400
+    # X-Upload-Check: the same checks with no body (X-Upload-Size gives the size). The
+    # page asks first: a refusal sent before a big body is read reaches the browser as
+    # a dropped connection (502), not as its reason.
+    check = request.headers.get('X-Upload-Check') == '1'
+    try:
+        size = int(request.headers.get('X-Upload-Size') or 0) if check else (request.content_length or 0)
+    except ValueError:
+        size = 0
+    if size <= 0:
+        return jsonify({"error": "empty upload (or no Content-Length)"}), 411
+    import shutil
+    os.makedirs("/data/uploads", exist_ok=True)
+    free = shutil.disk_usage("/data/uploads").free
+    if size > free - DIRECT_FREE_MARGIN:
+        return jsonify({"error": f"not enough disk space: {size / 2**30:.1f} GB sent, "
+                                 f"{max(0, free - DIRECT_FREE_MARGIN) / 2**30:.1f} GB free"}), 507
+
+    event = {"Upload": {"ID": uid, "Size": size, "MetaData": meta},
+             "HTTPRequest": {"Header": {"Cookie": [request.headers.get('Cookie', '')]}}}
+
+    def step(kind, **upload):
+        ev = {**event, "Upload": {**event["Upload"], **upload}}
+        out = _process_hook({"Type": kind, "Event": ev})
+        resp, code = out if isinstance(out, tuple) else (out, 200)
+        return resp.get_json(silent=True) or {}, code
+
+    body, code = step('pre-create')
+    if code >= 400 or body.get('RejectUpload'):
+        hr = body.get('HTTPResponse') or {}
+        try:
+            msg = json.loads(hr.get('Body') or '{}').get('error')
+        except ValueError:
+            msg = None
+        return jsonify({"error": msg or body.get('error') or "upload refused"}), \
+            int(hr.get('StatusCode') or (code if code >= 400 else 400))
+    if check:
+        return jsonify({"ok": True})
+
+    # The same .info tusd writes: case_files.finished_upload and the importers read it.
+    # 'x' = create only (two requests with one id, or a planted symlink, fail here).
+    try:
+        with open(path + '.info', 'x') as fh:
+            json.dump({"ID": uid, "Size": size, "Offset": 0, "MetaData": meta}, fh)
+    except FileExistsError:
+        return jsonify({"error": "bad or reused upload id"}), 400
+    body, code = step('post-create')
+    if code >= 400:                           # no run to report into: refuse before the body
+        step('post-terminate')
+        return jsonify({"error": body.get('error') or "the upload could not be started"}), code
+    run_id = _resolve_upload_run(uid)
+
+    got, mark = 0, 0
+    try:
+        with open(path, 'xb') as out:
+            while got < size:
+                chunk = request.stream.read(min(DIRECT_READ, size - got))
+                if not chunk:
+                    break
+                out.write(chunk)
+                got += len(chunk)
+                if got - mark >= DIRECT_PROGRESS:
+                    mark = got
+                    if run_id and _run_was_stopped(run_id):
+                        raise _DirectStopped
+                    step('post-receive', Offset=got)
+    except _DirectStopped:
+        step('post-terminate')
+        return jsonify({"error": "upload stopped"}), 409
+    except Exception as e:                                 # noqa: BLE001 -- connection dropped, disk error
+        step('post-terminate')
+        return jsonify({"error": f"upload interrupted: {e}"}), 400
+    if got != size:
+        step('post-terminate')
+        return jsonify({"error": f"upload interrupted after {got / 2**20:.0f} of {size / 2**20:.0f} MB: "
+                                 "send the file again"}), 400
+
+    body, code = step('post-finish')
+    if code >= 400:
+        return jsonify({"error": body.get('error') or "the upload could not be processed"}), code
+    return jsonify({"ok": True, "id": uid, "url": f"/api/upload-direct/{uid}"})

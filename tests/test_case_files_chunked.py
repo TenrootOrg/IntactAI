@@ -1,4 +1,5 @@
-"""Case files over 100 MB are sent in chunks (tus, purpose "case_file") and then
+"""Case files over 100 MB go through the shared uploader (one request since 2026-12-15;
+before, tus chunks; purpose "case_file") and are then
 added by their upload id, with no size cap (QA 2026-11-08: External data refused
 anything over 100 MB). Before sending, the page warns what the file means for the
 model: its size in context windows, the most the model is ever given, the cost.
@@ -52,6 +53,15 @@ class FinishedUpload(unittest.TestCase):
         for bad in ("../etc/passwd", "", None, "ABC"):
             self.assertIsNone(case_files.finished_upload(bad))
 
+    def test_the_refusal_names_an_upload_sent_for_another_use(self):
+        # A hunt zip first sent as a Velociraptor collection, then "resumed" by External
+        # data: the old answer said "not complete", which it was not (2026-12-15).
+        from services.upload_purpose import upload_purpose
+        self.put(b"abc", purpose="velociraptor")
+        self.assertEqual("velociraptor", upload_purpose(UID, self.tmp))
+        self.assertIsNone(upload_purpose("875bd5fffc1da5fd9a402def53784600", self.tmp))
+        self.assertIsNone(upload_purpose("../etc/passwd", self.tmp))
+
 
 class AddFromChunks(unittest.TestCase):
     def setUp(self):
@@ -80,9 +90,9 @@ class AddFromChunks(unittest.TestCase):
         with open(case_files.path_of("c1", item["id"]), "rb") as f:
             self.assertEqual(data, f.read())
 
-    def test_the_form_path_keeps_its_cap_and_points_at_chunks(self):
+    def test_the_form_path_keeps_its_cap_and_points_at_the_uploader(self):
         out = case_files.add("c1", io.BytesIO(b"y" * 1000), "big.bin", name="n", description="d")
-        self.assertIn("sent in chunks", out["error"])
+        self.assertIn("shared uploader", out["error"])
 
 
 class ModelWindowForTheWarning(unittest.TestCase):
