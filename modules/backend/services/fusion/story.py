@@ -27,7 +27,6 @@ Deterministic and offline; the LLM only narrates the stories it is given.
 from __future__ import annotations
 
 import bisect
-import math
 import re
 from collections import Counter, defaultdict
 
@@ -90,25 +89,45 @@ def _hour(ts):
 
 def _user(account_id) -> str:
     """'account:domain:corp.local\\Jdoe' / 'account:corp\\jdoe' -> 'user:jdoe'; '' for a
-    machine or built-in account. The same person under three spellings is one link."""
+    machine or built-in account. The same person under three spellings is one link.
+    A host's own account keeps its host ('user:administrator|<asset>'): the local
+    Administrators of two hosts were "the same account on both hosts" (2026-12 audit)."""
     name = account_id.split(":")[-1].rsplit("\\", 1)[-1].lower()
-    return "" if name.endswith("$") or _SYSTEM.match(name) else f"user:{name}"
+    if name.endswith("$") or _SYSTEM.match(name):
+        return ""
+    if account_id.startswith("account:asset:"):
+        return f"user:{name}|{account_id[len('account:'):].rsplit(':', 1)[0]}"
+    return f"user:{name}"
+
+
+def _uname(u) -> str:
+    """The account name to show for a _user() key."""
+    return u[5:].split("|", 1)[0]
 
 
 def _relations(graph):
-    """(event -> users who ran it, user -> {host: sorted network-logon times})."""
+    """(event -> users who ran it, user -> {host: [(time, source host or None)]}) -- the
+    SUCCESSFUL network and remote-desktop logons, each with the case host it came from."""
     rels = graph.relationships.values() if isinstance(graph.relationships, dict) else graph.relationships
     ran, logons = defaultdict(set), defaultdict(lambda: defaultdict(list))
+    by_name = {keys.norm_host(a.label)[:15]: a.id for a in graph.entities.values()
+               if a.type == "asset" and a.label}
     for r in rels or []:
+        a = r.attrs or {}
         if r.kind == "executed" and r.src.startswith("account:") and (u := _user(r.src)):
             ran[r.dst].add(u)
             ran[r.dst].add(r.src)              # the account id itself, for verdict buttons
+        # A failure or a logoff is not a logon (the same event ids as correlate's
+        # account rule); "3" and 3 are both a network logon.
         elif r.kind == "authenticated" and r.dst.startswith("asset:") and (u := _user(r.src)) \
-                and (r.attrs or {}).get("logon_type") in (3, 10) and (t := _hour(r.ts)[2]):
-            logons[u][r.dst].append(t)
+                and str(a.get("logon_type")) in ("3", "10") \
+                and keys.event_id_int(a.get("event_id")) not in keys.FAILED_LOGON_EIDS | keys.LOGOFF_EIDS \
+                and (t := _hour(r.ts)[2]):
+            src = by_name.get(keys.norm_host(a.get("workstation"))[:15]) if a.get("workstation") else None
+            logons[u][r.dst].append((t, src))
     for hosts in logons.values():
         for ts in hosts.values():
-            ts.sort()
+            ts.sort(key=lambda x: x[0])
     return ran, logons
 
 
@@ -385,6 +404,7 @@ def _fold_pushes(steps):
                             "title": f"{top['title'].rsplit(' on ', 1)[0]} on {len(hosts)} hosts at once",
                             "end": max(g["end"] or "" for g in grp), "t_end": max(g["t_end"] or g["t"] for g in grp),
                             "users": sorted(set().union(*(g["users"] for g in grp))),
+                            "users_by_host": {h: set(g["users"]) for g in grp for h in g["hosts"]},
                             "accounts": sorted(set().union(*(g["accounts"] for g in grp))),
                             "links": set().union(*(g["links"] for g in grp)),
                             "people": set().union(*(g["people"] for g in grp)),
@@ -413,14 +433,27 @@ def _close_hours(x, y, within=0):
     return any(min(abs(h - k), 24 - abs(h - k)) <= within for h in x for k in y)
 
 
-def _logged_on(logons, users, host, t0, t1):
-    """The first of `users` with a network logon to `host` between t0 and t1."""
+def _logged_on(logons, users, host, t0, t1, src_hosts):
+    """The first of `users` with a network logon to `host` between t0 and t1, FROM one
+    of `src_hosts`. Without the source, a user's routine logon to a DC from their own
+    laptop tied any step of theirs to the DC (2026-12 audit); a logon whose source is
+    unknown links nothing."""
     for u in sorted(users):
         ts = logons.get(u, {}).get(host) or []
-        i = bisect.bisect_left(ts, t0)
-        if i < len(ts) and ts[i] <= t1:
-            return u
+        i = bisect.bisect_left(ts, t0, key=lambda x: x[0])
+        while i < len(ts) and ts[i][0] <= t1:
+            if ts[i][1] in src_hosts:
+                return u
+            i += 1
     return ""
+
+
+def _actor_on_push(u, s) -> bool:
+    """`u` acted on at least half of push step `s`'s hosts (any step that is no push)."""
+    by = s.get("users_by_host")
+    if not s.get("push") or not by:
+        return True
+    return 2 * sum(1 for h in s["hosts"] if u in by.get(h, ())) >= len(s["hosts"])
 
 
 def _link(a, b, logons, busy):
@@ -436,18 +469,21 @@ def _link(a, b, logons, busy):
     if shared:
         s, why, ev = 0.9, "shares " + ", ".join(sorted(x.split(":", 1)[1] for x in shared)), True
     elif other_host and gap <= 1 and (u := next(iter(sorted(a["people"] & b["people"])), "")):
-        s, why, ev = 0.65, f"the same account {u[5:]} on both hosts", True
+        s, why, ev = 0.65, f"the same account {_uname(u)} on both hosts", True
     elif gap <= 1 and (u := next(iter(sorted(set(a.get("odd", ())) & set(b.get("odd", ())))), "")):
-        s, why, ev = 0.65, f"{u[5:]} at hours it otherwise never works, on both", True
+        s, why, ev = 0.65, f"{_uname(u)} at hours it otherwise never works, on both", True
     elif gap <= 1 and (a.get("push") or b.get("push")) and \
-            (u := next(iter(sorted(set(a["users"]) & set(b["users"]))), "")):
+            (u := next(iter(sorted(x for x in set(a["users"]) & set(b["users"])
+                                   if _actor_on_push(x, a) and _actor_on_push(x, b))), "")):
         # A push spreads its account over every host it reaches, so that account is never
         # "rare" -- yet the same account taking over a DC and then pushing ransomware an
-        # hour later is one attack (simulation, 2026-12-02).
-        s, why, ev = 0.65, f"the same account {u[5:]}, then pushed to many hosts", True
+        # hour later is one attack (simulation, 2026-12-02). It must be the push's actor:
+        # a user on one of 29 pushed hosts made a 29-host story of a benign case (2026-12).
+        s, why, ev = 0.65, f"the same account {_uname(u)}, then pushed to many hosts", True
     elif other_host and a["people"] and gap <= LOGON_LINK_DAYS and (
-            u := _logged_on(logons, a["people"], next(iter(sorted(b["hosts"]))), a["t"], b["t_end"] or b["t"])):
-        s, why, ev = 0.8, f"{u[5:]} logged on to the next host in between", True
+            u := _logged_on(logons, a["people"], next(iter(sorted(b["hosts"]))), a["t"], b["t_end"] or b["t"],
+                            a["hosts"])):
+        s, why, ev = 0.8, f"{_uname(u)} logged on to the next host in between", True
     elif (a["hosts"] and a["hosts"] == b["hosts"]   # a 30-host push is not "the same host" as everything
           and gap <= SAME_HOST_DAYS and not (a["routine"] or b["routine"])
           # Each with its own fingerprint (rare account, indicator): two actors can share a
@@ -587,7 +623,10 @@ def _story(graph, live, seed, members, edges, hosts):
             # weight, a long chain of weak neighbours outranked a short chain of evidence.
             "quality": round(sum(live[b]["belief"] * s * (1 if ev else 0.5) for _, b, s, _w, ev in edges)
                              + live[seed]["belief"], 2),
-            "confidence": round(1 - math.prod(1 - live[i]["belief"] for i in members), 2),
+            # As strong as its best step and its weakest link. 1 - prod(1 - belief) rose
+            # with every step added: three benign stories read 0.93-0.99 (2026-12 audit).
+            "confidence": round(max(live[i]["belief"] for i in members)
+                                * min((e[2] for e in edges), default=1.0), 2),
             "steps": [{**live[i], "_why": why.get(i, "")} for i in ordered],
             "links": [{"from": title(a), "to": title(b), "strength": s, "why": w, "evidence": ev}
                       for a, b, s, w, ev in edges],
@@ -626,7 +665,7 @@ def _step_out(graph, s, why=""):
             "rare": [e.split(":", 1)[1] for e in s["rare"]][:5],
             "new": [render._host_label(graph, e) if e.startswith("asset:") else e.split(":", 1)[1]
                     for e in s["new"]][:5],
-            "push": bool(s.get("push")), "odd_hours_for": [u[5:] for u in s.get("odd", ())],
+            "push": bool(s.get("push")), "odd_hours_for": [_uname(u) for u in s.get("odd", ())],
             "confirmed_by_you": bool(s.get("confirmed")),
             "linked_because": why}
 
@@ -652,7 +691,7 @@ def _questions(graph, st):
         qs.append({"kind": "identity", "account_ids": [a for x in steps for a in x["accounts"]
                                                          if _user(a) == odd[0]][:1] or [odd[0]],
                    # "anyone working as": root and Administrator have no single owner to ask.
-                   "text": f"Was anyone working as {odd[0][5:]} at {when}? The account never "
+                   "text": f"Was anyone working as {_uname(odd[0])} at {when}? The account never "
                            f"works at those hours otherwise."})
     accs = Counter(a for x in steps for a in x["accounts"] if any(r.startswith("account:") for r in x["rare"]) or x["new"])
     for a, _n in accs.most_common(0 if odd else 1):
@@ -693,7 +732,7 @@ def _stands_out(graph, steps, quiet) -> list:
             odd[u].append(s["t"])
     for u, ts in sorted(odd.items()):
         when = f"{min(ts):%H:%M}" + (f"–{max(ts):%H:%M}" if max(ts) != min(ts) else "")
-        out.append(f"account {u[5:]} was active at {when} UTC, hours it otherwise never works")
+        out.append(f"account {_uname(u)} was active at {when} UTC, hours it otherwise never works")
     at_quiet = [s for s in dated if s["hours"] and s["hours"] <= set(quiet)]
     if quiet and len(dated) >= 2 and len(at_quiet) * 3 >= len(dated) * 2:
         tod = sorted(f"{s['t']:%H:%M}" for s in at_quiet)

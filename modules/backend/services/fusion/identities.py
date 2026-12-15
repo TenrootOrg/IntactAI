@@ -134,17 +134,30 @@ def person_findings(graph, account_ids, index=None) -> list:
     return [fs[i] for i in sorted(pos)]
 
 
+# Logs name a domain account WITH its domain (a global id), so a host-scoped account a
+# log names is a local one (`.\`, `-\`, the host's own name). A listing or a process
+# owner without a domain is different: it is often a domain user's local twin.
+_LOG_ARTIFACT = ("forensics.sam", "logon", "accountusage", "rdpauth", "authentication",
+                 "hayabusa", "evtx", "eventlog")
+
+
 def _local_host(e):
-    """The host whose OWN local account database (SAM) this account came from —
-    a LOCAL principal, not the same account as a same-named one on another host.
-    None for domain / cloud accounts and for names seen only in other artifacts."""
-    if not str(getattr(e, "id", "")).startswith("account:asset:"):
+    """The host whose OWN local account this is — a LOCAL principal, not the same
+    account as a same-named one on another host: one read from the host's SAM or from
+    its logs, or a built-in name (each host's Administrator has its own SID). Two
+    unrelated local Administrators, one from a logon log, were "one identity active on
+    2 hosts" on a real case. None for domain / cloud accounts and for a bare name seen
+    only in a listing or as a process owner."""
+    eid = str(getattr(e, "id", ""))
+    if not eid.startswith("account:asset:"):
         return None
+    host = next(iter(e.assets() or []), None) or eid[len("account:"):].rsplit(":", 1)[0]
+    if _norm_user(getattr(e, "label", "")) in BUILTIN_ACCOUNTS:
+        return host
     for ev in (getattr(e, "evidence", None) or []):
-        loc = getattr(ev, "locator", None) if not isinstance(ev, dict) else ev.get("locator")
-        if "Forensics.SAM" in str(loc or ""):
-            hs = list(e.assets() or [])
-            return hs[0] if hs else None
+        loc = str((getattr(ev, "locator", None) if not isinstance(ev, dict) else ev.get("locator")) or "")
+        if any(k in loc.lower() for k in _LOG_ARTIFACT):
+            return host
     return None
 
 

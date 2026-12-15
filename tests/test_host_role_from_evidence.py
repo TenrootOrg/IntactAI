@@ -18,6 +18,9 @@ for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
 import _optional_deps  # noqa: F401,E402
 from services.fusion import correlate, render, schema  # noqa: E402
 
+# A vote is an inference: file and application servers get the votes too (2026-12 audit).
+INFERRED = "domain controller or file server (inferred)"
+
 
 def graph(hosts, accounts):
     """hosts: short names; accounts: {account label: [short host names it was seen on]}."""
@@ -34,14 +37,14 @@ class RoleFromEvidence(unittest.TestCase):
     def test_machine_accounts_of_other_hosts_make_a_dc(self):
         g = graph(["WS1", "WS2", "NEWYORK"], {"corp\\ws1$": ["WS1", "NEWYORK"], "corp\\ws2$": ["WS2", "NEWYORK"]})
         correlate._infer_host_roles(g)
-        self.assertEqual("domain controller", g.entities["asset:newyork"].attrs.get("role"))
+        self.assertEqual(INFERRED, g.entities["asset:newyork"].attrs.get("role"))
         self.assertIn("ws1", g.entities["asset:newyork"].attrs["role_evidence"])
         self.assertNotIn("role", g.entities["asset:ws1"].attrs)
 
     def test_one_other_host_is_enough_in_a_two_host_case_but_not_in_a_bigger_one(self):
         g = graph(["DESK", "SRV"], {"corp\\desk$": ["DESK", "SRV"]})
         correlate._infer_host_roles(g)
-        self.assertEqual("domain controller", g.entities["asset:srv"].attrs.get("role"))
+        self.assertEqual(INFERRED, g.entities["asset:srv"].attrs.get("role"))
         g = graph(["DESK", "SRV", "WS9"], {"corp\\desk$": ["DESK", "SRV"]})
         correlate._infer_host_roles(g)
         self.assertNotIn("role", g.entities["asset:srv"].attrs)
@@ -56,9 +59,18 @@ class RoleFromEvidence(unittest.TestCase):
         correlate._infer_host_roles(g)
         rows = render._host_coverage(g, [e for e in g.entities.values() if e.type == "asset"], [])
         row = next(r for r in rows if r["host"].startswith("NEWYORK"))
-        self.assertEqual("domain controller", row["role_hint"])
+        self.assertEqual(INFERRED, row["role_hint"])
         self.assertIn("role_evidence", row)
-        self.assertEqual("domain controller", correlate._host_role_of(g, "asset:newyork"))
+
+    def test_a_reported_domain_role_decides_over_the_vote(self):
+        g = graph(["WS1", "WS2", "NEWYORK", "FILES"],
+                  {"corp\\ws1$": ["WS1", "NEWYORK", "FILES"], "corp\\ws2$": ["WS2", "NEWYORK", "FILES"]})
+        g.entities["asset:newyork"].attrs["domain_role"] = "Backup Domain Controller"
+        g.entities["asset:files"].attrs["domain_role"] = "Member Server"
+        correlate._infer_host_roles(g)
+        self.assertEqual("domain controller", g.entities["asset:newyork"].attrs["role"])
+        self.assertIn("Backup Domain Controller", g.entities["asset:newyork"].attrs["role_evidence"])
+        self.assertNotIn("role", g.entities["asset:files"].attrs)       # votes, but a member server
 
 
 class MachineAccountsAreNotLateralMovement(unittest.TestCase):

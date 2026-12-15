@@ -1,5 +1,6 @@
 """Cross-case knowledge base — index case entities into Elasticsearch and enrich
-new cases with PRIOR sightings of the same IOC/account/hash/yarahit.
+new cases with sightings of the same IOC/hash/yarahit in other cases (accounts are
+indexed, never matched).
 
 Reuses the already-running ES (no new infra). STRICTLY enrichment: it can only
 RAISE confidence on an existing finding, never create one — so it can't add false
@@ -72,6 +73,7 @@ def index_case_entities(case_id, graph) -> int:
     from .correlate import _assets_of, _host_label
     import hashlib
     n = 0
+    case_hosts = sum(1 for a in graph.by_type("asset") if a.id.startswith("asset:endpoint:"))
     for e in graph.entities.values():
         if e.type not in KB_TYPES or not e.label:
             continue
@@ -84,7 +86,7 @@ def index_case_entities(case_id, graph) -> int:
             es.index(index=INDEX, id=doc_id, document={
                 "case_id": case_id, "type": e.type, "label": e.label,
                 "severity": e.severity,
-                "hosts": [_host_label(graph, a) for a in _assets_of(e)],
+                "hosts": [_host_label(graph, a) for a in _assets_of(e)], "case_hosts": case_hosts,
                 "sources": list(e.sources), "first_seen": e.first_seen or ""})
             n += 1
         except Exception:
@@ -127,11 +129,28 @@ def lookup_sightings(labels) -> dict:
     return out
 
 
+# Matched across cases: indicators and YARA hits, never accounts -- `administrator` or a
+# common user name is in every customer's case and says nothing about this one.
+ENRICH_TYPES = ("ioc", "yarahit")
+
+
+def _everywhere(doc) -> bool:
+    """The label was on most of its own case's hosts there (a common SaaS domain, a
+    fleet-wide binary): a match on it is no lead. Same bar as the phases' hubs."""
+    from .render import phase_cfg
+    cfg = phase_cfg()
+    n = len(doc.get("hosts") or [])
+    return n > max(cfg["hub_min_hosts"], cfg["hub_host_share"] * int(doc.get("case_hosts") or 0))
+
+
 def enrich(graph, *, current_case_id=None) -> int:
-    """Raise confidence on findings whose IOC/account/hash was seen in a PRIOR case.
-    Enrichment only — never creates findings. Returns count enriched (0 if ES down)."""
+    """Note on findings whose indicator / YARA hit was also seen in ANOTHER case; raise
+    confidence only when that sighting was itself rated high or critical there. A
+    label-only match is a coincidence as often as not: it raised every match to high
+    confidence and was phrased as threat intel. Enrichment only — never creates
+    findings. Returns count enriched (0 if ES down)."""
     labels = {e.label for e in graph.entities.values()
-              if e.type in KB_TYPES and e.label}
+              if e.type in ENRICH_TYPES and e.label}
     sightings = lookup_sightings(labels)
     if not sightings:
         return 0
@@ -140,12 +159,13 @@ def enrich(graph, *, current_case_id=None) -> int:
         priors = []
         for eid in f.entity_ids:
             e = graph.entities.get(eid)
-            if e and e.label in sightings:
-                priors += [s for s in sightings[e.label] if s.get("case_id") != current_case_id]
+            if e and e.type in ENRICH_TYPES and e.label in sightings:
+                priors += [s for s in sightings[e.label]
+                           if s.get("case_id") != current_case_id and not _everywhere(s)]
         if priors:
             cases = sorted({s.get("case_id") for s in priors})
-            if f.confidence != "high":
+            if any(s.get("severity") in ("high", "critical") for s in priors):
                 f.confidence = "high"
-            f.summary += f" [cross-case: this indicator was seen in {len(cases)} prior case(s)]"
+            f.summary += f" [also seen in {len(cases)} other case(s)]"
             n += 1
     return n
