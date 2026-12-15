@@ -321,7 +321,7 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
     _guarded(_errs, "_flag_pid_reuse", lambda: _flag_pid_reuse(g))
     _guarded(_errs, "_cross_host_findings", lambda: _cross_host_findings(g))
     _guarded(_errs, "_identity_cross_host_findings", lambda: _identity_cross_host_findings(g))
-    _guarded(_errs, "_derive_findings", lambda: _derive_findings(g, baseline=baseline, window=window))
+    _guarded(_errs, "_derive_findings", lambda: _derive_findings(g, baseline=baseline, window=window, errs=_errs))
     _guarded(_errs, "_coordinated_activity", lambda: _coordinated_activity(g, window=window, baseline=baseline))
     _guarded(_errs, "_lone_medium_detections", lambda: _lone_medium_detections(g, baseline=baseline, window=window))
     _guarded(_errs, "_staging_archive_findings", lambda: _staging_archive_findings(g, window=window))
@@ -1462,12 +1462,22 @@ def _used_hosts(ix, e) -> list:
 FIRST_USE_MIN_COVERAGE_DAYS = 7
 
 
+# A logon this soon after a host's logs begin may continue a session the logs started
+# too late to show: not a first use. High asks for a day of log before it: on the
+# benign 69-host case an account's first RDP 1.4 h into a 43-day DC log turned high.
+FIRST_USE_MIN_LEAD = datetime.timedelta(hours=1)
+FIRST_USE_HIGH_LEAD = datetime.timedelta(days=1)
+
+
 def _first_use(ix, acct_id, host, kinds):
-    """When the account first reached `host` by one of `kinds`, if that was on a day
-    after the host's logs began (a first use, not the account's routine); else None."""
+    """When the account first reached `host` by one of `kinds`, if the host's logs cover
+    FIRST_USE_MIN_LEAD or more before it (a first use, not the account's routine); else
+    None. A later calendar day was required: a DC whose log holds less than a day never
+    showed an attacker's first RDP (2026-12-15 review). High needs more
+    (_account_spread_severity)."""
     ts = [t for k, t in ix["logons"].get((acct_id, host), ()) if t and k in kinds]
     s = ix["start"].get(host)
-    return min(ts) if ts and s and min(ts).date() > s.date() else None
+    return min(ts) if ts and s and min(ts) - s >= FIRST_USE_MIN_LEAD else None
 
 
 def _log_days(ix, host) -> int:
@@ -1482,10 +1492,10 @@ def _account_spread_severity(g: FusionGraph, accounts, assets, ix=None) -> tuple
     high one way and informational the other).
 
     Medium by default, never below what the accounts already carry. High only when an
-    account FIRST reaches a server-like host or a DC (a day after that host's logs begin)
-    by RDP, console, explicit credentials, or a network logon and something run there,
-    and that host's logs cover FIRST_USE_MIN_COVERAGE_DAYS or more; with less, `note`
-    says how much they cover and the row stays medium. A role or a name alone said high
+    account FIRST reaches a server-like host or a DC (_first_use) FIRST_USE_HIGH_LEAD or
+    more into its logs by RDP, console, explicit credentials, or a network logon and
+    something run there, and that host's logs cover FIRST_USE_MIN_COVERAGE_DAYS or more;
+    with less, `note` says so and the row stays medium. A role or a name alone said high
     for every admin on every DC. `lateral` (T1021, the lateral-movement sentence): a
     first use of any host by RDP, or network logon + run."""
     ix = ix or _logon_index(g)
@@ -1493,20 +1503,26 @@ def _account_spread_severity(g: FusionGraph, accounts, assets, ix=None) -> tuple
                 key=lambda s: sev.rank(s), default="informational")
     high = lateral = False
     short: dict = {}
+    early: dict = {}
     for a in accounts:
         ran = ix["exec"].get(a.id, set())
         for h in assets:
             kinds = {"rdp"} | ({"net"} if h in ran else set())
             if _first_use(ix, a.id, h, kinds):
                 lateral = True
-            if h in ix["server"] and _first_use(ix, a.id, h, kinds | {"console", "explicit"}):
+            t = _first_use(ix, a.id, h, kinds | {"console", "explicit"}) if h in ix["server"] else None
+            if t:
                 days = _log_days(ix, h)
-                if days >= FIRST_USE_MIN_COVERAGE_DAYS:
+                if t - ix["start"][h] < FIRST_USE_HIGH_LEAD:
+                    early[h] = (t - ix["start"][h]).total_seconds() / 3600
+                elif days >= FIRST_USE_MIN_COVERAGE_DAYS:
                     high = True
                 else:
                     short[h] = days
     note = "".join(f" The logon log on {_host_label(g, h)} covers {d} day{'' if d == 1 else 's'}, "
                    "too short to show this was the account's first use there." for h, d in short.items())
+    note += "".join(f" Its first logon to {_host_label(g, h)} came {hrs:.0f} hours into that host's logs, "
+                    "too early in them to show it was the first." for h, hrs in early.items() if not high)
     return max("high" if high else "medium", worst, key=lambda s: sev.rank(s)), lateral, note
 
 
@@ -1530,11 +1546,21 @@ def _account_spread_findings(g: FusionGraph) -> None:
                 e.flags.append("cross_host")
             hosts = ", ".join(_host_label(g, a) for a in assets)
             severity, lateral, note = _account_spread_severity(g, [e], assets, ix)
+            # A host the account is on only through a listing or a detection naming it is
+            # no logon: the title claimed one for every host (2026-12-15 review).
+            seen = [a for a in assets if ix["logons"].get((e.id, a)) or a in ix["exec"].get(e.id, ())]
+            title = (f"Account '{e.label}' logged on interactively or ran processes on {len(assets)} hosts"
+                     if len(seen) == len(assets) else
+                     f"Account '{e.label}' seen on {len(assets)} hosts ({len(seen)} with a logon or a process)")
             g.add_finding(Finding(
                 id=_fid("xhost", e.id),
-                title=f"Account '{e.label}' logged on interactively or ran processes on {len(assets)} hosts",
+                title=title,
                 severity=severity, confidence="medium",
-                summary=(f"The account {e.label} logged on to or ran processes on {hosts}."
+                summary=((f"The account {e.label} logged on to or ran processes on {hosts}."
+                          if len(seen) == len(assets) else
+                          f"The account {e.label} is on {hosts}; logons or processes show it on "
+                          f"{', '.join(_host_label(g, a) for a in seen) or 'none of them'}, the rest only "
+                          f"through other records (a listing, a detection naming it).")
                          + (" It reached one of them for the first time by remote desktop, or by a "
                             "network logon and ran something there: possible lateral movement with "
                             "its credentials." if lateral else "") + note),
@@ -1958,6 +1984,13 @@ def _injection_finding(g, e, asset, host, yaras, fleet, min_fleet, jit_shapes=fr
                    f"themselves; a family rule, an MZ header or a flagged connection would make it more.")
         if conns:
             summary += f" It also connects to {_addr([i for i, _ in conns])}."
+        # Kept medium: a generic heuristic in a JIT host and a socket to an address nothing
+        # flags (or that is not rare) are each weak. But a script host with a live socket is
+        # also how in-memory loaders run, so the row says what to check, not "this is normal".
+        if script and reach:
+            summary += (f" {_base(e.attrs.get('name') or e.label.split(' (')[0])} is also the commonest "
+                        f"host for in-memory loaders: check what it ran (its command line, script-block "
+                        f"logging) and who owns {reach[0].label}.")
         low_by = {"rule": "jit-runtime-memory", "from": "high",
                   "reason": "a program that compiles code at run time, nothing beyond a generic rule"}
     g.add_finding(Finding(
@@ -2023,7 +2056,8 @@ def _sideload_row(e, host) -> tuple:
             + (" (a folder any user can write)." if writable else "."))
 
 
-def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
+def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -> None:
+    errs = [] if errs is None else errs
     base_titles = _baseline_sigma_titles(baseline)
     base_sigs = _baseline_sigs(baseline)
     _sigma_rows: set = set()        # judged by rule AND object below; the title pass skips them
@@ -2523,20 +2557,15 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
         _tell_apart_file_rows(g, set(_file_rows))
     except Exception:                                         # noqa: BLE001
         traceback.print_exc()
-    try:
-        from .rules_process import derive as _process_rules; _process_rules(g, baseline=baseline, window=window)
-    except Exception:                                         # noqa: BLE001
-        traceback.print_exc()
-    try:
-        from . import rules_detections      # content rules (rules audit batch 5)
-        rules_detections.derive(g, baseline=baseline, window=window)
-    except Exception:                                         # noqa: BLE001
-        traceback.print_exc()
-    try:
-        from . import rules_identity        # logon rules (rules audit batch 5)
-        rules_identity.derive(g, baseline=baseline, window=window)
-    except Exception:                                         # noqa: BLE001
-        traceback.print_exc()
+    # A rule module that throws is recorded like a failed pass: a traceback alone left
+    # the case looking complete with whole rule families missing (2026-12-15 review).
+    from . import rules_process, rules_detections, rules_identity    # rules audit batch 5
+    for _rules in (rules_process, rules_detections, rules_identity):
+        _name = _rules.__name__.rsplit(".", 1)[-1]
+        try:
+            _rules.derive(g, baseline=baseline, window=window, errs=errs)
+        except Exception as _e:                               # noqa: BLE001
+            _record_error(errs, f"rule pass {_name} failed", _e)
 
 
 # How far apart two detectors may time the SAME event when neither carries an id
@@ -2633,7 +2662,9 @@ def _event_part(e, title, kind=None) -> dict:
                  f"{occ}|{e.last_seen or e.first_seen or ''}", [e.id], e.severity, kind=kind)
 
 
-_EXEC_ARTIFACTS = ("amcache", "prefetch", "userassist", "shimcache", "appcompat", "srum", "bam")
+# Records that a program RAN. Shimcache/AppCompatCache is left out: since Windows 10 it
+# lists files Explorer merely saw, so it showed "it ran" for a file only present on disk.
+_EXEC_ARTIFACTS = ("amcache", "prefetch", "userassist", "srum", "bam")
 
 
 def _file_name(p) -> str:
@@ -3775,6 +3806,11 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
         burst_sev = ("high" if hot and tight and len({w for _, e in core for w in _recs(e)}) >= 2
                      else "medium")
         same_rec = len(titles) - len(records) if len(records) < len(titles) else 0
+        # The techniques the rules DECLARE join a high burst's list (a DetectRaptor-only
+        # chain read as T1003 alone, 2026-12-15 review). They never formed the burst above,
+        # and a medium one keeps them out of its techniques (FIX D4).
+        if burst_sev == "high":
+            techs = techs | {str(t).split(".")[0] for e in seg_evs for t in (e.attrs or {}).get("rule_mitre") or []}
         # THE ROW HAS TO SAY WHAT IT IS. "Coordinated suspicious activity" told the
         # reader nothing — what fired, how long it ran, or why it is one row (QA
         # TASK-12667). The name is built from the detections inside it, so it works

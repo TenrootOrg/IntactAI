@@ -273,8 +273,10 @@ _WEBDAV = re.compile(r"(?i)\bdavclnt(?:\.dll)?[\"']?\s*,\s*#?davsetcookie\b"
 
 
 # ---- findings -----------------------------------------------------------------------
-def derive(g, *, baseline=None, **_ctx) -> None:
-    from .correlate import _fid, _assets_of, _host_label, _matched_yara, _linked_iocs, _lower_for_baseline
+def derive(g, *, baseline=None, errs=None, **_ctx) -> None:
+    from .correlate import (_fid, _assets_of, _host_label, _matched_yara, _linked_iocs, _lower_for_baseline,
+                            _record_error)
+    errs = [] if errs is None else errs
 
     base_titles = set((baseline or {}).get("finding_titles") or [])
 
@@ -324,7 +326,7 @@ def derive(g, *, baseline=None, **_ctx) -> None:
         if _listens(g, e):
             listen_hosts.setdefault(_image(e.attrs).lower(), set()).update(_assets_of(e))
 
-    for e in procs:
+    def _process_rules(e):
         asset, host = host_of(e)
         name, exe, pid = e.attrs.get("name") or e.label, e.attrs.get("exe"), e.attrs.get("pid")
 
@@ -520,10 +522,10 @@ def derive(g, *, baseline=None, **_ctx) -> None:
                 mitre=mitre, ts=e.first_seen, kind="derived"), about=e.id)
             break
 
-    for ev in g.by_type("event"):
+    def _pipe_rules(ev):
         pipe, detn = ev.attrs.get("pipe"), ev.attrs.get("detection")
         if not (pipe and detn):
-            continue
+            return
         for r in g.in_edges(ev.id):
             p = g.entities.get(r.src) if r.kind == "event_about" else None
             if p is None or p.type != "process" or "injected" not in p.flags:
@@ -557,3 +559,11 @@ def derive(g, *, baseline=None, **_ctx) -> None:
                     f.severity, f.lowered_by = "high", None
                     f.summary = (f.summary or "") + (f" Raised to high: the process holding it, {p.label}, "
                                                      f"has injected memory.")
+
+    # One odd process or event costs its own rows, never the whole pass: a bad attr on one
+    # process stopped M1-M10 and the pipe rule for the case (2026-12-15 review).
+    for item, rule in [(e, _process_rules) for e in procs] + [(ev, _pipe_rules) for ev in g.by_type("event")]:
+        try:
+            rule(item)
+        except Exception as x:                                # noqa: BLE001
+            _record_error(errs, f"rule pass rules_process failed on {item.id}", x)

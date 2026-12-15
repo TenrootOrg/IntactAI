@@ -180,6 +180,15 @@ def _rule_anomaly(rule) -> int:
 
 _RULE_FLAG = 15     # a rule-set-endorsed name: medium, and the `detection` flag
 
+# DetectRaptor writes a rule's technique as the name's leading field ("T1087.002-Domain
+# Group Discovery"); an id anywhere else in a name is a word in the title.
+_DECLARED_TECHNIQUE = re.compile(r"^\s*(T\d{4}(?:\.\d{3})?)\s*-")
+
+
+def _declared_technique(rule):
+    m = _DECLARED_TECHNIQUE.match(str(rule or ""))
+    return [m.group(1).upper()] if m else None
+
 
 def _ps_anomaly(line: str) -> int:
     low = (str(line or "")).lower()
@@ -2125,6 +2134,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      flags=(["detection"] if _rule_anomaly(dname) >= _RULE_FLAG
                                             else []) + (["sigma"] if _evlog else []),
                                      detection=str(dname) if dname else None,
+                                     # The technique the rule DECLARES ("T1033-Whoami
+                                     # Execution"): named on a high burst, never a medium
+                                     # row's technique or a reason to form a burst (FIX D4).
+                                     rule_mitre=_declared_technique(dname),
                                      criticality=str(crit) if crit else None,
                                      logged_host=_logged_host(r, host),
                                      recorded_host=r.get("Computer"),
@@ -2459,4 +2472,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
         keep_for_rules(ents, rels)
     except Exception as _x:                       # noqa: BLE001 -- never loses the mapping
         map_skip("process rules", _x)
+    # ... and so must a row whose command a content rule will judge.
+    try:
+        from ..rules_detections import keep_for_rules as _keep_content
+        _keep_content(ents)
+    except Exception as _x:                       # noqa: BLE001 -- never loses the mapping
+        map_skip("content rules", _x)
     return ents, rels

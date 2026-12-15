@@ -47,8 +47,8 @@ class Rule(unittest.TestCase):
 
     def test_one_account_on_two_workstations_is_medium(self):
         g = _graph(["WS1", "WS2"], [("account:domain:corp\\kobia", "CORP\\kobia", ["WS1", "WS2"])])
-        self.assertEqual(self.sev(g), {"Account 'CORP\\kobia' logged on interactively or ran processes "
-                                       "on 2 hosts": "medium"})
+        # no logon or process edge here: the title says only what was seen (2026-12-15 review)
+        self.assertEqual(self.sev(g), {"Account 'CORP\\kobia' seen on 2 hosts (0 with a logon or a process)": "medium"})
 
     def test_a_dc_name_alone_is_medium_a_first_rdp_to_a_dc_is_high(self):
         # A role or a name made every admin on every DC high (2026-12 audit).

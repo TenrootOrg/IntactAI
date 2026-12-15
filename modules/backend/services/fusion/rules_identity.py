@@ -13,7 +13,6 @@ not an indicator of anything and no title calls it malicious.
 from __future__ import annotations
 
 import bisect
-import traceback
 import ipaddress
 from collections import Counter, defaultdict, namedtuple
 from datetime import timedelta
@@ -92,7 +91,7 @@ def _logons(g) -> list:
         first = keys.to_utc_dt(rec.get("first"))
         last = keys.to_utc_dt(rec.get("last")) or first
         out.append(_L(acct, r.dst, host, user, status, _int(rec.get("logon_type")),
-                      str(a) if a else None, bool(a and a.is_global), ws.upper(), src,
+                      str(a) if a else None, bool(a and keys.classify_indicator(str(a)) == "ip"), ws.upper(), src,
                       str(rec.get("auth_package") or "").lower(),
                       str(rec.get("method") or "").lower(), max(1, _int(rec.get("n")) or 1),
                       first, last, bool(res)))
@@ -447,18 +446,20 @@ def _new_account_used(g, logs) -> None:
                 ls, ["T1136", "T1078"], ts=made))
 
 
-def derive(g, **_ctx) -> None:
+def derive(g, *, errs=None, **_ctx) -> None:
     """Add the identity findings to `g`. Each rule is independent: one failing does not
-    stop the others (the caller guards the whole pass as well)."""
+    stop the others, and is recorded in `errs` (the case's partial-analysis list)."""
+    from .correlate import _record_error
+    errs = [] if errs is None else errs
     logs = _logons(g)
     done: set = set()
-    for rule in (lambda: done.update(_spray(g, logs)),
-                 lambda: done.update(_brute(g, logs, done)),
-                 lambda: _public_remote(g, logs, done),
-                 lambda: _local_ntlm(g, logs),
-                 lambda: _new_credentials(g, logs),
-                 lambda: _new_account_used(g, logs)):
+    for name, rule in (("spray", lambda: done.update(_spray(g, logs))),
+                       ("brute force", lambda: done.update(_brute(g, logs, done))),
+                       ("public remote logon", lambda: _public_remote(g, logs, done)),
+                       ("local NTLM", lambda: _local_ntlm(g, logs)),
+                       ("NewCredentials", lambda: _new_credentials(g, logs)),
+                       ("new account used", lambda: _new_account_used(g, logs))):
         try:
             rule()
-        except Exception:                                     # noqa: BLE001
-            traceback.print_exc()
+        except Exception as e:                                # noqa: BLE001
+            _record_error(errs, f"rule pass rules_identity ({name}) failed", e)
