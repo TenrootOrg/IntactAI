@@ -67,9 +67,12 @@ class Mapper(unittest.TestCase):
                 win("bob", "DC1", 4624, 3, ip="10.1.1.8", at=5),
                 win("bob", "DC1", 4634, 3, ip="10.1.1.8", at=9)]
         ents, rels = map_agentic({WIN: rows}, run_id="r1")
-        auth = [r for r in rels if r.kind == "authenticated" and "logons" in r.attrs]
-        self.assertEqual(len(auth), 1)
-        self.assertEqual([x.get("event_id") for x in auth[0].attrs["logons"]], [4625, 4624, 4634])
+        # The list rides on the FIRST edge of this account+host (here the failure's
+        # failed_logon edge) and rules_identity reads both kinds; a logoff is no edge
+        # and no logon outcome, so it is not kept.
+        held = [r for r in rels if r.kind in ("authenticated", "failed_logon") and "logons" in r.attrs]
+        self.assertEqual(len(held), 1)
+        self.assertEqual([x.get("event_id") for x in held[0].attrs["logons"]], [4625, 4624])
 
     def test_ssh_failures_are_failed_logon_edges_not_use(self):
         ents, rels = map_agentic({SSH: [ssh("root", "LNX1", "Failed", "10.2.2.2", at=i)
