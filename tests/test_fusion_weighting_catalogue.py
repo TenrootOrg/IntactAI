@@ -61,7 +61,8 @@ class TheCatalogueIsSound(unittest.TestCase):
                 self.assertIn(w["check"], weighting.CHECKS, r["id"])
             if "severity" in t:
                 self.assertIn(t["severity"], LEVELS, r["id"])
-            self.assertTrue("anomaly" in t or "severity" in t, f"{r['id']}: then sets nothing")
+            self.assertTrue("anomaly" in t or "severity" in t or t.get("step_down"),
+                            f"{r['id']}: then sets nothing")
 
 
 class EveryExampleHolds(unittest.TestCase):
@@ -71,6 +72,8 @@ class EveryExampleHolds(unittest.TestCase):
             for ex in r["examples"]:
                 e = weighting.apply_entity(entity(ex), CAT)
                 self.assertEqual(e.severity, ex["expect"], f"{r['id']}: {ex}")
+                if "expect_title" in ex:
+                    self.assertEqual(e.attrs.get("title"), ex["expect_title"], r["id"])
                 n += 1
         self.assertGreater(n, 10)
 

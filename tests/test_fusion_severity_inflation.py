@@ -61,6 +61,9 @@ def evtx(rule, ts, cmd, h=1, crit=None, eid=4688):
             "Message": "A new process has been created.", **host(h)}
 
 
+B64_CMD = "y.exe -enc ZQBjAGgAbwAgAGgAaQA="          # "echo hi", UTF-16LE
+
+
 def hay(title, ts, details, h=1, level="high", rec=1, eid=1):
     return {"Title": title, "Level": level, "Channel": "Microsoft-Windows-Sysmon/Operational", "EID": eid,
             "Computer": f"WS{h:02d}", "Timestamp": ts, "RecordID": rec, "Details": details, **host(h)}
@@ -198,12 +201,14 @@ class Bursts(unittest.TestCase):                                           # B1-
     def test_a_straggler_does_not_dilute_a_tight_high_core(self):          # batch 6 item 1
         rows = self._rows()
         rows[1]["Level"] = "high"                         # its own row, inside the span
-        late = hay("Base64 Encoded Command", "2026-03-01T11:27:00Z", "Cmdline: y.exe", rec=150, level="medium")
+        # The command holds base64, as the rule's name says (claim-base64-not-in-command
+        # lowers a row whose command does not).
+        late = hay("Base64 Encoded Command", "2026-03-01T11:27:00Z", f"Cmdline: {B64_CMD}", rec=150, level="medium")
         (b,) = self._bursts(rows + [late])
         self.assertIn("Burst of 3 detections in 87 min", b.title)
         self.assertEqual("high", b.severity)
         # no high detection at all: medium, however tight
-        late = hay("Base64 Encoded Command", "2026-03-01T10:02:00Z", "Cmdline: y.exe", rec=150, level="medium")
+        late = hay("Base64 Encoded Command", "2026-03-01T10:02:00Z", f"Cmdline: {B64_CMD}", rec=150, level="medium")
         (b,) = self._bursts(self._rows() + [late])
         self.assertEqual("medium", b.severity)
 
