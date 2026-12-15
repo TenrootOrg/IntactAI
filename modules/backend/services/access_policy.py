@@ -376,6 +376,12 @@ POLICY = {
     "maintenance.download_velociraptor_tools": ADMIN,
     "maintenance.get_tools_config": ADMIN,
     "maintenance.get_velociraptor_tools_inventory": ADMIN,
+    # Nextron (routes/nextron_routes.py): what Velociraptor pushes to endpoints.
+    "nextron.nextron_status": ADMIN,
+    "nextron.nextron_thor_setup": ADMIN,
+    "nextron.nextron_thor_remove": ADMIN,
+    "nextron.nextron_sysmon_enable": ADMIN,
+    "nextron.nextron_sysmon_disable": ADMIN,
     "maintenance.refresh_yara_rulesets": ADMIN,
     "maintenance.yara_rulesets_status": ADMIN,
     # The purge empties Velociraptor, Elasticsearch and Timesketch through

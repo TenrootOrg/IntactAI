@@ -351,6 +351,41 @@ velociraptor:
       - Linux.Sys.Getcap
       - Linux.Users.RootUsers
 
+  # Nextron tools (services/nextron.py). Both stay out of every picker until
+  # Settings -> Velociraptor -> Nextron has their tool ready on this box: Intact
+  # ships neither THOR Lite nor Sysmon (their licences forbid redistribution).
+  # THOR runs as one long command that reports nothing until it ends, hence the
+  # 8.5 h timeout Nextron recommends and the same progress timeout for the
+  # offline collector (its default of 30 min would kill a normal scan).
+  - id: nextron_thor_lite_scan
+    name: "Velociraptor THOR Lite Scan (Nextron)"
+    description: "Nextron THOR Lite normal scan with the box's licence, Windows and Linux; several hours per endpoint. Findings go to Case Analysis."
+    is_default: true
+    settings:
+      hunt_expiry: 1440
+      timeout: 30000
+      progress_timeout: 30000
+      cpu_limit: 50
+      flow_max_rows: 10000000
+      flow_max_logs: 1000000
+      flow_max_upload_mb: 51200
+    artifacts:
+      - Generic.Scanner.ThorZIP
+
+  - id: nextron_sysmon_install
+    name: "Velociraptor Sysmon Install (Nextron config)"
+    description: "Installs Sysmon on Windows with Nextron's config, or reinstalls it when the config changed. Leaves an unchanged install alone."
+    is_default: true
+    settings:
+      hunt_expiry: 720
+      timeout: 600
+      cpu_limit: 50
+      flow_max_rows: 1000000
+      flow_max_logs: 1000000
+      flow_max_upload_mb: 100
+    artifacts:
+      - Windows.Sysinternals.SysmonInstall
+
 # ============================================================================
 # Timesketch Blueprints
 # ============================================================================

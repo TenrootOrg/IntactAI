@@ -108,10 +108,13 @@ class Findings(unittest.TestCase):
 
 
 class NotShipped(unittest.TestCase):
-    def test_no_blueprint_runs_it(self):
+    # Intact ships no THOR. Only the Nextron blueprint runs it, and that one stays
+    # hidden until the operator's own licence built the tool (services/nextron.py).
+    def test_only_the_licence_gated_blueprint_runs_it(self):
         with open(os.path.join(_ROOT, "modules/backend/config/default_blueprints.yaml"), encoding="utf-8") as fh:
             blueprints = yaml.safe_load(fh)["velociraptor"]
-        self.assertEqual([b["id"] for b in blueprints if "Generic.Scanner.ThorZIP" in b["artifacts"]], [])
+        self.assertEqual([b["id"] for b in blueprints if "Generic.Scanner.ThorZIP" in b["artifacts"]],
+                         ["nextron_thor_lite_scan"])
 
 
 if __name__ == "__main__":

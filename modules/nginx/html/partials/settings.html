@@ -2595,6 +2595,61 @@
                         </template>
                     </div>
 
+                    <!-- Nextron: THOR Lite and Sysmon for endpoints (js/components/security-panel.js nextronCard,
+                         services/nextron.py). Intact ships neither: the box downloads them, or on an air-gapped
+                         box the operator uploads them as downloaded from Nextron and Microsoft. -->
+                    <div x-show="settingsTab === 'velociraptor' && $store.services.has('velociraptor')" data-needs="settings"
+                         x-data="nextronCard()" x-transition id="nextron-tools" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
+                        <h3 class="text-lg font-semibold text-white mb-1">Nextron: THOR Lite and Sysmon</h3>
+                        <p class="text-xs text-gray-500 mb-4" x-text="st ? (st.online ? 'This box is online: it downloads THOR Lite and Sysmon from Nextron and Microsoft itself.' : 'This box has no internet: upload the packages as downloaded from Nextron and Microsoft.') : 'Loading…'"></p>
+                        <p x-show="msg" class="text-sm mb-3" :class="msgOk ? 'text-green-400' : 'text-red-400'" x-text="msg"></p>
+
+                        <template x-if="st">
+                        <div class="space-y-4">
+                            <!-- THOR Lite -->
+                            <div class="p-3 bg-gray-900 rounded-lg border border-gray-700">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-white font-medium">THOR Lite scan</span>
+                                    <span class="text-sm" :class="stateClass(st.thor)" x-text="stateText(st.thor)"></span>
+                                </div>
+                                <p class="text-xs text-gray-400 mt-1">Upload your THOR Lite licence (.lic) from Nextron. The box builds the package for Windows and Linux with it, and the blueprint "Velociraptor THOR Lite Scan (Nextron)" appears in Hunt, Collection and Offline Collector.</p>
+                                <p x-show="st.thor.licence_name" class="text-xs text-gray-300 mt-1" x-text="'Licence: ' + st.thor.licence_name + (st.thor.licence_at ? ' (uploaded ' + new Date(st.thor.licence_at * 1000).toLocaleString() + ')' : '')"></p>
+                                <p x-show="st.thor.error" class="text-xs text-red-400 mt-1" x-text="st.thor.error"></p>
+                                <label class="block text-xs text-gray-400 mt-3">Licence file (.lic)</label>
+                                <input type="file" accept=".lic" x-ref="lic" aria-label="THOR Lite licence file" class="text-sm text-gray-300 block">
+                                <label class="block text-xs text-gray-400 mt-3" x-text="st.online ? 'THOR Lite packages: optional, only if this box cannot reach Nextron (Windows and/or Linux .zip, unchanged)' : 'THOR Lite packages (Windows and/or Linux .zip, as downloaded from Nextron, unchanged)'"></label>
+                                <input type="file" accept=".zip" multiple x-ref="thorPkg" aria-label="THOR Lite packages" class="text-sm text-gray-300 block">
+                                <div class="flex gap-2 mt-3">
+                                    <button @click="setupThor()" :disabled="busy || st.thor.state === 'building'"
+                                            class="bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50"
+                                            x-text="st.thor.licence ? (st.online ? 'Save and refresh THOR Lite' : 'Save and rebuild') : 'Upload and set up'"></button>
+                                    <button x-show="st.thor.licence" @click="removeThor()" :disabled="busy"
+                                            class="bg-gray-700 hover:bg-red-600 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50">Remove</button>
+                                </div>
+                            </div>
+
+                            <!-- Sysmon -->
+                            <div class="p-3 bg-gray-900 rounded-lg border border-gray-700">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-white font-medium">Sysmon with the Nextron config</span>
+                                    <span class="text-sm" :class="stateClass(st.sysmon)" x-text="st.sysmon.enabled === false ? 'Off' : stateText(st.sysmon)"></span>
+                                </div>
+                                <p class="text-xs text-gray-400 mt-1">No licence needed. When on, the blueprint "Velociraptor Sysmon Install (Nextron config)" appears: it installs Sysmon on Windows endpoints, which gives Hayabusa and Case Analysis far more to read.</p>
+                                <p x-show="st.sysmon.error" class="text-xs text-red-400 mt-1" x-text="st.sysmon.error"></p>
+                                <label class="block text-xs text-gray-400 mt-3" x-text="st.online ? 'Sysmon.zip: optional, only if this box cannot reach Microsoft' : 'Sysmon.zip (as downloaded from Microsoft)'"></label>
+                                <input type="file" accept=".zip" x-ref="sysmonZip" aria-label="Sysmon.zip" class="text-sm text-gray-300 block">
+                                <div class="flex gap-2 mt-3">
+                                    <button @click="enableSysmon()" :disabled="busy || st.sysmon.state === 'building'"
+                                            class="bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50"
+                                            x-text="st.sysmon.ready ? 'Refresh Sysmon' : 'Turn on'"></button>
+                                    <button x-show="st.sysmon.enabled" @click="disableSysmon()" :disabled="busy"
+                                            class="bg-gray-700 hover:bg-red-600 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50">Turn off</button>
+                                </div>
+                            </div>
+                        </div>
+                        </template>
+                    </div>
+
                     <!-- Cloud Tab -->
                     <div x-show="settingsTab === 'cloud' && ($store.services.has('aws_sigma') || $store.services.has('o365rc'))"
                          x-effect="$store.settings.normalizeCloudProvider()"

@@ -49,6 +49,7 @@ from routes import (
     case_bp,
     security_bp,
     api_tokens_bp,
+    nextron_bp,
 )
 
 # Import initialization services
@@ -128,6 +129,7 @@ app.register_blueprint(memory_bp)
 app.register_blueprint(case_bp)
 app.register_blueprint(security_bp)
 app.register_blueprint(api_tokens_bp)
+app.register_blueprint(nextron_bp)
 
 # Audit entries out to the customer's syslog server, and the security alerts
 # raised from them (Settings -> Security). Both are audit sinks; install() is

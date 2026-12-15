@@ -277,6 +277,11 @@ def artifacts_for_os(os_type, configured=None):
         return True
 
     kept = [a for a in configured if _applies(a)]
+    # A blueprint made only of cross-platform Generic.* artifacts (THOR Lite:
+    # Generic.Scanner.ThorZIP) is native on every OS. Without this it fell back
+    # to the Windows triage set and the THOR collector held no THOR at all.
+    if kept and all(a.startswith("Generic.") for a in configured):
+        return kept
     if not any(a.startswith(prefix) for a in kept):
         # No OS-native artifact survived -> use the curated OS triage set.
         return list(ARTIFACTS_BY_OS.get(os_type, configured))

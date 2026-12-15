@@ -28,8 +28,10 @@ from routes.memory_routes import memory_bp
 from routes.case_routes import case_bp
 from routes.security_routes import security_bp
 from routes.api_token_routes import api_tokens_bp
+from routes.nextron_routes import nextron_bp
 
 __all__ = [
+    'nextron_bp',
     'auth_bp',
     'users_bp',
     'case_bp',

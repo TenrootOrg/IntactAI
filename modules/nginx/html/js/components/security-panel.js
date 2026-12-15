@@ -193,6 +193,78 @@
     };
   };
 
+  // Settings -> Velociraptor -> Nextron (routes/nextron_routes.py). Builds run on
+  // the server in the background; while one is running the card polls status.
+  window.nextronCard = function () {
+    return {
+      st: null, busy: false, msg: '', msgOk: true, timer: null, watching: false,
+
+      init() {
+        const acc = window.IntactAccess;
+        if (!acc) return this.load();
+        acc.ready.then(s => { if (isAdmin(s)) this.load(); });
+      },
+
+      async load() {
+        try {
+          const r = await api('/api/nextron/status');
+          if (!r.ok) return this.say(r.d.message || ('Could not load the Nextron status (error ' + r.status + ').'), false);
+          this.st = r.d;
+          const building = [r.d.thor, r.d.sysmon].some(p => p && p.state === 'building');
+          clearTimeout(this.timer);
+          if (building) this.timer = setTimeout(() => this.load(), 3000);
+          // The "Building…" note is stale once the build ends; its result shows in the box.
+          else if (this.watching) { this.watching = false; this.say('', true); }
+        } catch (e) { this.say('Could not reach the backend.', false); }
+      },
+
+      stateText(p) {
+        if (!p || !p.state) return 'Not set up';
+        if (p.state === 'building') return 'Preparing…';
+        if (p.state === 'error') return 'Failed';
+        return 'Ready' + (p.version ? ' · v' + p.version : '');
+      },
+      stateClass(p) {
+        const s = p && p.state;
+        return s === 'ready' ? 'text-green-400' : s === 'error' ? 'text-red-400' : s === 'building' ? 'text-yellow-400' : 'text-gray-400';
+      },
+      say(text, ok) { this.msg = text; this.msgOk = ok; },
+
+      async send(url, method, form) {
+        this.busy = true; this.say('', true);
+        try {
+          const r = await fetch(url, { method, credentials: 'same-origin', body: form });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok) this.say(d.message || ('Error ' + r.status), false);
+          else { if (d.message) this.say(d.message, true); this.watching = r.status === 202; }
+        } catch (e) { this.say('Could not reach the backend.', false); }
+        for (const ref of ['lic', 'thorPkg', 'sysmonZip']) if (this.$refs[ref]) this.$refs[ref].value = '';
+        this.busy = false;
+        this.load();
+      },
+
+      setupThor() {
+        const f = new FormData();
+        const lic = this.$refs.lic && this.$refs.lic.files[0];
+        if (lic) f.append('licence', lic);
+        for (const p of ((this.$refs.thorPkg && this.$refs.thorPkg.files) || [])) f.append('package', p);
+        if (!lic && !this.st.thor.licence) return this.say('Choose the THOR Lite licence file (.lic) first.', false);
+        return this.send('/api/nextron/thor', 'POST', f);
+      },
+      removeThor() {
+        if (!confirm('Remove the THOR Lite licence and package from this box?')) return;
+        return this.send('/api/nextron/thor', 'DELETE');
+      },
+      enableSysmon() {
+        const f = new FormData();
+        const z = this.$refs.sysmonZip && this.$refs.sysmonZip.files[0];
+        if (z) f.append('sysmon_zip', z);
+        return this.send('/api/nextron/sysmon', 'POST', f);
+      },
+      disableSysmon() { return this.send('/api/nextron/sysmon', 'DELETE'); },
+    };
+  };
+
   window.securityBanner = function () {
     return {
       count: 0, allowed: false,

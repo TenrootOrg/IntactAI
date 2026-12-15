@@ -214,6 +214,13 @@ jobs:
         run: |
           python3 scripts/ci/check_timesketch_provider_drift.py --github || true
 
+      # Same kind of heads-up: which THOR Lite and Sysmon the boxes will
+      # download, and whether the pinned Nextron Sysmon config is behind.
+      - name: Check the Nextron tools (THOR Lite, Sysmon config)
+        continue-on-error: true
+        run: |
+          python3 scripts/ci/check_nextron_versions.py --github || true
+
   # ----------------------------------------------------------- build-image
   build-image:
     needs: resolve
