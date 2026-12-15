@@ -214,8 +214,11 @@ document.addEventListener('alpine:init', () => {
             try {
                 const qs = new URLSearchParams({ url, kind: off.provider || 'ollama' });
                 // The key in a header, never the URL: query strings land in nginx's access log.
+                // Percent-encoded: after a Save the field holds the mask ("••••1234"), and a
+                // browser refuses a non-Latin-1 header value outright, so the list was never
+                // asked (2026-12-15). The backend decodes it; the mask means "the saved key".
                 const headers = (off.provider === 'openai-compatible' && off.api_key)
-                    ? { 'X-LLM-Api-Key': off.api_key } : {};
+                    ? { 'X-LLM-Api-Key': encodeURIComponent(off.api_key) } : {};
                 const r = await fetch('/api/config/ollama/models?' + qs.toString(), { headers });
                 const d = await r.json();
                 if (d && d.ok) {

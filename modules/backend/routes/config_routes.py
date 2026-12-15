@@ -566,7 +566,9 @@ def get_ollama_models():
     from services.llm_catalogs.ollama import list_models, OllamaListError
     url = (request.args.get('url') or '').strip()
     kind = (request.args.get('kind') or 'ollama').strip()
-    api_key = (request.headers.get('X-LLM-Api-Key') or request.args.get('api_key') or '').strip()
+    from urllib.parse import unquote
+    # The page percent-encodes the header (a masked key's bullets are not Latin-1).
+    api_key = (unquote(request.headers.get('X-LLM-Api-Key') or '') or request.args.get('api_key') or '').strip()
     if api_key.startswith(_API_KEY_MASK_PREFIX):
         api_key = ((_load_config().get('agentic') or {}).get('offline_llm') or {}).get('api_key') or ''
     try:

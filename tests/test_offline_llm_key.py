@@ -70,7 +70,8 @@ class Page(unittest.TestCase):
         self.assertIn('x-model="$store.settings.config.agentic.offline_llm.api_key"', html)
         js = open(os.path.join(ROOT, "modules/nginx/html/js/stores/settings.js"), encoding="utf-8").read()
         body = js[js.index("async loadOfflineModels()"):js.index("async testLlmConnection()")]
-        self.assertIn("'X-LLM-Api-Key'", body)
+        self.assertIn("'X-LLM-Api-Key': encodeURIComponent(off.api_key)", body,
+                      "a masked key (bullets) must be encoded or the browser refuses the header")
         self.assertNotIn("qs.set('api_key'", body, "the key must not go in the URL")
 
 
@@ -109,10 +110,12 @@ class Routes(unittest.TestCase):
             return [{"id": "m"}]
         with mock.patch.object(ollama, "list_models", side_effect=fake):
             q = "/api/config/ollama/models?url=http://litellm:4000/v1&kind=openai-compatible"
+            from urllib.parse import quote
             self.c.get(q, headers={"X-LLM-Api-Key": "sk-typed"})
-            self.c.get(q, headers={"X-LLM-Api-Key": "••••••••abcd"})
+            self.c.get(q, headers={"X-LLM-Api-Key": quote("••••••••abcd", safe="")})  # as the page sends it
+            self.c.get(q, headers={"X-LLM-Api-Key": quote("sk-a/b+c%d", safe="")})
             self.c.get(q)
-        self.assertEqual(["sk-typed", KEY, None], seen)
+        self.assertEqual(["sk-typed", KEY, "sk-a/b+c%d", None], seen)
 
     def test_connection_test_uses_the_saved_key_for_a_masked_one(self):
         sent = []
