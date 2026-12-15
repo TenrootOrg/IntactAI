@@ -120,11 +120,23 @@ def _relations(graph):
     # Every logon group, through the reader correlate's account rule and rules_identity
     # use: the edge's own attrs are only its last row. A failure or a logoff is not a
     # logon; "3" and 3 are both a network logon.
-    for r, a in correlate.logon_groups(rels):
+    groups = list(correlate.logon_groups(rels))
+    # A Kerberos network logon records no workstation name, only the address, so it never
+    # linked a step (2026-12-15 review). The address names a case host when the logons that
+    # carry both name it and only it; an address two hosts used (DHCP, NAT) names nobody.
+    from .rules_identity import _addr          # loopback and '-' are no address
+    by_ip = defaultdict(set)
+    for _r, a in groups:
+        if a.get("workstation") and (ip := _addr(a.get("src_ip"))) \
+                and (h := by_name.get(keys.norm_host(a["workstation"])[:15])):
+            by_ip[ip].add(h)
+    for r, a in groups:
         if r.dst.startswith("asset:") and (u := _user(r.src)) \
                 and str(a.get("logon_type")) in ("3", "10") \
                 and keys.event_id_int(a.get("event_id")) not in keys.FAILED_LOGON_EIDS | keys.LOGOFF_EIDS:
             src = by_name.get(keys.norm_host(a.get("workstation"))[:15]) if a.get("workstation") else None
+            ips = by_ip.get(_addr(a.get("src_ip")), ())
+            src = src or (next(iter(ips)) if len(ips) == 1 else None)
             for t in {_hour(a.get("first"))[2], _hour(a.get("last"))[2]} - {None}:
                 logons[u][r.dst].append((t, src))
     for hosts in logons.values():

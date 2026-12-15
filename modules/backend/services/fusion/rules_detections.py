@@ -542,11 +542,40 @@ def _cred_dump_rule(g) -> None:
               new_id=_fid("mr3", asset_id, what, key), ts=first, idx=idx)
 
 
-def derive(g, **_ctx) -> None:
-    """Every rule here, each on its own: one failing never takes the others down."""
+# A superset of what MR-1..MR-3 can match: their words, or a blob _expand decodes. Matched
+# on lowered text: one case-sensitive pass is ~3x faster than the (?i) patterns one by one.
+_HINT = re.compile(r"vssadmin|shadowcopy|wbadmin|bcdedit|comsvcs|procdump|ntdsutil"
+                   r"|\breg(?:\.exe)?[\"']?\s+(?:save|export)|frombase64string|"
+                   + _FETCH.pattern.removeprefix("(?i)") + "|" + _ENC_ARG.pattern.removeprefix("(?i)"))
+
+
+def keep_for_rules(ents) -> None:
+    """Mapper time: a row its source rated below the floor still reaches these rules when
+    its command does what they look for. An "IN DEVELOPMENT" Evtx rule scores 0, so an
+    encoded download-and-execute under it was dropped at ingest and never decoded
+    (2026-12-15 review). Text only in a comment or a printed string is not kept."""
+    for e in ents:
+        if e.type != "event" or (e.anomaly or 0) >= 10:
+            continue
+        a = e.attrs or {}
+        raw = " ".join(str(v) for v in [a.get(k) for k in ("ev_cmdline", "command", "cmdline", "details")]
+                       + [x.get("text") for x in a.get("variants") or [] if isinstance(x, dict)] if v)
+        # Every row of a big Evtx collection comes through here: a cheap look for a word
+        # one of the rules needs (or a blob they decode) before the full reading.
+        if raw and _HINT.search(raw.lower()):
+            dx = download_exec(e)
+            if (dx and dx[2]) or recovery_hits(e) or cred_dump_hits(e):
+                e.anomaly = 10
+                e.severity = sev.max_level(e.severity, sev.from_anomaly(10))
+
+
+def derive(g, *, errs=None, **_ctx) -> None:
+    """Every rule here, each on its own: one failing never takes the others down, and is
+    recorded in `errs` (the case's partial-analysis list)."""
+    from .correlate import _record_error
+    errs = [] if errs is None else errs
     for rule in (_download_exec_rule, _recovery_rule, _cred_dump_rule):
         try:
             rule(g)
-        except Exception:                               # noqa: BLE001
-            import traceback
-            traceback.print_exc()
+        except Exception as e:                          # noqa: BLE001
+            _record_error(errs, f"rule pass rules_detections ({rule.__name__}) failed", e)
