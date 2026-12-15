@@ -487,9 +487,6 @@ def _stamp_finding_watermarks(g: FusionGraph) -> None:
             f.occ_count = max(1, len(f.entity_ids or []))
 
 
-_LOWERED_ROW_IDS = 25
-
-
 def _lowered_rows(g: FusionGraph) -> None:
     """One low row per rule that lowered detections below medium, so what a rule
     explained away is one click away instead of gone (the "lowered" flag, set at
@@ -515,7 +512,7 @@ def _lowered_rows(g: FusionGraph) -> None:
             summary=(f"{n} detection(s), up to {w.get('from') or '?'}, were lowered below medium by "
                      f"rule '{rule}': {w.get('reason') or 'no reason given'}. Listed so they can be "
                      f"reviewed: a rule explains a shape, it does not prove each row benign."),
-            entity_ids=[e.id for e in ents[:_LOWERED_ROW_IDS]], asset_ids=hosts,
+            entity_ids=[e.id for e in ents], asset_ids=hosts,
             sources=sorted({s for e in ents for s in e.sources}),
             evidence=[x for e in ents[:3] for x in e.evidence[:1]],
             ts=times[0] if times else None, kind="derived", occ_count=n,
@@ -2527,7 +2524,7 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -
                 severity=top.severity, confidence="medium",
                 summary=f"Hayabusa/SIGMA rule '{title}' matched {n:,}× on {host}"
                         f"{(' (' + ', '.join(chans) + ')') if chans else ''}.",
-                entity_ids=[e.id for e in evs[:25]], asset_ids=[asset_id],
+                entity_ids=[e.id for e in evs], asset_ids=[asset_id],
                 sources=top.sources, evidence=list(top.evidence), mitre=[],
                 ts=first, kind="single", occ_count=n, occ_latest=latest))
             _sigma_rows.add(_sid)
@@ -2612,7 +2609,7 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -
                               (f"A binary the detection set names as an attacker tool "
                                f"(SHA256 {extra[:16]}…), under its own name on {host}: "))
                              + "; ".join(paths[:6]) + ("…" if len(paths) > 6 else "") + "." + why),
-                    entity_ids=[e.id for e in evs[:25]], asset_ids=[asset_id],
+                    entity_ids=[e.id for e in evs], asset_ids=[asset_id],
                     sources=sorted({s for e in evs for s in e.sources}),
                     evidence=[x for e in evs[:6] for x in e.evidence[:1]], mitre=["T1036.003"],
                     ts=first, kind="single", occ_count=len(evs), occ_latest=latest))
@@ -2643,7 +2640,7 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -
                 title=rtitle,
                 severity=top.severity, confidence="medium",
                 summary=summary,
-                entity_ids=[e.id for e in eps[:25]], asset_ids=[asset_id],
+                entity_ids=[e.id for e in eps], asset_ids=[asset_id],
                 sources=top.sources, evidence=list(top.evidence),
                 # ids a mapper read off the detection itself (THOR's rule tags)
                 mitre=list(dict.fromkeys(t for e in eps for t in ((e.attrs or {}).get("mitre") or []))),
@@ -3138,11 +3135,8 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
             for t in f.mitre or []:
                 if t not in mitre:
                     mitre.append(t)
-        ents = []
-        for f in fs:
-            for eid in f.entity_ids:
-                if eid not in ents:
-                    ents.append(eid)
+        # in order, once each; a list lookup per id was quadratic now rows keep every member
+        ents = list(dict.fromkeys(eid for f in fs for eid in f.entity_ids))
         # STABLE id: the host, its recorded name and the group's FIRST member. It
         # used to hash every member id, so a group that gained a member got a new id
         # and the analyst's verdict silently matched nothing (a False-positive on
@@ -3357,9 +3351,7 @@ def _fold_routines(groups: dict, name_of, host_of, start_of=None) -> tuple:
             bucket = next(b for b in (2, 5, 10, 50, 10**9) if per_run <= b)
             name, host = name_of(key, first), host_of(key, first)
             latest = max((f.occ_latest or f.ts for f in routine), key=lambda x: keys.to_utc_dt(x) or x)
-            ents: list = []
-            for f in routine:
-                ents += [e for e in f.entity_ids if e not in ents]
+            ents = list(dict.fromkeys(e for f in routine for e in f.entity_ids))
             unit = "days" if per == "daily" else "weeks"
             loudest = max(routine, key=lambda f: sev.rank(f.severity))
             r_sev, r_by, r_note = _judge_routine(t0, start_of(routine) if start_of else None, per,
@@ -3476,9 +3468,7 @@ def _fold_maintenance(g: FusionGraph, params: dict | None = None) -> int:
         same = [f for f, s in zip(eps, sigs) if s == common]
         host = first.title.rsplit(" on ", 1)[1] if " on " in first.title else ""
         latest = max((f.occ_latest or f.ts for f in same), key=lambda x: keys.to_utc_dt(x) or x)
-        ents: list = []
-        for f in same:
-            ents += [e for e in f.entity_ids if e not in ents]
+        ents = list(dict.fromkeys(e for f in same for e in f.entity_ids))
         hits = sum(int(f.occ_count or 1) for f in same)
         new.append(Finding(
             id=same[0].id,
@@ -3717,9 +3707,7 @@ def _routine_on_host(g: FusionGraph, params: dict | None = None) -> int:
         hits = sum(int(f.occ_count or 1) for f in rows)
         # EVERY member event, here and in each fold: a cap of 50 left an attack event that
         # was folded into a routine in no row at all (2026-12-15 review).
-        ents: list = []
-        for f in rows:
-            ents += [e for e in f.entity_ids if e not in ents]
+        ents = list(dict.fromkeys(e for f in rows for e in f.entity_ids))
         new.append(Finding(
             id=first.id,
             title=f"{name} (recurring, {len(days)} days) on {host}" if host else f"{name} (recurring, {len(days)} days)",
@@ -4098,7 +4086,9 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
                         f"{(' (' + ', '.join(chans) + ')') if chans else ''} — a medium-severity "
                         f"technique detection, shown on its own (not part of a coordinated burst)."
                         + (f" The same record(s) also matched: {'; '.join(also)}." if also else ""),
-                entity_ids=[e.id for e in evs[:25]], asset_ids=[asset_id],
+                # EVERY event of the episode, as on every row: the first 25 left ~1,300 medium
+                # detections of a big case in no finding (2026-12-15); the panel shows the first 200.
+                entity_ids=[e.id for e in evs], asset_ids=[asset_id],
                 sources=top.sources, evidence=list(top.evidence), mitre=[],
                 ts=first, kind="single", occ_count=n, occ_latest=latest))
             if _in_baseline(title, evs, base_titles, base_sigs):
@@ -4377,7 +4367,7 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
                     + ("…" if len(titles) > 8 else "") + "."
                     + (f" During this burst, with rows of their own: {'; '.join(during[:6])}"
                        + ("…" if len(during) > 6 else "") + "." if during else ""),
-            entity_ids=[e.id for e in evs[:25]], asset_ids=[asset_id],
+            entity_ids=[e.id for e in evs], asset_ids=[asset_id],
             sources=sorted({s for e in evs for s in (e.sources or [])}) or ["agentic"],
             evidence=list(evs[0].evidence),
             mitre=sorted(techs), ts=ts_all[0] if ts_all else None,
@@ -4422,9 +4412,7 @@ def _fold_fleet_bursts(g: FusionGraph, made: list) -> None:
             span = _span_label((t1 - t0).total_seconds())
             lead = top.title.split(" — ", 1)[1].rsplit(" on ", 1)[0] if " — " in top.title else ""
             names = ", ".join(_host_label(g, a) for a in hosts[:8]) + ("…" if len(hosts) > 8 else "")
-            ents: list = []
-            for f in cl:
-                ents += [e for e in f.entity_ids if e not in ents]
+            ents = list(dict.fromkeys(e for f in cl for e in f.entity_ids))
             new.append(Finding(
                 id=_fid("coordfleet", "|".join(comp), cl[0].ts),
                 title=f"Burst of {len(comp)} detections on {len(hosts)} hosts within {span} — {lead}",
@@ -4850,7 +4838,7 @@ def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
                 summary=(f"{grp['name']} (a remote-access tool by the detection's own classification) "
                          f"{did} on {host}: {len(evs)} record(s), "
                          f"first {evs[0].first_seen or '?'}, last {last or '?'}, from {where}.{why}"),
-                entity_ids=[e.id for e in evs[:25]], asset_ids=[h],
+                entity_ids=[e.id for e in evs], asset_ids=[h],
                 sources=sorted({s for e in evs for s in e.sources}),
                 evidence=[x for e in evs[:3] for x in e.evidence[:1]], mitre=["T1219"],
                 ts=evs[0].first_seen, kind="derived", occ_count=len(evs), occ_latest=last,
@@ -4871,7 +4859,7 @@ def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
                          "confirm it is the organisation's, and who can use it."
                          + (f" Started with a remote-control flag on {', '.join(ctl[:5])}: check who was "
                             "controlled from there." if ctl else "")),
-                entity_ids=[e.id for e in evs[:25]], asset_ids=hs,
+                entity_ids=[e.id for e in evs], asset_ids=hs,
                 sources=sorted({s for e in evs for s in e.sources}),
                 evidence=[x for e in evs[:3] for x in e.evidence[:1]], mitre=["T1219"],
                 ts=evs[0].first_seen, kind="cross_host", occ_count=len(evs)))
@@ -4888,7 +4876,7 @@ def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
                          f"{src} on {len(hs)} hosts: {', '.join(_host_label(g, h) for h in hs[:10])}"
                          f"{' and more' if len(hs) > 10 else ''}. {src} shows the file was there; no process "
                          "start or Prefetch on these hosts shows it ran. Confirm it is the organisation's tool."),
-                entity_ids=[e.id for e in evs[:25]], asset_ids=hs,
+                entity_ids=[e.id for e in evs], asset_ids=hs,
                 sources=sorted({s for e in evs for s in e.sources}),
                 evidence=[x for e in evs[:3] for x in e.evidence[:1]], mitre=["T1219"],
                 ts=evs[0].first_seen, kind="cross_host", occ_count=len(evs)))

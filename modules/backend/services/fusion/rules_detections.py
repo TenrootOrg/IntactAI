@@ -337,7 +337,7 @@ def _show(g, ents, *, prefix, severity, mitre, note, new_title, new_id, ts, idx=
     asset = sorted({a for e in rest for a in _assets_of(e)})
     g.add_finding(Finding(
         id=new_id, title=new_title, severity=severity, confidence="medium",
-        summary=note, entity_ids=[e.id for e in rest[:25]], asset_ids=asset,
+        summary=note, entity_ids=[e.id for e in rest], asset_ids=asset,
         sources=sorted({s for e in rest for s in e.sources}),
         evidence=[x for e in rest[:6] for x in e.evidence[:1]], mitre=mitre,
         ts=ts, kind="derived"))

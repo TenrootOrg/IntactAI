@@ -450,7 +450,7 @@ def derive(g, *, baseline=None, errs=None, **_ctx) -> None:
                                 if common else
                                 f" {', '.join(shared[:3])} is reached from many hosts: a shared service."
                                 if shared else "")),
-                    entity_ids=[e.id] + [p[2].id for p in per[:10]], asset_ids=asset, sources=e.sources,
+                    entity_ids=[e.id] + [p[2].id for p in per], asset_ids=asset, sources=e.sources,
                     evidence=list(e.evidence), mitre=["T1218", "T1071"] if _base(name) in _LOLBINS else ["T1071"],
                     ts=e.first_seen, kind="derived"), about=e.id)
 

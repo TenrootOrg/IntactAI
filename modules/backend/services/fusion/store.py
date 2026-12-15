@@ -7240,8 +7240,8 @@ def get_finding_detail(case_id, finding_id) -> dict | None:
     """On-demand detail for ONE timeline finding — fetched only when a row is clicked,
     so the timeline table itself stays lean. Returns the finding plus its per-occurrence
     events (timestamp, matched fields, raw 'details', source-artifact row) pulled from
-    the already-fused graph — no extra collection read. entity_ids are capped per finding,
-    so `shown_occurrences` may be < `occ_count` for very high-volume rules."""
+    the already-fused graph — no extra collection read. A row keeps every member id; the
+    panel shows the first 200, so `shown_occurrences` may be < `occ_count`."""
     d = get_case(case_id)
     if not d:
         return None
