@@ -299,13 +299,17 @@ class TusUploader {
         fetch('/api/upload-direct', { method: 'POST', headers: hdrs, credentials: 'same-origin' })
             .then(r => r.json().catch(() => ({})).then(d => ({ r, d })))
             .then(({ r, d }) => {
-                if (r.ok) { xhr.send(file); return; }
+                if (r.ok) {
+                    xhr.send(file);
+                    // Only now: the server said yes (C-074, callers left the page before).
+                    if (this.systemGuard && window.ActiveCase && window.ActiveCase.warnIfDefault) window.ActiveCase.warnIfDefault();
+                    this.onAccepted();
+                    return;
+                }
                 done();
                 this.onError(new Error(d.error || d.message || ('Upload refused (HTTP ' + r.status + ')')));
             })
             .catch(() => { done(); this.onError(new Error('Could not reach the server: try again.')); });
-        if (this.systemGuard && window.ActiveCase && window.ActiveCase.warnIfDefault) window.ActiveCase.warnIfDefault();
-        this.onAccepted();
         return xhr;
     }
 

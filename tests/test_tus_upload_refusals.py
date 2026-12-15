@@ -24,7 +24,8 @@ eval(fs.readFileSync(process.argv[1], 'utf8') + ';global.TusUploader = TusUpload
 const res = (status, body) => ({ getStatus: () => status, getBody: () => body });
 const err = (status, body) => ({ message: 'tus: unexpected response while creating upload', originalResponse: res(status, body) });
 const out = { errors: [], accepted: 0 };
-const u = new TusUploader({ systemGuard: false, onError: e => out.errors.push(e.message), onAccepted: () => out.accepted++ });
+// tus is the upgrade package's path now; every other purpose is one request (DIRECT below).
+const u = new TusUploader({ purpose: 'upgrade_package', systemGuard: false, onError: e => out.errors.push(e.message), onAccepted: () => out.accepted++ });
 u.upload({ name: 'x.txt', type: 'text/plain' });
 out.retry = {};
 for (const s of [0, 400, 413, 409, 423, 500, 502]) out.retry[s] = opts.onShouldRetry(s ? err(s, '') : { message: 'network' }, 0, {});
@@ -53,6 +54,42 @@ class TusRefusals(unittest.TestCase):
 
     def test_accepted_fires_when_the_server_took_it(self):
         self.assertEqual(self.out["accepted"], 1)
+
+
+DIRECT = r"""
+const fs = require('fs');
+global.window = global;
+global.location = { replace() {} };
+global.crypto = require('crypto').webcrypto;
+global.btoa = s => Buffer.from(s, 'binary').toString('base64');
+const sent = [];
+global.XMLHttpRequest = class { constructor() { this.upload = {}; } open(m, u) { this.url = u; }
+  setRequestHeader() {} send(b) { sent.push(b); } abort() {} };
+global.fetch = (url, o) => Promise.resolve({ ok: false, status: 400,
+  json: () => Promise.resolve({ error: 'Memory images must be one of: .raw, .zip' }) });
+eval(fs.readFileSync(process.argv[1], 'utf8') + ';global.TusUploader = TusUploader;');
+const out = { errors: [], accepted: 0 };
+const u = new TusUploader({ purpose: 'memory', systemGuard: false,
+  onError: e => out.errors.push(e.message), onAccepted: () => out.accepted++ });
+u.upload({ name: 'x.txt', type: 'text/plain', size: 3 });
+setTimeout(() => { out.sent = sent.length; console.log(JSON.stringify(out)); }, 50);
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class DirectRefusals(unittest.TestCase):
+    """The one-shot path asks first with no body (X-Upload-Check): a refusal arrives
+    with its reason and the file is never sent (a refusal answered mid-body reaches the
+    browser as a dropped connection)."""
+    def setUp(self):
+        p = subprocess.run(["node", "-e", DIRECT, UPLOAD_JS], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.out = __import__("json").loads(p.stdout.strip().splitlines()[-1])
+
+    def test_the_reason_is_shown_and_nothing_is_sent(self):
+        self.assertEqual(self.out["errors"], ["Memory images must be one of: .raw, .zip"])
+        self.assertEqual(self.out["sent"], 0)
+        self.assertEqual(self.out["accepted"], 0)     # not "accepted" before the server said yes
 
 
 if __name__ == "__main__":

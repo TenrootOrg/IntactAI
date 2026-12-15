@@ -260,8 +260,13 @@ class TestStopReachesTheUploadItself(unittest.TestCase):
         """abort(true) makes tus DELETE the upload, which fires tusd's
         post-terminate hook and reclaims the partial file. Without the flag the
         bytes already sent sit on the upload volume for ever."""
-        blk = self.JS[self.JS.index("    abort() {"):][:600]
+        js = self.JS[self.JS.index("    abort() {"):]
+        blk = js[:js.index("\n    }\n")]          # the whole abort() body
         self.assertIn("this.currentUpload.abort(true)", blk)
+        # The one-shot path (every purpose but the upgrade package) has no tus
+        # upload: aborting the request is what makes the server drop the partial file
+        # (routes/upload_routes.py upload_direct runs post-terminate on a cut stream).
+        self.assertIn("this._xhr.abort()", blk)
 
     def test_stop_aborts_before_it_asks_the_server(self):
         blk = self.WF[self.WF.index("async stopWorkflow(runId)"):][:1600]
