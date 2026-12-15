@@ -433,8 +433,13 @@ pattern_rules:
 
   - id: fleet-routine
     pattern: fleet_routine
-    reason: "the same detection about the same object on most hosts of a big case on several days, or on many hosts for weeks -- an RMM script, an agent installer, a logon script; one day on many hosts (a push) is not lowered. Thresholds come from phases (background_*, hub_*)."
-    params: {severity: medium}
+    reason: "the same detection about the same object on most hosts of a big case on several days, or on many hosts for weeks -- an RMM script, an agent installer, a logon script; one day on many hosts (a push) is not lowered. Lowered one step (high to medium, medium to low). Thresholds come from phases (background_*, hub_*)."
+    params: {severity: medium, medium_to: low}
+
+  - id: routine-on-host
+    pattern: routine_on_host
+    reason: "the same detection about the same object on one host on many days (background_min_days), or a fleet routine on a few of them, is one routine row, not a row per run; a few days (a hands-on session) stay their own rows. Lowered one step only when it runs from the start of the host's logs."
+    params: {min_host_days: 3}
 
   - id: routine-account-spread
     pattern: routine_account_spread
