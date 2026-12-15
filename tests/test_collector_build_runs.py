@@ -131,6 +131,44 @@ class CollectorBuild(unittest.TestCase):
         self.assertEqual([], self.zips())
         self.assertEqual([], [d for d in os.listdir(self.tmp.name) if d.startswith("bundle_")])
 
+    def _polls(self, finds, states):
+        """Feed the wait loop one `find` result and one flow state per poll."""
+        finds, states = iter(finds), iter(states)
+        last = {"find": "", "state": "RUNNING"}
+
+        def run(cmd, *a, **k):
+            if ".json.db" in cmd:
+                last["state"] = next(states, last["state"])
+                return _Done(json.dumps({"state": last["state"]}))
+            if " find " in cmd:
+                last["find"] = next(finds, last["find"])
+                return _Done(last["find"])
+            return _fake_run(cmd, *a, **k)
+        p = mock.patch.object(gen.subprocess, "run", run)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_finished_after_a_spec_only_poll_still_ships_the_collector(self):
+        spec = "/var./clients/server/collections/F.1/uploads/spec.yaml\n"
+        # Poll 1 sees only spec.yaml; poll 2 reads FINISHED and breaks before
+        # listing; the collector is there by then.
+        self._polls([spec, spec + COLLECTOR_IN_CONTAINER + "\n"], ["RUNNING", "FINISHED"])
+        copied = []
+        real_run = gen.subprocess.run
+        gen.subprocess.run = lambda cmd, *a, **k: (copied.append(cmd) if cmd.startswith("docker cp") else None) or real_run(cmd, *a, **k)
+        self.addCleanup(setattr, gen.subprocess, "run", real_run)
+        r = gen.generate_collector("bp1", "windows")
+        self.assertTrue(r["success"], r)
+        self.assertIn("Collector_X.zip", copied[0])
+
+    def test_only_spec_yaml_fails_clearly_and_ships_nothing(self):
+        spec = "/var./clients/server/collections/F.1/uploads/spec.yaml\n"
+        self._polls([spec], ["RUNNING", "FINISHED"])
+        r = gen.generate_collector("bp1", "windows")
+        self.assertFalse(r["success"], r)
+        self.assertIn("spec.yaml", r["error"])
+        self.assertEqual([], self.zips())
+
 
 if __name__ == "__main__":
     unittest.main()

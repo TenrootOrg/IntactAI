@@ -542,27 +542,30 @@ def generate_collector(config_id, os_type="windows",
                 if collector_files:
                     print(f"[OFFLINE] Collector generating... ({elapsed}s)", flush=True)
 
-        # Final file check
-        if not files_in_upload:
-            list_cmd = f"docker exec {VELOCIRAPTOR_CONTAINER} find {collector_base_path} -type f 2>/dev/null"
-            list_result = subprocess.run(list_cmd, shell=True, capture_output=True, text=True, timeout=30)
-            files_in_upload = list_result.stdout.strip().split('\n') if list_result.stdout.strip() else []
-            files_in_upload = [f for f in files_in_upload if f]
+        # Always list again: the loop breaks on FINISHED before listing, so a
+        # list from an earlier poll may hold only spec.yaml.
+        list_cmd = f"docker exec {VELOCIRAPTOR_CONTAINER} find {collector_base_path} -type f 2>/dev/null"
+        list_result = subprocess.run(list_cmd, shell=True, capture_output=True, text=True, timeout=30)
+        files_in_upload = [f for f in list_result.stdout.strip().split('\n') if f]
 
         print(f"[OFFLINE] Files in upload dir: {files_in_upload}", flush=True)
 
-        # Find the collector file
-        collector_path_in_container = None
-        for f in files_in_upload:
-            if 'Collector' in f and f.endswith('.zip'):
-                collector_path_in_container = f
-                break
-
-        if not collector_path_in_container and files_in_upload:
-            collector_path_in_container = files_in_upload[0]
+        # CreateCollector uploads spec.yaml (its settings) before it repacks the
+        # collector. When the repack fails (air-gapped box missing the
+        # velociraptor-collector tool) only spec.yaml is there, and shipping
+        # it as collector_config gave "EmbeddedConfigError: Unable to find
+        # signature" on the endpoint. Never ship it.
+        candidates = [f for f in files_in_upload if os.path.basename(f) != "spec.yaml"]
+        collector_path_in_container = next(
+            (f for f in candidates if 'Collector' in f and f.endswith('.zip')),
+            candidates[0] if candidates else None)
 
         if not collector_path_in_container:
-            return {"success": False, "error": "Collector file not found in Velociraptor output"}
+            return {"success": False, "error": (
+                "Velociraptor did not build the collector (only its settings file "
+                "spec.yaml was produced). On an air-gapped box this usually means "
+                "the velociraptor-collector tool is missing from data/tools or not "
+                "served locally; see the Preflight lines in this run's log.")}
 
         print(f"[OFFLINE] Found collector at: {collector_path_in_container}", flush=True)
 
