@@ -25,7 +25,8 @@ MODULE = "memory"
 def _ent(eid, etype, label, asset, run_id, locator, *, anomaly=0,
          first=None, last=None, flags=None, **attrs):
     a = {"_assets": [asset]}
-    a.update({k: v for k, v in attrs.items() if v not in (None, "", [])})
+    a.update({k: v for k, v in dict(attrs, legacy_ids=keys.legacy_of(eid)).items()
+              if v not in (None, "", [])})
     return Entity(id=eid, type=etype, label=label, attrs=a, sources=[MODULE],
                   evidence=[EvidenceRef(MODULE, run_id, locator)],
                   anomaly=anomaly, severity=from_anomaly(anomaly),

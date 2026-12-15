@@ -385,6 +385,11 @@ class FusionGraph:
                 if _new_evidence:
                     cur.attrs[k] = int(cur.attrs.get(k) or 0) + int(v)
                 continue
+            if k == "legacy_ids" and isinstance(v, list):
+                # Every name form merged here had its own old id (keys.note_legacy): a
+                # union, not a conflicting value.
+                cur.attrs[k] = sorted(set(cur.attrs.get(k) or []) | set(v))
+                continue
             if k.endswith("_observations") and isinstance(v, list):
                 # Bookkeeping from an earlier merge, not an observed value. Two
                 # entities that were each already merged both carry one; comparing

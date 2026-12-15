@@ -15,6 +15,7 @@ cross-host truth is established.
 from __future__ import annotations
 
 import bisect
+import contextvars
 import datetime
 import functools
 import hashlib
@@ -35,8 +36,17 @@ from . import weighting as _weighting
 FUSION_ENGINE = "2026-10-04.no-erasing-tools"   # MFT.Erasing.Tools no longer fused (TASK-12666)
 
 
+# What each finding id was made from, during one assemble: _legacy_aliases rebuilds
+# an id with an entity's old id or a row's old title in place of the new one.
+_FID_PARTS: contextvars.ContextVar = contextvars.ContextVar("fusion_fid_parts", default=None)
+
+
 def _fid(*parts) -> str:
-    return "f_" + hashlib.sha1("|".join(str(p) for p in parts).encode()).hexdigest()[:12]
+    fid = "f_" + hashlib.sha1("|".join(str(p) for p in parts).encode()).hexdigest()[:12]
+    memo = _FID_PARTS.get()
+    if memo is not None:
+        memo[fid] = parts
+    return fid
 
 
 def _hashable_dedup(items) -> list:
@@ -180,6 +190,8 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
     _PROGRESS.set(progress)            # this thread's listener for fusion_tick (None: nobody)
     _skips: dict = {}                  # where -> (rows skipped by the mapper, first error)
     _MAP_SKIPS.set(_skips)
+    _fid_parts: dict = {}
+    _FID_PARTS.set(_fid_parts)
     # What each detection is worth: config/fusion_weighting.yaml (+ this box's
     # local rules). Unreadable -> everything stays as mapped, and the case says so.
     _wcat = _weighting.load()
@@ -333,6 +345,8 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
     _guarded(_errs, "_mitre_from_rule_titles", lambda: _mitre_from_rule_titles(g))                 # titles with no id in them
     _guarded(_errs, "_corroboration", lambda: _corroboration(g))
     _guarded(_errs, "_stamp_finding_watermarks", lambda: _stamp_finding_watermarks(g))              # occurrence watermark — before dispositions
+    _guarded(_errs, "_legacy_aliases", lambda: _legacy_aliases(g, _fid_parts))                   # old ids -> new, before any verdict is read
+    _FID_PARTS.set(None)
     _guarded(_errs, "_findings_floor", lambda: _findings_floor(g, min_severity, dispositions, _below))  # BEFORE dispositions demote to informational
     _guarded(_errs, "_apply_dispositions", lambda: _apply_dispositions(g, dispositions))      # operator triage — before severity rollup
     _guarded(_errs, "_rollup_asset_severity", lambda: _rollup_asset_severity(g))
@@ -507,6 +521,61 @@ def _lowered_rows(g: FusionGraph) -> None:
             lowered_by={"rule": rule, "from": w.get("from"), "reason": w.get("reason") or ""}))
 
 
+def _legacy_aliases(g: FusionGraph, parts_of: dict) -> None:
+    """Decisions saved against ids an older keying gave (2026-12-15: account name
+    forms merged, offset times converted to UTC, rows retitled) keep applying.
+
+    An old id comes from an entity's `legacy_ids` (keys.note_legacy), or is a
+    finding id rebuilt (parts_of: what _fid hashed) with such an entity id, or with
+    its detection's `legacy_title`, in place of the new one. Claimed by exactly ONE
+    object it becomes that finding's alias (every verdict reader matches f.ids()),
+    that part's id, or g.entity_aliases[old] = new. Claimed by two or more (one old
+    row now split per pipe, `.\\x` now a local account on each host) it goes to
+    none: g.alias_conflicts names the claimants and the store marks a decision on
+    it "needs review" -- a verdict on one thing must never land on another. An id
+    that still names a current object stays with that object."""
+    old_of = {e.id: set(e.attrs["legacy_ids"]) for e in g.entities.values()
+              if isinstance((e.attrs or {}).get("legacy_ids"), list) and e.attrs["legacy_ids"]}
+    claims: dict = {}                       # old id -> {(owner id, part index or None, claimant id)}
+    for new, olds in old_of.items():
+        for o in olds:
+            claims.setdefault(o, set()).add((new, None, new))
+    current = set(g.entities)
+    for f in g.findings:
+        titles = set()
+        for eid in f.entity_ids or []:
+            a = g.entities[eid].attrs if eid in g.entities else {}
+            if a.get("legacy_title") and a.get("title") and a["legacy_title"] != a["title"]:
+                titles.add((a["title"], a["legacy_title"]))
+        mine = [(f.id, None)] + [(a, None) for a in f.aliases or []] \
+            + [(i, n) for n, p in enumerate(f.parts or []) for i in (p.get("ids") or [p["id"]])]
+        for x, part in mine:
+            current.add(x)
+            parts = parts_of.get(x)
+            for i, p in enumerate(parts or ()):
+                if not isinstance(p, str):
+                    continue
+                subs = list(old_of.get(p, ())) + [p.replace(t, lt) for t, lt in titles if t in p]
+                for o in subs:
+                    claims.setdefault(_fid(*parts[:i], o, *parts[i + 1:]), set()).add((f.id, part, x))
+    fmap = {f.id: f for f in g.findings}
+    g.entity_aliases, g.alias_conflicts = {}, {}
+    for old, news in claims.items():
+        if old in current:
+            continue
+        if len({(n, p) for n, p, _ in news}) > 1:
+            g.alias_conflicts[old] = sorted({x for _, _, x in news})
+            continue
+        new, part, _ = next(iter(news))
+        if new not in fmap:
+            g.entity_aliases[old] = new
+        elif part is None:
+            fmap[new].aliases.append(old)
+        else:
+            p = fmap[new].parts[part]
+            p["ids"] = list(p.get("ids") or [p["id"]]) + [old]
+
+
 def _findings_floor(g: FusionGraph, min_severity, dispositions, below: dict) -> None:
     """The case's severity floor applies to FINDINGS too, not only to events.
 
@@ -520,7 +589,8 @@ def _findings_floor(g: FusionGraph, min_severity, dispositions, below: dict) -> 
     10 high episodes folded into one low maintenance row left zero findings."""
     if not min_severity or sev.rank(min_severity) <= sev.rank("informational"):
         return
-    judged = {d.get("target") for d in (dispositions or []) if d.get("target")}
+    moved = getattr(g, "entity_aliases", None) or {}
+    judged = {moved.get(d.get("target"), d.get("target")) for d in (dispositions or []) if d.get("target")}
     keep, dropped = [], 0
     for f in g.findings:
         if sev.at_least(f.severity, min_severity) or getattr(f, "lowered_by", None) \
@@ -570,10 +640,11 @@ def _apply_dispositions(g: FusionGraph, dispositions) -> None:
     WATERMARK: a benign disposition only suppresses the occurrences it covered. If the
     matched finding now shows new activity beyond the disposition's watermark, the
     verdict is stale — we DON'T suppress (it re-enters risk) and note it re-opened."""
+    moved = getattr(g, "entity_aliases", None) or {}       # an entity's old id (_legacy_aliases)
     for d in (dispositions or []):
         if not isinstance(d, dict):
             continue
-        target = d.get("target")
+        target = moved.get(d.get("target"), d.get("target"))
         if not target:
             continue
         verdict = (d.get("verdict") or "benign").lower()

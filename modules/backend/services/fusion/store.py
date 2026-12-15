@@ -2681,6 +2681,10 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                            excluded_hosts=d.get("excluded_hosts"),
                            identity_decisions=_identity_decisions(d),
                            progress=_fuse_progress_logger(_plog))
+    try:
+        d = _carry_decisions(g, d, save_to=case_id if _record else None, log=_plog)
+    except Exception as _e:                                   # noqa: BLE001 -- the graph is built; keep it
+        correlate._record_error(_assembly_errors, "carrying decisions to renamed ids", _e)
     # Optional cross-infra identity correlation: add analyst-confirmed / auto / manual
     # identity edges. Best-effort + fully isolated — never breaks the fuse (below).
     _apply_identity_links(g, d, log=_plog if _record else None)
@@ -6198,6 +6202,73 @@ def _apply_identity_links(g, d, log=None) -> None:
             log(f"Identity correlation skipped: {e}", "warning")
 
 
+
+
+# Stored analyst decisions, and the fields in them that hold a finding, entity or
+# account id.
+_DECISION_IDS = {"dispositions": ("target",), "timeline_validations": ("finding_id",),
+                 "disposition_checklist": ("finding_id",),
+                 "identity_links": ("a_id", "b_id", "account_id"), "identity_verdicts": ("accounts",)}
+
+
+def _carry_decisions(g, d, save_to=None, log=None) -> dict:
+    """Decisions saved against an id a keying change moved (correlate._legacy_aliases).
+
+    An entity id ONE object now claims is rewritten to that object's id: the
+    Identities tab and its merges, splits and verdicts match ids, not aliases. A
+    finding id is left alone -- the row carries it as an alias on every fuse. An id
+    two or more objects claim is left as it was and marked `needs_review` with the
+    claimants: it applies to none of them, so a verdict never lands on the wrong
+    one. Returns `d` with the change; saves it under the run lock when `save_to`
+    (a case id) is given and something changed."""
+    from . import identities as _idf
+    moved = getattr(g, "entity_aliases", None) or {}
+    torn = getattr(g, "alias_conflicts", None) or {}
+
+    def fix(details) -> list:
+        changed = []
+        for field, names in _DECISION_IDS.items():
+            for r in details.get(field) or []:
+                if not isinstance(r, dict):
+                    continue
+                review = {}
+                for k in names:
+                    v = r.get(k)
+                    vs = [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, str)]
+                    if any(x in moved for x in vs):
+                        r.setdefault("was", {})[k] = v
+                        r[k] = [moved.get(x, x) for x in v] if isinstance(v, list) else moved[v]
+                        changed.append(field)
+                        if field == "identity_links":       # its id is made from its ends
+                            r["id"] = ("split:" + r["account_id"] if r.get("kind") == "split"
+                                       else _idf.link_id(r["a_id"], r["b_id"], r.get("kind") or "same_identity")
+                                       if r.get("a_id") and r.get("b_id") else r.get("id"))
+                    review.update({x: torn[x] for x in vs if x in torn})
+                if review != (r.get("needs_review") or {}):
+                    if review:
+                        r["needs_review"] = review
+                    else:
+                        r.pop("needs_review", None)
+                    changed.append(field)
+        return changed
+
+    recs = [(r, names) for f, names in _DECISION_IDS.items() for r in d.get(f) or [] if isinstance(r, dict)]
+    stored = {x for r, names in recs for k in names
+              for x in (r.get(k) if isinstance(r.get(k), list) else [r.get(k)]) if isinstance(x, str)}
+    if not (stored & (set(moved) | set(torn)) or any(r.get("needs_review") for r, _ in recs)):
+        return d                                       # the usual fuse: nothing to carry, no copy
+    out = copy.deepcopy(d)
+    changed = fix(out)
+    if changed and save_to:
+        _ws().mutate_run_details(save_to, fix)
+        flagged = sum(1 for f in _DECISION_IDS for r in out.get(f) or []
+                      if isinstance(r, dict) and r.get("needs_review"))
+        if log:
+            log("Refusion · decisions on renamed items", "warning" if flagged else "info",
+                f"{len(changed)} saved decision(s) follow ids this version names differently"
+                + (f"; {flagged} name an old id that several rows now share and apply to none "
+                   f"of them -- needs review" if flagged else ""))
+    return out
 
 
 def _refuse_after_identity(case_id) -> None:
