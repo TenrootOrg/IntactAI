@@ -29,6 +29,8 @@ def _graph(hosts, accounts):
 
 
 DAY1, DAY3 = "2026-03-01T09:00:00Z", "2026-03-03T22:00:00Z"
+# The DC's logs must cover FIRST_USE_MIN_COVERAGE_DAYS for a "first use" to say high.
+WEEKS_BEFORE = "2026-02-10T09:00:00Z"
 
 
 def _logon(g, acct, host, lt, ts, kind="authenticated", eid=4624):
@@ -52,11 +54,21 @@ class Rule(unittest.TestCase):
         # A role or a name made every admin on every DC high (2026-12 audit).
         g = _graph(["WS1", "ALDC02"], [("account:domain:corp\\kobia", "CORP\\kobia", ["WS1", "ALDC02"])])
         self.assertEqual(list(self.sev(g).values()), ["medium"])
-        # its first remote-desktop logon to the DC, two days into the DC's logs
+        # its first remote-desktop logon to the DC, two days into the DC's logs: too
+        # short a log to call it a first use (batch 6), so medium and it says so
         g = _graph(["WS1", "ALDC02"], [("account:domain:corp\\kobia", "CORP\\kobia", ["WS1", "ALDC02"]),
                                        ("account:domain:corp\\other", "CORP\\other", ["ALDC02"])])
         g.entities["asset:ALDC02"].attrs["domain_role"] = "Primary Domain Controller"
         _logon(g, "account:domain:corp\\other", "ALDC02", 2, DAY1)
+        _logon(g, "account:domain:corp\\kobia", "ALDC02", 10, DAY3)
+        got = self.sev(g)
+        self.assertEqual(list(got.values()), ["medium"], got)
+        self.assertIn("covers 2 days", g.findings[0].summary)
+        # ...three weeks into the DC's logs: high
+        g = _graph(["WS1", "ALDC02"], [("account:domain:corp\\kobia", "CORP\\kobia", ["WS1", "ALDC02"]),
+                                       ("account:domain:corp\\other", "CORP\\other", ["ALDC02"])])
+        g.entities["asset:ALDC02"].attrs["domain_role"] = "Primary Domain Controller"
+        _logon(g, "account:domain:corp\\other", "ALDC02", 2, WEEKS_BEFORE)
         _logon(g, "account:domain:corp\\kobia", "ALDC02", 10, DAY3)
         got = self.sev(g)
         self.assertEqual(list(got.values()), ["high"], got)
@@ -69,7 +81,7 @@ class Rule(unittest.TestCase):
         g.entities["asset:ALDC02"].attrs["domain_role"] = "Primary Domain Controller"
         for e in g.by_type("account"):
             e.first_seen = DAY3
-        _logon(g, "account:domain:corp\\other", "ALDC02", 2, DAY1)
+        _logon(g, "account:domain:corp\\other", "ALDC02", 2, WEEKS_BEFORE)
         _logon(g, "account:domain:corp\\nofl", "ALDC02", 10, DAY3)
         got = self.sev(g)
         self.assertEqual(len(got), 1, got)

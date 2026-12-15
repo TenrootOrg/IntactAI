@@ -56,11 +56,24 @@ def norm_path(p) -> str:
     return s
 
 
+# A date-time that ends in a UTC offset other than Z ("...10:00:00+05:00", "-0700").
+_OFFSET_TS_RE = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?\s*[+-]\d\d:?\d\d")
+
+
 def norm_ts(v) -> str | None:
-    """Best-effort normalise a timestamp to 'YYYY-MM-DDTHH:MM:SS'."""
+    """Best-effort normalise a timestamp to 'YYYY-MM-DDTHH:MM:SS' (UTC).
+
+    An offset is CONVERTED: cutting it off made 10:00+05:00 read as 10:00 UTC, five
+    hours late, so a failure/success sequence missed its window and ids of one
+    process seen with two offsets differed. UTC ('Z', +00:00) and naive input keep
+    exactly the string they always gave, so ids built from them do not move."""
     if v in (None, ""):
         return None
     s = str(v).strip()
+    if _OFFSET_TS_RE.fullmatch(s):
+        t = to_utc_dt(s)
+        if t:
+            return t.strftime("%Y-%m-%dT%H:%M:%S")
     # epoch (s or ms)?
     if s.isdigit():
         try:
@@ -134,6 +147,42 @@ def asset_id_from_host(hostname) -> str:
 def ct_bucket(createtime) -> str:
     t = norm_ts(createtime)
     return t or "?"
+
+
+# -- logon groups (mappers/agentic._keep_logon; read by correlate.logon_groups) ----
+_LOGON_TALLY = ("n", "first", "last", "coarse")
+
+
+def logon_key(rec: dict) -> tuple:
+    """(what a logon group is, the UTC hour it starts in). Rows with one key are one
+    group. Without the hour, one failure in November and a burst on 1 December from
+    the same source were one month-long group, and the 1-hour brute-force window never
+    matched (2026-12 review)."""
+    return (tuple(sorted((k, str(v)) for k, v in rec.items() if k not in _LOGON_TALLY)),
+            str(rec.get("first") or "")[:13])
+
+
+def merge_logon_groups(a: list, b: list) -> list:
+    """Two collections' logon groups of one account on one host, as one list (new
+    dicts; neither input is changed). A re-collection reads the same log again, so a
+    group in both keeps the larger count and the wider span: a sum would count every
+    event twice, and keeping only the later list lost the earlier one's attack."""
+    out: dict = {}
+    for g in list(a or []) + list(b or []):
+        if not isinstance(g, dict):
+            continue
+        k = logon_key(g)
+        cur = out.get(k)
+        if cur is None:
+            out[k] = dict(g)
+            continue
+        cur["n"] = max(cur.get("n") or 1, g.get("n") or 1)
+        for f, pick in (("first", min), ("last", max)):
+            if g.get(f):
+                cur[f] = pick(cur[f], g[f]) if cur.get(f) else g[f]
+        if g.get("coarse"):
+            cur["coarse"] = True
+    return list(out.values())
 
 
 def process_id(asset: str, pid, createtime=None, image=None) -> str:

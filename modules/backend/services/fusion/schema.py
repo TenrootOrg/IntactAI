@@ -439,7 +439,13 @@ class FusionGraph:
         cur = self.relationships[idx]
         _union(cur.sources, r.sources)
         for kk, vv in r.attrs.items():
-            if vv not in (None, "", []):
+            if kk == "logons" and isinstance(vv, list) and isinstance(cur.attrs.get(kk), list) \
+                    and vv is not cur.attrs[kk]:
+                # A re-collection of the host: merge, never replace (the earlier list
+                # may hold the attack the later one has rolled out of the log).
+                from .keys import merge_logon_groups
+                cur.attrs[kk] = merge_logon_groups(cur.attrs[kk], vv)
+            elif vv not in (None, "", []):
                 cur.attrs[kk] = vv
         if r.ts and (cur.ts is None or r.ts < cur.ts):
             cur.ts = r.ts

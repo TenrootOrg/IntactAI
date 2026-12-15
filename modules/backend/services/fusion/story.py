@@ -30,7 +30,7 @@ import bisect
 import re
 from collections import Counter, defaultdict
 
-from . import keys, render
+from . import correlate, keys, render
 
 SEV_BASE = {"critical": 0.75, "high": 0.45, "medium": 0.3, "low": 0.15, "informational": 0.05}
 CONF = {"high": 1.15, "medium": 1.0, "low": 0.8}
@@ -112,19 +112,21 @@ def _relations(graph):
     ran, logons = defaultdict(set), defaultdict(lambda: defaultdict(list))
     by_name = {keys.norm_host(a.label)[:15]: a.id for a in graph.entities.values()
                if a.type == "asset" and a.label}
-    for r in rels or []:
-        a = r.attrs or {}
+    rels = list(rels or [])
+    for r in rels:
         if r.kind == "executed" and r.src.startswith("account:") and (u := _user(r.src)):
             ran[r.dst].add(u)
             ran[r.dst].add(r.src)              # the account id itself, for verdict buttons
-        # A failure or a logoff is not a logon (the same event ids as correlate's
-        # account rule); "3" and 3 are both a network logon.
-        elif r.kind == "authenticated" and r.dst.startswith("asset:") and (u := _user(r.src)) \
+    # Every logon group, through the reader correlate's account rule and rules_identity
+    # use: the edge's own attrs are only its last row. A failure or a logoff is not a
+    # logon; "3" and 3 are both a network logon.
+    for r, a in correlate.logon_groups(rels):
+        if r.dst.startswith("asset:") and (u := _user(r.src)) \
                 and str(a.get("logon_type")) in ("3", "10") \
-                and keys.event_id_int(a.get("event_id")) not in keys.FAILED_LOGON_EIDS | keys.LOGOFF_EIDS \
-                and (t := _hour(r.ts)[2]):
+                and keys.event_id_int(a.get("event_id")) not in keys.FAILED_LOGON_EIDS | keys.LOGOFF_EIDS:
             src = by_name.get(keys.norm_host(a.get("workstation"))[:15]) if a.get("workstation") else None
-            logons[u][r.dst].append((t, src))
+            for t in {_hour(a.get("first"))[2], _hour(a.get("last"))[2]} - {None}:
+                logons[u][r.dst].append((t, src))
     for hosts in logons.values():
         for ts in hosts.values():
             ts.sort(key=lambda x: x[0])

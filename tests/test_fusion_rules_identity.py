@@ -104,13 +104,15 @@ class Spray(unittest.TestCase):
         f, = found(graph({WIN: rows}), "Failed logons for 6 accounts")
         self.assertEqual(f.severity, "medium")
 
-    def test_a_gateway_failing_for_its_users_is_low(self):
-        # One address, many machine names, most users also get in: a NAT/VPN/RD gateway.
+    def test_many_machine_names_and_successes_after_do_not_lower_it(self):
+        # Batch 6: machine names are whatever the client sends, and accounts getting in
+        # after the failures is the spray working; only a history through the source
+        # lowers it (test_fusion_identity_batch6.SprayRelayCounterweight).
         rows = [win(f"u{i}", "DC1", 4625, 3, ip="10.9.9.9", ws=f"PC{i}", at=i) for i in range(6)]
         rows += [win(f"u{i}", "DC1", 4624, 3, ip="10.9.9.9", ws=f"PC{i}", at=10 + i) for i in range(4)]
         f, = found(graph({WIN: rows}), "Failed logons for 6 accounts")
-        self.assertEqual(f.severity, "low")
-        self.assertNotIn("then a successful", f.title)
+        self.assertEqual(f.severity, "high")
+        self.assertIn("then a successful", f.title)
 
     def test_stale_passwords_on_different_days_are_no_spray(self):
         rows = [win(f"u{i}", "DC1", 4625, 3, ip="10.1.2.3", ws="WKS9", at=i * 24 * 60) for i in range(6)]
