@@ -107,7 +107,7 @@ def _finding(fid, title, severity, summary, ls, mitre, ts=None, confidence="medi
     pts = _points(ls)
     return Finding(
         id=fid, title=title, severity=severity, confidence=confidence, summary=summary,
-        entity_ids=[a.id for a in accts[:25]], asset_ids=sorted({l.asset for l in ls}),
+        entity_ids=[a.id for a in accts], asset_ids=sorted({l.asset for l in ls}),
         sources=sorted({s for a in accts for s in (a.sources or [])}),
         evidence=[ev for a in accts[:10] for ev in list(a.evidence or [])[:2]],
         mitre=mitre, ts=_iso(ts or (pts[0] if pts else None)), kind="derived",
