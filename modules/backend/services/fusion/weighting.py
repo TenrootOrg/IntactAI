@@ -15,8 +15,9 @@ Two kinds of rule:
 
   entity_rules   applied to every mapped entity as the graph is assembled. `when`
                  matches artifact (glob), entity type, flags, words in an attribute,
-                 an attribute regex and/or a named CHECK; `then` sets a severity or
-                 an anomaly score and adds/removes flags. First match wins.
+                 an attribute regex, a path regex (norm_path) and/or a named
+                 CHECK; `then` sets a severity or an anomaly score and adds/removes
+                 flags. First match wins.
   pattern_rules  graph-level patterns over findings (e.g. recurring maintenance):
                  a function registered with @pattern(name), its thresholds in YAML.
 
@@ -114,19 +115,57 @@ _GENERIC_KEY_PARTS = frozenset((
     "features", "classes", "settings", "config"))
 
 
+# Where installed programs live: only an administrator can write here. A folder named
+# after a product ANYWHERE (C:\\Users\\Public\\Windows Defender\\x.exe) proved nothing.
+_INSTALL_ROOT = re.compile(r"^c:\\(?:program files(?: \(x86\))?|programdata\\microsoft)\\([^\\]+)\\")
+
+
 def writes_own_settings(proc, details) -> bool:
-    """The process changing a settings key runs from a folder named after the product
+    """The process changing a settings key runs from the install folder of the product
     that key belongs to: C:\\Program Files\\<Product>\\x.exe writing ...\\<Product>\\...
     -- a program updating or protecting itself. A clean Nextron domain controller and
     APT29's boxes carried "Defender functionalities disabled" findings that were
     Defender's own service writing its own key. A shell, reg.exe or PowerShell run from
     System32 never matches, so tampering by anything else keeps its severity."""
     m = re.search(r"(?:RegKey|TgtObj|TargetObject)\s*:\s*([^¦]+)", str(details or ""), re.I)
-    folders = {p.strip().lower() for p in re.split(r"[\\/]", str(proc or ""))[:-1] if p.strip()}
-    if not m or not folders:
+    root = _INSTALL_ROOT.match(norm_path(proc))
+    if not m or not root:
         return False
+    product = root.group(1).strip()
     parts = {p.strip().lower() for p in m.group(1).split("\\") if p.strip()}
-    return any(len(p) >= 4 and p not in _GENERIC_KEY_PARTS and p in folders for p in parts)
+    return len(product) >= 4 and product not in _GENERIC_KEY_PARTS and product in parts
+
+
+_PATH_PREFIX = re.compile(r"^(?:\\\\\?\\|\\\?\?\\)|^\\device\\harddiskvolume\d+(?=\\)")
+_PATH_VARS = (("%systemroot%", "c:\\windows"), ("%windir%", "c:\\windows"),
+              ("\\systemroot\\", "c:\\windows\\"), ("%programfiles%", "c:\\program files"),
+              ("%programdata%", "c:\\programdata"))
+
+
+def norm_path(v) -> str:
+    """A Windows path in one comparable form: lower case, no quotes, no \\\\?\\ or \\??\\
+    prefix, \\Device\\HarddiskVolumeN\\ and %SystemRoot% spelled as C:\\... The same
+    program reaches us in all of these forms (handles, services, kernel paths); a rule
+    that read only C:\\ let the other spellings keep a severity the plain one lost.
+    ponytail: the volume is assumed to be C:, which is where Windows itself lives."""
+    v = str(v or "").strip().strip('"').lower()
+    v = _PATH_PREFIX.sub(lambda m: "c:" if m.group(0).startswith("\\device") else "", v)
+    for var, real in _PATH_VARS:
+        if v.startswith(var):
+            v = real + v[len(var):]
+    return v
+
+
+_VARIABLE_PART = re.compile(r"\d{2,}|(?=[0-9a-f]*\d)[0-9a-f]{4,}", re.I)
+
+
+def fixed_pipe_name(pipe) -> bool:
+    """The pipe name has no variable part (no run of 2+ digits, no hex run of 4+ with a
+    digit). Windows' own pipes are fixed words (SearchTextHarvester); a C2 framework's
+    post-exploitation pipes carry a per-run suffix (postex_1a2b, MSSE-1234-server), and
+    one of those in an OS program is an injected beacon, not the program's own pipe."""
+    name = str(pipe or "").rsplit("\\", 1)[-1]
+    return bool(name) and not _VARIABLE_PART.search(name)
 
 
 def no_content(details) -> bool:
@@ -138,7 +177,8 @@ def no_content(details) -> bool:
 
 CHECKS = {"same_program": same_program, "installer_of_same_program": installer_of_same_program,
           "local_ip": local_ip, "random_label": random_label,
-          "writes_own_settings": writes_own_settings, "no_content": no_content}
+          "writes_own_settings": writes_own_settings, "no_content": no_content,
+          "fixed_pipe_name": fixed_pipe_name}
 
 
 def pattern(name):
@@ -209,9 +249,34 @@ def _glob(pattern: str):
     return re.compile(fnmatch.translate(pattern.lower()))
 
 
-def matches(rule: dict, e, art: str | None = None) -> bool:
+# What a folded Hayabusa episode's exemplar row says (mappers/agentic.py). The
+# catalogue used to judge an episode by that ONE row: a browser helper launch at
+# 03:15 and a real getsystem pipe at 03:45 under the same rule were one episode,
+# the helper's row was the exemplar, and the getsystem went low with it.
+_ROW_ATTRS = frozenset(("details", "ev_proc", "ev_cmdline"))
+
+
+def _reads_row(w: dict) -> bool:
+    used = (set(w.get("attr_words") or {}) | set(w.get("attr_regex") or {})
+            | set(w.get("path_regex") or {}) | set(w.get("args") or []))
+    return bool(used & _ROW_ATTRS)
+
+
+def matches(rule: dict, e, art: str | None = None, rows=None) -> bool:
+    """`rows`: every distinct row of a folded episode ({details, ev_proc, ev_cmdline}),
+    or False when the episode held more distinct rows than the mapper kept. A rule that
+    reads a row's content then matches only when it matches EVERY row, so one benign
+    row never lowers the real detection folded beside it."""
     w = rule.get("when") or {}
-    attrs = e.attrs or {}
+    if rows is not None and _reads_row(w):
+        if rows is False:
+            return False
+        return _matches(w, e, art, e.attrs or {}) \
+            and all(_matches(w, e, art, dict(e.attrs or {}, **r)) for r in rows)
+    return _matches(w, e, art, e.attrs or {})
+
+
+def _matches(w: dict, e, art, attrs) -> bool:
     if "artifact" in w:
         art = (art if art is not None else _artifact_of(e)).lower()
         if not any(_glob(g).match(art) for g in _words(w["artifact"])):
@@ -227,6 +292,9 @@ def matches(rule: dict, e, art: str | None = None) -> bool:
     for attr, rx in (w.get("attr_regex") or {}).items():
         if not re.search(rx, str(attrs.get(attr) or ""), re.I):
             return False
+    for attr, rx in (w.get("path_regex") or {}).items():   # the path in one spelling (norm_path)
+        if not re.search(rx, norm_path(attrs.get(attr)), re.I):
+            return False
     if "check" in w:
         fn = CHECKS[w["check"]]                         # unknown name: KeyError -> skipped
         if not fn(*[attrs.get(a) for a in w.get("args") or []]):
@@ -237,6 +305,8 @@ def matches(rule: dict, e, art: str | None = None) -> bool:
 def apply_entity(e, rules=None, errors=None):
     """Weigh one entity by the first rule that matches it; returns the entity."""
     cat = rules if rules is not None else load()
+    # Read once and dropped: the rows are only for judging, not for the stored graph.
+    rows = (e.attrs or {}).pop("detail_rows", None) if isinstance(e.attrs, dict) else None
     art = _artifact_of(e).lower()              # once per entity, not once per rule
     # Which rules can apply to this artifact at all, worked out once per artifact:
     # 204k logon rows then cost one dict lookup, not nine rule checks each.
@@ -248,7 +318,7 @@ def apply_entity(e, rules=None, errors=None):
                                    or any(_glob(g).match(art) for g in _words(r["when"]["artifact"]))]
     for rule in candidates:
         try:
-            if not matches(rule, e, art):
+            if not matches(rule, e, art, rows):
                 continue
         except Exception as x:                          # noqa: BLE001 -- a broken rule, not the fuse
             if errors is not None:

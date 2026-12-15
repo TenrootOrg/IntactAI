@@ -14,7 +14,13 @@
 #
 # entity_rules: first match wins, top to bottom.
 #   when: artifact (glob, any of), type (any of), flags_any, attr_words {attr: [words]},
-#         attr_regex {attr: regex}, check (weighting.CHECKS) + args [attr, ...]
+#         attr_regex {attr: regex}, path_regex {attr: regex on the path in one spelling:
+#         lower case, \\?\ and \Device\HarddiskVolumeN\ and %SystemRoot% as c:\...},
+#         check (weighting.CHECKS) + args [attr, ...]
+#   A rule that reads a row's content (details, ev_proc, ev_cmdline) lowers a folded
+#   Hayabusa episode only when it matches EVERY distinct row in it.
+#   Lowered below medium is not gone: the row is kept and listed under a
+#   "Lowered by rule <id>" row (correlate._lowered_rows).
 #   then: anomaly (score; >=100 critical, >=20 high, >=10 medium, >=1 low, 0 info)
 #         or severity; add_flags; remove_flags
 # Origin of the first rules: 2026-10-07, a real two-server admin case where 133 of
@@ -134,20 +140,42 @@ entity_rules:
 
   # ---- renamed binaries (DetectRaptor.BinaryRename) --------------------------
   - id: installer-of-same-program
-    reason: "a downloaded installer of the program (its own name plus a version or setup word), not a rename"
-    when: {artifact: "*binaryrename*", type: [event, ioc], check: installer_of_same_program,
+    reason: "the program's own name plus a version or setup word -- usually a downloaded installer, but a versioned copy of a tool reads the same, so it stays a visible medium"
+    # Was anomaly 0 and dropped `masquerading`: mimikatz_2.2.0.exe, procdump-10.0.exe and
+    # rclone-v1.65.0.exe went informational and vanished. Nothing in the name tells an
+    # installer from a versioned tool, so one step down, never out of sight.
+    when: {artifact: "*binaryrename*", type: [event], check: installer_of_same_program,
            args: [name, original_name]}
-    then: {anomaly: 0, add_flags: [installer_copy], remove_flags: [masquerading]}
+    then: {anomaly: 15, only_lower: true, add_flags: [installer_copy]}
     examples:
       - {artifact: DetectRaptor.Windows.Detection.BinaryRename, type: event, flags: [detection, masquerading],
-         attrs: {name: winrar-x64-611.exe, original_name: WinRAR.exe}, expect: informational}
+         anomaly: 50, attrs: {name: winrar-x64-611.exe, original_name: WinRAR.exe}, expect: medium}
       - {artifact: DetectRaptor.Windows.Detection.BinaryRename, type: event, flags: [detection, masquerading],
-         attrs: {name: "putty-64bit-0.81-installer.msi", original_name: PuTTY.exe}, expect: informational}
+         anomaly: 50, attrs: {name: "putty-64bit-0.81-installer.msi", original_name: PuTTY.exe}, expect: medium}
+      # a versioned copy of a dual-use tool stays a finding (medium), never informational
+      - {artifact: DetectRaptor.Windows.Detection.BinaryRename, type: event, flags: [detection, masquerading],
+         anomaly: 50, attrs: {name: mimikatz_2.2.0.exe, original_name: mimikatz.exe}, expect: medium}
+      - {artifact: DetectRaptor.Windows.Detection.BinaryRename, type: event, flags: [detection, masquerading],
+         anomaly: 50, attrs: {name: rclone-v1.65.0.exe, original_name: rclone.exe}, expect: medium}
       # the TOOL itself under its usual name stays as rated (dual-use: credential dumping)
       - {artifact: DetectRaptor.Windows.Detection.BinaryRename, type: event, flags: [detection, masquerading],
          anomaly: 50, attrs: {name: procdump64.exe, original_name: procdump}, expect: high}
       - {artifact: DetectRaptor.Windows.Detection.BinaryRename, type: event, flags: [detection, masquerading],
          anomaly: 50, attrs: {name: svchost.exe, original_name: mimikatz.exe}, expect: high}
+
+  # The same file's HASH (an IOC, never floored, always in the IOC appendix) is context:
+  # each host's row above is the finding, so one installer on many hosts is not also a
+  # "Shared binary" row.
+  - id: installer-of-same-program-hash
+    reason: "the hash of a versioned copy of a program -- the per-host row is the finding"
+    when: {artifact: "*binaryrename*", type: [ioc], check: installer_of_same_program,
+           args: [name, original_name]}
+    then: {anomaly: 0, only_lower: true}
+    examples:
+      - {artifact: DetectRaptor.Windows.Detection.BinaryRename, type: ioc, anomaly: 10,
+         attrs: {name: winrar-x64-611.exe, original_name: WinRAR.exe}, expect: informational}
+      - {artifact: DetectRaptor.Windows.Detection.BinaryRename, type: ioc, anomaly: 10,
+         attrs: {name: svchost.exe, original_name: mimikatz.exe}, expect: medium}
 
   # ---- SIGMA/Hayabusa heuristics that over-fire (not a specific technique) ----
   # A broad "PowerShell looks suspicious" heuristic fires on almost any PowerShell,
@@ -193,18 +221,44 @@ entity_rules:
                  ev_proc: 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe',
                  details: 'RegKey: HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\DisableAntiSpyware'},
          expect: high}
+      # a product-named folder the attacker made anywhere else proves nothing:
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Disable Windows Defender Functionalities Via Registry Keys",
+                 ev_proc: 'C:\Users\Public\Windows Defender\x.exe',
+                 details: 'EventType: SetValue ¦ RegKey: HKLM\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection\DisableRealtimeMonitoring ¦ Details: DWORD (0x00000001)'},
+         expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Disable Windows Defender Functionalities Via Registry Keys",
+                 ev_proc: 'C:\Program Files\Common Files\Windows Defender\x.exe',
+                 details: 'EventType: SetValue ¦ RegKey: HKLM\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection\DisableRealtimeMonitoring ¦ Details: DWORD (0x00000001)'},
+         expect: high}
+      # the product's platform folder under ProgramData\Microsoft still counts as its own:
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Disable Windows Defender Functionalities Via Registry Keys",
+                 ev_proc: 'C:\ProgramData\Microsoft\Windows Defender\Platform\4.18.1-0\MsMpEng.exe',
+                 details: 'EventType: SetValue ¦ RegKey: HKLM\SOFTWARE\Microsoft\Windows Defender\Features\TamperProtection ¦ Details: DWORD (0x00000005)'},
+         expect: low}
 
   - id: shared-service-host
     reason: "a 'suspicious service path' that is the system's shared service host with a -k group -- how Windows runs its built-in services"
     when: {type: [event], flags_any: [sigma], attr_words: {title: [suspicious service path]},
-           attr_regex: {details: 'path:\s*(%systemroot%|c:\\windows)\\system32\\svchost\.exe\s+-k\s+\w+\s*($|¦)'}}
+           # Windows' own -k groups only: svchost -k <a new group> is how ServiceDll
+           # persistence runs, and it was lowered like the stock ones.
+           attr_regex: {details: 'path:\s*(%systemroot%|c:\\windows)\\system32\\svchost\.exe\s+-k\s+(netsvcs|localservice\w*|localsystem\w*|networkservice\w*|dcomlaunch|rpcss|print|wersvcgroup|appmodel|utcsvc|wbiosvcgroup|unistacksvcgroup|swprv|defragsvc|imgsvc|termsvcs|sdrsvc|smbsvcs|camera|wusvcs|appx\w*|gpsvcgroup|appreadiness|icservice|rdxgroup|smphost|secsvcs|clipboardsvcgroup|ngcsvcgroup|kpssvcgroup|autotimesvc|diagnostics|peerdist|bcastdvruserservice)(\s+-p)?\s*($|¦)'}}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Suspicious Service Path", details: 'Svc: Printer Extensions and Notifications ¦ Path: %SystemRoot%\system32\svchost.exe -k print'},
          expect: low}
       - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Service Path", details: 'Svc: Background Intelligent Transfer Service ¦ Path: C:\Windows\System32\svchost.exe -k netsvcs -p'},
+         expect: low}
+      - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Suspicious Service Path", details: 'Svc: updater ¦ Path: C:\Users\Public\svchost.exe -k netsvcs'},
+         expect: high}
+      # a group Windows does not ship: a ServiceDll registered under a new group
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Service Path", details: 'Svc: updsvc ¦ Path: %SystemRoot%\system32\svchost.exe -k updsvcgrp'},
          expect: high}
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Suspicious Service Path", details: 'Svc: x ¦ Path: cmd.exe /c powershell -enc AAA'},
@@ -276,7 +330,10 @@ entity_rules:
   - id: os-raw-disk-read
     reason: "a raw disk read by the kernel or a Windows system binary -- indexing, backup and telemetry do this all day"
     when: {type: [event], flags_any: [sigma], attr_words: {title: [raw access read]},
-           attr_regex: {details: '(?i)(^|¦)\s*(proc:\s*(<unknown process>|c:\\windows\\system32\\[^\\¦]+\.exe)\s*(¦|$))'}}
+           # Not an unknown process (that is not evidence of the OS), and not the
+           # programs attackers run or load code through (rundll32, esentutl, ...);
+           # PID 4 is the kernel itself.
+           attr_regex: {details: '(?i)(^|¦)\s*(proc:\s*c:\\windows\\system32\\(?!(rundll32|dllhost|regsvr32|mshta|cmd|conhost|wscript|cscript|msiexec|wmic|certutil|bitsadmin|esentutl|ntdsutil|vssadmin|diskshadow|wbadmin|notepad|werfault)\.exe\s*(¦|$))[^\\¦]+\.exe\s*(¦|$)|pid:\s*4\s*(¦|$))'}}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 15,
@@ -285,26 +342,48 @@ entity_rules:
          attrs: {title: "Raw Access Read", details: 'Proc: <unknown process> ¦ Device: \Device\HarddiskVolume3 ¦ PID: 4'}, expect: low}
       - {type: event, flags: [sigma], anomaly: 15,
          attrs: {title: "Raw Access Read", details: 'Proc: C:\Users\bob\AppData\Local\Temp\x.exe ¦ Device: \Device\HarddiskVolume3'}, expect: medium}
+      - {type: event, flags: [sigma], anomaly: 15,
+         attrs: {title: "Raw Access Read", details: 'Proc: C:\Windows\System32\rundll32.exe ¦ Device: \Device\HarddiskVolume3 ¦ PID: 6120'}, expect: medium}
+      - {type: event, flags: [sigma], anomaly: 15,
+         attrs: {title: "Raw Access Read", details: 'Proc: <unknown process> ¦ Device: \Device\HarddiskVolume3 ¦ PID: 6120'}, expect: medium}
 
   # A known-C2 pipe NAME (DetectRaptor's NamedPipes list) held by an OS program at its
   # own System32 path: several C2 profiles copy the names of Windows' own pipes, so the
   # real program trips the rule (a real case: Windows Search's own pipe matched a
   # "Cobalt Strike" profile on every server at once). Lowered to medium, not gone. The
-  # programs a beacon is usually spawned into or injected in stay high.
+  # programs a beacon is usually spawned into or injected in stay high, and so does a
+  # pipe with a per-run part (postex_1a2b): Windows' own pipe names are fixed words.
   - id: c2-pipe-held-by-os-program
-    reason: "a known C2 pipe name held by an operating-system program at its own System32 path -- C2 profiles copy Windows' own pipe names; check whether that process is injected"
-    when: {artifact: "*namedpipes*", type: [event], flags_any: [c2],
-           attr_regex: {exe: '^[a-z]:\\windows\\(system32|syswow64)\\(?!(rundll32|dllhost|svchost|regsvr32|werfault|wuauclt|gpupdate|mshta|msiexec|wmiprvse|notepad|spoolsv|cmd|conhost)\.exe$)[^\\]+\.exe$'}}
+    reason: "a fixed C2 pipe name held by an operating-system program at its own System32 path -- C2 profiles copy Windows' own pipe names; check whether that process is injected"
+    when: {artifact: "*namedpipes*", type: [event], flags_any: [c2], check: fixed_pipe_name, args: [pipe],
+           path_regex: {exe: '^[a-z]:\\windows\\(system32|syswow64)\\(?!(rundll32|dllhost|svchost|regsvr32|werfault|wuauclt|gpupdate|mshta|msiexec|wmiprvse|notepad|spoolsv|cmd|conhost|lsass|runtimebroker|taskhostw|searchprotocolhost|explorer|winlogon|sihost|backgroundtaskhost|searchfilterhost|wermgr|services|smss|csrss|wininit)\.exe$)[^\\]+\.exe$'}}
     then: {anomaly: 15, only_lower: true}
     examples:
       - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
          anomaly: 70, attrs: {pipe: SearchTextHarvester, exe: 'C:\Windows\System32\SearchIndexer.exe'}, expect: medium}
+      # the same program in the kernel's and the long-path spellings
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: SearchTextHarvester, exe: '\\?\C:\Windows\System32\SearchIndexer.exe'}, expect: medium}
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: SearchTextHarvester, exe: '\Device\HarddiskVolume3\Windows\System32\SearchIndexer.exe'}, expect: medium}
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: SearchTextHarvester, exe: '%SystemRoot%\System32\SearchIndexer.exe'}, expect: medium}
       - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
          anomaly: 70, attrs: {pipe: MSSE-1234-server, exe: 'C:\Windows\System32\rundll32.exe'}, expect: high}
       - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
          anomaly: 70, attrs: {pipe: SearchTextHarvester, exe: 'C:\Users\Public\SearchIndexer.exe'}, expect: high}
       - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
          anomaly: 70, attrs: {pipe: postex_1234, exe: ''}, expect: high}
+      # OS programs a beacon is injected into, and per-run pipe names, stay high
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: postex_1a2b, exe: 'C:\Windows\System32\lsass.exe'}, expect: high}
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: MSSE-1234-server, exe: 'C:\Windows\System32\RuntimeBroker.exe'}, expect: high}
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: status_4f2c, exe: 'C:\Windows\System32\SearchIndexer.exe'}, expect: high}
+      # one folder down (System32\spool\drivers\color is user-writable) is not "its own path"
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: SearchTextHarvester, exe: 'C:\Windows\System32\spool\drivers\color\SearchIndexer.exe'}, expect: high}
 
   - id: image-locked-not-replaced
     reason: "Sysmon process tampering of type 'image is locked for access' -- routine; hollowing reads 'image is replaced'"

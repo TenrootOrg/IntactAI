@@ -74,8 +74,9 @@ def _matches(finding, spec) -> bool:
 def score(graph, label: dict) -> dict:
     """Finding-level precision/recall against a label.
     - recall: fraction of expected_findings present.
-    - FP sources: any finding matching must_not_fire_titles, OR (when
-      expected is empty) any finding >= must_not_fire_min_severity."""
+    - FP sources: any finding matching must_not_fire_titles at medium or above
+      (a baseline-lowered low row is shown, not alarmed on), OR (when expected is
+      empty) any finding >= must_not_fire_min_severity."""
     findings = list(graph.findings)
     expected = label.get("expected_findings") or []
     tp = sum(1 for spec in expected if any(_matches(f, spec) for f in findings))
@@ -85,7 +86,7 @@ def score(graph, label: dict) -> dict:
     bad_titles = [t.lower() for t in (label.get("must_not_fire_titles") or [])]
     floor = label.get("must_not_fire_min_severity")
     for f in findings:
-        if any(b in f.title.lower() for b in bad_titles):
+        if any(b in f.title.lower() for b in bad_titles) and sev.at_least(f.severity, "medium"):
             fp += 1
         elif floor and not expected and sev.at_least(f.severity, floor):
             fp += 1

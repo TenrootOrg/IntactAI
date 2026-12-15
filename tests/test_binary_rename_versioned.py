@@ -57,12 +57,22 @@ class InTheGraph(unittest.TestCase):
         ents, rels = map_agentic({ART: rows}, run_id="r1")
         return correlate.assemble("c", [(ents, rels)], ["r1"], min_severity="informational")
 
-    def test_an_installer_copy_is_informational_not_masquerading(self):
+    def test_an_installer_copy_is_a_visible_medium_not_hidden(self):
+        # It used to go informational and lose `masquerading`, which hid versioned
+        # tools too; one step down keeps it a finding (2026-12-15 audit, D32).
         g = self.fuse([row("winrar-x64-611.exe", "WinRAR.exe")])
         ev = [e for e in g.entities.values() if e.type == "event"]
         self.assertTrue(ev)
-        self.assertTrue(all(e.severity == "informational" and "masquerading" not in e.flags for e in ev))
+        self.assertTrue(all(e.severity == "medium" and "masquerading" in e.flags for e in ev))
         self.assertFalse([f for f in g.findings if f.severity in ("high", "critical")])
+        self.assertTrue([f for f in g.findings if f.severity == "medium"], [f.title for f in g.findings])
+
+    def test_a_versioned_tool_copy_stays_a_finding_at_the_default_floor(self):
+        ents, rels = map_agentic({ART: [row("mimikatz_2.2.0.exe", "mimikatz.exe", sha="cd" * 32)]}, run_id="r1")
+        g = correlate.assemble("c", [(ents, rels)], ["r1"], min_severity="medium")
+        fs = [f for f in g.findings if "mimikatz_2.2.0.exe" in f.title]
+        self.assertEqual(1, len(fs), [f.title for f in g.findings])
+        self.assertEqual("medium", fs[0].severity)
 
     def test_the_same_installer_on_two_hosts_is_not_a_shared_binary_finding(self):
         # Its hash is context (IOC appendix only), not "Shared binary seen on 2 hosts".

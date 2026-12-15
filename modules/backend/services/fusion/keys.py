@@ -26,6 +26,22 @@ def _h(s: str, n: int = 10) -> str:
     return hashlib.sha1(s.encode("utf-8", "ignore")).hexdigest()[:n]
 
 
+# What makes two detection rows "the same thing": the text with every hex/number
+# run that holds a digit blanked (PIDs, logon ids, GUID parts, build numbers,
+# per-launch pipe suffixes). Used to tell the rows of one folded episode apart and to
+# match a clean baseline on the object a rule fired on, not on the rule's title alone.
+_SIG_VARIABLE = re.compile(r"[0-9a-f]*\d[0-9a-f]*")
+# Runs once per medium+ Hayabusa hit (hundreds of thousands on a big upload), so it
+# reads the row's start only. shortcut: rows that differ only past this share one
+# signature (the exemplar then speaks for both, as before); widen if that bites.
+SIG_CHARS = 1000
+
+
+def detail_sig(text) -> str:
+    """A short, stable signature of a detection row's content (see _SIG_VARIABLE)."""
+    return _h(" ".join(_SIG_VARIABLE.sub("#", str(text or "")[:SIG_CHARS].lower()).split()), 12)
+
+
 def norm_host(name) -> str:
     s = (str(name) if name is not None else "").strip().lower()
     s = s.split(".")[0]          # strip DNS suffix

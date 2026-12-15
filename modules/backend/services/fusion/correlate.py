@@ -232,6 +232,12 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
                 _wr = (e.attrs or {}).get("weighting")
                 if _wr:
                     _whits[_wr["rule"]] = _whits.get(_wr["rule"], 0) + 1
+                    # LOWERED IS NOT DELETED. A detection a rule took from medium+ to
+                    # below medium makes no finding of its own; flagged, it is kept
+                    # past the floor and listed under its rule (_lowered_rows).
+                    if sev.at_least(_wr.get("from") or "informational", "medium") \
+                            and not sev.at_least(e.severity, "medium") and "lowered" not in e.flags:
+                        e.flags.append("lowered")
                 if e.type not in _STRUCTURAL_TYPES and e.first_seen:
                     eff = sev.max_level(e.severity, sev.from_anomaly(e.anomaly))
                     # A cloud account-SETUP row (mappers/cloud.py: "admin + key since <key
@@ -240,7 +246,10 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
                     if not in_window(e.first_seen, window) and not (
                             (e.attrs or {}).get("state_span") and _span_overlaps(e.first_seen, e.last_seen, window)):
                         continue
-                    if not sev.at_least(eff, min_severity):
+                    # The line between noise and a lowered detection: a row its own
+                    # source rated below the floor is filtered; a row a rule (or the
+                    # mapper, for a known-benign shape) LOWERED from medium+ is kept.
+                    if not sev.at_least(eff, min_severity) and "lowered" not in e.flags:
                         _held.setdefault(e.id, e)
                         # Which artifact just lost a row to the severity floor. A
                         # whole artifact can vanish this way (Detection.Applications
@@ -317,6 +326,7 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
     _guarded(_errs, "_collapse_recurring_bursts", lambda: _collapse_recurring_bursts(g))
     _guarded(_errs, "weighting patterns",
              lambda: _whits.update(_weighting.apply_patterns(g, _wcat, _werrs)))
+    _guarded(_errs, "_lowered_rows", lambda: _lowered_rows(g))
     _guarded(_errs, "_recover_mitre_from_text", lambda: _recover_mitre_from_text(g))               # after EVERY finding exists
     _guarded(_errs, "_mitre_from_rule_titles", lambda: _mitre_from_rule_titles(g))                 # titles with no id in them
     _guarded(_errs, "_corroboration", lambda: _corroboration(g))
@@ -444,6 +454,42 @@ def _stamp_finding_watermarks(g: FusionGraph) -> None:
             f.occ_count = max(1, len(f.entity_ids or []))
 
 
+_LOWERED_ROW_IDS = 25
+
+
+def _lowered_rows(g: FusionGraph) -> None:
+    """One low row per rule that lowered detections below medium, so what a rule
+    explained away is one click away instead of gone (the "lowered" flag, set at
+    ingest). 2026-12-15 audit: a lowered row made no finding, and at the default
+    floor it was not even kept, so a real getsystem folded beside a browser helper,
+    or a versioned mimikatz copy, left no trace in the case."""
+    by_rule: dict = {}
+    for e in g.entities.values():
+        if "lowered" in (e.flags or []):
+            w = (e.attrs or {}).get("weighting") or {}
+            by_rule.setdefault(w.get("rule") or "?", []).append(e)
+    for rule, ents in sorted(by_rule.items()):
+        ents.sort(key=lambda e: (-sev.rank(((e.attrs or {}).get("weighting") or {}).get("from")
+                                           or "informational"), e.first_seen or "9999"))
+        w = (ents[0].attrs or {}).get("weighting") or {}
+        hosts = _hashable_dedup([a for e in ents for a in _assets_of(e)])
+        times = sorted(t for e in ents for t in (e.first_seen, e.last_seen) if t)
+        n = len(ents)
+        g.add_finding(Finding(
+            id=_fid("lowered", rule),
+            title=f"Lowered by rule {rule}: {n} detection(s) on {len(hosts)} host(s)",
+            severity="low", confidence="medium",
+            summary=(f"{n} detection(s), up to {w.get('from') or '?'}, were lowered below medium by "
+                     f"rule '{rule}': {w.get('reason') or 'no reason given'}. Listed so they can be "
+                     f"reviewed: a rule explains a shape, it does not prove each row benign."),
+            entity_ids=[e.id for e in ents[:_LOWERED_ROW_IDS]], asset_ids=hosts,
+            sources=sorted({s for e in ents for s in e.sources}),
+            evidence=[x for e in ents[:3] for x in e.evidence[:1]],
+            ts=times[0] if times else None, kind="derived", occ_count=n,
+            occ_latest=times[-1] if times else None,
+            lowered_by={"rule": rule, "from": w.get("from"), "reason": w.get("reason") or ""}))
+
+
 def _findings_floor(g: FusionGraph, min_severity, dispositions, below: dict) -> None:
     """The case's severity floor applies to FINDINGS too, not only to events.
 
@@ -452,13 +498,16 @@ def _findings_floor(g: FusionGraph, min_severity, dispositions, below: dict) -> 
     their own severity: "Identity 'admin01' active on 2 hosts…" showed as
     informational on a case set to medium. Runs BEFORE dispositions, which demote
     an analyst's benign verdict to informational — that row must stay, greyed and
-    reversible — and never drops a row an analyst has triaged."""
+    reversible — and never drops a row an analyst has triaged, nor a row a rule
+    LOWERED (`lowered_by`): at the default floor "lowered to low" meant deleted, and
+    10 high episodes folded into one low maintenance row left zero findings."""
     if not min_severity or sev.rank(min_severity) <= sev.rank("informational"):
         return
     judged = {d.get("target") for d in (dispositions or []) if d.get("target")}
     keep, dropped = [], 0
     for f in g.findings:
-        if sev.at_least(f.severity, min_severity) or set(f.ids() + _part_ids(f)) & judged:
+        if sev.at_least(f.severity, min_severity) or getattr(f, "lowered_by", None) \
+                or set(f.ids() + _part_ids(f)) & judged:
             keep.append(f)
         else:
             dropped += 1
@@ -582,19 +631,82 @@ def _baseline_sigma_titles(baseline) -> set:
     return set((baseline or {}).get("sigma_titles") or [])
 
 
+# BASELINE LOWERS, IT NEVER DELETES. A finding that also fires on the environment's
+# clean baseline used to be dropped, keyed on its title cut at the first " on ": the
+# clean box's "Known tool on disk: <admin tool>" then deleted every later "Known tool
+# on disk: mimikatz.exe", and a baseline "Suspicious Service Path" deleted a real
+# C:\Users\Public\svchost.exe service. Now it goes to low, says why, and stays.
+_BASELINE_REASON = "also fires on this environment's clean baseline"
+_SIG_SEP = "\x1f"
+
+
+def _baseline_sigs(baseline) -> dict:
+    """{SIGMA title: the row signatures (keys.detail_sig) it fired on when clean}.
+    A title with none recorded (an older baseline, an analyst's verdict) is matched
+    by title alone."""
+    out: dict = {}
+    for x in (baseline or {}).get("sigma_sigs") or []:
+        t, _, sig = str(x).rpartition(_SIG_SEP)
+        out.setdefault(t, set()).add(sig)
+    return out
+
+
+def _row_sigs(evs) -> tuple:
+    """(every row signature of these detection entities, whether that set is complete)."""
+    sigs, complete = set(), True
+    for e in evs:
+        a = e.attrs or {}
+        if not a.get("detail_sigs") or a.get("detail_sigs_more"):
+            complete = False
+        for v in [a.get("detail_sigs")] + [o.get("value") for o in a.get("detail_sigs_observations") or []
+                                           if isinstance(o, dict)]:
+            sigs.update(x for x in (v or []) if isinstance(x, str))
+    return sigs, complete
+
+
+def _in_baseline(title, evs, base_titles: set, base_sigs: dict) -> bool:
+    """This rule fired on the clean baseline about the SAME objects (every row's
+    signature was seen there), or the baseline only knows the rule's title."""
+    if title not in base_titles:
+        return False
+    known = base_sigs.get(title)
+    if not known:
+        return True
+    sigs, complete = _row_sigs(evs)
+    return complete and sigs <= known
+
+
+def _lower_for_baseline(f: Finding) -> None:
+    if sev.at_least(f.severity, "critical") or f.lowered_by or not sev.at_least(f.severity, "medium"):
+        return
+    f.lowered_by = {"rule": "baseline", "from": f.severity, "reason": _BASELINE_REASON}
+    f.severity = "low"
+    f.summary += f" — {_BASELINE_REASON} (lowered from {f.lowered_by['from']})."
+
+
 def baseline_fingerprint(g: FusionGraph) -> dict:
     """A per-environment fingerprint of 'normal' from a known-CLEAN fused graph:
-    the SIGMA detection titles + finding titles + suspicious service binary paths
-    that fired with no attack present. Set-membership; subtracted in _derive_findings."""
-    sigma_titles = sorted({e.attrs.get("title") or e.label
-                           for e in g.by_type("event") if "sigma" in e.flags
-                           and (e.attrs.get("title") or e.label)})
-    finding_titles = sorted({f.title.split(" on ")[0] for f in g.findings})
+    the SIGMA detection titles (and the row signatures each fired on) + finding
+    titles + suspicious service binary paths that fired with no attack present.
+    Matched in _derive_findings / _lone_medium_detections, which LOWER a match."""
+    sigma_titles, sigs, partial = set(), set(), set()
+    for e in g.by_type("event"):
+        t = e.attrs.get("title") or e.label
+        if "sigma" not in e.flags or not t:
+            continue
+        sigma_titles.add(t)
+        got, complete = _row_sigs([e])
+        if not complete:
+            partial.add(t)
+        sigs.update(f"{t}{_SIG_SEP}{x}" for x in got)
+    # A title with any row of unknown content keeps title-only matching (no sigs).
+    sigma_sigs = sorted(x for x in sigs if x.rpartition(_SIG_SEP)[0] not in partial)
+    finding_titles = sorted({f.title.rsplit(" on ", 1)[0] for f in g.findings})
     svc_paths = sorted({(e.attrs.get("binary") or "").lower()
                         for e in g.by_type("service") if e.attrs.get("binary")})
     assets = list(g.by_type("asset"))
-    return {"sigma_titles": sigma_titles, "finding_titles": finding_titles,
-            "service_paths": svc_paths,
+    return {"sigma_titles": sorted(sigma_titles), "sigma_sigs": sigma_sigs,
+            "finding_titles": finding_titles, "service_paths": svc_paths,
             "host_role": assets[0].label if assets else "?"}
 
 
@@ -1424,6 +1536,8 @@ def _matched_yara(g: FusionGraph, proc_id: str) -> list:
 
 def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
     base_titles = _baseline_sigma_titles(baseline)
+    base_sigs = _baseline_sigs(baseline)
+    _sigma_rows: set = set()        # judged by rule AND object below; the title pass skips them
     # baseline_fingerprint() also captures known-clean service binary paths,
     # but until now nothing ever read them back — every environment's normal
     # (signed, expected) services with a nonzero anomaly score re-flagged as
@@ -1525,8 +1639,6 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
     for e in g.by_type("service"):
         if e.anomaly >= 20:
             binary_path = (e.attrs.get("binary") or "").lower()
-            if binary_path and binary_path in base_service_paths:
-                continue        # baseline noise — this exact binary already fired clean
             asset = _assets_of(e)
             host = _host_label(g, asset[0]) if asset else "?"
             g.add_finding(Finding(
@@ -1536,6 +1648,8 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
                         f"({e.attrs.get('binary') or e.attrs.get('state') or '?'}).",
                 entity_ids=[e.id], asset_ids=asset, sources=e.sources,
                 evidence=list(e.evidence), mitre=["T1543"], ts=e.first_seen, kind="single"))
+            if binary_path and binary_path in base_service_paths:
+                _lower_for_baseline(g.findings[-1])     # this exact binary already fired clean
 
     # BYOVD / malicious loaded driver (LolDrivers)
     for e in g.by_type("module"):
@@ -1677,12 +1791,6 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
                                       e.attrs.get("logged_host") or ""), []).append(e)
     for (asset_id, title, logged), all_evs in _sigma_groups.items():
         host = _host_label(g, asset_id) + (f" (logged as {logged})" if logged else "")
-        # baseline-subtraction: a rule that ALSO fires on the clean environment is
-        # provisioning/automation noise, not signal — suppress it. Never suppress
-        # >=critical (a real critical that happens to match baseline still surfaces).
-        if title in base_titles and not sev.at_least(max(all_evs, key=lambda x: x.anomaly).severity,
-                                                     "critical"):
-            continue
         _key = f"{asset_id}:{title}" + (f":{logged}" if logged else "")
         # ONE ROW PER EPISODE (keys.split_episodes): the mapper already split each
         # collection's hits; entities from overlapping collections of the same
@@ -1705,6 +1813,11 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
                 entity_ids=[e.id for e in evs[:25]], asset_ids=[asset_id],
                 sources=top.sources, evidence=list(top.evidence), mitre=[],
                 ts=first, kind="single", occ_count=n, occ_latest=latest))
+            _sigma_rows.add(_sid)
+            # the same rule about the same objects on the clean baseline: lowered
+            # (never a critical), never dropped
+            if _in_baseline(title, evs, base_titles, base_sigs):
+                _lower_for_baseline(g.findings[-1])
 
     # Generic detection findings: every NON-SIGMA detection event (MFT, named-pipe,
     # binary-rename, web, …) grouped per host + detection name, so each detection
@@ -1845,19 +1958,16 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
             entity_ids=[e.id], asset_ids=_assets_of(e), sources=e.sources,
             evidence=list(e.evidence), ts=e.first_seen, kind="single"))
 
-    # BASELINE SUBTRACTION (environment-normal): drop any finding whose title also
-    # fired on the clean baseline — admin tooling / provisioning noise that is
-    # normal for THIS environment — except >=critical (always surfaced for review).
-    # The SIGMA loop already subtracts sigma_titles inline; this generalizes that to
-    # the generic-detection / account / driver / sideload findings the inline check
-    # missed, so a clean box that is its own baseline silences to ~0 and an attack
-    # keeps only its non-baseline signal. baseline_fingerprint() already records
-    # finding_titles (title without the ' on <host>' suffix).
+    # BASELINE (environment-normal): a finding whose whole title, minus its host,
+    # also fired on the clean baseline — admin tooling / provisioning noise that is
+    # normal for THIS environment — is lowered to low and says so (never a critical,
+    # never dropped; see _BASELINE_REASON). The SIGMA rows were judged above on rule
+    # AND object, so they are not re-judged here on title alone.
     base_finding_titles = set((baseline or {}).get("finding_titles") or [])
     if base_finding_titles:
-        g.findings = [f for f in g.findings
-                      if sev.at_least(f.severity, "critical")
-                      or f.title.split(" on ")[0] not in base_finding_titles]
+        for f in g.findings:
+            if f.id not in _sigma_rows and f.title.rsplit(" on ", 1)[0] in base_finding_titles:
+                _lower_for_baseline(f)
     # Grouping only tidies findings that already exist. If it fails, the case keeps
     # them ungrouped -- never loses them with the rest of this pass.
     try:
@@ -2152,7 +2262,8 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
             aliases=_legacy,
             parts=[_part(f.id, f.title.rsplit(" on ", 1)[0], f.ts, f.occ_latest, f.occ_count,
                          f.watermark(), f.entity_ids, f.severity, ids=f.ids())
-                   for f in sorted(fs, key=lambda f: (f.ts or "", f.title))]))
+                   for f in sorted(fs, key=lambda f: (f.ts or "", f.title))],
+            lowered_by=top.lowered_by))     # its severity is top's: so is the reason
         merged_ids.update(f.id for f in fs)
     if new:
         g.findings = [f for f in g.findings if f.id not in merged_ids] + new
@@ -2238,10 +2349,11 @@ def _fold_routines(groups: dict, name_of, host_of) -> tuple:
             for f in routine:
                 ents += [e for e in f.entity_ids if e not in ents]
             unit = "days" if per == "daily" else "weeks"
+            loudest = max(routine, key=lambda f: sev.rank(f.severity))
             new.append(Finding(
                 id=first.id,
                 title=f"{name} (recurring {when}) on {host}" if host else f"{name} (recurring {when})",
-                severity=max(routine, key=lambda f: sev.rank(f.severity)).severity,
+                severity=loudest.severity, lowered_by=loudest.lowered_by,
                 confidence=first.confidence,
                 summary=(f"{name} matched every {'day' if per == 'daily' else 'week'} at about "
                          f"{tod} UTC for {len(routine)} {unit} ({first.ts} → {latest}), up to "
@@ -2369,7 +2481,10 @@ def _fold_maintenance(g: FusionGraph, params: dict | None = None) -> int:
             ts=same[0].ts, kind=same[0].kind, occ_count=hits, occ_latest=latest,
             aliases=[x for f in same for x in f.ids() + _part_ids(f) if x != same[0].id],
             recurring={"period": "maintenance", "tod": None, "days": len(same),
-                       "per_day_max": None, "span_days": span}))
+                       "per_day_max": None, "span_days": span},
+            lowered_by={"rule": "recurring-maintenance",
+                        "from": max(same, key=lambda f: sev.rank(f.severity)).severity,
+                        "reason": "the same object, only numbers changing, for months"}))
         drop.update(f.id for f in same)
     if new:
         g.findings = [f for f in g.findings if f.id not in drop] + new
@@ -2403,6 +2518,8 @@ def _routine_account_spread(g: FusionGraph, params: dict | None = None) -> int:
             continue
         before = f.severity
         f.severity = to_sev
+        f.lowered_by = {"rule": "routine-account-spread", "from": before,
+                        "reason": "an established, long-running working pattern"}
         f.summary = (f"{f.summary.split(' — consistent with')[0]} — for {(t1 - t0).days} days "
                      f"({obs:,} observations): an established pattern, such as administrators' "
                      f"normal work on their own servers. Lowered from {before}; review it if "
@@ -2591,6 +2708,7 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
     downweighted to low in fusion_weighting.yaml, so they are below this medium floor
     and never reach here — the noise does not come back with the signal."""
     base_titles = _baseline_sigma_titles(baseline)
+    base_sigs = _baseline_sigs(baseline)
     claimed = {i for f in g.findings for i in (f.entity_ids or [])}
     # Also skip a medium whose Windows record is ALREADY shown by another finding
     # under a different rule name. Two SIGMA rules matching one log clear (EID 1102
@@ -2616,8 +2734,6 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
         if _w and _w <= shown_wids:                  # every record already on another row
             continue
         title = e.attrs.get("title") or e.label
-        if title in base_titles:
-            continue
         for a in _assets_of(e) or ["?"]:
             groups.setdefault((a, title, e.attrs.get("logged_host") or ""), []).append(e)
     for (asset_id, title, logged), all_evs in groups.items():
@@ -2639,6 +2755,8 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
                 entity_ids=[e.id for e in evs[:25]], asset_ids=[asset_id],
                 sources=top.sources, evidence=list(top.evidence), mitre=[],
                 ts=first, kind="single", occ_count=n, occ_latest=latest))
+            if _in_baseline(title, evs, base_titles, base_sigs):
+                _lower_for_baseline(g.findings[-1])
 
 
 # A world-writable staging path: anyone can drop a file here, so an archive in one

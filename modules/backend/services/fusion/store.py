@@ -627,7 +627,9 @@ def _promote_disposition_to_baseline(case_id, target) -> None:
     """Fold a dispositioned finding's SIGMA title into the environment baseline fingerprint
     so future cases on the same host subtract it (reuses the baseline mechanism)."""
     g = fuse_case(case_id, _record=False)
-    titles = {f.title.split(" on ")[0] for f in g.findings
+    # rsplit: the host is the LAST " on " part; the first cut "Known tool on disk:
+    # mimikatz.exe" to "Known tool", which then matched every known tool.
+    titles = {f.title.rsplit(" on ", 1)[0] for f in g.findings
               if f.id == target or target in (f.entity_ids or [])}
     if not titles:
         return

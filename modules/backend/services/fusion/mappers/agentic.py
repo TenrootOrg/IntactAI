@@ -13,6 +13,7 @@ import hashlib
 import ipaddress
 import json
 import re
+import sys
 
 from .. import keys
 from ..schema import Entity, Relationship, EvidenceRef, fusion_tick, map_skip
@@ -164,22 +165,36 @@ _DEF_EXEC_EXT = {".exe", ".dll", ".ps1", ".bat", ".cmd", ".vbs", ".js", ".jse",
                  ".scr", ".hta", ".com", "*"}
 
 
+# An exclusion that blinds Defender to a whole drive, the Windows or user tree, or
+# the root of ProgramData (the commonest staging folder) -- a ransomware precursor,
+# and these were rated "low" and never emitted (2026-12-15 audit).
+_DEF_BROAD = re.compile(r"^(?:[a-z]:\\?|[a-z]:\\(?:windows|users|programdata)\\?|\*)$")
+
+
 def _defender_exclusion_sev(ex_type, value) -> str:
     """How suspicious ONE Defender exclusion is, by what/where it excludes — so a
     host full of legitimate IT exclusions does not generate noise, while the
-    attacker patterns still surface. Attackers exclude their working dir
-    (temp/user-writable), an interpreter (AV blind to powershell.exe), or
-    executables broadly; IT usually excludes an installed app in Program Files.
-    'low' is below the finding floor, so it stays quiet (kept for drill-down only).
-    """
+    attacker patterns still surface. Attackers exclude a whole drive, their working
+    dir (temp/user-writable), an interpreter (AV blind to powershell.exe), their own
+    implant, or executables broadly; IT usually excludes an installed app in Program
+    Files. 'low' is kept and listed as lowered (never a finding on its own)."""
     v = str(value or "").lower().strip().strip('"')
     t = str(ex_type or "").lower()
     if "process" in t:
-        return "high" if any(b in v for b in _DEF_LOLBIN) else "low"
-    if "extension" in t or (v.startswith(".") and len(v) <= 6) or v == "*":
+        if any(b in v for b in _DEF_LOLBIN) or any(s in v + "\\" for s in _DEF_SUSPECT_DIR):
+            return "high"
+        # a bare name excludes that name run from ANYWHERE; an installed app's path does not
+        return "low" if v.startswith(("c:\\program files", "c:\\windows\\")) else "medium"
+    if "extension" in t or (v.startswith(".") and len(v) <= 6):
         return "medium" if v in _DEF_EXEC_EXT else "low"
     # path exclusion
+    if _DEF_BROAD.match(v) or ("*" in v and "\\users\\" in v):
+        return "high"
+    v += "\\"                                 # "C:\\Users\\x\\AppData" has no trailing slash
     if any(s in v for s in _DEF_SUSPECT_DIR):
+        return "medium"
+    # ProgramData\<one folder>\ is where droppers stage; an app's data sits deeper
+    if re.match(r"^[a-z]:\\programdata\\[^\\]+\\$", v):
         return "medium"
     if v.startswith("c:\\program files") or v.startswith("c:\\windows\\") \
             or "\\programdata\\" in v:
@@ -362,6 +377,30 @@ def _variants(hits) -> list:
         else:
             out.append({"ts": c[0][0], "n": len(c), "text": _variant_text(top[3])})
     return out
+
+
+# Distinct rows kept per (host, rule) for the catalogue to judge. An episode with
+# more than this is never lowered by a rule that reads a row's content.
+_SIG_ROWS_CAP = 8
+_SIGS_KEPT = 32               # signatures stored on the episode (baseline matching)
+
+
+def _judged_row(r) -> dict:
+    """The parts of one Hayabusa row the weighting catalogue reads."""
+    raw = str(F.get(r, "Details", "Message", default=""))
+    pd = DET.parse_details(raw)
+    return {"details": raw[:_EV_DETAILS_CAP], "ev_proc": DET.proc(pd), "ev_cmdline": DET.cmdline(pd)}
+
+
+def _fold_rows(sigs, sig_rows):
+    """`detail_rows` for an episode (weighting.matches): None when all its rows say
+    the same thing (the exemplar speaks for them), every distinct row otherwise, or
+    False when some were not kept -- then no content rule may lower it."""
+    if len(sigs) <= 1:
+        return None
+    if any(s not in sig_rows for s in sigs):
+        return False
+    return [sig_rows[s] for s in sigs]
 
 
 def _level_anomaly(level) -> int:
@@ -823,25 +862,30 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     _disabled = F.get(r, "RealtimeDisabled", "ProtectionDisabled", default=None)
                     if _dv:
                         _dvs = str(_dv)
-                        # TIGHTEN: not every exclusion is a finding. A legitimate IT
-                        # exclusion (an app in Program Files) stays 'low' and never
-                        # reaches the medium floor, so a host full of them is silent;
-                        # the attacker patterns (temp/staging path, an interpreter
-                        # process, broad executable extensions) surface.
+                        # Every exclusion is kept. A legitimate IT exclusion (an app in
+                        # Program Files) is 'low' and flagged `lowered`: no finding of its
+                        # own, listed under one "Lowered by rule" row, so a host full of
+                        # them is quiet but none is gone. The value is in the title, so
+                        # two exclusions on one host are two rows, not one.
                         _sv = _defender_exclusion_sev(_dt, _dvs)
-                        if _sv != "low":
-                            _did = keys.event_key(asset, f"mpexcl:{_dvs.lower()}")
-                            _lbl = ("Windows Defender Exclusion for an Interpreter"
-                                    if _sv == "high" else "Windows Defender Exclusion Configured")
-                            ents.append(_ent(
-                                _did, "event",
-                                f"{_lbl} on {host or asset.split(':')[-1]}",
-                                asset, run_id, loc, anomaly=_level_anomaly(_sv), first=ts,
-                                flags=["sigma", "detection"], title=_lbl,
-                                level=_sv, channel="Defender",
-                                win_ids=[f"mpexcl:{_dvs.lower()}"],
-                                details=f"{(_dt or 'exclusion')}: {_dvs}",
-                                defender_exclusion=_dvs))
+                        _did = keys.event_key(asset, f"mpexcl:{_dvs.lower()}")
+                        _lbl = ("Windows Defender Exclusion for an Interpreter"
+                                if _sv == "high" and "process" in str(_dt or "").lower()
+                                and any(b in _dvs.lower() for b in _DEF_LOLBIN)
+                                else "Windows Defender Exclusion Configured")
+                        _lbl = f"{_lbl}: {_dvs[:80]} ({_dt or 'exclusion'})"
+                        _low = {"rule": "defender-exclusion-of-installed-program", "from": "medium",
+                                "to": "low", "reason": "an exclusion of an installed program's own "
+                                                       "folder or file -- how IT tunes antivirus"}
+                        ents.append(_ent(
+                            _did, "event",
+                            f"{_lbl} on {host or asset.split(':')[-1]}",
+                            asset, run_id, loc, anomaly=_level_anomaly(_sv), first=ts,
+                            flags=["sigma", "detection"] + (["lowered"] if _sv == "low" else []),
+                            title=_lbl, level=_sv, channel="Defender",
+                            win_ids=[f"mpexcl:{_dvs.lower()}"],
+                            details=f"{(_dt or 'exclusion')}: {_dvs}",
+                            defender_exclusion=_dvs, weighting=_low if _sv == "low" else None))
                     elif str(_disabled).lower() in ("true", "1"):
                         _did = keys.event_key(asset, "mpdisabled")
                         ents.append(_ent(
@@ -1471,6 +1515,12 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     # reach a finding or a burst, so informational rows (85% of them)
                     # cost nothing here.
                     _wids = (win_event_ids(r) if anom >= _level_anomaly("medium") else [])
+                    # What this row is about, so the catalogue can judge every distinct
+                    # row of an episode and the baseline can match on the object, not
+                    # on the rule title (see _fold_rows below). Interned: a flood of one
+                    # row shape keeps one string, not one per hit.
+                    _sig = (sys.intern(keys.detail_sig(F.get(r, "Details", "Message", default="")))
+                            if anom >= _level_anomaly("medium") else None)
                     if agg is None:
                         sigma_agg[akey] = agg = {
                             "n": 1, "first": ts, "last": ts, "anom": anom, "level": level,
@@ -1480,14 +1530,15 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             # them into episodes (keys.split_episodes); informational/
                             # low stay one fold — they never reach a finding
                             "hits": [] if anom >= _level_anomaly("medium") else None,
+                            "sig_rows": {},
                         }
                         if agg["hits"] is not None:
                             agg["hits"].append((ts, anom, level, None if _from_disk else r,
-                                                loc, _wids))
+                                                loc, _wids, _sig))
                     else:
                         if agg["hits"] is not None:
                             agg["hits"].append((ts, anom, level, None if _from_disk else r,
-                                                loc, _wids))
+                                                loc, _wids, _sig))
                         agg["n"] += 1
                         if ts and (not agg["first"] or ts < agg["first"]):
                             agg["first"] = ts
@@ -1504,6 +1555,9 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     # this on one host is matched on its first 2,000 events only
                     if len(agg["wids"]) < _WIDS_CAP:
                         agg["wids"].update(_wids)
+                    if _sig is not None and _sig not in agg["sig_rows"] \
+                            and len(agg["sig_rows"]) < _SIG_ROWS_CAP:
+                        agg["sig_rows"][_sig] = _judged_row(r)
 
                 # ---- MFT detections -> criticality-typed event ----------------
                 # Detection={Name,Criticality}; OSPath is the file. Criticality is
@@ -1820,13 +1874,15 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                         wids.update(h[5])
                     if h[0] == first:
                         first_wids.update(h[5])
+                sigs = sorted({h[6] for h in ep})
                 _episodes.append(((a_id, title, logged), {
                     "n": len(ep), "first": first,
                     "last": max((h[0] for h in dated), default=None),
                     "anom": top[1], "level": top[2],
                     "row": top[3] if top[3] is not None else agg["row"], "loc": top[4],
                     "run_id": agg["run_id"], "artifact": agg["artifact"],
-                    "wids": wids, "first_wids": first_wids, "variants": _variants(ep)}, i))
+                    "wids": wids, "first_wids": first_wids, "variants": _variants(ep),
+                    "sigs": sigs, "rows": _fold_rows(sigs, agg["sig_rows"])}, i))
         except Exception as _x:                       # noqa: BLE001 -- one bad item, not the run
             map_skip("Hayabusa/Sigma rule folding", _x)
             continue
@@ -1884,7 +1940,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                       ev_sha256=_hh.get("sha256"), ev_md5=_hh.get("md5"),
                       win_ids=sorted(agg["wids"]) or None,
                       win_ids_first=sorted(agg["first_wids"]) or None,
-                      variants=agg.get("variants") or None)
+                      variants=agg.get("variants") or None,
+                      detail_sigs=(agg.get("sigs") or [])[:_SIGS_KEPT] or None,
+                      detail_sigs_more=len(agg.get("sigs") or []) > _SIGS_KEPT or None,
+                      detail_rows=agg.get("rows"))
             ev.severity = from_string(str(agg["level"]))   # true SIGMA level
             ev.last_seen = agg["last"]
             ents.append(ev)

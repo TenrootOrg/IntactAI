@@ -275,6 +275,10 @@ class Finding:
     # informational for risk. Screens show THIS, greyed — the verdict must not
     # relabel what the detection was (QA: a cancelled FP read as "informational").
     orig_severity: Optional[str] = None
+    # Set when a rule LOWERED this row (catalogue rule, pattern, clean baseline):
+    # {rule, from, reason}. Such a row stays in the case below its severity floor --
+    # a lowered detection is the analyst's to dismiss, never the floor's to delete.
+    lowered_by: Optional[dict] = None
 
     def ids(self) -> list:
         """This row's id first, then every id it absorbed."""
@@ -313,6 +317,7 @@ class Finding:
             recurring=d.get("recurring") if isinstance(d.get("recurring"), dict) else None,
             parts=[p for p in (d.get("parts") or []) if isinstance(p, dict) and p.get("id")],
             orig_severity=_as_str(d.get("orig_severity")) or None,
+            lowered_by=d.get("lowered_by") if isinstance(d.get("lowered_by"), dict) else None,
         )
 
     def shown_severity(self) -> str:

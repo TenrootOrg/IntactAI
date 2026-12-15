@@ -124,11 +124,13 @@ class DefenderConfigIsDetectedFromLiveState(unittest.TestCase):
 
     def test_a_benign_program_files_exclusion_does_not_surface(self):
         # TIGHTEN: a legitimate IT exclusion (installed app) must NOT be a finding,
-        # or a host full of them is noise.
+        # or a host full of them is noise. It is kept, low, under its "Lowered by
+        # rule" row -- never gone (2026-12-15 audit).
         fs = self._fuse([{"ExclusionType": "Path", "Value": "C:\\Program Files\\MyApp",
                           "Timestamp": "2026-10-07T10:03:00Z", "_hostname": HOST,
                           "_client_id": f"C.{HOST}"}])
-        self.assertEqual([], [t for t in fs if "Defender" in t], list(fs))
+        self.assertEqual([], [t for t, f in fs.items() if not f.lowered_by], list(fs))
+        self.assertEqual(["low"], [f.severity for f in fs.values()])
 
     def test_excluding_an_interpreter_is_high(self):
         fs = self._fuse([{"ExclusionType": "Process", "Value": "powershell.exe",
@@ -150,7 +152,8 @@ class DefenderConfigIsDetectedFromLiveState(unittest.TestCase):
 
 class BenignHostStaysQuiet(unittest.TestCase):
     """The tightness guarantee: a benign host — heavy PowerShell-heuristic noise and
-    legitimate IT Defender exclusions — must produce ZERO findings. If any of the
+    legitimate IT Defender exclusions — must produce ZERO findings at medium or above;
+    what the rules lowered is listed only as low "Lowered by rule" rows. If any of the
     noise rules or the Defender severity loosens, this catches it."""
     def test_noise_and_legit_exclusions_produce_no_findings(self):
         hay = [{"Timestamp": f"2026-10-07T09:{10 + i % 40:02d}:00Z", "Computer": "WS",
@@ -164,7 +167,7 @@ class BenignHostStaysQuiet(unittest.TestCase):
                      "Timestamp": "2026-10-07T09:00:00Z", "_hostname": "WS", "_client_id": "C.WS"}]}
         ents, rels = map_agentic(data, run_id="r1")
         g = correlate.assemble("c", [(ents, rels)], ["r1"], min_severity="medium")
-        self.assertEqual([], g.findings, [f.title for f in g.findings])
+        self.assertEqual([], [f.title for f in g.findings if f.severity != "low" or not f.lowered_by])
 
 
 if __name__ == "__main__":
