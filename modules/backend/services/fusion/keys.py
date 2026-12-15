@@ -176,16 +176,20 @@ def logon_key(rec: dict) -> tuple:
 
 def _union_n(parts) -> int:
     """Events in several readings of one group: readings whose spans overlap may be the
-    same events (the larger count), readings that do not overlap cannot be (the sum)."""
+    same events (the larger count), readings that do not overlap cannot be (the sum).
+    The count is the heaviest set of pairwise-disjoint readings (weighted interval
+    scheduling): a merge-the-overlaps sweep let one reading that bridged 3 + 3 disjoint
+    failures collapse them to three and lost the brute force (2026-12-15 third review)."""
     if any(not p[0] for p in parts):
         return max(p[2] for p in parts)                  # no times: nothing to tell them apart
-    total, end, best = 0, None, 0
-    for first, last, n in sorted(parts):
-        if end is not None and first <= end:
-            best, end = max(best, n), max(end, last)
-        else:
-            total, best, end = total + best, n, last
-    return total + best
+    ps = sorted(parts, key=lambda p: p[1])
+    best = [0]                                           # best[i]: heaviest disjoint set of ps[:i]
+    for i, (first, _last, n) in enumerate(ps):
+        j = i
+        while j and ps[j - 1][1] >= first:               # readings that end before this one starts
+            j -= 1
+        best.append(max(best[i], best[j] + n))
+    return best[-1]
 
 
 def merge_logon_groups(a: list, b: list) -> list:
@@ -301,13 +305,16 @@ def classify_indicator(value) -> str | None:
 # Words that make a detection a verdict on the ADDRESS it names, not on the process
 # or command it fired on. A high "Unusual Process Network Connection" carries its
 # destination as a field; flagging that made a resolver address C2 (2026-12-15 second
-# review). Generic words only: c2, threat intel, a block list, "known bad/malicious",
-# or "malicious" next to an address noun.
+# review). Generic words only: c2, threat intel, a block list, or "known bad" /
+# "malicious" whose noun is the address itself. "Known Bad File Detected" is about a
+# file: flagging the address it carries made an injected process critical C2
+# (2026-12-15 third review), so only network qualifiers may sit between the two.
 _ADDR_VERDICT = re.compile(
     r"(?i)\b(?:c2|c&c|command[\s_-]*(?:and|&)[\s_-]*control|beacon\w*|threat[\s_-]*intel\w*|iocs?"
-    r"|(?:block|black|deny)[\s_-]*list\w*|sinkhole\w*|known[\s_-]+(?:bad|malicious)"
-    r"|malicious\W+(?:\w+\W+){0,2}?(?:ips?|address(?:es)?|domains?|hosts?|urls?|destinations?|servers?"
-    r"|infrastructure|connections?))\b")
+    r"|(?:block|black|deny)[\s_-]*list\w*|sinkhole\w*"
+    r"|(?:known[\s_-]+(?:bad|malicious)|malicious)\W+"
+    r"(?:(?:network|outbound|inbound|remote|external|public|dns|web|ip)\W+){0,2}?"
+    r"(?:ips?|address(?:es)?|domains?|hosts?|urls?|destinations?|servers?|infrastructure|connections?))\b")
 
 
 def verdict_on_address(text) -> bool:

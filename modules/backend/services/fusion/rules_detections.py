@@ -115,13 +115,36 @@ def _expand(text: str) -> str:
 _PRINTS = re.compile(r"(?i)(?:^|[\s;|&({])(?:echo|write-(?:output|host|verbose|information|warning|debug))\s*$")
 
 
+def _close_paren(text: str, at: int) -> int:
+    """Index just past the `)` closing the `(` at `at` (len(text) when unclosed)."""
+    depth = 0
+    for k in range(at, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[k], 0)
+        if not depth:
+            return k + 1
+    return len(text)
+
+
+def _in_subexpr(text: str) -> bool:
+    """`text` ends inside an unclosed $(...): what follows is run, not printed."""
+    stack = []
+    for k, c in enumerate(text):
+        if c == "(":
+            stack.append(text[k - 1:k] == "$")
+        elif c == ")" and stack:
+            stack.pop()
+    return any(stack)
+
+
 def _literal_mask(text: str) -> str:
     """`text` with comments, single-quoted strings and double-quoted strings that are
     only printed (Write-Output "...", echo "...") blanked (same length): what PowerShell
     would not run as code. Other double quotes stay transparent: on a command line they
-    wrap the -Command argument, and PowerShell expands what is inside them.
-    shortcut: a scanner, not the PowerShell parser (a $(...) inside a printed string is
-    blanked too); upgrade to a tokenizer if that bites."""
+    wrap the -Command argument, and PowerShell expands what is inside them. A $(...)
+    inside a printed string runs (`Write-Output "$(iex (iwr u))"` fetches and executes,
+    2026-12-15 third review), so it is masked as code, not blanked.
+    shortcut: a scanner, not the PowerShell parser (parens inside a quote inside $(...)
+    can miscount); upgrade to a tokenizer if that bites."""
     out, i, n, dq = list(text), 0, len(text), False
     while i < n:
         c = text[i]
@@ -129,11 +152,18 @@ def _literal_mask(text: str) -> str:
             i += 2
             continue
         if c == '"' and not dq and _PRINTS.search(text[max(0, i - 40):i]):
-            j = i + 1
+            j, subs = i + 1, []
             while j < n and text[j] != '"':
+                if text.startswith("$(", j):
+                    k = _close_paren(text, j + 1)
+                    subs.append((j, k))
+                    j = k
+                    continue
                 j += 2 if text[j] == "`" else 1
             j = min(j, n)
             out[i + 1:j] = " " * (j - i - 1)
+            for a, b in subs:
+                out[a:b] = _literal_mask(text[a:b])
             i = j + 1
             continue
         if c == '"':
@@ -455,9 +485,12 @@ def _printed(text: str, at: int) -> bool:
     """The command at `at` is only text: inside a comment or a quoted/printed string, or
     an argument of echo/Write-Output (`echo "reg save HKLM\\SAM ..."` was high)."""
     seg = re.split(r"[|&;\r\n]", text[:at])[-1]
-    return (_literal_mask(text)[at:at + 3] != text[at:at + 3]
-            or bool(re.search(r"(?i)(?:^|[\s(])(?:echo|write-(?:output|host|verbose|information|warning|debug))\b",
-                              seg)))
+    if _literal_mask(text)[at:at + 3] != text[at:at + 3]:
+        return True
+    words = list(re.finditer(r"(?i)(?:^|[\s(])(?:echo|write-(?:output|host|verbose|information|warning|debug))\b",
+                             seg))
+    # `Write-Output $(reg save HKLM\SAM ...)` runs the save and prints its output.
+    return bool(words) and not _in_subexpr(seg[words[-1].end():])
 
 
 def cred_dump_hits(e) -> list:

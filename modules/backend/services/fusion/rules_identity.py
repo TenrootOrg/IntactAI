@@ -12,6 +12,7 @@ not an indicator of anything and no title calls it malicious.
 """
 from __future__ import annotations
 
+import bisect
 import traceback
 import ipaddress
 from collections import Counter, defaultdict, namedtuple
@@ -229,16 +230,27 @@ def _brute_one(g, asset, src, ls) -> bool:
                     and (l.last - l.first <= BURST
                          or l.n * _BURST_S >= BRUTE_MIN_FAILS * (l.last - l.first).total_seconds())),
                    key=lambda l: l.first)
-    hit = None
+    # Success times, sorted: a source failing 5 an hour for a year keeps every hour
+    # bucket (mappers/agentic._compact_logons), and rescanning the rest of the list per
+    # window was quadratic (8k buckets took 4 s, 2026-12-15 third review). No success:
+    # nothing to report.
+    ok_ts = sorted(t for l in ls if l.status == "ok" for t in (l.first, l.last) if t)
+    if not ok_ts:
+        return False
+    hit, j = None, 0
     for i, l0 in enumerate(dense):
-        grp = [l for l in dense[i:] if l.first <= l0.first + BURST]
+        j = max(j, i)
+        while j < len(dense) and dense[j].first <= l0.first + BURST:
+            j += 1
+        grp = dense[i:j]
         n, users = sum(l.n for l in grp), {l.user for l in grp}
         if n < BRUTE_MIN_FAILS and len(users) < BRUTE_MIN_USERS:
             continue
         t0, t1 = l0.first, max(l.last for l in grp)
-        oks = [l for l in ls if l.status == "ok"
-               and any(t and t0 < t <= t1 + BURST for t in (l.first, l.last))]
-        if oks:
+        k = bisect.bisect_right(ok_ts, t0)
+        if k < len(ok_ts) and ok_ts[k] <= t1 + BURST:
+            oks = [l for l in ls if l.status == "ok"
+                   and any(t and t0 < t <= t1 + BURST for t in (l.first, l.last))]
             hit = (grp, n, t0, oks)
             break
     if not hit:

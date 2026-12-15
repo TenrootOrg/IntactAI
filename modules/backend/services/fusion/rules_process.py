@@ -262,11 +262,14 @@ def keep_for_rules(ents, rels) -> None:
 
 # A command line that FETCHES what its URL names (M8's "fetches content" reason). A URL
 # alone is not one: rundll32 davclnt.dll,DavSetCookie and \\host@SSL\ paths are WebDAV
-# mapping a share, not a download (2026-12-15 second review).
+# mapping a share, not a download (2026-12-15 second review). Matched as operands (the
+# davclnt export, a \\host@SSL\ or \\host@port\ UNC path), never a substring: a
+# scriptlet fetched from http://x/davclnt.sct read as WebDAV (2026-12-15 third review).
 _FETCHES = re.compile(r"(?i)openurl|fileprotocolhandler|urlcache|verifyctl|/transfer\b|bitstransfer"
                       r"|download\w*|invoke-(?:webrequest|restmethod)|\b(?:iwr|irm|curl|wget)\b"
                       r"|getobject\W+script:|\bscript:https?:|/i:https?:|\bmshta\b|\bmsiexec\b")
-_WEBDAV = re.compile(r"(?i)davclnt|davsetcookie|@ssl\\|@ssl@|\\davwwwroot\\")
+_WEBDAV = re.compile(r"(?i)\bdavclnt(?:\.dll)?[\"']?\s*,\s*#?davsetcookie\b"
+                     r"|(?:^|[\s\"'=,])\\\\[\w.-]+(?:@(?:ssl|\d+))+\\|(?:^|[\s\"'=,])\\\\[\w.-]+\\davwwwroot\\")
 
 
 # ---- findings -----------------------------------------------------------------------
