@@ -323,8 +323,7 @@ def _show(g, ents, *, prefix, severity, mitre, note, new_title, new_id, ts, idx=
     idx = _single_rows(g) if idx is None else idx
     rows = list({id(f): f for e in ents for f in idx.get(e.id, ())}.values())
     for f in rows:
-        if sev.at_least(severity, f.severity):
-            f.severity = severity
+        sev.raise_to(f, severity)
         if not f.title.startswith(prefix):
             f.title = f"{prefix} — {f.title}"
         f.mitre = list(dict.fromkeys(list(f.mitre or []) + mitre))

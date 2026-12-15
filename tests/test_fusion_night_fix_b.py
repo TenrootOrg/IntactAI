@@ -140,10 +140,16 @@ class LogonScriptsAndEgress(unittest.TestCase):
         # the share must be THIS case's domain's: dc01 is the case's domain controller
         g.upsert(schema.Entity(id="asset:endpoint:dc01", type="asset", label="DC01",
                                attrs={"_assets": ["asset:endpoint:dc01"], "role": "domain controller"}))
-        for i, h in enumerate(hosts(g, n_hosts)):
+        hs = hosts(g, n_hosts)
+        g.upsert(schema.Entity(id="account:domain:lab\\carol", type="account", label="lab\\carol",
+                               attrs={"_assets": hs, "user": "carol"}))
+        for i, h in enumerate(hs):
+            # each host's log starts at T0, so the script runs from the start of the logs
+            g.relate(schema.Relationship("account:domain:lab\\carol", h, "authenticated", ts=at(),
+                                         attrs={"logon_type": "2", "event_id": 4624}))
             for d in range(days):
-                e = event(g, f"ev{i}-{d}", h, at(days=d, hours=i), title="Uncommon Userinit Child Process",
-                          ev_cmdline=f'cmd.exe /c "\\\\dc01\\netlogon\\{script}"')
+                e = event(g, f"ev{i}-{d}", h, at(days=d, hours=1 + i), title="Uncommon Userinit Child Process",
+                          channel="Security", ev_cmdline=f'cmd.exe /c "\\\\dc01\\netlogon\\{script}"')
                 rows.append(row(g, e))
         return g, rows
 
@@ -314,7 +320,7 @@ class FastAccountSpread(unittest.TestCase):
         return f
 
     def test_twelve_hosts_reached_first_within_a_day_is_high(self):
-        f = self._g(12, 2)
+        f = self._g(12, 2, ran=True)     # network logons with nothing run: test_fusion_night_final 5
         self.assertEqual("high", f.severity)
         self.assertIn("12 of these hosts for the first time between", f.summary)
 

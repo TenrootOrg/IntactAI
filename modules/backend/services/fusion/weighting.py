@@ -185,16 +185,16 @@ _AGENT_BIN = re.compile(_AGENT_HOME + r"velociraptor[^\\]*\.exe$")
 _AGENT_TOOL = re.compile(_AGENT_HOME + r"tools\\[^\\]+$")
 
 
-def collection_provenance(details, proc) -> bool:
-    """The row's PARENT image is the installed collection agent, or its own image sits
-    in the agent's tools folder -- read from the parsed fields, never from a substring
-    of the whole Details. 2026-12-15 review: a Mimikatz command carrying an unused
-    "Program Files\\Velociraptor\\Tools\\" argument, and a parent named velociraptor.exe
-    in C:\\Users\\Public, were both lowered as "our own collection"."""
-    from .mappers import details as DET
-    pd = DET.parse_details(str(details or ""))
-    parent = norm_path(pd.get("parentproc") or pd.get("parentimage"))
-    return bool(_AGENT_BIN.match(parent) or _AGENT_TOOL.match(norm_path(proc or pd.get("proc"))))
+def collection_provenance(parent) -> bool:
+    """The row's PARENT image -- the one the source logged in its own column (the
+    mapper's ev_parent) -- is the installed collection agent or a tool in its tools
+    folder. 2026-12-15 reviews: an unused "Program Files\\Velociraptor\\Tools\\"
+    argument, a parent named velociraptor.exe in C:\\Users\\Public, and a
+    "¦ ParentProc: ...Velociraptor.exe" written into a command line (the display
+    Details is unescaped) were all lowered as "our own collection". No logged parent,
+    no provenance."""
+    p = norm_path(parent)
+    return bool(_AGENT_BIN.match(p) or _AGENT_TOOL.match(p))
 
 
 CHECKS = {"same_program": same_program, "installer_of_same_program": installer_of_same_program,
@@ -275,7 +275,7 @@ def _glob(pattern: str):
 # catalogue used to judge an episode by that ONE row: a browser helper launch at
 # 03:15 and a real getsystem pipe at 03:45 under the same rule were one episode,
 # the helper's row was the exemplar, and the getsystem went low with it.
-_ROW_ATTRS = frozenset(("details", "ev_proc", "ev_cmdline"))
+_ROW_ATTRS = frozenset(("details", "ev_proc", "ev_cmdline", "ev_parent"))
 
 
 def _reads_row(w: dict) -> bool:
@@ -315,9 +315,19 @@ def own_command(attrs) -> str:
     return own_text(attrs)[0]
 
 
-# Text a "lacks" test cannot read back: cmd's %v:~n,m% / !v:~n,m! substrings, char
-# codes, -join/-bxor assembly. A command showing any of these never proves an absence.
-_UNREADABLE = re.compile(r"[%!][^%!\s]*:~|\[char\]\s*\d|\[char\[\]\]|-join\b|-bxor\b", re.I)
+# Text a "lacks" test cannot read back: cmd's %v:~n,m% / !v:~n,m! substrings, any cmd
+# variable expanded (%a%%b%, !v!) or a `call` re-parsing a line, char codes, -join/-bxor
+# assembly. A command showing any of these never proves an absence: `set a=c&set b=l&
+# call wevtutil %a%%b% Security` "cleared nothing" (2026-12-15 night review 2).
+_UNREADABLE = re.compile(r"[%!][^%!\s]*:~|%[a-z_]\w*%|![a-z_]\w*!|(?:^|[&|(])\s*call\s"
+                         r"|\[char\]\s*\d|\[char\[\]\]|-join\b|-bxor\b", re.I)
+# Another offensive technique in view: a rule's name being absent from such a command
+# lowers nothing (2026-12-15 night review 2: token-privilege code beside
+# Invoke-ReflectivePEInjection -PEBytes went "no Mimikatz command", one step down).
+_OFFENSIVE = re.compile(r"reflectivepe|reflective\w*(?:loader|inject)|pebytes|shellcode|virtualalloc"
+                        r"|writeprocessmemory|createremotethread|ntcreatethreadex|queueuserapc"
+                        r"|minidumpwritedump|frombase64string|invoke-tokenmanipulation"
+                        r"|impersonateloggedonuser|duplicatetoken|sedebugprivilege", re.I)
 # What cmd and PowerShell drop before running a word: carets, backticks, quotes, and
 # '+' joins of quoted pieces (del^ete, "dele"te, 'de'+'lete').
 _SPLICE = re.compile(r"['\"]\s*\+\s*['\"]")
@@ -380,7 +390,8 @@ def _matches(w: dict, e, art, attrs) -> bool:
             return False
         if (_COMMAND_KEYS - {"command_shows"}) & set(w) and not whole:
             return False
-        if "command_lacks" in w and (_UNREADABLE.search(cmd) or re.search(w["command_lacks"], cmd, re.I)
+        if "command_lacks" in w and (_UNREADABLE.search(cmd) or _OFFENSIVE.search(cmd)
+                                     or re.search(w["command_lacks"], cmd, re.I)
                                      or re.search(w["command_lacks"], _plain(cmd), re.I)):
             return False
         if "command_is" in w and (_UNREADABLE.search(cmd) or not re.fullmatch(w["command_is"], cmd.strip(), re.I)):

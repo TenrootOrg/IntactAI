@@ -1607,9 +1607,14 @@ def _fast_spread(g: FusionGraph, ix, accounts, assets):
     if len(best) < need:
         return None
     how = {x for a in accounts for _, h in best for x in ix.get("how", {}).get((a.id, h), ())}
+    # Use, not reach: an interactive or RDP logon, or something run, on a reached host.
+    # Twelve network logons from one server with nothing run is that server polling its
+    # clients (backup, inventory, a scanner), not a person spreading (2026-12-15 night review 2).
+    used = any(h in ix["exec"].get(a.id, ()) or {k for k, _ in ix["logons"].get((a.id, h), ())} & {"rdp", "console"}
+               for a in accounts for _, h in best)
     # Task (4) and service (5) logons are one class: a job agent uses both (2026-12-15
     # review: half its hosts on type 5 removed the counterweight). One source for all.
-    return {"n": len(best), "first": best[0][0], "last": best[-1][0],
+    return {"n": len(best), "first": best[0][0], "last": best[-1][0], "used": used,
             "job": bool(how) and {t for t, _ in how} <= _JOB_LOGONS and len({s for _, s in how}) == 1}
 
 
@@ -1656,6 +1661,9 @@ def _account_spread_severity(g: FusionGraph, accounts, assets, ix=None) -> tuple
         if fast["job"]:
             note += (f" It reached {span}, but every logon there is a scheduled-task or service logon "
                      "from one source: a job or a management agent's account, not a person spreading.")
+        elif not fast["used"]:
+            note += (f" It reached {span}, but by network logons only, with nothing run there: how a "
+                     "server polls its clients (backup, inventory, a scanner); confirm the source.")
         else:
             high = True
             note += (f" It reached {span}: one push across the fleet -- an IT rollout or someone using "
@@ -3037,8 +3045,10 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
     # rule: 124 high rows for 62 installs on a real case. The same host, service and
     # path within SVC_PAIR_SECONDS is one install: two rows pair when each is the other's
     # one NEAREST row of the other log (a tie is ambiguous: a duplicate row is safer than a
-    # hidden install). A time-ordered window, not every earlier install of the service
-    # (quadratic, 2026-12-15 review).
+    # hidden install). Each row looks up its nearest rows in the OTHER log's time-sorted
+    # list (bisect), reading at most a third distinct record: every earlier install, then
+    # every row inside the window, was quadratic -- 4,000 records in one second took 2.9 s
+    # (2026-12-15 reviews).
     from .mappers import details as DET
     svc_seen: dict = {}
     for f in fs_all:
@@ -3048,22 +3058,36 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
             if et not in _SVC_INSTALL or not pd.get("svc") or not when[f.id]:
                 continue
             k = (grouping[f.id], pd["svc"].lower(), keys.norm_path(pd.get("path")))
-            svc_seen.setdefault(k, []).append((when[f.id], f.id, et))
+            svc_seen.setdefault(k, {}).setdefault(et, []).append((when[f.id], f.id))
     pair = datetime.timedelta(seconds=SVC_PAIR_SECONDS)
-    nearest: dict = {}                    # row -> the one nearest row of the other log
-    for xs in svc_seen.values():
-        xs.sort(key=lambda x: x[0])
-        for t, fid, et in xs:
-            lo = bisect.bisect_left(xs, t - pair, key=lambda x: x[0])
-            hi = bisect.bisect_right(xs, t + pair, key=lambda x: x[0])
-            near = [(abs((t2 - t).total_seconds()), o) for t2, o, et2 in xs[lo:hi] if et2 != et]
-            d0 = min(near)[0] if near else None
-            best = [o for d, o in near if d == d0]
-            if len({root(o) for o in best}) == 1:
-                nearest[fid] = (root(fid), root(best[0]), best)
-    for fid, (mine, r, partners) in nearest.items():
-        if any(nearest.get(o, (None, None))[1] == mine for o in partners):
-            union(r, fid)
+    nearest: dict = {}                    # row -> (its record, the one nearest record of the other log)
+    for logs in svc_seen.values():
+        if len(logs) != 2:
+            continue
+        recs = {et: sorted({(t, root(fid)) for t, fid in xs}) for et, xs in logs.items()}
+        for et, xs in logs.items():
+            ys = next(v for k, v in recs.items() if k != et)    # the other log, one entry per record and time
+            ts = [t for t, _ in ys]
+            for t, fid in xs:
+                i = bisect.bisect_left(ts, t)
+                d0 = min((abs(ts[j] - t) for j in (i - 1, i) if 0 <= j < len(ts)), default=pair * 2)
+                if d0 > pair:
+                    continue
+                best = set()
+                for tt in {t - d0, t + d0}:          # the records at that distance, either side
+                    j = bisect.bisect_left(ts, tt)
+                    while j < len(ts) and ts[j] == tt and len(best) < 2:
+                        best.add(ys[j][1])
+                        j += 1
+                if len(best) == 1:
+                    nearest[fid] = (root(fid), best.pop())
+    partners: dict = {}
+    for fid, (mine, r) in nearest.items():
+        partners.setdefault((mine, r), []).append(fid)
+    for (mine, r), fids in partners.items():
+        if (r, mine) in partners:               # each the other's one nearest: one install
+            for fid in fids:
+                union(r, fid)
 
     rkey = {f.id: {(e.attrs or {}).get("record_key") for e in _first_events(g, f)} - {None}
             for f in fs_all}
@@ -3590,7 +3614,10 @@ def _routine_object(e):
     return keys.detail_sig(_NAME.sub(lambda m: m.group().translate(_DIGIT_LETTERS), txt))
 
 
-_DIGIT_LETTERS = str.maketrans("0123456789", "ghijklmnop")
+# A kept digit becomes '#' plus a letter, never a plain letter: that made svc01 and an
+# attacker's svcgh one object, folded into a 60-day routine (2026-12-15 night review 2).
+# detail_sig blanks only runs holding a digit, and no name _NAME matches holds a '#'.
+_DIGIT_LETTERS = str.maketrans({str(d): "#" + "ghijklmnop"[d] for d in range(10)})
 
 
 @_weighting.pattern("fleet_routine")
@@ -3910,14 +3937,13 @@ def _shown_same_moment(e, shown_at) -> bool:
     """A row with no Windows id whose event is already on another row: the ONLY shown
     event of its type on its host within SAME_EVENT_MAX_SECONDS (the rule grouping uses).
     A DetectRaptor Evtx medium beside Hayabusa's high row of one Defender change is one
-    event; its own record key must match when both rows carry one, and so must the image
-    when both are process starts: net.exe and vssadmin.exe in one second are two events
-    (the second one vanished from the case, 2026-12-15 night review)."""
+    event; its own record key must match when both rows carry one. A process start never
+    matches on time: _twin decides it by PID and command line -- two starts of one image
+    in one second with PIDs 4400 and 4410 lost the medium one here (2026-12-15 night
+    reviews)."""
     t, rk = keys.to_utc_dt(e.first_seen), (e.attrs or {}).get("record_key")
-    if not t or not _event_type(e)[1]:
+    if not t or not _event_type(e)[1] or _proc_start(e):
         return False
-    ps = _proc_start(e)
-    img = ps[1] if ps else None
     gap = datetime.timedelta(seconds=SAME_EVENT_MAX_SECONDS)
     for a in _assets_of(e):
         xs = shown_at.get((a,) + _event_type(e), ())    # sorted by time (_lone_medium_detections)
@@ -3925,8 +3951,8 @@ def _shown_same_moment(e, shown_at) -> bool:
         hi = bisect.bisect_right(xs, t + gap, key=lambda x: x[0])
         near = set(xs[lo:hi])
         if len(near) == 1:
-            _t, nrk, nimg = next(iter(near))
-            if (not rk or nrk in (None, rk)) and (not img or not nimg or nimg == img):
+            _t, nrk = next(iter(near))
+            if not rk or nrk in (None, rk):
                 return True
     return False
 
@@ -4011,7 +4037,7 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
     # exact-id `claimed` check let the medium rule surface a second finding for one
     # event. One record is one thing that happened; the higher rule already shows it.
     shown_wids: set = set()
-    shown_at: dict = {}             # (asset, channel, eid) -> [(time, record_key, image)] already on a row
+    shown_at: dict = {}             # (asset, channel, eid) -> [(time, record_key)] already on a row
     shown_ps: dict = {}             # (asset, second, image) -> [(command, True)] already on a row
     for f in g.findings:
         for i in f.entity_ids or []:
@@ -4023,7 +4049,7 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
                 if t and _event_type(e)[1]:
                     for a in _assets_of(e):
                         shown_at.setdefault((a,) + _event_type(e), []).append(
-                            (t, (e.attrs or {}).get("record_key"), ps[1] if ps else None))
+                            (t, (e.attrs or {}).get("record_key")))
                 for a in _assets_of(e) if ps else ():
                     shown_ps.setdefault((a,) + ps[:2], []).append((ps[2], True, _proc_ids(e)))
     for xs in shown_at.values():          # time order: _shown_same_moment bisects it
@@ -4629,25 +4655,47 @@ def _logon_script(g: FusionGraph, params: dict | None = None) -> int:
     shares = _domain_shares(g)
     if not shares:
         return 0
-    hosts, days = {}, {}
+    hosts, days, first, chans, titles = {}, {}, {}, {}, {}
     for e in g.by_type("event"):
         k = _logon_script_key(e, shares) if {"sigma", "detection"} & set(e.flags or []) else None
         if k:
             hosts.setdefault(k, set()).update(_assets_of(e))
             days.setdefault(k, set()).update(str(t)[:10] for t in (e.first_seen, e.last_seen) if t)
+            t, a = keys.to_utc_dt(e.first_seen), e.attrs or {}
+            chans.setdefault(k, set()).add(str(a.get("channel") or "").lower())
+            titles.setdefault(k, set()).add(a.get("title") or e.label)
+            for x in _assets_of(e) if t else ():
+                first[(k, x)] = min(t, first.get((k, x), t))
+    # PRESENT FROM THE START of each host's logs (_judge_routine's test, the log dated by
+    # another rule in its channel or the host's first logon): a NEW script pushed on six
+    # hosts over three days is how an actor with domain admin persists, and was lowered
+    # (2026-12-15 night review 2). Coverage that cannot be told lowers nothing.
+    if not hosts:
+        return 0
+    starts, lead = _log_starts(g), ROUTINE_FROM_START["routine"]
+
+    def early(k):
+        n = 0
+        for x in hosts[k]:
+            t = first.get((k, x))
+            s = min((t2 for (ch, ti), t2 in starts.get(x, {}).items() if ch in chans[k] and ti not in titles[k]),
+                    default=None)
+            n += bool(t and s and s < t <= s + lead)
+        return n
+    ok = {k: len(hosts[k]) >= need and len(days[k]) >= min_days and early(k) >= need for k in hosts}
     n = 0
     for f in g.findings:
         if f.lowered_by or not sev.at_least(f.severity, "medium") or f.severity == "critical":
             continue
         evs = _row_events(g, f)
         ks = {_logon_script_key(e, shares) for e in evs}
-        if not evs or None in ks or not all(len(hosts[k]) >= need and len(days[k]) >= min_days for k in ks):
+        if not evs or None in ks or not all(ok[k] for k in ks):
             continue
         k = sorted(ks)[0]
         s, nh, nd = f"{k[0].upper()}\\{k[1]}", len(hosts[k]), len(days[k])
         _step_down(f, "logon-script", f"the domain logon script {s} on {nh} hosts over {nd} days",
                    f"{s} runs from this domain's logon-script share, by the same command, on {nh} "
-                   f"hosts on {nd} days: the domain's own logon script.")
+                   f"hosts on {nd} days, from the start of their logs: the domain's own logon script.")
         n += 1
     return n
 

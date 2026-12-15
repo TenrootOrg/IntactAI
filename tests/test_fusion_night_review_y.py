@@ -103,25 +103,28 @@ def _hay_raw(title, details, *, host="WS01", user="LAB\\alice", level="high"):
 
 
 class OwnCollectionNeedsProvenance(unittest.TestCase):
-    def _sev(self, details, user="LAB\\alice", title=OBF):
-        g = fuse({HAY: [_hay_raw(title, details, user=user)]})
+    def _sev(self, details, user="LAB\\alice", title=OBF, parent=None):
+        r = _hay_raw(title, details, user=user)
+        if parent:                     # the parent the source logged in its own column
+            r["_Event"] = {"EventData": {"ParentImage": parent}}
+        g = fuse({HAY: [r]})
         return [f.severity for f in titled(g, title) if not f.title.startswith("Lowered")], g
 
     def test_started_by_the_installed_agent_is_lowered(self):
-        sevs, g = self._sev(f"Cmdline: powershell.exe -NoProfile -Command x ¦ Proc: C:\\Windows\\System32\\"
-                            f"WindowsPowerShell\\v1.0\\powershell.exe ¦ ParentProc: {AGENT}")
+        sevs, g = self._sev("Cmdline: powershell.exe -NoProfile -Command x ¦ Proc: C:\\Windows\\System32\\"
+                            "WindowsPowerShell\\v1.0\\powershell.exe", parent=AGENT)
         self.assertEqual([], [s for s in sevs if s == "high"])
         self.assertTrue(titled(g, "Lowered by rule own-collection"))
 
     def test_a_tool_path_in_the_arguments_proves_nothing(self):
         sevs, _ = self._sev("Cmdline: C:\\Users\\Public\\m.exe privilege::debug sekurlsa::logonpasswords "
-                            "C:\\Program Files\\Velociraptor\\Tools\\unused ¦ Proc: C:\\Users\\Public\\m.exe ¦ "
-                            "ParentProc: C:\\Windows\\System32\\cmd.exe", title="HackTool - Mimikatz Execution")
+                            "C:\\Program Files\\Velociraptor\\Tools\\unused ¦ Proc: C:\\Users\\Public\\m.exe",
+                            title="HackTool - Mimikatz Execution", parent="C:\\Windows\\System32\\cmd.exe")
         self.assertEqual(["high"], sevs)
 
     def test_a_parent_named_like_the_agent_in_a_user_folder_proves_nothing(self):
         sevs, _ = self._sev("Cmdline: powershell.exe -NoProfile -Command x ¦ Proc: C:\\Windows\\System32\\"
-                            "WindowsPowerShell\\v1.0\\powershell.exe ¦ ParentProc: C:\\Users\\Public\\velociraptor.exe")
+                            "WindowsPowerShell\\v1.0\\powershell.exe", parent="C:\\Users\\Public\\velociraptor.exe")
         self.assertEqual(["high"], sevs)
 
     def test_the_whole_known_script_as_the_machine_account_is_lowered(self):
@@ -227,7 +230,13 @@ class LogonScriptsFromThisCasesDomain(unittest.TestCase):
         hs = hosts(g, 7)
         dc = "asset:endpoint:dc01"
         g.upsert(schema.Entity(id=dc, type="asset", label="DC01", attrs={"_assets": [dc], "role": "domain controller"}))
-        rows = [row(g, event(g, f"ev{i}-{d}", h, at(days=d, hours=i), title="Uncommon Userinit Child Process",
+        g.upsert(schema.Entity(id="account:domain:lab\\carol", type="account", label="lab\\carol",
+                               attrs={"_assets": hs, "user": "carol"}))
+        for h in hs:                   # each host's log starts at T0: the script runs from the start
+            g.relate(schema.Relationship("account:domain:lab\\carol", h, "authenticated", ts=at(),
+                                         attrs={"logon_type": "2", "event_id": 4624}))
+        rows = [row(g, event(g, f"ev{i}-{d}", h, at(days=d, hours=1 + i), title="Uncommon Userinit Child Process",
+                             channel="Security",
                              ev_cmdline=f'C:\\Windows\\system32\\cmd.exe /c \\\\{server}\\NETLOGON\\map.bat'))
                 for i, h in enumerate(hs[:6]) for d in range(3)]
         victim = row(g, event(g, "victim", hs[6], at(days=4), title="Uncommon Userinit Child Process",

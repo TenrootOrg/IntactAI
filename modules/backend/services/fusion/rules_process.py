@@ -556,7 +556,7 @@ def derive(g, *, baseline=None, errs=None, **_ctx) -> None:
             for f in g.findings:
                 if (f.kind == "single" and ev.id in (f.entity_ids or []) and f.title.startswith("Named pipe")
                         and sev.rank(f.severity) < sev.rank("high")):
-                    f.severity, f.lowered_by = "high", None
+                    sev.raise_to(f, "high")
                     f.summary = (f.summary or "") + (f" Raised to high: the process holding it, {p.label}, "
                                                      f"has injected memory.")
 

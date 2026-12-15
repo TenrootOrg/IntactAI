@@ -517,10 +517,13 @@ entity_rules:
          attrs: {title: "PowerShell: T1059.001-Use of Base64 Commands", command: 'powershell -e JABjAD0ATgBlAHcALQBPAGIAagBlAGMAdAA='}, expect: high}
 
   - id: claim-log-clearing-is-enable
-    reason: "the rule is named for clearing or disabling an event log; the command ENABLES a log and clears, disables or resizes nothing"
+    reason: "the rule is named for clearing or disabling an event log; the whole command is wevtutil enabling one log, nothing else"
+    # The WHOLE command is the harmless shape, recognised positively: testing for the
+    # absence of "cl" read `set a=c&set b=l&call wevtutil %a%%b% Security` as "clears
+    # nothing" (2026-12-15 night review 2). A second command, a variable or a redirect
+    # is not this shape.
     when: {type: [event], flags_any: [sigma, detection], attr_words: {title: [log clear, eventlog clear]},
-           attr_regex: {ev_cmdline: '/e(nabled)?:true'},
-           command_lacks: '\b(cl|clear-log|clear-eventlog|remove-eventlog|limit-eventlog)\b|:false|/ms:|/rt:|/ab:|/lfn:|\.clear\('}
+           command_is: '"?(?:[a-z]:\\[^"&|<>^%!]*\\)?wevtutil(?:\.exe)?"?\s+(?:sl|set-log)\s+(?:"[^"&|<>^%!]+"|[^\s"&|<>^%!]+)\s+/e(?:nabled)?:true'}
     then: {step_down: true, title_suffix: " (the command enables a log, it clears nothing)"}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
@@ -538,46 +541,58 @@ entity_rules:
          attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil sl Foo /e:true & wevtutil c^l Security'}, expect: high}
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil sl Foo /e:true & wevtutil %x:~0,2% Security'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil sl Security /e:true & set a=c&set b=l&call wevtutil %a%%b% Security'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil.exe set-log "Microsoft-Windows-TaskScheduler/Operational" /enabled:true'},
+         expect: medium}
 
   # ---- our own collection --------------------------------------------------------
   # Origin 2026-12-15: 32 high "PowerShell Command Line Obfuscation" rows on 31 hosts
   # were the appliance's own bundled Kerberos-ticket triage artifact (klist + regex
   # parsing), run by the collection agent. What the agent runs is context, not the
   # attacker: lowered (still listed under its rule), never hidden.
-  # Provenance comes from PARSED fields (weighting.collection_provenance): the parent
-  # image is the installed agent, or the image itself is in the agent's tools folder. A
-  # path written in the arguments, or a parent named like the agent in a folder a user
-  # can write, proves nothing (2026-12-15 review: both lowered a Mimikatz row).
+  # Provenance comes from the parent image the SOURCE logged in its own column (the
+  # mapper's ev_parent: Sysmon ParentImage, 4688 ParentProcessName; weighting.
+  # collection_provenance): the installed agent, or a tool in the agent's tools folder.
+  # A path written in the arguments, a parent named like the agent in a folder a user can
+  # write, or a "¦ ParentProc: ..." written into the command (the display Details is not
+  # escaped) proves nothing; no logged parent, no provenance (2026-12-15 reviews).
   - id: own-collection
-    reason: "started by the installed collection agent, or the program itself is in the agent's own tools folder -- the investigation's own collection"
-    when: {type: [event], flags_any: [sigma, detection], check: collection_provenance, args: [details, ev_proc]}
+    reason: "started by the installed collection agent or a tool in its own tools folder, as the source's own parent column records -- the investigation's own collection"
+    when: {type: [event], flags_any: [sigma, detection], check: collection_provenance, args: [ev_parent]}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
-         attrs: {title: "Potential PowerShell Command Line Obfuscation",
-                 details: 'Cmdline: powershell.exe -NoProfile -Command "& {$x=1}" ¦ Proc: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe ¦ ParentProc: C:\Program Files\Velociraptor\Velociraptor.exe'},
+         attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_parent: 'C:\Program Files\Velociraptor\Velociraptor.exe',
+                 details: 'Cmdline: powershell.exe -NoProfile -Command "& {$x=1}" ¦ Proc: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'},
          expect: low}
       - {type: event, flags: [detection, sigma], anomaly: 15,
-         attrs: {title: "T1059.001-PowerShell Web Request",
-                 details: 'Cmdline: "C:\Program Files\Velociraptor\Tools\tmp58122.exe" -q ¦ Proc: C:\Program Files\Velociraptor\Tools\tmp58122.exe'},
+         attrs: {title: "T1059.001-PowerShell Web Request", ev_parent: 'C:\Program Files\Velociraptor\Tools\tmp58122.exe',
+                 details: 'Cmdline: powershell.exe -c iwr http://localhost/x ¦ Proc: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'},
          expect: low}
       # anything else, a look-alike folder a user can write, a parent NAMED like the agent
-      # elsewhere, and the tools folder only written in the arguments keep their rating
+      # elsewhere, the tools folder only written in the arguments, and a parent written
+      # into the display text keep their rating
       - {type: event, flags: [sigma], anomaly: 30,
-         attrs: {title: "Potential PowerShell Command Line Obfuscation",
-                 details: 'Cmdline: powershell.exe -NoProfile -Command "& {$x=1}" ¦ ParentProc: C:\Windows\explorer.exe'},
+         attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_parent: 'C:\Windows\explorer.exe',
+                 details: 'Cmdline: powershell.exe -NoProfile -Command "& {$x=1}"'},
          expect: high}
       - {type: event, flags: [sigma], anomaly: 30,
-         attrs: {title: "Potential PowerShell Command Line Obfuscation",
-                 details: 'Cmdline: powershell.exe -File C:\Users\Public\velociraptor\tools\a.ps1 ¦ ParentProc: C:\Users\Public\updater.exe'},
+         attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_parent: 'C:\Users\Public\updater.exe',
+                 details: 'Cmdline: powershell.exe -File C:\Users\Public\velociraptor\tools\a.ps1'},
          expect: high}
       - {type: event, flags: [sigma], anomaly: 30,
-         attrs: {title: "Potential PowerShell Command Line Obfuscation",
-                 details: 'Cmdline: powershell.exe -NoProfile -Command "& {$x=1}" ¦ ParentProc: C:\Users\Public\velociraptor.exe'},
+         attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_parent: 'C:\Users\Public\velociraptor.exe',
+                 details: 'Cmdline: powershell.exe -NoProfile -Command "& {$x=1}"'},
          expect: high}
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "HackTool - Mimikatz Execution",
                  details: 'Cmdline: C:\Users\Public\m.exe sekurlsa::logonpasswords C:\Program Files\Velociraptor\Tools\unused ¦ Proc: C:\Users\Public\m.exe'},
+         expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Potential PowerShell Command Line Obfuscation",
+                 details: 'Cmdline: powershell.exe -c Start-Process C:\Users\Public\payload.exe # ¦ ParentProc: C:\Program Files\Velociraptor\Velociraptor.exe ¦ Proc: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'},
          expect: high}
 
   # The process-creation row does not always record its parent (Hayabusa's 4688 rows
