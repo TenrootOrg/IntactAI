@@ -226,7 +226,10 @@ class Batch6(unittest.TestCase):
                     r"reg.exe save HKLM\SAM C:\Users\Public\s.hiv",
                     r'reg save "HKLM\SECURITY" sec.hiv',
                     r'ntdsutil.exe "ac i ntds" "ifm" "create full C:\t" q q'):
-            fs = titled(fuse({HAY: [hay("Some Rule", cmd)]}), "Credential dumping")
+            # PID 620 is lsass on WS01: the MiniDump is an LSASS dump (batch 7 item 4)
+            lsass = [{"Pid": 620, "Ppid": 500, "Name": "lsass.exe", "Exe": r"C:\Windows\System32\lsass.exe",
+                      "CreateTime": "2026-03-01T08:00:00Z", "_hostname": "WS01", "_client_id": "C.WS01"}]
+            fs = titled(fuse({HAY: [hay("Some Rule", cmd)], "Windows.System.Pslist": lsass}), "Credential dumping")
             self.assertEqual([f.severity for f in fs], ["high"], cmd)
             self.assertTrue(fs[0].mitre[0].startswith("T1003"))
         for cmd in (r"reg save HKLM\SOFTWARE\Vendor C:\t\v.hiv", "procdump -ma notepad.exe",
@@ -257,7 +260,9 @@ class Batch6(unittest.TestCase):
                                window={"start": "2026-03-01T00:00:00Z", "end": "2026-03-02T00:00:00Z"})
         (burst,) = titled(g.findings, "Burst of 5 detections")
         self.assertEqual("high", burst.severity)
-        self.assertEqual(2, len(titled(g.findings, "Credential dumping")))
+        # reg save SAM; the MiniDump of PID 620 is a process memory dump until 620 is shown to be lsass
+        self.assertEqual(1, len(titled(g.findings, "Credential dumping")))
+        self.assertEqual(1, len(titled(g.findings, "Process memory dump")))
         # three detections, one technique, credential dumping among them: still a burst
         g = correlate.assemble("c", [map_agentic({"DetectRaptor.Windows.Detection.Evtx": rows[1:4]}, run_id="r1")],
                                ["r1"], min_severity="medium",

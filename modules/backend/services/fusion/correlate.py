@@ -2738,13 +2738,26 @@ def _file_row_severity(rated, renamed, names, paths, h, asset_id, ran_ix, copies
         return to, why, {"rule": rule, "from": rated, "reason": why.strip()}
     # A content-addressed store names a copy by its own hash. A hex or GUID name in a
     # folder anyone can write is a disguise unless it IS the file's hash: mimikatz as
-    # C:\Users\Public\<32 hex>.exe went low (2026-12-15 review).
-    if names and all(_HEX_NAME.match(_weighting._stem(n)) for n in names) and (
-            any(_weighting._stem(n).lower() == str(h).lower() for n in names)
-            or not any(_DROP_DIR.search(p) for p in wp)):
-        return lower("low", "content-addressed-store",
-                     " Its name is its own hash, how backup and repair stores keep copies of "
-                     "system files." + nope)
+    # C:\Users\Public\<32 hex>.exe went low (2026-12-15 review). Elsewhere a name the
+    # size of the collected hash that differs from it is NOT its hash, and the row said
+    # it was (second review): medium. Another size (a SHA1-named copy, only SHA256
+    # collected) cannot be checked: low, and the row says it is unconfirmed.
+    stems = [_weighting._stem(n).lower() for n in names]
+    if names and all(_HEX_NAME.match(x) for x in stems):
+        hh = str(h or "").lower()
+        if hh in stems:
+            return lower("low", "content-addressed-store",
+                         " Its name is its own hash, how backup and repair stores keep copies of "
+                         "system files." + nope)
+        if not any(_DROP_DIR.search(p) for p in wp):
+            if any(len(x) == len(hh) for x in stems):
+                return lower("medium", "hex-named-binary",
+                             " Its name is a hex string the size of a hash but not this file's hash, so "
+                             "it is not a copy a store keeps under its hash." + nope)
+            return lower("low", "content-addressed-store",
+                         f" Its name is a {len(stems[0])}-character hex string, the size of a hash of "
+                         "another kind than the one collected, so whether it names this file cannot be checked; "
+                         "backup and repair stores keep copies of system files this way." + nope)
     if spread and fleet >= min_fleet and len(spread[0]) >= need \
             and len(spread[1]) >= cfg["background_min_spread_days"]:
         return lower("low", "fleet-routine",

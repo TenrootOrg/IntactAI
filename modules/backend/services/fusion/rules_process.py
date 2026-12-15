@@ -235,6 +235,16 @@ def keep_for_rules(ents, rels) -> None:
             # dropped it and the injected row had no path at all.
             if tier or hidden or "injected" in flags:
                 _keep(x, 10)
+    # lsass's PID on its host, which the floor keeps (the process scores 0 and is
+    # dropped): rules_detections MR-3 calls a comsvcs MiniDump of that PID an LSASS dump.
+    lsass: dict = {}
+    for a in attrs.values():
+        if _base(a.get("name")) == "lsass.exe" and a.get("pid") is not None:
+            for asset in a.get("_assets") or []:
+                lsass.setdefault(asset, set()).add(str(a["pid"]))
+    for e in ents:
+        if e.type == "asset" and e.id in lsass:
+            e.attrs["lsass_pids"] = sorted(set(e.attrs.get("lsass_pids") or []) | lsass[e.id])
     from .correlate import _OFFICE_APPS, _BROWSERS, _CHAIN_CHILDREN
     for r in rels:
         if r.kind != "spawned" or r.src not in procs or r.dst not in procs:
@@ -248,6 +258,15 @@ def keep_for_rules(ents, rels) -> None:
         if tier:
             for x in procs[r.dst]:        # the parent comes back as context through the edge
                 _keep(x, 10)
+
+
+# A command line that FETCHES what its URL names (M8's "fetches content" reason). A URL
+# alone is not one: rundll32 davclnt.dll,DavSetCookie and \\host@SSL\ paths are WebDAV
+# mapping a share, not a download (2026-12-15 second review).
+_FETCHES = re.compile(r"(?i)openurl|fileprotocolhandler|urlcache|verifyctl|/transfer\b|bitstransfer"
+                      r"|download\w*|invoke-(?:webrequest|restmethod)|\b(?:iwr|irm|curl|wget)\b"
+                      r"|getobject\W+script:|\bscript:https?:|/i:https?:|\bmshta\b|\bmsiexec\b")
+_WEBDAV = re.compile(r"(?i)davclnt|davsetcookie|@ssl\\|@ssl@|\\davwwwroot\\")
 
 
 # ---- findings -----------------------------------------------------------------------
@@ -383,7 +402,9 @@ def derive(g, *, baseline=None, **_ctx) -> None:
                 from .rules_detections import download_exec
                 dx = download_exec(e)
                 runs = bool(dx and dx[2])                     # downloads AND runs it, as code
-                url = bool(re.search(r"(?i)\bhttps?://", str(e.attrs.get("cmdline") or "")))
+                cmd = str(e.attrs.get("cmdline") or "")
+                url = bool(re.search(r"(?i)\bhttps?://", cmd) and _FETCHES.search(cmd)
+                           and not _WEBDAV.search(cmd))
                 # EACH DESTINATION ON ITS OWN. High only with a reason beyond "it talks
                 # out": a destination something flagged (or rare in a big fleet), or a
                 # command that fetches content (msbuild/certutil restoring packages held a

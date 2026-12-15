@@ -108,10 +108,11 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
                         add(_BARE + name, "account", name, {"bare_name": name}, ts, loc, assets)
                         joins.append(_BARE + name)
             sev = n.get("severity")
-            if sev in ("high", "critical"):
-                # A high vendor alert (SIEM, EDR, a THOR log) naming an address or domain
-                # is a verdict on it (keys.is_flagged_indicator): nothing set that flag,
-                # so "flagged" could only mean "rare" (2026-12-15 review).
+            if sev in ("high", "critical") and keys.verdict_on_address(n.get("rule") or n.get("action")):
+                # A high vendor alert (SIEM, EDR, a THOR log) whose rule is about the
+                # address or domain it names is a verdict on it (keys.is_flagged_indicator).
+                # Any high alert carrying a source/target address flagged it, so an
+                # "unusual process connection" made its destination C2 (2026-12-15 reviews).
                 named.update(j for j in joins if j.startswith("ioc:") and not j.startswith("ioc:hash:"))
             if sev in ALERT_LEVELS:
                 rule = n.get("rule") or n.get("action") or "alert"

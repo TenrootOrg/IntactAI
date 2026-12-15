@@ -162,7 +162,7 @@ def ct_bucket(createtime) -> str:
 
 
 # -- logon groups (mappers/agentic._keep_logon; read by correlate.logon_groups) ----
-_LOGON_TALLY = ("n", "first", "last", "coarse")
+_LOGON_TALLY = ("n", "first", "last", "coarse", "parts")
 
 
 def logon_key(rec: dict) -> tuple:
@@ -174,21 +174,43 @@ def logon_key(rec: dict) -> tuple:
             str(rec.get("first") or "")[:13])
 
 
+def _union_n(parts) -> int:
+    """Events in several readings of one group: readings whose spans overlap may be the
+    same events (the larger count), readings that do not overlap cannot be (the sum)."""
+    if any(not p[0] for p in parts):
+        return max(p[2] for p in parts)                  # no times: nothing to tell them apart
+    total, end, best = 0, None, 0
+    for first, last, n in sorted(parts):
+        if end is not None and first <= end:
+            best, end = max(best, n), max(end, last)
+        else:
+            total, best, end = total + best, n, last
+    return total + best
+
+
 def merge_logon_groups(a: list, b: list) -> list:
     """Two collections' logon groups of one account on one host, as one list (new
     dicts; neither input is changed). A re-collection reads the same log again, so a
-    group in both keeps the larger count and the wider span: a sum would count every
-    event twice, and keeping only the later list lost the earlier one's attack."""
+    group in both keeps the larger count: a sum would count every event twice, and
+    keeping only the later list lost the earlier one's attack. But two readings of one
+    hour whose spans do not overlap hold different events: max(n) made 3 + 3 failures
+    three and lost a brute force (2026-12-15 second review). Each reading is kept in
+    `parts` (first, last, n) and the count is their union (_union_n). The groups carry
+    no record ids, so overlapping readings count as the larger one: a floor, never a
+    double count."""
     out: dict = {}
     for g in list(a or []) + list(b or []):
         if not isinstance(g, dict):
             continue
         k = logon_key(g)
         cur = out.get(k)
+        mine = [tuple(p) for p in g.get("parts") or []] or [
+            (str(g.get("first") or ""), str(g.get("last") or g.get("first") or ""), g.get("n") or 1)]
         if cur is None:
-            out[k] = dict(g)
+            out[k] = dict(g, parts=mine)
             continue
-        cur["n"] = max(cur.get("n") or 1, g.get("n") or 1)
+        cur["parts"] = list(dict.fromkeys(cur["parts"] + mine))
+        cur["n"] = _union_n(cur["parts"])
         for f, pick in (("first", min), ("last", max)):
             if g.get(f):
                 cur[f] = pick(cur[f], g[f]) if cur.get(f) else g[f]
@@ -274,6 +296,23 @@ def classify_indicator(value) -> str | None:
             return None                       # filename or benign-update domain
         return "domain"
     return None
+
+
+# Words that make a detection a verdict on the ADDRESS it names, not on the process
+# or command it fired on. A high "Unusual Process Network Connection" carries its
+# destination as a field; flagging that made a resolver address C2 (2026-12-15 second
+# review). Generic words only: c2, threat intel, a block list, "known bad/malicious",
+# or "malicious" next to an address noun.
+_ADDR_VERDICT = re.compile(
+    r"(?i)\b(?:c2|c&c|command[\s_-]*(?:and|&)[\s_-]*control|beacon\w*|threat[\s_-]*intel\w*|iocs?"
+    r"|(?:block|black|deny)[\s_-]*list\w*|sinkhole\w*|known[\s_-]+(?:bad|malicious)"
+    r"|malicious\W+(?:\w+\W+){0,2}?(?:ips?|address(?:es)?|domains?|hosts?|urls?|destinations?|servers?"
+    r"|infrastructure|connections?))\b")
+
+
+def verdict_on_address(text) -> bool:
+    """True when a detection's name/reason says the address it names is bad itself."""
+    return bool(text) and bool(_ADDR_VERDICT.search(str(text)))
 
 
 def is_flagged_indicator(e, n_hosts=None, fleet=None, min_fleet=10) -> str | None:

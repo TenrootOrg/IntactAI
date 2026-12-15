@@ -111,17 +111,30 @@ def _expand(text: str) -> str:
     return out if out != text else ""
 
 
+# A command that only prints its argument: what follows it is text, not code.
+_PRINTS = re.compile(r"(?i)(?:^|[\s;|&({])(?:echo|write-(?:output|host|verbose|information|warning|debug))\s*$")
+
+
 def _literal_mask(text: str) -> str:
-    """`text` with comments and single-quoted strings blanked (same length): what
-    PowerShell would not run as code. Double quotes stay transparent: on a command line
-    they wrap the -Command argument, and PowerShell expands what is inside them.
-    shortcut: a scanner, not the PowerShell parser (a cradle in a double-quoted string
-    that is only printed still reads as code); upgrade to a tokenizer if that bites."""
+    """`text` with comments, single-quoted strings and double-quoted strings that are
+    only printed (Write-Output "...", echo "...") blanked (same length): what PowerShell
+    would not run as code. Other double quotes stay transparent: on a command line they
+    wrap the -Command argument, and PowerShell expands what is inside them.
+    shortcut: a scanner, not the PowerShell parser (a $(...) inside a printed string is
+    blanked too); upgrade to a tokenizer if that bites."""
     out, i, n, dq = list(text), 0, len(text), False
     while i < n:
         c = text[i]
         if c == "`":                                       # escape character
             i += 2
+            continue
+        if c == '"' and not dq and _PRINTS.search(text[max(0, i - 40):i]):
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "`" else 1
+            j = min(j, n)
+            out[i + 1:j] = " " * (j - i - 1)
+            i = j + 1
             continue
         if c == '"':
             dq = not dq
@@ -163,7 +176,9 @@ def _cradle(text: str):
         if near:
             lo, hi = min(near + [m.start()]), max(near + [m.end()])
             masked = _literal_mask(text) if masked is None else masked
-            if _EXEC.match(masked, m.start()):
+            # Both words must be code: `iex $c  # was: ...DownloadString(u)` runs a local
+            # file, the fetch is only in the comment (2026-12-15 second review).
+            if _EXEC.match(masked, m.start()) and any(_FETCH.match(masked, p) for p in near):
                 return text[lo:hi + 120], True
             hit = hit or (text[lo:hi + 120], False)
     return hit
@@ -196,11 +211,21 @@ _RECOVERY = (
     ("boot recovery disabled", re.compile(r"(?i)\bbcdedit(?:\.exe)?[\"']?[^|&;\r\n]*?(?:recoveryenabled\s+(?:no|off|0)\b|bootstatuspolicy\s+ignoreallfailures)")),
 )
 # Deleting ONE copy (the oldest, or a named id) is what backup software does to make room.
-# A WMI where / -Filter counts only when its predicate picks a copy (an id, or an age):
-# `wmic shadowcopy where "ID is not null" delete` deletes every copy (2026-12-15 review).
-_SELECTIVE = re.compile(r"(?i)/oldest\b|/shadow\s*=|(?:\bwhere\b|-filter\b)[^|&;\r\n]*?(?:"
-                        r"\b(?:shadow)?id\b\s*(?:=|-eq\b|\blike\b)\s*[\"']*\{?[0-9a-f]"
-                        r"|\binstalldate\b\s*(?:<|-lt\b))")
+# A WMI where / -Filter counts only when its predicate names one copy (an id, or one
+# install date) and nothing widens it: `ID is not null` deletes every copy (2026-12-15
+# review), and `ID like 'a%'`, `... or ...` or `InstallDate < x` pick many (second review).
+_SELECTIVE = re.compile(r"(?i)/oldest\b|/shadow\s*=")
+_PREDICATE = re.compile(r"(?i)(?:\bwhere\b|-filter\b)([^|&;\r\n]*)")
+_ONE_COPY = re.compile(r"(?i)\b(?:(?:shadow)?id\s*(?:=|-eq\b)\s*[\"'\\]*\{?[0-9a-f]{8}-"
+                       r"|installdate\s*(?:=|-eq\b)\s*[\"'\\]*\d{8})")
+_WIDENS = re.compile(r"(?i)\b(?:or|like|not|null)\b|-(?:or|like|match|ne|lt|gt|le|ge|notlike)\b|!=|[<>]\s*[\"'\\]*\d")
+
+
+def _selective(cmd: str) -> bool:
+    if _SELECTIVE.search(cmd):
+        return True
+    m = _PREDICATE.search(cmd)
+    return bool(m and _ONE_COPY.search(m.group(1)) and not _WIDENS.search(m.group(1)))
 _CRITICAL_SPAN_S = 3600
 _MANY_SELECTIVE = 3           # this many copies deleted one by one within the hour is every copy
 
@@ -212,7 +237,7 @@ def recovery_hits(e) -> list:
         for kind, rx in _RECOVERY:
             for m in rx.finditer(t):
                 cmd = " ".join(m.group(0).split())[:160]
-                out.append((kind, cmd, bool(_SELECTIVE.search(cmd))))
+                out.append((kind, cmd, _selective(cmd)))
     return list(dict.fromkeys(out))
 
 
@@ -250,11 +275,23 @@ def _norm(s) -> str:
     return " ".join(str(s).lower().split())[:200]
 
 
-def _show(g, ents, *, prefix, severity, mitre, note, new_title, new_id, ts):
+def _single_rows(g) -> dict:
+    """entity id -> the single rows citing it, built once per rule: scanning every
+    finding per command group was quadratic (8,000 hive saves, 2026-12-15 second
+    review). The rules add only derived rows, so the index stays true while they run."""
+    idx: dict = {}
+    for f in g.findings:
+        if f.kind == "single":
+            for i in dict.fromkeys(f.entity_ids or []):
+                idx.setdefault(i, []).append(f)
+    return idx
+
+
+def _show(g, ents, *, prefix, severity, mitre, note, new_title, new_id, ts, idx=None):
     """Raise and retitle the rows that already show these records; a record with no
     row gets a new derived one. Never lowers a row."""
-    ids = {e.id for e in ents}
-    rows = [f for f in g.findings if f.kind == "single" and ids & set(f.entity_ids or [])]
+    idx = _single_rows(g) if idx is None else idx
+    rows = list({id(f): f for e in ents for f in idx.get(e.id, ())}.values())
     for f in rows:
         if sev.at_least(severity, f.severity):
             f.severity = severity
@@ -288,6 +325,7 @@ def _download_exec_rule(g) -> None:
     if not groups:
         return
     routine = _routine_keys(g, [(k[1], h[0]) for k, hs in groups.items() for h in hs])
+    idx = _single_rows(g)
     for (asset_id, key), hs in groups.items():
         host = _host_label(g, asset_id)
         decoded = any(h[1] for h in hs)
@@ -306,7 +344,7 @@ def _download_exec_rule(g) -> None:
         first = min((e.first_seen for e in ents if e.first_seen), default=None)
         _show(g, ents, prefix=what, severity="high" if code and not fleet else "medium",
               mitre=["T1059.001"] + (["T1105"] if code else []) + (["T1027"] if decoded else []),
-              note=note, new_title=f"{what} on {host}", new_id=_fid("mr1", asset_id, key), ts=first)
+              note=note, new_title=f"{what} on {host}", new_id=_fid("mr1", asset_id, key), ts=first, idx=idx)
 
 
 def _recovery_rule(g) -> None:
@@ -318,6 +356,7 @@ def _recovery_rule(g) -> None:
     if not per_host:
         return
     routine = _routine_keys(g, [(_norm(c), e) for hs in per_host.values() for e, _, c, _ in hs])
+    idx = _single_rows(g)
     for asset_id, hs in per_host.items():
         host = _host_label(g, asset_id)
         # One row per hour-long cluster of such commands on the host.
@@ -349,7 +388,7 @@ def _recovery_rule(g) -> None:
             ents = list({h[0].id: h[0] for h in cl}.values())
             _show(g, ents, prefix="Recovery-inhibiting command", severity=severity, mitre=["T1490"],
                   note=note, new_title=f"Recovery-inhibiting command: {', '.join(kinds)} on {host}",
-                  new_id=_fid("mr2", asset_id, str(cl[0][0].first_seen)), ts=cl[0][0].first_seen)
+                  new_id=_fid("mr2", asset_id, str(cl[0][0].first_seen)), ts=cl[0][0].first_seen, idx=idx)
 
 
 def _record(e) -> set:
@@ -363,18 +402,32 @@ def _record(e) -> set:
 def _two_acts(hits) -> bool:
     """Two different destructive acts on two different records within _CRITICAL_SPAN_S.
     One pass in time order with a window per kind: the pairwise scan was quadratic over
-    thousands of same-kind deletions that can never pair (2026-12-15 review)."""
+    thousands of same-kind deletions that can never pair (2026-12-15 review). Each window
+    also counts its hits by record and by command, so "is any hit here a different record
+    and command" is arithmetic, not a scan: hits that kept failing to pair (one record)
+    were still scanned every time (second review). A hit naming several records cannot
+    be counted that way; a window holding one falls back to the scan."""
     timed = sorted(((t, h) for h in hits for t in [keys.to_utc_dt(h[0].first_seen)] if t),
                    key=lambda x: x[0])
-    win: dict = {}                                     # kind -> deque of (time, hit) in the window
+    win: dict = {}                     # kind -> [deque of (time, hit, recs, cmd), Counter, multi]
     for t, b in timed:
-        for kind, q in win.items():
+        rb, cb = _record(b[0]), _norm(b[2])
+        for kind, (q, cnt, multi) in win.items():
             while q and (t - q[0][0]).total_seconds() > _CRITICAL_SPAN_S:
-                q.popleft()
-            if kind != b[1] and any(not (_record(a[0]) & _record(b[0])) and _norm(a[2]) != _norm(b[2])
-                                    for _, a in q):
-                return True
-        win.setdefault(b[1], collections.deque()).append((t, b))
+                _, _, ra, ca = q.popleft()
+                cnt.subtract([("r", r) for r in ra] + [("c", ca)] + [("rc", r, ca) for r in ra])
+                multi[0] -= len(ra) > 1
+            if kind == b[1] or not q:
+                continue
+            if multi[0]:
+                if any(not (ra & rb) and ca != cb for _, _, ra, ca in q):
+                    return True
+            elif len(q) > sum(cnt[("r", r)] for r in rb) + cnt[("c", cb)] - sum(cnt[("rc", r, cb)] for r in rb):
+                return True            # more hits than those sharing b's record or command
+        w = win.setdefault(b[1], [collections.deque(), collections.Counter(), [0]])
+        w[0].append((t, b, rb, cb))
+        w[1].update([("r", r) for r in rb] + [("c", cb)] + [("rc", r, cb) for r in rb])
+        w[2][0] += len(rb) > 1
     return False
 
 
@@ -383,22 +436,42 @@ def _two_acts(hits) -> bool:
 # medium rows, 2026-12-15 review). Counterweight: the same command on most hosts on
 # several days (a backup or management product) is medium, as for MR-1.
 _CRED_DUMP = (
-    ("LSASS memory dumped through comsvcs.dll MiniDump", "T1003.001",
+    ("process memory dumped through comsvcs.dll MiniDump", "T1003.001",
      re.compile(r"(?i)\bcomsvcs(?:\.dll)?[\"']?\s*,?\s*#?(?:minidump|0*24)\b[^|&;\r\n]*")),
     ("LSASS memory dumped with procdump", "T1003.001",
      re.compile(r"(?i)\bprocdump(?:64)?(?:\.exe)?[\"']?\s[^|&;\r\n]*?-ma\b[^|&;\r\n]*?\blsass[^|&;\r\n]*")),
+    # The WHOLE hive: `reg save HKLM\SYSTEM\CurrentControlSet\Services\X` is one
+    # program's settings, not the boot key (2026-12-15 second review).
     ("registry hive holding credentials saved", "T1003.002",
      re.compile(r"(?i)\breg(?:\.exe)?[\"']?\s+(?:save|export)\s+[\"']?(?:hklm|hkey_local_machine)"
-                r"\\(?:sam|security|system)\b[^|&;\r\n]*")),
+                r"\\(?:sam|security|system)[\"']?(?=\s|$)[^|&;\r\n]*")),
     ("AD database copied with ntdsutil", "T1003.003",
      re.compile(r"(?i)\bntdsutil(?:\.exe)?[\"']?\s[^|&;\r\n]*?\bifm\b[^|&;\r\n]*")),
 )
+_COMSVCS_PID = re.compile(r"(?i)(?:minidump|#0*24)\W+(\d+)")
+
+
+def _printed(text: str, at: int) -> bool:
+    """The command at `at` is only text: inside a comment or a quoted/printed string, or
+    an argument of echo/Write-Output (`echo "reg save HKLM\\SAM ..."` was high)."""
+    seg = re.split(r"[|&;\r\n]", text[:at])[-1]
+    return (_literal_mask(text)[at:at + 3] != text[at:at + 3]
+            or bool(re.search(r"(?i)(?:^|[\s(])(?:echo|write-(?:output|host|verbose|information|warning|debug))\b",
+                              seg)))
 
 
 def cred_dump_hits(e) -> list:
-    """[(what, technique, command)] for each credential-dumping command in the row."""
+    """[(what, technique, command)] for each credential-dumping command in the row that
+    is run as code (not printed, quoted or commented out)."""
     return list(dict.fromkeys((what, tid, " ".join(m.group(0).split())[:160])
-                              for t in _texts(e) for what, tid, rx in _CRED_DUMP for m in rx.finditer(t)))
+                              for t in _texts(e) for what, tid, rx in _CRED_DUMP for m in rx.finditer(t)
+                              if not _printed(t, m.start())))
+
+
+def _lsass_pids(g) -> set:
+    """(asset, pid) of every process the case shows to be lsass (rules_process.keep_for_rules
+    puts the PIDs on the host)."""
+    return {(a.id, str(p)) for a in g.by_type("asset") for p in (a.attrs or {}).get("lsass_pids") or []}
 
 
 def _cred_dump_rule(g) -> None:
@@ -410,17 +483,30 @@ def _cred_dump_rule(g) -> None:
     if not groups:
         return
     routine = _routine_keys(g, [(k[2], h[0]) for k, hs in groups.items() for h in hs])
+    idx, lsass = _single_rows(g), None
     for (asset_id, what, key), hs in groups.items():
         host = _host_label(g, asset_id)
         fleet = key in routine
-        note = (f"Credential dumping on {host}, {what}: {secret_args.hide(hs[0][2])[0]}."
+        weak = False
+        if "comsvcs" in what:
+            # comsvcs MiniDump dumps whatever PID it is given: LSASS only when the command
+            # names it or that PID is lsass on this host. An arbitrary PID read as LSASS.
+            lsass = _lsass_pids(g) if lsass is None else lsass
+            pid = _COMSVCS_PID.search(key)
+            weak = "lsass" not in key and not (pid and (asset_id, pid.group(1)) in lsass)
+            if not weak:
+                what = "LSASS memory dumped through comsvcs.dll MiniDump"
+        prefix = "Process memory dump" if weak else "Credential dumping"
+        note = (f"{prefix} on {host}, {what}: {secret_args.hide(hs[0][2])[0]}."
+                + (" Nothing collected shows the dumped process is LSASS; dumping LSASS this way is "
+                   "how credentials are stolen, so check which process it was." if weak else "")
                 + (" The same command runs on most hosts on several days: a backup or management "
                    "product is the likely source; confirm it is yours." if fleet else ""))
         ents = list({h[0].id: h[0] for h in hs}.values())
         first = min((e.first_seen for e in ents if e.first_seen), default=None)
-        _show(g, ents, prefix="Credential dumping", severity="medium" if fleet else "high",
-              mitre=sorted({h[1] for h in hs}), note=note, new_title=f"Credential dumping: {what} on {host}",
-              new_id=_fid("mr3", asset_id, what, key), ts=first)
+        _show(g, ents, prefix=prefix, severity="medium" if fleet or weak else "high",
+              mitre=sorted({h[1] for h in hs}), note=note, new_title=f"{prefix}: {what} on {host}",
+              new_id=_fid("mr3", asset_id, what, key), ts=first, idx=idx)
 
 
 def derive(g, **_ctx) -> None:

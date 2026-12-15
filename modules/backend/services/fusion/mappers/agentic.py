@@ -337,13 +337,16 @@ def _thor_finding(line):
     # When the FILE appeared (its modified time) is when the attack happened; the
     # scan's own time is only when THOR looked. The timeline wants the first.
     ftimes = subj if subj.get("modified") else (image if image.get("modified") else low)
-    # Public addresses the line names (a C2-connection or IOC match): the THOR Alert is a
-    # verdict on them (keys.is_flagged_indicator).
+    # Public addresses the line names. The Alert is a verdict on them only when its rule
+    # or reason is about the address (a C2-connection or IOC match, keys.verdict_on_address);
+    # a process alert listing the process's connections is not (2026-12-15 second review).
     ips = sorted({str(v).strip() for src in (low, subj) for k, vs in src.items()
                   if set(re.split(r"[_\W]+", str(k).lower())) & _THOR_IP_KEYS
                   for v in (vs if isinstance(vs, list) else [vs])
                   if isinstance(v, str) and keys.classify_indicator(v.strip()) == "ip"})
-    return {"severity": sev, "ips": ips, "rule": (rule or f"{meta.get('module') or 'Scanner'} detection")[:70],
+    why = " ".join(str(x) for x in (rule, low.get("message"), low.get("reason_1"),
+                                    first.get("reason"), first.get("summary")) if x)
+    return {"severity": sev, "ips": ips, "ip_verdict": keys.verdict_on_address(why), "rule": (rule or f"{meta.get('module') or 'Scanner'} detection")[:70],
             "path": str(path)[:200] if path else None, "score": score,
             "sha256": hashes.get("sha256") or low.get("sha256"), "ts": _thor_ts(meta.get("time")),
             "file_ts": _thor_ts(ftimes.get("modified")) if path else None,
@@ -470,19 +473,47 @@ def _add_logon(cur: dict, rec: dict) -> None:
         cur["coarse"] = True
 
 
+_BURST_FAILS = 5            # rules_identity.BRUTE_MIN_FAILS (not imported: it imports correlate)
+
+
+def _hot_hours(lst: list) -> set:
+    """(source, hour) buckets in or up to two hours after a burst: 5+ failures from one
+    source within two adjacent hours. The brute-force rule needs their exact times."""
+    fails: dict = {}
+    for g in lst:
+        h = None if g.get("coarse") else keys.to_utc_dt(g.get("first"))   # a span, not an hour
+        if h and (keys.event_id_int(g.get("event_id")) in keys.FAILED_LOGON_EIDS
+                  or str(g.get("result") or "").lower() in ("failed", "invalid", "failure")):
+            k = (g.get("src_ip") or g.get("workstation"), int(h.timestamp()) // 3600)
+            fails[k] = fails.get(k, 0) + (g.get("n") or 1)
+    return {(s, h + d) for (s, h), n in fails.items()
+            if n + fails.get((s, h + 1), 0) >= _BURST_FAILS for d in range(3)}
+
+
 def _compact_logons(slot: list, keep: int) -> None:
     """Over the cap: fold each source's older hour-buckets into one group marked
     `coarse` (its first..last spans more than an hour: approximate timing), keeping
     its `keep` newest buckets apart. Every source and outcome stays and every count
     is kept. The cap used to drop every group after the 300th, so a busy admin's new
-    attacker source never reached the rules (2026-12 review)."""
+    attacker source never reached the rules (2026-12 review). Buckets in a burst of
+    failures and the success after it stay apart too: folded into a months-long coarse
+    group they failed the density gate, and a brute force at hour 50 of 400 vanished
+    (2026-12-15 second review).
+    shortcut: a source failing 5+ an hour all month keeps every such hour apart; bound
+    it if such a list is measured to hurt."""
     lst, index = slot[0], slot[1]
+    hot = _hot_hours(lst)
     by: dict = {}
     for g in lst:
         by.setdefault(keys.logon_key(g)[0], []).append(g)
     out = []
     for gs in by.values():
         gs.sort(key=lambda g: str(g.get("first") or ""))
+        h = [keys.to_utc_dt(g.get("first")) for g in gs]
+        apart = [bool(t) and (g.get("src_ip") or g.get("workstation"), int(t.timestamp()) // 3600) in hot
+                 for g, t in zip(gs, h)]
+        out += [g for g, a in zip(gs, apart) if a]
+        gs = [g for g, a in zip(gs, apart) if not a]
         old, new = gs[:len(gs) - keep], gs[len(gs) - keep:]
         for g in old[1:]:
             _add_logon(old[0], g)
@@ -1216,7 +1247,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             _iid = keys.ioc_id("ip", _ip)
                             ents.append(_ent(_iid, "ioc", _ip, asset, run_id, loc, ioc_kind="ip", first=_when,
                                              artifact=artifact, from_detection=True,
-                                             flags=["detection"] if _tf["severity"] in ("high", "critical") else None))
+                                             flags=["detection"] if _tf["severity"] in ("high", "critical")
+                                             and _tf["ip_verdict"] else None))
                             rels.append(Relationship(_te.id, _iid, "event_about", sources=[MODULE], ts=_when))
                         if _tf["path"] and len(_te.attrs["_entries"]) < _THOR_SAMPLE:
                             _bits = [f"score {_tf['score']}"] if _tf["score"] is not None else []
@@ -2360,11 +2392,13 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
             tip = DET.tgtip(pd)
             if tip and keys.classify_indicator(tip) == "ip":
                 # link only — anomaly 0 so benign cloud telemetry never auto-finds. A
-                # HIGH rule naming the address is a verdict on it: flag `detection`
-                # (keys.is_flagged_indicator). Nothing set that flag, so "flagged" could
-                # only ever mean "rare in a big fleet" (2026-12-15 review).
+                # HIGH rule whose subject is the address (a known-bad / C2 / intel rule)
+                # is a verdict on it: flag `detection` (keys.is_flagged_indicator). Any
+                # high rule carrying the address as its target made a resolver C2
+                # ("Unusual Process Network Connection", 2026-12-15 second review).
                 named = isinstance(_row, dict) and from_string(
-                    str(F.get(_row, "Level", "Severity", default=""))) in ("high", "critical")
+                    str(F.get(_row, "Level", "Severity", default=""))) in ("high", "critical") \
+                    and keys.verdict_on_address(F.get(_row, "Title", "RuleTitle", "Rule", default=""))
                 iid = keys.ioc_id("ip", tip)
                 ents.append(_ent(iid, "ioc", str(tip), asset, run_id, _det_locator(src_artifact),
                                  anomaly=0, ioc_kind="ip", first=ts, from_detection=True, artifact=src_artifact,

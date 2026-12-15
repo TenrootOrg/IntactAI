@@ -18,7 +18,7 @@ from collections import Counter, defaultdict, namedtuple
 from datetime import timedelta
 
 from . import keys
-from .schema import Finding
+from .schema import Finding, map_skip
 from .correlate import _fid, _host_label, _short_host, logon_groups
 
 _OK = {4624, 528, 540}
@@ -34,6 +34,7 @@ SPRAY_WINDOW = timedelta(minutes=30)
 BRUTE_MIN_FAILS = 5
 BRUTE_MIN_USERS = 3
 BURST = timedelta(hours=1)
+_BURST_S = int(BURST.total_seconds())
 # One address carrying 3+ machine names is a NAT/VPN/RD gateway, not one attacker box.
 RELAY_MIN_WORKSTATIONS = 3
 
@@ -208,52 +209,63 @@ def _brute(g, logs, skip: set) -> set:
         if l.src and l.src not in skip:
             by[(l.asset, l.src)].append(l)
     for (asset, src), ls in by.items():
-        # Only dense failures: a group inside one hour (the mapper's hour buckets), or a
-        # longer one (a pre-grouped row, a compacted old history) with BRUTE_MIN_FAILS an
-        # hour or more. A stale saved password failing for weeks is not a burst; a 90-
-        # minute brute force is (review H3).
-        dense = sorted((l for l in ls if l.status == "fail" and l.first and "publickey" not in l.method
-                        and (l.last - l.first <= BURST
-                             or l.n * BURST >= BRUTE_MIN_FAILS * (l.last - l.first))),
-                       key=lambda l: l.first)
-        hit = None
-        for i, l0 in enumerate(dense):
-            grp = [l for l in dense[i:] if l.first <= l0.first + BURST]
-            n, users = sum(l.n for l in grp), {l.user for l in grp}
-            if n < BRUTE_MIN_FAILS and len(users) < BRUTE_MIN_USERS:
-                continue
-            t0, t1 = l0.first, max(l.last for l in grp)
-            oks = [l for l in ls if l.status == "ok"
-                   and any(t and t0 < t <= t1 + BURST for t in (l.first, l.last))]
-            if oks:
-                hit = (grp, n, t0, oks)
-                break
-        if not hit:
-            continue
-        grp, n, t0, oks = hit
-        ok = oks[0]
-        # The same account already logging on from this source before the burst is
-        # its owner mistyping, not a guess that worked.
-        known = any(l.status == "ok" and l.user == ok.user and l.first and l.first < t0 for l in ls)
-        sev = "medium" if known or _relay(ls) else "high"
-        low_by = _lowered("known-source" if known else "gateway", "high",
-                          "the account logged on from this source before" if known
-                          else "the source carries several machine names") if sev == "medium" else None
-        ssh = ok.ssh
-        title = (f"{'SSH logon accepted' if ssh else 'Successful logon'} as '{ok.acct.label}' from {src} "
-                 f"after {n} failed {'attempts' if ssh else 'logons'} from it on {ok.host}")
-        t1 = max(l.last for l in grp)
-        summary = (f"{n} failed logons ({len({l.user for l in grp})} account name(s)) from {src} on "
-                   f"{ok.host} between {_iso(t0)} and {_iso(t1)}, then a successful logon as "
-                   f"'{ok.acct.label}' from the same source."
-                   + (" That account had already logged on from this source before, which fits a "
-                      "mistyped password." if known else "")
-                   + (" The source carries several machine names (a shared gateway or NAT)."
-                      if _relay(ls) else ""))
-        g.add_finding(_finding(_fid("id_brute", asset, src), title, sev, summary, grp + oks,
-                               ["T1110", "T1078"], ts=t0, lowered_by=low_by))
-        done.add(src)
+        try:
+            if _brute_one(g, asset, src, ls):
+                done.add(src)
+        except Exception as x:                                # noqa: BLE001 -- one source, not the rule
+            map_skip("brute-force rule", x)
     return done
+
+
+def _brute_one(g, asset, src, ls) -> bool:
+    """One source on one host (the rule's body, so one bad row costs that source only)."""
+    # Only dense failures: a group inside one hour (the mapper's hour buckets), or a
+    # longer one (a pre-grouped row, a compacted old history) with BRUTE_MIN_FAILS an
+    # hour or more. A stale saved password failing for weeks is not a burst; a 90-
+    # minute brute force is (review H3).
+    # Seconds, not timedelta * n: a parsed Count of 10**20 overflowed the timedelta
+    # and ended the whole rule (2026-12-15 second review).
+    dense = sorted((l for l in ls if l.status == "fail" and l.first and "publickey" not in l.method
+                    and (l.last - l.first <= BURST
+                         or l.n * _BURST_S >= BRUTE_MIN_FAILS * (l.last - l.first).total_seconds())),
+                   key=lambda l: l.first)
+    hit = None
+    for i, l0 in enumerate(dense):
+        grp = [l for l in dense[i:] if l.first <= l0.first + BURST]
+        n, users = sum(l.n for l in grp), {l.user for l in grp}
+        if n < BRUTE_MIN_FAILS and len(users) < BRUTE_MIN_USERS:
+            continue
+        t0, t1 = l0.first, max(l.last for l in grp)
+        oks = [l for l in ls if l.status == "ok"
+               and any(t and t0 < t <= t1 + BURST for t in (l.first, l.last))]
+        if oks:
+            hit = (grp, n, t0, oks)
+            break
+    if not hit:
+        return False
+    grp, n, t0, oks = hit
+    ok = oks[0]
+    # The same account already logging on from this source before the burst is
+    # its owner mistyping, not a guess that worked.
+    known = any(l.status == "ok" and l.user == ok.user and l.first and l.first < t0 for l in ls)
+    sev = "medium" if known or _relay(ls) else "high"
+    low_by = _lowered("known-source" if known else "gateway", "high",
+                      "the account logged on from this source before" if known
+                      else "the source carries several machine names") if sev == "medium" else None
+    ssh = ok.ssh
+    title = (f"{'SSH logon accepted' if ssh else 'Successful logon'} as '{ok.acct.label}' from {src} "
+             f"after {n} failed {'attempts' if ssh else 'logons'} from it on {ok.host}")
+    t1 = max(l.last for l in grp)
+    summary = (f"{n} failed logons ({len({l.user for l in grp})} account name(s)) from {src} on "
+               f"{ok.host} between {_iso(t0)} and {_iso(t1)}, then a successful logon as "
+               f"'{ok.acct.label}' from the same source."
+               + (" That account had already logged on from this source before, which fits a "
+                  "mistyped password." if known else "")
+               + (" The source carries several machine names (a shared gateway or NAT)."
+                  if _relay(ls) else ""))
+    g.add_finding(_finding(_fid("id_brute", asset, src), title, sev, summary, grp + oks,
+                           ["T1110", "T1078"], ts=t0, lowered_by=low_by))
+    return True
 
 
 def _public_remote(g, logs, skip: set) -> None:
@@ -364,21 +376,35 @@ def _new_credentials(g, logs) -> None:
 
 
 def _dom(acct) -> str:
-    """An account's domain as one form (CORP, corp.local -> corp), '' when none."""
-    return str((acct.attrs or {}).get("domain") or "").strip().lower().split(".", 1)[0]
+    """An account's domain as written, lowercased ('' when none)."""
+    return str((acct.attrs or {}).get("domain") or "").strip().lower()
+
+
+def _same_domains(d: str, seen) -> list:
+    """The domains in `seen` that are `d` in another form: the same name, or a NetBIOS
+    name and the one FQDN it is the first label of. Comparing first labels joined
+    corp.east\\alice to corp.west\\alice (2026-12-15 second review); a short name two
+    FQDNs could expand to is contradicted, so it matches neither."""
+    if "." in d:
+        short = d.split(".", 1)[0]
+        alone = {y for y in seen if "." in y and y.split(".", 1)[0] == short} <= {d}
+        return [x for x in seen if x == d or (x == short and alone)]
+    fq = [x for x in seen if "." in x and x.split(".", 1)[0] == d]
+    return [x for x in seen if x == d] + (fq if len(fq) == 1 else [])
 
 
 def _new_account_used(g, logs) -> None:
     """An account created (4720) and then logged on interactively (type 2/10/11) to 2+
     hosts within 24 hours (T1136 -> T1078)."""
     oks = defaultdict(list)
+    by_name = defaultdict(lambda: defaultdict(list))     # user -> domain -> logons
     for l in logs:
         if l.status == "ok" and l.lt in (2, 10, 11):
             oks[l.acct.id].append(l)
             if l.acct.id.startswith("account:domain:") and _dom(l.acct):
                 # The same domain user in another form (corp / corp.local): domain AND
                 # name. A name alone joined CORPA\alice to CORPB\alice (Codex #13).
-                oks[("user", _dom(l.acct), l.user)].append(l)
+                by_name[l.user][_dom(l.acct)].append(l)
     for e in g.by_type("event"):
         if _int((e.attrs or {}).get("eid_num")) != 4720:
             continue
@@ -390,7 +416,8 @@ def _new_account_used(g, logs) -> None:
             if r.kind != "event_about" or not acct or acct.type != "account":
                 continue
             user = str(acct.attrs.get("user") or "").lower()
-            cand = oks.get(acct.id, []) + (oks.get(("user", _dom(acct), user), [])
+            seen = by_name.get(user) or {}
+            cand = oks.get(acct.id, []) + ([l for d in _same_domains(_dom(acct), seen) for l in seen[d]]
                                            if user and _dom(acct) else [])
             ls = list({id(l): l for l in cand
                        if any(t and made <= t <= made + timedelta(days=1) for t in (l.first, l.last))
