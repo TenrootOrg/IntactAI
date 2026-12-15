@@ -12,10 +12,11 @@ Run inside the backend container:
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 
-from . import correlate, severity as sev
+from . import correlate, store, severity as sev
 from .mappers import map_agentic
 
 FIX_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
@@ -31,9 +32,20 @@ def load_labels() -> dict:
         return json.load(f)
 
 
+# The floor a new case starts with (store.create_case's default). Calibration used to
+# fuse at "informational", scoring rows a default case drops at ingest and at
+# _findings_floor; read from production so the two cannot drift apart.
+CASE_MIN_SEVERITY = inspect.signature(store.create_case).parameters["min_severity"].default
+
+
 def _contribution(fx: dict):
-    return map_agentic(fx["collected_data"], run_id=fx["run_id"],
-                       hostnames={fx["client_id"]: fx["hostname"]})
+    # Same ingest as every production Velociraptor path: the artifact allowlist and the
+    # source relabel. Without the allowlist, attack2's netstat, services and scheduled-task
+    # rows were scored here although a case never fuses them.
+    ents, rels = map_agentic(store._filter_supported(fx["collected_data"]), run_id=fx["run_id"],
+                             hostnames={fx["client_id"]: fx["hostname"]})
+    store._relabel_source(ents, rels, "agentic", "velociraptor")
+    return ents, rels
 
 
 def build_baseline(name: str) -> dict:
@@ -43,16 +55,13 @@ def build_baseline(name: str) -> dict:
 
 
 def fuse(name: str, *, baseline=None, window=None):
-    """Fuse a fixture into a graph. Passes baseline/window through to assemble if
-    that build supports them (forward-compatible: pre-Phase-3 assemble ignores them
-    via the TypeError fallback, so this harness runs on every phase)."""
+    """Fuse a fixture into a graph the way a new case would. (The old fallback that
+    retried without baseline/window on TypeError is gone: it also caught a TypeError
+    raised inside assemble and then scored a different, unfiltered fuse.)"""
     fx = load_fixture(name)
-    contrib = _contribution(fx)
-    try:
-        return correlate.assemble(name, [contrib], [fx["run_id"]],
-                                  baseline=baseline, window=window)
-    except TypeError:
-        return correlate.assemble(name, [contrib], [fx["run_id"]])
+    return correlate.assemble(name, [_contribution(fx)], [fx["run_id"]],
+                              baseline=baseline, window=window,
+                              min_severity=CASE_MIN_SEVERITY)
 
 
 def _matches(finding, spec) -> bool:
@@ -89,14 +98,18 @@ def score(graph, label: dict) -> dict:
             "n_findings": len(findings)}
 
 
-def evaluate(verbose=True) -> dict:
-    """Score every labeled fixture, using each fixture's named baseline + window."""
+def evaluate(verbose=True, *, with_baseline=True) -> dict:
+    """Score every labeled fixture, using each fixture's named baseline + window.
+    with_baseline=False scores what a new case shows: production builds no baseline on
+    its own (only analysts' saved dispositions), so the clean fixture's false positives
+    there are the ones an analyst actually meets."""
     labels = load_labels()
     out = {}
     for name, label in labels.items():
         if name.startswith("_"):
             continue
-        baseline = build_baseline(label["baseline"]) if label.get("baseline") else None
+        baseline = (build_baseline(label["baseline"])
+                    if with_baseline and label.get("baseline") else None)
         g = fuse(name, baseline=baseline, window=label.get("window"))
         out[name] = score(g, label)
         if verbose:
@@ -141,6 +154,8 @@ if __name__ == "__main__":
     if "/app" not in sys.path:
         sys.path.insert(0, "/app")
     evaluate()
+    print("\n=== as a new case (no baseline) ===")
+    evaluate(with_baseline=False)
     if "--sweep" in sys.argv:
         print("\n=== threshold sweep ===")
         sweep()
