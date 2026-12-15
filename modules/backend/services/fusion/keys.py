@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import ipaddress
 import re
 
 # A bare number = Unix epoch (seconds or ms), integer or float. Anchored so a
@@ -147,43 +148,98 @@ def process_id(asset: str, pid, createtime=None, image=None) -> str:
 
 # -- host-independent indicators ------------------------------------------
 def ioc_id(kind: str, value) -> str:
-    return f"ioc:{kind}:{str(value).strip().lower()}"
+    v = str(value).strip().lower()
+    if kind == "ip" and v.startswith("::ffff:") and "." in v:
+        v = v[7:]                             # a dual-stack socket's view of an IPv4 peer: one address
+    return f"ioc:{kind}:{v}"
 
 
 _FILE_EXT = {"exe", "dll", "sys", "txt", "log", "dat", "tmp", "bin", "ini", "xml",
              "json", "db", "lnk", "bat", "ps1", "vbs", "js", "msi", "cab", "zip",
              "png", "jpg", "jpeg", "ico", "mui", "config", "manifest", "etl",
-             "evtx", "pf", "old", "bak", "rs", "py", "html", "css", "node"}
+             "evtx", "pf", "old", "bak", "rs", "py", "html", "css", "node",
+             # documents and archives: "report.pdf" in a message is a file, not a domain
+             "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "7z", "rar", "gz"}
 _BENIGN_DOM = {"microsoft.com", "windows.com", "msftncsi.com", "windowsupdate.com",
                "office.com", "live.com", "msn.com", "bing.com", "google.com",
                "gstatic.com", "office365.com", "azureedge.net", "akamaized.net"}
+# Matched with their subdomains too: only names whose every subdomain the vendor runs
+# itself. Not live.com, google.com or the CDNs above: their subdomains host anyone's
+# files or fronted C2 (xyz.azureedge.net), so only the bare name is benign.
+_BENIGN_DOM_TREE = ("microsoft.com", "windows.com", "msftncsi.com", "windowsupdate.com",
+                    "office.com", "office365.com", "msn.com", "bing.com", "gstatic.com")
+# Not reachable on the internet, so never infrastructure. Written out rather than
+# ip.is_global: that also drops the documentation ranges (203.0.113/24 ...) every
+# synthetic test uses. 100.64/10 is carrier-grade NAT (ZTNA/VPN peers on every host);
+# 198.18/15 is benchmark space.
+_NOT_PUBLIC_V4 = tuple(ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+    "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3"))
+
+
+def _public_ip(s: str):
+    """True/False for an address literal (IPv4, IPv6, ::ffff:-mapped), None if not one."""
+    try:
+        a = ipaddress.ip_address(s.strip("[]").split("%", 1)[0])
+    except ValueError:
+        return None
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    if a.version == 4:
+        return not any(a in n for n in _NOT_PUBLIC_V4)
+    return a.is_global and not a.is_multicast
 
 
 def classify_indicator(value) -> str | None:
-    """Return 'ip' | 'domain' | 'hash' for a *useful* IOC, else None.
+    """Return 'ip' | 'domain' | 'hash' for an address/domain/hash SHAPE, else None.
 
     Excludes filenames (evil.exe is not a domain), benign update domains, and
-    private/loopback/link-local/multicast IPs (noise, not C2 infrastructure)."""
+    addresses not routable on the internet. The shape is all this says: a public
+    address that was merely contacted is an observation, not an indicator of
+    compromise -- whether it is one is is_flagged_indicator()."""
     s = str(value).strip().lower()
     if not s:
         return None
-    m = re.match(r"^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$", s)
-    if m:
-        o = [int(x) for x in m.groups()]
-        if any(x > 255 for x in o):
-            return None
-        if (o[0] in (0, 127, 255, 10) or o[0] >= 224
-                or (o[0] == 192 and o[1] == 168) or (o[0] == 172 and 16 <= o[1] <= 31)
-                or (o[0] == 169 and o[1] == 254)):
-            return None                       # private / loopback / link-local / multicast
-        return "ip"
+    v4 = re.match(r"^\d{1,3}(\.\d{1,3}){3}$", s)
+    if v4 or ":" in s:
+        pub = _public_ip(s)
+        if pub is not None or v4:             # an unparsable dotted quad (300.1.2.3) is nothing
+            return "ip" if pub else None
     if re.match(r"^[0-9a-f]{32}$|^[0-9a-f]{40}$|^[0-9a-f]{64}$", s):
         return "hash"
     if re.match(r"^([a-z0-9-]+\.)+[a-z]{2,24}$", s):
         last = s.rsplit(".", 1)[-1]
-        if last in _FILE_EXT or s in _BENIGN_DOM:
+        if last in _FILE_EXT or s in _BENIGN_DOM or s.endswith(tuple("." + d for d in _BENIGN_DOM_TREE)):
             return None                       # filename or benign-update domain
         return "domain"
+    return None
+
+
+def is_flagged_indicator(e, n_hosts=None, fleet=None, min_fleet=10) -> str | None:
+    """Why an ioc is suspicious, or None for an address that was merely seen.
+
+    The incident: every public address was an "ioc", so Outlook's socket to its mail
+    service made an injected Outlook "C2". Named: threat intel or an IOC list (flag
+    `intel`), a detection (flag `detection`), or a rule that weighed it (anomaly >= 10).
+    A web-history visit is never one, whatever its category, and a link a detection only
+    carried (Hayabusa's target IP, anomaly 0) is no verdict. Rare: with n_hosts/fleet
+    given, an address only <= 2 hosts (or 5% of the fleet) contact -- counted only in a
+    fleet of min_fleet+ hosts, since in a 7-host case every address is rare."""
+    a = getattr(e, "attrs", None) or {}
+    if getattr(e, "type", None) != "ioc" or a.get("ioc_kind") == "hash":
+        return None
+    flags = set(getattr(e, "flags", None) or [])
+    if "intel" in flags:
+        return "threat intelligence"
+    if "detection" in flags:
+        return "a detection"
+    if "webhistory" in str(a.get("artifact") or "").lower():
+        return None
+    if (getattr(e, "anomaly", 0) or 0) >= 10:
+        w = a.get("weighting")
+        return f"rule {w['rule']}" if isinstance(w, dict) and w.get("rule") else "a weighting rule"
+    if n_hosts and fleet and fleet >= min_fleet and n_hosts <= max(2, 0.05 * fleet):
+        return f"contacted from only {n_hosts} of the {fleet} hosts in this case"
     return None
 
 

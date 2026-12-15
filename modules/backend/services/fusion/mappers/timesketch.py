@@ -19,9 +19,15 @@ from ..severity import from_anomaly
 from . import fieldspec as F
 
 MODULE = "timesketch"
-_IP = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
-_DOM = re.compile(r"\b[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+){1,}\b")
-_HASH = re.compile(r"\b[0-9a-fA-F]{32,64}\b")
+# A hash is taken from free text only after its own key. Bare dotted numbers and hex
+# runs in a message are versions (4.0.0.0), OIDs (1.3.6.1...) and GUIDs far more often
+# than addresses or hashes: one assembly-load line on three hosts made "Indicator
+# 4.0.0.0 seen on 3 hosts" and a "Shared binary" from a GUID. Addresses come only from
+# named fields.
+_HASH = re.compile(r"(?<![a-z0-9])(?:md5|sha-?1|sha-?256|hash)\w*\s*[:=]\s*"
+                   r"([0-9a-f]{64}|[0-9a-f]{40}|[0-9a-f]{32})(?![0-9a-f-])", re.I)
+_IP_FIELDS = ("src_ip", "dst_ip", "ip", "ip_address", "RemoteAddr", "ipAddress")
+_HASH_FIELDS = ("md5_hash", "sha1_hash", "sha256_hash")
 
 
 def _ent(eid, etype, label, asset, run_id, locator, *, anomaly=0, first=None, **attrs):
@@ -52,15 +58,9 @@ def map_timesketch(events, *, run_id: str, asset: str, hostname=None) -> tuple[l
                              asset, run_id, loc, anomaly=anom, first=ts,
                              parser=F.get(e, "parser", "source_name", default=None)))
 
-            # indicators from explicit fields + the message text
-            cand = set()
-            for v in (F.get(e, "src_ip", "dst_ip", "ip", "RemoteAddr", "ipAddress", default=None),):
-                if v:
-                    cand.add(str(v))
-            for m in _IP.findall(msg):
-                cand.add(m)
-            for h in _HASH.findall(msg):
-                cand.add(h)
+            # indicators from named fields, and hashes the message names as hashes
+            cand = {str(F.get(e, k)) for k in _IP_FIELDS + _HASH_FIELDS if F.get(e, k)}
+            cand.update(_HASH.findall(msg))
             for val in cand:
                 kind = keys.classify_indicator(val)
                 if not kind:

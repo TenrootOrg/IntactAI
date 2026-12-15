@@ -8,7 +8,9 @@ by IP made ~70 high rows, and the report narrated them as C2. The weight is
 now by category meaning (words, not domain names), unknown categories stay
 medium, local addresses are informational, generated-looking names on abused
 TLDs are medium, and a cross-host indicator is high only when it is itself
-suspicious.
+suspicious. Since the rules audit (batch 2) a site several hosts visited is a
+visit, "Site X visited from N hosts", never "shared C2": medium for a flagged
+category, low otherwise, and never T1071.
 """
 import os
 import sys
@@ -42,17 +44,23 @@ class AcrossHosts(unittest.TestCase):
             ("Malware Hosting and Exfiltration", "pastebin.com"))]
         ents, rels = map_agentic({ART: rows}, run_id="r1")
         g = correlate.assemble("c", [(ents, rels)], ["r1"], min_severity="informational")
-        self.xhost = {f.title.split(" seen on")[0].replace("Indicator ", ""): f.severity
-                      for f in g.findings if f.kind == "cross_host"}
+        self.rows = [f for f in g.findings if f.kind == "cross_host"]
+        self.xhost = {f.title: f.severity for f in self.rows}
 
     def test_an_everyday_domain_on_both_hosts_is_not_a_finding(self):
         self.assertFalse([k for k in self.xhost if "7-zip" in k])
 
-    def test_a_common_tool_on_both_hosts_is_medium_not_shared_c2(self):
-        self.assertEqual([v for k, v in self.xhost.items() if "teamviewer" in k], ["medium"])
+    def test_a_common_tool_on_both_hosts_is_low_not_shared_c2(self):
+        self.assertEqual([v for k, v in self.xhost.items() if "teamviewer" in k], ["low"])
 
-    def test_a_suspicious_domain_on_both_hosts_stays_high(self):
-        self.assertEqual([v for k, v in self.xhost.items() if "pastebin" in k], ["high"])
+    def test_a_suspicious_site_on_both_hosts_is_a_medium_visit(self):
+        self.assertEqual([(k, v) for k, v in self.xhost.items() if "pastebin" in k],
+                         [("Site pastebin.com (Malware Hosting and Exfiltration) visited from 2 hosts", "medium")])
+
+    def test_a_visit_is_never_c2(self):
+        for f in self.rows:
+            self.assertNotIn("T1071", f.mitre)
+            self.assertNotIn("C2", f.title + f.summary)
 
 
 if __name__ == "__main__":

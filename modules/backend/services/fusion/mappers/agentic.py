@@ -110,6 +110,20 @@ _TRUSTED_IMG_ROOTS = ("c:\\windows\\", "c:\\program files\\", "c:\\program files
                       "c:\\programdata\\microsoft\\")
 
 
+def _pe_header(hexheader):
+    """True when Malfind's first bytes ("4d 5a") are an MZ header, else None."""
+    return True if re.sub(r"[^0-9a-f]", "", str(hexheader or "").lower()).startswith("4d5a") else None
+
+
+def _opened_before(sock_ts, proc_ct, slack_s=2) -> bool:
+    """A socket created before the process that now holds its PID: a reused PID.
+    Unknown or placeholder (1601 / epoch 0) times never decide."""
+    a, b = keys.to_utc_dt(sock_ts), keys.to_utc_dt(proc_ct)
+    if not a or not b or a.year < 1980 or b.year < 1980:
+        return False
+    return (b - a).total_seconds() > slack_s
+
+
 def _image_untrusted_and_odd(row) -> bool:
     """True only when Authenticode says untrusted AND the image lives in a
     user-writable / non-standard location — i.e. actionable, not catalog-signed."""
@@ -551,6 +565,11 @@ SUPPORTED_ARTIFACTS = frozenset({
     # Not in any blueprint: Intact neither ships nor runs THOR (its licence forbids
     # redistribution). This reads the results of a hunt an operator already ran.
     "generic.scanner.thorzip",
+    # Windows sockets. Kept out until the rules audit (batch 2): every public address
+    # was an "ioc", so Outlook's or an AV agent's socket made an injected process "C2".
+    # Now only a flagged address on an established outbound socket counts.
+    "windows.network.netstat",
+    "windows.network.netstatenriched",
     # --- Linux (agentic_quick_wins_linux) ---
     "linux.sys.pslist",
     "generic.system.pstree",
@@ -836,6 +855,9 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
     hosts_ents: dict = {}   # (asset, kind) -> the one hosts-file entity for that host
     thor_ents: dict = {}    # (asset, rule) -> the one THOR entity for that host and rule
     logon_recs: dict = {}   # (account, asset) -> (logon groups, index) (_keep_logon)
+    net_rows: list = []     # (asset, pid, ioc id, state, local port, ts): linked after the loop
+    net_listen: dict = {}   # (asset, pid) -> "addr:port" that process LISTENs on
+    pipe_rows: list = []    # (asset, pid, pipe event id, ts): linked after the loop
 
     for artifact, rows in (collected_data or {}).items():
         an = artifact.lower()
@@ -884,6 +906,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      flags=["injected"], pid=str(pid), name=name,
                                      protection=prot,
                                      address_range=F.get(r, "AddressRange", default=None),
+                                     # "4d 5a" (MZ): a whole PE image sits in private
+                                     # executable memory -- the strong injection signal.
+                                     pe_header=_pe_header(F.get(r, "HexHeader", default=None)),
+                                     section_size=F.get(r, "SectionSize", default=None),
                                      createtime=keys.norm_ts(ct), artifact=artifact))
                     yh = F.get(r, "YaraHit", "Rule", "rule", default=None)
                     # 0.77 returns every hit as a list of {Rule, Meta}: str() of that list
@@ -1268,20 +1294,25 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     detn = F.get(r, "Detection", default=None)
                     pid = F.get(r, "ProcPid", *F.PID)
                     eid = keys.event_key(asset, f"pipe:{pipe}", f"{pid}")
+                    holder = (F.get(r, "Exe", "ProcPath", "ProcName", default=None)
+                              or (f"PID {pid}" if pid is not None else "an unknown process"))
+                    # The list matches a pipe NAME a public C2 profile uses; the title was
+                    # that list entry ("Cobalt Strike: trick_ryuk.profile"), read as the tool
+                    # itself, for Windows Search's own pipe held by SearchIndexer.exe.
                     ents.append(_ent(eid, "event",
-                                     f"named-pipe detection: {str(detn or pipe)[:60]}", asset, run_id,
+                                     f"named pipe {str(pipe)[:60]}", asset, run_id,
                                      loc, anomaly=70 if detn else (score_row(r) or 10), first=ts,
                                      artifact=artifact,
                                      flags=(["detection", "c2", "named_pipe"] if detn else None),
-                                     title=(str(detn) if detn else f"Named pipe {pipe}"),
+                                     title=(f"Named pipe matches a public C2 profile name: {pipe} (held by {holder})"
+                                            if detn else f"Named pipe {pipe}"),
                                      pipe=str(pipe), detection=str(detn) if detn else None,
                                      proc_name=F.get(r, "ProcName", default=None),
                                      # The owner's path: config/fusion_weighting.yaml lowers a
                                      # pipe held by an OS program at its own path.
                                      exe=F.get(r, "Exe", "ProcPath", default=None)))
-                    src = proc_by_asset_pid.get((asset, str(pid))) if pid is not None else None
-                    if src:
-                        rels.append(Relationship(src, eid, "event_about", sources=[MODULE], ts=ts))
+                    if pid is not None:
+                        pipe_rows.append((asset, str(pid), eid, ts))     # linked after the loop
 
                 # ---- processes -------------------------------------------------
                 elif "pstree" in an or "pslist" in an or "processes" in an:
@@ -1500,18 +1531,20 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
 
                 # ---- network -> netconn + ioc --------------------------------
                 elif "netstat" in an or "network" in an:
+                    pid = F.get(r, *F.PID)
+                    pid = None if pid is None or str(pid) == "0" else str(pid)   # TIME_WAIT has no owner
+                    state = str(F.get(r, *F.STATE, default="") or "").strip().upper().replace("-", "_")
+                    lport = str(F.get(r, "Laddr.Port", "Lport", "LocalPort", default="") or "")
+                    if pid and state.startswith("LISTEN"):
+                        net_listen.setdefault((asset, pid), set()).add(f"{F.get(r, *F.LOCAL_ADDR) or '?'}:{lport}")
                     raddr = F.get(r, *F.REMOTE_ADDR)
-                    if not raddr:
-                        continue
-                    kind = keys.classify_indicator(raddr)
+                    kind = keys.classify_indicator(raddr) if raddr else None
                     if kind:
                         iid = keys.ioc_id(kind, raddr)
                         ents.append(_ent(iid, "ioc", str(raddr), asset, run_id, loc,
                                          anomaly=1, ioc_kind=kind, first=ts, artifact=artifact))
-                        pid = F.get(r, *F.PID)
-                        src = proc_by_asset_pid.get((asset, str(pid))) if pid is not None else None
-                        if src:
-                            rels.append(Relationship(src, iid, "connected", sources=[MODULE], ts=ts))
+                        if pid:
+                            net_rows.append((asset, pid, iid, state, lport, ts))
 
                 # ---- detections / yara ---------------------------------------
                 elif "yara" in an:
@@ -2182,6 +2215,38 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
         except Exception as _x:                       # noqa: BLE001 -- one bad item, not the run
             map_skip("detection linking", _x)
             continue
+
+    # ---- netstat -> process links, once every process exists ----------------
+    # Linked after the loop so a netstat listed before Pslist still links (P15). The
+    # socket's state rides on the edge: only an outbound ESTABLISHED/SYN_SENT socket is
+    # "connects to" (live); TIME_WAIT, CLOSE_WAIT and a peer that reached a port the
+    # process listens on are not. A socket opened before its process started belongs
+    # to an earlier owner of the PID, so it is not linked at all.
+    _ct = {e.id: e.attrs.get("createtime") for e in ents if e.type == "process" and e.attrs.get("createtime")}
+    _links: dict = {}
+    for asset, pid, iid, state, lport, ts in net_rows:
+        src = proc_by_asset_pid.get((asset, pid))
+        if not src or _opened_before(ts, _ct.get(src)):
+            continue
+        inbound = bool(lport) and any(x.rsplit(":", 1)[1] == lport for x in net_listen.get((asset, pid), ()))
+        ln = _links.setdefault((src, iid), {"ts": ts, "states": set(), "live": False})
+        ln["states"].add((state or "UNKNOWN") + (" inbound" if inbound else ""))
+        ln["live"] |= (state.startswith("ESTAB") or state == "SYN_SENT") and not inbound
+        ln["ts"] = min((t for t in (ln["ts"], ts) if t), default=None)
+    for (src, iid), ln in _links.items():
+        attrs = {"socket_states": ", ".join(sorted(ln["states"]))}
+        if ln["live"]:
+            attrs["live"] = True          # never False: a later run's merge keeps a True
+        rels.append(Relationship(src, iid, "connected", sources=[MODULE], ts=ln["ts"], attrs=attrs))
+    for asset, pid, eid, ts in pipe_rows:
+        src = proc_by_asset_pid.get((asset, pid))
+        if src:
+            rels.append(Relationship(src, eid, "event_about", sources=[MODULE], ts=ts))
+    # What each process listens on (rules_process M10 reads it).
+    _listen_by_eid = {proc_by_asset_pid[k]: sorted(v) for k, v in net_listen.items() if k in proc_by_asset_pid}
+    for e in ents:
+        if e.type == "process" and e.id in _listen_by_eid:
+            e.attrs["listens"] = _listen_by_eid[e.id]
 
     # Processes a process rule will judge must survive the case's severity floor.
     try:

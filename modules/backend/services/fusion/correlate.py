@@ -1481,6 +1481,9 @@ def _account_spread_findings(g: FusionGraph) -> None:
 
 def _cross_host_findings(g: FusionGraph) -> None:
     _account_spread_findings(g)
+    from .render import phase_cfg
+    _cfg = phase_cfg()
+    _fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
     for e in g.entities.values():
         assets = _assets_of(e)
         if len(assets) < 2 or e.type not in ("ioc", "yarahit"):
@@ -1525,20 +1528,34 @@ def _cross_host_findings(g: FusionGraph) -> None:
                     sources=e.sources, evidence=list(e.evidence), mitre=mitre,
                     ts=_entity_ts(g, e), kind="cross_host"))
                 continue
-            title = f"Indicator {e.label} seen on {len(assets)} hosts"
-            # Graded by the indicator itself (2026-10-07: www.7-zip.org on two admin
-            # servers was a HIGH "shared C2" and topped the host-risk table). Only a
-            # suspicious indicator is called shared infrastructure.
-            if e.anomaly >= 10:
-                summ = (f"The indicator {e.label} ({kind}) appears on multiple "
-                        f"assets ({hosts}) — shared C2 / common infrastructure across hosts.")
-                severity = "high"
+            # Only an indicator something NAMED as bad (keys.is_flagged_indicator) is
+            # "shared infrastructure". A site several hosts visited is a visit, and an
+            # address several hosts reach is usually a service they all use: 19 high and
+            # medium "Indicator ... seen on N hosts" rows on a 69-host case were web
+            # history (drive.google.com on 37 hosts). Rarity is not used here: an
+            # address on 2 hosts is both "rare" and "shared".
+            share = max(_cfg["hub_min_hosts"], _cfg["hub_host_share"] * _fleet)
+            n = len(assets)
+            flagged = keys.is_flagged_indicator(e)
+            common = (f" It is reached from {n} of {_fleet} hosts: a common service in this "
+                      f"environment." if n >= share else "")
+            if flagged:
+                title = f"Indicator {e.label} (flagged by {flagged}) seen on {n} hosts"
+                summ = (f"The indicator {e.label} ({kind}), flagged by {flagged}, appears on "
+                        f"multiple assets ({hosts}) — possible shared attacker infrastructure.")
+                severity, mitre = "high", ["T1071"]
+            elif "webhistory" in str(e.attrs.get("artifact") or "").lower():
+                cat = e.attrs.get("category")
+                title = f"Site {e.label}" + (f" ({cat})" if cat else "") + f" visited from {n} hosts"
+                summ = (f"Browsers on {n} hosts ({hosts}) visited {e.label}"
+                        + (f", listed as {cat}" if cat else "") + ". A visit is not a connection "
+                        f"from malware; check who visited it and why.{common}")
+                severity, mitre = ("medium" if e.anomaly >= 10 and n < share else "low"), []
             else:
-                summ = (f"The indicator {e.label} ({kind}) appears on multiple assets "
-                        f"({hosts}). Nothing about it is suspicious on its own: check whether "
-                        f"it is shared attacker infrastructure or ordinary use on both hosts.")
-                severity = "medium"
-            mitre = ["T1071"]
+                title = f"{'Domain' if kind == 'domain' else 'Address'} {e.label} contacted from {n} hosts"
+                summ = (f"{e.label} ({kind}) is reached from {n} hosts ({hosts}). Nothing names it "
+                        f"as malicious; on its own this is ordinary shared use.{common}")
+                severity, mitre = "low", []
         else:
             title = f"YARA rule {e.label} hit on {len(assets)} hosts"
             summ = f"Signature {e.label} matched on multiple assets ({hosts})."
@@ -1648,22 +1665,91 @@ def _host_label(g: FusionGraph, asset_id: str) -> str:
     return (a.label if a and a.label else asset_id.split(":")[-1])
 
 
+def _socket_live(state) -> bool | None:
+    s = str(state or "").strip().upper().replace("-", "_")
+    return (s.startswith("ESTAB") or s == "SYN_SENT") if s else None
+
+
 def _linked_iocs(g: FusionGraph, proc_id: str) -> list:
-    """IOCs reachable from a process within 2 hops via 'connected'."""
-    out = []
-    for r in g.out_edges(proc_id):
-        if r.kind != "connected":
-            continue
-        dst = g.entities.get(r.dst)
-        if dst is None:
-            continue
+    """[(ioc, live)] for the addresses a process reaches via 'connected', directly or
+    through a memory socket. live: True for an outbound ESTABLISHED/SYN_SENT socket it
+    owns; False when every socket is TIME_WAIT/CLOSE_WAIT/LISTEN, a peer that reached a
+    port the process listens on, or older than the process (a reused PID); None when the
+    link carries no socket state (a detection's target address, an older graph)."""
+    proc = g.entities.get(proc_id)
+    ct = keys.to_utc_dt((proc.attrs or {}).get("createtime")) if proc else None
+    conns = [r for r in g.out_edges(proc_id) if r.kind == "connected" and g.entities.get(r.dst)]
+    listen = {str(g.entities[r.dst].attrs.get("lport")) for r in conns
+              if g.entities[r.dst].type == "netconn"
+              and str(g.entities[r.dst].attrs.get("state") or "").upper().startswith("LISTEN")}
+    best: dict = {}
+    for r in conns:
+        dst = g.entities[r.dst]
         if dst.type == "ioc":
-            out.append(dst)
+            live = True if r.attrs.get("live") else (False if r.attrs.get("socket_states") else None)
+            hits = [(dst, live)]
         elif dst.type == "netconn":
-            for r2 in g.out_edges(dst.id):
-                if r2.kind == "connected" and g.entities.get(r2.dst) and g.entities[r2.dst].type == "ioc":
-                    out.append(g.entities[r2.dst])
-    return out
+            a = dst.attrs or {}
+            made = keys.to_utc_dt(a.get("created"))
+            old = bool(ct and made and made.year >= 1980 and (ct - made).total_seconds() > 2)
+            live = _socket_live(a.get("state"))
+            if old or (live and str(a.get("lport")) in listen):
+                live = False
+            hits = [(g.entities[r2.dst], live) for r2 in g.out_edges(dst.id)
+                    if r2.kind == "connected" and g.entities.get(r2.dst) and g.entities[r2.dst].type == "ioc"]
+        else:
+            continue
+        for ioc, live in hits:
+            prev = best.get(ioc.id, (ioc, False))[1]
+            best[ioc.id] = (ioc, True if True in (prev, live) else (None if None in (prev, live) else False))
+    return list(best.values())
+
+
+# Programs that write and run code in private memory as part of their normal work
+# (Office, browsers, .NET and script hosts): an executable private region in them that
+# only a generic heuristic matches is their own runtime far more often than an implant
+# -- the 0x3B000 regions in 32-bit Office that matched shellcode_get_eip after every
+# restart. Process classes, not products.
+_JIT_PRONE = frozenset({
+    "winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe", "msaccess.exe",
+    "mspub.exe", "visio.exe", "teams.exe", "ms-teams.exe", "chrome.exe", "msedge.exe",
+    "firefox.exe", "iexplore.exe", "brave.exe", "opera.exe", "msedgewebview2.exe",
+    "powershell.exe", "pwsh.exe", "powershell_ise.exe", "dotnet.exe", "w3wp.exe",
+    "java.exe", "javaw.exe", "node.exe", "python.exe", "pythonw.exe", "electron.exe"})
+
+
+def _region_size(a):
+    """The region's size: SectionSize, else the width of AddressRange ("%x-%x")."""
+    try:
+        if a.get("section_size"):
+            return int(a["section_size"])
+        lo, hi = str(a.get("address_range") or "").split("-")
+        return int(hi, 16) - int(lo, 16)
+    except (TypeError, ValueError):
+        return None
+
+
+def _injection_strength(e, yaras, jit_shapes=frozenset()) -> str:
+    """'strong': a PE image (MZ) in the region, or a family (non-generic) YARA rule.
+    'weak': a JIT-prone program with nothing beyond generic rules, or a region that is
+    executable but not writable (Vol3 also reports PAGE_EXECUTE_READ with a dirty page).
+    'generic': a generic rule in any other program's writable executable region -- unless
+    the same rule hit a region of the same size in a JIT-prone program in this case: then
+    it is that runtime loaded by a helper process (an Office helper had the very 0x3B000
+    region its parent applications had).
+    Malfind's own YARA scan of the region is part of this one signal, never a second."""
+    from .rules_process import _base, _specific_rules
+    a = e.attrs or {}
+    if a.get("pe_header") or _specific_rules(yaras):
+        return "strong"
+    p = str(a.get("protection") or "").lower()
+    writable = ("write" in p) if "page_" in p else ("w" in p)
+    if _base(a.get("name") or e.label.split(" (")[0]) in _JIT_PRONE or (p and not writable):
+        return "weak"
+    size = _region_size(a)
+    if size and yaras and all((y.label, size) in jit_shapes for y in yaras):
+        return "weak"
+    return "generic"
 
 
 def _matched_yara(g: FusionGraph, proc_id: str) -> list:
@@ -1671,6 +1757,78 @@ def _matched_yara(g: FusionGraph, proc_id: str) -> list:
             if r.kind == "matched" and g.entities.get(r.src)]
 
 
+
+
+def _injection_finding(g, e, asset, host, yaras, fleet, min_fleet, jit_shapes=frozenset()) -> None:
+    """One row per injected process, tiered by independent signals (rules audit P1-P8).
+
+    Critical "Injected process with C2" needs both: strong injection evidence (MZ in
+    the region, or a family YARA rule) AND an outbound established socket from this
+    process to an address flagged on its own (intel, a detection, a weighting rule, or
+    rare in a large fleet). Everything else says what the evidence shows: no "beaconing"
+    (nothing measures timing), no "C2" from a plain address."""
+    strength = _injection_strength(e, yaras, jit_shapes)
+    conns = _linked_iocs(g, e.id)
+    why = {i.id: keys.is_flagged_indicator(i, len(_assets_of(i)), fleet, min_fleet) for i, _ in conns}
+    named = {i.id: keys.is_flagged_indicator(i) for i, _ in conns}
+    live = [i for i, lv in conns if lv]
+    reach = [i for i, lv in conns if lv is not False]        # live, or state not recorded
+    rules = ", ".join(y.label for y in yaras)
+    prot = e.attrs.get("protection")
+    region = (("a PE image (MZ header) in private executable memory" if e.attrs.get("pe_header")
+               else "injected memory") if strength == "strong" else "executable private memory")
+    region += f" ({prot})" if prot else " (protection not recorded)"
+    match = f" matching {rules}" if rules and strength != "weak" else (
+        f" matching only generic rule(s) {rules}" if rules else "")
+
+    def _addr(ids):
+        return ", ".join(f"{i.label}" + (f" ({why[i.id]})" if why[i.id] else "") for i in ids[:5]) + (
+            f" and {len(ids) - 5} more" if len(ids) > 5 else "")
+
+    c2 = [i for i in live if why[i.id]]
+    flagged_named = [i for i in live if named[i.id]]
+    mitre = ["T1055"]
+    if strength == "strong" and c2:
+        title, severity, conf = f"Injected process with C2 — {e.label} on {host}", "critical", "high"
+        summary = (f"{e.label} on {host} has {region}{match}, and holds an established outbound "
+                   f"connection to {_addr(c2)}.")
+        cite, mitre = c2, ["T1055", "T1071"]
+    elif strength == "weak" and flagged_named:
+        title = f"{e.label} with executable private memory connects to {flagged_named[0].label} on {host}"
+        severity, conf, cite, mitre = "high", "medium", flagged_named, ["T1055", "T1071"]
+        summary = (f"{e.label} on {host} has {region}{match} -- common in programs that compile code "
+                   f"at run time -- and an established outbound connection to {_addr(flagged_named)}.")
+    elif strength != "weak" and (reach or conns):
+        tgt = reach or [i for i, _ in conns]
+        verb = "connects to" if reach else "had a closed or inbound socket to"
+        sock = "" if reach else " (no established outbound socket)"
+        title = f"{e.label} with injected memory {verb} {tgt[0].label} on {host}"
+        severity, conf, cite = "high", "medium", tgt
+        if strength == "generic" and flagged_named:
+            mitre = ["T1055", "T1071"]
+        summary = f"{e.label} on {host} has {region}{match}, and {verb} {_addr(tgt)}{sock}."
+    elif strength != "weak":
+        title = (f"Injected process matching {rules} — {e.label} on {host}" if rules
+                 else f"Code injection — {e.label} on {host}")
+        severity, conf, cite = "high", "medium", []
+        summary = (f"{e.label} (PID {e.attrs.get('pid')}) on {host} has {region}{match}. No network "
+                   f"connection links it to outside infrastructure; check what the region holds.")
+    else:
+        title = (f"Executable private memory matching a generic rule — {e.label} on {host}" if rules
+                 else f"Executable private memory — {e.label} on {host}")
+        severity, conf, cite = "medium", "low", [i for i, _ in conns if named[i.id]]
+        summary = (f"{e.label} (PID {e.attrs.get('pid')}) on {host} has {region}{match}. Programs that "
+                   f"compile code at run time (Office, browsers, .NET and script hosts) do this "
+                   f"themselves; a family rule, an MZ header or a flagged connection would make it more.")
+        if conns:
+            summary += f" It also connects to {_addr([i for i, _ in conns])}."
+    g.add_finding(Finding(
+        id=_fid("c2" if (yaras or conns) else "inj", e.id), title=title, severity=severity,
+        confidence=conf, summary=summary,
+        entity_ids=[e.id] + [y.id for y in yaras] + [i.id for i in cite],
+        asset_ids=asset, sources=sorted(set(e.sources + [s for y in yaras for s in y.sources])),
+        evidence=list(e.evidence) + [x for y in yaras for x in y.evidence], mitre=mitre,
+        ts=e.first_seen, kind="derived" if (yaras or cite) else "single"))
 
 
 def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
@@ -1683,50 +1841,25 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
     # "suspicious" on every single run instead of being subtracted like the
     # SIGMA-title baseline already is.
     base_service_paths = set((baseline or {}).get("service_paths") or [])
+    from .render import phase_cfg
+    _fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
+    _min_fleet = phase_cfg()["background_min_hosts"]
+    from .rules_process import _base
+    _jit_shapes = {(y.label, _region_size(p.attrs or {})) for p in g.by_type("process")
+                   if "injected" in p.flags and _base(p.attrs.get("name") or p.label.split(" (")[0]) in _JIT_PRONE
+                   for y in _matched_yara(g, p.id)}
     for e in list(g.entities.values()):
         if e.type != "process":
             continue
         asset = _assets_of(e)
         host = _host_label(g, asset[0]) if asset else "?"
-        injected = "injected" in e.flags or e.anomaly >= 100
+        # Injected: the mapper saw a private executable region (Malfind / VAD). A keyword
+        # score of 100 was enough before -- a command line holding "u+rwx" made bash.exe
+        # "Code injection".
+        injected = "injected" in e.flags
         yaras = _matched_yara(g, e.id)
-        iocs = _linked_iocs(g, e.id)
-        if injected and iocs:
-            ev = list(e.evidence) + [x for y in yaras for x in y.evidence]
-            g.add_finding(Finding(
-                id=_fid("c2", e.id), title=f"Injected process with C2 — {e.label} on {host}",
-                severity="critical", confidence="high",
-                summary=(f"{e.label} on {host} has injected/RWX memory"
-                         + (f", matches {', '.join(y.label for y in yaras)}" if yaras else "")
-                         + f", and connects to {', '.join(i.label for i in iocs)}"
-                         + " — a code-injected process beaconing to external infrastructure."),
-                entity_ids=[e.id] + [y.id for y in yaras] + [i.id for i in iocs],
-                asset_ids=asset, sources=sorted(set(e.sources + [s for y in yaras for s in y.sources])),
-                evidence=ev, mitre=["T1055", "T1071"], ts=e.first_seen, kind="derived"))
-        elif injected and yaras:
-            # Injected memory + a YARA hit, but no connection or indicator: not C2. It was
-            # titled "Injected process with C2 ... beaconing to external infrastructure" with
-            # no network evidence at all, and a generic shellcode rule (shellcode_get_eip) in
-            # 32-bit Office made every such PC a critical C2 finding. Kept high: worth a look.
-            ev = list(e.evidence) + [x for y in yaras for x in y.evidence]
-            g.add_finding(Finding(
-                id=_fid("c2", e.id),
-                title=f"Injected process matching {', '.join(y.label for y in yaras)} — {e.label} on {host}",
-                severity="high", confidence="medium",
-                summary=(f"{e.label} on {host} has injected/RWX memory that matches "
-                         f"{', '.join(y.label for y in yaras)}. No network connection or indicator links "
-                         f"it to outside infrastructure; check what the memory region holds."),
-                entity_ids=[e.id] + [y.id for y in yaras],
-                asset_ids=asset, sources=sorted(set(e.sources + [s for y in yaras for s in y.sources])),
-                evidence=ev, mitre=["T1055"], ts=e.first_seen, kind="derived"))
-        elif injected:
-            g.add_finding(Finding(
-                id=_fid("inj", e.id), title=f"Code injection — {e.label} on {host}",
-                severity="high", confidence="high",
-                summary=f"{e.label} (PID {e.attrs.get('pid')}) on {host} contains RWX/injected memory "
-                        f"({e.attrs.get('protection') or 'PAGE_EXECUTE_READWRITE'}).",
-                entity_ids=[e.id], asset_ids=asset, sources=e.sources,
-                evidence=list(e.evidence), mitre=["T1055"], ts=e.first_seen, kind="single"))
+        if injected:
+            _injection_finding(g, e, asset, host, yaras, _fleet, _min_fleet, _jit_shapes)
         elif yaras:
             y = yaras[0]
             g.add_finding(Finding(

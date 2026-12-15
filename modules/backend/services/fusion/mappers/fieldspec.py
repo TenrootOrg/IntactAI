@@ -50,7 +50,7 @@ SHA256 = ("SHA256", "Sha256", "sha256", "Hash")
 # Velociraptor flattens nested structs into dotted columns ("Raddr.IP"),
 # so the dotted forms are first-class aliases here.
 LOCAL_ADDR = ("LocalAddr", "Laddr.IP", "Laddr", "local_address", "LocalAddress", "Local")
-REMOTE_ADDR = ("RemoteAddr", "Raddr.IP", "Raddr", "remote_address", "ForeignAddress",
+REMOTE_ADDR = ("RemoteAddr", "Raddr.IP", "Raddr", "remote_address", "ForeignAddr", "ForeignAddress",
                "RemoteAddress", "Foreign", "Remote")
 STATE = ("State", "Status", "state")
 # Authentication / logon (4624/4625/4768/4769, LogonSessions, CondensedAccountUsage)

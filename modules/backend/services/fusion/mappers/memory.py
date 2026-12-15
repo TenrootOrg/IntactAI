@@ -7,6 +7,8 @@ Input payload (already-trimmed dicts the analyzer produces):
 
 from __future__ import annotations
 
+import re
+
 from .. import keys
 # The Velociraptor mapper's account keying, reused deliberately: domain
 # accounts become one global node and local ones are asset-scoped, so the same
@@ -133,6 +135,10 @@ def map_memory(payload: dict, *, run_id: str, asset: str, hostname=None) -> tupl
                 continue
             eid = seen_proc.get(str(pid))
             prot = str(F.get(r, "Protection", default="") or "")
+            # Vol3 writes "MZ header" when the region starts with MZ: a PE image in
+            # private memory, the strong injection signal ("PE header" is a prologue).
+            mz = (str(F.get(r, "Notes", default="") or "").strip().lower() == "mz header"
+                  or re.sub(r"[^0-9a-f]", "", str(F.get(r, "Hexdump", default="") or "")[:8].lower()).startswith("4d5a"))
             if eid:
                 for e in ents:
                     if e.id == eid:
@@ -140,6 +146,8 @@ def map_memory(payload: dict, *, run_id: str, asset: str, hostname=None) -> tupl
                         e.anomaly = max(e.anomaly, score_row(r), 100)
                         e.severity = from_anomaly(e.anomaly)
                         e.attrs["protection"] = prot or e.attrs.get("protection")
+                        if mz:
+                            e.attrs["pe_header"] = True
                         break
             else:
                 name = F.get(r, *F.PROC_NAME) or "?"
@@ -147,7 +155,8 @@ def map_memory(payload: dict, *, run_id: str, asset: str, hostname=None) -> tupl
                 seen_proc[str(pid)] = eid     # so yara/netconn for this PID still link
                 ents.append(_ent(eid, "process", f"{name} ({pid})", asset, run_id,
                                  f"malfind/PID={pid}", anomaly=max(score_row(r), 100),
-                                 flags=["injected"], pid=str(pid), name=name, protection=prot))
+                                 flags=["injected"], pid=str(pid), name=name, protection=prot,
+                                 pe_header=True if mz else None))
         except Exception as _x:                       # noqa: BLE001 -- one bad item, not the run
             map_skip("memory malfind", _x)
             continue
@@ -165,7 +174,8 @@ def map_memory(payload: dict, *, run_id: str, asset: str, hostname=None) -> tupl
                 nid = keys.netconn_id(asset, laddr, lport, raddr, rport)
                 ents.append(_ent(nid, "netconn", f"{laddr}:{lport}->{raddr}:{rport}", asset,
                                  run_id, f"{src}/{raddr}", anomaly=score_row(r),
-                                 state=state, raddr=raddr, laddr=laddr))
+                                 state=state, raddr=raddr, laddr=laddr, lport=lport, rport=rport,
+                                 created=F.get(r, "Created", default=None)))
                 if pid is not None and seen_proc.get(str(pid)):
                     rels.append(Relationship(seen_proc[str(pid)], nid, "connected", sources=[MODULE]))
                 kind = keys.classify_indicator(raddr)

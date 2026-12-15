@@ -139,6 +139,46 @@ def pipe_has_variable_part(pipe) -> bool:
         re.search(r"\d", m) for m in re.findall(r"[0-9a-f]{4,}", s, re.I))
 
 
+# ---- M8 / M10: what a process does on the network ----------------------------------
+# Windows programs attackers run their code through (signed-binary proxy execution);
+# in normal use they rarely hold a connection to the internet.
+_LOLBINS = frozenset({"rundll32.exe", "regsvr32.exe", "mshta.exe", "certutil.exe", "bitsadmin.exe",
+                      "msbuild.exe", "installutil.exe", "wscript.exe", "cscript.exe"})
+_WIN_WRITABLE = re.compile(r"^\\(?:users|perflogs|\$recycle\.bin)\\|^\\programdata\\(?!microsoft\\)|\\(?:appdata|temp)\\")
+_LINUX_WRITABLE = re.compile(r"^/(?:tmp|var/tmp|dev/shm|run/shm|run/user|home)/")
+
+
+def _image(a) -> str:
+    """The image path: Exe, else the command line's first token (a memory process has
+    only its command line)."""
+    exe = str(a.get("exe") or "").strip()
+    if exe:
+        return exe
+    cmd = str(a.get("cmdline") or "").strip()
+    m = re.match(r'"([^"]+)"|(.+?\.(?:exe|com|scr))\b|(\S+)', cmd, re.I)
+    return next((x for x in (m.groups() if m else ()) if x), "")
+
+
+def user_writable(path) -> bool:
+    p = str(path or "").strip()
+    return bool(_LINUX_WRITABLE.match(p)) if p.startswith("/") else bool(p and _WIN_WRITABLE.search(_win_path(p)))
+
+
+def _listens(g, e) -> list:
+    """'addr:port' strings a process listens on: the netstat attr, or memory sockets."""
+    out = list(e.attrs.get("listens") or [])
+    for r in g.out_edges(e.id):
+        c = g.entities.get(r.dst) if r.kind == "connected" else None
+        if c is not None and c.type == "netconn" and str(c.attrs.get("state") or "").upper().startswith("LISTEN"):
+            out.append(f"{c.attrs.get('laddr')}:{c.attrs.get('lport')}")
+    return sorted(set(out))
+
+
+def _loopback(addr_port) -> bool:
+    a = str(addr_port).rsplit(":", 1)[0].strip("[]")
+    return a.startswith("127.") or a in ("::1", "localhost")
+
+
 # ---- mapper time --------------------------------------------------------------------
 def _keep(e, score: int) -> None:
     e.anomaly = max(e.anomaly or 0, score)
@@ -165,6 +205,8 @@ def keep_for_rules(ents, rels) -> None:
         a = attrs[i]
         flags = {f for x in xs for f in (x.flags or [])}
         tier = os_name_tier(a.get("name"), a.get("exe")) or linux_exe_tier(a.get("exe"))
+        if not tier and a.get("listens") and user_writable(_image(a)):     # M10, judged in derive
+            tier = "low" if all(_loopback(x) for x in a["listens"]) else "medium"
         # psscan saw it, pslist and pstree did not, it never exited, and pslist was not
         # cut at the row cap (a cut pslist would make every dropped row look hidden).
         hidden = ("hidden" in flags and a.get("seen_by") == ["psscan"] and not _exited(a.get("exited"))
@@ -186,7 +228,7 @@ def keep_for_rules(ents, rels) -> None:
 
 # ---- findings -----------------------------------------------------------------------
 def derive(g, *, baseline=None, **_ctx) -> None:
-    from .correlate import _fid, _assets_of, _host_label, _matched_yara
+    from .correlate import _fid, _assets_of, _host_label, _matched_yara, _linked_iocs
 
     base_titles = set((baseline or {}).get("finding_titles") or [])
 
@@ -194,16 +236,18 @@ def derive(g, *, baseline=None, **_ctx) -> None:
         a = _assets_of(e)
         return a, (_host_label(g, a[0]) if a else "?")
 
-    def add(f, about=None):
+    def add(f, about=None, fold=("susp",)):
         # The same baseline subtraction _derive_findings applies to its own rows.
         if f.title.split(" on ")[0] in base_titles and not sev.at_least(f.severity, "critical"):
             return
-        # One process, one row: a generic "Suspicious process" row on the same process
-        # is folded in (its id kept as an alias, so a verdict on it still applies).
-        old = next((x for x in g.findings if about and x.id == _fid("susp", about)), None)
-        if old and sev.rank(f.severity) >= sev.rank(old.severity):
-            g.findings.remove(old)
-            f.aliases.append(old.id)
+        # One process, one row: a generic "Suspicious process" row (or the given kinds)
+        # on the same process is folded in (its id kept as an alias, so a verdict on it
+        # still applies).
+        for kind in fold:
+            old = next((x for x in g.findings if about and x.id == _fid(kind, about)), None)
+            if old and sev.rank(f.severity) >= sev.rank(old.severity):
+                g.findings.remove(old)
+                f.aliases.append(old.id)
         g.add_finding(f)
 
     procs = g.by_type("process")
@@ -215,6 +259,21 @@ def derive(g, *, baseline=None, **_ctx) -> None:
         if linux_exe_tier(e.attrs.get("exe")) == "high":
             k = re.sub(r"\d+", "#", str(e.attrs["exe"]))
             hosts_by_path.setdefault(k, set()).update(_assets_of(e))
+
+    # M8 / M10 counterweights: a destination most hosts reach, the same program to the
+    # same address on 3+ hosts, the same program listening on 3+ hosts.
+    from .render import phase_cfg
+    cfg = phase_cfg()
+    n_fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
+    share = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * n_fleet)
+    pair_hosts: dict = {}
+    listen_hosts: dict = {}
+    for e in procs:
+        for i, live in _linked_iocs(g, e.id):
+            if live:
+                pair_hosts.setdefault((_base(e.attrs.get("name") or e.label), i.id), set()).update(_assets_of(e))
+        if _listens(g, e):
+            listen_hosts.setdefault(_image(e.attrs).lower(), set()).update(_assets_of(e))
 
     for e in procs:
         asset, host = host_of(e)
@@ -265,6 +324,70 @@ def derive(g, *, baseline=None, **_ctx) -> None:
                 confidence="medium" if tier != "low" else "low", summary=summary,
                 entity_ids=[e.id], asset_ids=asset, sources=e.sources, evidence=list(e.evidence),
                 mitre=mitre, ts=e.first_seen, kind="single"), about=e.id)
+
+        # M1: a whole PE image in private executable memory (MZ at the region's start):
+        # loaded without the loader, the reflective-injection shape. Not over a row that
+        # already says more (a connection, or critical C2): that row names the MZ too.
+        if "injected" in e.flags and e.attrs.get("pe_header"):
+            prior = next((x for x in g.findings if x.id in (_fid("c2", e.id), _fid("inj", e.id))), None)
+            if prior is None or (sev.rank(prior.severity) <= sev.rank("high")
+                                 and not re.search(r"connects to|socket to", prior.title)):
+                add(Finding(
+                    id=_fid("pemem", e.id), title=f"Executable PE image in private memory — {e.label} on {host}",
+                    severity="high", confidence="medium",
+                    summary=(f"{e.label} (PID {pid}) on {host} has a private executable region that starts "
+                             f"with an MZ header ({e.attrs.get('protection') or 'protection not recorded'}): "
+                             f"a program image placed in memory without the Windows loader, how "
+                             f"reflective injection looks."),
+                    entity_ids=[e.id] + [y.id for y in _matched_yara(g, e.id)], asset_ids=asset,
+                    sources=e.sources, evidence=list(e.evidence), mitre=["T1055.001", "T1620"],
+                    ts=e.first_seen, kind="single"), about=e.id, fold=("susp", "c2", "inj"))
+
+        # M8: a LOLBin, or an unsigned image in an odd place, holding an outbound
+        # established connection to a public address. An injected process is left to the
+        # injection row, which names its connections.
+        if (_base(name) in _LOLBINS or "unsigned" in e.flags) and "injected" not in e.flags:
+            out = [i for i, live in _linked_iocs(g, e.id) if live and i.attrs.get("ioc_kind") == "ip"]
+            if out:
+                n_dst = max(len(_assets_of(i)) for i in out)
+                same = max(len(pair_hosts.get((_base(name), i.id), ())) for i in out)
+                common = n_dst >= share or same >= 3
+                what = (f"{_base(name)} is a Windows program attackers use to run their own code; in "
+                        f"normal use it rarely talks to the internet" if _base(name) in _LOLBINS else
+                        f"{e.label} is unsigned and runs from {exe or 'an unusual folder'}")
+                add(Finding(
+                    id=_fid("lolnet", e.id),
+                    title=f"{_base(name)} holds an outbound connection to {out[0].label} — {e.label} on {host}",
+                    severity="low" if common else "high", confidence="medium",
+                    summary=(f"{e.label} on {host} has an established outbound connection to "
+                             f"{', '.join(i.label for i in out[:5])}. {what}."
+                             + (f" The same destination is reached from {n_dst} hosts (or this program "
+                                f"reaches it from {same}): a shared service, not one implant."
+                                if common else "")),
+                    entity_ids=[e.id] + [i.id for i in out[:10]], asset_ids=asset, sources=e.sources,
+                    evidence=list(e.evidence), mitre=["T1218", "T1071"] if _base(name) in _LOLBINS else ["T1071"],
+                    ts=e.first_seen, kind="derived"), about=e.id)
+
+        # M10: a listening socket owned by an image in a user-writable folder (a bind
+        # shell, proxy or tunnel). Signed programs under Program Files never get here.
+        ls = _listens(g, e)
+        img = _image(e.attrs)
+        if ls and user_writable(img):
+            loop = all(_loopback(x) for x in ls)
+            fleet = len(listen_hosts.get(img.lower(), ())) >= 3
+            sevr = "low" if (loop or fleet) else ("high" if "unsigned" in e.flags else "medium")
+            add(Finding(
+                id=_fid("listen", e.id),
+                title=f"Program in a user-writable folder listens on {', '.join(ls[:3])} — {e.label} on {host}",
+                severity=sevr, confidence="medium",
+                summary=(f"{e.label} on {host} ({img}) accepts connections on {', '.join(ls[:8])}. Programs "
+                         f"in user-writable folders rarely serve the network; a bind shell, proxy or "
+                         f"tunnel does."
+                         + (" It listens on the loopback address only, so only this host can reach it."
+                            if loop else "")
+                         + (" The same program listens on 3 or more hosts: a deployed tool." if fleet else "")),
+                entity_ids=[e.id], asset_ids=asset, sources=e.sources, evidence=list(e.evidence),
+                mitre=["T1090", "T1572"], ts=e.first_seen, kind="single"), about=e.id)
 
         if "memscan_only" in e.flags:
             injected = "injected" in e.flags
@@ -339,3 +462,11 @@ def derive(g, *, baseline=None, **_ctx) -> None:
                 sources=sorted(set(p.sources + ev.sources)),
                 evidence=list(p.evidence) + list(ev.evidence),
                 mitre=["T1055", "T1071"], ts=p.first_seen or ev.first_seen, kind="derived"))
+            # P26: the pipe's own row, lowered when an OS program holds a fixed name,
+            # comes back to high when that holder is itself injected.
+            for f in g.findings:
+                if (f.kind == "single" and ev.id in (f.entity_ids or []) and f.title.startswith("Named pipe")
+                        and sev.rank(f.severity) < sev.rank("high")):
+                    f.severity, f.lowered_by = "high", None
+                    f.summary = (f.summary or "") + (f" Raised to high: the process holding it, {p.label}, "
+                                                     f"has injected memory.")
