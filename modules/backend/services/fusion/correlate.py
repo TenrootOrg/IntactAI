@@ -355,6 +355,7 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
     _guarded(_errs, "_score_assets", lambda: _score_assets(g))
     _guarded(_errs, "date_state_in_window",
              lambda: setattr(g, "findings", date_state_in_window(g.findings, g.entities, window)))
+    _guarded(_errs, "_attach_duplicates", lambda: _attach_duplicates(g))       # on the rows that are kept
     try:
         # Activity under an EARLIER name of the machine goes after current activity.
         # Severity is untouched: a rename can also be an attacker's, so nothing hides.
@@ -485,6 +486,28 @@ def _stamp_finding_watermarks(g: FusionGraph) -> None:
             f.occ_latest = latest
         if not f.occ_count or f.occ_count < 1:
             f.occ_count = max(1, len(f.entity_ids or []))
+
+
+def _attach_duplicates(g: FusionGraph) -> None:
+    """List each copy _lone_medium_detections skipped on the final row that shows its record
+    (or its detected parent), in duplicate_ids. Run last, after every fold and the floor, so
+    the row is the one the analyst sees. 2026-12-15: 15,458 medium detections of a 69-host
+    case were such copies and sat in no row at all; entity_ids would have fed them to the
+    routine and severity logic, so they get a list of their own."""
+    dup_of = g.__dict__.pop("_dup_of", None) or {}
+    if not dup_of:
+        return
+    row_of: dict = {}
+    for f in g.findings:
+        for i in f.entity_ids or []:
+            row_of.setdefault(i, f)
+    for d in dup_of:
+        t, seen = dup_of[d], {d}
+        while t not in row_of and t in dup_of and t not in seen:   # a copy of a copy
+            seen.add(t)
+            t = dup_of[t]
+        if t in row_of:
+            row_of[t].duplicate_ids.append(d)
 
 
 def _lowered_rows(g: FusionGraph) -> None:
@@ -3933,28 +3956,27 @@ def _bursts(evs: list, when=lambda e: e.first_seen) -> list:
         return [list(evs)]
 
 
-def _shown_same_moment(e, shown_at) -> bool:
+def _shown_same_moment(e, shown_at):
     """A row with no Windows id whose event is already on another row: the ONLY shown
     event of its type on its host within SAME_EVENT_MAX_SECONDS (the rule grouping uses).
     A DetectRaptor Evtx medium beside Hayabusa's high row of one Defender change is one
     event; its own record key must match when both rows carry one. A process start never
     matches on time: _twin decides it by PID and command line -- two starts of one image
     in one second with PIDs 4400 and 4410 lost the medium one here (2026-12-15 night
-    reviews)."""
+    reviews). Returns the shown event's id (the row the copy belongs to), else None."""
     t, rk = keys.to_utc_dt(e.first_seen), (e.attrs or {}).get("record_key")
     if not t or not _event_type(e)[1] or _proc_start(e):
-        return False
+        return None
     gap = datetime.timedelta(seconds=SAME_EVENT_MAX_SECONDS)
     for a in _assets_of(e):
         xs = shown_at.get((a,) + _event_type(e), ())    # sorted by time (_lone_medium_detections)
         lo = bisect.bisect_left(xs, t - gap, key=lambda x: x[0])
         hi = bisect.bisect_right(xs, t + gap, key=lambda x: x[0])
-        near = set(xs[lo:hi])
-        if len(near) == 1:
-            _t, nrk = next(iter(near))
+        if len({x[:2] for x in xs[lo:hi]}) == 1:       # one moment, whichever events show it
+            _t, nrk, nid = xs[lo]
             if not rk or nrk in (None, rk):
-                return True
-    return False
+                return nid
+    return None
 
 
 def _proc_start(e):
@@ -3999,7 +4021,8 @@ def _twin(index: dict, asset, ps, ids):
 _CONSOLE_GAP_SECONDS = 5
 
 
-def _console_of_detected(e, starts: dict) -> bool:
+def _console_of_detected(e, starts: dict):
+    """The id of the detected process start this console host belongs to, else None."""
     from .mappers import details as DET
     a = e.attrs or {}
     pd = DET.parse_details(str(a.get("details") or ""))
@@ -4007,9 +4030,9 @@ def _console_of_detected(e, starts: dict) -> bool:
     parent = str(pd.get("parentproc") or "").replace("/", "\\").lower()
     t = keys.to_utc_dt(e.first_seen)
     if not proc.endswith("\\conhost.exe") or not parent or not t:
-        return False
-    return any(abs((t - t2).total_seconds()) <= _CONSOLE_GAP_SECONDS
-               for x in _assets_of(e) for t2 in starts.get((x, parent), ()))
+        return None
+    return next((pid for x in _assets_of(e) for t2, pid in starts.get((x, parent), ())
+                 if t2 and abs((t - t2).total_seconds()) <= _CONSOLE_GAP_SECONDS), None)
 
 
 def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> None:
@@ -4036,29 +4059,33 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
     # entities with DIFFERENT ids but the SAME event-record id (win_id) — so the
     # exact-id `claimed` check let the medium rule surface a second finding for one
     # event. One record is one thing that happened; the higher rule already shows it.
-    shown_wids: set = set()
-    shown_at: dict = {}             # (asset, channel, eid) -> [(time, record_key)] already on a row
-    shown_ps: dict = {}             # (asset, second, image) -> [(command, True)] already on a row
+    shown_wids: dict = {}           # Windows record id -> the event that shows it on a row
+    shown_at: dict = {}             # (asset, channel, eid) -> [(time, record_key, event)] already on a row
+    shown_ps: dict = {}             # (asset, second, image) -> [(command, event, ids)] already on a row
     for f in g.findings:
         for i in f.entity_ids or []:
             e = g.entities.get(i)
             if e is not None:
-                shown_wids.update((e.attrs or {}).get("win_ids") or [])
+                for w in (e.attrs or {}).get("win_ids") or []:
+                    shown_wids.setdefault(w, i)
                 t = keys.to_utc_dt(e.first_seen)
                 ps = _proc_start(e)
                 if t and _event_type(e)[1]:
                     for a in _assets_of(e):
                         shown_at.setdefault((a,) + _event_type(e), []).append(
-                            (t, (e.attrs or {}).get("record_key")))
+                            (t, (e.attrs or {}).get("record_key"), i))
                 for a in _assets_of(e) if ps else ():
-                    shown_ps.setdefault((a,) + ps[:2], []).append((ps[2], True, _proc_ids(e)))
+                    shown_ps.setdefault((a,) + ps[:2], []).append((ps[2], i, _proc_ids(e)))
     for xs in shown_at.values():          # time order: _shown_same_moment bisects it
         xs.sort(key=lambda x: x[0])
-    starts: dict = {}                     # (asset, image) -> detected process starts
+    starts: dict = {}                     # (asset, image) -> [(time, event)] detected process starts
     for e in g.by_type("event"):
         ps = {"sigma", "detection"} & set(e.flags or []) and _proc_start(e)
         for a in _assets_of(e) if ps else ():
-            starts.setdefault((a, ps[1]), []).append(keys.to_utc_dt(e.first_seen))
+            starts.setdefault((a, ps[1]), []).append((keys.to_utc_dt(e.first_seen), e.id))
+    # A skipped copy -> the event that shows its record (or its detected parent), listed on
+    # that row's duplicate_ids at the end (_attach_duplicates), never in its entity_ids.
+    dup_of = g.__dict__.setdefault("_dup_of", {})
     groups: dict = {}
     twins: set = set()              # events another detector's row already counts
     lone_ps: dict = {}              # (asset, second, image) -> [(command, group key)]
@@ -4071,17 +4098,21 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
         if e.id in claimed or not in_window(e.first_seen, window):
             continue
         _w = set((e.attrs or {}).get("win_ids") or [])
-        if _w and _w <= shown_wids:                  # every record already on another row
+        if _w and _w <= shown_wids.keys():           # every record already on another row
+            dup_of[e.id] = shown_wids[min(_w)]
             continue
-        if not _w and _shown_same_moment(e, shown_at):
-            continue
-        if _console_of_detected(e, starts):
+        same = None if _w else _shown_same_moment(e, shown_at)
+        same = same or _console_of_detected(e, starts)
+        if same:
+            dup_of[e.id] = same
             continue
         ps = _proc_start(e)
         # ONE RECORD, ONE ROW: the same process start seen by two detectors (Hayabusa and
         # DetectRaptor read the same 4688) was two rows -- 1,300 records on a real case.
         pids = _proc_ids(e)
-        if ps and any(_twin(shown_ps, a, ps, pids) for a in _assets_of(e)):
+        same = next((x for a in _assets_of(e) for x in [_twin(shown_ps, a, ps, pids)] if x), None) if ps else None
+        if same:
+            dup_of[e.id] = same
             continue
         title = e.attrs.get("title") or e.label
         for a in _assets_of(e) or ["?"]:

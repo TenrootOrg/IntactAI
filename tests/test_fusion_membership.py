@@ -5,16 +5,18 @@ lone-medium row listed only the first 25 events of its episode, and the SIGMA, d
 burst and remote-access rows did the same. A row's membership (entity_ids) is complete; only
 the detail panel shows the first N (store.get_finding_detail).
 
-The invariant: a medium+ detection event is in some finding's entity_ids, or, one record one
-row, every Windows record it carries is on a row through another rule's event. A duplicate
-with no record id (_shown_same_moment, a twin process start, a detected process's console
-host) is still left out of every row: an open decision, not covered here.
+The invariant: a medium+ detection event is in some finding's entity_ids, or in its
+duplicate_ids -- another detector's copy of a record the row shows (the same Windows record,
+the same moment, the same process start, or the console host of a detected process). On that
+case the remaining 15,458 were such copies, in no row at all. duplicate_ids is never read by
+the routine, burst or severity logic, so listing them moves nothing.
 
 Synthetic hosts, users and paths only.
 """
 import os
 import sys
 import unittest
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
@@ -22,26 +24,19 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import calibrate, correlate, severity as sev  # noqa: E402
+from services.fusion import calibrate, correlate, severity as sev, store  # noqa: E402
 from services.fusion.mappers.agentic import map_agentic  # noqa: E402
-from test_fusion_routine_folds import EVTX, WIN, at, evtx, fuse  # noqa: E402
+from services.fusion.schema import Entity, Finding, FusionGraph  # noqa: E402
+from test_fusion_routine_folds import EVTX, HAY, WIN, at, evtx, fuse, hay  # noqa: E402
 
 N = 40          # more than any old cap (25)
 
 
 def unreachable(g):
-    held = {i for f in g.findings for i in (f.entity_ids or [])}
-    held_wids = {w for i in held if i in g.entities
-                 for w in ((g.entities[i].attrs or {}).get("win_ids") or [])}
-    out = []
-    for e in g.by_type("event"):
-        fl = set(e.flags or [])
-        if not fl & {"sigma", "detection"} or "context" in fl or not sev.at_least(e.severity, "medium"):
-            continue
-        wids = set((e.attrs or {}).get("win_ids") or [])
-        if e.id not in held and not (wids and wids <= held_wids):
-            out.append(e)
-    return out
+    held = {i for f in g.findings for i in list(f.entity_ids or []) + list(f.duplicate_ids or [])}
+    return [e for e in g.by_type("event")
+            if {"sigma", "detection"} & set(e.flags or []) and "context" not in (e.flags or [])
+            and sev.at_least(e.severity, "medium") and e.id not in held]
 
 
 def episode(rule, h=1, day=3):
@@ -96,6 +91,79 @@ class BigEpisodeKeepsEveryEvent(unittest.TestCase):
         (row,) = [f for f in g.findings if f.title.startswith("Burst of")]
         self.assertEqual(42, len(row.entity_ids))
         self.assertEqual([], unreachable(g))
+
+
+NET = r"C:\Windows\System32\net.exe"
+CON = r"C:\Windows\System32\conhost.exe"
+DEF = "Microsoft-Windows-Windows Defender/Operational"
+
+
+def defender(rule, ts):
+    return {"EventTime": ts, "Computer": "WS01", "Channel": DEF, "EventID": 5001,
+            "Detection": {"Name": rule}, "EventData": {"Product Name": "Defender"},
+            "Message": "Real-time Protection scanning for malware and other potentially unwanted "
+                       "software was disabled.", "_hostname": "WS01", "_client_id": "C.1"}
+
+
+class DuplicatesAreListedNotCounted(unittest.TestCase):
+    """Another detector's copy of a shown record is in the row's duplicate_ids, never in its
+    entity_ids, and the row's severity and count are what they were without it."""
+
+    def assert_listed(self, g, dup_ids):
+        self.assertTrue(dup_ids)
+        self.assertEqual([], [(e.id, e.attrs.get("title")) for e in unreachable(g)])
+        for f in g.findings:
+            self.assertFalse(set(f.duplicate_ids or []) & set(f.entity_ids or []), f.title)
+        listed = {i for f in g.findings for i in f.duplicate_ids or []}
+        self.assertEqual(set(dup_ids), set(dup_ids) & listed)
+
+    def test_the_console_host_of_a_detected_process(self):
+        rule = "T1087-Account Discovery"
+        g = fuse({EVTX: [evtx(rule, at(1, 10)[:19] + "Z", f'{NET} group "domain admins" /domain'),
+                         evtx(rule, at(1, 10, 0, 1)[:19] + "Z", rf"\??\{CON} 0xffffffff -ForceV1",
+                              parent=NET, proc=CON)]}, window=WIN)
+        (row,) = [f for f in g.findings if rule in f.title]
+        self.assertEqual((1, "medium"), (row.occ_count, row.severity))
+        con = [e.id for e in g.by_type("event") if "conhost" in str(e.attrs.get("ev_proc") or "")]
+        self.assertEqual(1, len(con))
+        self.assert_listed(g, con)
+        self.assertEqual(con, row.duplicate_ids)
+
+    def test_one_process_start_seen_by_two_detectors(self):
+        cmd = f'{NET} group "domain admins" /domain'
+        g = fuse({HAY: [hay("Suspicious Group Discovery", at(1, 10, 0, 0), f"Cmdline: {cmd} ¦ Proc: {NET}",
+                            level="high", eid=4688, channel="Security")],
+                  EVTX: [evtx("T1087-Account Discovery", at(1, 10)[:19] + "Z", cmd)]}, window=WIN)
+        evs = [e.id for e in g.by_type("event") if {"sigma", "detection"} & set(e.flags or [])]
+        self.assertEqual(2, len(evs))
+        rows = [f for f in g.findings if set(f.entity_ids) & set(evs)]
+        self.assertEqual(1, len(rows), [f.title for f in g.findings])
+        self.assert_listed(g, [i for i in evs if i not in rows[0].entity_ids])
+
+    def test_one_event_at_the_same_moment(self):
+        g = fuse({HAY: [hay("Windows Defender Real-time Protection Disabled", at(1, 10), "Product: Defender",
+                            level="high", eid=5001, channel=DEF)],
+                  EVTX: [defender("T1562.001-Win Defender Disabled", at(1, 10)[:19] + "Z")]}, window=WIN)
+        evs = [e for e in g.by_type("event") if {"sigma", "detection"} & set(e.flags or [])]
+        self.assertEqual(2, len(evs))
+        held = {i for f in g.findings for i in f.entity_ids}
+        self.assert_listed(g, [e.id for e in evs if e.id not in held])
+
+
+class DuplicatesInTheDetail(unittest.TestCase):
+    def test_the_detail_counts_and_lists_them_and_the_graph_keeps_them(self):
+        f = Finding(id="f", title="T on WS01", severity="medium", confidence="medium", summary="",
+                    entity_ids=["ev"], duplicate_ids=[f"d{i}" for i in range(250)])
+        self.assertEqual(f.duplicate_ids, Finding.from_dict(f.to_dict()).duplicate_ids)
+        g = FusionGraph(case_id="c")
+        g.upsert(Entity(id="ev", type="event", label="x", first_seen="2026-03-01T10:00:00Z"))
+        g.findings = [f]
+        with mock.patch.object(store, "get_case", return_value={"x": 1}), \
+                mock.patch.object(store, "load_graph", return_value=g):
+            d = store.get_finding_detail("c1", "f")
+        self.assertEqual((250, 200, "d0"), (d["duplicates"]["count"], len(d["duplicates"]["ids"]),
+                                            d["duplicates"]["ids"][0]))
+        self.assertEqual(1, d["finding"]["shown_occurrences"])      # occurrences are the members only
 
 
 class EveryMediumDetectionIsInAFinding(unittest.TestCase):

@@ -7322,7 +7322,10 @@ def get_finding_detail(case_id, finding_id) -> dict | None:
                         "occ_count": f.occ_count, "occ_latest": f.occ_latest,
                         "shown_occurrences": len(occ), "mitre": f.mitre,
                         "sources": f.sources, "hosts": hosts},
-            "occurrences": occ}
+            "occurrences": occ,
+            # other detectors' copies of these records (correlate._attach_duplicates):
+            # counted apart, the first 200 ids listed so each can be opened
+            "duplicates": {"count": len(f.duplicate_ids or []), "ids": list(f.duplicate_ids or [])[:200]}}
 
 
 # 50 exchanges (user + assistant per exchange) — see _append_msgs below.

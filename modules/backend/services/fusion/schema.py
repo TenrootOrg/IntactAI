@@ -279,6 +279,10 @@ class Finding:
     # {rule, from, reason}. Such a row stays in the case below its severity floor --
     # a lowered detection is the analyst's to dismiss, never the floor's to delete.
     lowered_by: Optional[dict] = None
+    # Detections dropped as another detector's copy of a record this row shows (one
+    # record, one row: correlate._lone_medium_detections). Kept apart from entity_ids so
+    # no routine, burst or severity logic counts them; listed so none is unreachable.
+    duplicate_ids: list[str] = field(default_factory=list)
 
     def ids(self) -> list:
         """This row's id first, then every id it absorbed."""
@@ -318,6 +322,7 @@ class Finding:
             parts=[p for p in (d.get("parts") or []) if isinstance(p, dict) and p.get("id")],
             orig_severity=_as_str(d.get("orig_severity")) or None,
             lowered_by=d.get("lowered_by") if isinstance(d.get("lowered_by"), dict) else None,
+            duplicate_ids=_str_list(d.get("duplicate_ids")),
         )
 
     def shown_severity(self) -> str:
