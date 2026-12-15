@@ -1356,11 +1356,38 @@ _RDP_LOGON = {"10", "remoteinteractive"}
 _NETWORK_LOGON = {"3", "8", "network", "networkcleartext"}
 
 
+def logon_groups(rels):
+    """(edge, group) for every logon group of an account on a host: the mapper's
+    `attrs["logons"]` list (mappers/agentic._keep_logon; hung on ONE edge of that
+    account+host, lists of two collections merged), or, for a graph mapped before that
+    list existed, the edge's own attrs as one group. The ONE reading of the logon
+    history for rules_identity, the account-spread index and story: the edge's own
+    attrs are its LAST row and its ts the EARLIEST, so RDP at 10:00 then a network
+    logon at 11:00 read as a network logon at 10:00, and row order changed the answer."""
+    lists, plain = {}, []
+    for r in rels or []:
+        if r.kind not in ("authenticated", "failed_logon"):
+            continue
+        recs = (r.attrs or {}).get("logons")
+        if isinstance(recs, list) and recs:
+            k = (r.src, r.dst)
+            lists[k] = (r, keys.merge_logon_groups(lists[k][1], recs)) if k in lists else (r, recs)
+        else:
+            plain.append(r)
+    for r in plain:
+        if (r.src, r.dst) not in lists:
+            yield r, dict(r.attrs or {}, n=1, first=r.ts, last=r.ts)
+    for r, recs in lists.values():
+        for rec in recs:
+            if isinstance(rec, dict):
+                yield r, rec
+
+
 def _logon_kind(attrs) -> str:
     """What one logon row says about the account on that host."""
     a = attrs or {}
     eid = keys.event_id_int(a.get("event_id"))
-    if eid in keys.FAILED_LOGON_EIDS:
+    if eid in keys.FAILED_LOGON_EIDS or str(a.get("result") or "").lower() in ("failed", "invalid", "failure"):
         return "failed"
     if eid in keys.LOGOFF_EIDS or eid == 4672:      # 4672 rides on another logon
         return "logoff"
@@ -1383,19 +1410,25 @@ def _logon_index(g: FusionGraph) -> dict:
     by network logon -- a DC or file server every user maps a drive on -- or one that
     reports itself a DC. A network logon there is how a domain works, not use."""
     from .render import phase_cfg
-    logons, execd, failed, start = {}, {}, {}, {}
+    logons, execd, failed, start, end = {}, {}, {}, {}, {}
     ents = g.entities
     for r in g.relationships:
         if r.kind == "executed" and r.src.startswith("account:") and r.dst in ents:
             execd.setdefault(r.src, set()).update(_assets_of(ents[r.dst]))
-        elif r.kind in ("authenticated", "failed_logon") and r.dst.startswith("asset:"):
-            kind = "failed" if r.kind == "failed_logon" else _logon_kind(r.attrs)
-            t = keys.to_utc_dt(r.ts) if r.ts else None
-            if kind == "failed":
-                failed.setdefault(r.src, set()).add(r.dst)
-            logons.setdefault((r.src, r.dst), []).append((kind, t))
-            if t and (r.dst not in start or t < start[r.dst]):
-                start[r.dst] = t
+    for r, rec in logon_groups(g.relationships):
+        if not r.dst.startswith("asset:"):
+            continue
+        # A pre-list graph's failed_logon edge may carry no event id or result.
+        kind = "failed" if r.kind == "failed_logon" and "logons" not in r.attrs else _logon_kind(rec)
+        t = keys.to_utc_dt(rec.get("first"))
+        t1 = keys.to_utc_dt(rec.get("last")) or t
+        if kind == "failed":
+            failed.setdefault(r.src, set()).add(r.dst)
+        logons.setdefault((r.src, r.dst), []).append((kind, t))
+        if t and (r.dst not in start or t < start[r.dst]):
+            start[r.dst] = t
+        if t1 and (r.dst not in end or t1 > end[r.dst]):
+            end[r.dst] = t1
     cfg = phase_cfg()
     n_hosts = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
     share = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * n_hosts)
@@ -1405,7 +1438,8 @@ def _logon_index(g: FusionGraph) -> dict:
             reach.setdefault(host, set()).add(acct)
     server = {h for h, accts in reach.items() if len(accts) >= share}
     server |= {a.id for a in g.by_type("asset") if (a.attrs or {}).get("role") == "domain controller"}
-    return {"logons": logons, "exec": execd, "failed": failed, "start": start, "server": server}
+    return {"logons": logons, "exec": execd, "failed": failed, "start": start, "end": end,
+            "server": server}
 
 
 def _used_hosts(ix, e) -> list:
@@ -1421,6 +1455,11 @@ def _used_hosts(ix, e) -> list:
     return out
 
 
+# A host's logon history shorter than this cannot show that a logon was the account's
+# FIRST there: a weekly admin task on a DC whose Security log holds two days is "new".
+FIRST_USE_MIN_COVERAGE_DAYS = 7
+
+
 def _first_use(ix, acct_id, host, kinds):
     """When the account first reached `host` by one of `kinds`, if that was on a day
     after the host's logs began (a first use, not the account's routine); else None."""
@@ -1429,20 +1468,29 @@ def _first_use(ix, acct_id, host, kinds):
     return min(ts) if ts and s and min(ts).date() > s.date() else None
 
 
+def _log_days(ix, host) -> int:
+    """How many days of logons the case holds for `host` (its logs' span)."""
+    s, e = ix["start"].get(host), ix.get("end", {}).get(host)
+    return (e - s).days if s and e else 0
+
+
 def _account_spread_severity(g: FusionGraph, accounts, assets, ix=None) -> tuple:
-    """(severity, lateral) -- ONE rule for "this account / person is on several hosts",
-    whichever of the two findings reports it (jev_test: the same situation was high one
-    way and informational the other).
+    """(severity, lateral, note) -- ONE rule for "this account / person is on several
+    hosts", whichever of the two findings reports it (jev_test: the same situation was
+    high one way and informational the other).
 
     Medium by default, never below what the accounts already carry. High only when an
     account FIRST reaches a server-like host or a DC (a day after that host's logs begin)
-    by RDP, console, explicit credentials, or a network logon and something run there. A
-    role or a name alone said high for every admin on every DC. `lateral` (T1021, the
-    lateral-movement sentence): a first use of any host by RDP, or network logon + run."""
+    by RDP, console, explicit credentials, or a network logon and something run there,
+    and that host's logs cover FIRST_USE_MIN_COVERAGE_DAYS or more; with less, `note`
+    says how much they cover and the row stays medium. A role or a name alone said high
+    for every admin on every DC. `lateral` (T1021, the lateral-movement sentence): a
+    first use of any host by RDP, or network logon + run."""
     ix = ix or _logon_index(g)
     worst = max((a.severity for a in accounts if a.severity),
                 key=lambda s: sev.rank(s), default="informational")
     high = lateral = False
+    short: dict = {}
     for a in accounts:
         ran = ix["exec"].get(a.id, set())
         for h in assets:
@@ -1450,8 +1498,14 @@ def _account_spread_severity(g: FusionGraph, accounts, assets, ix=None) -> tuple
             if _first_use(ix, a.id, h, kinds):
                 lateral = True
             if h in ix["server"] and _first_use(ix, a.id, h, kinds | {"console", "explicit"}):
-                high = True
-    return max("high" if high else "medium", worst, key=lambda s: sev.rank(s)), lateral
+                days = _log_days(ix, h)
+                if days >= FIRST_USE_MIN_COVERAGE_DAYS:
+                    high = True
+                else:
+                    short[h] = days
+    note = "".join(f" The logon log on {_host_label(g, h)} covers {d} day{'' if d == 1 else 's'}, "
+                   "too short to show this was the account's first use there." for h, d in short.items())
+    return max("high" if high else "medium", worst, key=lambda s: sev.rank(s)), lateral, note
 
 
 def _account_spread_findings(g: FusionGraph) -> None:
@@ -1473,7 +1527,7 @@ def _account_spread_findings(g: FusionGraph) -> None:
             if "cross_host" not in e.flags:
                 e.flags.append("cross_host")
             hosts = ", ".join(_host_label(g, a) for a in assets)
-            severity, lateral = _account_spread_severity(g, [e], assets, ix)
+            severity, lateral, note = _account_spread_severity(g, [e], assets, ix)
             g.add_finding(Finding(
                 id=_fid("xhost", e.id),
                 title=f"Account '{e.label}' logged on interactively or ran processes on {len(assets)} hosts",
@@ -1481,7 +1535,7 @@ def _account_spread_findings(g: FusionGraph) -> None:
                 summary=(f"The account {e.label} logged on to or ran processes on {hosts}."
                          + (" It reached one of them for the first time by remote desktop, or by a "
                             "network logon and ran something there: possible lateral movement with "
-                            "its credentials." if lateral else "")),
+                            "its credentials." if lateral else "") + note),
                 entity_ids=[e.id], asset_ids=assets, sources=e.sources, evidence=list(e.evidence),
                 mitre=["T1021", "T1078"] if lateral else [], ts=_entity_ts(g, e), kind="cross_host"))
         bad = sorted(ix["failed"].get(e.id, ()))
@@ -1666,7 +1720,7 @@ def _identity_cross_host_findings(g: FusionGraph) -> None:
             name = str(ident.get("name") or "?")
             forms = ", ".join(sorted({str(e.label) for e in ents}))[:120]
             # The same rule as a single account on several hosts (above).
-            worst, lateral = _account_spread_severity(g, ents, assets, ix)
+            worst, lateral, note = _account_spread_severity(g, ents, assets, ix)
             # Forms active years apart are not one actor moving between hosts: a DC's
             # logon row from this month and a server's shell history from 2022 were a
             # high "identity active on 2 hosts" on a real case. A form with no time
@@ -1688,7 +1742,7 @@ def _identity_cross_host_findings(g: FusionGraph) -> None:
                          + (". The same identity on several hosts, written differently on "
                             "each, so it does not surface as a single shared account."
                             if close else f", more than {link_days} days apart: the same "
-                            "name, not shown to be one actor moving between hosts.")),
+                            "name, not shown to be one actor moving between hosts.") + note),
                 entity_ids=ids, asset_ids=assets,
                 sources=sorted({s for e in ents for s in (e.sources or [])}),
                 evidence=[ev for e in ents for ev in (e.evidence or [])][:6],
@@ -2121,17 +2175,26 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
         else:   # an older artifact version: only its Suspicious column, no reason
             title = f"Kerberos ticket flagged by triage on {host}"
             severity, why = "medium", "flagged by the triage artifact, which gave no reason"
-        # A computer's own account or SYSTEM holding the ticket is how a domain works.
-        if client.split("@")[0].strip().endswith("$") or client.strip().lower() == "system":
+        # A computer's own account or SYSTEM holding the ticket is how a domain works --
+        # for the weak signs only. A lifetime of years is no domain policy for anyone,
+        # and a DC's machine account is what a forged ticket for DCSync names.
+        low_by = None
+        if (client.split("@")[0].strip().endswith("$") or client.strip().lower() == "system") \
+                and severity != "high":
+            low_by = {"rule": "machine-account-ticket", "from": severity,
+                      "reason": "a computer account or SYSTEM holds the ticket"}
             severity = "low"
         g.add_finding(Finding(
             id=_fid("krb", es[0].id),
             title=title, severity=severity, confidence="medium",
-            summary=f"Kerberos ticket(s) of {client} on {host} for {servers}: {why}.",
+            summary=(f"Kerberos ticket(s) of {client} on {host} for {servers}: {why}."
+                     + (" A computer account or SYSTEM holds it, which is how a domain works."
+                        if low_by else "")),
             entity_ids=[e.id for e in es], asset_ids=[aid] if aid != "?" else [],
             sources=sorted({s for e in es for s in e.sources}),
             evidence=[ev for e in es for ev in e.evidence][:6], mitre=["T1558"],
-            ts=min((e.first_seen for e in es if e.first_seen), default=None), kind="single"))
+            ts=min((e.first_seen for e in es if e.first_seen), default=None), kind="single",
+            lowered_by=low_by))
 
     # suspicious / rogue ACCOUNTS on a single host. Cross-host account abuse already
     # surfaces via _cross_host_findings (which stamps 'cross_host'); this catches the

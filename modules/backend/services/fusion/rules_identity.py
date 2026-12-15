@@ -12,15 +12,14 @@ not an indicator of anything and no title calls it malicious.
 """
 from __future__ import annotations
 
-import bisect
 import traceback
 import ipaddress
-from collections import defaultdict, namedtuple
+from collections import Counter, defaultdict, namedtuple
 from datetime import timedelta
 
 from . import keys
 from .schema import Finding
-from .correlate import _fid, _host_label, _short_host
+from .correlate import _fid, _host_label, _short_host, logon_groups
 
 _OK = {4624, 528, 540}
 _FAIL = {4625, 4771, 539} | set(range(529, 538))
@@ -65,11 +64,9 @@ def _iso(dt) -> "str | None":
 
 def _logons(g) -> list:
     out, hosts = [], {}
-    edges = [r for r in g.relationships if r.kind in ("authenticated", "failed_logon")]
-    # The mapper hangs one account/host's list on ONE of its edges; the other edge's own
-    # attrs are a row already in that list.
-    listed = {(r.src, r.dst) for r in edges if isinstance(r.attrs.get("logons"), list) and r.attrs["logons"]}
-    for r in edges:
+    # correlate.logon_groups: the same reading of the history as the account-spread
+    # index and story (one list per account+host, a pre-list edge as one group).
+    for r, rec in logon_groups(g.relationships):
         acct, asset = g.entities.get(r.src), g.entities.get(r.dst)
         if not acct or acct.type != "account" or not asset or asset.type != "asset":
             continue
@@ -79,32 +76,24 @@ def _logons(g) -> list:
         user = str(acct.attrs.get("user") or str(acct.label or "").split("\\")[-1]).strip().lower()
         if user in _NOT_PEOPLE or user.endswith("$"):
             continue
-        recs = r.attrs.get("logons")
-        if not isinstance(recs, list) or not recs:
-            if (r.src, r.dst) in listed:
-                continue
-            recs = [dict(r.attrs, n=1, first=r.ts, last=r.ts)]
-        for rec in recs:
-            if not isinstance(rec, dict):
-                continue
-            eid, res = _int(rec.get("event_id")), str(rec.get("result") or "").lower()
-            status = ("ok" if eid in _OK or res == "accepted"
-                      else "fail" if eid in _FAIL or res in _SSH_FAIL else None)
-            if not status:
-                continue                    # logoff, 4648, 4672, no event id: not a logon outcome
-            a = _addr(rec.get("src_ip"))
-            ws = str(rec.get("workstation") or "").strip()
-            ws = "" if ws == "-" else ws
-            # The source: the address, else a workstation name that is not this host.
-            # A DC records pre-auth failures with source '-' or itself: not a source.
-            src = str(a) if a else (ws.upper() if ws and ws.lower()[:15] != host[:15] else None)
-            first = keys.to_utc_dt(rec.get("first"))
-            last = keys.to_utc_dt(rec.get("last")) or first
-            out.append(_L(acct, r.dst, host, user, status, _int(rec.get("logon_type")),
-                          str(a) if a else None, bool(a and a.is_global), ws.upper(), src,
-                          str(rec.get("auth_package") or "").lower(),
-                          str(rec.get("method") or "").lower(), max(1, _int(rec.get("n")) or 1),
-                          first, last, bool(res)))
+        eid, res = _int(rec.get("event_id")), str(rec.get("result") or "").lower()
+        status = ("ok" if eid in _OK or res == "accepted"
+                  else "fail" if eid in _FAIL or res in _SSH_FAIL else None)
+        if not status:
+            continue                    # logoff, 4648, 4672, no event id: not a logon outcome
+        a = _addr(rec.get("src_ip"))
+        ws = str(rec.get("workstation") or "").strip()
+        ws = "" if ws == "-" else ws
+        # The source: the address, else a workstation name that is not this host.
+        # A DC records pre-auth failures with source '-' or itself: not a source.
+        src = str(a) if a else (ws.upper() if ws and ws.lower()[:15] != host[:15] else None)
+        first = keys.to_utc_dt(rec.get("first"))
+        last = keys.to_utc_dt(rec.get("last")) or first
+        out.append(_L(acct, r.dst, host, user, status, _int(rec.get("logon_type")),
+                      str(a) if a else None, bool(a and a.is_global), ws.upper(), src,
+                      str(rec.get("auth_package") or "").lower(),
+                      str(rec.get("method") or "").lower(), max(1, _int(rec.get("n")) or 1),
+                      first, last, bool(res)))
     return out
 
 
@@ -112,7 +101,7 @@ def _points(ls):
     return sorted(t for l in ls for t in {l.first, l.last} if t)
 
 
-def _finding(fid, title, severity, summary, ls, mitre, ts=None, confidence="medium"):
+def _finding(fid, title, severity, summary, ls, mitre, ts=None, confidence="medium", lowered_by=None):
     accts = list({l.acct.id: l.acct for l in ls}.values())
     pts = _points(ls)
     return Finding(
@@ -121,7 +110,13 @@ def _finding(fid, title, severity, summary, ls, mitre, ts=None, confidence="medi
         sources=sorted({s for a in accts for s in (a.sources or [])}),
         evidence=[ev for a in accts[:10] for ev in list(a.evidence or [])[:2]],
         mitre=mitre, ts=_iso(ts or (pts[0] if pts else None)), kind="derived",
-        occ_latest=_iso(pts[-1]) if pts else None)
+        occ_latest=_iso(pts[-1]) if pts else None, lowered_by=lowered_by)
+
+
+def _lowered(rule, frm, reason):
+    """The marker of a counterweight's lowering: the findings floor keeps such a row
+    (a counterweight lowers, it never deletes)."""
+    return {"rule": rule, "from": frm, "reason": reason}
 
 
 def _relay(ls) -> bool:
@@ -142,41 +137,66 @@ def _spray(g, logs) -> set:
         if len({l.user for l in fails}) < SPRAY_MIN_ACCOUNTS:
             continue
         pts = sorted(((t, l) for l in fails for t in {l.first, l.last} if t), key=lambda x: x[0])
-        times = [t for t, _ in pts]
-        best = None
-        for i, (t0, _) in enumerate(pts):
-            j = bisect.bisect_right(times, t0 + SPRAY_WINDOW)
-            users = {l.user for _, l in pts[i:j]}
-            if len(users) >= SPRAY_MIN_ACCOUNTS and (not best or len(users) > len(best[2])):
-                best = (t0, times[j - 1], users, [l for _, l in pts[i:j]])
+        # Sliding window: a count per user in [t0, t0 + 30 min], one pass (Codex #18:
+        # rebuilding the user set per point was quadratic on a large spray).
+        best, cnt, j = None, Counter(), 0
+        for i, (t0, l0) in enumerate(pts):
+            while j < len(pts) and pts[j][0] <= t0 + SPRAY_WINDOW:
+                cnt[pts[j][1].user] += 1
+                j += 1
+            if len(cnt) >= SPRAY_MIN_ACCOUNTS and (not best or len(cnt) > best[2]):
+                best = (i, j, len(cnt))
+            cnt[l0.user] -= 1
+            if not cnt[l0.user]:
+                del cnt[l0.user]
         if not best:
             continue
-        t0, t1, users, win = best
-        oks = [l for l in ls if l.status == "ok" and l.user in users]
-        after = [l for l in oks if any(t and t0 <= t <= t1 + BURST for t in (l.first, l.last))]
-        # BH3: a relay (gateway/NAT/VPN) fails on users' behalf and also lets most of
-        # them in; an attacker's box has one name and rarely the passwords.
-        relay = _relay(ls) or len({l.user for l in oks}) >= 3
+        win = [l for _, l in pts[best[0]:best[1]]]
+        t0, t1, users = pts[best[0]][0], pts[best[1] - 1][0], {l.user for l in win}
+        oks = [l for l in ls if l.status == "ok"]
+        after = [l for l in oks if l.user in users
+                 and any(t and t0 <= t <= t1 + BURST for t in (l.first, l.last))]
+        # A relay (gateway/NAT/VPN) fails on its users' behalf. Its proof is HISTORY: 3+
+        # accounts already logging on through it before the spray. Machine names are
+        # whatever the client sends, and accounts that get in after the failures are the
+        # attack working, so neither lowers a spray that worked (Codex #3, review H1).
+        before = {l.user for l in oks if l.first and l.first < t0}
+        relay = len(before) >= 3 or (_relay(ls) and not after)
         public = any(l.public for l in win)
-        sev = ("low" if relay or (public and not after)   # internet background guessing
-               else "high" if after else "medium")
+        if after:
+            sev, low_by = ("medium", _lowered("established-gateway", "high",
+                                              "3+ accounts logged on through this source before")) \
+                if relay else ("high", None)
+        elif relay or public:   # a gateway's users, or internet background guessing
+            sev, low_by = "low", _lowered("gateway" if relay else "internet-background", "medium",
+                                          "a shared gateway/NAT" if relay else
+                                          "a public address with no successful logon")
+        else:
+            sev, low_by = "medium", None
         hosts = sorted({l.host for l in win})
         title = f"Failed logons for {len(users)} accounts from {src} within 30 minutes"
-        if after and not relay:
+        if after:
             title += f", then a successful logon as '{after[0].acct.label}'"
         summary = (f"{len(users)} different accounts failed to log on from {src} between "
                    f"{_iso(t0)} and {_iso(t1)} (on {', '.join(hosts[:5])}). "
-                   + ("The address carries several machine names or many of these accounts "
-                      "also log on from it successfully: a shared gateway/NAT is the likely "
-                      "explanation. " if relay else "")
+                   + (f"{len(before)} accounts already logged on from this source before: a shared "
+                      "gateway/NAT is a possible explanation. " if len(before) >= 3 else
+                      "The address carries several machine names: a shared gateway/NAT is the "
+                      "likely explanation. " if relay else "")
                    + ("It comes from a public address with no successful logon: internet "
                       "password guessing is constant background. " if public and not after
                       and not relay else "")
-                   + (f"Afterwards '{after[0].acct.label}' logged on successfully from the same "
-                      "source." if after else "No account logged on successfully from it."))
+                   + (f"Afterwards {len({l.user for l in after})} of these accounts, first "
+                      f"'{after[0].acct.label}', logged on successfully from the same source."
+                      if after else "No account logged on successfully from it."))
         g.add_finding(_finding(_fid("id_spray", src), title, sev, summary, win + after,
-                               ["T1110.003"] + (["T1078"] if after else []), ts=t0))
-        done.add(src)
+                               ["T1110.003"] + (["T1078"] if after else []), ts=t0,
+                               lowered_by=low_by))
+        # The brute-force and public-logon rules skip this source only when this row
+        # already carries every success from it since the spray: a row with no success,
+        # or with only some, must not hide another account's logon (Codex #3).
+        if after and {id(l) for l in oks if l.last and l.last >= t0} <= {id(l) for l in after}:
+            done.add(src)
     return done
 
 
@@ -188,10 +208,14 @@ def _brute(g, logs, skip: set) -> set:
         if l.src and l.src not in skip:
             by[(l.asset, l.src)].append(l)
     for (asset, src), ls in by.items():
-        # Only groups whose failures all fall inside one hour: a stale saved password
-        # failing for weeks is not a burst.
+        # Only dense failures: a group inside one hour (the mapper's hour buckets), or a
+        # longer one (a pre-grouped row, a compacted old history) with BRUTE_MIN_FAILS an
+        # hour or more. A stale saved password failing for weeks is not a burst; a 90-
+        # minute brute force is (review H3).
         dense = sorted((l for l in ls if l.status == "fail" and l.first and "publickey" not in l.method
-                        and l.last - l.first <= BURST), key=lambda l: l.first)
+                        and (l.last - l.first <= BURST
+                             or l.n * BURST >= BRUTE_MIN_FAILS * (l.last - l.first))),
+                       key=lambda l: l.first)
         hit = None
         for i, l0 in enumerate(dense):
             grp = [l for l in dense[i:] if l.first <= l0.first + BURST]
@@ -212,18 +236,22 @@ def _brute(g, logs, skip: set) -> set:
         # its owner mistyping, not a guess that worked.
         known = any(l.status == "ok" and l.user == ok.user and l.first and l.first < t0 for l in ls)
         sev = "medium" if known or _relay(ls) else "high"
+        low_by = _lowered("known-source" if known else "gateway", "high",
+                          "the account logged on from this source before" if known
+                          else "the source carries several machine names") if sev == "medium" else None
         ssh = ok.ssh
         title = (f"{'SSH logon accepted' if ssh else 'Successful logon'} as '{ok.acct.label}' from {src} "
                  f"after {n} failed {'attempts' if ssh else 'logons'} from it on {ok.host}")
+        t1 = max(l.last for l in grp)
         summary = (f"{n} failed logons ({len({l.user for l in grp})} account name(s)) from {src} on "
-                   f"{ok.host} within an hour from {_iso(t0)}, then a successful logon as "
+                   f"{ok.host} between {_iso(t0)} and {_iso(t1)}, then a successful logon as "
                    f"'{ok.acct.label}' from the same source."
                    + (" That account had already logged on from this source before, which fits a "
                       "mistyped password." if known else "")
                    + (" The source carries several machine names (a shared gateway or NAT)."
                       if _relay(ls) else ""))
         g.add_finding(_finding(_fid("id_brute", asset, src), title, sev, summary, grp + oks,
-                               ["T1110", "T1078"], ts=t0))
+                               ["T1110", "T1078"], ts=t0, lowered_by=low_by))
         done.add(src)
     return done
 
@@ -263,7 +291,10 @@ def _public_remote(g, logs, skip: set) -> None:
                       else "One account, within one day: check that the user expects remote access "
                            "from this address." if new else ""))
         g.add_finding(_finding(_fid("id_pubremote", ip), title, sev, summary, oks,
-                               ["T1133", "T1078"]))
+                               ["T1133", "T1078"],
+                               lowered_by=_lowered("organisation-egress", "high" if interactive and new
+                                                   else "medium", "several accounts on several days, or "
+                                                   "several machine names") if egress else None))
 
 
 def _local_ntlm(g, logs) -> None:
@@ -328,7 +359,13 @@ def _new_credentials(g, logs) -> None:
             f"{n} logon(s) of type 9 by '{label}' on {host}: a process got other credentials for "
             "network access only (runas /netonly, or a pass-the-hash tool)."
             + (" It recurs over a week or more, which fits an admin habit." if routine else ""),
-            ls, ["T1550.002"]))
+            ls, ["T1550.002"],
+            lowered_by=_lowered("type9-habit", "medium", "recurs over a week or more") if routine else None))
+
+
+def _dom(acct) -> str:
+    """An account's domain as one form (CORP, corp.local -> corp), '' when none."""
+    return str((acct.attrs or {}).get("domain") or "").strip().lower().split(".", 1)[0]
 
 
 def _new_account_used(g, logs) -> None:
@@ -338,8 +375,10 @@ def _new_account_used(g, logs) -> None:
     for l in logs:
         if l.status == "ok" and l.lt in (2, 10, 11):
             oks[l.acct.id].append(l)
-            if l.acct.id.startswith("account:domain:"):     # the same domain user, another form
-                oks[("user", l.user)].append(l)
+            if l.acct.id.startswith("account:domain:") and _dom(l.acct):
+                # The same domain user in another form (corp / corp.local): domain AND
+                # name. A name alone joined CORPA\alice to CORPB\alice (Codex #13).
+                oks[("user", _dom(l.acct), l.user)].append(l)
     for e in g.by_type("event"):
         if _int((e.attrs or {}).get("eid_num")) != 4720:
             continue
@@ -351,7 +390,8 @@ def _new_account_used(g, logs) -> None:
             if r.kind != "event_about" or not acct or acct.type != "account":
                 continue
             user = str(acct.attrs.get("user") or "").lower()
-            cand = oks.get(acct.id, []) + (oks.get(("user", user), []) if user else [])
+            cand = oks.get(acct.id, []) + (oks.get(("user", _dom(acct), user), [])
+                                           if user and _dom(acct) else [])
             ls = list({id(l): l for l in cand
                        if any(t and made <= t <= made + timedelta(days=1) for t in (l.first, l.last))
                        }.values())

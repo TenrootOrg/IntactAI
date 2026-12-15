@@ -445,9 +445,43 @@ def _det_locator(src_artifact) -> str:
     return f"{src_artifact or 'detection'}/details"
 
 
-# Logon groups kept per (account, host) edge. A DC can see one account from hundreds
-# of workstations; the rules need the failures and their sources, not every one.
+# Logon groups per (account, host) edge before the list is compacted. A DC can see one
+# account from hundreds of workstations, every hour; the rules need the failures and
+# their sources, not every one.
 _LOGON_RECS_MAX = 300
+_LOGON_KEEP_BUCKETS = 2     # newest hour-buckets per source kept apart when compacting
+
+
+def _add_logon(cur: dict, rec: dict) -> None:
+    cur["n"] = (cur.get("n") or 1) + (rec.get("n") or 1)
+    for k, pick in (("first", min), ("last", max)):
+        if rec.get(k):
+            cur[k] = pick(cur[k], rec[k]) if cur.get(k) else rec[k]
+    if rec.get("coarse"):
+        cur["coarse"] = True
+
+
+def _compact_logons(slot: list, keep: int) -> None:
+    """Over the cap: fold each source's older hour-buckets into one group marked
+    `coarse` (its first..last spans more than an hour: approximate timing), keeping
+    its `keep` newest buckets apart. Every source and outcome stays and every count
+    is kept. The cap used to drop every group after the 300th, so a busy admin's new
+    attacker source never reached the rules (2026-12 review)."""
+    lst, index = slot[0], slot[1]
+    by: dict = {}
+    for g in lst:
+        by.setdefault(keys.logon_key(g)[0], []).append(g)
+    out = []
+    for gs in by.values():
+        gs.sort(key=lambda g: str(g.get("first") or ""))
+        old, new = gs[:len(gs) - keep], gs[len(gs) - keep:]
+        for g in old[1:]:
+            _add_logon(old[0], g)
+            old[0]["coarse"] = True
+        out += old[:1] + new
+    lst[:] = out                          # the same list object: an edge already holds it
+    index.clear()
+    index.update({keys.logon_key(g): g for g in lst})
 
 
 def _keep_logon(store: dict, key, rec: dict) -> dict:
@@ -456,25 +490,28 @@ def _keep_logon(store: dict, key, rec: dict) -> dict:
     kind) with the LAST row's attrs, so "five accounts failed from one address, then
     one got in" was invisible (rules_identity reads this list). The list is shared and
     keeps growing after the first edge is emitted; rows identical but for count/time
-    are summed (SSH logs one row per attempt).
-    shortcut: a second collection of the same host replaces the first one's list
-    (relate overwrites attrs); merge them there if re-collections lose logons."""
+    in the same UTC hour are summed (SSH logs one row per attempt). A second
+    collection's list is merged in by relate (keys.merge_logon_groups).
+    shortcut: more distinct sources than the cap grow the list past it (up to three
+    groups per source); bound it further only if such a list is measured to hurt."""
     rec = {k: v for k, v in rec.items() if v not in (None, "", "-")}
     out = {}
     if key not in store:
-        store[key] = ([], {})
+        store[key] = [[], {}, _LOGON_RECS_MAX]
         out = {"logons": store[key][0]}
-    lst, index = store[key]
-    same = tuple(sorted((k, str(v)) for k, v in rec.items() if k not in ("n", "first", "last")))
-    cur = index.get(same)
+    slot = store[key]
+    lst, index = slot[0], slot[1]
+    k = keys.logon_key(rec)
+    cur = index.get(k)
     if cur is not None:
-        cur["n"] = cur.get("n", 1) + rec.get("n", 1)
-        for k, pick in (("first", min), ("last", max)):
-            if rec.get(k):
-                cur[k] = pick(cur[k], rec[k]) if cur.get(k) else rec[k]
-    elif len(lst) < _LOGON_RECS_MAX:
+        _add_logon(cur, rec)
+    else:
         lst.append(rec)
-        index[same] = rec
+        index[k] = rec
+        if len(lst) > slot[2]:
+            _compact_logons(slot, _LOGON_KEEP_BUCKETS)
+            # next compaction when the list doubles: linear overall on a busy host
+            slot[2] = max(_LOGON_RECS_MAX, 2 * len(lst))
     return out
 
 
@@ -908,7 +945,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
     _disk_rows: dict = {}          # artifact -> raw_results.Rows, to read example rows back
     hosts_ents: dict = {}   # (asset, kind) -> the one hosts-file entity for that host
     thor_ents: dict = {}    # (asset, rule) -> the one THOR entity for that host and rule
-    logon_recs: dict = {}   # (account, asset) -> (logon groups, index) (_keep_logon)
+    logon_recs: dict = {}   # (account, asset) -> [logon groups, index, cap] (_keep_logon)
     net_rows: list = []     # (asset, pid, ioc id, state, local port, ts): linked after the loop
     net_listen: dict = {}   # (asset, pid) -> "addr:port" that process LISTENs on
     pipe_rows: list = []    # (asset, pid, pipe event id, ts): linked after the loop

@@ -139,9 +139,8 @@ _TFMTS = ("%Y/%m/%d %H:%M:%S", "%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%m/%d/
 
 def _ts(v) -> str | None:
     """Any timestamp an export writes -> 'YYYY-MM-DDTHH:MM:SS' in UTC, or None.
-    keys.norm_ts is NOT used: it keeps a local time with its offset cut off and
-    reads no epoch finer than ms -- fine for the endpoint artifacts it was written
-    for, wrong for exports from every time zone."""
+    keys.norm_ts is NOT used: it reads no epoch finer than ms and none of the
+    export formats below -- fine for the endpoint artifacts it was written for."""
     import datetime as _dt
     if v in (None, "") or isinstance(v, bool):
         return None
