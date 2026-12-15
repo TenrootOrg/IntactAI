@@ -440,7 +440,8 @@ def _judged_row(r) -> dict:
     """The parts of one Hayabusa row the weighting catalogue reads."""
     raw = str(F.get(r, "Details", "Message", default=""))
     pd = DET.parse_details(raw)
-    out = {"details": raw[:_EV_DETAILS_CAP], "ev_proc": DET.proc(pd), "ev_cmdline": DET.cmdline(pd)}
+    out = {"details": raw[:_EV_DETAILS_CAP], "ev_proc": DET.proc(pd), "ev_cmdline": DET.cmdline(pd),
+           "ev_parent": _parent_image(r)}
     if len(raw) > _EV_DETAILS_CAP:
         out["truncated"] = True       # a cut script block proves no absence (weighting.own_text)
     return out
@@ -800,6 +801,14 @@ def _evtx_details(row) -> str:
         return " \u00a6 ".join(out)
     except Exception:                                   # noqa: BLE001
         return ""
+
+
+def _parent_image(row):
+    """The parent image the source logged in its own column (Sysmon ParentImage, 4688
+    ParentProcessName), else None. Never read from Details: a command line can carry
+    "¦ ParentProc: ..." text of its own (weighting.collection_provenance)."""
+    data = _win_event(row)[2]
+    return str(data.get("ParentImage") or data.get("ParentProcessName") or "") or None
 
 
 def _partial_script(row) -> bool:
@@ -2169,6 +2178,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      # the baseline, read like a Hayabusa row (FIX D2).
                                      details=_det_txt or None, truncated=_det_cut or None,
                                      ev_cmdline=DET.cmdline(_det_pd), ev_proc=DET.proc(_det_pd),
+                                     ev_parent=_parent_image(r) if _evlog else None,
                                      # PROMOTE ONLY WHAT THE RULE SET STANDS BEHIND.
                                      # The timeline renders FINDINGS, and a finding needs
                                      # this flag — so an artifact could carry a title and
@@ -2338,7 +2348,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                       details=raw_details[:_EV_DETAILS_CAP],
                       truncated=len(raw_details) > _EV_DETAILS_CAP or None,     # weighting.own_text
                       ev_cmdline=DET.cmdline(pd), ev_proc=DET.proc(pd),
-                      ev_pid=DET.pid(pd), ev_parentpid=DET.parentpid(pd),
+                      ev_pid=DET.pid(pd), ev_parentpid=DET.parentpid(pd), ev_parent=_parent_image(r),
                       ev_user=(f"{_edom}\\{_eusr}" if _edom and _eusr else _eusr),
                       ev_tgtip=DET.tgtip(pd),
                       ev_sha256=_hh.get("sha256"), ev_md5=_hh.get("md5"),

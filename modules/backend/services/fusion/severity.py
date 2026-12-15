@@ -9,6 +9,8 @@ case-wide ``min_severity`` filter and ranking are coherent.
 
 from __future__ import annotations
 
+import re
+
 LEVELS = ("informational", "low", "medium", "high", "critical")
 _RANK = {lvl: i for i, lvl in enumerate(LEVELS)}
 
@@ -64,6 +66,18 @@ def lowered(rated: str, to: str, rule: str, reason: str) -> tuple:
     if rank(to) >= rank(rated):
         return rated, None
     return to, {"rule": rule, "from": rated, "reason": reason}
+
+
+def raise_to(f, to: str) -> None:
+    """Raise finding `f` to `to` (never lowers). An earlier counterweight's stamp and its
+    "lowered from X" sentence go with it: a raised row stayed high while saying it was
+    lowered, and read as not live (2026-12-15 night review 2)."""
+    if rank(to) <= rank(f.severity):
+        return
+    if f.lowered_by:
+        f.summary = re.sub(r"(?i)\b(l)owered from \w+", lambda m: f"{m.group(1)}owered, then raised again",
+                           f.summary or "")
+    f.severity, f.lowered_by = to, None
 
 
 def max_level(*levels: str) -> str:
