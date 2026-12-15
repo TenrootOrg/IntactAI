@@ -170,6 +170,8 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
     verdict = _verdicts(dispositions, validations, graph)
     comp, cleared = set(), set()
     for r in identity_verdicts or []:
+        if r.get("needs_review"):              # its account id is now several objects' (store._carry_decisions)
+            continue
         users = {_user(a) for a in r.get("accounts") or []} - {""}
         (comp if r.get("verdict") == "compromised" else cleared).update(set(r.get("accounts") or []) | users)
     allf = render._case_findings(graph)

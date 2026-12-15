@@ -535,14 +535,17 @@ def _legacy_aliases(g: FusionGraph, parts_of: dict) -> None:
     row now split per pipe, `.\\x` now a local account on each host) it goes to
     none: g.alias_conflicts names the claimants and the store marks a decision on
     it "needs review" -- a verdict on one thing must never land on another. An id
-    that still names a current object stays with that object."""
+    that still names a current object stays with it only when nothing else claims it:
+    2026-12-15 review, process A's old id (offset time) is process B's current id (the
+    same PID reused at that UTC time), and A's benign verdict made B informational. The
+    claim and the owner are both conflicts then, blocked in every verdict reader."""
     old_of = {e.id: set(e.attrs["legacy_ids"]) for e in g.entities.values()
               if isinstance((e.attrs or {}).get("legacy_ids"), list) and e.attrs["legacy_ids"]}
     claims: dict = {}                       # old id -> {(owner id, part index or None, claimant id)}
     for new, olds in old_of.items():
         for o in olds:
             claims.setdefault(o, set()).add((new, None, new))
-    current = set(g.entities)
+    current = {i: (i, None) for i in g.entities}          # id -> its current owner (as claims name it)
     for f in g.findings:
         titles = set()
         for eid in f.entity_ids or []:
@@ -552,7 +555,7 @@ def _legacy_aliases(g: FusionGraph, parts_of: dict) -> None:
         mine = [(f.id, None)] + [(a, None) for a in f.aliases or []] \
             + [(i, n) for n, p in enumerate(f.parts or []) for i in (p.get("ids") or [p["id"]])]
         for x, part in mine:
-            current.add(x)
+            current[x] = (f.id, part)
             parts = parts_of.get(x)
             for i, p in enumerate(parts or ()):
                 if not isinstance(p, str):
@@ -564,6 +567,8 @@ def _legacy_aliases(g: FusionGraph, parts_of: dict) -> None:
     g.entity_aliases, g.alias_conflicts = {}, {}
     for old, news in claims.items():
         if old in current:
+            if {(n, p) for n, p, _ in news} - {current[old]}:
+                g.alias_conflicts[old] = sorted({x for _, _, x in news} | {old})
             continue
         if len({(n, p) for n, p, _ in news}) > 1:
             g.alias_conflicts[old] = sorted({x for _, _, x in news})
@@ -643,8 +648,9 @@ def _apply_dispositions(g: FusionGraph, dispositions) -> None:
     matched finding now shows new activity beyond the disposition's watermark, the
     verdict is stale — we DON'T suppress (it re-enters risk) and note it re-opened."""
     moved = getattr(g, "entity_aliases", None) or {}       # an entity's old id (_legacy_aliases)
+    torn = getattr(g, "alias_conflicts", None) or {}       # an id several objects claim: none gets it
     for d in (dispositions or []):
-        if not isinstance(d, dict):
+        if not isinstance(d, dict) or d.get("target") in torn:
             continue
         target = moved.get(d.get("target"), d.get("target"))
         if not target:
@@ -683,7 +689,9 @@ def _apply_part_dispositions(g: FusionGraph, dispositions) -> None:
     is judged benign — one noisy rule must not take a real one out with it — and
     any part confirmed malicious confirms the row. A benign part verdict covers
     that part's own watermark; new activity on the part re-opens it."""
-    ds = [d for d in (dispositions or []) if isinstance(d, dict) and d.get("target")]
+    torn = getattr(g, "alias_conflicts", None) or {}
+    ds = [d for d in (dispositions or []) if isinstance(d, dict) and d.get("target")
+          and d["target"] not in torn]
     if not ds:
         return
     for f in g.findings:
@@ -1579,7 +1587,7 @@ def _fast_spread(g: FusionGraph, ix, accounts, assets):
     """{n, first, last, job} when the accounts first reached `need` of `assets` within
     FAST_SPREAD_SPAN, else None. A first reach counts only FIRST_USE_HIGH_LEAD or more
     into that host's logs: every account "first reaches" every host where the logs start.
-    `job`: every logon on those hosts is one batch/service logon type from one source --
+    `job`: every logon on those hosts is a batch or service logon from one source --
     a scheduled task or a management agent's service account, the counterweight."""
     fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
     from .render import phase_cfg
@@ -1602,8 +1610,10 @@ def _fast_spread(g: FusionGraph, ix, accounts, assets):
     if len(best) < need:
         return None
     how = {x for a in accounts for _, h in best for x in ix.get("how", {}).get((a.id, h), ())}
+    # Task (4) and service (5) logons are one class: a job agent uses both (2026-12-15
+    # review: half its hosts on type 5 removed the counterweight). One source for all.
     return {"n": len(best), "first": best[0][0], "last": best[-1][0],
-            "job": len(how) == 1 and next(iter(how))[0] in _JOB_LOGONS}
+            "job": bool(how) and {t for t, _ in how} <= _JOB_LOGONS and len({s for _, s in how}) == 1}
 
 
 def _account_spread_severity(g: FusionGraph, accounts, assets, ix=None) -> tuple:
@@ -1647,7 +1657,7 @@ def _account_spread_severity(g: FusionGraph, accounts, assets, ix=None) -> tuple
     if fast:
         span = f"{fast['n']} of these hosts for the first time between {fast['first']:%Y-%m-%d} and {fast['last']:%Y-%m-%d}"
         if fast["job"]:
-            note += (f" It reached {span}, but every logon there is one scheduled-task/service logon type "
+            note += (f" It reached {span}, but every logon there is a scheduled-task or service logon "
                      "from one source: a job or a management agent's account, not a person spreading.")
         else:
             high = True
@@ -4501,12 +4511,39 @@ def _row_events(g: FusionGraph, f) -> list:
 
 
 # A file run from the domain's logon-script shares: \\<dc>\NETLOGON\x.bat, \\<domain>\SYSVOL\...
-_LOGON_SHARE = re.compile(r"(?i)\\\\[^\\\"'\s]+\\(?:netlogon|sysvol)\\([^\"'¦]*?\.(?:bat|cmd|vbs|js|ps1|exe|kix))\b")
+_LOGON_SHARE = re.compile(r"(?i)\\\\([^\\\"'\s]+)\\(netlogon|sysvol)\\([^\"'¦]*?\.(?:bat|cmd|vbs|js|ps1|exe|kix))\b")
+_CHAINED = re.compile(r"[&|;<>\n]")                 # a second command, a redirect
+_NOT_A_DOMAIN = {"", "-", ".", "nt authority", "workgroup", "font driver host", "window manager", "nt service"}
 
 
-def _logon_script_name(e) -> "str | None":
-    m = _LOGON_SHARE.search(_weighting.own_command(e.attrs or {}))
-    return m.group(1).rsplit("\\", 1)[-1].lower() if m else None
+def _domain_shares(g: FusionGraph) -> set:
+    """Server names whose NETLOGON/SYSVOL is THIS case's domain's: a domain controller of
+    the case (its host name, short or full) or a domain its domain accounts belong to."""
+    out = set()
+    for a in g.by_type("asset"):
+        if "domain controller" in str((a.attrs or {}).get("role") or ""):
+            lab = str(_host_label(g, a.id) or "").strip().lower()
+            out |= {lab, _short_host(lab)}
+    for e in g.by_type("account"):
+        if e.id.startswith("account:domain:"):
+            out |= {e.id[len("account:domain:"):].split("\\")[0].lower(),
+                    str((e.attrs or {}).get("domain") or "").strip().lower()}
+    return out - _NOT_A_DOMAIN
+
+
+def _logon_script_key(e, shares: set) -> "tuple | None":
+    """(share, script path, the whole command) when the row's own command runs a file
+    from this case's domain NETLOGON/SYSVOL and does nothing else, else None. 2026-12-15
+    reviews: keyed by the file NAME alone, \\\\evil.example\\netlogon\\map.bat (or an IP's)
+    followed by a backdoor account took the domain script's reputation. The server is
+    folded to one name (every DC serves the same replicated share)."""
+    cmd = _weighting.own_command(e.attrs or {})
+    m = _LOGON_SHARE.search(cmd)
+    if not m or m.group(1).lower() not in shares or _CHAINED.search(cmd):
+        return None
+    share, path = m.group(2).lower(), m.group(3).lower()
+    whole = " ".join((cmd[:m.start()] + f"\\\\<domain>\\{share}\\{path}" + cmd[m.end():]).replace('"', "").lower().split())
+    return share, path, whole
 
 
 @_weighting.pattern("logon_script")
@@ -4516,32 +4553,36 @@ def _logon_script(g: FusionGraph, params: dict | None = None) -> int:
     one step down, kept. 2026-12-15, a 69-host case: 78 high "Uncommon Userinit Child
     Process" rows were `cmd /c \\\\<dc>\\netlogon\\map.bat` on 13 hosts over 33 days. A
     script on few hosts, or pushed on one or two days (a new GPO script is how an actor
-    with domain admin spreads), keeps its rating."""
+    with domain admin spreads), keeps its rating; so does one from a server that is not
+    this case's DC or domain, or a command that does anything besides run it."""
     from .render import phase_cfg
     cfg = phase_cfg()
     fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
     need = int((params or {}).get("min_hosts", cfg["hub_min_hosts"]))
     need = max(need, min(cfg["hub_host_share"] * fleet, 10))
     min_days = int((params or {}).get("min_days", cfg["background_min_spread_days"]))
+    shares = _domain_shares(g)
+    if not shares:
+        return 0
     hosts, days = {}, {}
     for e in g.by_type("event"):
-        s = _logon_script_name(e) if {"sigma", "detection"} & set(e.flags or []) else None
-        if s:
-            hosts.setdefault(s, set()).update(_assets_of(e))
-            days.setdefault(s, set()).update(str(t)[:10] for t in (e.first_seen, e.last_seen) if t)
+        k = _logon_script_key(e, shares) if {"sigma", "detection"} & set(e.flags or []) else None
+        if k:
+            hosts.setdefault(k, set()).update(_assets_of(e))
+            days.setdefault(k, set()).update(str(t)[:10] for t in (e.first_seen, e.last_seen) if t)
     n = 0
     for f in g.findings:
         if f.lowered_by or not sev.at_least(f.severity, "medium") or f.severity == "critical":
             continue
         evs = _row_events(g, f)
-        names = {_logon_script_name(e) for e in evs}
-        if not evs or None in names or not all(len(hosts[s]) >= need and len(days[s]) >= min_days
-                                               for s in names):
+        ks = {_logon_script_key(e, shares) for e in evs}
+        if not evs or None in ks or not all(len(hosts[k]) >= need and len(days[k]) >= min_days for k in ks):
             continue
-        s = sorted(names)[0]
-        _step_down(f, "logon-script", f"the domain logon script {s} on {len(hosts[s])} hosts over "
-                   f"{len(days[s])} days", f"{s} runs from the domain's logon-script share on "
-                   f"{len(hosts[s])} hosts on {len(days[s])} days: the domain's own logon script.")
+        k = sorted(ks)[0]
+        s, nh, nd = f"{k[0].upper()}\\{k[1]}", len(hosts[k]), len(days[k])
+        _step_down(f, "logon-script", f"the domain logon script {s} on {nh} hosts over {nd} days",
+                   f"{s} runs from this domain's logon-script share, by the same command, on {nh} "
+                   f"hosts on {nd} days: the domain's own logon script.")
         n += 1
     return n
 
@@ -4552,10 +4593,11 @@ _LOGON_OK_EIDS = {4624, 1149, 21, 22, 25}     # accepted logon, RDP auth/session
 @_weighting.pattern("egress_logons")
 def _egress_logons(g: FusionGraph, params: dict | None = None) -> int:
     """A detection of a logon from a public address the identity rules already judged
-    the organisation's own egress (several accounts on several days, or several machine
-    names behind it) follows that verdict: one step down, kept. 2026-12-15: 42 high
-    "External Remote SMB Logon from Public IP" rows sat beside a low identity row calling
-    the same address the organisation's gateway. Any other address keeps its rating."""
+    the organisation's own egress (several accounts GOT IN from it on several days; the
+    machine names a client sends are not evidence, rules_identity._public_remote) follows
+    that verdict: one step down, kept. 2026-12-15: 42 high "External Remote SMB Logon from
+    Public IP" rows sat beside a low identity row calling the same address the
+    organisation's gateway. Any other address keeps its rating."""
     egress = g.__dict__.get("egress_addresses") or set()
     if not egress:
         return 0
@@ -4571,7 +4613,7 @@ def _egress_logons(g: FusionGraph, params: dict | None = None) -> int:
             continue
         _step_down(f, "organisation-egress", "the source is the organisation's own egress (identity rules)",
                    f"{', '.join(sorted(ips))} is the organisation's own egress by the identity rules "
-                   "(several accounts on several days, or several machine names behind it); the exposure "
+                   "(several accounts got in from it on several days); the exposure "
                    "-- logons accepted from the internet -- is still worth a look.")
         n += 1
     return n
@@ -4611,41 +4653,65 @@ def _rat_groups(g: FusionGraph, flags) -> tuple:
         if not name or "webhistory" in art:
             continue
         path = _win_path(re.sub(r"^\\\\\.\\", "", str(a.get("path") or a.get("ev_proc") or "")))
-        ran = "amcache" in art or "prefetch" in art or bool(a.get("ev_proc"))
-        installed = "applications" in art or path.startswith(("\\program files\\", "\\program files (x86)\\"))
+        # 2026-12-15 review: presence, installation and execution are three facts. Ran: a
+        # process start or an execution artifact (Prefetch, UserAssist, BAM). Installed:
+        # the installed-application inventory -- a Program Files path is not one.
+        # Recorded: Amcache/Shimcache know the file was there, not that it ran.
+        ran = bool(a.get("ev_proc")) or any(k in art for k in ("prefetch", "userassist", "bam"))
+        installed = "applications" in art
+        recorded = next((k for k in ("Amcache", "Shimcache") if k.lower() in art), None)
         if "\\windowsapps\\" in path:
             # An app package Windows ships or provisions: its file in the inventory or on
             # disk is every Windows 11 box (a clean lab host had one), only a start is use.
-            ran, installed = bool(a.get("ev_proc")), False
-        # Presence alone (an MFT hit, a non-executable file) adds no row of its own.
-        if not (ran or installed) or ("applications" not in art and not _EXE_FILE.search(path)):
+            installed, recorded = False, None
+        # Presence on disk alone (an MFT hit, a non-executable file) adds no row of its own.
+        if not (ran or installed or recorded) or ("applications" not in art and not _EXE_FILE.search(path)):
             continue
-        cmd = _weighting.own_command(a).lower()
+        args = _arg_tokens(_weighting.own_command(a)) if ran else set()
         for h in _assets_of(e):
-            grp = groups.setdefault((h, name.lower()), {"name": name, "evs": [], "paths": set(),
-                                                        "writable": False, "installed": False, "control": False})
+            grp = groups.setdefault((h, name.lower()), {"name": name, "evs": [], "paths": set(), "ran": False,
+                                                        "recorded": set(), "writable": False,
+                                                        "seen_writable": False, "installed": False,
+                                                        "control": False})
             grp["evs"].append(e)
             grp["installed"] |= installed
+            grp["ran"] |= ran
             grp["paths"].add(path)
+            if recorded:
+                grp["recorded"].add(recorded)
             grp["writable"] |= ran and bool(_DROP_DIR.search(path))
-            grp["control"] |= any(re.search(r"(?<![\w-])" + re.escape(fl) + r"(?![\w-])", cmd) for fl in flags)
+            grp["seen_writable"] |= bool(_DROP_DIR.search(path))
+            grp["control"] |= bool(args & set(flags))
     return groups, end
+
+
+def _arg_tokens(cmd: str) -> set:
+    """A command's argument tokens, lower case, the executable (first token) left out:
+    a folder named "--control" in the program's own path is not a flag (2026-12-15
+    review). `--flag=value` counts as `--flag`."""
+    import shlex
+    try:
+        toks = shlex.split(cmd, posix=False)
+    except ValueError:                          # an unbalanced quote: plain whitespace split
+        toks = cmd.split()
+    return {t.strip("\"'").lower().split("=", 1)[0] for t in toks[1:]}
 
 
 @_weighting.pattern("remote_access_tools")
 def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
     """One row per remote-access tool per host that INSTALLED it (installed-application
-    inventory, a Program Files path) or RAN it (Amcache, a process start). A file on
-    disk alone or a visit to the vendor's site adds no row.
+    inventory), RAN it (a process start, Prefetch/UserAssist/BAM) or has it RECORDED in
+    Amcache/Shimcache (medium, titled so: presence, not use). A file on disk alone or a
+    visit to the vendor's site adds no row.
 
     high   run from a folder any user can write (Downloads, Temp, AppData); or started
            with a remote-control flag (params.control_flags) on a host where it first
            appeared within params.recent_days of the case's end, installed on few hosts.
            Counterweight: the same tool run from user folders on hub_min_hosts+ hosts is
            the organisation's support practice -> medium, saying so.
-    medium installed under Program Files: ONE row for the tool when on params.fleet_hosts+
-           hosts (a fleet remote-management or support tool, its hosts listed), else
-           one per host."""
+    medium installed: ONE row for the tool when on params.fleet_hosts+ hosts (a fleet
+           remote-management or support tool, its hosts listed), else one per host; the
+           same for a tool only recorded (outside user folders) on that many hosts."""
     from .render import phase_cfg
     p, cfg = params or {}, phase_cfg()
     groups, end = _rat_groups(g, [str(x).lower() for x in p.get("control_flags") or []])
@@ -4660,7 +4726,10 @@ def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
     for tool, per_host in sorted(by_tool.items()):
         installed_on = [h for h, grp in per_host.items() if grp["installed"]]
         writable_on = [h for h, grp in per_host.items() if grp["writable"]]
-        fleet_rows = []
+        # only recorded (Amcache/Shimcache), not in a user folder: on several hosts, one row
+        seen_on = [h for h, grp in per_host.items()
+                   if not (grp["installed"] or grp["ran"] or grp["seen_writable"])]
+        fleet_rows, seen_rows = [], []
         for h, grp in sorted(per_host.items()):
             evs = sorted(grp["evs"], key=lambda e: e.first_seen or "9999")
             first = keys.to_utc_dt(evs[0].first_seen)
@@ -4685,13 +4754,24 @@ def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
             elif grp["installed"] and len(installed_on) >= fleet_n:
                 fleet_rows.append((h, evs))
                 continue
-            else:
+            elif grp["installed"] or grp["ran"]:
                 title = f"Remote-access tool {grp['name']} {'installed' if grp['installed'] else 'ran'} on {host}"
+            elif h in seen_on and len(seen_on) >= fleet_n:
+                seen_rows.append((h, evs))
+                continue
+            else:
+                src = "/".join(sorted(grp["recorded"]))
+                title = (f"Remote-access tool {grp['name']} recorded in {src}"
+                         + (" in a user-writable folder" if grp["seen_writable"] else "") + f" on {host}")
+                why = (f" {src} shows the file was on this host; no process start or Prefetch here shows "
+                       "it ran: check whether it was used.")
+            did = ("is installed" if grp["installed"] else "ran" if grp["ran"]
+                   else "was recorded in " + "/".join(sorted(grp["recorded"])))
             where = ", ".join(sorted(x for x in grp["paths"] if x)[:3]) or "the installed-application list"
             g.add_finding(Finding(
                 id=_fid("rat", h, tool), title=title, severity=severity, confidence="medium",
                 summary=(f"{grp['name']} (a remote-access tool by the detection's own classification) "
-                         f"{'is installed' if grp['installed'] else 'ran'} on {host}: {len(evs)} record(s), "
+                         f"{did} on {host}: {len(evs)} record(s), "
                          f"first {evs[0].first_seen or '?'}, last {last or '?'}, from {where}.{why}"),
                 entity_ids=[e.id for e in evs[:25]], asset_ids=[h],
                 sources=sorted({s for e in evs for s in e.sources}),
@@ -4708,11 +4788,29 @@ def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
                 id=_fid("ratfleet", tool), title=f"Remote-access tool {name} installed on {len(hs)} hosts",
                 severity="medium", confidence="medium",
                 summary=(f"{name} (a remote-access tool by the detection's own classification) is installed "
-                         f"under Program Files on {len(hs)} hosts: {', '.join(_host_label(g, h) for h in hs[:10])}"
+                         f"on {len(hs)} hosts (the installed-application list): "
+                         f"{', '.join(_host_label(g, h) for h in hs[:10])}"
                          f"{' and more' if len(hs) > 10 else ''}. A fleet remote-management or support tool: "
                          "confirm it is the organisation's, and who can use it."
                          + (f" Started with a remote-control flag on {', '.join(ctl[:5])}: check who was "
                             "controlled from there." if ctl else "")),
+                entity_ids=[e.id for e in evs[:25]], asset_ids=hs,
+                sources=sorted({s for e in evs for s in e.sources}),
+                evidence=[x for e in evs[:3] for x in e.evidence[:1]], mitre=["T1219"],
+                ts=evs[0].first_seen, kind="cross_host", occ_count=len(evs)))
+            n += 1
+        if seen_rows:
+            hs = [h for h, _ in seen_rows]
+            evs = sorted((e for _, es in seen_rows for e in es), key=lambda e: e.first_seen or "9999")
+            name = per_host[hs[0]]["name"]
+            src = "/".join(sorted({s for h in hs for s in per_host[h]["recorded"]}))
+            g.add_finding(Finding(
+                id=_fid("ratseen", tool), title=f"Remote-access tool {name} recorded in {src} on {len(hs)} hosts",
+                severity="medium", confidence="medium",
+                summary=(f"{name} (a remote-access tool by the detection's own classification) is recorded in "
+                         f"{src} on {len(hs)} hosts: {', '.join(_host_label(g, h) for h in hs[:10])}"
+                         f"{' and more' if len(hs) > 10 else ''}. {src} shows the file was there; no process "
+                         "start or Prefetch on these hosts shows it ran. Confirm it is the organisation's tool."),
                 entity_ids=[e.id for e in evs[:25]], asset_ids=hs,
                 sources=sorted({s for e in evs for s in e.sources}),
                 evidence=[x for e in evs[:3] for x in e.evidence[:1]], mitre=["T1219"],

@@ -1114,15 +1114,18 @@ def analyst_verdicts(dispositions=None, validations=None, graph=None) -> dict:
             for i in (p.get("ids") or [p["id"]]):
                 wm[i] = p.get("wm") or ""
     out = {}
+    # A verdict marked `needs_review` (store._carry_decisions: the id it names is now
+    # claimed by several objects) is shown and counted for none of them.
     for x in dispositions or []:
-        if x.get("target"):
+        if x.get("target") and not x.get("needs_review"):
             v = (x.get("verdict") or "").lower()
             out[x["target"]] = {"status": ("true_positive" if v == "malicious" else
                                            "known" if x.get("attribution") == "it_admin"
                                            else "false_positive"),
                                 "watermark": x.get("watermark"), "by": x.get("by"), "at": x.get("at")}
     for v in validations or []:
-        if v.get("finding_id") and v.get("status") in ("true_positive", "false_positive", "known"):
+        if v.get("finding_id") and v.get("status") in ("true_positive", "false_positive", "known") \
+                and not v.get("needs_review"):
             out[v["finding_id"]] = {"status": v["status"], "watermark": v.get("watermark"),
                                     "by": v.get("by"), "at": v.get("at")}
     if graph is not None:
@@ -3047,7 +3050,7 @@ def identity_verdict_lines(graph) -> list:
     for r in (getattr(graph, "identity_verdicts", None) or []):
         labels = list(dict.fromkeys(graph.entities[a].label for a in (r.get("accounts") or [])
                                     if a in graph.entities))   # "adim_std, adim_std, …" once
-        if labels and r.get("verdict"):
+        if labels and r.get("verdict") and not r.get("needs_review"):     # an id several objects claim
             out.append((r["verdict"], f"{r.get('name') or labels[0]} — {', '.join(labels[:6])}"))
     return out
 

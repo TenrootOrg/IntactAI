@@ -116,10 +116,16 @@ TRIAGE = ('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Co
 
 class OurOwnCollectionIsContext(unittest.TestCase):
     def test_the_bundled_triage_script_run_by_the_agent_is_lowered_not_hidden(self):
-        g = fuse({HAY: [hay("Potential PowerShell Command Line Obfuscation", TRIAGE, user="WS01$")]})
+        from test_fusion_night_review_y import TRIAGE_FULL      # the WHOLE known command
+        g = fuse({HAY: [hay("Potential PowerShell Command Line Obfuscation", TRIAGE_FULL, user="WS01$")]})
         self.assertEqual([], [f for f in g.findings if f.severity == "high"])
         (low,) = titled(g, "Lowered by rule own-collection-script")
         self.assertEqual("low", low.severity)
+
+    def test_a_fragment_of_the_known_script_is_not_the_script(self):
+        # night review: a fragment match let the script with commands appended go low
+        g = fuse({HAY: [hay("Potential PowerShell Command Line Obfuscation", TRIAGE, user="WS01$")]})
+        self.assertEqual(["high"], [f.severity for f in titled(g, "Command Line Obfuscation")])
 
     def test_the_same_text_run_by_a_user_stays_high(self):
         g = fuse({HAY: [hay("Potential PowerShell Command Line Obfuscation", TRIAGE, user="LAB\\alice")]})
@@ -131,6 +137,9 @@ class LogonScriptsAndEgress(unittest.TestCase):
     def _scripts(self, n_hosts, days, script="map.bat"):
         g = schema.FusionGraph(case_id="c")
         rows = []
+        # the share must be THIS case's domain's: dc01 is the case's domain controller
+        g.upsert(schema.Entity(id="asset:endpoint:dc01", type="asset", label="DC01",
+                               attrs={"_assets": ["asset:endpoint:dc01"], "role": "domain controller"}))
         for i, h in enumerate(hosts(g, n_hosts)):
             for d in range(days):
                 e = event(g, f"ev{i}-{d}", h, at(days=d, hours=i), title="Uncommon Userinit Child Process",
@@ -224,7 +233,7 @@ class RemoteAccessTools(unittest.TestCase):
         for i, h in enumerate(hs[:4]):                    # installed on 4 hosts under Program Files
             event(g, f"app{i}", h, at(days=1), flags=("rmm_tool",), artifact="DetectRaptor.Windows.Detection.Applications",
                   category="RMM - ToolX", app="ToolX")
-        event(g, "amc", hs[5], at(days=2), flags=(), artifact="DetectRaptor.Windows.Detection.Amcache",
+        event(g, "amc", hs[5], at(days=2), flags=(), artifact="DetectRaptor.Windows.Detection.Prefetch",   # an execution record
               detection="RMM - ToolY", path="c:\\users\\bob\\downloads\\toolyqs.exe")
         event(g, "mft", hs[6], at(days=2), flags=("mft_detection",), artifact="DetectRaptor.Windows.Detection.MFT",
               detection="RMM - ToolW", path="\\\\.\\C:\\Users\\eve\\Downloads\\toolw.exe")
@@ -268,12 +277,12 @@ class RemoteAccessTools(unittest.TestCase):
         event(g, "z1", hs[7], at(days=90), title="Remote Access Tool - ToolZ Execution", eid_num=4688,
               ev_proc="C:\\Program Files (x86)\\ToolZ\\ToolZ.exe", ev_cmdline="ToolZ.exe --control")
         fs = self._rat(g)
-        self.assertEqual("medium", fs["Remote-access tool ToolZ installed on H7"].severity)
+        self.assertEqual("medium", fs["Remote-access tool ToolZ ran on H7"].severity)
 
     def test_user_folder_runs_across_the_fleet_are_the_support_practice(self):
         g, hs = self._g()
         for i, h in enumerate(hs[:6]):
-            event(g, f"q{i}", h, at(days=3), flags=(), artifact="DetectRaptor.Windows.Detection.Amcache",
+            event(g, f"q{i}", h, at(days=3), flags=(), artifact="DetectRaptor.Windows.Detection.Prefetch",
                   detection="RMM - ToolQ", path=f"c:\\users\\u{i}\\downloads\\toolq.exe")
         fs = [f for t, f in self._rat(g).items() if "ToolQ" in t]
         self.assertEqual(6, len(fs))
@@ -315,7 +324,7 @@ class FastAccountSpread(unittest.TestCase):
     def test_one_job_logon_type_from_one_source_is_the_counterweight(self):
         f = self._g(12, 2, lt="4", src="-", ran=True)
         self.assertEqual("medium", f.severity)
-        self.assertIn("scheduled-task/service logon type", f.summary)
+        self.assertIn("scheduled-task or service logon", f.summary)
 
 
 if __name__ == "__main__":
