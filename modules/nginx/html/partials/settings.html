@@ -1333,21 +1333,52 @@
                                         <button type="button" @click="$store.settings.loadOfflineModels()"
                                                 class="ml-1 text-blue-400 hover:text-blue-300" title="Re-query the server">&#8635;</button>
                                     </label>
-                                    <div x-data="{ open: false }" class="relative">
+                                    <!-- QA 2026-12-15: a click opened the list only when the field GAINED
+                                         focus (a second click did nothing), typing did not narrow it, and
+                                         there was no keyboard: now any click opens it, typing filters, and
+                                         Up/Down + Tab or Enter pick. No double quotes inside x-data. -->
+                                    <div x-data="{ open: false, hi: 0, typed: false,
+                                             list() {
+                                                 const all = $store.settings.offlineModels || [];
+                                                 const q = ($store.settings.config.agentic.offline_llm.model || '').toLowerCase().trim();
+                                                 // A click shows every model, even when the field holds a name the
+                                                 // server lacks; only what is typed after that narrows the list.
+                                                 if (!this.typed || !q || all.some(m => m.id.toLowerCase() === q)) return all;
+                                                 return all.filter(m => m.id.toLowerCase().includes(q));
+                                             },
+                                             show() {
+                                                 this.open = true; this.hi = 0; this.typed = false;
+                                                 if (!($store.settings.offlineModels || []).length) $store.settings.loadOfflineModels();
+                                             },
+                                             pick(m) { $store.settings.config.agentic.offline_llm.model = m.id; this.open = false; },
+                                             tab() {
+                                                 const m = this.open ? this.list()[this.hi] : null;
+                                                 if (m &amp;&amp; m.id !== $store.settings.config.agentic.offline_llm.model) this.pick(m);
+                                                 this.open = false;
+                                             } }" class="relative">
                                         <input type="text"
                                                x-model="$store.settings.config.agentic.offline_llm.model"
-                                               @focus="open = true; if (!$store.settings.offlineModels.length) $store.settings.loadOfflineModels()"
+                                               @focus="show()"
+                                               @click="show()"
+                                               @input="open = true; hi = 0; typed = true"
                                                @click.away="open = false"
                                                @keydown.escape="open = false"
+                                               @keydown.arrow-down.prevent="if (!open) show(); else hi = Math.min(hi + 1, list().length - 1)"
+                                               @keydown.arrow-up.prevent="hi = Math.max(hi - 1, 0)"
+                                               @keydown.enter.prevent="if (open &amp;&amp; list()[hi]) pick(list()[hi])"
+                                               @keydown.tab="tab()"
+                                               autocomplete="off"
                                                placeholder="e.g. qwen2.5:0.5b"
                                                class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
-                                        <div x-show="open &amp;&amp; $store.settings.offlineModels.length > 0" x-transition
+                                        <div x-show="open &amp;&amp; list().length > 0" x-transition
                                              class="absolute z-50 w-full mt-1 bg-gray-800 border border-gray-600 rounded shadow-lg max-h-56 overflow-y-auto">
-                                            <template x-for="m in $store.settings.offlineModels" :key="m.id">
-                                                <div @mousedown.prevent="$store.settings.config.agentic.offline_llm.model = m.id; open = false"
+                                            <template x-for="(m, i) in list()" :key="m.id">
+                                                <div @mousedown.prevent="pick(m)" @mouseenter="hi = i"
+                                                     :class="i === hi ? 'bg-gray-700' : ''"
                                                      class="px-3 py-1.5 text-sm cursor-pointer hover:bg-gray-700 border-b border-gray-700/50 text-white"
                                                      x-text="m.id"></div>
                                             </template>
+                                            <div class="px-3 py-1 text-xs text-gray-500">&#8593;&#8595; to choose, Tab or Enter to pick</div>
                                         </div>
                                     </div>
                                     <p x-show="$store.settings.offlineModelsLoading" class="text-xs text-gray-500 mt-1">Asking the server…</p>
