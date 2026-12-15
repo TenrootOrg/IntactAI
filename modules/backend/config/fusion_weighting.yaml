@@ -286,6 +286,26 @@ entity_rules:
       - {type: event, flags: [sigma], anomaly: 15,
          attrs: {title: "Raw Access Read", details: 'Proc: C:\Users\bob\AppData\Local\Temp\x.exe ¦ Device: \Device\HarddiskVolume3'}, expect: medium}
 
+  # A known-C2 pipe NAME (DetectRaptor's NamedPipes list) held by an OS program at its
+  # own System32 path: several C2 profiles copy the names of Windows' own pipes, so the
+  # real program trips the rule (a real case: Windows Search's own pipe matched a
+  # "Cobalt Strike" profile on every server at once). Lowered to medium, not gone. The
+  # programs a beacon is usually spawned into or injected in stay high.
+  - id: c2-pipe-held-by-os-program
+    reason: "a known C2 pipe name held by an operating-system program at its own System32 path -- C2 profiles copy Windows' own pipe names; check whether that process is injected"
+    when: {artifact: "*namedpipes*", type: [event], flags_any: [c2],
+           attr_regex: {exe: '^[a-z]:\\windows\\(system32|syswow64)\\(?!(rundll32|dllhost|svchost|regsvr32|werfault|wuauclt|gpupdate|mshta|msiexec|wmiprvse|notepad|spoolsv|cmd|conhost)\.exe$)[^\\]+\.exe$'}}
+    then: {anomaly: 15, only_lower: true}
+    examples:
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: SearchTextHarvester, exe: 'C:\Windows\System32\SearchIndexer.exe'}, expect: medium}
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: MSSE-1234-server, exe: 'C:\Windows\System32\rundll32.exe'}, expect: high}
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: SearchTextHarvester, exe: 'C:\Users\Public\SearchIndexer.exe'}, expect: high}
+      - {artifact: DetectRaptor.Windows.Detection.NamedPipes, type: event, flags: [detection, c2, named_pipe],
+         anomaly: 70, attrs: {pipe: postex_1234, exe: ''}, expect: high}
+
   - id: image-locked-not-replaced
     reason: "Sysmon process tampering of type 'image is locked for access' -- routine; hollowing reads 'image is replaced'"
     when: {type: [event], flags_any: [sigma], attr_words: {title: [proc tampering], details: [image is locked for access]}}

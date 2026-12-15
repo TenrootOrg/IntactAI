@@ -1438,18 +1438,34 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
         injected = "injected" in e.flags or e.anomaly >= 100
         yaras = _matched_yara(g, e.id)
         iocs = _linked_iocs(g, e.id)
-        if injected and (yaras or iocs):
+        if injected and iocs:
             ev = list(e.evidence) + [x for y in yaras for x in y.evidence]
             g.add_finding(Finding(
                 id=_fid("c2", e.id), title=f"Injected process with C2 — {e.label} on {host}",
                 severity="critical", confidence="high",
                 summary=(f"{e.label} on {host} has injected/RWX memory"
                          + (f", matches {', '.join(y.label for y in yaras)}" if yaras else "")
-                         + (f", and connects to {', '.join(i.label for i in iocs)}" if iocs else "")
+                         + f", and connects to {', '.join(i.label for i in iocs)}"
                          + " — a code-injected process beaconing to external infrastructure."),
                 entity_ids=[e.id] + [y.id for y in yaras] + [i.id for i in iocs],
                 asset_ids=asset, sources=sorted(set(e.sources + [s for y in yaras for s in y.sources])),
                 evidence=ev, mitre=["T1055", "T1071"], ts=e.first_seen, kind="derived"))
+        elif injected and yaras:
+            # Injected memory + a YARA hit, but no connection or indicator: not C2. It was
+            # titled "Injected process with C2 ... beaconing to external infrastructure" with
+            # no network evidence at all, and a generic shellcode rule (shellcode_get_eip) in
+            # 32-bit Office made every such PC a critical C2 finding. Kept high: worth a look.
+            ev = list(e.evidence) + [x for y in yaras for x in y.evidence]
+            g.add_finding(Finding(
+                id=_fid("c2", e.id),
+                title=f"Injected process matching {', '.join(y.label for y in yaras)} — {e.label} on {host}",
+                severity="high", confidence="medium",
+                summary=(f"{e.label} on {host} has injected/RWX memory that matches "
+                         f"{', '.join(y.label for y in yaras)}. No network connection or indicator links "
+                         f"it to outside infrastructure; check what the memory region holds."),
+                entity_ids=[e.id] + [y.id for y in yaras],
+                asset_ids=asset, sources=sorted(set(e.sources + [s for y in yaras for s in y.sources])),
+                evidence=ev, mitre=["T1055"], ts=e.first_seen, kind="derived"))
         elif injected:
             g.add_finding(Finding(
                 id=_fid("inj", e.id), title=f"Code injection — {e.label} on {host}",

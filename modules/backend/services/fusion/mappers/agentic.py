@@ -792,7 +792,13 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      address_range=F.get(r, "AddressRange", default=None),
                                      createtime=keys.norm_ts(ct), artifact=artifact))
                     yh = F.get(r, "YaraHit", "Rule", "rule", default=None)
-                    rule = (yh.get("Rule") if isinstance(yh, dict) else yh) if yh else None
+                    # 0.77 returns every hit as a list of {Rule, Meta}: str() of that list
+                    # became the hit's name (rule metadata and all) in finding titles.
+                    if isinstance(yh, list):
+                        rule = ", ".join(sorted({str(h.get("Rule")) for h in yh
+                                                 if isinstance(h, dict) and h.get("Rule")})) or None
+                    else:
+                        rule = (yh.get("Rule") if isinstance(yh, dict) else yh) if yh else None
                     if rule:
                         yid = keys.yarahit_id(asset, rule, pid)
                         ents.append(_ent(yid, "yarahit", str(rule), asset, run_id, loc,
@@ -1153,7 +1159,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      flags=(["detection", "c2", "named_pipe"] if detn else None),
                                      title=(str(detn) if detn else f"Named pipe {pipe}"),
                                      pipe=str(pipe), detection=str(detn) if detn else None,
-                                     proc_name=F.get(r, "ProcName", default=None)))
+                                     proc_name=F.get(r, "ProcName", default=None),
+                                     # The owner's path: config/fusion_weighting.yaml lowers a
+                                     # pipe held by an OS program at its own path.
+                                     exe=F.get(r, "Exe", "ProcPath", default=None)))
                     src = proc_by_asset_pid.get((asset, str(pid))) if pid is not None else None
                     if src:
                         rels.append(Relationship(src, eid, "event_about", sources=[MODULE], ts=ts))
