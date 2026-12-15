@@ -32,15 +32,27 @@ def _h(s: str, n: int = 10) -> str:
 # per-launch pipe suffixes). Used to tell the rows of one folded episode apart and to
 # match a clean baseline on the object a rule fired on, not on the rule's title alone.
 _SIG_VARIABLE = re.compile(r"[0-9a-f]*\d[0-9a-f]*")
-# Runs once per medium+ Hayabusa hit (hundreds of thousands on a big upload), so it
-# reads the row's start only. shortcut: rows that differ only past this share one
-# signature (the exemplar then speaks for both, as before); widen if that bites.
-SIG_CHARS = 1000
+
+
+# THE WHOLE ROW. It read the first 1,000 characters only, so a benign helper command and
+# the same command with a malicious one appended past that point shared one signature,
+# and the benign exemplar lowered both (2026-12-15 review). Memoised on the raw text's
+# digest (not the text: a cache of 64 KB script blocks would hold the flood in memory),
+# so a flood of one row shape -- hundreds of thousands of Hayabusa hits -- is normalised once.
+_SIG_MEMO: dict = {}
+_SIG_MEMO_MAX = 65536
 
 
 def detail_sig(text) -> str:
     """A short, stable signature of a detection row's content (see _SIG_VARIABLE)."""
-    return _h(" ".join(_SIG_VARIABLE.sub("#", str(text or "")[:SIG_CHARS].lower()).split()), 12)
+    s = str(text or "")
+    k = hashlib.sha1(s.encode("utf-8", "surrogatepass")).digest()
+    v = _SIG_MEMO.get(k)
+    if v is None:
+        if len(_SIG_MEMO) >= _SIG_MEMO_MAX:
+            _SIG_MEMO.clear()
+        v = _SIG_MEMO[k] = _h(" ".join(_SIG_VARIABLE.sub("#", s.lower()).split()), 12)
+    return v
 
 
 def norm_host(name) -> str:

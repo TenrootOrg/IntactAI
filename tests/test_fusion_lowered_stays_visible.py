@@ -102,6 +102,38 @@ class AnEpisodeIsJudgedOnEveryRow(unittest.TestCase):
         self.assertTrue([f for f in g.findings if f.lowered_by], [f.title for f in g.findings])
 
 
+    def test_rows_that_differ_only_after_a_long_prefix_are_both_judged(self):   # batch 6 item 5
+        from services.fusion import keys
+        self.assertNotEqual(keys.detail_sig("a" * 1000 + " x"), keys.detail_sig("a" * 1000 + " y"))
+        self.assertEqual(keys.detail_sig("pid 1234 started"), keys.detail_sig("pid 99 started"))
+        helper = self.HELPER.format(ext="a" * 32).replace("\\Ex\\", "\\" + "x" * 1000 + "\\")
+        evil = helper.replace(" ¦ Proc:", " & cmd.exe /c echo vzkqmb > \\\\.\\pipe\\vzkqmb ¦ Proc:")
+        g = fuse({HAY: [hit(self.TITLE, helper, "2026-03-01T03:15:00Z", level="medium"),
+                        hit(self.TITLE, evil, "2026-03-01T03:45:00Z", level="medium", rec=2)]})
+        self.assertEqual(["medium"], [f.severity for f in self._sigma(g)], [f.title for f in g.findings])
+
+    def test_a_low_row_beside_a_high_one_never_loses_the_episode(self):         # batch 6 item 8
+        g = fuse({HAY: [hit("Suspicious Thing", "Cmdline: evil.exe -x", "2026-03-01T10:00:00Z", level="high"),
+                        hit("Suspicious Thing", "Cmdline: benign.exe", "2026-03-01T10:01:00Z",
+                            level="informational", rec=2)]})
+        self.assertEqual(["high"], [f.severity for f in g.findings if "Suspicious Thing" in f.title])
+
+
+class MachineAccountTickets(unittest.TestCase):                                  # batch 6, H1a / Codex 9
+    def _krb(self, client, **row):
+        r = dict({"Client": client, "Server": "krbtgt/CORP", "TicketType": "TGT", "Suspicious": True,
+                  "_hostname": HOST, "_client_id": f"C.{HOST}"}, **row)
+        return [f for f in fuse({"Windows.Kerberos.GoldenTicketTriage": [r]}).findings if "Kerberos" in f.title]
+
+    def test_a_forged_machine_ticket_stays_high(self):
+        (f,) = self._krb("DC01$@CORP.LOCAL", LifetimeDays=3650)
+        self.assertEqual("high", f.severity)
+
+    def test_a_weak_sign_on_a_machine_account_is_lowered_and_kept(self):
+        (f,) = self._krb("WS01$@CORP.LOCAL", LifetimeDays=0, Flag_EmptyKdcCalled=True)
+        self.assertEqual(("low", "medium"), (f.severity, f.lowered_by["from"]))
+
+
 class BaselineLowersNeverDeletes(unittest.TestCase):
     def _baseline(self, rows):
         return correlate.baseline_fingerprint(fuse({HAY: rows}))

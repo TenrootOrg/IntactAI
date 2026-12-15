@@ -9,7 +9,7 @@ WHY TWO. assemble() drops every entity below the case floor (medium for a new
 case) before any rule runs, and a plain process scores 0. A svchost.exe in
 C:\\Users\\Public, an lsass.exe started by cmd.exe or a binary run from /dev/shm
 never reached a rule. keep_for_rules raises only the processes a rule below will
-judge, to the lowest score that survives the floor (10, or 1 for a low tier), never
+judge, to the lowest score that survives the floor (10), never
 to 20, where the generic "Suspicious process" row starts. The severity of each
 finding is set here in derive, never by that score.
 """
@@ -115,28 +115,47 @@ def _exited(v) -> bool:
 
 
 # ---- M2: an injected process holding a pipe a C2 profile names ----------------------
-# A generic heuristic (shellcode_get_eip, SUSP_*) is not a family match. Anchored so
-# the bundled rule named exactly "suspicious" (an MZ / DOS-stub match) still counts.
-_GENERIC_YARA = re.compile(r"(?:^|[_\W])(?:shellcode|susp_|suspicious_strings|generic|heur)", re.I)
+# FAMILY EVIDENCE NEEDS AN EXPLICIT CLASSIFICATION. Anything outside a short list of
+# generic words used to count as a family match, so the bundled rule named exactly
+# "suspicious" plus a rare address made critical "Injected process with C2" (2026-12-15
+# review). A rule is a family rule only when its metadata or tags name one, or its name
+# follows a scheme in which every rule is one family (win_<family>_auto / _w0 ...,
+# MAL_ / APT_ / CRIME_ / RANSOM_ prefixes). Unknown stays generic.
+_GENERIC_YARA = re.compile(r"(?:^|[_\W])(?:shellcode|susp|suspicious|generic|heur)", re.I)
+_FAMILY_NAME = re.compile(r"^(?:(?:win|elf|osx|apk|jar|py|js|ps1?)_\w+_(?:auto|w\d+|a\d*)"
+                          r"|(?:mal|apt|crime|ransom)_\w+)$", re.I)
+_FAMILY_META = ("malware_family", "family", "malware", "threat_name", "malpedia_reference")
+_FAMILY_TAGS = frozenset({"malware", "family", "apt", "ransomware", "trojan", "backdoor", "rat", "implant"})
+
+
+def family_classified(meta=None, tags=None) -> bool:
+    """A YARA hit's own metadata or tags name a malware family."""
+    m = meta if isinstance(meta, dict) else {}
+    if any(str(m.get(k) or "").strip() for k in _FAMILY_META):
+        return True
+    ts = tags if isinstance(tags, (list, tuple, set)) else re.split(r"[\s,]+", str(tags or ""))
+    return any(str(t).strip().lower() in _FAMILY_TAGS for t in ts)
 
 
 def _specific_rules(yaras) -> list:
+    """The family rules among these hits (see _FAMILY_NAME); generic ones never count."""
     out = []
     for y in yaras:
         if "generic_yara" in (y.flags or []):
             continue
-        for rule in str(y.attrs.get("rule") or y.label or "").split(","):
-            if rule.strip() and not _GENERIC_YARA.search(rule.strip()):
-                out.append(rule.strip())
+        tagged = set(y.attrs.get("family_rules") or [])
+        whole = family_classified(None, y.attrs.get("tags"))
+        for rule in (r.strip() for r in str(y.attrs.get("rule") or y.label or "").split(",")):
+            if rule and not _GENERIC_YARA.search(rule) and (rule in tagged or whole or _FAMILY_NAME.match(rule)):
+                out.append(rule)
     return out
 
 
 def pipe_has_variable_part(pipe) -> bool:
-    """A C2 profile's pipe usually carries a random part (postex_1a2b, MSSE-1234-server);
-    Windows' own names it copies (SearchTextHarvester) do not."""
-    s = str(pipe or "")
-    return bool(re.search(r"\d{2,}", s)) or any(
-        re.search(r"\d", m) for m in re.findall(r"[0-9a-f]{4,}", s, re.I))
+    """A C2 profile's pipe usually carries a random part (postex_1a2b, msagent_f8,
+    MSSE-1234-server); Windows' own names it copies (SearchTextHarvester) do not."""
+    from .weighting import fixed_pipe_name
+    return bool(str(pipe or "").strip()) and not fixed_pipe_name(pipe)
 
 
 # ---- M8 / M10: what a process does on the network ----------------------------------
@@ -185,10 +204,6 @@ def _keep(e, score: int) -> None:
     e.severity = sev.max_level(e.severity, sev.from_anomaly(e.anomaly))
 
 
-def _floor_score(tier) -> int:
-    return 1 if tier == "low" else 10
-
-
 def keep_for_rules(ents, rels) -> None:
     """Raise just enough the processes derive() will judge, so the floor keeps them.
     Called by a mapper on its own output, before assemble's severity floor."""
@@ -214,8 +229,12 @@ def keep_for_rules(ents, rels) -> None:
         for x in xs:
             if hidden and "memscan_only" not in x.flags:
                 x.flags.append("memscan_only")
-            if tier or hidden:
-                _keep(x, _floor_score(tier) if tier and not hidden else 10)
+            # A low tier too: its rule row is a LOWERED finding the floor must keep, so
+            # the process has to reach the rule. And the process list's row of an
+            # injected process, for its image path (correlate._install_root): the floor
+            # dropped it and the injected row had no path at all.
+            if tier or hidden or "injected" in flags:
+                _keep(x, 10)
     from .correlate import _OFFICE_APPS, _BROWSERS, _CHAIN_CHILDREN
     for r in rels:
         if r.kind != "spawned" or r.src not in procs or r.dst not in procs:
@@ -233,7 +252,7 @@ def keep_for_rules(ents, rels) -> None:
 
 # ---- findings -----------------------------------------------------------------------
 def derive(g, *, baseline=None, **_ctx) -> None:
-    from .correlate import _fid, _assets_of, _host_label, _matched_yara, _linked_iocs
+    from .correlate import _fid, _assets_of, _host_label, _matched_yara, _linked_iocs, _lower_for_baseline
 
     base_titles = set((baseline or {}).get("finding_titles") or [])
 
@@ -242,9 +261,12 @@ def derive(g, *, baseline=None, **_ctx) -> None:
         return a, (_host_label(g, a[0]) if a else "?")
 
     def add(f, about=None, fold=("susp",)):
-        # The same baseline subtraction _derive_findings applies to its own rows.
-        if f.title.split(" on ")[0] in base_titles and not sev.at_least(f.severity, "critical"):
-            return
+        # The same baseline subtraction _derive_findings applies to its own rows, keyed
+        # the way baseline_fingerprint writes titles: LOWERED, never dropped. A test
+        # svchost.exe in C:\\Users\\Public on the clean box deleted a later malicious
+        # one at that path (2026-12-15 review).
+        if f.title.rsplit(" on ", 1)[0] in base_titles:
+            _lower_for_baseline(f)
         # One process, one row: a generic "Suspicious process" row (or the given kinds)
         # on the same process is folded in (its id kept as an alias, so a verdict on it
         # still applies).
@@ -294,8 +316,9 @@ def derive(g, *, baseline=None, **_ctx) -> None:
                    "medium": "A container layer, a shadow copy or a mounted image also looks like this; "
                              "check which tree it is.",
                    "low": "Usually an update step running from the component store."}[tier]
+            sevr, low_by = sev.lowered("high", tier, "os-name-in-a-windows-copy", why)
             add(Finding(
-                id=_fid("osname", e.id), title=title, severity=tier, confidence="medium",
+                id=_fid("osname", e.id), title=title, severity=sevr, confidence="medium", lowered_by=low_by,
                 summary=f"{e.label} on {host} runs from {exe}; the Windows {_base(name)} lives in {home}. {why}",
                 entity_ids=[e.id], asset_ids=asset, sources=e.sources, evidence=list(e.evidence),
                 mitre=["T1036.005"], ts=e.first_seen, kind="single"), about=e.id)
@@ -324,8 +347,11 @@ def derive(g, *, baseline=None, **_ctx) -> None:
                            + "." + (f" The same path runs on {n_hosts} hosts, which a deployed tool or "
                                     f"scanner also does." if fleet else ""))
                 mitre = ["T1059"] + (["T1620"] if str(exe).endswith(_DELETED) else [])
+            # The rule's shape is "runs from scratch space / a deleted file" (high); the
+            # package upgrade, the AppImage mount and the fleet-wide path are its counterweights.
+            sevr, low_by = sev.lowered("high", sevr, "linux-exe-counterweight", summary[-160:])
             add(Finding(
-                id=_fid("tmpexec", e.id), title=title, severity=sevr,
+                id=_fid("tmpexec", e.id), title=title, severity=sevr, lowered_by=low_by,
                 confidence="medium" if tier != "low" else "low", summary=summary,
                 entity_ids=[e.id], asset_ids=asset, sources=e.sources, evidence=list(e.evidence),
                 mitre=mitre, ts=e.first_seen, kind="single"), about=e.id)
@@ -336,7 +362,7 @@ def derive(g, *, baseline=None, **_ctx) -> None:
         if "injected" in e.flags and e.attrs.get("pe_header"):
             prior = next((x for x in g.findings if x.id in (_fid("c2", e.id), _fid("inj", e.id))), None)
             if prior is None or (sev.rank(prior.severity) <= sev.rank("high")
-                                 and not re.search(r"connects to|socket to", prior.title)):
+                                 and not re.search(r"connects to|socket to|connection to", prior.title)):
                 add(Finding(
                     id=_fid("pemem", e.id), title=f"Executable PE image in private memory — {e.label} on {host}",
                     severity="high", confidence="medium",
@@ -354,35 +380,51 @@ def derive(g, *, baseline=None, **_ctx) -> None:
         if (_base(name) in _LOLBINS or "unsigned" in e.flags) and "injected" not in e.flags:
             out = [i for i, live in _linked_iocs(g, e.id) if live and i.attrs.get("ioc_kind") == "ip"]
             if out:
-                n_dst = max(len(_assets_of(i)) for i in out)
-                same = max(len(pair_hosts.get((_base(name), i.id), ())) for i in out)
-                common = n_dst >= share or same >= 3
-                # High only with a reason beyond "it talks out": a destination something
-                # flagged (or rare in a big fleet), or a command that downloads or runs
-                # fetched code. msbuild/certutil restoring packages on a developer box
-                # held a public socket and was high (batch 2 risk 4).
-                why_hi = next((f"the destination is flagged ({r})"
-                               for r in (keys.is_flagged_indicator(i, len(_assets_of(i)), n_fleet,
-                                                                   cfg["background_min_hosts"])
-                                         for i in out) if r), None)
-                if not why_hi:
-                    from .rules_detections import download_exec
-                    if download_exec(e) or re.search(r"(?i)\bhttps?://", str(e.attrs.get("cmdline") or "")):
-                        why_hi = "its command fetches content from the internet"
+                from .rules_detections import download_exec
+                dx = download_exec(e)
+                runs = bool(dx and dx[2])                     # downloads AND runs it, as code
+                url = bool(re.search(r"(?i)\bhttps?://", str(e.attrs.get("cmdline") or "")))
+                # EACH DESTINATION ON ITS OWN. High only with a reason beyond "it talks
+                # out": a destination something flagged (or rare in a big fleet), or a
+                # command that fetches content (msbuild/certutil restoring packages held a
+                # public socket and was high, batch 2 risk 4). Prevalence (most hosts
+                # reach it, or this program reaches it from 3+ hosts) lowers only a plain
+                # socket: one shared service among the destinations lowered a second,
+                # flagged one, and named evidence or download-and-execute never lost to
+                # it (2026-12-15 review).
+                per = []
+                for i in out:
+                    n_dst = len(_assets_of(i))
+                    same = len(pair_hosts.get((_base(name), i.id), ()))
+                    named = keys.is_flagged_indicator(i)
+                    flag = named or keys.is_flagged_indicator(i, n_dst, n_fleet, cfg["background_min_hosts"])
+                    why = (f"the destination {i.label} is flagged ({flag})" if flag else
+                           "its command downloads and runs code" if runs else
+                           "its command fetches content from the internet" if url else None)
+                    rated = "high" if why else "medium"
+                    common = (n_dst >= share or same >= 3) and not (named or runs)
+                    per.append(("low" if common else rated, rated, i, why, (n_dst, same) if common else None))
+                per.sort(key=lambda p: -sev.rank(p[0]))
+                to, rated, top, why_hi, common = per[0]
+                shared = [p[2].label for p in per if p[4]]
+                sevr, low_by = sev.lowered(rated, to, "common-destination",
+                                           "a destination most hosts reach, or this program reaches from 3+ hosts")
                 what = (f"{_base(name)} is a Windows program attackers use to run their own code; in "
                         f"normal use it rarely talks to the internet" if _base(name) in _LOLBINS else
                         f"{e.label} is unsigned and runs from {exe or 'an unusual folder'}")
                 add(Finding(
                     id=_fid("lolnet", e.id),
-                    title=f"{_base(name)} holds an outbound connection to {out[0].label} — {e.label} on {host}",
-                    severity="low" if common else ("high" if why_hi else "medium"), confidence="medium",
+                    title=f"{_base(name)} holds an outbound connection to {top.label} — {e.label} on {host}",
+                    severity=sevr, confidence="medium", lowered_by=low_by,
                     summary=(f"{e.label} on {host} has an established outbound connection to "
-                             f"{', '.join(i.label for i in out[:5])}. {what}."
-                             + (f" High because {why_hi}." if why_hi and not common else "")
-                             + (f" The same destination is reached from {n_dst} hosts (or this program "
-                                f"reaches it from {same}): a shared service, not one implant."
-                                if common else "")),
-                    entity_ids=[e.id] + [i.id for i in out[:10]], asset_ids=asset, sources=e.sources,
+                             f"{', '.join(p[2].label for p in per[:5])}. {what}."
+                             + (f" High because {why_hi}." if sevr == "high" else "")
+                             + (f" The same destination is reached from {common[0]} hosts (or this program "
+                                f"reaches it from {common[1]}): a shared service, not one implant."
+                                if common else
+                                f" {', '.join(shared[:3])} is reached from many hosts: a shared service."
+                                if shared else "")),
+                    entity_ids=[e.id] + [p[2].id for p in per[:10]], asset_ids=asset, sources=e.sources,
                     evidence=list(e.evidence), mitre=["T1218", "T1071"] if _base(name) in _LOLBINS else ["T1071"],
                     ts=e.first_seen, kind="derived"), about=e.id)
 
@@ -393,11 +435,13 @@ def derive(g, *, baseline=None, **_ctx) -> None:
         if ls and user_writable(img):
             loop = all(_loopback(x) for x in ls)
             fleet = len(listen_hosts.get(img.lower(), ())) >= 3
-            sevr = "low" if (loop or fleet) else ("high" if "unsigned" in e.flags else "medium")
+            rated = "high" if "unsigned" in e.flags else "medium"
+            sevr, low_by = sev.lowered(rated, "low" if (loop or fleet) else rated, "loopback-or-fleet-listener",
+                                       "loopback only, or the same program listens on 3+ hosts")
             add(Finding(
                 id=_fid("listen", e.id),
                 title=f"Program in a user-writable folder listens on {', '.join(ls[:3])} — {e.label} on {host}",
-                severity=sevr, confidence="medium",
+                severity=sevr, confidence="medium", lowered_by=low_by,
                 summary=(f"{e.label} on {host} ({img}) accepts connections on {', '.join(ls[:8])}. Programs "
                          f"in user-writable folders rarely serve the network; a bind shell, proxy or "
                          f"tunnel does."
@@ -444,8 +488,9 @@ def derive(g, *, baseline=None, **_ctx) -> None:
                            + f". {parent} does not start command interpreters or rundll32 in normal "
                              f"operation; code running inside it does.{unknown}")
                 mitre = ["T1055"]
+            sevr, low_by = sev.lowered("high", tier, "parent-order-unknown", unknown.strip())
             add(Finding(
-                id=_fid("lineage", e.id), title=title, severity=tier, confidence="medium",
+                id=_fid("lineage", e.id), title=title, severity=sevr, confidence="medium", lowered_by=low_by,
                 summary=summary, entity_ids=[par.id, e.id], asset_ids=asset,
                 sources=sorted(set(e.sources + par.sources)), evidence=list(e.evidence),
                 mitre=mitre, ts=e.first_seen, kind="derived"), about=e.id)
