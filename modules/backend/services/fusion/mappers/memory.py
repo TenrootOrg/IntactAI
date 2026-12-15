@@ -103,7 +103,9 @@ def map_memory(payload: dict, *, run_id: str, asset: str, hostname=None) -> tupl
                                  f"{'/'.join(sorted(srcs))}/PID={pid}", anomaly=anom,
                                  first=keys.norm_ts(ct), flags=(["hidden"] if hidden else []),
                                  pid=pid, name=name, cmdline=cmd,
-                                 createtime=keys.norm_ts(ct), seen_by=sorted(srcs)))
+                                 createtime=keys.norm_ts(ct), seen_by=sorted(srcs),
+                                 exited=next((F.get(r, "ExitTime") for _, r in grp
+                                              if F.get(r, "ExitTime")), None)))
         except Exception as _x:                       # noqa: BLE001 -- one bad item, not the run
             map_skip("memory process groups", _x)
             continue
@@ -255,4 +257,10 @@ def map_memory(payload: dict, *, run_id: str, asset: str, hostname=None) -> tupl
             map_skip("memory yara", _x)
             continue
 
+    # Processes a process rule will judge must survive the case's severity floor.
+    try:
+        from ..rules_process import keep_for_rules
+        keep_for_rules(ents, rels)
+    except Exception as _x:                       # noqa: BLE001 -- never loses the mapping
+        map_skip("process rules", _x)
     return ents, rels
