@@ -259,10 +259,10 @@ def _brute_one(g, asset, src, ls) -> bool:
     # The same account already logging on from this source before the burst is
     # its owner mistyping, not a guess that worked.
     known = any(l.status == "ok" and l.user == ok.user and l.first and l.first < t0 for l in ls)
-    sev = "medium" if known or _relay(ls) else "high"
-    low_by = _lowered("known-source" if known else "gateway", "high",
-                      "the account logged on from this source before" if known
-                      else "the source carries several machine names") if sev == "medium" else None
+    # Only that history lowers it: the machine names a client sends are the client's to
+    # choose (2026-12-15 review), so several of them are context, never a counterweight.
+    sev = "medium" if known else "high"
+    low_by = _lowered("known-source", "high", "the account logged on from this source before") if known else None
     ssh = ok.ssh
     title = (f"{'SSH logon accepted' if ssh else 'Successful logon'} as '{ok.acct.label}' from {src} "
              f"after {n} failed {'attempts' if ssh else 'logons'} from it on {ok.host}")
@@ -272,8 +272,8 @@ def _brute_one(g, asset, src, ls) -> bool:
                f"'{ok.acct.label}' from the same source."
                + (" That account had already logged on from this source before, which fits a "
                   "mistyped password." if known else "")
-               + (" The source carries several machine names (a shared gateway or NAT)."
-                  if _relay(ls) else ""))
+               + (" The logons carry several machine names (a shared gateway or NAT, or a client "
+                  "naming itself at will)." if _relay(ls) else ""))
     g.add_finding(_finding(_fid("id_brute", asset, src), title, sev, summary, grp + oks,
                            ["T1110", "T1078"], ts=t0, lowered_by=low_by))
     return True
@@ -292,10 +292,12 @@ def _public_remote(g, logs, skip: set) -> None:
             continue
         accts = {l.acct.id for l in ls}
         pts = _points(ls)
-        days = {t.date() for t in pts}
-        # The organisation's own egress/gateway: many accounts on many days, or many
-        # machine names behind it.
-        egress = (len(accts) >= 3 and len(days) >= 3) or _relay(ls)
+        # The organisation's own egress/gateway: many accounts GETTING IN on many days.
+        # 2026-12-15 reviews: the machine names a client sends are the client's to choose
+        # (three names, one account, minutes apart was "the egress"), and failures are
+        # anyone's (two failed guesses made a lone success look like many users). Several
+        # names stay context in the summary, never a reason to lower.
+        egress = len({l.acct.id for l in oks}) >= 3 and len({t.date() for t in _points(oks)}) >= 3
         if egress:                  # the weighting pattern egress_logons follows this verdict
             g.__dict__.setdefault("egress_addresses", set()).add(ip)
         interactive = any(l.lt == 10 or l.ssh for l in oks)
@@ -311,15 +313,17 @@ def _public_remote(g, logs, skip: set) -> None:
                    f"class, not a sign of compromise. {len(ok_accts)} account(s) logged on from it to "
                    f"{', '.join(hosts[:5])}"
                    + (f" between {_iso(pts[0])} and {_iso(pts[-1])}" if pts else "") + ". "
-                   + ("Several accounts on several days, or several machine names, use it: most likely "
-                      "the organisation's own gateway or NAT." if egress
+                   + ("Several accounts got in from it on several days: most likely the "
+                      "organisation's own gateway or NAT." if egress
                       else "One account, within one day: check that the user expects remote access "
-                           "from this address." if new else ""))
+                           "from this address." if new else "")
+                   + (" The logons carry several machine names; the client chooses those, so they "
+                      "show no shared gateway on their own." if _relay(ls) and not egress else ""))
         g.add_finding(_finding(_fid("id_pubremote", ip), title, sev, summary, oks,
                                ["T1133", "T1078"],
                                lowered_by=_lowered("organisation-egress", "high" if interactive and new
-                                                   else "medium", "several accounts on several days, or "
-                                                   "several machine names") if egress else None))
+                                                   else "medium", "several accounts got in on several days")
+                               if egress else None))
 
 
 def _local_ntlm(g, logs) -> None:

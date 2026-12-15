@@ -434,11 +434,15 @@ entity_rules:
   # rows were a C# Add-Type helper, "Base64" a Get-MgUser line, "Eventlog Clearing" a
   # log being ENABLED. The detection stays, one step lower, and its title says what the
   # command lacks. A row with no command, or whose command holds the claim, keeps both.
+  # A "lacks" test never fires on a cut, partial or obfuscated command (weighting._matches,
+  # 2026-12-15 review: a deletion past the 2,000-character display cut, and del^ete, read
+  # as "no deletion").
   - id: claim-shadow-deletion-not-in-command
-    reason: "the rule is named for deleting shadow copies; the command it matched deletes, resizes or disables nothing"
+    reason: "the rule is named for deleting shadow copies; the whole command only creates or lists them"
+    # The harmless shapes recognised whole (fullmatch), not deletion inferred absent.
     when: {type: [event], flags_any: [sigma, detection],
            attr_words: {title: [delete volume shadow, shadow copies deletion, shadow copy deletion]},
-           command_lacks: 'delete|resize|shrink|recoveryenabled|bootstatuspolicy|wbadmin|catalog|remove-|shadowcopy|win32_shadow'}
+           command_is: '"?(?:[a-z]:\\(?:[^"&|<>;]*\\)?)?vssadmin(?:\.exe)?"?\s+(?:create\s+shadow|list\s+shadows?)(?:\s+[^&|<>;"''`$()^%]*)?'}
     then: {step_down: true, title_suffix: " (no deletion in the command)"}
     examples:
       - {type: event, flags: [detection, sigma], anomaly: 15,
@@ -455,6 +459,12 @@ entity_rules:
          attrs: {title: "Shadow Copies Deletion Using Operating Systems Utilities", ev_cmdline: 'vssadmin resize shadowstorage /for=C: /on=C: /maxsize=401MB'}, expect: high}
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Shadow Copies Deletion Using Operating Systems Utilities", ev_cmdline: 'wmic shadowcopy delete /nointeractive'}, expect: high}
+      # a create with anything chained after it, or an obfuscated verb: not the harmless shape
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Shadow Copies Deletion Using Operating Systems Utilities", ev_cmdline: 'vssadmin create shadow /for=C: & vssadmin del^ete shadows /all'}, expect: high}
+      # a script block cut for display: unknown, unchanged
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1490-Delete Volume Shadow Copies", details: 'ScriptBlock: vssadmin list shadows', truncated: true}, expect: medium}
       - {type: event, flags: [detection, sigma], anomaly: 15,
          attrs: {title: "T1490-Delete Volume Shadow Copies", ev_cmdline: 'bcdedit /set {default} recoveryenabled No'}, expect: medium}
       # no command recorded: nothing contradicts the name
@@ -523,16 +533,24 @@ entity_rules:
          attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil sl Security /e:false'}, expect: high}
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil sl Security /e:true /ms:1024'}, expect: high}
+      # an obfuscated clear (c^l) or one assembled from a variable is still a clear
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil sl Foo /e:true & wevtutil c^l Security'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil sl Foo /e:true & wevtutil %x:~0,2% Security'}, expect: high}
 
   # ---- our own collection --------------------------------------------------------
   # Origin 2026-12-15: 32 high "PowerShell Command Line Obfuscation" rows on 31 hosts
   # were the appliance's own bundled Kerberos-ticket triage artifact (klist + regex
   # parsing), run by the collection agent. What the agent runs is context, not the
   # attacker: lowered (still listed under its rule), never hidden.
+  # Provenance comes from PARSED fields (weighting.collection_provenance): the parent
+  # image is the installed agent, or the image itself is in the agent's tools folder. A
+  # path written in the arguments, or a parent named like the agent in a folder a user
+  # can write, proves nothing (2026-12-15 review: both lowered a Mimikatz row).
   - id: own-collection
-    reason: "started by the collection agent itself, or a script from the agent's own tools folder -- the investigation's own collection"
-    when: {type: [event], flags_any: [sigma, detection],
-           attr_regex: {details: 'parentproc:\s*[^¦]*\\velociraptor[^\\¦]*\.exe\s*(¦|$)|\\program files\\velociraptor\\tools\\'}}
+    reason: "started by the installed collection agent, or the program itself is in the agent's own tools folder -- the investigation's own collection"
+    when: {type: [event], flags_any: [sigma, detection], check: collection_provenance, args: [details, ev_proc]}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
@@ -541,9 +559,10 @@ entity_rules:
          expect: low}
       - {type: event, flags: [detection, sigma], anomaly: 15,
          attrs: {title: "T1059.001-PowerShell Web Request",
-                 details: 'Cmdline: powershell.exe -File "C:\Program Files\Velociraptor\Tools\tmp58122.ps1" ¦ Proc: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'},
+                 details: 'Cmdline: "C:\Program Files\Velociraptor\Tools\tmp58122.exe" -q ¦ Proc: C:\Program Files\Velociraptor\Tools\tmp58122.exe'},
          expect: low}
-      # anything else, and a look-alike folder a user can write, keeps its rating
+      # anything else, a look-alike folder a user can write, a parent NAMED like the agent
+      # elsewhere, and the tools folder only written in the arguments keep their rating
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Potential PowerShell Command Line Obfuscation",
                  details: 'Cmdline: powershell.exe -NoProfile -Command "& {$x=1}" ¦ ParentProc: C:\Windows\explorer.exe'},
@@ -552,22 +571,42 @@ entity_rules:
          attrs: {title: "Potential PowerShell Command Line Obfuscation",
                  details: 'Cmdline: powershell.exe -File C:\Users\Public\velociraptor\tools\a.ps1 ¦ ParentProc: C:\Users\Public\updater.exe'},
          expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Potential PowerShell Command Line Obfuscation",
+                 details: 'Cmdline: powershell.exe -NoProfile -Command "& {$x=1}" ¦ ParentProc: C:\Users\Public\velociraptor.exe'},
+         expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "HackTool - Mimikatz Execution",
+                 details: 'Cmdline: C:\Users\Public\m.exe sekurlsa::logonpasswords C:\Program Files\Velociraptor\Tools\unused ¦ Proc: C:\Users\Public\m.exe'},
+         expect: high}
 
   # The process-creation row does not always record its parent (Hayabusa's 4688 rows
-  # carry none), so the bundled triage artifacts' own inline PowerShell is named here
-  # by its text -- the appliance's own content, run as the machine account the agent
-  # service runs as. The same text run by a user stays as rated.
+  # carry none), so the bundled triage artifact's own inline PowerShell is named here
+  # by the sha256 of its WHOLE command (whitespace collapsed, lower case), as a 4688 row
+  # records the two sources of Windows.Kerberos.GoldenTicketTriage -- the appliance's own
+  # content, run as the machine account the agent service runs as. 2026-12-15 review: a
+  # fragment match let the script with backdoor commands appended go low. A different
+  # text (an edited artifact, another agent version's quoting, anything appended) stays
+  # as rated; recompute the hashes when the artifact changes.
   - id: own-collection-script
-    reason: "the inline PowerShell of a triage artifact bundled with this appliance (Kerberos ticket triage), run as the machine account -- the investigation's own collection"
-    when: {type: [event], flags_any: [sigma, detection], attr_regex: {
-             ev_user: '(\$|^system|\\system)$',
-             ev_cmdline: 'function gf\(\$b,\$pat\)\{\$m=\[regex\]::Match\(\$b,\$pat\);.{0,120}\(& klist( sessions)? 2>&1 \| Out-String\)'}}
+    reason: "the whole inline PowerShell of a triage artifact bundled with this appliance (Kerberos ticket triage), run as the machine account -- the investigation's own collection"
+    when: {type: [event], flags_any: [sigma, detection], attr_regex: {ev_user: '(\$|^system|\\system)$'},
+           command_sha256: [0264fb1b74ea0844ff596b3461729de94f482937ee1d66276260c9c1d5e15ddb,
+                            ddf5eed03d4c4fd718660b53ff93e0a0ca968e24b171c34ef1aa082b783c2508]}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_user: 'WS01$',
-                 ev_cmdline: 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=\"SilentlyContinue\";function gf($b,$pat){$m=[regex]::Match($b,$pat);if($m.Success){$m.Groups[1].Value.Trim()}else{$null}};$sess=(& klist sessions 2>&1 | Out-String);$out=@()"'},
+                 ev_cmdline: 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=\"SilentlyContinue\";function gf($b,$pat){$m=[regex]::Match($b,$pat);if($m.Success){$m.Groups[1].Value.Trim()}else{$null}};$txt=(& klist 2>&1 | Out-String);$logon=\"0x0\"; if($txt -match \"Current LogonId is 0:0x([0-9a-fA-F]+)\"){ $logon=(\"0x\"+$Matches[1]) };$out=@();$ms=[regex]::Matches($txt,\"(?ms)^#(?<Idx>d+)>\s*(?<Block>.*?)(?=^#\d+>|\z)\");foreach($m in $ms){$idx=[int]$m.Groups[\"Idx\"].Value;$b=$m.Groups[\"Block\"].Value;$client=gf $b \"(?m)^\s*Client:\s*(.+?)\s*$\";$server=gf $b \"(?m)^\s*Server:\s*(.+?)\s*$\";$enctype=gf $b \"(?m)^\s*KerbTicket Encryption Type:\s*(.+?)\s*$\";$flags=gf $b \"(?m)^\s*Ticket Flags\s*(.+?)\s*$\";$st=gf $b \"(?m)^\s*Start Time:\s*(.+?)\s*$\";$et=gf $b \"(?m)^\s*End Time:\s*(.+?)\s*$\";$rt=gf $b \"(?m)^\s*Renew Time:\s*(.+?)\s*$\";$kdc=gf $b \"(?m)^\s*Kdc Called:\s*(.*?)\s*$\";$days=$null; $hours=$null; $life=$null; $sy=$null; $ey=$null;try{$stc=($st -replace \"\s*\(local\)\s*\",\"\").Trim();$etc=($et -replace \"\s*\(local\)\s*\",\"\").Trim();$sd=[datetime]::Parse($stc);$ed=[datetime]::Parse($etc);$ts=($ed-$sd);$days=[int]([math]::Floor($ts.TotalDays));$hours=[int]([math]::Floor($ts.TotalHours));$life = if($ts.TotalDays -ge 1){ \"{0}d {1}h\" -f $days, $ts.Hours } else { \"{0}h {1}m\" -f $ts.Hours, $ts.Minutes };}catch{}try{$sy=[int]([regex]::Match($st,\"(\d{4})\").Groups[1].Value);$ey=[int]([regex]::Match($et,\"(\d{4})\").Groups[1].Value);}catch{}$tt= if($server -match \"^(?i)krbtgt/\"){ \"TGT\" } else { \"TGS\" };$out += [pscustomobject]@{Source=\"CACHE\";LogonIdHex=$logon;TicketType=$tt;TicketIndex=$idx;Client=$client;Server=$server;EncType=$enctype;TicketFlags=$flags;StartTime=$st;EndTime=$et;RenewTime=$rt;KdcCalled=$kdc;LifetimeDays=$days;LifetimeHours=$hours;Lifetime=$life;LifetimeYears=if($sy -ne $null -and $ey -ne $null){ ($ey-$sy) } else { $null }};};$out | ConvertTo-Json -Compress"'},
          expect: low}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_user: 'WS01$',
+                 ev_cmdline: 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=\"SilentlyContinue\";function gf($b,$pat){$m=[regex]::Match($b,$pat);if($m.Success){$m.Groups[1].Value.Trim()}else{$null}};$txt=(& klist 2>&1 | Out-String);$logon=\"0x0\"; if($txt -match \"Current LogonId is 0:0x([0-9a-fA-F]+)\"){ $logon=(\"0x\"+$Matches[1]) };$out=@();$ms=[regex]::Matches($txt,\"(?ms)^#(?<Idx>d+)>\s*(?<Block>.*?)(?=^#\d+>|\z)\");foreach($m in $ms){$idx=[int]$m.Groups[\"Idx\"].Value;$b=$m.Groups[\"Block\"].Value;$client=gf $b \"(?m)^\s*Client:\s*(.+?)\s*$\";$server=gf $b \"(?m)^\s*Server:\s*(.+?)\s*$\";$enctype=gf $b \"(?m)^\s*KerbTicket Encryption Type:\s*(.+?)\s*$\";$flags=gf $b \"(?m)^\s*Ticket Flags\s*(.+?)\s*$\";$st=gf $b \"(?m)^\s*Start Time:\s*(.+?)\s*$\";$et=gf $b \"(?m)^\s*End Time:\s*(.+?)\s*$\";$rt=gf $b \"(?m)^\s*Renew Time:\s*(.+?)\s*$\";$kdc=gf $b \"(?m)^\s*Kdc Called:\s*(.*?)\s*$\";$days=$null; $hours=$null; $life=$null; $sy=$null; $ey=$null;try{$stc=($st -replace \"\s*\(local\)\s*\",\"\").Trim();$etc=($et -replace \"\s*\(local\)\s*\",\"\").Trim();$sd=[datetime]::Parse($stc);$ed=[datetime]::Parse($etc);$ts=($ed-$sd);$days=[int]([math]::Floor($ts.TotalDays));$hours=[int]([math]::Floor($ts.TotalHours));$life = if($ts.TotalDays -ge 1){ \"{0}d {1}h\" -f $days, $ts.Hours } else { \"{0}h {1}m\" -f $ts.Hours, $ts.Minutes };}catch{}try{$sy=[int]([regex]::Match($st,\"(\d{4})\").Groups[1].Value);$ey=[int]([regex]::Match($et,\"(\d{4})\").Groups[1].Value);}catch{}$tt= if($server -match \"^(?i)krbtgt/\"){ \"TGT\" } else { \"TGS\" };$out += [pscustomobject]@{Source=\"CACHE\";LogonIdHex=$logon;TicketType=$tt;TicketIndex=$idx;Client=$client;Server=$server;EncType=$enctype;TicketFlags=$flags;StartTime=$st;EndTime=$et;RenewTime=$rt;KdcCalled=$kdc;LifetimeDays=$days;LifetimeHours=$hours;Lifetime=$life;LifetimeYears=if($sy -ne $null -and $ey -ne $null){ ($ey-$sy) } else { $null }};};$out | ConvertTo-Json -Compress"; net user backdoor P4ss! /add'},
+         expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_user: 'WS01$',
+                 ev_cmdline: 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=\"SilentlyContinue\";function gf($b,$pat){$m=[regex]::Match($b,$pat);if($m.Success){$m.Groups[1].Value.Trim()}else{$null}};$sess=(& klist sessions 2>&1 | Out-String);$out=@()"'},
+         expect: high}
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_user: 'alice',
                  ev_cmdline: 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=\"SilentlyContinue\";function gf($b,$pat){$m=[regex]::Match($b,$pat);if($m.Success){$m.Groups[1].Value.Trim()}else{$null}};$txt=(& klist 2>&1 | Out-String)"'},
@@ -596,7 +635,7 @@ pattern_rules:
   # remote-control session (generic shapes; extend per tool family as needed).
   - id: remote-access-tools
     pattern: remote_access_tools
-    reason: "a remote-access tool installed or run: high from a user-writable folder or used with a control flag soon after it first appeared; installed on several hosts, one medium row"
+    reason: "a remote-access tool installed, run or only recorded (Amcache/Shimcache: medium, titled so): high when a process start or Prefetch shows it ran from a user-writable folder, or with a control flag argument soon after it first appeared; installed (or only recorded) on several hosts, one medium row"
     params: {control_flags: ["--control", "--connect", "--remote-control", "-control", "/control", "--plain"],
              recent_days: 30, fleet_hosts: 3}
 

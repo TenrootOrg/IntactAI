@@ -126,7 +126,9 @@ class FindingVerdictsFollow(unittest.TestCase):
         self.assertIn(correlate._fid("xhost", old_acct), g.findings[0].aliases)
         self.assertEqual({old_acct: new_acct}, g.entity_aliases)
 
-    def test_an_old_id_that_still_exists_stays_with_its_object(self):
+    def test_an_old_id_that_still_names_another_object_applies_to_neither(self):
+        # Night review: the current owner of an old id is not provably the object the
+        # verdict was given on -- both claim it, so it is a conflict, never moved.
         g = correlate.FusionGraph(case_id="c")
         for eid, legacy in (("account:domain:corp\\a", ["account:domain:corp.local\\a"]),
                             ("account:domain:corp.local\\a", None)):
@@ -134,7 +136,14 @@ class FindingVerdictsFollow(unittest.TestCase):
                                                attrs={"legacy_ids": legacy} if legacy else {}))
         correlate._legacy_aliases(g, {})
         self.assertEqual({}, g.entity_aliases)
-        self.assertEqual({}, g.alias_conflicts)
+        self.assertEqual({"account:domain:corp.local\\a": ["account:domain:corp.local\\a", "account:domain:corp\\a"]},
+                         g.alias_conflicts)
+
+    def test_an_id_only_its_own_object_claims_stays_with_it(self):
+        g = correlate.FusionGraph(case_id="c")
+        g.upsert(correlate._schema.Entity(id="account:domain:corp\\b", type="account", label="b", attrs={}))
+        correlate._legacy_aliases(g, {})
+        self.assertEqual(({}, {}), (g.entity_aliases, g.alias_conflicts))
 
 
 class AccountDecisionsFollow(unittest.TestCase):

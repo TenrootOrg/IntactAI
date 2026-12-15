@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import fnmatch
 import functools
+import hashlib
 import ipaddress
 import os
 import re
@@ -178,10 +179,28 @@ def no_content(details) -> bool:
     return bool(vals) and all(v in ("", "n/a", "-", "none", "null") for v in vals)
 
 
+# The collection agent's own install folder: only an administrator writes there.
+_AGENT_HOME = r"^c:\\program files(?: \(x86\))?\\velociraptor\\"
+_AGENT_BIN = re.compile(_AGENT_HOME + r"velociraptor[^\\]*\.exe$")
+_AGENT_TOOL = re.compile(_AGENT_HOME + r"tools\\[^\\]+$")
+
+
+def collection_provenance(details, proc) -> bool:
+    """The row's PARENT image is the installed collection agent, or its own image sits
+    in the agent's tools folder -- read from the parsed fields, never from a substring
+    of the whole Details. 2026-12-15 review: a Mimikatz command carrying an unused
+    "Program Files\\Velociraptor\\Tools\\" argument, and a parent named velociraptor.exe
+    in C:\\Users\\Public, were both lowered as "our own collection"."""
+    from .mappers import details as DET
+    pd = DET.parse_details(str(details or ""))
+    parent = norm_path(pd.get("parentproc") or pd.get("parentimage"))
+    return bool(_AGENT_BIN.match(parent) or _AGENT_TOOL.match(norm_path(proc or pd.get("proc"))))
+
+
 CHECKS = {"same_program": same_program, "installer_of_same_program": installer_of_same_program,
           "local_ip": local_ip, "random_label": random_label,
           "writes_own_settings": writes_own_settings, "no_content": no_content,
-          "fixed_pipe_name": fixed_pipe_name}
+          "fixed_pipe_name": fixed_pipe_name, "collection_provenance": collection_provenance}
 
 
 def pattern(name):
@@ -262,27 +281,55 @@ _ROW_ATTRS = frozenset(("details", "ev_proc", "ev_cmdline"))
 def _reads_row(w: dict) -> bool:
     used = (set(w.get("attr_words") or {}) | set(w.get("attr_regex") or {})
             | set(w.get("path_regex") or {}) | set(w.get("args") or [])
-            | ({"ev_cmdline"} if {"command_lacks", "command_shows"} & set(w) else set()))
+            | ({"ev_cmdline"} if _COMMAND_KEYS & set(w) else set()))
     return bool(used & _ROW_ATTRS)
+
+
+_COMMAND_KEYS = frozenset(("command_lacks", "command_shows", "command_is", "command_sha256"))
 
 
 _NO_VALUE = ("", "null", "-", "n/a", "none")
 
 
-def own_command(attrs) -> str:
-    """The command the row itself recorded: its command line, a PowerShell history line,
-    else what a PowerShell event logged (script block, pipeline payload/data, the host
-    application in its context); '' when it recorded none. A parent's command is not
-    the row's."""
+def own_text(attrs) -> tuple:
+    """(the command the row itself recorded, whether that text is whole). Its command
+    line (the mappers keep it uncut), a PowerShell history line, else what a PowerShell
+    event logged (script block, pipeline payload/data, the host application in its
+    context) read from Details -- NOT whole when the mapper cut the line or Details for
+    display, or the script block is one part of several (attrs["truncated"]). ('', True)
+    when it recorded none. A parent's command is not the row's."""
     from .mappers import details as DET
-    for v in (attrs.get("ev_cmdline"), attrs.get("command")):
-        if str(v or "").strip().lower() not in _NO_VALUE:
-            return str(v)
+    whole = not attrs.get("truncated")
+    if str(attrs.get("ev_cmdline") or "").strip().lower() not in _NO_VALUE:
+        return str(attrs["ev_cmdline"]), True
+    if str(attrs.get("command") or "").strip().lower() not in _NO_VALUE:
+        return str(attrs["command"]), whole
     pd = DET.parse_details(str(attrs.get("details") or ""))
     if str(pd.get("cmdline") or "").strip().lower() not in _NO_VALUE:
-        return str(pd["cmdline"])
+        return str(pd["cmdline"]), whole
     return " ".join(str(pd[k]) for k in ("scriptblock", "payload", "data", "contextinfo")
-                    if str(pd.get(k) or "").strip().lower() not in _NO_VALUE)
+                    if str(pd.get(k) or "").strip().lower() not in _NO_VALUE), whole
+
+
+def own_command(attrs) -> str:
+    return own_text(attrs)[0]
+
+
+# Text a "lacks" test cannot read back: cmd's %v:~n,m% / !v:~n,m! substrings, char
+# codes, -join/-bxor assembly. A command showing any of these never proves an absence.
+_UNREADABLE = re.compile(r"[%!][^%!\s]*:~|\[char\]\s*\d|\[char\[\]\]|-join\b|-bxor\b", re.I)
+# What cmd and PowerShell drop before running a word: carets, backticks, quotes, and
+# '+' joins of quoted pieces (del^ete, "dele"te, 'de'+'lete').
+_SPLICE = re.compile(r"['\"]\s*\+\s*['\"]")
+_ESCAPE = re.compile(r"[\^`'\"]")
+
+
+def _plain(cmd: str) -> str:
+    return _ESCAPE.sub("", _SPLICE.sub("", cmd))
+
+
+def _norm_sha256(cmd: str) -> str:
+    return hashlib.sha256(" ".join(cmd.lower().split()).encode()).hexdigest()
 
 
 def matches(rule: dict, e, art: str | None = None, rows=None) -> bool:
@@ -322,10 +369,23 @@ def _matches(w: dict, e, art, attrs) -> bool:
     # (`command_lacks`): a row with no command says nothing either way and never matches.
     # `command_shows`: what the rule fires on is in that text -- a text cut (the mapper
     # keeps 2,000 characters) before it may hold the claim further on, so it is unknown.
-    if "command_lacks" in w or "command_shows" in w:
-        cmd = own_command(attrs)
-        if not cmd or re.search(w.get("command_lacks") or "(?!)", cmd, re.I) \
-                or not re.search(w.get("command_shows") or "", cmd, re.I):
+    # 2026-12-15 review: a lowering never infers absence from text it cannot fully read
+    # -- a command cut for display, one part of a split script block, or obfuscated
+    # (del^ete, "dele"te, %x:~0,2%). `command_is`: the WHOLE command is a harmless shape
+    # (fullmatch). `command_sha256`: the whole command, whitespace-collapsed and lower
+    # case, is one of these known texts (a known fragment matched with anything appended).
+    if _COMMAND_KEYS & set(w):
+        cmd, whole = own_text(attrs)
+        if not cmd or not re.search(w.get("command_shows") or "", cmd, re.I):
+            return False
+        if (_COMMAND_KEYS - {"command_shows"}) & set(w) and not whole:
+            return False
+        if "command_lacks" in w and (_UNREADABLE.search(cmd) or re.search(w["command_lacks"], cmd, re.I)
+                                     or re.search(w["command_lacks"], _plain(cmd), re.I)):
+            return False
+        if "command_is" in w and (_UNREADABLE.search(cmd) or not re.fullmatch(w["command_is"], cmd.strip(), re.I)):
+            return False
+        if "command_sha256" in w and _norm_sha256(cmd) not in set(_words(w["command_sha256"])):
             return False
     if "check" in w:
         fn = CHECKS[w["check"]]                         # unknown name: KeyError -> skipped

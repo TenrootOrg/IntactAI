@@ -440,7 +440,10 @@ def _judged_row(r) -> dict:
     """The parts of one Hayabusa row the weighting catalogue reads."""
     raw = str(F.get(r, "Details", "Message", default=""))
     pd = DET.parse_details(raw)
-    return {"details": raw[:_EV_DETAILS_CAP], "ev_proc": DET.proc(pd), "ev_cmdline": DET.cmdline(pd)}
+    out = {"details": raw[:_EV_DETAILS_CAP], "ev_proc": DET.proc(pd), "ev_cmdline": DET.cmdline(pd)}
+    if len(raw) > _EV_DETAILS_CAP:
+        out["truncated"] = True       # a cut script block proves no absence (weighting.own_text)
+    return out
 
 
 def _fold_rows(sigs, sig_rows):
@@ -780,7 +783,8 @@ def _evtx_details(row) -> str:
     """An event-log rule row's own content as a Hayabusa-style Details string.
     DetectRaptor's Evtx rows stored only the rule name and a cut message, so no
     catalogue rule, content rule or baseline could ever read what they matched
-    (FIX D2). Never raises."""
+    (FIX D2). UNCUT: the caller cuts the display copy and parses fields from this one,
+    so a command past _EV_DETAILS_CAP keeps its tail. Never raises."""
     try:
         _, _, data = _win_event(row)
         out, seen = [], set()
@@ -793,9 +797,17 @@ def _evtx_details(row) -> str:
             out.append("Data: " + " ".join(" ".join(str(x).split()) for x in data["Data"] if x))
         if not out and row.get("Message"):
             out.append(f"Message: {' '.join(str(row['Message']).split())}")
-        return " \u00a6 ".join(out)[:_EV_DETAILS_CAP]
+        return " \u00a6 ".join(out)
     except Exception:                                   # noqa: BLE001
         return ""
+
+
+def _partial_script(row) -> bool:
+    """One part of a PowerShell script block Windows logged in several (MessageTotal > 1)."""
+    try:
+        return int(_win_event(row)[2].get("MessageTotal") or 1) > 1
+    except (TypeError, ValueError):
+        return False
 
 
 def _evtx_record_id(row, details) -> list:
@@ -1705,6 +1717,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      asset, run_id,
                                      loc, anomaly=an_ps, first=ps_ts, artifact=artifact,
                                      command=str(line)[:400],
+                                     truncated=len(str(line)) > 400 or None,   # weighting.own_text
                                      detection=str(_rule) if _rule else None,
                                      title=(f"PowerShell: {str(_rule)[:60]}" if _rule else None),
                                      # An ATT&CK-mapped rule reaches the timeline; the
@@ -2141,8 +2154,12 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     # grade and name decide, never keywords in the row -- score_row also
                     # read the rule's own Regex ("IEX|-W Hidden|...") as evidence.
                     _evlog = _detection_prefix(r, artifact) == "SIGMA: "
-                    _det_txt = _evtx_details(r) if _evlog else ""
-                    _det_pd = DET.parse_details(_det_txt) if _det_txt else {}
+                    # The command parsed from the WHOLE text, Details cut for display and
+                    # marked: a "lacks" rule read a cut command as "no deletion" (2026-12-15).
+                    _det_full = _evtx_details(r) if _evlog else ""
+                    _det_txt = _det_full[:_EV_DETAILS_CAP]
+                    _det_pd = DET.parse_details(_det_full) if _det_full else {}
+                    _det_cut = len(_det_full) > _EV_DETAILS_CAP or (_evlog and _partial_script(r))
                     ents.append(_ent(eid, "event", _label, asset, run_id,
                                      loc, anomaly=max(0 if _evlog else score_row(r),
                                                       _level_anomaly(crit) if crit else 0,
@@ -2150,7 +2167,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      first=ts, artifact=artifact,
                                      # Content for the catalogue, the content rules and
                                      # the baseline, read like a Hayabusa row (FIX D2).
-                                     details=_det_txt or None,
+                                     details=_det_txt or None, truncated=_det_cut or None,
                                      ev_cmdline=DET.cmdline(_det_pd), ev_proc=DET.proc(_det_pd),
                                      # PROMOTE ONLY WHAT THE RULE SET STANDS BEHIND.
                                      # The timeline renders FINDINGS, and a finding needs
@@ -2319,6 +2336,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                       channel=F.get(r, "Channel", default=None),
                       eid_num=F.get(r, "EID", "EventID", default=None),
                       details=raw_details[:_EV_DETAILS_CAP],
+                      truncated=len(raw_details) > _EV_DETAILS_CAP or None,     # weighting.own_text
                       ev_cmdline=DET.cmdline(pd), ev_proc=DET.proc(pd),
                       ev_pid=DET.pid(pd), ev_parentpid=DET.parentpid(pd),
                       ev_user=(f"{_edom}\\{_eusr}" if _edom and _eusr else _eusr),

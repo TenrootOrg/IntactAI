@@ -6156,8 +6156,11 @@ def rescan(case_id, cfg=None, trigger=None) -> dict:
 # AUTO (non-human) links are recomputed each fuse; a stored human decision always wins.
 
 def _identity_decisions(d) -> dict:
-    """Stored analyst decisions keyed by stable link id (confirm/decline + manual)."""
-    return {r["id"]: r for r in (d.get("identity_links") or []) if isinstance(r, dict) and r.get("id")}
+    """Stored analyst decisions keyed by stable link id (confirm/decline + manual). One
+    marked `needs_review` (_carry_decisions: its id is now claimed by several objects)
+    applies to none until the analyst decides again."""
+    return {r["id"]: r for r in (d.get("identity_links") or [])
+            if isinstance(r, dict) and r.get("id") and not r.get("needs_review")}
 
 
 def _apply_identity_links(g, d, log=None) -> None:
@@ -6341,7 +6344,7 @@ def _identity_verdict_for(records, account_ids):
     """The latest analyst verdict on a person, matched by ACCOUNT, not by card key:
     the key is a union-find root that can change when accounts are merged."""
     ids = set(account_ids or [])
-    hit = [r for r in (records or []) if ids & set(r.get("accounts") or [])]
+    hit = [r for r in (records or []) if ids & set(r.get("accounts") or []) and not r.get("needs_review")]
     return hit[-1] if hit else None
 
 
