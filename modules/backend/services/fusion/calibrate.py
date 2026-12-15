@@ -15,6 +15,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+from datetime import datetime, timezone
 
 from . import correlate, store, severity as sev
 from .mappers import map_agentic
@@ -37,13 +38,36 @@ def load_labels() -> dict:
 # _findings_floor; read from production so the two cannot drift apart.
 CASE_MIN_SEVERITY = inspect.signature(store.create_case).parameters["min_severity"].default
 
+# The fixtures carry no collection time, so every fuse is pinned to one fixed instant
+# (later than any fixture row): it stamps undated current-state rows the way a run's
+# created_at does in production, and anchors the default case window. Fixed, not
+# now(), so a score never drifts with the wall clock.
+CAL_REF = datetime(2026, 12, 1, tzinfo=timezone.utc)
+
+
+def _case_window(window):
+    """The fuse bound a new case uses: an auto window is [created-10y, open end]
+    (store._default_window, then store._fuse_bound); a fixture window that leaves a
+    bound blank gets the same default filled in."""
+    dw = store._default_window(CAL_REF)
+    tw = dict(window or {})
+    auto = not (tw.get("start") or tw.get("end"))
+    if not tw.get("start"):
+        tw["start"] = dw["start"]
+    if auto:
+        tw["end"] = None
+    elif not tw.get("end"):
+        tw["end"] = dw["end"]
+    return tw
+
 
 def _contribution(fx: dict):
     # Same ingest as every production Velociraptor path: the artifact allowlist and the
     # source relabel. Without the allowlist, attack2's netstat, services and scheduled-task
     # rows were scored here although a case never fuses them.
     ents, rels = map_agentic(store._filter_supported(fx["collected_data"]), run_id=fx["run_id"],
-                             hostnames={fx["client_id"]: fx["hostname"]})
+                             hostnames={fx["client_id"]: fx["hostname"]},
+                             collected_at=CAL_REF.strftime("%Y-%m-%dT%H:%M:%S"))
     store._relabel_source(ents, rels, "agentic", "velociraptor")
     return ents, rels
 
@@ -60,7 +84,7 @@ def fuse(name: str, *, baseline=None, window=None):
     raised inside assemble and then scored a different, unfiltered fuse.)"""
     fx = load_fixture(name)
     return correlate.assemble(name, [_contribution(fx)], [fx["run_id"]],
-                              baseline=baseline, window=window,
+                              baseline=baseline, window=_case_window(window),
                               min_severity=CASE_MIN_SEVERITY)
 
 
@@ -73,6 +97,9 @@ def _matches(finding, spec) -> bool:
 
 def score(graph, label: dict) -> dict:
     """Finding-level precision/recall against a label.
+    Read P as "no forbidden finding fired", not as true precision: unlabelled findings
+    on an attack fixture are not counted against it. The clean fixture with no baseline
+    (every medium+ finding there is a false positive) is the real false-positive number.
     - recall: fraction of expected_findings present.
     - FP sources: any finding matching must_not_fire_titles at medium or above
       (a baseline-lowered low row is shown, not alarmed on), OR (when expected is
@@ -120,7 +147,7 @@ def evaluate(verbose=True, *, with_baseline=True) -> dict:
     if verbose and out:
         macro_f1 = sum(s["f1"] for s in out.values()) / len(out)
         print(f"--- macro-F1 = {round(macro_f1, 3)} "
-              f"(target: clean P=1.0, attack R=1.0) ---")
+              f"(target: clean P=1.0, attack R=1.0; P counts only forbidden findings) ---")
     return out
 
 
@@ -135,18 +162,24 @@ def sweep(titles_grid=(2, 3, 4, 5), techniques_grid=(2, 3)) -> list:
             for ta in techniques_grid:
                 correlate.COORD_MIN_TITLES, correlate.COORD_MIN_TECHNIQUES = mt, ta
                 res = evaluate(verbose=False)
+                raw = evaluate(verbose=False, with_baseline=False)
                 macro = sum(s["f1"] for s in res.values()) / max(len(res), 1)
                 clean_fp = res.get("clean", {}).get("fp", 0)
+                clean_fp_new = raw.get("clean", {}).get("fp", 0)
                 attack_r = res.get("attack", {}).get("recall", 0)
                 rows.append({"min_titles": mt, "min_techniques": ta, "macro_f1": round(macro, 3),
-                             "clean_fp": clean_fp, "attack_recall": attack_r})
+                             "clean_fp": clean_fp, "clean_fp_new_case": clean_fp_new,
+                             "attack_recall": attack_r})
     finally:
         correlate.COORD_MIN_TITLES, correlate.COORD_MIN_TECHNIQUES = saved
     rows.sort(key=lambda r: (-r["macro_f1"], r["clean_fp"], -r["min_titles"]))
-    print("min_titles min_techniques macro_f1 clean_fp attack_recall")
+    # clean_fp_new_case: the same thresholds on a new case (no baseline), so a threshold
+    # is never chosen because a baseline hid the noise an analyst would meet.
+    print("min_titles min_techniques macro_f1 clean_fp clean_fp_new_case attack_recall")
     for r in rows:
         print(f"    {r['min_titles']:>2}        {r['min_techniques']:>2}        "
-              f"{r['macro_f1']:>5}     {r['clean_fp']:>2}        {r['attack_recall']}")
+              f"{r['macro_f1']:>5}     {r['clean_fp']:>2}        {r['clean_fp_new_case']:>3}"
+              f"               {r['attack_recall']}")
     return rows
 
 
