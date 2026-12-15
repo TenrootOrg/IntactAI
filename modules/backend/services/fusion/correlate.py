@@ -3038,7 +3038,10 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
     # ONE SERVICE INSTALL, ONE ROW. Windows logs an install twice -- System 7045 and
     # Security 4697, two records with ids of their own -- and each fired its own high
     # rule: 124 high rows for 62 installs on a real case. The same host, service and
-    # path within SVC_PAIR_SECONDS is one install.
+    # path within SVC_PAIR_SECONDS is one install: two rows pair when each is the other's
+    # one NEAREST row of the other log (a tie is ambiguous: a duplicate row is safer than a
+    # hidden install). A time-ordered window, not every earlier install of the service
+    # (quadratic, 2026-12-15 review).
     from .mappers import details as DET
     svc_seen: dict = {}
     for f in fs_all:
@@ -3048,10 +3051,22 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
             if et not in _SVC_INSTALL or not pd.get("svc") or not when[f.id]:
                 continue
             k = (grouping[f.id], pd["svc"].lower(), keys.norm_path(pd.get("path")))
-            for t2, other, et2 in svc_seen.get(k, ()):
-                if et2 != et and abs((when[f.id] - t2).total_seconds()) <= SVC_PAIR_SECONDS:
-                    union(other, f.id)
             svc_seen.setdefault(k, []).append((when[f.id], f.id, et))
+    pair = datetime.timedelta(seconds=SVC_PAIR_SECONDS)
+    nearest: dict = {}                    # row -> the one nearest row of the other log
+    for xs in svc_seen.values():
+        xs.sort(key=lambda x: x[0])
+        for t, fid, et in xs:
+            lo = bisect.bisect_left(xs, t - pair, key=lambda x: x[0])
+            hi = bisect.bisect_right(xs, t + pair, key=lambda x: x[0])
+            near = [(abs((t2 - t).total_seconds()), o) for t2, o, et2 in xs[lo:hi] if et2 != et]
+            d0 = min(near)[0] if near else None
+            best = [o for d, o in near if d == d0]
+            if len({root(o) for o in best}) == 1:
+                nearest[fid] = (root(fid), root(best[0]), best)
+    for fid, (mine, r, partners) in nearest.items():
+        if any(nearest.get(o, (None, None))[1] == mine for o in partners):
+            union(r, fid)
 
     rkey = {f.id: {(e.attrs or {}).get("record_key") for e in _first_events(g, f)} - {None}
             for f in fs_all}
@@ -3141,7 +3156,7 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
             severity=top.severity, confidence="high",
             summary=f"{len(fs)} detections matched the same event at {second}Z on {host}: "
                     + "; ".join(rules) + ".",
-            entity_ids=ents[:50], asset_ids=[asset_id],
+            entity_ids=ents, asset_ids=[asset_id],
             sources=sorted({s for f in fs for s in f.sources}),
             evidence=[x for f in fs for x in f.evidence[:1]], mitre=mitre,
             # the row sits at its FIRST occurrence, like every other row — not at
@@ -3232,8 +3247,26 @@ def _series_start(starts: dict, g: FusionGraph, rows) -> "datetime.datetime | No
                 if ch in chans and title not in own), default=None)
 
 
+def _harmful(evs) -> str:
+    """What a routine's command does that being there from the start cannot make benign
+    (the content rules' own tests), else ''."""
+    from . import rules_detections as RD
+    for e in evs:
+        if RD.cred_dump_hits(e):
+            return "dumps credentials"
+        d = RD.download_exec(e)
+        if d and d[2]:
+            return "downloads and runs code"
+        if any(not sel for _k, _c, sel in RD.recovery_hits(e)):
+            return "inhibits system recovery"
+        if any(RD._expand(t) for t in RD._texts(e)):
+            return "runs an encoded command"
+    return ""
+
+
 def _start_of(g: FusionGraph):
-    """_series_start over the graph, its index built on first use."""
+    """start(rows) -> (_series_start over the graph, what the rows' command does that is
+    harmful or ''), the log index built on first use."""
     memo: list = []
 
     def start(rows):
@@ -3241,24 +3274,36 @@ def _start_of(g: FusionGraph):
         try:
             if not memo:
                 memo.append(_log_starts(g))
-            return _series_start(memo[0], g, rows)
+            t = _series_start(memo[0], g, rows)
+            return t, (_harmful([g.entities[i] for f in rows for i in f.entity_ids or []
+                                 if i in g.entities]) if t else "")
         except Exception:                                     # noqa: BLE001
-            return None
+            return None, ""
     return start
 
 
 def _judge_routine(t0, start, per, severity, lowered_by):
-    """(severity, lowered_by, sentence) for a routine whose first run is `t0`."""
-    if start is None:
+    """(severity, lowered_by, sentence) for a routine whose first run is `t0`; `start` is
+    _start_of's (log start, harm), or None."""
+    start, harm = start or (None, "")
+    # The "start" is the first OTHER row in that log, not a verified boundary: one dated
+    # after the routine's first run (a negative gap passed the test) says nothing, and an
+    # attacker's daily task was lowered with a false date (2026-12-15 night reviews).
+    if start is None or start >= t0:
         return severity, lowered_by, ""
     if t0 - start <= ROUTINE_FROM_START[per]:
         if severity not in ("high", "medium"):
             return severity, lowered_by, ""
+        # Early presence is not innocence: only a generic routine is lowered for it.
+        if harm:
+            return severity, lowered_by, (
+                f" It runs from the start of this host's logs ({start:%Y-%m-%d}), but its command "
+                f"{harm}: being there early does not make that benign, so it keeps its severity.")
         to = "medium" if severity == "high" else "low"
         return to, {"rule": "routine-from-log-start", "from": severity,
                     "reason": "a routine present from the start of this host's logs"}, (
-            f" It runs from the start of this host's logs ({start:%Y-%m-%d}): an established "
-            f"routine, lowered from {severity}.")
+            f" It runs from the start of this host's logs ({start:%Y-%m-%d}), or is older than "
+            f"them: an established routine, lowered from {severity}.")
     return severity, lowered_by, (
         f" It started on {t0:%Y-%m-%d}, {(t0 - start).days} day(s) after this host's logs begin: "
         f"a routine that starts mid-way is how new persistence looks, so it keeps its severity.")
@@ -3328,7 +3373,7 @@ def _fold_routines(groups: dict, name_of, host_of, start_of=None) -> tuple:
                          f"{tod} UTC for {len(routine)} {unit} ({first.ts} → {latest}), up to "
                          f"{per_run} hit(s) each time — a routine, such as a scheduled task or "
                          f"service. Runs that broke the routine are separate rows." + r_note),
-                entity_ids=ents[:50], asset_ids=list(first.asset_ids), sources=first.sources,
+                entity_ids=ents, asset_ids=list(first.asset_ids), sources=first.sources,
                 evidence=[x for f in routine[:3] for x in f.evidence[:1]], mitre=first.mitre,
                 ts=first.ts, kind=first.kind,
                 occ_count=sum(int(f.occ_count or 1) for f in routine), occ_latest=latest,
@@ -3447,7 +3492,7 @@ def _fold_maintenance(g: FusionGraph, params: dict | None = None) -> int:
                      f"itself, such as an agent or service updater. Lowered from "
                      f"{max(same, key=lambda f: sev.rank(f.severity)).severity}; an episode "
                      f"about a different object stays its own row."),
-            entity_ids=ents[:50], asset_ids=list(same[0].asset_ids), sources=same[0].sources,
+            entity_ids=ents, asset_ids=list(same[0].asset_ids), sources=same[0].sources,
             evidence=[x for f in same[:3] for x in f.evidence[:1]], mitre=same[0].mitre,
             ts=same[0].ts, kind=same[0].kind, occ_count=hits, occ_latest=latest,
             aliases=[x for f in same for x in f.ids() + _part_ids(f) if x != same[0].id],
@@ -3503,16 +3548,27 @@ _USER_DIR = re.compile(r"(?i)([\\/]users[\\/])[^\\/]+")
 _GUID = re.compile(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 
 
-# A short quoted literal -- a domain, a user, an empty value -- with no command in it.
-_QUOTED_WORD = re.compile(r"""(["'])[\w.@-]*\1""")
 _SID = re.compile(r"(?i)\bS-1-[\d-]+")
+# NAMES KEEP THEIR DIGITS: an address, and a word that starts with a letter on its own (an
+# account "svc01", a group) -- detail_sig blanks every digit run, so "198.51.100.7" and
+# "203.0.113.9" were one object. Numbers in paths, pure numbers (PIDs, times, builds) and
+# hex ids still vary per run and are blanked, and so is a SID in a command: there it is a
+# user's registry hive (HKU\<SID>\...), per user like the profile folder (one script on a
+# real case held 23 of them).
+# shortcut: a numbered server inside a path (\\srv01\share) still loses its digits; read
+# UNC hosts separately if a routine ever hides a change of server that way.
+_NAME = re.compile(r"(?i)(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])"
+                   r"|(?<![\w.\\/:-])(?![0-9a-f]+\b|s-1-)[a-z][\w$@-]*\d[\w$@-]*(?![\w.\\/:])")
 
 
 def _routine_object(e):
     """A detection row's object -- its command, else its image and target, else the
-    service or group change it logged -- with numbers, ids, the user-profile folder, the
-    host's own name and short quoted values blanked, so the same script on 40 hosts is
-    one object. None when the row says nothing (it is never judged)."""
+    service or group change it logged -- with what varies per run blanked (the host's own
+    name, GUIDs, the user-profile folder, numbers in paths and PIDs), so the same script on
+    40 hosts is one object. Arguments stay: blanking short quoted values made `... "helpdesk"
+    /add` and `... "backdoor" /add` one object, and a one-day change of account inside a
+    60-day routine was folded into it, low (2026-12-15 night reviews). None when the row
+    says nothing (it is never judged)."""
     from .mappers import details as DET
     a = e.attrs or {}
     pd = DET.parse_details(str(a.get("details") or ""))
@@ -3530,15 +3586,18 @@ def _routine_object(e):
                        if x)
     if not txt.strip():
         return None
-    # The host's own name (\\HOST\, HOST$) made the same event on 60 hosts 60 objects,
-    # and `DomainList ""` vs `DomainList "corp"` two. A quoted COMMAND is never blanked.
+    # The host's own name (\\HOST\, HOST$) made the same event on 60 hosts 60 objects, and
+    # an agent setting `DomainList ""` on some hosts and the host's own domain on others two
+    # (a real case): the host's own domain, quoted, is that empty value. Other values stay.
     for h in {str(a.get(k) or "").lower() for k in ("recorded_host", "logged_host")} - {""}:
+        if "." in h:
+            txt = re.sub(rf"""(?i)(["']){re.escape(h.split(".", 1)[1])}\1""", r"\1\1", txt)
         for n in {h, h.split(".")[0]}:
             txt = re.sub(rf"(?i)(?<![\w-]){re.escape(n)}(?![\w-])", "#host", txt)
-    txt = _QUOTED_WORD.sub(r"\1#\1", txt)
     # A per-run GUID script name (...\Temp\<guid>.ps1) is one script; detail_sig blanks
     # only runs holding a digit, and a GUID segment like "feed" holds none.
-    return keys.detail_sig(_GUID.sub("#", _USER_DIR.sub(r"\1*", txt)))
+    txt = _GUID.sub("#", _USER_DIR.sub(r"\1*", txt))
+    return keys.detail_sig(_NAME.sub(lambda m: m.group().translate(_DIGIT_LETTERS), txt))
 
 
 _DIGIT_LETTERS = str.maketrans("0123456789", "ghijklmnop")
@@ -3656,6 +3715,8 @@ def _routine_on_host(g: FusionGraph, params: dict | None = None) -> int:
                 r_by = dict(r_by, rule="routine-on-host")
         host = first.title.rsplit(" on ", 1)[1] if " on " in first.title else ""
         hits = sum(int(f.occ_count or 1) for f in rows)
+        # EVERY member event, here and in each fold: a cap of 50 left an attack event that
+        # was folded into a routine in no row at all (2026-12-15 review).
         ents: list = []
         for f in rows:
             ents += [e for e in f.entity_ids if e not in ents]
@@ -3667,7 +3728,7 @@ def _routine_on_host(g: FusionGraph, params: dict | None = None) -> int:
                      f"{first.ts} and {latest}, each time about the same object -- a routine on this "
                      f"host, such as an agent's script or a scheduled task, folded into one row. A run "
                      f"about another object stays its own row." + note),
-            entity_ids=ents[:50], asset_ids=[asset], sources=first.sources,
+            entity_ids=ents, asset_ids=[asset], sources=first.sources,
             evidence=[x for f in rows[:3] for x in f.evidence[:1]], mitre=first.mitre,
             ts=first.ts, kind=first.kind, occ_count=hits, occ_latest=latest,
             aliases=[x for f in rows for x in f.ids() + _part_ids(f) if x != first.id],
@@ -3897,11 +3958,24 @@ def _proc_start(e):
     return t.replace(microsecond=0), proc, " ".join(str(a.get("ev_cmdline") or pd.get("cmdline") or "").lower().split())
 
 
-def _twin(index: dict, asset, ps):
-    """What `index` holds for the same process start on `asset`: the same second and image,
-    and the same command line when both rows logged one. None when nothing matches."""
-    for cmd, val in index.get((asset,) + ps[:2], ()):
-        if not cmd or not ps[2] or cmd == ps[2]:
+def _proc_ids(e) -> tuple:
+    """(Windows record ids, the detector's own record key, PID) of a process-start row."""
+    a = e.attrs or {}
+    return frozenset(a.get("win_ids") or ()), a.get("record_key"), a.get("ev_pid")
+
+
+def _twin(index: dict, asset, ps, ids):
+    """What `index` holds for the same process start on `asset`, else None. Windows decides
+    first: other record ids, record key or PID are another process, the same record id is
+    this one. Only without them do the second, image and command line decide -- and a
+    missing command line is unknown, not a match: a 4688 with none hid a different record
+    in the same second, a download (2026-12-15 night reviews). An equal record key is no
+    proof: it hashes the content with its digits blanked."""
+    w, rk, pid = ids
+    for cmd, val, (w2, rk2, pid2) in index.get((asset,) + ps[:2], ()):
+        if (w and w2 and not w & w2) or (rk and rk2 and rk != rk2) or (pid and pid2 and pid != pid2):
+            continue
+        if (w & w2) or (cmd and cmd == ps[2]):
             return val
     return None
 
@@ -3963,7 +4037,7 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
                         shown_at.setdefault((a,) + _event_type(e), []).append(
                             (t, (e.attrs or {}).get("record_key"), ps[1] if ps else None))
                 for a in _assets_of(e) if ps else ():
-                    shown_ps.setdefault((a,) + ps[:2], []).append((ps[2], True))
+                    shown_ps.setdefault((a,) + ps[:2], []).append((ps[2], True, _proc_ids(e)))
     for xs in shown_at.values():          # time order: _shown_same_moment bisects it
         xs.sort(key=lambda x: x[0])
     starts: dict = {}                     # (asset, image) -> detected process starts
@@ -3992,17 +4066,18 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
         ps = _proc_start(e)
         # ONE RECORD, ONE ROW: the same process start seen by two detectors (Hayabusa and
         # DetectRaptor read the same 4688) was two rows -- 1,300 records on a real case.
-        if ps and any(_twin(shown_ps, a, ps) for a in _assets_of(e)):
+        pids = _proc_ids(e)
+        if ps and any(_twin(shown_ps, a, ps, pids) for a in _assets_of(e)):
             continue
         title = e.attrs.get("title") or e.label
         for a in _assets_of(e) or ["?"]:
             gk = (a, title, e.attrs.get("logged_host") or "")
-            other = _twin(lone_ps, a, ps) if ps else None
+            other = _twin(lone_ps, a, ps, pids) if ps else None
             if other and other[1] != title:
                 gk = other
                 twins.add(e.id)
             elif ps:
-                lone_ps.setdefault((a,) + ps[:2], []).append((ps[2], gk))
+                lone_ps.setdefault((a,) + ps[:2], []).append((ps[2], gk, pids))
             groups.setdefault(gk, []).append(e)
     for (asset_id, title, logged), all_evs in groups.items():
         host = _host_label(g, asset_id) + (f" (logged as {logged})" if logged else "")
@@ -4358,7 +4433,7 @@ def _fold_fleet_bursts(g: FusionGraph, made: list) -> None:
                          f"{span} ({names}): one push to many machines -- a management or deployment "
                          f"script, or one actor's. Each host's burst is a part of this row. "
                          f"Detections: {', '.join(comp[:8])}" + ("…" if len(comp) > 8 else "") + "."),
-                entity_ids=ents[:50], asset_ids=hosts,
+                entity_ids=ents, asset_ids=hosts,
                 sources=sorted({x for f in cl for x in f.sources}),
                 evidence=[x for f in cl[:3] for x in f.evidence[:1]],
                 mitre=sorted({m for f in cl for m in f.mitre or []}), ts=cl[0].ts, kind="derived",
@@ -4380,13 +4455,15 @@ def _rejudge_bursts(g: FusionGraph) -> None:
     """A burst is high only while a high detection in its span is still high AFTER the
     weighting pass. Bursts are judged before it, so a row the fleet-routine pattern
     lowers seconds later -- an RMM agent's nightly script -- kept 883 of 1,126 high bursts
-    high on a real 69-host case. A member that is high itself, or a high row that is
-    neither lowered nor a routine, keeps it high. Only ever lowers, high -> medium."""
+    high on a real 69-host case. A member that is high itself, or a high row that was not
+    lowered, keeps it high -- a recurring row too: one kept high because it started mid-way
+    (new persistence) is still high (2026-12-15 night reviews). Only ever lowers,
+    high -> medium."""
     table = getattr(g, "_burst_hot", None) or {}
     if not table:
         return
     live = {i for f in g.findings if sev.at_least(f.severity, "high") and not f.lowered_by
-            and not f.recurring and not f.title.startswith(("Burst of", "Burst — "))
+            and not f.title.startswith(("Burst of", "Burst — "))
             for i in f.entity_ids or []}
 
     def still(bid):

@@ -7281,7 +7281,9 @@ def get_finding_detail(case_id, finding_id) -> dict | None:
         return out
 
     occ = []
-    for eid in ((part.get("entity_ids") or []) if part else (f.entity_ids or [])):
+    # A folded routine keeps every member event (thousands on a big case); the panel shows
+    # the first 200 and says so through shown_occurrences.
+    for eid in ((part.get("entity_ids") or []) if part else (f.entity_ids or []))[:200]:
         e = g.entities.get(eid)
         if not e:
             continue
