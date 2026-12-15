@@ -2150,6 +2150,11 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
         rules_detections.derive(g, baseline=baseline, window=window)
     except Exception:                                         # noqa: BLE001
         traceback.print_exc()
+    try:
+        from . import rules_identity        # logon rules (rules audit batch 5)
+        rules_identity.derive(g, baseline=baseline, window=window)
+    except Exception:                                         # noqa: BLE001
+        traceback.print_exc()
 
 
 # How far apart two detectors may time the SAME event when neither carries an id

@@ -33,7 +33,7 @@ _EV_DETAILS_CAP = 2000
 _SUID_SHELL = re.compile(r"^(?:bash|sh|dash|zsh|ksh|python[0-9.]*|perl|ruby|find|vim?|env|awk|nmap"
                          r"|less|more|cp|tar)$")
 
-# "." and "-" are how a log writes "this machine" (.\andrei on two hosts is two local
+# "." and "-" are how a log writes "this machine" (.\user1 on two hosts is two local
 # accounts, not one global one); NT SERVICE / IIS APPPOOL / NT VIRTUAL MACHINE are
 # per-host virtual accounts.
 _LOCAL_DOMAINS = {"", ".", "-", "nt authority", "nt service", "nt virtual machine", "iis apppool",
@@ -424,6 +424,39 @@ def _det_locator(src_artifact) -> str:
     return f"{src_artifact or 'detection'}/details"
 
 
+# Logon groups kept per (account, host) edge. A DC can see one account from hundreds
+# of workstations; the rules need the failures and their sources, not every one.
+_LOGON_RECS_MAX = 300
+
+
+def _keep_logon(store: dict, key, rec: dict) -> dict:
+    """Every logon group of one account on one host, as `{"logons": [...]}` for the
+    FIRST edge of that key and {} after. relate() keeps one edge per (account, host,
+    kind) with the LAST row's attrs, so "five accounts failed from one address, then
+    one got in" was invisible (rules_identity reads this list). The list is shared and
+    keeps growing after the first edge is emitted; rows identical but for count/time
+    are summed (SSH logs one row per attempt).
+    shortcut: a second collection of the same host replaces the first one's list
+    (relate overwrites attrs); merge them there if re-collections lose logons."""
+    rec = {k: v for k, v in rec.items() if v not in (None, "", "-")}
+    out = {}
+    if key not in store:
+        store[key] = ([], {})
+        out = {"logons": store[key][0]}
+    lst, index = store[key]
+    same = tuple(sorted((k, str(v)) for k, v in rec.items() if k not in ("n", "first", "last")))
+    cur = index.get(same)
+    if cur is not None:
+        cur["n"] = cur.get("n", 1) + rec.get("n", 1)
+        for k, pick in (("first", min), ("last", max)):
+            if rec.get(k):
+                cur[k] = pick(cur[k], rec[k]) if cur.get(k) else rec[k]
+    elif len(lst) < _LOGON_RECS_MAX:
+        lst.append(rec)
+        index[same] = rec
+    return out
+
+
 def _ent(eid, etype, label, asset, run_id, locator, *, anomaly=0, first=None,
          flags=None, **attrs):
     a = {"_assets": [asset]}
@@ -802,6 +835,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
     _disk_rows: dict = {}          # artifact -> raw_results.Rows, to read example rows back
     hosts_ents: dict = {}   # (asset, kind) -> the one hosts-file entity for that host
     thor_ents: dict = {}    # (asset, rule) -> the one THOR entity for that host and rule
+    logon_recs: dict = {}   # (account, asset) -> (logon groups, index) (_keep_logon)
 
     for artifact, rows in (collected_data or {}).items():
         an = artifact.lower()
@@ -1148,10 +1182,22 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     if aeid:
                         ents.append(_ent(aeid, "account", (u or str(uname)), asset, run_id, loc,
                                          first=ts, user=u, artifact=artifact))
-                        if res == "accepted":
-                            rels.append(Relationship(aeid, asset, "authenticated", sources=[MODULE], ts=ts,
-                                        attrs={"src_ip": ip, "result": res,
-                                               "method": F.get(r, "Method", default=None)}))
+                        meth = F.get(r, "Method", default=None)
+                        # Failures get their own edge kind (never "authenticated": a failed
+                        # attempt is not use of the account) so a brute force that ends in an
+                        # accepted login can be told apart (rules_identity). One failed_logon
+                        # edge per account and host: a 100k-attempt brute force is one edge
+                        # whose logon list counts it.
+                        if res == "accepted" or res in ("failed", "invalid", "failure"):
+                            kind = "authenticated" if res == "accepted" else "failed_logon"
+                            kept = _keep_logon(logon_recs, (aeid, asset), {
+                                "result": res, "src_ip": ip, "method": meth, "n": 1,
+                                "first": keys.norm_ts(ts), "last": keys.norm_ts(ts)})
+                            if kind == "authenticated" or kept or (aeid, asset, kind) not in logon_recs:
+                                logon_recs[(aeid, asset, kind)] = None
+                                rels.append(Relationship(aeid, asset, kind, sources=[MODULE], ts=ts,
+                                                         attrs={"src_ip": ip, "result": res,
+                                                                "method": meth, **kept}))
                     if ip and keys.classify_indicator(ip) == "ip":
                         iid = keys.ioc_id("ip", ip)
                         ents.append(_ent(iid, "ioc", str(ip), asset, run_id, loc,
@@ -1330,6 +1376,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             acct.attrs["_assets"] = []
                         ents.append(acct)
                         if _eid not in keys.LOGOFF_EIDS:
+                            # The logon list (rules_identity) rides on the FIRST edge of
+                            # this account+host, whichever kind it is: both kinds are read.
                             rels.append(Relationship(
                                 aeid, asset, "failed_logon" if _failed else "authenticated",
                                 sources=[MODULE], ts=ts,
@@ -1339,7 +1387,15 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                        "auth_package": F.get(r, *F.AUTH_PKG, default=None),
                                        "logon_process": F.get(r, *F.LOGON_PROC, default=None),
                                        "event_id": F.get(r, *F.EVENT_ID, default=None),
-                                       "dest_host": F.get(r, "DestinationHost", default=None)}))
+                                       "dest_host": F.get(r, "DestinationHost", default=None),
+                                       **_keep_logon(logon_recs, (aeid, asset), {
+                                           "event_id": F.get(r, *F.EVENT_ID, default=None),
+                                           "logon_type": F.get(r, "LogonType", default=None),
+                                           "src_ip": F.get(r, *F.IP_ADDR, default=None),
+                                           "workstation": F.get(r, *F.WORKSTATION, default=None),
+                                           "auth_package": F.get(r, *F.AUTH_PKG, default=None),
+                                           "n": n_logons, "first": keys.norm_ts(ts),
+                                           "last": keys.norm_ts(last or ts)})}))
 
                 # ---- Kerberos tickets -> suspicious-TGT event/finding ---------
                 elif "kerberos" in an or "goldenticket" in an:
