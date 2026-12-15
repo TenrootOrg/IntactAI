@@ -16,13 +16,17 @@
 #   when: artifact (glob, any of), type (any of), flags_any, attr_words {attr: [words]},
 #         attr_regex {attr: regex}, path_regex {attr: regex on the path in one spelling:
 #         lower case, \\?\ and \Device\HarddiskVolumeN\ and %SystemRoot% as c:\...},
-#         check (weighting.CHECKS) + args [attr, ...]
+#         check (weighting.CHECKS) + args [attr, ...],
+#         command_lacks (regex NOT found in the command the row itself recorded --
+#         ev_cmdline, a history line or the script block; a row with none never matches),
+#         command_shows (regex that must be found in that same command)
 #   A rule that reads a row's content (details, ev_proc, ev_cmdline) lowers a folded
 #   Hayabusa episode only when it matches EVERY distinct row in it.
 #   Lowered below medium is not gone: the row is kept and listed under a
 #   "Lowered by rule <id>" row (correlate._lowered_rows).
 #   then: anomaly (score; >=100 critical, >=20 high, >=10 medium, >=1 low, 0 info)
-#         or severity; add_flags; remove_flags
+#         or severity, or step_down (one level below the row's own); add_flags;
+#         remove_flags; title_suffix (appended to the row's title)
 # Origin of the first rules: 2026-10-07, a real two-server admin case where 133 of
 # 148 findings were HIGH and the report called an agent updater a backdoor.
 
@@ -424,7 +428,177 @@ entity_rules:
          attrs: {title: "AppX Located in Uncommon Directory Added to Deployment Pipeline"}, expect: low}
       - {type: event, flags: [sigma], anomaly: 15, attrs: {title: "AppX Package Installation From Suspicious Location"}, expect: medium}
 
+  # ---- the rule's NAME claims more than the row's own command shows -------------
+  # Origin 2026-12-15, a 69-host case: 6,487 "Delete Volume Shadow Copies" rows were
+  # backups CREATING copies (the rule fires on any vssadmin/bcdedit), 288 "Mimikatz"
+  # rows were a C# Add-Type helper, "Base64" a Get-MgUser line, "Eventlog Clearing" a
+  # log being ENABLED. The detection stays, one step lower, and its title says what the
+  # command lacks. A row with no command, or whose command holds the claim, keeps both.
+  - id: claim-shadow-deletion-not-in-command
+    reason: "the rule is named for deleting shadow copies; the command it matched deletes, resizes or disables nothing"
+    when: {type: [event], flags_any: [sigma, detection],
+           attr_words: {title: [delete volume shadow, shadow copies deletion, shadow copy deletion]},
+           command_lacks: 'delete|resize|shrink|recoveryenabled|bootstatuspolicy|wbadmin|catalog|remove-|shadowcopy|win32_shadow'}
+    then: {step_down: true, title_suffix: " (no deletion in the command)"}
+    examples:
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1490-Delete Volume Shadow Copies", ev_cmdline: '"C:\Windows\system32\vssadmin.exe" Create Shadow /AutoRetry=15 /For=\\?\Volume{0e0e0e0e-1111-2222-3333-444455556666}\'},
+         expect: low, expect_title: "T1490-Delete Volume Shadow Copies (no deletion in the command)"}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Shadow Copies Deletion Using Operating Systems Utilities", details: 'Cmdline: vssadmin.exe list shadows ¦ Proc: C:\Windows\System32\vssadmin.exe'},
+         expect: medium}
+      # the real deletions keep their title and severity
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1490-Delete Volume Shadow Copies", ev_cmdline: 'vssadmin.exe delete shadows /all /quiet'}, expect: medium,
+         expect_title: "T1490-Delete Volume Shadow Copies"}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Shadow Copies Deletion Using Operating Systems Utilities", ev_cmdline: 'vssadmin resize shadowstorage /for=C: /on=C: /maxsize=401MB'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Shadow Copies Deletion Using Operating Systems Utilities", ev_cmdline: 'wmic shadowcopy delete /nointeractive'}, expect: high}
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1490-Delete Volume Shadow Copies", ev_cmdline: 'bcdedit /set {default} recoveryenabled No'}, expect: medium}
+      # no command recorded: nothing contradicts the name
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1490-Delete Volume Shadow Copies", details: 'Proc: C:\Windows\System32\vssadmin.exe ¦ ParentProc: C:\Windows\System32\cmd.exe'}, expect: medium}
+
+  - id: claim-mimikatz-not-in-text
+    reason: "the rule is named for Mimikatz but fired on generic token-privilege code; the recorded text names no Mimikatz module or command"
+    # Only when the generic code the rule matches on is IN the recorded text: a script
+    # cut before the part that fired is unknown, and stays as rated.
+    when: {type: [event], flags_any: [sigma, detection], attr_words: {title: [mimikatz]},
+           command_shows: 'token_privile|se_privilege_enabled',
+           command_lacks: 'mimikatz|sekurlsa|lsadump|kerberos::|privilege::|crypto::|dpapi::|token::|vault::|misc::|lsass\.dmp|-dumpcr'}
+    then: {step_down: true, title_suffix: " (no Mimikatz command in the recorded text)"}
+    examples:
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1059.001-Mimikatz Execution via PowerShell",
+                 details: 'ScriptBlock: $script:source = @" using System; namespace RunAsUser { public struct TOKEN_PRIVILEGES { public int PrivilegeCount; } public static extern bool CreateProcessAsUserW(IntPtr hToken); }'},
+         expect: low, expect_title: "T1059.001-Mimikatz Execution via PowerShell (no Mimikatz command in the recorded text)"}
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1059.001-Mimikatz Execution via PowerShell",
+                 details: 'ScriptBlock: function Invoke-Mimikatz { $TOKEN_PRIVILEGES = 1; Invoke-Command -ScriptBlock $RemoteScriptBlock -ArgumentList @($PEBytes, "sekurlsa::logonpasswords") }'},
+         expect: medium}
+      # the generic code is not in view (cut before it): unknown, unchanged
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1059.001-Mimikatz Execution via PowerShell", details: 'ScriptBlock: $a = 1; $b = Get-Item x'}, expect: medium}
+
+  - id: claim-base64-not-in-command
+    reason: "the rule is named for base64 commands; the command holds no base64 text, no encoded-command flag and no base64 call"
+    # The rule's own trigger (-En/-Enc, EncodedCommand, FromBase64String) must be in the
+    # recorded text: "-encoding UTF-8" fired it; a script cut before its trigger is unknown.
+    when: {type: [event], flags_any: [sigma, detection, suspicious_powershell], attr_words: {title: [base64]},
+           command_shows: '(?<![\w-])[-/\u2013]e(c|n\w*)\b|encodedcommand|frombase64',
+           command_lacks: 'base64|(?<![\w-])[-/\u2013]e(c|n\w*)?\s+[A-Za-z0-9+/=]{8,}|\b(?=[A-Za-z0-9+/]*\d)(?=[A-Za-z0-9+/]*[A-Za-z])[A-Za-z0-9+/]{20,}'}
+    then: {step_down: true, title_suffix: " (no base64 in the command)"}
+    examples:
+      - {artifact: DetectRaptor.Windows.Detection.Powershell.PSReadline, type: event, flags: [suspicious_powershell, detection],
+         anomaly: 30, attrs: {title: "PowerShell: T1059.001-Use of Base64 Commands",
+                              command: 'Get-MgUser -All -Property Id,DisplayName,Mail | export-csv c:\scripts\out.csv -encoding UTF-8 -notypeinformation'},
+         expect: medium, expect_title: "PowerShell: T1059.001-Use of Base64 Commands (no base64 in the command)"}
+      - {type: event, flags: [sigma], anomaly: 15,
+         attrs: {title: "Suspicious Execution of Powershell with Base64", ev_cmdline: 'powershell.exe -NoLogo -EncodedCommand SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAIAA='}, expect: medium}
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1059.001-Use of Base64 Commands", details: 'ScriptBlock: $b = [Convert]::FromBase64String($s); & ([scriptblock]::Create([Text.Encoding]::Unicode.GetString($b)))'}, expect: medium}
+      # a script cut before whatever the rule fired on: unknown, unchanged
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1059.001-Use of Base64 Commands", details: 'ScriptBlock: $paramsRegKey = "HKLM:\SYSTEM\CurrentControlSet\Services\Example\Parameters"; Import-Module x'}, expect: medium,
+         expect_title: "T1059.001-Use of Base64 Commands"}
+      - {type: event, flags: [suspicious_powershell, detection], anomaly: 30,
+         attrs: {title: "PowerShell: T1059.001-Use of Base64 Commands", command: 'powershell -e JABjAD0ATgBlAHcALQBPAGIAagBlAGMAdAA='}, expect: high}
+
+  - id: claim-log-clearing-is-enable
+    reason: "the rule is named for clearing or disabling an event log; the command ENABLES a log and clears, disables or resizes nothing"
+    when: {type: [event], flags_any: [sigma, detection], attr_words: {title: [log clear, eventlog clear]},
+           attr_regex: {ev_cmdline: '/e(nabled)?:true'},
+           command_lacks: '\b(cl|clear-log|clear-eventlog|remove-eventlog|limit-eventlog)\b|:false|/ms:|/rt:|/ab:|/lfn:|\.clear\('}
+    then: {step_down: true, title_suffix: " (the command enables a log, it clears nothing)"}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity",
+                 ev_cmdline: 'C:\windows\system32\wevtutil.exe sl  Microsoft-Windows-PrintService/Operational /e:true'},
+         expect: medium, expect_title: "Suspicious Eventlog Clearing or Configuration Change Activity (the command enables a log, it clears nothing)"}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil.exe cl Security'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil sl Security /e:false'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil sl Security /e:true /ms:1024'}, expect: high}
+
+  # ---- our own collection --------------------------------------------------------
+  # Origin 2026-12-15: 32 high "PowerShell Command Line Obfuscation" rows on 31 hosts
+  # were the appliance's own bundled Kerberos-ticket triage artifact (klist + regex
+  # parsing), run by the collection agent. What the agent runs is context, not the
+  # attacker: lowered (still listed under its rule), never hidden.
+  - id: own-collection
+    reason: "started by the collection agent itself, or a script from the agent's own tools folder -- the investigation's own collection"
+    when: {type: [event], flags_any: [sigma, detection],
+           attr_regex: {details: 'parentproc:\s*[^¦]*\\velociraptor[^\\¦]*\.exe\s*(¦|$)|\\program files\\velociraptor\\tools\\'}}
+    then: {anomaly: 1, only_lower: true}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Potential PowerShell Command Line Obfuscation",
+                 details: 'Cmdline: powershell.exe -NoProfile -Command "& {$x=1}" ¦ Proc: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe ¦ ParentProc: C:\Program Files\Velociraptor\Velociraptor.exe'},
+         expect: low}
+      - {type: event, flags: [detection, sigma], anomaly: 15,
+         attrs: {title: "T1059.001-PowerShell Web Request",
+                 details: 'Cmdline: powershell.exe -File "C:\Program Files\Velociraptor\Tools\tmp58122.ps1" ¦ Proc: C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'},
+         expect: low}
+      # anything else, and a look-alike folder a user can write, keeps its rating
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Potential PowerShell Command Line Obfuscation",
+                 details: 'Cmdline: powershell.exe -NoProfile -Command "& {$x=1}" ¦ ParentProc: C:\Windows\explorer.exe'},
+         expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Potential PowerShell Command Line Obfuscation",
+                 details: 'Cmdline: powershell.exe -File C:\Users\Public\velociraptor\tools\a.ps1 ¦ ParentProc: C:\Users\Public\updater.exe'},
+         expect: high}
+
+  # The process-creation row does not always record its parent (Hayabusa's 4688 rows
+  # carry none), so the bundled triage artifacts' own inline PowerShell is named here
+  # by its text -- the appliance's own content, run as the machine account the agent
+  # service runs as. The same text run by a user stays as rated.
+  - id: own-collection-script
+    reason: "the inline PowerShell of a triage artifact bundled with this appliance (Kerberos ticket triage), run as the machine account -- the investigation's own collection"
+    when: {type: [event], flags_any: [sigma, detection], attr_regex: {
+             ev_user: '(\$|^system|\\system)$',
+             ev_cmdline: 'function gf\(\$b,\$pat\)\{\$m=\[regex\]::Match\(\$b,\$pat\);.{0,120}\(& klist( sessions)? 2>&1 \| Out-String\)'}}
+    then: {anomaly: 1, only_lower: true}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_user: 'WS01$',
+                 ev_cmdline: 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=\"SilentlyContinue\";function gf($b,$pat){$m=[regex]::Match($b,$pat);if($m.Success){$m.Groups[1].Value.Trim()}else{$null}};$sess=(& klist sessions 2>&1 | Out-String);$out=@()"'},
+         expect: low}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_user: 'alice',
+                 ev_cmdline: 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference=\"SilentlyContinue\";function gf($b,$pat){$m=[regex]::Match($b,$pat);if($m.Success){$m.Groups[1].Value.Trim()}else{$null}};$txt=(& klist 2>&1 | Out-String)"'},
+         expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Potential PowerShell Command Line Obfuscation", ev_user: 'WS01$',
+                 ev_cmdline: 'powershell.exe -NoProfile -Command "$x=(& klist 2>&1 | Out-String); iex $x"'},
+         expect: high}
+
 pattern_rules:
+
+  # Before fleet-routine: the specific reason (the domain's logon script, the
+  # organisation's egress) is the one the row should carry.
+  - id: logon-script
+    pattern: logon_script
+    reason: "a process started by a script on the domain's NETLOGON/SYSVOL share, seen on many hosts over several days -- the domain's own logon script; one host or a one-day push keeps its rating"
+    params: {min_hosts: 5, min_days: 3}
+
+  - id: organisation-egress
+    pattern: egress_logons
+    reason: "a logon detection from a public address the identity rules judged the organisation's own egress -- one step down, the exposure still listed"
+
+  # Remote-access tools get a row of their own (T1219); the tool is named by the
+  # detection's own classification (LolRMM "RMM - <tool>", SIGMA "Remote Access Tool -
+  # <tool>"), never here. control_flags: command-line switches that open an interactive
+  # remote-control session (generic shapes; extend per tool family as needed).
+  - id: remote-access-tools
+    pattern: remote_access_tools
+    reason: "a remote-access tool installed or run: high from a user-writable folder or used with a control flag soon after it first appeared; installed on several hosts, one medium row"
+    params: {control_flags: ["--control", "--connect", "--remote-control", "-control", "/control", "--plain"],
+             recent_days: 30, fleet_hosts: 3}
 
   - id: recurring-maintenance
     pattern: recurring_maintenance

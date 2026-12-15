@@ -168,6 +168,7 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
     # cross-host findings group people the way the Identities tab does.
     g.identity_decisions = identity_decisions
     g.__dict__.pop("_identity_inputs", None)
+    g.__dict__.pop("egress_addresses", None)       # re-judged by rules_identity every fuse
     for rid in run_ids or []:
         g.note_run(rid)
     # INGEST FILTER (performance + relevance): only fuse non-asset entities that
@@ -1428,6 +1429,7 @@ def _infer_host_roles(g: FusionGraph) -> None:
 _CONSOLE_LOGON = {"2", "11", "interactive", "cachedinteractive"}
 _RDP_LOGON = {"10", "remoteinteractive"}
 _NETWORK_LOGON = {"3", "8", "network", "networkcleartext"}
+_LOGON_TYPE = {"batch": "4", "service": "5"}          # the job logon types, by name or number
 
 
 def logon_groups(rels):
@@ -1484,7 +1486,7 @@ def _logon_index(g: FusionGraph) -> dict:
     by network logon -- a DC or file server every user maps a drive on -- or one that
     reports itself a DC. A network logon there is how a domain works, not use."""
     from .render import phase_cfg
-    logons, execd, failed, start, end = {}, {}, {}, {}, {}
+    logons, execd, failed, start, end, how = {}, {}, {}, {}, {}, {}
     ents = g.entities
     for r in g.relationships:
         if r.kind == "executed" and r.src.startswith("account:") and r.dst in ents:
@@ -1499,6 +1501,11 @@ def _logon_index(g: FusionGraph) -> dict:
         if kind == "failed":
             failed.setdefault(r.src, set()).add(r.dst)
         logons.setdefault((r.src, r.dst), []).append((kind, t))
+        if kind not in ("failed", "logoff"):
+            how.setdefault((r.src, r.dst), set()).add(
+                (_LOGON_TYPE.get(str(rec.get("logon_type") or "").replace(" ", "").lower(),
+                                 str(rec.get("logon_type") or "").strip().lower()),
+                 str(rec.get("src_ip") or rec.get("workstation") or "").strip().lower()))
         if t and (r.dst not in start or t < start[r.dst]):
             start[r.dst] = t
         if t1 and (r.dst not in end or t1 > end[r.dst]):
@@ -1513,7 +1520,7 @@ def _logon_index(g: FusionGraph) -> dict:
     server = {h for h, accts in reach.items() if len(accts) >= share}
     server |= {a.id for a in g.by_type("asset") if (a.attrs or {}).get("role") == "domain controller"}
     return {"logons": logons, "exec": execd, "failed": failed, "start": start, "end": end,
-            "server": server}
+            "server": server, "how": how}
 
 
 def _used_hosts(ix, e) -> list:
@@ -1558,6 +1565,47 @@ def _log_days(ix, host) -> int:
     return (e - s).days if s and e else 0
 
 
+# An account FIRST reaching this many hosts (or half a smaller fleet, never fewer than
+# 5) within FAST_SPREAD_SPAN is one push -- IT's or an actor's. 2026-12-15, a 69-host
+# case: a domain test account reached 29 hosts in 3 days and the row was a plain medium
+# "logged on to 29 hosts" that never said how fast.
+FAST_SPREAD_HOSTS = 10
+FAST_SPREAD_MIN_HOSTS = 5
+FAST_SPREAD_SPAN = datetime.timedelta(days=3)
+_JOB_LOGONS = {"4", "5"}             # batch (scheduled task) and service logons
+
+
+def _fast_spread(g: FusionGraph, ix, accounts, assets):
+    """{n, first, last, job} when the accounts first reached `need` of `assets` within
+    FAST_SPREAD_SPAN, else None. A first reach counts only FIRST_USE_HIGH_LEAD or more
+    into that host's logs: every account "first reaches" every host where the logs start.
+    `job`: every logon on those hosts is one batch/service logon type from one source --
+    a scheduled task or a management agent's service account, the counterweight."""
+    fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
+    from .render import phase_cfg
+    need = min(FAST_SPREAD_HOSTS, max(FAST_SPREAD_MIN_HOSTS,
+                                      int(-(-phase_cfg()["background_host_share"] * fleet // 1))))
+    first: dict = {}
+    for a in accounts:
+        for h in assets:
+            ts = [t for k, t in ix["logons"].get((a.id, h), ()) if t and k not in ("failed", "logoff")]
+            s = ix["start"].get(h)
+            if ts and s and min(ts) - s >= FIRST_USE_HIGH_LEAD and (h not in first or min(ts) < first[h]):
+                first[h] = min(ts)
+    pts = sorted((t, h) for h, t in first.items())
+    best, j = [], 0
+    for i in range(len(pts)):
+        while pts[i][0] - pts[j][0] > FAST_SPREAD_SPAN:
+            j += 1
+        if i - j + 1 > len(best):
+            best = pts[j:i + 1]
+    if len(best) < need:
+        return None
+    how = {x for a in accounts for _, h in best for x in ix.get("how", {}).get((a.id, h), ())}
+    return {"n": len(best), "first": best[0][0], "last": best[-1][0],
+            "job": len(how) == 1 and next(iter(how))[0] in _JOB_LOGONS}
+
+
 def _account_spread_severity(g: FusionGraph, accounts, assets, ix=None) -> tuple:
     """(severity, lateral, note) -- ONE rule for "this account / person is on several
     hosts", whichever of the two findings reports it (jev_test: the same situation was
@@ -1595,6 +1643,16 @@ def _account_spread_severity(g: FusionGraph, accounts, assets, ix=None) -> tuple
                    "too short to show this was the account's first use there." for h, d in short.items())
     note += "".join(f" Its first logon to {_host_label(g, h)} came {hrs:.0f} hours into that host's logs, "
                     "too early in them to show it was the first." for h, hrs in early.items() if not high)
+    fast = _fast_spread(g, ix, accounts, assets)
+    if fast:
+        span = f"{fast['n']} of these hosts for the first time between {fast['first']:%Y-%m-%d} and {fast['last']:%Y-%m-%d}"
+        if fast["job"]:
+            note += (f" It reached {span}, but every logon there is one scheduled-task/service logon type "
+                     "from one source: a job or a management agent's account, not a person spreading.")
+        else:
+            high = True
+            note += (f" It reached {span}: one push across the fleet -- an IT rollout or someone using "
+                     "the account to spread; confirm which.")
     return max("high" if high else "medium", worst, key=lambda s: sev.rank(s)), lateral, note
 
 
@@ -1963,7 +2021,7 @@ def _injection_strength(e, yaras, jit_shapes=frozenset()) -> str:
         return "strong"
     if _base(a.get("name") or e.label.split(" (")[0]) in _JIT_PRONE:
         return "weak"
-    size, root = _region_size(a), _install_root(a.get("exe"))
+    size, root = _region_size(a), _install_root(a.get("exe")) or a.get("install_root", "")
     if size and root and yaras and all((y.label, size, root) in jit_shapes for y in yaras):
         return "weak"
     return "generic"
@@ -2143,7 +2201,22 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -
     _fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
     _min_fleet = phase_cfg()["background_min_hosts"]
     from .rules_process import _base
-    _jit_shapes = {(y.label, _region_size(p.attrs or {}), _install_root(p.attrs.get("exe")))
+    # Malfind records no image path; another instance of the same image name on the same
+    # host (a process list) does. Only one path per name: two different ones say nothing.
+    # Without it the Office sign-in helper never matched its parents' JIT shape (P1).
+    _paths: dict = {}
+    for p in g.by_type("process"):
+        if (p.attrs or {}).get("exe"):
+            for a in _assets_of(p):
+                _paths.setdefault((a, _base(p.attrs.get("name") or p.label.split(" (")[0])), set()).add(
+                    _install_root(p.attrs["exe"]))
+    for p in g.by_type("process"):
+        if "injected" in p.flags and not (p.attrs or {}).get("exe"):
+            roots = set().union(*[_paths.get((a, _base(p.attrs.get("name") or p.label.split(" (")[0])), set())
+                                  for a in _assets_of(p)] or [set()])
+            if len(roots) == 1 and "" not in roots:
+                p.attrs["install_root"] = roots.pop()
+    _jit_shapes = {(y.label, _region_size(p.attrs or {}), _install_root(p.attrs.get("exe")) or p.attrs.get("install_root", ""))
                    for p in g.by_type("process")
                    if "injected" in p.flags and _base(p.attrs.get("name") or p.label.split(" (")[0]) in _JIT_PRONE
                    for y in _matched_yara(g, p.id)}
@@ -4404,3 +4477,239 @@ def in_window(ts, window) -> bool:
     if e_dt and t > e_dt:
         return False
     return True
+
+
+# ------------------------------------------- logon scripts, egress, remote-access tools
+
+def _step_down(f, rule: str, reason: str, sentence: str) -> None:
+    """One level down (never below low), stamped, the row kept: a counterweight lowers."""
+    f.severity, f.lowered_by = sev.lowered(f.severity, sev.LEVELS[max(1, sev.rank(f.severity) - 1)],
+                                           rule, reason)
+    if f.lowered_by:
+        f.summary = f"{f.summary} {sentence} Lowered from {f.lowered_by['from']}."
+
+
+def _row_events(g: FusionGraph, f) -> list:
+    return [g.entities[i] for i in f.entity_ids or [] if i in g.entities
+            and g.entities[i].type == "event" and {"sigma", "detection"} & set(g.entities[i].flags or [])]
+
+
+# A file run from the domain's logon-script shares: \\<dc>\NETLOGON\x.bat, \\<domain>\SYSVOL\...
+_LOGON_SHARE = re.compile(r"(?i)\\\\[^\\\"'\s]+\\(?:netlogon|sysvol)\\([^\"'¦]*?\.(?:bat|cmd|vbs|js|ps1|exe|kix))\b")
+
+
+def _logon_script_name(e) -> "str | None":
+    m = _LOGON_SHARE.search(_weighting.own_command(e.attrs or {}))
+    return m.group(1).rsplit("\\", 1)[-1].lower() if m else None
+
+
+@_weighting.pattern("logon_script")
+def _logon_script(g: FusionGraph, params: dict | None = None) -> int:
+    """A process started by a domain logon script -- a file on the NETLOGON or SYSVOL
+    share -- seen on many hosts over several days is the domain's own logon script:
+    one step down, kept. 2026-12-15, a 69-host case: 78 high "Uncommon Userinit Child
+    Process" rows were `cmd /c \\\\<dc>\\netlogon\\map.bat` on 13 hosts over 33 days. A
+    script on few hosts, or pushed on one or two days (a new GPO script is how an actor
+    with domain admin spreads), keeps its rating."""
+    from .render import phase_cfg
+    cfg = phase_cfg()
+    fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
+    need = int((params or {}).get("min_hosts", cfg["hub_min_hosts"]))
+    need = max(need, min(cfg["hub_host_share"] * fleet, 10))
+    min_days = int((params or {}).get("min_days", cfg["background_min_spread_days"]))
+    hosts, days = {}, {}
+    for e in g.by_type("event"):
+        s = _logon_script_name(e) if {"sigma", "detection"} & set(e.flags or []) else None
+        if s:
+            hosts.setdefault(s, set()).update(_assets_of(e))
+            days.setdefault(s, set()).update(str(t)[:10] for t in (e.first_seen, e.last_seen) if t)
+    n = 0
+    for f in g.findings:
+        if f.lowered_by or not sev.at_least(f.severity, "medium") or f.severity == "critical":
+            continue
+        evs = _row_events(g, f)
+        names = {_logon_script_name(e) for e in evs}
+        if not evs or None in names or not all(len(hosts[s]) >= need and len(days[s]) >= min_days
+                                               for s in names):
+            continue
+        s = sorted(names)[0]
+        _step_down(f, "logon-script", f"the domain logon script {s} on {len(hosts[s])} hosts over "
+                   f"{len(days[s])} days", f"{s} runs from the domain's logon-script share on "
+                   f"{len(hosts[s])} hosts on {len(days[s])} days: the domain's own logon script.")
+        n += 1
+    return n
+
+
+_LOGON_OK_EIDS = {4624, 1149, 21, 22, 25}     # accepted logon, RDP auth/session (TerminalServices)
+
+
+@_weighting.pattern("egress_logons")
+def _egress_logons(g: FusionGraph, params: dict | None = None) -> int:
+    """A detection of a logon from a public address the identity rules already judged
+    the organisation's own egress (several accounts on several days, or several machine
+    names behind it) follows that verdict: one step down, kept. 2026-12-15: 42 high
+    "External Remote SMB Logon from Public IP" rows sat beside a low identity row calling
+    the same address the organisation's gateway. Any other address keeps its rating."""
+    egress = g.__dict__.get("egress_addresses") or set()
+    if not egress:
+        return 0
+    from .mappers import details as DET
+    n = 0
+    for f in g.findings:
+        if f.lowered_by or not sev.at_least(f.severity, "medium") or f.severity == "critical":
+            continue
+        evs = _row_events(g, f)
+        ips = {DET.parse_details(str((e.attrs or {}).get("details") or "")).get("srcip") for e in evs}
+        # Accepted logons only: failures from the same address stay with the guessing rules.
+        if not evs or not ips <= egress or any((e.attrs or {}).get("eid_num") not in _LOGON_OK_EIDS for e in evs):
+            continue
+        _step_down(f, "organisation-egress", "the source is the organisation's own egress (identity rules)",
+                   f"{', '.join(sorted(ips))} is the organisation's own egress by the identity rules "
+                   "(several accounts on several days, or several machine names behind it); the exposure "
+                   "-- logons accepted from the internet -- is still worth a look.")
+        n += 1
+    return n
+
+
+# Remote-access tools (T1219). The SOURCES classify the tool -- DetectRaptor's LolRMM
+# list ("RMM - <tool>" on MFT / Amcache / installed-application rows), SIGMA's "Remote
+# Access Tool - <tool>" rules -- so no product is named here. 2026-12-15, a 69-host
+# case: such tools installed on 5 hosts, run from users' Downloads and Temp on others,
+# and one used with its control flag on a laptop for 5 weeks, reached no finding.
+_RAT_CLASS = re.compile(r"(?i)^\s*(?:rmm|remote access tool)\s*[-:]\s*(.+?)\s*$")
+_RAT_SUFFIX = re.compile(r"(?i)\s*(?:\([^)]*\)|\b(?:execution|installation|usage|activity))\s*$")
+_EXE_FILE = re.compile(r"(?i)\.(?:exe|msi|scr|com)$")
+
+
+def _rat_name(e) -> "str | None":
+    a = e.attrs or {}
+    for v in (a.get("detection"), a.get("category"), a.get("title")):
+        m = _RAT_CLASS.match(str(v or ""))
+        if m:
+            return _RAT_SUFFIX.sub("", m.group(1)).strip() or None
+    return None
+
+
+def _rat_groups(g: FusionGraph, flags) -> tuple:
+    """({(host, tool): group}, the case's latest event time)."""
+    from .rules_process import _win_path
+    groups: dict = {}
+    end = None
+    for e in g.by_type("event"):
+        t = keys.to_utc_dt(e.last_seen or e.first_seen)
+        if t and (end is None or t > end):
+            end = t
+        name = _rat_name(e)
+        a = e.attrs or {}
+        art = str(a.get("artifact") or "").lower()
+        if not name or "webhistory" in art:
+            continue
+        path = _win_path(re.sub(r"^\\\\\.\\", "", str(a.get("path") or a.get("ev_proc") or "")))
+        ran = "amcache" in art or "prefetch" in art or bool(a.get("ev_proc"))
+        installed = "applications" in art or path.startswith(("\\program files\\", "\\program files (x86)\\"))
+        if "\\windowsapps\\" in path:
+            # An app package Windows ships or provisions: its file in the inventory or on
+            # disk is every Windows 11 box (a clean lab host had one), only a start is use.
+            ran, installed = bool(a.get("ev_proc")), False
+        # Presence alone (an MFT hit, a non-executable file) adds no row of its own.
+        if not (ran or installed) or ("applications" not in art and not _EXE_FILE.search(path)):
+            continue
+        cmd = _weighting.own_command(a).lower()
+        for h in _assets_of(e):
+            grp = groups.setdefault((h, name.lower()), {"name": name, "evs": [], "paths": set(),
+                                                        "writable": False, "installed": False, "control": False})
+            grp["evs"].append(e)
+            grp["installed"] |= installed
+            grp["paths"].add(path)
+            grp["writable"] |= ran and bool(_DROP_DIR.search(path))
+            grp["control"] |= any(re.search(r"(?<![\w-])" + re.escape(fl) + r"(?![\w-])", cmd) for fl in flags)
+    return groups, end
+
+
+@_weighting.pattern("remote_access_tools")
+def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
+    """One row per remote-access tool per host that INSTALLED it (installed-application
+    inventory, a Program Files path) or RAN it (Amcache, a process start). A file on
+    disk alone or a visit to the vendor's site adds no row.
+
+    high   run from a folder any user can write (Downloads, Temp, AppData); or started
+           with a remote-control flag (params.control_flags) on a host where it first
+           appeared within params.recent_days of the case's end, installed on few hosts.
+           Counterweight: the same tool run from user folders on hub_min_hosts+ hosts is
+           the organisation's support practice -> medium, saying so.
+    medium installed under Program Files: ONE row for the tool when on params.fleet_hosts+
+           hosts (a fleet remote-management or support tool, its hosts listed), else
+           one per host."""
+    from .render import phase_cfg
+    p, cfg = params or {}, phase_cfg()
+    groups, end = _rat_groups(g, [str(x).lower() for x in p.get("control_flags") or []])
+    recent = datetime.timedelta(days=int(p.get("recent_days", 30)))
+    fleet_n = int(p.get("fleet_hosts", 3))
+    fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
+    hub = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * fleet)
+    by_tool: dict = {}
+    for (h, tool), grp in groups.items():
+        by_tool.setdefault(tool, {})[h] = grp
+    n = 0
+    for tool, per_host in sorted(by_tool.items()):
+        installed_on = [h for h, grp in per_host.items() if grp["installed"]]
+        writable_on = [h for h, grp in per_host.items() if grp["writable"]]
+        fleet_rows = []
+        for h, grp in sorted(per_host.items()):
+            evs = sorted(grp["evs"], key=lambda e: e.first_seen or "9999")
+            first = keys.to_utc_dt(evs[0].first_seen)
+            last = max((e.last_seen or e.first_seen or "" for e in evs), default="") or None
+            host = _host_label(g, h)
+            severity, low_by, why = "medium", None, ""
+            if grp["writable"]:
+                severity = "high"
+                title = f"Remote-access tool {grp['name']} ran from a user-writable folder on {host}"
+                why = (" A folder any user can write is where a support-scam caller or an intruder "
+                       "drops one; an installed, managed tool runs from Program Files.")
+                if len(writable_on) >= hub:
+                    severity, low_by = sev.lowered("high", "medium", "remote-access-tools",
+                                                   f"run from user folders on {len(writable_on)} hosts")
+                    why = (f" Users run it from their own folders on {len(writable_on)} hosts: the "
+                           "organisation's support practice more likely than one intrusion. Lowered from high.")
+            elif grp["control"] and first and end and end - first <= recent and len(installed_on) < hub:
+                severity = "high"
+                title = f"Remote-access tool {grp['name']} started with a remote-control flag on {host}"
+                why = (f" It first appears on this host on {first:%Y-%m-%d}, within {recent.days} days of "
+                       "the case's end, and is installed on few hosts: confirm who controlled what with it.")
+            elif grp["installed"] and len(installed_on) >= fleet_n:
+                fleet_rows.append((h, evs))
+                continue
+            else:
+                title = f"Remote-access tool {grp['name']} {'installed' if grp['installed'] else 'ran'} on {host}"
+            where = ", ".join(sorted(x for x in grp["paths"] if x)[:3]) or "the installed-application list"
+            g.add_finding(Finding(
+                id=_fid("rat", h, tool), title=title, severity=severity, confidence="medium",
+                summary=(f"{grp['name']} (a remote-access tool by the detection's own classification) "
+                         f"{'is installed' if grp['installed'] else 'ran'} on {host}: {len(evs)} record(s), "
+                         f"first {evs[0].first_seen or '?'}, last {last or '?'}, from {where}.{why}"),
+                entity_ids=[e.id for e in evs[:25]], asset_ids=[h],
+                sources=sorted({s for e in evs for s in e.sources}),
+                evidence=[x for e in evs[:3] for x in e.evidence[:1]], mitre=["T1219"],
+                ts=evs[0].first_seen, kind="derived", occ_count=len(evs), occ_latest=last,
+                lowered_by=low_by))
+            n += 1
+        if fleet_rows:
+            hs = [h for h, _ in fleet_rows]
+            evs = sorted((e for _, es in fleet_rows for e in es), key=lambda e: e.first_seen or "9999")
+            name = per_host[hs[0]]["name"]
+            ctl = [_host_label(g, h) for h in hs if per_host[h]["control"]]
+            g.add_finding(Finding(
+                id=_fid("ratfleet", tool), title=f"Remote-access tool {name} installed on {len(hs)} hosts",
+                severity="medium", confidence="medium",
+                summary=(f"{name} (a remote-access tool by the detection's own classification) is installed "
+                         f"under Program Files on {len(hs)} hosts: {', '.join(_host_label(g, h) for h in hs[:10])}"
+                         f"{' and more' if len(hs) > 10 else ''}. A fleet remote-management or support tool: "
+                         "confirm it is the organisation's, and who can use it."
+                         + (f" Started with a remote-control flag on {', '.join(ctl[:5])}: check who was "
+                            "controlled from there." if ctl else "")),
+                entity_ids=[e.id for e in evs[:25]], asset_ids=hs,
+                sources=sorted({s for e in evs for s in e.sources}),
+                evidence=[x for e in evs[:3] for x in e.evidence[:1]], mitre=["T1219"],
+                ts=evs[0].first_seen, kind="cross_host", occ_count=len(evs)))
+            n += 1
+    return n

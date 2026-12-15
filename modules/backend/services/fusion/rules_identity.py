@@ -296,6 +296,8 @@ def _public_remote(g, logs, skip: set) -> None:
         # The organisation's own egress/gateway: many accounts on many days, or many
         # machine names behind it.
         egress = (len(accts) >= 3 and len(days) >= 3) or _relay(ls)
+        if egress:                  # the weighting pattern egress_logons follows this verdict
+            g.__dict__.setdefault("egress_addresses", set()).add(ip)
         interactive = any(l.lt == 10 or l.ssh for l in oks)
         new = len(accts) == 1 and bool(pts) and pts[-1] - pts[0] <= timedelta(days=1)
         sev = "low" if egress else "high" if interactive and new else "medium"

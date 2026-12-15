@@ -261,8 +261,28 @@ _ROW_ATTRS = frozenset(("details", "ev_proc", "ev_cmdline"))
 
 def _reads_row(w: dict) -> bool:
     used = (set(w.get("attr_words") or {}) | set(w.get("attr_regex") or {})
-            | set(w.get("path_regex") or {}) | set(w.get("args") or []))
+            | set(w.get("path_regex") or {}) | set(w.get("args") or [])
+            | ({"ev_cmdline"} if {"command_lacks", "command_shows"} & set(w) else set()))
     return bool(used & _ROW_ATTRS)
+
+
+_NO_VALUE = ("", "null", "-", "n/a", "none")
+
+
+def own_command(attrs) -> str:
+    """The command the row itself recorded: its command line, a PowerShell history line,
+    else what a PowerShell event logged (script block, pipeline payload/data, the host
+    application in its context); '' when it recorded none. A parent's command is not
+    the row's."""
+    from .mappers import details as DET
+    for v in (attrs.get("ev_cmdline"), attrs.get("command")):
+        if str(v or "").strip().lower() not in _NO_VALUE:
+            return str(v)
+    pd = DET.parse_details(str(attrs.get("details") or ""))
+    if str(pd.get("cmdline") or "").strip().lower() not in _NO_VALUE:
+        return str(pd["cmdline"])
+    return " ".join(str(pd[k]) for k in ("scriptblock", "payload", "data", "contextinfo")
+                    if str(pd.get(k) or "").strip().lower() not in _NO_VALUE)
 
 
 def matches(rule: dict, e, art: str | None = None, rows=None) -> bool:
@@ -298,11 +318,24 @@ def _matches(w: dict, e, art, attrs) -> bool:
     for attr, rx in (w.get("path_regex") or {}).items():   # the path in one spelling (norm_path)
         if not re.search(rx, norm_path(attrs.get(attr)), re.I):
             return False
+    # The claim a rule's NAME makes is absent from the command the row recorded
+    # (`command_lacks`): a row with no command says nothing either way and never matches.
+    # `command_shows`: what the rule fires on is in that text -- a text cut (the mapper
+    # keeps 2,000 characters) before it may hold the claim further on, so it is unknown.
+    if "command_lacks" in w or "command_shows" in w:
+        cmd = own_command(attrs)
+        if not cmd or re.search(w.get("command_lacks") or "(?!)", cmd, re.I) \
+                or not re.search(w.get("command_shows") or "", cmd, re.I):
+            return False
     if "check" in w:
         fn = CHECKS[w["check"]]                         # unknown name: KeyError -> skipped
         if not fn(*[attrs.get(a) for a in w.get("args") or []]):
             return False
     return True
+
+
+# The top anomaly of each level (severity.from_anomaly's bands).
+_LEVEL_TOP = {"informational": 0, "low": 9, "medium": 19, "high": 99, "critical": 10 ** 9}
 
 
 def apply_entity(e, rules=None, errors=None):
@@ -329,7 +362,12 @@ def apply_entity(e, rules=None, errors=None):
             continue
         then = rule.get("then") or {}
         before = e.severity
-        if "anomaly" in then:
+        if then.get("step_down"):
+            # One level down, the anomaly capped to that level's top: the rule knows only
+            # that the row shows less than the detection's name says.
+            new_sev = sev.LEVELS[max(0, sev.rank(before) - 1)]
+            new_anom = min(int(e.anomaly or 0), _LEVEL_TOP[new_sev])
+        elif "anomaly" in then:
             new_anom = int(then["anomaly"])
             new_sev = sev.from_anomaly(new_anom)
         else:
@@ -345,6 +383,12 @@ def apply_entity(e, rules=None, errors=None):
         flags = [f for f in e.flags or [] if f not in set(then.get("remove_flags") or [])]
         e.flags = flags + [f for f in then.get("add_flags") or [] if f not in flags]
         e.attrs = dict(e.attrs or {})
+        if then.get("title_suffix") and e.attrs.get("title"):
+            # Every row built from it (its own, a burst, a fold) says what the row shows.
+            old = str(e.attrs["title"])
+            e.attrs["title"] = old + then["title_suffix"]
+            if str(e.label or "").startswith(old):
+                e.label = e.attrs["title"] + e.label[len(old):]
         e.attrs["weighting"] = {"rule": rule.get("id"), "from": before, "to": new_sev,
                                 "reason": rule.get("reason") or ""}
         return e
