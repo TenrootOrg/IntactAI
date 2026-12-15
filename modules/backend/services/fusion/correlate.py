@@ -3851,18 +3851,24 @@ def _shown_same_moment(e, shown_at) -> bool:
     """A row with no Windows id whose event is already on another row: the ONLY shown
     event of its type on its host within SAME_EVENT_MAX_SECONDS (the rule grouping uses).
     A DetectRaptor Evtx medium beside Hayabusa's high row of one Defender change is one
-    event; its own record key must match when both rows carry one."""
+    event; its own record key must match when both rows carry one, and so must the image
+    when both are process starts: net.exe and vssadmin.exe in one second are two events
+    (the second one vanished from the case, 2026-12-15 night review)."""
     t, rk = keys.to_utc_dt(e.first_seen), (e.attrs or {}).get("record_key")
     if not t or not _event_type(e)[1]:
         return False
+    ps = _proc_start(e)
+    img = ps[1] if ps else None
     gap = datetime.timedelta(seconds=SAME_EVENT_MAX_SECONDS)
     for a in _assets_of(e):
         xs = shown_at.get((a,) + _event_type(e), ())    # sorted by time (_lone_medium_detections)
         lo = bisect.bisect_left(xs, t - gap, key=lambda x: x[0])
         hi = bisect.bisect_right(xs, t + gap, key=lambda x: x[0])
         near = set(xs[lo:hi])
-        if len(near) == 1 and (not rk or next(iter(near))[1] in (None, rk)):
-            return True
+        if len(near) == 1:
+            _t, nrk, nimg = next(iter(near))
+            if (not rk or nrk in (None, rk)) and (not img or not nimg or nimg == img):
+                return True
     return False
 
 
@@ -3933,7 +3939,7 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
     # exact-id `claimed` check let the medium rule surface a second finding for one
     # event. One record is one thing that happened; the higher rule already shows it.
     shown_wids: set = set()
-    shown_at: dict = {}             # (asset, channel, eid) -> [(time, record_key)] already on a row
+    shown_at: dict = {}             # (asset, channel, eid) -> [(time, record_key, image)] already on a row
     shown_ps: dict = {}             # (asset, second, image) -> [(command, True)] already on a row
     for f in g.findings:
         for i in f.entity_ids or []:
@@ -3941,11 +3947,11 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
             if e is not None:
                 shown_wids.update((e.attrs or {}).get("win_ids") or [])
                 t = keys.to_utc_dt(e.first_seen)
+                ps = _proc_start(e)
                 if t and _event_type(e)[1]:
                     for a in _assets_of(e):
                         shown_at.setdefault((a,) + _event_type(e), []).append(
-                            (t, (e.attrs or {}).get("record_key")))
-                ps = _proc_start(e)
+                            (t, (e.attrs or {}).get("record_key"), ps[1] if ps else None))
                 for a in _assets_of(e) if ps else ():
                     shown_ps.setdefault((a,) + ps[:2], []).append((ps[2], True))
     for xs in shown_at.values():          # time order: _shown_same_moment bisects it

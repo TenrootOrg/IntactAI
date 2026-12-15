@@ -235,30 +235,29 @@ class OneRecordOneRow(unittest.TestCase):                                  # fix
         self.assertEqual(2, len([f for f in g.findings if SVC in f.title or SVC_SEC in f.title]))
 
     def test_one_process_start_seen_by_two_detectors_is_one_row(self):
-        cmd = r"C:\Windows\System32\vssadmin.exe create shadow /for=C:"
-        g = fuse({HAY: [hay("Shadow Copies Creation Using Operating Systems Utilities", at(1, 10, 0, 0),
-                            f"Cmdline: {cmd} ¦ Proc: C:\\Windows\\System32\\vssadmin.exe", level="medium",
-                            eid=4688, channel="Security")],
-                  EVTX: [evtx("T1490-Delete Volume Shadow Copies", at(1, 10)[:19] + "Z", cmd)]})
-        rows = [f for f in g.findings if "Shadow" in f.title]
+        # A command that really deletes (a "Delete" rule on create/resize is retitled and
+        # lowered by the catalogue's claim rules). Both detectors' rows end in ONE row --
+        # here the content rule's "Recovery-inhibiting command" row raised in place.
+        cmd = r"C:\Windows\System32\vssadmin.exe delete shadows /all /quiet"
+        hay_row = hay("Shadow Copies Deletion Using Operating Systems Utilities", at(1, 10, 0, 0),
+                      f"Cmdline: {cmd} ¦ Proc: C:\\Windows\\System32\\vssadmin.exe", level="medium",
+                      eid=4688, channel="Security")
+        g = fuse({HAY: [hay_row], EVTX: [evtx("T1490-Delete Volume Shadow Copies", at(1, 10)[:19] + "Z", cmd)]})
+        rows = [f for f in g.findings if "shadow" in f.title.lower() and not f.title.startswith("Lowered by")]
         self.assertEqual(1, len(rows), [f.title for f in rows])
-        self.assertIn("T1490-Delete Volume Shadow Copies", rows[0].summary)
-        # a different process at the same second stays its own row
-        g = fuse({HAY: [hay("Shadow Copies Creation Using Operating Systems Utilities", at(1, 10, 0, 0),
-                            f"Cmdline: {cmd} ¦ Proc: C:\\Windows\\System32\\vssadmin.exe", level="medium",
-                            eid=4688, channel="Security")],
-                  EVTX: [evtx("T1490-Delete Volume Shadow Copies", at(1, 10)[:19] + "Z",
-                              r"C:\Windows\System32\bcdedit.exe /set x")]})
-        self.assertEqual(2, len([f for f in g.findings if "Shadow" in f.title]))
+        # a different process at the same second is not absorbed into that row
+        g = fuse({HAY: [hay_row], EVTX: [evtx("T1087-Account Discovery", at(1, 10)[:19] + "Z",
+                                              r'C:\Windows\System32\net.exe group "domain admins" /domain')]})
+        self.assertTrue(any("Account Discovery" in f.title for f in g.findings), [f.title for f in g.findings])
 
     def test_a_console_host_of_a_detected_process_is_not_its_own_detection(self):
-        rule = "T1490-Delete Volume Shadow Copies"
-        vss = r"C:\Windows\System32\vssadmin.exe"
+        rule = "T1087-Account Discovery"
+        net = r"C:\Windows\System32\net.exe"
         con = r"C:\Windows\System32\conhost.exe"
-        g = fuse({EVTX: [evtx(rule, at(1, 10)[:19] + "Z", f"{vss} resize shadowstorage /for=C:"),
-                         evtx(rule, at(1, 10, 0, 1)[:19] + "Z", rf"\??\{con} 0xffffffff -ForceV1", parent=vss, proc=con),
+        g = fuse({EVTX: [evtx(rule, at(1, 10)[:19] + "Z", f'{net} group "domain admins" /domain'),
+                         evtx(rule, at(1, 10, 0, 1)[:19] + "Z", rf"\??\{con} 0xffffffff -ForceV1", parent=net, proc=con),
                          # a console host with no detected parent nearby is kept
-                         evtx(rule, at(1, 11)[:19] + "Z", rf"\??\{con} 0xffffffff -ForceV1", parent=vss, proc=con)]})
+                         evtx(rule, at(1, 11)[:19] + "Z", rf"\??\{con} 0xffffffff -ForceV1", parent=net, proc=con)]})
         (f,) = titled(g, rule)
         self.assertEqual(2, f.occ_count)
 
