@@ -574,7 +574,12 @@ def get_ollama_models():
     except OllamaListError as e:
         return jsonify({"ok": False, "reason": e.reason, "error": e.message,
                         "models": []})
-    return jsonify({"ok": True, "models": models, "count": len(models)})
+    out = {"ok": True, "models": models, "count": len(models)}
+    if kind == 'openai-compatible':
+        # Shown under the URL field: where the API was found (cached by list_models).
+        from services.llm_catalogs.ollama import openai_base
+        out["base"] = openai_base(url, api_key or None)
+    return jsonify(out)
 
 
 @config_bp.route('/api/config/ollama-cloud/models', methods=['GET'])

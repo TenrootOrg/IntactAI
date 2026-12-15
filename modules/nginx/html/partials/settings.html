@@ -1302,13 +1302,20 @@
                                     <label class="block text-xs text-gray-400 mb-1">Server URL</label>
                                     <input type="text" x-model="$store.settings.config.agentic.offline_llm.url"
                                            @change="$store.settings.loadOfflineModels()"
-                                           placeholder="http://ollama-host:11434"
+                                           :placeholder="$store.settings.config.agentic.offline_llm.provider === 'openai-compatible' ? 'http://litellm-host:4000 (paste the address your server shows)' : 'http://ollama-host:11434'"
                                            title="The LLM server as the INTACT BACKEND sees it, not as your browser sees it. 'localhost' will not work — inside the backend container that resolves to the backend itself. Use the container name for a server on the same docker network (e.g. http://intact_ollama:11434) or the host's LAN IP. For OpenAI-compatible servers include the /v1 suffix."
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                     <p x-show="/^https?:\/\/(localhost|127\.0\.0\.1)/i.test($store.settings.config.agentic.offline_llm.url || '')"
                                        x-transition class="text-[11px] text-yellow-600 mt-1">
                                         Inside the backend container "localhost" is the backend itself. Use the
                                         container name or the host's LAN IP.
+                                    </p>
+                                    <!-- The address as the platform showed it is enough (with or without
+                                         /v1, a full endpoint, Open WebUI's /api): the backend asks the
+                                         server where its API is. This shows what it found. -->
+                                    <p x-show="$store.settings.config.agentic.offline_llm.provider === 'openai-compatible' &amp;&amp; $store.settings.offlineBase"
+                                       class="text-xs text-gray-500 mt-1">
+                                        Using <span class="text-gray-400" x-text="$store.settings.offlineBase"></span>
                                     </p>
                                 </div>
                                 <div>

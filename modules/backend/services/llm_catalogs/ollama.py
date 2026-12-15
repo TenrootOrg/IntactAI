@@ -26,6 +26,9 @@ Two shapes are supported because self-hosted servers come in both:
                     (LiteLLM proxy, vLLM, LM Studio, and Ollama's own /v1)
 """
 
+import time
+from urllib.parse import urlsplit
+
 import requests
 
 # Ollama's hosted API. OpenAI-shaped, so listing and calling both go through
@@ -56,6 +59,77 @@ def _normalise(url):
     return (url or '').strip().rstrip('/')
 
 
+# What operators paste is whatever their platform showed them, and the platforms
+# disagree (2026-12-14): LiteLLM's docs give http://host:4000 and it answers with
+# or without /v1; vLLM, LM Studio ("Reachable at http://host:1234"), Ollama,
+# llama.cpp, LocalAI and TGI serve only /v1; Open WebUI serves /api; and a full
+# endpoint (.../v1/chat/completions) or LiteLLM's /ui page gets pasted too.
+# So the address is cleaned, then the server is ASKED where its OpenAI API is.
+_ENDPOINT_TAILS = ('/chat/completions', '/completions', '/models', '/embeddings', '/responses')
+_BASE_CACHE = {}            # cleaned url -> (api base, found at)
+_BASE_TTL = 600
+
+
+def clean_openai_url(url):
+    """The pasted address minus a trailing '/', query, fragment, an API
+    endpoint at its end, or LiteLLM's /ui page."""
+    u = urlsplit((url or '').strip())
+    path = u.path.rstrip('/')
+    changed = True
+    while changed:
+        changed = False
+        for tail in _ENDPOINT_TAILS:
+            if path.lower().endswith(tail):
+                path, changed = path[:-len(tail)].rstrip('/'), True
+    if path.lower() == '/ui' or path.lower().startswith('/ui/'):
+        path = ''
+    return f"{u.scheme}://{u.netloc}{path}" if u.scheme and u.netloc else (url or '').strip().rstrip('/')
+
+
+def openai_base(url, api_key=None, timeout=5):
+    """The base URL of the OpenAI-compatible API behind what the operator pasted:
+    the first of (as given, +/v1, host/v1, host/api, host) whose GET .../models
+    answers with an OpenAI model list. A 401/403 there is the right place
+    needing a key, used when nothing answers 200 (not cached, so a fixed key
+    probes again). Unreachable host or no answer: the cleaned address, with /v1
+    added when it has no path (the most common layout)."""
+    clean = clean_openai_url(url)
+    hit = _BASE_CACHE.get(clean)
+    if hit and time.time() - hit[1] < _BASE_TTL:
+        return hit[0]
+    u = urlsplit(clean)
+    root = f"{u.scheme}://{u.netloc}"
+    fallback = clean if u.path else root + '/v1'
+    if not (u.scheme and u.netloc):
+        return clean
+    cands = []
+    for c in ((clean if u.path else None),
+              (clean + '/v1' if not clean.endswith('/v1') else None),
+              root + '/v1', root + '/api', root):
+        if c and c not in cands:
+            cands.append(c)
+    headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
+    needs_key = None
+    for c in cands:
+        try:
+            r = requests.get(c + '/models', headers=headers, timeout=timeout)
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+            break                       # the host itself is not answering
+        except requests.RequestException:
+            continue
+        if r.status_code == 200:
+            try:
+                body = r.json()
+            except ValueError:
+                continue                # a web UI's HTML page, not the API
+            if isinstance(body, dict) and isinstance(body.get('data'), list):
+                _BASE_CACHE[clean] = (c, time.time())
+                return c
+        elif r.status_code in (401, 403) and needs_key is None:
+            needs_key = c
+    return needs_key or fallback
+
+
 def list_models(url, kind='ollama', api_key=None, timeout=LIST_TIMEOUT):
     """Models this server reports, newest-looking first.
 
@@ -74,12 +148,10 @@ def list_models(url, kind='ollama', api_key=None, timeout=LIST_TIMEOUT):
     if kind == 'ollama':
         path = '/api/tags'
     else:
-        # The OpenAI SDK's base_url convention INCLUDES /v1, so that is what the
-        # operator pastes and what _call_llm_offline passes through unchanged.
-        # Appending '/v1/models' to it produced /v1/v1/models -> 404. Accept
-        # both forms rather than making the operator guess which one this field
-        # wants, since the same string is used for listing and for calling.
-        path = '/models' if base.endswith('/v1') else '/v1/models'
+        # Where this server's OpenAI API really is, from whatever was pasted
+        # (see openai_base); the LLM call uses the same answer.
+        base = openai_base(base, api_key)
+        path = '/models'
     headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
     try:
         resp = requests.get(base + path, headers=headers, timeout=timeout)

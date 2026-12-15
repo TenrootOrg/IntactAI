@@ -998,6 +998,10 @@ def _call_llm_offline(prompt, system_prompt, provider_config, context_size, time
         # server needing a larger context window must be configured for it
         # server-side. That is the reason the native branch above is kept.
         api_key = provider_config.get('api_key') or ''
+        # The address as the platform showed it (no /v1, a full endpoint, Open
+        # WebUI's /api ...): the same discovery the model list uses.
+        from services.llm_catalogs.ollama import openai_base
+        url = openai_base(url, api_key)
         return _call_openai_compatible(
             'openai-compatible', prompt, system_prompt, api_key, model,
             max_tokens=provider_config.get('max_tokens') or MAX_LLM_TOKENS,

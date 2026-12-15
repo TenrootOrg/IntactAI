@@ -63,6 +63,7 @@ document.addEventListener('alpine:init', () => {
         offlineModels: [],
         offlineModelsLoading: false,
         offlineModelsError: '',
+        offlineBase: '',   // where the OpenAI-compatible API was found (shown under the URL)
         llmTesting: false,
         llmTestResult: null,
         tsLlmTesting: false,
@@ -207,6 +208,7 @@ document.addEventListener('alpine:init', () => {
             const off = this.config.agentic.offline_llm || {};
             const url = (off.url || '').trim();
             this.offlineModelsError = '';
+            this.offlineBase = '';
             if (!url) { this.offlineModels = []; return; }
             this.offlineModelsLoading = true;
             try {
@@ -218,6 +220,7 @@ document.addEventListener('alpine:init', () => {
                 const d = await r.json();
                 if (d && d.ok) {
                     this.offlineModels = d.models || [];
+                    this.offlineBase = d.base || '';
                     if (!this.offlineModels.length) {
                         this.offlineModelsError = 'That server has no models installed yet.';
                     }
