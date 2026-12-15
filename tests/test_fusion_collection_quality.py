@@ -57,10 +57,11 @@ def _psblock(sbid, part=1):
                           "ScriptBlockText": "…"}}
 
 
-def _detectraptor(rule, ts, sbid=None, eid=4104, computer=HOST, part=1):
+def _detectraptor(rule, ts, sbid=None, eid=4104, computer=HOST, part=1, crit=None):
     r = {"ClientId": CID, "EventTime": ts, "Computer": computer,
          "Channel": "Microsoft-Windows-PowerShell/Operational", "EventID": eid,
-         "Detection": {"Name": rule}, "Message": "Creating Scriptblock text"}
+         "Detection": {"Name": rule, **({"Criticality": crit} if crit else {})},
+         "Message": "Creating Scriptblock text"}
     if sbid:
         r["EventData"] = _psblock(sbid, part)["EventData"]
     return r
@@ -164,8 +165,9 @@ class OneWindowsEventIsOneRow(unittest.TestCase):
                                               ts="2026-09-01T07:42:33.295Z", channel=self.PS,
                                               eid=4104, record=934, event=_psblock("E1B4", 2))],
             "DetectRaptor.Windows.Detection.Evtx": [
+                # rated High by its rule set: a rule NAME alone is medium (FIX D1)
                 _detectraptor("T1059.001-Mimikatz Execution via PowerShell", "2026-09-01T07:42:33Z",
-                              sbid="{e1b4}", part=2)]})
+                              sbid="{e1b4}", part=2, crit="High")]})
         rows = [f for f in g.findings if f.kind == "single"]
         self.assertEqual(1, len(rows), [f.title for f in rows])
         self.assertIn("(+1 related)", rows[0].title)
@@ -438,7 +440,9 @@ class CoordinatedActivityIsOneBurst(unittest.TestCase):
         self.assertEqual(1, len(coord))
         self.assertEqual("Burst of 3 detections in 2 min — LSASS Access, Security Eventlog "
                          f"Cleared, Suspicious PowerShell Invocation on {HOST}", coord[0].title)
-        self.assertIn("too low-severity to reach the timeline on its own", coord[0].summary)
+        # all medium members: a medium cluster, never "coordinated activity" at high
+        self.assertEqual("medium", coord[0].severity)
+        self.assertIn("a cluster worth a look", coord[0].summary)
         self.assertIn("T1003", coord[0].mitre, "the techniques it spans, for filters")
 
     def test_any_detection_keeps_the_burst_open(self):
@@ -482,7 +486,7 @@ class CoordinatedActivityIsOneBurst(unittest.TestCase):
             self._rows("2026-09-01", ["Suspicious PowerShell Invocation", "Security Eventlog Cleared",
                                       "LSASS Access"])
             + self._rows("2026-09-04", ["Encoded Command Seen", "Defender Disable Attempt",
-                                        "Mimikatz Detected"]))
+                                        "LSASS Memory Dump Detected"]))
         self.assertEqual(2, len(coord), [f.title for f in coord])
 
     def test_diversity_is_measured_in_attack_techniques_not_words(self):
@@ -513,13 +517,14 @@ class CoordinatedActivityIsOneBurst(unittest.TestCase):
         self.assertEqual([], self._fuse_window(self._rows("2026-09-01", three_ps_one_technique)),
                          "guard: those three alone are one technique and never a burst")
         rows = self._rows("2026-09-01", three_ps_one_technique) + [
-            _sigma("Mimikatz Execution via PowerShell", ts="2026-09-01T07:11:30Z",
+            _sigma("Credential Dumping Tools Accessing LSASS Memory", ts="2026-09-01T07:11:30Z",
                    level="high", record=99)]
         coord = self._fuse_window(rows)
         self.assertEqual(1, len(coord), [f.title for f in coord])
-        self.assertNotIn("Mimikatz", coord[0].title)                # its own row, not a burst member
+        self.assertNotIn("LSASS", coord[0].title)                   # its own row, not a burst member
         self.assertIn("During this burst, with rows of their own: "
-                      "SIGMA: Mimikatz Execution via PowerShell", coord[0].summary)
+                      "SIGMA: Credential Dumping Tools Accessing LSASS Memory", coord[0].summary)
+        self.assertEqual("high", coord[0].severity)                 # a high detection inside its span
         self.assertIn("T1003", coord[0].mitre)                      # the high detection's technique
         self.assertIn("T1059", coord[0].mitre)                      # the leftover mediums' technique
 
@@ -535,7 +540,7 @@ class CoordinatedActivityIsOneBurst(unittest.TestCase):
             self._rows("2025-12-05", ["Suspicious PowerShell Invocation", "Security Eventlog Cleared",
                                       "LSASS Access"], computer=OLD)
             + self._rows("2026-09-01", ["Encoded Command Seen", "Defender Disable Attempt",
-                                        "Mimikatz Detected"]))
+                                        "LSASS Memory Dump Detected"]))
         self.assertEqual(2, len(coord), [f.title for f in coord])
         self.assertTrue(any(f"(logged as {OLD})" in f.title for f in coord), [f.title for f in coord])
 

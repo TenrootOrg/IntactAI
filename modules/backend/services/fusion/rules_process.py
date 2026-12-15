@@ -216,11 +216,16 @@ def keep_for_rules(ents, rels) -> None:
                 x.flags.append("memscan_only")
             if tier or hidden:
                 _keep(x, _floor_score(tier) if tier and not hidden else 10)
+    from .correlate import _OFFICE_APPS, _BROWSERS, _CHAIN_CHILDREN
     for r in rels:
         if r.kind != "spawned" or r.src not in procs or r.dst not in procs:
             continue
         p, c = attrs[r.src], attrs[r.dst]
         tier = lineage_tier(p.get("name"), c.get("name"), p.get("createtime"), c.get("createtime"))
+        # An Office/browser app starting a script host: the spawn-chain rule judges it, so
+        # a plain `cmd.exe /c ...` (which scores nothing on its own) reaches it.
+        tier = tier or (_base(p.get("name")) in _OFFICE_APPS | _BROWSERS
+                        and _base(c.get("name")) in _CHAIN_CHILDREN)
         if tier:
             for x in procs[r.dst]:        # the parent comes back as context through the edge
                 _keep(x, 10)
@@ -352,15 +357,28 @@ def derive(g, *, baseline=None, **_ctx) -> None:
                 n_dst = max(len(_assets_of(i)) for i in out)
                 same = max(len(pair_hosts.get((_base(name), i.id), ())) for i in out)
                 common = n_dst >= share or same >= 3
+                # High only with a reason beyond "it talks out": a destination something
+                # flagged (or rare in a big fleet), or a command that downloads or runs
+                # fetched code. msbuild/certutil restoring packages on a developer box
+                # held a public socket and was high (batch 2 risk 4).
+                why_hi = next((f"the destination is flagged ({r})"
+                               for r in (keys.is_flagged_indicator(i, len(_assets_of(i)), n_fleet,
+                                                                   cfg["background_min_hosts"])
+                                         for i in out) if r), None)
+                if not why_hi:
+                    from .rules_detections import download_exec
+                    if download_exec(e) or re.search(r"(?i)\bhttps?://", str(e.attrs.get("cmdline") or "")):
+                        why_hi = "its command fetches content from the internet"
                 what = (f"{_base(name)} is a Windows program attackers use to run their own code; in "
                         f"normal use it rarely talks to the internet" if _base(name) in _LOLBINS else
                         f"{e.label} is unsigned and runs from {exe or 'an unusual folder'}")
                 add(Finding(
                     id=_fid("lolnet", e.id),
                     title=f"{_base(name)} holds an outbound connection to {out[0].label} — {e.label} on {host}",
-                    severity="low" if common else "high", confidence="medium",
+                    severity="low" if common else ("high" if why_hi else "medium"), confidence="medium",
                     summary=(f"{e.label} on {host} has an established outbound connection to "
                              f"{', '.join(i.label for i in out[:5])}. {what}."
+                             + (f" High because {why_hi}." if why_hi and not common else "")
                              + (f" The same destination is reached from {n_dst} hosts (or this program "
                                 f"reaches it from {same}): a shared service, not one implant."
                                 if common else "")),

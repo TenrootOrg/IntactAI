@@ -148,8 +148,10 @@ def _phase(f) -> str:
     from .correlate import _techniques_for_title
     name = _re.sub(r"\s*\((sha256 [^)]*|\+\d+ related|recurring (?:daily|weekly)[^)]*|logged as [^)]*)\)", "",
                    (f.title or "").rsplit(" on ", 1)[0]).lower()
-    techs = list(f.mitre or []) + _techniques_for_title(f.title or "") \
-        + _re.findall(r"\b(T\d{4})(?:\.\d{3})?\b", f.title or "", _re.I)
+    # Not ids regex-read from the title: "T1567.002-Use of 32-bit LOLBINs" is a rule
+    # name, and made every 32-bit process start "Exfiltration" (FIX D4). f.mitre holds
+    # a title's id only when the row is high (correlate._maps_technique).
+    techs = list(f.mitre or []) + _techniques_for_title(f.title or "")
     for t in techs:
         tactic = _TECH_TACTIC.get(str(t).upper()) or _TECH_TACTIC.get(str(t).upper().split(".")[0])
         if tactic:

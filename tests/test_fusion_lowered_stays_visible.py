@@ -135,8 +135,11 @@ class BaselineLowersNeverDeletes(unittest.TestCase):
         self.assertIn("Known tool on disk: AdminTool.exe", base["finding_titles"])
         g = fuse({art: [row("mimikatz.exe", "cd", HOST), row("AdminTool.exe", "ab", HOST)]}, baseline=base)
         fs = {f.title.rsplit(" on ", 1)[0]: f for f in g.findings}
-        self.assertEqual("high", fs["Known tool on disk: mimikatz.exe"].severity)
+        # mimikatz is not covered by the baseline (medium: on disk, nothing shows it ran)
+        self.assertEqual("medium", fs["Known tool on disk: mimikatz.exe"].severity)
+        self.assertNotEqual("baseline", fs["Known tool on disk: mimikatz.exe"].lowered_by["rule"])
         self.assertEqual("low", fs["Known tool on disk: AdminTool.exe"].severity)
+        self.assertEqual("baseline", fs["Known tool on disk: AdminTool.exe"].lowered_by["rule"])
 
     def test_a_critical_is_never_lowered(self):
         g = fuse({HAY: [hit("Suspicious Service Path", EVIL, "2026-03-01T10:00:00Z", level="critical")]},

@@ -17,7 +17,7 @@ import sys
 
 from .. import keys
 from ..schema import Entity, Relationship, EvidenceRef, fusion_tick, map_skip
-from ..anomaly import score_row
+from ..anomaly import score_row, process_score
 from ..severity import from_anomaly, from_string
 from . import fieldspec as F
 from . import details as DET
@@ -156,13 +156,17 @@ def _rule_anomaly(rule) -> int:
     match equally. Measured on a real case: the single biggest contributor to both
     PSReadline (70 of 178 rows) and Evtx (1,095 of 2,960) is
     "Powershell Suspicious CommandLet - IN DEVELOPMENT" — the author's own marker
-    that it is not finished. Promoting those to high would bury the 18 genuine
-    "T1059.001-Mimikatz Execution via PowerShell" hits under ~1,700 unfinished ones,
-    which is the flood this whole exercise exists to avoid.
+    that it is not finished.
 
-      ATT&CK-mapped (T1059.001-…) or C2-…  -> high; a curated, named technique
-      IN DEVELOPMENT                       -> nothing; let score_row judge the row
-      anything else                        -> medium
+    A NAME IS NOT EVIDENCE. These rules are single substrings: "T1567.002-Use of
+    32-bit LOLBINs" is `syswow64` on any process start, "T1490-Delete Volume Shadow
+    Copies" is `vssadmin` (create too), and the old 60 for an ATT&CK id made 10,900
+    of a benign 69-host case's highs. High comes from what the row says (the content
+    rules in rules_detections, or the rule's own Criticality), never from its name.
+
+      ATT&CK-mapped (T1059.001-…) or C2-…  -> medium (15), promoted to a finding
+      IN DEVELOPMENT                       -> nothing
+      anything else                        -> low (5), not promoted
     """
     name = str(rule or "").strip()
     if not name:
@@ -170,8 +174,11 @@ def _rule_anomaly(rule) -> int:
     if "in development" in name.lower():
         return 0
     if _ATTACK_RULE.search(name) or name.upper().startswith("C2-"):
-        return 60
-    return 30
+        return _RULE_FLAG
+    return 5
+
+
+_RULE_FLAG = 15     # a rule-set-endorsed name: medium, and the `detection` flag
 
 
 def _ps_anomaly(line: str) -> int:
@@ -670,6 +677,53 @@ def win_event_ids(row) -> list:
         # growing by a fifth.
         return [hashlib.sha1(k.encode()).hexdigest()[:16] for k in out]
     except Exception:                                  # noqa: BLE001
+        return []
+
+
+# EventData fields an event-log rule row carries, in Hayabusa's own key names, so
+# DET.parse_details, the weighting catalogue and the content rules read both alike.
+_EVTX_KEYS = (("CommandLine", "Cmdline"), ("ProcessCommandLine", "Cmdline"),
+              ("NewProcessName", "Proc"), ("Image", "Proc"), ("ScriptBlockText", "ScriptBlock"),
+              ("Path", "Path"), ("ContextInfo", "ContextInfo"), ("Payload", "Payload"),
+              ("TargetFilename", "TgtFile"), ("TargetObject", "TgtObj"),
+              ("ParentProcessName", "ParentProc"), ("ParentImage", "ParentProc"))
+
+
+def _evtx_details(row) -> str:
+    """An event-log rule row's own content as a Hayabusa-style Details string.
+    DetectRaptor's Evtx rows stored only the rule name and a cut message, so no
+    catalogue rule, content rule or baseline could ever read what they matched
+    (FIX D2). Never raises."""
+    try:
+        _, _, data = _win_event(row)
+        out, seen = [], set()
+        for k, name in _EVTX_KEYS:
+            v = data.get(k)
+            if v not in (None, "") and name not in seen:
+                seen.add(name)
+                out.append(f"{name}: {' '.join(str(v).split())}")
+        if isinstance(data.get("Data"), list):          # classic channels: unnamed values
+            out.append("Data: " + " ".join(" ".join(str(x).split()) for x in data["Data"] if x))
+        if not out and row.get("Message"):
+            out.append(f"Message: {' '.join(str(row['Message']).split())}")
+        return " \u00a6 ".join(out)[:_EV_DETAILS_CAP]
+    except Exception:                                   # noqa: BLE001
+        return ""
+
+
+def _evtx_record_id(row, details) -> list:
+    """The Evtx artifact selects no EventRecordID, so its rows had no identity and the
+    60 s fallback in correlate joined two DIFFERENT process starts as "the same event"
+    (FIX D3). Computer + channel + event id + time + content names one record: two
+    rules on that record share it, two records never do. Not a Windows id: another
+    detector's row of the same record (Hayabusa's RecordID) cannot carry it."""
+    try:
+        _, sysd, _ = _win_event(row)
+        k = "|".join(str(x) for x in (keys.norm_host(row.get("Computer") or sysd.get("Computer")),
+                                      str(row.get("Channel") or "").lower(), row.get("EventID"),
+                                      row.get("EventTime"), keys.detail_sig(details)))
+        return [hashlib.sha1(("evx:" + k).encode()).hexdigest()[:16]]
+    except Exception:                                   # noqa: BLE001
         return []
 
 
@@ -1327,7 +1381,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     # is privilege context. Both are forensic signal, not noise.
                     untrusted = _image_untrusted_and_odd(r)
                     phash = _sha256_of(r)
-                    anom = score_row(r) + (40 if untrusted else 0)
+                    # What it runs and where from, never keywords over the whole row
+                    # (its own name and paths in its arguments made it high: FIX P10).
+                    anom = process_score(name, F.get(r, "Exe", default=None),
+                                         F.get(r, *F.CMDLINE)) + (40 if untrusted else 0)
                     pflags = ["unsigned"] if untrusted else []
                     ents.append(_ent(eid, "process", f"{name} ({pid})", asset, run_id, loc,
                                      anomaly=anom, first=keys.norm_ts(ct or ts), flags=pflags,
@@ -1520,7 +1577,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      # does not promote it on its own.
                                      flags=([f for f in
                                              (["suspicious_powershell"] if an_ps >= 25 else [])
-                                             + (["detection"] if _rule_anomaly(_rule) >= 60 else [])]
+                                             + (["detection"] if _rule_anomaly(_rule) >= _RULE_FLAG else [])]
                                             or None)))
                     if owner:
                         aeid, d, u = _account_eid(asset, F.get(r, *F.DOMAIN), owner)
@@ -1719,7 +1776,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      "event", f"ISE autosave: {str(dname)[:60]}", asset,
                                      run_id, loc, anomaly=max(50, _rule_anomaly(dname)),
                                      first=ise_ts, artifact=artifact,
-                                     flags=["detection"] if _rule_anomaly(dname) >= 60 else None,
+                                     flags=["detection"] if _rule_anomaly(dname) >= _RULE_FLAG else None,
                                      detection=str(dname), path=str(ipath)[:200],
                                      title=f"ISE autosave: {str(dname)[:60]}", on_disk=True))
 
@@ -1800,7 +1857,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      # this promotes nothing, because Amcache's rules
                                      # there are BAU ("BAU Cloud Data Transfer",
                                      # "RMM - Microsoft Quick Assist"), which is correct.
-                                     flags=(["detection"] if _rule_anomaly(dname) >= 60
+                                     flags=(["detection"] if _rule_anomaly(dname) >= _RULE_FLAG
                                             else None),
                                      detection=str(dname) if dname else None,
                                      criticality=str(crit) if crit else None,
@@ -1832,11 +1889,26 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     _si = r.get("SITimestamps") if isinstance(r.get("SITimestamps"), dict) else {}
                     _fn = r.get("FNTimestamps") if isinstance(r.get("FNTimestamps"), dict) else {}
                     hj_ts = keys.norm_ts(_fn.get("Created0x30") or _si.get("Created0x10")) or ts
-                    eid = keys.event_key(asset, f"hijacklib:{dll}", f"{dll}")
+                    _hpath = F.get(r, "OSPath", "ExecutablePath", default=None)
+                    # Keyed by PATH: two libcurl.dll copies (one in a user folder, one in a
+                    # vendor's) were one entity showing whichever path came first (FIX P19).
+                    # The folder listing and the program the DLL is a sideload target of
+                    # decide what correlate calls it (FIX P18, P20).
+                    _vx = [re.sub(r"\\(.)", r"\1", alt.rsplit("\\\\", 1)[-1]).lower()
+                           for alt in str((info or {}).get("ExecutablePath") or "").split("|") if alt] \
+                        if isinstance(info, dict) else []
+                    _fold = r.get("Folder") if isinstance(r.get("Folder"), list) else []
+                    eid = keys.event_key(asset, f"hijacklib:{dll}", f"{_hpath or dll}")
                     ents.append(_ent(eid, "event", f"DLL sideload: {str(dll)[:50]}", asset, run_id,
                                      loc, anomaly=15 if historical else 40, first=hj_ts, artifact=artifact,
                                      flags=["dll_hijack"], dll=str(dll),
-                                     path=F.get(r, "OSPath", "ExecutablePath", default=None),
+                                     path=_hpath,
+                                     folder=[str(x).replace("/", "\\").rsplit("\\", 1)[-1].lower()
+                                             for x in _fold[:200]] or None,
+                                     vuln_exes=_vx or None,
+                                     expected_location=(str(info.get("ExpectedLocation"))[:1000]
+                                                        if isinstance(info, dict) and info.get("ExpectedLocation")
+                                                        else None),
                                      hijack_type=(info.get("Type") if isinstance(info, dict) else
                                                   F.get(r, "Type", default=None))))
 
@@ -1864,13 +1936,24 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                 # ---- Bootloaders -> firmware event (verdict-gated finding) -----
                 elif "bootloader" in an:
                     name = F.get(r, "Name", "OSPath", *F.PATH, default=artifact)
-                    bad = bool(F.get(r, "Revoked", "Malicious", "Vulnerable", "Detection",
-                                     default=None))
+                    # Every row is a match against the artifact's list, and every entry on
+                    # that list is Category "Revoked Bootloaders": a revoked but genuine boot
+                    # manager on an unpatched host, not malware (FIX P21b). Revoked is
+                    # medium; only another category (or a malicious verdict) is high.
+                    _bd = r.get("Detection") if isinstance(r.get("Detection"), dict) else {}
+                    _cat = str(_bd.get("Category") or "")
+                    bad = bool(_bd) or bool(F.get(r, "Revoked", "Malicious", "Vulnerable",
+                                                  "Detection", default=None))
+                    revoked_only = (not _cat or "revoked" in _cat.lower()) and not F.get(
+                        r, "Malicious", default=None)
                     eid = keys.event_key(asset, f"boot:{name}", f"{name}")
                     ents.append(_ent(eid, "event", f"bootloader: {str(name)[:50]}", asset, run_id,
-                                     loc, anomaly=50 if bad else 1, first=ts, artifact=artifact,
+                                     loc, anomaly=(15 if revoked_only else 50) if bad else 1,
+                                     first=ts, artifact=artifact,
                                      flags=(["firmware", "firmware_bad"] if bad else ["firmware"]),
-                                     path=F.get(r, "OSPath", default=None)))
+                                     path=F.get(r, "OSPath", default=None),
+                                     boot_name=str(_bd.get("Name") or _bd.get("Filename") or "") or None,
+                                     boot_category=_cat or None))
 
                 # ---- suspicious WMI consumers -> persistence finding (T1546.003) -
                 # Windows.Analysis.SuspiciousWMIConsumers pre-filters the benign default
@@ -1918,11 +2001,21 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     # localized Windows message.
                     _label = (f"{str(dname)[:60]} — {str(msg)[:60]}" if dname
                               else f"{artifact}: {str(msg)[:80]}")
+                    # An event-log rule row (a channel and an event id): its rule set's
+                    # grade and name decide, never keywords in the row -- score_row also
+                    # read the rule's own Regex ("IEX|-W Hidden|...") as evidence.
+                    _evlog = _detection_prefix(r, artifact) == "SIGMA: "
+                    _det_txt = _evtx_details(r) if _evlog else ""
+                    _det_pd = DET.parse_details(_det_txt) if _det_txt else {}
                     ents.append(_ent(eid, "event", _label, asset, run_id,
-                                     loc, anomaly=max(score_row(r),
+                                     loc, anomaly=max(0 if _evlog else score_row(r),
                                                       _level_anomaly(crit) if crit else 0,
                                                       _rule_anomaly(dname)),
                                      first=ts, artifact=artifact,
+                                     # Content for the catalogue, the content rules and
+                                     # the baseline, read like a Hayabusa row (FIX D2).
+                                     details=_det_txt or None,
+                                     ev_cmdline=DET.cmdline(_det_pd), ev_proc=DET.proc(_det_pd),
                                      # PROMOTE ONLY WHAT THE RULE SET STANDS BEHIND.
                                      # The timeline renders FINDINGS, and a finding needs
                                      # this flag — so an artifact could carry a title and
@@ -1936,8 +2029,11 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      # its rules here are "BAU Cloud Data Transfer"
                                      # (OneDrive) and "RMM - Microsoft Quick Assist",
                                      # which must never become case findings.
-                                     flags=(["detection"] if _rule_anomaly(dname) >= 60
-                                            else None),
+                                     # `sigma` for an event-log rule row: the catalogue
+                                     # (flags_any: [sigma]), the lone-medium pass and the
+                                     # baseline judge it like any SIGMA row.
+                                     flags=(["detection"] if _rule_anomaly(dname) >= _RULE_FLAG
+                                            else []) + (["sigma"] if _evlog else []),
                                      detection=str(dname) if dname else None,
                                      criticality=str(crit) if crit else None,
                                      logged_host=_logged_host(r, host),
@@ -1945,6 +2041,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      channel=r.get("Channel") or None,
                                      eid_num=r.get("EventID") or None,
                                      win_ids=win_event_ids(r) or None,
+                                     # No id Windows wrote: this detector's own key for the
+                                     # record (FIX D3), compared only between its own rows.
+                                     record_key=((_evtx_record_id(r, _det_txt) or [None])[0]
+                                                 if _evlog and not win_event_ids(r) else None),
                                      # ONE SOURCE, ONE NAME. A detection carrying a
                                      # Windows channel AND an event id is a rule
                                      # firing on the event log — the same source
@@ -1955,8 +2055,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      # (TASK-12662). Everything else keeps its
                                      # artifact name, because MFT and LNK really
                                      # are different sources.
+                                     # The sigma loop adds "SIGMA: " to a `sigma` row's title.
                                      title=(f"{_detection_prefix(r, artifact)}"
-                                            f"{str(dname)[:60]}" if dname else None)))
+                                            f"{str(dname)[:60]}" if dname and not _evlog
+                                            else str(dname)[:60] if dname else None)))
 
                 # ---- hash extraction -> cross-host-capable IOC ---------------
                 # Process artifacts handle their own hashes selectively above (only

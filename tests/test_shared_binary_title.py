@@ -24,8 +24,12 @@ class SharedBinary(unittest.TestCase):
                                   attrs={"_assets": ["asset:A", "asset:B"], "ioc_kind": "hash",
                                          "source_name": "procdump64.exe"}))
         g = correlate.assemble("c", [(ents, [])], ["r1"])
-        titles = [f.title for f in g.findings if f.title.startswith("Shared binary")]
-        self.assertEqual(titles, ["Shared binary: procdump64.exe (sha256 16f41386…) seen on 2 hosts"])
+        # floor low: one file whose copies each have their own row is a low cross-host row,
+        # never "lateral tool transfer" (rules audit P29/X7)
+        g = correlate.assemble("c", [(ents, [])], ["r1"], min_severity="low")
+        rows = [f for f in g.findings if f.title.startswith("Same file")]
+        self.assertEqual([f.title for f in rows], ["Same file procdump64.exe (sha256 16f41386…) on 2 hosts"])
+        self.assertEqual(("low", []), (rows[0].severity, rows[0].mitre))
 
 
 if __name__ == "__main__":

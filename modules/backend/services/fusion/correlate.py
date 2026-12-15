@@ -368,9 +368,15 @@ def _recover_mitre_from_text(g: FusionGraph) -> None:
 
     Additive and conservative: a finding that already carries ids is left alone, so a
     curated mapping always wins over a parsed one. Nothing is invented -- an id is
-    only ever copied out of text the detection itself produced."""
+    only ever copied out of text the detection itself produced.
+
+    Only for a finding at high or above that no rule lowered: a rule NAME is not
+    evidence. "T1567.002-Use of 32-bit LOLBINs" (`syswow64` on any process start)
+    and "T1490-Delete Volume Shadow Copies" (`vssadmin`, create too) put
+    Exfiltration and Impact in a benign case's tactic view (FIX D4). A medium row
+    still shows its rule's id in its title."""
     for f in g.findings:
-        if getattr(f, "mitre", None):
+        if getattr(f, "mitre", None) or not _maps_technique(f):
             continue
         blob = " ".join(str(x) for x in (
             getattr(f, "title", "") or "",
@@ -384,6 +390,11 @@ def _recover_mitre_from_text(g: FusionGraph) -> None:
             f.mitre = found
 
 
+def _maps_technique(f) -> bool:
+    """Whether the ids written in a finding's own title may become its techniques."""
+    return sev.at_least(f.severity, "high") and not getattr(f, "lowered_by", None)
+
+
 # Well-established SIGMA rule title -> ATT&CK technique. Hayabusa rows carry only
 # the rule TITLE (no tags column), so 26 of 31 findings on a real collection had
 # no technique and the report's ATT&CK view read as empty. Each entry is a set of
@@ -395,7 +406,10 @@ _TITLE_TECHNIQUES = (
     ("T1070.001", (("log", "cleared"),)),
     ("T1562.001", (("defender", "disabl"), ("defender", "exclusion"),
                    ("real-time protection", "disabl"))),
-    ("T1003.001", (("lsass",), ("mimikatz",), ("credential dump",))),
+    # A tool NAME is not the technique ("Mimikatz Execution via PowerShell" is a
+    # substring rule on TOKEN_PRIVILE); a real LSASS read says so in its own title.
+    ("T1003.001", (("lsass", "dump"), ("lsass", "access"), ("lsass", "memory"),
+                   ("credential dump",))),
     ("T1219", (("anydesk",), ("remote access tool",))),
     ("T1027", (("base64",), ("obfuscat",))),
     ("T1105", (("curl", "download"), ("web request",))),
@@ -425,7 +439,8 @@ def _mitre_from_rule_titles(g: FusionGraph) -> None:
     finding costs its own technique, never the rest."""
     for f in g.findings:
         try:
-            if f.mitre:
+            # A lowered row (and the "Lowered by rule" summary) is not a technique seen.
+            if f.mitre or f.lowered_by or f.title.startswith("Lowered by rule"):
                 continue
             tids = _techniques_for_title(f.title)
             if tids:
@@ -677,9 +692,12 @@ def _in_baseline(title, evs, base_titles: set, base_sigs: dict) -> bool:
 
 
 def _lower_for_baseline(f: Finding) -> None:
-    if sev.at_least(f.severity, "critical") or f.lowered_by or not sev.at_least(f.severity, "medium"):
+    if sev.at_least(f.severity, "critical") or not sev.at_least(f.severity, "medium"):
         return
-    f.lowered_by = {"rule": "baseline", "from": f.severity, "reason": _BASELINE_REASON}
+    # A row another rule already took down (a file not seen running: medium) still goes
+    # to low when the clean baseline has it too; "from" stays its original rating.
+    f.lowered_by = {"rule": "baseline", "from": (f.lowered_by or {}).get("from") or f.severity,
+                    "reason": _BASELINE_REASON}
     f.severity = "low"
     f.summary += f" — {_BASELINE_REASON} (lowered from {f.lowered_by['from']})."
 
@@ -1514,19 +1532,40 @@ def _cross_host_findings(g: FusionGraph) -> None:
                 # What it IS: a copy stored under its hash name is named by its original
                 # ("wmic.exe (renamed 01234567….exe)"), not by the hash (render.py).
                 from .render import binary_display_name
-                _fname = binary_display_name(e.attrs)
-                title = (f"Shared binary: {_fname} (sha256 {str(e.label)[:8]}…) seen on "
-                         f"{len(assets)} hosts" if _fname else
-                         f"Shared binary (sha256 {str(e.label)[:8]}…) seen on {len(assets)} hosts")
-                summ = (f"A suspicious binary (sha256 {e.label}) is present on multiple "
-                        f"assets ({hosts}) — shared tooling / lateral tool transfer.")
-                mitre = ["T1570"]
-                severity = "high" if e.anomaly >= 20 else "medium"
+                _fname = f"{binary_display_name(e.attrs)} " if binary_display_name(e.attrs) else ""
+                _alg = {32: "md5", 40: "sha1", 64: "sha256"}.get(len(str(e.label)), "hash")
+                # ONE FILE, COUNTED ONCE. A detection row's hash (anomaly 10: a renamed
+                # or known-tool file on disk) already has its row on every host; calling
+                # the same copies "lateral tool transfer" counted the rename twice (76
+                # medium rows on a real case, a vendor's backup store). A transfer needs
+                # the program RUNNING on the hosts (the unsigned image's hash, 20) and
+                # first seen on them within a day (FIX P29, X7).
+                if e.anomaly < 20:
+                    title = f"Same file {_fname}({_alg} {str(e.label)[:8]}…) on {len(assets)} hosts"
+                    summ = (f"The same file ({_alg} {e.label}) is on {len(assets)} hosts ({hosts}); "
+                            f"each copy has its own row.")
+                    severity, mitre = "low", []
+                    _low = {"rule": "one-file-counted-once", "from": "medium",
+                            "reason": "each copy already has its own row"}
+                else:
+                    starts = sorted(t for t in (keys.to_utc_dt(g.entities[r.src].attrs.get("createtime")
+                                                               or g.entities[r.src].first_seen)
+                                                for r in g.in_edges(e.id)
+                                                if r.kind == "matched" and r.src in g.entities
+                                                and g.entities[r.src].type == "process") if t)
+                    quick = len(starts) >= 2 and (starts[-1] - starts[0]).total_seconds() <= 86400
+                    title = (f"Same unsigned binary {_fname}({_alg} {str(e.label)[:8]}…) running on "
+                             f"{len(assets)} hosts")
+                    summ = (f"An unsigned program ({_alg} {e.label}) runs on {len(assets)} hosts ({hosts})"
+                            + (" and started on them within a day: possible lateral tool transfer."
+                               if quick else "."))
+                    severity, mitre = ("high", ["T1570"]) if quick else ("medium", [])
+                    _low = None
                 g.add_finding(Finding(
                     id=_fid("xhost", e.id), title=title, severity=severity,
                     confidence="high", summary=summ, entity_ids=[e.id], asset_ids=assets,
                     sources=e.sources, evidence=list(e.evidence), mitre=mitre,
-                    ts=_entity_ts(g, e), kind="cross_host"))
+                    ts=_entity_ts(g, e), kind="cross_host", lowered_by=_low))
                 continue
             # Only an indicator something NAMED as bad (keys.is_flagged_indicator) is
             # "shared infrastructure". A site several hosts visited is a visit, and an
@@ -1831,6 +1870,60 @@ def _injection_finding(g, e, asset, host, yaras, fleet, min_fleet, jit_shapes=fr
         ts=e.first_seen, kind="derived" if (yaras or cite) else "single"))
 
 
+_OFFICE_APPS = frozenset({"winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe", "onenote.exe",
+                          "msaccess.exe", "mspub.exe", "acrord32.exe", "acrobat.exe"})
+_BROWSERS = frozenset({"chrome.exe", "msedge.exe", "firefox.exe", "iexplore.exe", "brave.exe", "opera.exe"})
+_CHAIN_CHILDREN = frozenset({"powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe",
+                             "mshta.exe", "rundll32.exe", "regsvr32.exe", "bitsadmin.exe", "certutil.exe"})
+# The shape catalogue rule browser-native-messaging-host matches (keep the two alike):
+# cmd /d /s /c ""<helper>.exe" chrome-extension://<32 a-p>/" < \\.\pipe\chrome.nativeMessaging.in.<hex> > ...out.<hex>
+_NATIVE_HELPER = re.compile(
+    r'(?i)\bcmd(?:\.exe)?"?\s+/d\s+/s\s+/c\s+""[^"]+\.exe"\s+chrome-extension://[a-p]{32}/[^"]*"'
+    r'\s*<\s*\\\\\.\\pipe\\chrome\.nativemessaging\.in\.[0-9a-f]+'
+    r'\s*>\s*\\\\\.\\pipe\\chrome\.nativemessaging\.out\.[0-9a-f]+\s*$')
+
+
+_ADMIN_ROOT = re.compile(r"^\\(?:program files(?: \(x86\))?|windows)\\")       # admin-only install roots
+
+
+def _sideload_row(e, host) -> tuple:
+    """(severity, title, summary) for a HijackLibs row (FIX P18-P20). The detection says
+    a DLL a known program can be tricked into loading sits on disk -- not that anything
+    loaded it. 17 medium "DLL sideloading" rows on a real case were vendor and app-store
+    folders. A sideload is the PAIR: the program that loads it beside it, outside that
+    program's own folder; how bad depends on who can write there."""
+    from .rules_process import _win_path
+    a = e.attrs or {}
+    dll, path = str(a.get("dll") or e.label), str(a.get("path") or "")
+    wp = _win_path(path)
+    folder = wp.rsplit("\\", 1)[0]
+    pair = sorted(set(a.get("vuln_exes") or []) & set(a.get("folder") or []))
+    expected = False
+    try:
+        expected = bool(a.get("expected_location")) and bool(
+            re.search(str(a["expected_location"]), path.replace("/", "\\"), re.I))
+    except re.error:
+        pass
+    writable = bool(_DROP_DIR.search(wp))
+    where = path.replace("/", "\\").rsplit("\\", 1)[0] if path else "an unrecorded folder"
+    if pair and not expected:
+        sevr = "high" if writable else "medium"
+        return (sevr, f"DLL sideloading pair — {dll} beside {pair[0]} in {where} on {host}",
+                f"{dll} sits beside {', '.join(pair)} in {where} on {host}: that program is known "
+                f"to load {dll} from its own folder, so a copy of the pair outside the program's "
+                f"usual home runs whatever DLL is beside it"
+                + (", in a folder any user can write." if writable else ".")
+                + " The collection shows the files, not that it was loaded.")
+    if expected:
+        return ("low", f"Sideload-prone DLL in its usual folder — {dll} on {host}",
+                f"{dll} is in {where} on {host}, the folder its program normally loads it from.")
+    sevr = "medium" if writable else ("low" if _ADMIN_ROOT.search(folder + "\\") else "medium")
+    return (sevr, f"Sideload-prone DLL outside its usual folder — {dll} on {host}",
+            f"{dll} on {host} is in {where}, not where the program that loads it lives, and no "
+            f"such program is beside it: worth a look, not a sideload on its own"
+            + (" (a folder any user can write)." if writable else "."))
+
+
 def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
     base_titles = _baseline_sigma_titles(baseline)
     base_sigs = _baseline_sigs(baseline)
@@ -1878,29 +1971,52 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
                 entity_ids=[e.id], asset_ids=asset, sources=e.sources,
                 evidence=list(e.evidence), ts=e.first_seen, kind="single"))
 
-    # suspicious spawn chains (office/browser -> script interpreter = phishing exec)
-    _OFFICE = ("winword", "excel", "powerpnt", "outlook", "onenote", "chrome",
-               "msedge", "firefox", "acrord", "msaccess", "mspub")
-    _SCRIPT = ("powershell", "cmd.exe", "wscript", "cscript", "mshta", "rundll32",
-               "regsvr32", "bitsadmin", "certutil")
+    # Office/browser -> script interpreter. Names compare exactly (msedgewebview2.exe
+    # is not msedge.exe), a parent younger than its child is a reused PID, not a
+    # parent, and a browser starting an extension's native-messaging helper -- how
+    # every such helper launches, 7 of 7 high "phishing" chains on a real case -- is
+    # a low row of its own (FIX P11-P13).
+    from .rules_process import _base
     for e in g.by_type("process"):
-        name = (e.attrs.get("name") or "").lower()
-        if not any(s in name for s in _SCRIPT):
+        if _base(e.attrs.get("name") or e.label.split(" (")[0]) not in _CHAIN_CHILDREN:
             continue
-        par = next((g.entities[r.src] for r in g.in_edges(e.id)
-                    if r.kind == "spawned" and g.entities.get(r.src)
-                    and any(o in (g.entities[r.src].attrs.get("name") or "").lower()
-                            for o in _OFFICE)), None)
+        ct = keys.to_utc_dt(e.attrs.get("createtime"))
+        par = None
+        for r in g.in_edges(e.id):
+            p = g.entities.get(r.src) if r.kind == "spawned" else None
+            pn = _base((p.attrs.get("name") or p.label.split(" (")[0])) if p is not None else ""
+            pt = keys.to_utc_dt(p.attrs.get("createtime")) if p is not None else None
+            if pn in _OFFICE_APPS | _BROWSERS and not (ct and pt and pt > ct):
+                par = p
+                break
         if par:
             asset = _assets_of(e)
             host = _host_label(g, asset[0]) if asset else "?"
+            cmd = str(e.attrs.get("cmdline") or "")
+            office = _base(par.attrs.get("name") or par.label.split(" (")[0]) in _OFFICE_APPS
+            if not office and _NATIVE_HELPER.search(cmd):
+                helper = cmd.split('""', 1)[1].split('"', 1)[0] if '""' in cmd else e.label
+                g.add_finding(Finding(
+                    id=_fid("chain", e.id),
+                    title=f"Browser started an extension's native helper — {_file_name(helper)} on {host}",
+                    severity="low", confidence="medium",
+                    lowered_by={"rule": "browser-native-helper", "from": "high",
+                                "reason": "a browser extension's native-messaging helper"},
+                    summary=f"{par.label} started {e.label} on {host} wired to its own "
+                            f"native-messaging pipes ({cmd[:200]}): how a browser extension runs "
+                            f"its installed helper program. Check that the helper is expected.",
+                    entity_ids=[par.id, e.id], asset_ids=asset,
+                    sources=sorted(set(e.sources + par.sources)), evidence=list(e.evidence),
+                    mitre=[], ts=e.first_seen, kind="derived"))
+                continue
             g.add_finding(Finding(
                 id=_fid("chain", e.id),
-                title=f"Suspicious spawn chain — {par.label} → {e.label} on {host}",
+                title=f"{'Office app' if office else 'Browser'} started {e.label} — "
+                      f"{par.label} → {e.label} on {host}",
                 severity="high", confidence="high",
-                summary=f"{par.label} spawned {e.label} on {host} — an office/browser app "
-                        f"launching a script interpreter is a hallmark of phishing-driven "
-                        f"execution.",
+                summary=f"{par.label} spawned {e.label} on {host}"
+                        f"{' (' + cmd[:160] + ')' if cmd else ''} — an office/browser app "
+                        f"launching a script interpreter is common in phishing; check the command.",
                 entity_ids=[par.id, e.id], asset_ids=asset,
                 sources=sorted(set(e.sources + par.sources)),
                 evidence=list(e.evidence), mitre=["T1059", "T1566"],
@@ -1950,23 +2066,38 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
         if "dll_hijack" in e.flags:
             asset = _assets_of(e)
             host = _host_label(g, asset[0]) if asset else "?"
+            sevr, title, summary = _sideload_row(e, host)
+            rated = sev.from_anomaly(e.anomaly)
             g.add_finding(Finding(
-                id=_fid("hijack", e.id),
-                title=f"DLL sideloading — {e.attrs.get('dll', e.label)} on {host}",
-                severity=sev.from_anomaly(e.anomaly), confidence="medium",
-                summary=f"Possible DLL search-order hijack / sideload of "
-                        f"'{e.attrs.get('dll', e.label)}' on {host}.",
+                id=_fid("hijack", e.id), title=title,
+                severity=sevr, confidence="medium", summary=summary,
                 entity_ids=[e.id], asset_ids=asset, sources=e.sources,
-                evidence=list(e.evidence), mitre=["T1574"], ts=e.first_seen, kind="single"))
+                evidence=list(e.evidence), mitre=["T1574.002"] if "pair" in title else [],
+                ts=e.first_seen, kind="single",
+                lowered_by=({"rule": "sideload-shape", "from": rated, "reason": summary[-160:]}
+                            if sev.rank(sevr) < sev.rank(rated) else None)))
         elif "firmware_bad" in e.flags:
             asset = _assets_of(e)
             host = _host_label(g, asset[0]) if asset else "?"
+            a = e.attrs or {}
+            cat = str(a.get("boot_category") or "")
+            what = a.get("boot_name") or e.label
+            where = f" ({a['path']})" if a.get("path") else ""
+            revoked = sev.rank(sev.from_anomaly(e.anomaly)) < sev.rank("high")
             g.add_finding(Finding(
-                id=_fid("boot", e.id), title=f"Suspicious bootloader on {host}",
-                severity="high", confidence="medium",
-                summary=f"Bootloader '{e.label}' on {host} flagged (revoked/known-bad).",
+                id=_fid("boot", e.id),
+                title=(f"Revoked boot loader on the EFI partition — {what}{where} on {host}" if revoked
+                       else f"Boot loader listed as {cat or 'known-bad'} on the EFI partition — "
+                            f"{what}{where} on {host}"),
+                severity="medium" if revoked else "high", confidence="medium",
+                summary=(f"A boot loader on {host}'s EFI partition is on the revoked list"
+                         f"{' (' + cat + ')' if cat else ''}: a genuine but outdated or "
+                         f"vulnerable boot manager on an unpatched host, or one planted to bypass "
+                         f"Secure Boot. Check the host's boot updates and the file's origin."
+                         if revoked else
+                         f"A boot loader on {host}'s EFI partition matches the list as {cat or 'known-bad'}."),
                 entity_ids=[e.id], asset_ids=asset, sources=e.sources,
-                evidence=list(e.evidence), mitre=["T1542"], ts=e.first_seen, kind="single"))
+                evidence=list(e.evidence), mitre=["T1542.003"], ts=e.first_seen, kind="single"))
 
     # suspicious Kerberos tickets (Golden/Silver-Ticket triage). One row per host and
     # client, saying WHICH sign it was: the enctype printed as if it were the reason,
@@ -2116,6 +2247,8 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
     # (anything lower was already dropped at ingest). SIGMA has its own loop above.
     _det_groups: dict = {}
     _file_rows: list = []          # renamed / known-tool rows: joined across hosts, never "same event"
+    _ran_ix = _copies = None       # built on the first renamed / known-tool row
+    _ran_rows: set = set()         # file rows a record shows RAN: not the baseline's copy
     for e in g.by_type("event"):
         if "detection" not in e.flags or "sigma" in e.flags or "context" in e.flags:
             continue
@@ -2153,11 +2286,9 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
                 # titled "Renamed binary: AdFind.exe copied as AdFind.exe", which reads
                 # as nonsense and buries the four that WERE renamed. Compared without
                 # the extension, because "procdump" shipping as "procdump.exe" is the
-                # same file naming itself the same way, not a disguise.
-                def _stem(x):
-                    x = str(x or "").strip().lower()
-                    return x[:-4] if x.endswith(".exe") else x
-                renamed = bool(orig) and any(_stem(orig) != _stem(n) for n in names)
+                # same file naming itself the same way, not a disguise -- nor is spacing
+                # (WebBrowserPassView.exe <- "Web Browser Pass View").
+                renamed = bool(orig) and any(_weighting._stem(orig) != _weighting._stem(n) for n in names)
                 if renamed:
                     rtitle = f"Renamed binary: {orig} copied as {shown}"
                 elif len(names) == 1:
@@ -2165,23 +2296,30 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
                 else:
                     rtitle = f"Known tool on disk: {shown}"
                 paths = sorted({str(e.attrs.get("path")) for e in evs if e.attrs.get("path")})
+                if _ran_ix is None:
+                    _ran_ix, _copies = _file_ran_index(g), _fleet_copies(g)
+                sevr, why, low_by = _file_row_severity(top.severity, renamed, names, paths, extra,
+                                                       asset_id, _ran_ix, _copies, _fleet, _min_fleet)
                 g.add_finding(Finding(
                     id=(_fid("det", f"{asset_id}:renamed:{extra}") if _ep_i == 0
                         else _fid("det", f"{asset_id}:renamed:{extra}", str(first))),
                     title=f"{rtitle} on {host}",
-                    severity=top.severity, confidence="high" if len(names) > 1 else "medium",
+                    severity=sevr, confidence="high" if len(names) > 1 else "medium",
+                    lowered_by=low_by,
                     summary=(((f"One file (SHA256 {extra[:16]}…"
                                + (f", originally {orig}" if orig else "")
                                + f") exists under {len(names)} name(s) on {host}: ")
                               if renamed else
                               (f"A binary the detection set names as an attacker tool "
                                f"(SHA256 {extra[:16]}…), under its own name on {host}: "))
-                             + "; ".join(paths[:6]) + ("…" if len(paths) > 6 else "") + "."),
+                             + "; ".join(paths[:6]) + ("…" if len(paths) > 6 else "") + "." + why),
                     entity_ids=[e.id for e in evs[:25]], asset_ids=[asset_id],
                     sources=sorted({s for e in evs for s in e.sources}),
                     evidence=[x for e in evs[:6] for x in e.evidence[:1]], mitre=["T1036.003"],
                     ts=first, kind="single", occ_count=len(evs), occ_latest=latest))
                 _file_rows.append(g.findings[-1].id)
+                if why.startswith(" Collected records show it ran"):
+                    _ran_rows.add(g.findings[-1].id)
             continue
         logged = extra
         host = _host_label(g, asset_id) + (f" (logged as {logged})" if logged else "")
@@ -2256,7 +2394,8 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None) -> None:
     base_finding_titles = set((baseline or {}).get("finding_titles") or [])
     if base_finding_titles:
         for f in g.findings:
-            if f.id not in _sigma_rows and f.title.rsplit(" on ", 1)[0] in base_finding_titles:
+            if f.id not in _sigma_rows and f.id not in _ran_rows \
+                    and f.title.rsplit(" on ", 1)[0] in base_finding_titles:
                 _lower_for_baseline(f)
     # Grouping only tidies findings that already exist. If it fails, the case keeps
     # them ungrouped -- never loses them with the rest of this pass.
@@ -2411,6 +2550,90 @@ def _execution_records(g: FusionGraph, asset_id, names: set) -> dict:
     return out
 
 
+def _file_ran_index(g: FusionGraph) -> dict:
+    """{(asset, path): what shows that file RAN}, by full path, never by base name (a
+    renamed cmd.exe called svchost.exe "ran" because the real svchost.exe was in the
+    process list) nor by hash (a copy of cmd.exe has cmd.exe's hash, and cmd.exe runs).
+    A row whose acting process (ev_proc) is the file counts too (Sysmon/4688 process
+    starts, a file it wrote)."""
+    from .rules_process import _win_path
+    ix: dict = {}
+    for e in g.entities.values():
+        a = e.attrs or {}
+        if e.type == "process":
+            paths, src = [a.get("exe")], "process list"
+        elif e.type == "event":
+            art = str(a.get("artifact") or "").lower()
+            exec_row = any(k in art for k in _EXEC_ARTIFACTS)
+            paths = [a.get("ev_proc")] + ([a.get("path")] if exec_row else [])
+            src = art.rsplit(".", 1)[-1] if exec_row else "event log"
+        else:
+            continue
+        for aid in _assets_of(e) or []:
+            for p in paths:
+                if p:
+                    ix.setdefault((aid, _win_path(p)), src)
+    return ix
+
+
+def _fleet_copies(g: FusionGraph) -> dict:
+    """(hash, path) -> (hosts, days its copies were written): one deployed file."""
+    from .rules_process import _win_path
+    out: dict = {}
+    for e in g.by_type("event"):
+        a = e.attrs or {}
+        if "masquerading" in (e.flags or []) and a.get("full_hash") and a.get("path"):
+            hs, ds = out.setdefault((str(a["full_hash"]).lower(), _win_path(a["path"])), (set(), set()))
+            hs.update(_assets_of(e))
+            if e.first_seen:
+                ds.add(str(e.first_seen)[:10])
+    return out
+
+
+_HEX_NAME = re.compile(r"^[0-9a-f]{32,64}$", re.I)
+# Where anyone can drop a file: user profiles, temp folders, the recycle bin, PerfLogs,
+# and the ProgramData root itself (its vendor subfolders are installer-owned).
+_DROP_DIR = re.compile(r"^\\(?:users|perflogs|\$recycle\.bin)\\|\\(?:appdata|temp)\\|^\\programdata\\[^\\]+$")
+
+
+def _file_row_severity(rated, renamed, names, paths, h, asset_id, ran_ix, copies, fleet, min_fleet):
+    """(severity, sentence, lowered_by) for a renamed / known-tool file row (FIX P27, D9).
+    The detection only says the file is ON DISK: 299 high "Renamed binary" rows on a
+    real case were a vendor's backup store of OS binaries and an RMM's 7za.exe that
+    never ran. High stays for a copy that ran, or a disguised copy in a folder anyone
+    can write; anything else on disk is medium, and a content-addressed or fleet-wide
+    copy low. Only ever lowers."""
+    from .rules_process import _win_path
+    from .render import phase_cfg
+    wp = [_win_path(p) for p in paths]
+    ran = sorted({ran_ix[(asset_id, p)] for p in wp if (asset_id, p) in ran_ix})
+    if ran:
+        return rated, f" Collected records show it ran ({', '.join(ran)}).", None
+    nope = (" Nothing collected (process list, Prefetch, Amcache, event logs) shows it ran: "
+            "present on disk, not shown to run.")
+    cfg = phase_cfg()
+    need = max(cfg["background_min_hosts"], cfg["background_host_share"] * fleet)
+    spread = [copies.get((str(h).lower(), p)) for p in wp]
+    spread = max((c for c in spread if c), key=lambda c: len(c[0]), default=None)
+    def lower(to, rule, why):
+        if sev.rank(to) >= sev.rank(rated):
+            return rated, why, None
+        return to, why, {"rule": rule, "from": rated, "reason": why.strip()}
+    if names and all(_HEX_NAME.match(_weighting._stem(n)) for n in names):
+        return lower("low", "content-addressed-store",
+                     " Its name is its own hash, how backup and repair stores keep copies of "
+                     "system files." + nope)
+    if spread and fleet >= min_fleet and len(spread[0]) >= need \
+            and len(spread[1]) >= cfg["background_min_spread_days"]:
+        return lower("low", "fleet-routine",
+                     f" The same file is at the same path on {len(spread[0])} hosts, written on "
+                     f"{len(spread[1])} different days: a deployed program." + nope)
+    if renamed and any(_DROP_DIR.search(p) for p in wp):
+        return rated, (" Nothing collected shows it ran, but a program under another name in a "
+                       "folder any user can write is how a disguised copy is dropped."), None
+    return lower("medium", "no-execution-record", nope)
+
+
 def _on_disk_row(g: FusionGraph, asset_id, title, host, eps) -> tuple:
     """(title, summary, parts) for a detection that FOUND FILES on disk (MFT,
     ISE autosave). QA (TASK-12666): the row read as if the tools ran — "fired 4×",
@@ -2488,9 +2711,16 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
     when = {f.id: keys.to_utc_dt(f.ts) for f in fs_all}
     etype = {f.id: {_event_type(e) for e in _first_events(g, f)} for f in fs_all}
 
+    rkey = {f.id: {(e.attrs or {}).get("record_key") for e in _first_events(g, f)} - {None}
+            for f in fs_all}
+
     def same_type(x, y):
         tx = {t for t in etype[x] if t[1]}
         ty = {t for t in etype[y] if t[1]}
+        # Two rows of one detector that keys its records (FIX D3): the same record or
+        # nothing -- a SysWOW64 start and a vssadmin start 60 s apart are two events.
+        if rkey[x] and rkey[y] and not rkey[x] & rkey[y]:
+            return False
         return not tx or not ty or bool(tx & ty)
 
     for f in fs_all:
@@ -2529,9 +2759,11 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
                                      f.title.rsplit(" on ", 1)[0]))
         host = _host_label(g, asset_id) + (f" (logged as {logged})" if logged else "")
         rules = sorted({f.title.rsplit(" on ", 1)[0] for f in fs})
+        # The members' own ids only (the title passes fill an empty row later, from
+        # the group's name).
         mitre: list = []
         for f in fs:
-            for t in list(f.mitre or []) + _techniques_for_title(f.title):
+            for t in f.mitre or []:
                 if t not in mitre:
                     mitre.append(t)
         ents = []
@@ -2832,6 +3064,83 @@ def _routine_account_spread(g: FusionGraph, params: dict | None = None) -> int:
     return n
 
 
+_USER_DIR = re.compile(r"(?i)([\\/]users[\\/])[^\\/]+")
+_GUID = re.compile(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
+
+
+def _routine_object(e):
+    """A detection row's object -- its command, else its image and target -- with
+    numbers, ids and the user-profile folder blanked, so the same script on 40
+    hosts is one object. None when the row says nothing (it is never judged)."""
+    from .mappers import details as DET
+    a = e.attrs or {}
+    pd = DET.parse_details(str(a.get("details") or ""))
+    txt = " ".join(str(x) for x in (
+        a.get("ev_cmdline") or pd.get("cmdline") or pd.get("scriptblock"),
+        a.get("ev_proc") or pd.get("proc"), pd.get("tgtobj"), pd.get("tgtfile"),
+        a.get("command"), a.get("path")) if x)
+    # A per-run GUID script name (...\Temp\<guid>.ps1) is one script; detail_sig blanks
+    # only runs holding a digit, and a GUID segment like "feed" holds none.
+    return keys.detail_sig(_GUID.sub("#", _USER_DIR.sub(r"\1*", txt))) if txt.strip() else None
+
+
+@_weighting.pattern("fleet_routine")
+def _fleet_routine(g: FusionGraph, params: dict | None = None) -> int:
+    """The same detection about the same object on most hosts of a big case, on
+    several days, is a fleet routine -- an RMM script, an agent installer, a logon
+    script -- not N intrusions. On a real 69-host case 12,793 of 16,086 highs were
+    rules on 35+ hosts, and nothing but the report's ranking knew it (FIX D5).
+
+    Lowered high -> medium (never below, never a critical), the row kept and its
+    summary saying so. A row is lowered only when EVERY object it holds is routine.
+    One day on most hosts is a push -- a deployment or an attacker's -- and stays."""
+    from .render import phase_cfg
+    p, cfg = params or {}, phase_cfg()
+    fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
+    if fleet < cfg["background_min_hosts"]:
+        return 0
+    need = max(cfg["background_min_hosts"], cfg["background_host_share"] * fleet)
+    min_days = int(p.get("min_days", cfg["background_min_spread_days"]))
+    # ... or on many hosts for weeks: a daily script on 33 of 69 hosts for 53 days (a real
+    # case) is not "most hosts" but is no less a routine.
+    hub = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * fleet)
+    long_days = cfg["background_min_days"]
+    to_sev = str(p.get("severity", "medium"))
+    rows, hosts, days = [], {}, {}
+    for f in g.findings:
+        if f.kind != "single" or f.severity != "high" or f.lowered_by:
+            continue
+        evs = [g.entities[i] for i in f.entity_ids or [] if i in g.entities
+               and g.entities[i].type == "event"
+               and {"sigma", "detection"} & set(g.entities[i].flags or [])]
+        objs = {_routine_object(e) for e in evs}
+        if not evs or None in objs:
+            continue
+        name = _detection_name(f)
+        rows.append((f, name, objs))
+        for e in evs:
+            k = (name, _routine_object(e))
+            hosts.setdefault(k, set()).update(_assets_of(e))
+            for t in (e.first_seen, e.last_seen):
+                if t:
+                    days.setdefault(k, set()).add(str(t)[:10])
+    n = 0
+    for f, name, objs in rows:
+        ks = [(name, o) for o in objs]
+        if not all((len(hosts[k]) >= need and len(days.get(k, ())) >= min_days)
+                   or (len(hosts[k]) >= hub and len(days.get(k, ())) >= long_days) for k in ks):
+            continue
+        nh, nd = max(len(hosts[k]) for k in ks), max(len(days[k]) for k in ks)
+        f.lowered_by = {"rule": "fleet-routine", "from": f.severity,
+                        "reason": f"routine across {nh} hosts on {nd} days"}
+        f.severity = to_sev
+        f.summary = (f"{f.summary} Routine across {nh} of {fleet} hosts on {nd} days: the same "
+                     f"detection about the same object -- a management or deployment tool is "
+                     f"the likely source; confirm it is yours. Lowered from high.")
+        n += 1
+    return n
+
+
 def _detection_name(f) -> str:
     """A detection row's name without its host part or "(+N related)" count."""
     return _RELATED_SUFFIX.sub("", f.title.rsplit(" on ", 1)[0]).strip()
@@ -2940,6 +3249,11 @@ COORD_MIN_TITLES_NO_TECHNIQUE = 5
 # days, is what "fired together" can mean.
 # ponytail: a fixed gap; tune by calibrate.sweep if real campaigns pause longer.
 COORD_MAX_GAP_HOURS = 2
+# ... and a burst never spans more than this from its first detection: the 2 h gap
+# measured from the previous hit chained a backup script's day into 9-hour "bursts"
+# (237 of 463 on a real case ran over an hour). A burst is high only within an hour.
+COORD_MAX_SPAN_HOURS = 4
+COORD_HIGH_SPAN_SECONDS = 3600
 
 
 def _event_techniques(e) -> set:
@@ -2979,13 +3293,16 @@ def _bursts(evs: list, when=lambda e: e.first_seen) -> list:
     try:
         dated = sorted(((keys.to_utc_dt(when(e)), e) for e in evs), key=lambda x: (x[0] is None, x[0] or 0))
         undated = [e for t, e in dated if t is None]
-        out, cur, last = [], [], None
+        out, cur, last, start = [], [], None, None
         for t, e in dated:
             if t is None:
                 continue
-            if last is not None and (t - last).total_seconds() > COORD_MAX_GAP_HOURS * 3600:
+            if last is not None and ((t - last).total_seconds() > COORD_MAX_GAP_HOURS * 3600
+                                     or (t - start).total_seconds() > COORD_MAX_SPAN_HOURS * 3600):
                 out.append(cur)
                 cur = []
+            if not cur:
+                start = t
             cur.append(e)
             last = t
         if cur:
@@ -2995,6 +3312,22 @@ def _bursts(evs: list, when=lambda e: e.first_seen) -> list:
         return out
     except Exception:                                         # noqa: BLE001
         return [list(evs)]
+
+
+def _shown_same_moment(e, shown_at) -> bool:
+    """A row with no Windows id whose event is already on another row: the ONLY shown
+    event of its type on its host within SAME_EVENT_MAX_SECONDS (the rule grouping uses).
+    A DetectRaptor Evtx medium beside Hayabusa's high row of one Defender change is one
+    event; its own record key must match when both rows carry one."""
+    t, rk = keys.to_utc_dt(e.first_seen), (e.attrs or {}).get("record_key")
+    if not t or not _event_type(e)[1]:
+        return False
+    for a in _assets_of(e):
+        near = {(x, k) for x, k in shown_at.get((a,) + _event_type(e), ())
+                if abs((x - t).total_seconds()) <= SAME_EVENT_MAX_SECONDS}
+        if len(near) == 1 and (not rk or next(iter(near))[1] in (None, rk)):
+            return True
+    return False
 
 
 def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> None:
@@ -3022,11 +3355,17 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
     # exact-id `claimed` check let the medium rule surface a second finding for one
     # event. One record is one thing that happened; the higher rule already shows it.
     shown_wids: set = set()
+    shown_at: dict = {}             # (asset, channel, eid) -> [(time, record_key)] already on a row
     for f in g.findings:
         for i in f.entity_ids or []:
             e = g.entities.get(i)
             if e is not None:
                 shown_wids.update((e.attrs or {}).get("win_ids") or [])
+                t = keys.to_utc_dt(e.first_seen)
+                if t and _event_type(e)[1]:
+                    for a in _assets_of(e):
+                        shown_at.setdefault((a,) + _event_type(e), []).append(
+                            (t, (e.attrs or {}).get("record_key")))
     groups: dict = {}
     for e in g.by_type("event"):
         fl = e.flags or []
@@ -3036,6 +3375,8 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
             continue
         _w = set((e.attrs or {}).get("win_ids") or [])
         if _w and _w <= shown_wids:                  # every record already on another row
+            continue
+        if not _w and _shown_same_moment(e, shown_at):
             continue
         title = e.attrs.get("title") or e.label
         for a in _assets_of(e) or ["?"]:
@@ -3085,9 +3426,22 @@ def _staging_archive_findings(g: FusionGraph, *, window=None) -> None:
     already exist. 2026-10: a Compress-Archive -> C:\\Users\\Public\\exfil_stage.zip
     was detected ('Suspicious Location', high) but surfaced nowhere; the MFT row has
     no process lineage, so only co-occurrence can separate it from a benign zip."""
+    # WHAT CORROBORATES (FIX P22). "Any high or derived finding within an hour, before or
+    # after" was true on every busy host: an agent's log zip at 10:00 and an unrelated
+    # SIGMA high at 10:50 made "staged for collection". Now: a high detection BEFORE the
+    # archive, not a routine (recurring, lowered, on most hosts), not a file found on
+    # disk (another archive, a renamed copy: file times, not activity), and not the
+    # keyword-scored process tiers.
+    from .render import phase_cfg
+    fleet_n = phase_cfg()["background_min_hosts"]
+    _weak = ("Suspicious process —", "Executable private memory")
     attack: dict = {}                       # asset_id -> [utc dt of nearby attack findings]
     for f in g.findings:
-        if not (f.kind == "derived" or sev.at_least(f.severity, "high")):
+        if not sev.at_least(f.severity, "high") or f.recurring or f.lowered_by \
+                or f.title.startswith(_weak) \
+                or (f.group or {}).get("hosts", 0) >= fleet_n \
+                or any({"mft_detection", "on_disk", "masquerading"} & set(g.entities[i].flags or [])
+                       for i in f.entity_ids or [] if i in g.entities):
             continue
         t = keys.to_utc_dt(f.ts)
         if not t:
@@ -3107,18 +3461,18 @@ def _staging_archive_findings(g: FusionGraph, *, window=None) -> None:
         if not et or not in_window(e.first_seen, window):
             continue
         for a in _assets_of(e) or []:
-            if any(abs((t - et).total_seconds()) <= _STAGE_CORROB_SECONDS
+            if any(0 <= (et - t).total_seconds() <= _STAGE_CORROB_SECONDS
                    for t in attack.get(a, [])):
                 host = _host_label(g, a)
                 fname = (str((e.attrs or {}).get("path") or "")).replace("/", "\\").split("\\")[-1] or "archive"
                 g.add_finding(Finding(
                     id=_fid("stage", f"{a}:{e.id}"),
-                    title=f"Archive staged for collection: {fname} on {host}",
-                    severity=e.severity if sev.at_least(e.severity, "medium") else "medium",
+                    title=f"Archive in a staging folder after other detections — {fname} on {host}",
+                    severity="medium",
                     confidence="medium",
                     summary=f"An archive ({fname}) was written to a world-writable staging path "
-                            f"on {host} while other attack activity was underway on the same host "
-                            f"within the hour — consistent with data collection and staging for "
+                            f"on {host} within the hour after a high-severity detection on the same "
+                            f"host — consistent with data collection and staging for "
                             f"exfiltration (T1560.001). A lone archive in such a path is benign "
                             f"(backups, installers, cloud sync); the surrounding activity is what "
                             f"makes this one suspicious.",
@@ -3184,6 +3538,9 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
             # are not one coordinated burst.
             per_asset.setdefault((a, e.attrs.get("logged_host") or ""), []).append((e, shown))
     _coord_ids: set = set()
+    made: list = []                                 # (row, its detections) for the fleet fold
+    high_ents = {i for f in g.findings if sev.at_least(f.severity, "high")
+                 and not f.title.startswith("Burst of") for i in f.entity_ids or []}
     for (asset_id, logged), items in per_asset.items():
       for seg in _bursts(items, when=lambda it: it[0].first_seen):
         evs = [e for e, shown in seg if not shown]
@@ -3193,9 +3550,11 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
         # a row just after it still kept the burst open, but "during" would be false.
         _t = sorted(keys.to_utc_dt(e.first_seen) for e in evs if keys.to_utc_dt(e.first_seen))
         during = []
+        during_high = False
         for e, shown in seg:
             _et = keys.to_utc_dt(e.first_seen)
             if shown and _t and _et and _t[0] <= _et <= _t[-1]:
+                during_high = during_high or sev.at_least(e.severity, "high")
                 name = row_of.get(e.id) or next((row_of[w] for w in (e.attrs or {}).get("win_ids") or []
                                                  if w in row_of), None)
                 if name and name not in during:
@@ -3228,6 +3587,20 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
         _lo, _hi = ((keys.to_utc_dt(ts_all[0]), keys.to_utc_dt(ts_all[-1])) if ts_all
                     else (None, None))
         span = _span_label((_hi - _lo).total_seconds()) if (_lo and _hi) else "one moment"
+        # SEVERITY FROM WHAT IS INSIDE. Every burst was high/high: 440 of 463 on a real
+        # case had no high member. High needs a high detection in it (a member, or a row
+        # of its own inside its span), two or more distinct Windows records -- two rules
+        # on one record are one observation -- and a span of an hour at most. Otherwise
+        # medium: a cluster worth a look, not an attack on its own. The record count
+        # sets severity only, never whether the burst exists (FIX B6).
+        records = {w for e in evs for w in ((e.attrs or {}).get("win_ids")
+                                            or [(e.attrs or {}).get("record_key") or e.id])}
+        # A member counts as high when its own rating is, or when a content rule judged
+        # its record high (a decoded download-and-execute row holds the member itself).
+        high_in = during_high or any(sev.at_least(e.severity, "high") or e.id in high_ents for e in evs)
+        tight = bool(_lo and _hi) and (_hi - _lo).total_seconds() <= COORD_HIGH_SPAN_SECONDS
+        burst_sev = "high" if (high_in and tight and len(records) >= 2) else "medium"
+        same_rec = len(titles) - len(records) if len(records) < len(titles) else 0
         # THE ROW HAS TO SAY WHAT IT IS. "Coordinated suspicious activity" told the
         # reader nothing — what fired, how long it ran, or why it is one row (QA
         # TASK-12667). The name is built from the detections inside it, so it works
@@ -3253,17 +3626,22 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
         if _cid in _coord_ids:
             _cid = _fid("coord", asset_id, composition_fp, ts_all[0] if ts_all else len(_coord_ids))
         _coord_ids.add(_cid)
+        _when = (f"between {ts_all[0][:19]}Z and {ts_all[-1][:19]}Z" if ts_all
+                 else "at an undated moment")
         g.add_finding(Finding(
             id=_cid,
             title=f"Burst of {len(titles)} detections in {span} — {_lead}{_more} on {host}",
-            severity="high", confidence="high",
-            summary=f"{len(titles)} distinct non-baseline detections"
+            severity=burst_sev, confidence="high" if burst_sev == "high" else "medium",
+            summary=f"{len(titles)} distinct non-baseline detections on {len(records)} record(s)"
+                    + (f" ({same_rec} of them on the same record as another)" if same_rec else "")
                     + (f" across {len(techs)} ATT&CK techniques ({', '.join(sorted(techs))})"
                        if techs else "")
-                    + f" matched on {host} between {ts_all[0][:19]}Z and {ts_all[-1][:19]}Z "
-                      f"({span}) — a coordinated-activity pattern, not isolated noise. Each of "
-                      f"them is too low-severity to reach the timeline on its own; together "
-                      f"they are the finding. Detections: {', '.join(sorted(titles)[:8])}"
+                    + f" matched on {host} {_when} ({span}). "
+                    + ("A high-severity detection matched inside the same span; these matched "
+                       "around it." if burst_sev == "high" else
+                       "Nothing in it is high, or it is one record or spans over an hour: a "
+                       "cluster worth a look, not evidence of an attack on its own.")
+                    + f" Detections: {', '.join(sorted(titles)[:8])}"
                     + ("…" if len(titles) > 8 else "") + "."
                     + (f" During this burst, with rows of their own: {'; '.join(during[:6])}"
                        + ("…" if len(during) > 6 else "") + "." if during else ""),
@@ -3277,6 +3655,63 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
             # each detection of the burst is judged on its own (see Finding.parts)
             parts=[_event_part(e, str(e.attrs.get("title") or e.label))
                    for e in sorted(evs[:25], key=lambda e: (e.first_seen or "", e.id))]))
+        made.append((g.findings[-1], tuple(sorted(titles))))
+    _fold_fleet_bursts(g, made)
+
+
+def _fold_fleet_bursts(g: FusionGraph, made: list) -> None:
+    """The same detections bursting on many hosts within a few hours are one push --
+    a management script or one attacker -- not N intrusions: a real case had 6 such
+    compositions on 5+ hosts as 71 rows (FIX B4). One row on burst_min_hosts+ hosts
+    within burst_hours, at its worst member's severity; each host's burst is a part
+    (its own verdict), and its id stays an alias of the part."""
+    from .render import phase_cfg
+    cfg = phase_cfg()
+    by_comp: dict = {}
+    for f, comp in made:
+        if keys.to_utc_dt(f.ts):
+            by_comp.setdefault(comp, []).append(f)
+    drop, new = set(), []
+    for comp, fs in by_comp.items():
+        fs.sort(key=lambda f: keys.to_utc_dt(f.ts))
+        clusters: list = []
+        for f in fs:
+            if clusters and (keys.to_utc_dt(f.ts) - keys.to_utc_dt(clusters[-1][0].ts)
+                             ).total_seconds() <= cfg["burst_hours"] * 3600:
+                clusters[-1].append(f)
+            else:
+                clusters.append([f])
+        for cl in clusters:
+            hosts = sorted({a for f in cl for a in f.asset_ids or []})
+            if len(hosts) < cfg["burst_min_hosts"]:
+                continue
+            top = max(cl, key=lambda f: sev.rank(f.severity))
+            t0, t1 = keys.to_utc_dt(cl[0].ts), max(keys.to_utc_dt(f.occ_latest or f.ts) for f in cl)
+            span = _span_label((t1 - t0).total_seconds())
+            lead = top.title.split(" — ", 1)[1].rsplit(" on ", 1)[0] if " — " in top.title else ""
+            names = ", ".join(_host_label(g, a) for a in hosts[:8]) + ("…" if len(hosts) > 8 else "")
+            ents: list = []
+            for f in cl:
+                ents += [e for e in f.entity_ids if e not in ents]
+            new.append(Finding(
+                id=_fid("coordfleet", "|".join(comp), cl[0].ts),
+                title=f"Burst of {len(comp)} detections on {len(hosts)} hosts within {span} — {lead}",
+                severity=top.severity, confidence="medium",
+                summary=(f"The same {len(comp)} detections matched together on {len(hosts)} hosts within "
+                         f"{span} ({names}): one push to many machines -- a management or deployment "
+                         f"script, or one actor's. Each host's burst is a part of this row. "
+                         f"Detections: {', '.join(comp[:8])}" + ("…" if len(comp) > 8 else "") + "."),
+                entity_ids=ents[:50], asset_ids=hosts,
+                sources=sorted({x for f in cl for x in f.sources}),
+                evidence=[x for f in cl[:3] for x in f.evidence[:1]],
+                mitre=sorted({m for f in cl for m in f.mitre or []}), ts=cl[0].ts, kind="derived",
+                occ_count=sum(int(f.occ_count or 1) for f in cl),
+                occ_latest=max((f.occ_latest or f.ts for f in cl), key=lambda x: keys.to_utc_dt(x) or x),
+                parts=[_part(f.id, f.title, f.ts, f.occ_latest, f.occ_count, f.watermark(),
+                             f.entity_ids, f.severity, ids=f.ids()) for f in cl]))
+            drop.update(f.id for f in cl)
+    if new:
+        g.findings = [f for f in g.findings if f.id not in drop] + new
 
 
 # ------------------------------------------------------------------ scope

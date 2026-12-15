@@ -431,6 +431,11 @@ pattern_rules:
     reason: "the same detection on the same host for months, about an object that differs only by numbers -- software updating itself"
     params: {min_episodes: 6, min_span_days: 60, same_share: 0.8, severity: low}
 
+  - id: fleet-routine
+    pattern: fleet_routine
+    reason: "the same detection about the same object on most hosts of a big case on several days, or on many hosts for weeks -- an RMM script, an agent installer, a logon script; one day on many hosts (a push) is not lowered. Thresholds come from phases (background_*, hub_*)."
+    params: {severity: medium}
+
   - id: routine-account-spread
     pattern: routine_account_spread
     reason: "an account used on several hosts for a long time with many observations -- people's normal work, not lateral movement"

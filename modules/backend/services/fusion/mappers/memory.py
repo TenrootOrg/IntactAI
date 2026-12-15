@@ -15,7 +15,7 @@ from .. import keys
 # person seen in memory and in a collection is ONE identity, not two.
 from .agentic import _account_eid
 from ..schema import Entity, Relationship, EvidenceRef, map_skip
-from ..anomaly import score_row
+from ..anomaly import score_row, process_score
 from ..severity import from_anomaly
 from . import fieldspec as F
 
@@ -99,8 +99,7 @@ def map_memory(payload: dict, *, run_id: str, asset: str, hostname=None) -> tupl
                 pid_eid = keys.process_id(asset, pid, ct, name)
                 seen_proc[pid] = pid_eid
                 cmd = cmd_by_pid.get(pid)
-                anom = max([score_row(r) for _, r in grp]
-                           + ([score_row({"c": cmd})] if cmd else [0]))
+                anom = process_score(name, None, cmd)        # FIX P10: no keyword sum over the row
                 ents.append(_ent(pid_eid, "process", f"{name} ({pid})", asset, run_id,
                                  f"{'/'.join(sorted(srcs))}/PID={pid}", anomaly=anom,
                                  first=keys.norm_ts(ct), flags=(["hidden"] if hidden else []),
