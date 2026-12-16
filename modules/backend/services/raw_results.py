@@ -122,9 +122,14 @@ class Rows:
     def at(self, indices):
         """{index: row} for the wanted row numbers, in one pass. Only those rows are
         parsed: the others are counted, not decoded."""
-        want, out = set(indices), {}
+        return dict(self.iter_at(indices))
+
+    def iter_at(self, indices):
+        """(index, row) for the wanted row numbers, in file order, one at a time: a caller
+        that keeps only what it needs of each row holds one row, not all of them."""
+        want = set(indices)
         if not want or not self._count:
-            return out
+            return
         last = max(want)
         i = -1
         with open(self._path, "rb") as f:
@@ -134,13 +139,12 @@ class Rows:
                 if not s:
                     continue
                 if s[:1] == b"]":
-                    break
+                    return
                 i += 1
                 if i in want:
-                    out[i] = json.loads(s[:-1] if s[-1:] == b"," else s)
+                    yield i, json.loads(s[:-1] if s[-1:] == b"," else s)
                 if i >= last:
-                    break
-        return out
+                    return
 
     def __getitem__(self, i):
         if i < 0:
