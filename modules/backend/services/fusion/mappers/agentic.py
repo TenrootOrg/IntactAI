@@ -461,6 +461,61 @@ def _row_object(details, recorded, logged) -> tuple:
     return v
 
 
+# A script Windows logged in parts (4104, MessageTotal > 1) is cut at a different place on
+# every run: one module's part 1 ended anywhere from 12,730 to 17,136 chars, so each part
+# judged on its own text was an object of its own, and a script on 69 of 69 hosts matched
+# nothing (215 rows high, 2026-12-16 re-map). A part stands for its whole script, put back
+# together from the run's rows. A block missing a part, or with two different copies of one,
+# keeps the part's own object (never judged as a routine).
+_SCRIPT_CHARS_CAP = 64_000_000   # shortcut: past this, later blocks keep their parts' own objects
+
+
+def _script_part(r, own, logged, sb) -> str | None:
+    """Keeps one part of a script logged in several (any level) in `sb`, and returns what
+    stands for the row's object: a reference to its whole script, or `own`."""
+    _, _, d = _win_event(r)
+    sbid, txt = d.get("ScriptBlockId"), d.get("ScriptBlockText")
+    try:
+        no, total = int(d.get("MessageNumber")), int(d.get("MessageTotal"))
+    except (TypeError, ValueError):
+        return own
+    if not sbid or not isinstance(txt, str) or not 1 <= no <= total:
+        return own
+    k = (str(F.get(r, "Computer", default="") or ""), str(sbid).lower(), total)
+    got = sb["parts"].setdefault(k, {})
+    if no in got:
+        if got[no] != txt:
+            sb["bad"].add(k)
+    elif sb["size"] + len(txt) <= _SCRIPT_CHARS_CAP:
+        got[no] = txt
+        sb["size"] += len(txt)
+    if own is None:                      # a low row: its part is kept, it has no object
+        return None
+    ref = (k, logged, own)
+    ph = sb["refs"].get(ref)
+    if ph is None:
+        ph = sb["refs"][ref] = sys.intern(f"\x00sb{len(sb['refs'])}")
+        sb["by_ph"][ph] = ref
+    return ph
+
+
+def _script_object(o, sb):
+    """The object a reference from _script_part stands for; any other object as it is."""
+    ref = sb["by_ph"].get(o) if o else None
+    if ref is None:
+        return o
+    v = sb["done"].get(ref)
+    if v is None:
+        (host, _sbid, total), logged, own = ref
+        got = sb["parts"].get(ref[0]) or {}
+        v = own
+        if ref[0] not in sb["bad"] and len(got) == total:
+            v = _row_object("ScriptBlock: " + "".join(got[n] for n in range(1, total + 1)),
+                            host or None, logged)[0]
+        sb["done"][ref] = v
+    return v
+
+
 def _judged_row(r) -> dict:
     """The parts of one Hayabusa row the weighting catalogue reads."""
     raw = str(F.get(r, "Details", "Message", default=""))
@@ -1088,6 +1143,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
     sigma_events: list = []
     # (asset, rule) -> folded sigma occurrences; emitted after the row loop
     sigma_agg: dict = {}
+    # parts of scripts logged in several, for _script_part / _script_object
+    script_parts: dict = {"parts": {}, "bad": set(), "size": 0, "refs": {}, "by_ph": {}, "done": {}}
     _disk_rows: dict = {}          # artifact -> raw_results.Rows, to read example rows back
     hosts_ents: dict = {}   # (asset, kind) -> the one hosts-file entity for that host
     thor_ents: dict = {}    # (asset, rule) -> the one THOR entity for that host and rule
@@ -1929,6 +1986,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     _obj, _src = (_row_object(F.get(r, "Details", "Message", default=""),
                                               F.get(r, "Computer", default=None), akey[2])
                                   if anom >= _level_anomaly("medium") else (None, None))
+                    if _partial_script(r):
+                        _obj = _script_part(r, _obj, akey[2], script_parts)
                     _rk = _row_key(r, _sig) if _sig is not None else None
                     # Every event id of an episode, not only its example row's: a Code
                     # Integrity block then an audit-mode load of one driver read "blocked"
@@ -2356,7 +2415,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                 # str raised TypeError and the WHOLE episode, its high row too, was
                 # skipped (2026-12-15 review). They never reach a finding; drop the None.
                 sigs = sorted({h[6] for h in ep} - {None})
-                objs = sorted({h[8] for h in ep} - {None})
+                objs = sorted({_script_object(h[8], script_parts) for h in ep} - {None})
+                whole = any(h[8] in script_parts["by_ph"] for h in ep if h[8])
                 rks = sorted({h[9] for h in ep} - {None})
                 srcs = sorted({h[10] for h in ep} - {None})
                 _episodes.append(((a_id, title, logged), {
@@ -2367,6 +2427,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     "run_id": agg["run_id"], "artifact": agg["artifact"],
                     "wids": wids, "first_wids": first_wids, "variants": _variants(ep),
                     "sigs": sigs, "rows": _fold_rows(rks, agg["sig_rows"], agg.get("overflow")), "objs": objs,
+                    "whole": whole,
                     "srcs": srcs, "eids": sorted({str(h[7]) for h in ep} - {"None"})}, i))
         except Exception as _x:                       # noqa: BLE001 -- one bad item, not the run
             map_skip("Hayabusa/Sigma rule folding", _x)
@@ -2432,8 +2493,11 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                       detail_sigs=(agg.get("sigs") or [])[:_SIGS_KEPT] or None,
                       detail_sigs_more=len(agg.get("sigs") or []) > _SIGS_KEPT or None,
                       detail_rows=agg.get("rows"),
-                      # only when the rows are about different things (correlate._routine_object)
-                      row_objects=(agg.get("objs") or [])[:_SIGS_KEPT] if len(agg.get("objs") or []) > 1 else None,
+                      # only when the rows are about different things (correlate._routine_object),
+                      # or are about a script put back together from its parts: the example
+                      # row's own text is one cut of it
+                      row_objects=((agg.get("objs") or [])[:_SIGS_KEPT]
+                                   if len(agg.get("objs") or []) > 1 or agg.get("whole") else None),
                       row_objects_more=len(agg.get("objs") or []) > _SIGS_KEPT or None,
                       eid_nums=agg.get("eids") if len(agg.get("eids") or []) > 1 else None,
                       # every source address of the episode when they differ ('' for a row

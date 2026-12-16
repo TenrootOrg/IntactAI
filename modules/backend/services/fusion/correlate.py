@@ -4177,16 +4177,21 @@ def _fleet_routine(g: FusionGraph, params: dict | None = None) -> int:
         if f.kind != "single" or f.severity not in to_sev or f.lowered_by:
             continue
         evs, objs = _row_objects(g, f)
-        if not evs or None in objs:
+        # Counted per OBJECT, not per set of them: an episode holding two routine scripts was
+        # "A and B", on the hosts that ran both inside one episode only, and A alone fell short
+        # on the others (2026-12-16 re-map). A row that said nothing ('') is never judged.
+        parts = {o: o.split("|") for o in objs if o is not None}
+        if not evs or None in objs or any("" in v for v in parts.values()):
             continue
         name = _detection_name(f)
-        rows.append((f, name, objs))
+        rows.append((f, name, {x for v in parts.values() for x in v}))
         for e in evs:
-            k = (name, _routine_object_of(g, e))
-            hosts.setdefault(k, set()).update(_assets_of(e))
-            for t in (e.first_seen, e.last_seen):
-                if t:
-                    days.setdefault(k, set()).add(str(t)[:10])
+            for o in parts[_routine_object_of(g, e)]:
+                k = (name, o)
+                hosts.setdefault(k, set()).update(_assets_of(e))
+                for t in (e.first_seen, e.last_seen):
+                    if t:
+                        days.setdefault(k, set()).add(str(t)[:10])
     n = 0
     for f, name, objs in rows:
         ks = [(name, o) for o in objs]
