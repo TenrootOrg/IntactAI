@@ -344,7 +344,9 @@ def _glob(pattern: str):
 # catalogue used to judge an episode by that ONE row: a browser helper launch at
 # 03:15 and a real getsystem pipe at 03:45 under the same rule were one episode,
 # the helper's row was the exemplar, and the getsystem went low with it.
-_ROW_ATTRS = frozenset(("details", "ev_proc", "ev_cmdline", "ev_parent"))
+# The account is one of them: a row run by another account than the example's took the
+# example's account when judged (2026-12-16 overnight review).
+_ROW_ATTRS = frozenset(("details", "ev_proc", "ev_cmdline", "ev_parent", "ev_user"))
 
 
 def _reads_row(w: dict) -> bool:

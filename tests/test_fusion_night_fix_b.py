@@ -41,9 +41,25 @@ def hay(title, cmd, *, host="WS01", ts="2026-03-02T10:00:00Z", level="high", use
             "_hostname": host, "_client_id": f"C.{host}"}
 
 
-def fuse(data, floor="medium"):
+def fuse(data, floor="medium", errors=None):
     ents, rels = map_agentic(data, run_id="r1")
-    return correlate.assemble("c", [(ents, rels)], ["r1"], min_severity=floor)
+    return correlate.assemble("c", [(ents, rels)], ["r1"], min_severity=floor, errors=errors)
+
+
+def assert_lowered_row(tc, g, title, rule, errors=(), severity="low"):
+    """The positive half of a lowering test (2026-12-16 overnight review: "no high row
+    remains" also held when every row had vanished): the detection's event exists, the
+    catalogue rule lowered it, ONE row holds it at the lowered severity, and the fuse
+    recorded no error."""
+    tc.assertEqual([], list(errors))
+    evs = [e for e in g.by_type("event") if {"sigma", "detection"} & set(e.flags or [])
+           and (e.attrs or {}).get("title") == title]
+    tc.assertEqual(1, len(evs), [e.id for e in g.by_type("event")])
+    tc.assertEqual((severity, rule), (evs[0].severity, ((evs[0].attrs or {}).get("weighting") or {}).get("rule")))
+    rows = [f for f in g.findings if evs[0].id in (f.entity_ids or [])]
+    tc.assertEqual([severity], [f.severity for f in rows], [f.title for f in g.findings])
+    tc.assertIn(rule, rows[0].title + str(rows[0].lowered_by))
+    return rows[0]
 
 
 def titled(g, text):
@@ -120,10 +136,13 @@ TRIAGE = ('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Co
 class OurOwnCollectionIsContext(unittest.TestCase):
     def test_the_bundled_triage_script_run_by_the_agent_is_lowered_not_hidden(self):
         from test_fusion_night_review_y import TRIAGE_FULL      # the WHOLE known command
-        g = fuse({HAY: [hay("Potential PowerShell Command Line Obfuscation", TRIAGE_FULL, user="WS01$")]})
+        errors = []
+        g = fuse({HAY: [hay("Potential PowerShell Command Line Obfuscation", TRIAGE_FULL, user="WS01$")]},
+                 errors=errors)
         self.assertEqual([], [f for f in g.findings if f.severity == "high"])
         (low,) = titled(g, "Lowered by rule own-collection-script")
-        self.assertEqual("low", low.severity)
+        self.assertIs(low, assert_lowered_row(self, g, "Potential PowerShell Command Line Obfuscation",
+                                              "own-collection-script", errors))
 
     def test_a_fragment_of_the_known_script_is_not_the_script(self):
         # night review: a fragment match let the script with commands appended go low

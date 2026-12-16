@@ -513,6 +513,35 @@ def _attach_duplicates(g: FusionGraph) -> None:
             row_of[t].duplicate_ids.append(d)
 
 
+def _hour_core(members, hot, span) -> bool:
+    """Is there ONE window of `span` holding a high detection and members on two or more
+    distinct records? `members`: [(time, records)] by time; `hot`: sorted high times.
+    It asked that every member within an hour of ANY high fit in one hour, so a second
+    high detection 80 minutes after the first widened that union and made a high burst
+    medium: more evidence, a lower row (2026-12-16 overnight review). A window that
+    qualifies stays qualified whatever is added, so the answer only ever goes up. Any
+    qualifying window can slide right until its start is a member's or a high's time."""
+    if not hot or not members:
+        return False
+    starts = sorted({t for t, _ in members} | set(hot))
+    count: dict = {}
+    lo = hi = 0
+    for s in starts:
+        while hi < len(members) and members[hi][0] <= s + span:
+            for w in members[hi][1]:
+                count[w] = count.get(w, 0) + 1
+            hi += 1
+        while lo < hi and members[lo][0] < s:
+            for w in members[lo][1]:
+                count[w] -= 1
+                if not count[w]:
+                    del count[w]
+            lo += 1
+        if len(count) >= 2 and bisect.bisect_left(hot, s) < bisect.bisect_right(hot, s + span):
+            return True
+    return False
+
+
 def _rule_lowered(e):
     """The lowered_by of a row built from a detection a weighting rule stepped down but
     kept at medium+ (the claim-* rules): the row says by what and from what, as the
@@ -717,8 +746,7 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
     by_name: dict = {}
     ran_ix = _file_ran_index(g, by_name)
 
-    def runs(v):
-        return v in ("process list", "event log") or any(r in v for r in _RUN_RECORDS)
+    runs = _run_source
 
     def path(e):
         return _disk_path((e.attrs or {}).get("path"))
@@ -3193,6 +3221,11 @@ _EXEC_ARTIFACTS = ("amcache", "prefetch", "userassist", "srum", "bam")
 _RUN_RECORDS = ("prefetch", "userassist", "bam")
 
 
+def _run_source(v) -> bool:
+    """A _file_ran_index value that shows the program RAN (not Amcache/Shimcache presence)."""
+    return v in ("process list", "event log") or any(r in str(v) for r in _RUN_RECORDS)
+
+
 def _shows_run(e) -> bool:
     a = e.attrs or {}
     return bool(a.get("ev_proc")) or any(k in str(a.get("artifact") or "").lower() for k in _RUN_RECORDS)
@@ -3249,6 +3282,14 @@ def _file_ran_index(g: FusionGraph, by_name: dict | None = None) -> dict:
     full paths, each left the tool it ran presence-only (2026-12-16 review round 4)."""
     from .rules_process import _win_path
     ix: dict = {}
+
+    def put(d, k, src):
+        # A record that shows it RAN wins over presence, whichever came first: Amcache
+        # seen before a 4688 of the same file hid the run, and the tool read "no record
+        # shows it ran" (2026-12-16 overnight review). Ties: the same answer in any order.
+        cur = d.get(k)
+        if cur is None or (not _run_source(src), src) < (not _run_source(cur), cur):
+            d[k] = src
     for e in g.entities.values():
         a = e.attrs or {}
         if e.type == "process":
@@ -3272,12 +3313,12 @@ def _file_ran_index(g: FusionGraph, by_name: dict | None = None) -> dict:
                 if pf or wp.startswith("{") or _SHORT_DIR.search(wp):
                     if by_name is not None:
                         # a Prefetch name keeps only the first 29 characters
-                        by_name.setdefault((aid, (pf.group(1) if pf else _file_name(wp))[:29]), src)
+                        put(by_name, (aid, (pf.group(1) if pf else _file_name(wp))[:29]), src)
                     if pf or wp.startswith("{"):
                         continue
                 # "~1" in a path is also a folder anyone can NAME so: the full path counts as
                 # itself too, or x~1\adfind.exe that ran read "no execution record" (round 5)
-                ix.setdefault((aid, wp), src)
+                put(ix, (aid, wp), src)
     return ix
 
 
@@ -3315,7 +3356,11 @@ def _file_row_severity(rated, renamed, names, paths, h, asset_id, ran_ix, copies
     from .rules_process import _win_path
     from .render import phase_cfg
     wp = [_win_path(p) for p in paths]
-    ran = sorted({ran_ix[(asset_id, p)] for p in wp if (asset_id, p) in ran_ix})
+    # Only records that show a RUN count: an Amcache/Shimcache entry is presence (the
+    # 2026-12-15 night reviews), and this row said "ran (amcache)" while the quiet-
+    # detections pass called the same record "recorded, not run".
+    ran = sorted({ran_ix[(asset_id, p)] for p in wp
+                  if (asset_id, p) in ran_ix and _run_source(ran_ix[(asset_id, p)])})
     if ran:
         undo = installer_from and not any(re.search(r"(?i)setup|install|\.msi$", n) for n in names)
         return (sev.max_level(rated, installer_from) if undo else rated), (
@@ -3495,46 +3540,67 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
             for f in fs_all}
     arts = {f.id: {(e.attrs or {}).get("artifact") for e in _first_events(g, f)} for f in fs_all}
 
-    def same_type(x, y):
-        tx = {t for t in etype[x] if t[1]}
-        ty = {t for t in etype[y] if t[1]}
-        # Two rows of one detector that keys its records (FIX D3): the same record or
-        # nothing -- a SysWOW64 start and a vssadmin start 60 s apart are two events.
-        if rkey[x] and rkey[y] and not rkey[x] & rkey[y]:
-            return False
-        # One event KIND only. A side with no channel/event id (a pipe or file snapshot)
-        # stamped with the collection time joined a PowerShell 4104 as "2 detections
-        # matched the same event", at high confidence (night triage, a 69-host case).
-        if not tx and not ty:
-            return bool(arts[x] & arts[y])
-        return bool(tx & ty)
-
-    # Candidates by host and time: a sorted index per grouping key, bisected, instead of
-    # scanning every finding for each one (quadratic on a large case, 2026-12-15 review).
-    by_meta: dict = {}
+    # What can be the same event:
+    # - Two rows of one detector that keys its records (FIX D3): the same record or
+    #   nothing -- a SysWOW64 start and a vssadmin start 60 s apart are two events.
+    # - One event KIND only. A side with no channel/event id (a pipe or file snapshot)
+    #   stamped with the collection time joined a PowerShell 4104 as "2 detections
+    #   matched the same event", at high confidence (night triage, a 69-host case).
+    #   Two rows with no kind at all: the same artifact.
+    # Candidates by host, event kind and record, then time: a sorted list per (grouping,
+    # kind) -- all rows, rows with no record key, and rows per record key -- bisected, so
+    # a row reads only rows that can be its event, and stops at the second candidate
+    # (ambiguity: nothing joins). Scanning every row of the moment for each row was
+    # quadratic when thousands share one second (2026-12-15 review; 2026-12-16 overnight
+    # review: 1,600 same-second rows took 1.4 s, distinct record keys no better).
+    # One entry per (time, group) in a list: the members of one group are one candidate.
+    def kinds(fid):
+        tx = {t for t in etype[fid] if t[1]}
+        return [("t", t) for t in tx] or [("a", a) for a in arts[fid]]
+    index: dict = {}
     for f in fs_all:
-        if when[f.id]:
-            by_meta.setdefault(grouping[f.id], []).append((when[f.id], f.id))
-    for xs in by_meta.values():
-        xs.sort(key=lambda x: x[0])
+        if not when[f.id]:
+            continue
+        for k in kinds(f.id):
+            b = index.setdefault((grouping[f.id], k), {})
+            for sub in ["all"] + ([("r", r) for r in rkey[f.id]] if rkey[f.id] else ["nokey"]):
+                b.setdefault(sub, {}).setdefault((when[f.id], root(f.id)), f.id)
+    for b in index.values():
+        for sub, d in b.items():
+            xs = sorted(d.items(), key=lambda x: x[0][0])
+            b[sub] = ([k[0] for k, _ in xs], [o for _, o in xs])
     gap = datetime.timedelta(seconds=SAME_EVENT_MAX_SECONDS)
     for f in fs_all:
         if ids[f.id] or not when[f.id]:
             continue
-        xs = by_meta[grouping[f.id]]
-        lo = bisect.bisect_left(xs, when[f.id] - gap, key=lambda x: x[0])
-        hi = bisect.bisect_right(xs, when[f.id] + gap, key=lambda x: x[0])
-        cands = {root(o) for _, o in xs[lo:hi] if o != f.id and same_type(f.id, o)}
-        cands.discard(root(f.id))
-        if len(cands) == 1:
-            union(cands.pop(), f.id)
+        mine, found = root(f.id), set()
+        for k in kinds(f.id):
+            b = index[(grouping[f.id], k)]
+            subs = ["nokey"] + [("r", r) for r in rkey[f.id]] if rkey[f.id] else ["all"]
+            for sub in subs:
+                ts, os_ = b.get(sub, ((), ()))
+                for j in range(bisect.bisect_left(ts, when[f.id] - gap), bisect.bisect_right(ts, when[f.id] + gap)):
+                    r = root(os_[j])
+                    if r != mine:
+                        found.add(r)
+                        if len(found) > 1:
+                            break
+                if len(found) > 1:
+                    break
+            if len(found) > 1:
+                break
+        if len(found) == 1:
+            union(found.pop(), f.id)
 
     groups: dict = {}
     for f in fs_all:
         groups.setdefault(root(f.id), []).append(f)
     buckets = {}
     for fs in groups.values():
-        first = min(fs, key=lambda x: x.ts)
+        # the earliest member, then the smallest id: list order made the id (and the
+        # verdict it carries) depend on which row arrived first (2026-12-16 overnight
+        # review); the other members tied at that second are kept as aliases below
+        first = min(fs, key=lambda x: (x.ts, x.id))
         meta = grouping[first.id]
         buckets[(meta[0], str(first.ts)[:19], meta[1], first.id)] = fs
     merged_ids: set = set()
@@ -3569,7 +3635,8 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
         # "Malicious PowerShell Commandlets (+1 related)" vanished when it became
         # "+2 related"). The ids it could have had under the old scheme — any
         # earlier membership — are kept as aliases, so those verdicts come back.
-        _legacy = _legacy_group_ids(asset_id, logged, fs)
+        _legacy = _legacy_group_ids(asset_id, logged, fs) + [
+            _fid("grp", asset_id, logged, f.id) for f in fs if f.ts == first.ts and f.id != _k]
         new.append(Finding(
             id=_fid("grp", asset_id, logged, _k),
             title=f"{top.title.rsplit(' on ', 1)[0]} (+{len(fs) - 1} related) on {host}",
@@ -3995,6 +4062,21 @@ _SID = re.compile(r"(?i)\bS-1-[\d-]+")
 # real case held 23 of them).
 # shortcut: a numbered server inside a path (\\srv01\share) still loses its digits; read
 # UNC hosts separately if a routine ever hides a change of server that way.
+# An IPv6 literal is a name too: blanked, fd00::1 and 2606::1 were one object and a day's
+# change of destination folded into the routine (2026-12-16 overnight review). Candidates
+# are checked by ipaddress, so a time (10:00:01) or a MAC stays as before.
+_V6 = re.compile(r"(?i)(?<![\w.:])[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?::\d{1,3}(?:\.\d{1,3}){3})?(?![\w.:])")
+
+
+def _keep_v6(m):
+    import ipaddress
+    try:
+        ipaddress.IPv6Address(m.group())
+    except ValueError:
+        return m.group()
+    return m.group().translate(_DIGIT_LETTERS)
+
+
 _NAME = re.compile(r"(?i)(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])"
                    r"|(?<![\w.\\/:-])(?![0-9a-f]+\b|s-1-)[a-z][\w$@-]*\d[\w$@-]*(?![\w.\\/:])")
 
@@ -4043,6 +4125,7 @@ def _routine_object(e):
     # A per-run GUID script name (...\Temp\<guid>.ps1) is one script; detail_sig blanks
     # only runs holding a digit, and a GUID segment like "feed" holds none.
     txt = _GUID.sub("#", _USER_DIR.sub(r"\1*", txt))
+    txt = _V6.sub(_keep_v6, txt) if "::" in txt or txt.count(":") >= 7 else txt
     return keys.detail_sig(_NAME.sub(lambda m: m.group().translate(_DIGIT_LETTERS), txt))
 
 
@@ -4805,13 +4888,9 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
         # high detection stretched that core past its hour and made the burst medium
         # (2026-12-16, a 69-host case).
         inert = {w for e in evs if _rule_lowered(e) for w in _recs(e)}
-        core = [(t, e) for e in evs for t in [keys.to_utc_dt(e.first_seen)]
-                if t and not inert.intersection(_recs(e))
-                and bisect.bisect_left(hot, t - _gap) < bisect.bisect_right(hot, t + _gap)]
-        tight = bool(core) and (max(core, key=lambda x: x[0])[0] - min(core, key=lambda x: x[0])[0]
-                                ).total_seconds() <= COORD_HIGH_SPAN_SECONDS
-        burst_sev = ("high" if hot and tight and len({w for _, e in core for w in _recs(e)}) >= 2
-                     else "medium")
+        core = sorted(((t, _recs(e)) for e in evs for t in [keys.to_utc_dt(e.first_seen)]
+                       if t and not inert.intersection(_recs(e))), key=lambda x: x[0])
+        burst_sev = "high" if _hour_core(core, hot, _gap) else "medium"
         same_rec = len(titles) - len(records) if len(records) < len(titles) else 0
         # The techniques the rules DECLARE join a high burst's list (a DetectRaptor-only
         # chain read as T1003 alone, 2026-12-15 review). They never formed the burst above,
@@ -5196,14 +5275,36 @@ def _egress_logons(g: FusionGraph, params: dict | None = None) -> int:
         return 0
     recurring = {ip for ip, (v, _) in seen.items() if v == "recurring"}
     from .mappers import details as DET
+    from .rules_identity import _addr
+
+    def canon(v):
+        # the identity rules' own form (::ffff:-mapped to IPv4, IPv6 compressed); None
+        # for anything that is not one address -- never egress
+        a = _addr(v) if v else None
+        return str(a) if a else None
+
+    def sources(e):
+        # EVERY row's source: an episode folds rows from several addresses under one rule,
+        # and its example row named only one -- an unseen address beside the egress was
+        # lowered with it (2026-12-16 overnight review). Too many to keep: unknown.
+        a = e.attrs or {}
+        if a.get("row_srcips_more"):
+            return {None}
+        return set(a.get("row_srcips") or [DET.parse_details(str(a.get("details") or "")).get("srcip")])
+
+    def eids(e):
+        a = e.attrs or {}
+        return {keys.event_id_int(x) for x in (a.get("eid_nums") or [a.get("eid_num")])}
     n = 0
     for f in g.findings:
         if f.lowered_by or not sev.at_least(f.severity, "medium") or f.severity == "critical":
             continue
         evs = _row_events(g, f)
-        ips = {DET.parse_details(str((e.attrs or {}).get("details") or "")).get("srcip") for e in evs}
+        ips = {canon(ip) for e in evs for ip in sources(e)}
         # Accepted logons only: failures from the same address stay with the guessing rules.
-        if not evs or any((e.attrs or {}).get("eid_num") not in _LOGON_OK_EIDS for e in evs):
+        # Every event id of every row ("4624" and 4624 alike): one failure folded beside a
+        # success is still a failure.
+        if not evs or not all(eids(e) <= _LOGON_OK_EIDS for e in evs):
             continue
         if ips <= egress:
             _step_down(f, "organisation-egress", "the source is the organisation's own egress (identity rules)",

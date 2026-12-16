@@ -60,6 +60,7 @@ class Maintenance(unittest.TestCase):
         rows = [hit("Suspicious Service Path", f"Svc: AgentUpdateSvc ¦ Path: C:\\Vendor\\{m}-upd.exe", m)
                 for m in (1, 4, 8)]
         fs = [f for f in fuse(rows) if "Suspicious Service Path" in f.title]
+        self.assertTrue(fs)                         # all() of no row passed too (overnight review)
         self.assertTrue(all(f.severity == "high" for f in fs))
 
 

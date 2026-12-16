@@ -102,8 +102,9 @@ def _hay(details, parent=None):
 
 
 class ProvenanceFromTheSourcesOwnColumn(unittest.TestCase):
-    def sevs(self, row):
-        g = FB.fuse({FB.HAY: [row]})
+    def sevs(self, row, errors=None):
+        g = FB.fuse({FB.HAY: [row]}, errors=errors)
+        self.g = g
         return [f.severity for f in FB.titled(g, OBF) if not f.title.startswith("Lowered")]
 
     def test_a_parent_written_into_the_command_proves_nothing(self):
@@ -114,8 +115,12 @@ class ProvenanceFromTheSourcesOwnColumn(unittest.TestCase):
         self.assertEqual(["high"], self.sevs(_hay(forged, parent=r"C:\Windows\System32\cmd.exe")))
 
     def test_the_logged_parent_being_the_installed_agent_is_lowered(self):
+        errors = []
         self.assertEqual([], [s for s in self.sevs(_hay(f"Cmdline: powershell.exe -NoProfile -c x ¦ Proc: {PS}",
-                                                        parent=AGENT)) if s == "high"])
+                                                        parent=AGENT), errors=errors) if s == "high"])
+        # ... and the lowered row is there, holding the mapped event, by the right rule
+        # (an empty graph passed the line above: 2026-12-16 overnight review)
+        FB.assert_lowered_row(self, self.g, OBF, "own-collection", errors)
 
     def test_the_catalogue_check_reads_only_the_structured_parent(self):
         e = weigh(OBF, details=f"Cmdline: powershell.exe -c x ¦ ParentProc: {AGENT}")

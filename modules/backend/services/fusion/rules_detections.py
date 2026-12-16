@@ -103,7 +103,9 @@ def _cmd_vars(t: str) -> str:
         if not op:
             return v
         if op.startswith(":~"):
-            n = [int(x) for x in op[2:].split(",")]
+            n = [_int(x) for x in op[2:].split(",")]
+            if None in n:
+                return m.group(0)
             a = max(len(v) + n[0], 0) if n[0] < 0 else n[0]
             b = len(v) if len(n) == 1 else (len(v) + n[1] if n[1] < 0 else a + n[1])
             return v[a:b]
@@ -112,9 +114,22 @@ def _cmd_vars(t: str) -> str:
     return _CMD_VAR.sub(sub, t)
 
 
+def _int(x: str):
+    """int(x) for a literal of a sane size, else None. `[char]` + 4,500 digits raised
+    ValueError (int's digit limit) and stopped all three rule passes at that row
+    (2026-12-16 overnight review): a number that long is unreadable text, never a value."""
+    x = x.strip()
+    if len(x.lstrip("+-")) > 12:
+        return None
+    try:
+        return int(x, 16) if x.lower().lstrip("+-").startswith("0x") else int(x)
+    except ValueError:
+        return None
+
+
 def _chr(x: str):
-    n = int(x, 16) if x.lower().startswith("0x") else int(x)
-    return _q(chr(n)) if 32 <= n < 127 else None
+    n = _int(x)
+    return _q(chr(n)) if n is not None and 32 <= n < 127 else None
 
 
 def _pick(v: str, spec: str):
@@ -122,9 +137,8 @@ def _pick(v: str, spec: str):
     out = []
     for part in spec.split(","):
         a, _, b = part.strip().partition("..")
-        try:
-            lo, hi = int(a), int(b) if b else int(a)
-        except ValueError:
+        lo, hi = _int(a), _int(b) if b else _int(a)
+        if lo is None or hi is None:
             return None
         for i in (range(lo, hi + 1) if hi >= lo else range(lo, hi - 1, -1)):
             if not -len(v) <= i < len(v):
@@ -138,7 +152,7 @@ def _list(vals) -> str:
 
 
 def _fmt(fmt: str, args: list) -> str:
-    return re.sub(r"\{(\d+)(?:,[^}]*)?(?::[^}]*)?\}",
+    return re.sub(r"\{(\d{1,6})(?:,[^}]*)?(?::[^}]*)?\}",
                   lambda k: args[int(k.group(1))] if int(k.group(1)) < len(args) else k.group(0), fmt)
 
 
@@ -632,17 +646,35 @@ def _show(g, ents, *, prefix, severity, mitre, note, new_title, new_id, ts, idx=
         ts=ts, kind="derived"))
 
 
-def _download_exec_rule(g) -> None:
+def _each_event(g, fn, errs, rule: str):
+    """(event, fn(event)) for every event of the case. A row that fails is recorded and
+    costs only itself: one unreadable row stopped a whole pass, and the valid rows after
+    it got no content finding (2026-12-16 overnight review)."""
+    from .correlate import _record_error
+    for e in g.by_type("event"):
+        try:
+            r = fn(e)
+        except Exception as x:                          # noqa: BLE001
+            _record_error(errs if errs is not None else [], f"rule pass rules_detections ({rule}) failed on {e.id}", x)
+            continue
+        yield e, r
+
+
+def _download_or_runtime(e):
+    if not _hinted(e):
+        return None
+    r = _download_exec(e)
+    if not (r and r[2]):
+        u = _runtime_exec(e)
+        r = (False, u, "runtime") if u else r
+    return r
+
+
+def _download_exec_rule(g, errs=None) -> None:
     # One row per host and command: two SIGMA rules matching one process creation are
     # one record, not two download-and-executes.
     groups: dict = {}
-    for e in g.by_type("event"):
-        if not _hinted(e):
-            continue
-        r = _download_exec(e)
-        if not (r and r[2]):
-            u = _runtime_exec(e)
-            r = (False, u, "runtime") if u else r
+    for e, r in _each_event(g, _download_or_runtime, errs, "_download_exec_rule"):
         if r:
             for a in _assets_of(e) or ["?"]:
                 groups.setdefault((a, _norm(r[1])), []).append((e, r[0], r[1], r[2]))
@@ -676,10 +708,10 @@ def _download_exec_rule(g) -> None:
               note=note, new_title=f"{what} on {host}", new_id=_fid("mr1", asset_id, key), ts=first, idx=idx)
 
 
-def _recovery_rule(g) -> None:
+def _recovery_rule(g, errs=None) -> None:
     per_host: dict = {}
-    for e in g.by_type("event"):
-        for kind, cmd, selective in recovery_hits(e):
+    for e, hits in _each_event(g, recovery_hits, errs, "_recovery_rule"):
+        for kind, cmd, selective in hits:
             for a in _assets_of(e) or ["?"]:
                 per_host.setdefault(a, []).append((e, kind, cmd, selective))
     if not per_host:
@@ -828,10 +860,10 @@ def _lsass_pids(g) -> set:
     return {(a.id, str(p)) for a in g.by_type("asset") for p in (a.attrs or {}).get("lsass_pids") or []}
 
 
-def _cred_dump_rule(g) -> None:
+def _cred_dump_rule(g, errs=None) -> None:
     groups: dict = {}
-    for e in g.by_type("event"):
-        for what, tid, cmd in cred_dump_hits(e):
+    for e, hits in _each_event(g, cred_dump_hits, errs, "_cred_dump_rule"):
+        for what, tid, cmd in hits:
             for a in _assets_of(e) or ["?"]:
                 groups.setdefault((a, what, _norm(cmd)), []).append((e, tid, cmd))
     if not groups:
@@ -911,11 +943,20 @@ def keep_for_rules(ents) -> None:
     for e in ents:
         if e.type != "event" or (e.anomaly or 0) >= 10:
             continue
-        if _hinted(e):
+        try:
+            if not _hinted(e):
+                continue
             dx = download_exec(e)
-            if (dx and dx[2]) or recovery_hits(e) or cred_dump_hits(e) or runtime_exec(e):
-                e.anomaly = 10
-                e.severity = sev.max_level(e.severity, sev.from_anomaly(10))
+            keep = (dx and dx[2]) or recovery_hits(e) or cred_dump_hits(e) or runtime_exec(e)
+        except Exception as x:                          # noqa: BLE001
+            # one row only, and kept: a row these rules cannot read is unreadable, never
+            # proven harmless (as code built at run time is)
+            from .schema import map_skip
+            map_skip("content rules (one row)", x)
+            keep = True
+        if keep:
+            e.anomaly = 10
+            e.severity = sev.max_level(e.severity, sev.from_anomaly(10))
 
 
 def derive(g, *, errs=None, **_ctx) -> None:
@@ -925,6 +966,6 @@ def derive(g, *, errs=None, **_ctx) -> None:
     errs = [] if errs is None else errs
     for rule in (_download_exec_rule, _recovery_rule, _cred_dump_rule):
         try:
-            rule(g)
+            rule(g, errs)
         except Exception as e:                          # noqa: BLE001
             _record_error(errs, f"rule pass rules_detections ({rule.__name__}) failed", e)

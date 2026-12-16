@@ -439,9 +439,11 @@ _SIGS_KEPT = 32               # signatures stored on the episode (baseline match
 _OBJ_MEMO: dict = {}
 
 
-def _row_object(details, recorded, logged) -> str:
-    """correlate._routine_object of ONE row ('' when the row says nothing), memoised on its text
-    and host: a flood of one row shape costs one evaluation."""
+def _row_object(details, recorded, logged) -> tuple:
+    """(correlate._routine_object of ONE row ('' when the row says nothing), the source
+    address the row logged or ''), memoised on its text and host: a flood of one row
+    shape costs one evaluation. The address is per row because the egress pattern judges
+    an episode by every source in it, not its example row's (2026-12-16 overnight review)."""
     from types import SimpleNamespace
     from ..correlate import _routine_object
     k = hashlib.sha1(f"{recorded}\x1f{logged}\x1f{details}".encode("utf-8", "surrogatepass")).digest()
@@ -449,8 +451,10 @@ def _row_object(details, recorded, logged) -> str:
     if v is None:
         if len(_OBJ_MEMO) >= 100_000:
             _OBJ_MEMO.clear()
-        v = _OBJ_MEMO[k] = sys.intern(_routine_object(SimpleNamespace(attrs={
-            "details": str(details or ""), "recorded_host": recorded, "logged_host": logged or None})) or "")
+        v = _OBJ_MEMO[k] = (
+            sys.intern(_routine_object(SimpleNamespace(attrs={
+                "details": str(details or ""), "recorded_host": recorded, "logged_host": logged or None})) or ""),
+            sys.intern(str(DET.srcip(DET.parse_details(str(details or ""))) or "")))
     return v
 
 
@@ -458,26 +462,40 @@ def _judged_row(r) -> dict:
     """The parts of one Hayabusa row the weighting catalogue reads."""
     raw = str(F.get(r, "Details", "Message", default=""))
     pd = DET.parse_details(raw)
+    _dom, _usr = DET.user(pd)
     out = {"details": raw[:_EV_DETAILS_CAP], "ev_proc": DET.proc(pd), "ev_cmdline": DET.cmdline(pd),
-           "ev_parent": _parent_image(r)}
+           "ev_parent": _parent_image(r), "ev_user": f"{_dom}\\{_usr}" if _dom and _usr else _usr}
     # Both keys on EVERY row: a row without them inherited the example row's verdict when the
     # catalogue merged it over the episode, and a short injected row read "whole" (2026-12-16
-    # review round 5). A cut script block proves no absence (weighting.own_text); the delimiter
-    # is read on the whole text, not the cut copy.
-    out["truncated"] = len(raw) > _EV_DETAILS_CAP or None
+    # review round 5). A cut script block -- or one part of a multi-part one, as on the Evtx
+    # path (overnight review) -- proves no absence (weighting.own_text); the delimiter is
+    # read on the whole text, not the cut copy.
+    out["truncated"] = len(raw) > _EV_DETAILS_CAP or _partial_script(r) or None
     out["cmd_cut"] = DET.cut_by_delimiter(raw)
     return out
 
 
-def _fold_rows(sigs, sig_rows):
+def _row_key(r, sig):
+    """What tells two rows of one rule apart for the catalogue: the Details signature AND
+    the fields outside it that a rule reads (the logged parent, a multi-part script, a
+    text past the display cap). Keyed on the signature alone, the agent-started row and a
+    cmd.exe-started one with the same Details were one row: whichever came first judged
+    both, so input order lowered the episode or not (2026-12-16 overnight review)."""
+    raw = str(F.get(r, "Details", "Message", default=""))
+    return sys.intern(f"{sig}\x1f{_parent_image(r) or ''}\x1f{int(len(raw) > _EV_DETAILS_CAP or _partial_script(r))}")
+
+
+def _fold_rows(keys_, sig_rows, overflow=False):
     """`detail_rows` for an episode (weighting.matches): None when all its rows say
     the same thing (the exemplar speaks for them), every distinct row otherwise, or
-    False when some were not kept -- then no content rule may lower it."""
-    if len(sigs) <= 1:
+    False when some were not kept -- then no content rule may lower it. `overflow`: the
+    rule held more distinct rows than are kept on this host; WHICH were kept depends on
+    arrival, so no multi-row episode of it is judged by content (order independence)."""
+    if len(keys_) <= 1:
         return None
-    if any(s not in sig_rows for s in sigs):
+    if overflow or any(s not in sig_rows for s in keys_):
         return False
-    return [sig_rows[s] for s in sigs]
+    return [sig_rows[s] for s in keys_]
 
 
 def _level_anomaly(level) -> int:
@@ -1886,7 +1904,12 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     title = F.get(r, "Title", "RuleTitle", "Rule", "Message", default=artifact)
                     level = F.get(r, "Level", "Severity", default="informational")
                     anom = _level_anomaly(level)
-                    akey = (asset, str(title), _logged_host(r, host) or "")
+                    # Medium+ rows and low/informational rows fold apart. In one fold, a low
+                    # row arriving first made it a hit-less fold for good: a later high row
+                    # was counted at the low row's date, outside the case window, and dropped
+                    # with no error (2026-12-16 overnight review). Apart, neither order matters.
+                    _hot = anom >= _level_anomaly("medium")
+                    akey = (asset, str(title), _logged_host(r, host) or "", _hot)
                     agg = sigma_agg.get(akey)
                     # Which Windows events this rule fired on. Only medium+ rows can
                     # reach a finding or a burst, so informational rows (85% of them)
@@ -1900,9 +1923,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             if anom >= _level_anomaly("medium") else None)
                     # ... and what a routine is judged by (correlate._routine_object), per row:
                     # the example row alone let a payload in a routine's episode fold into it.
-                    _obj = (_row_object(F.get(r, "Details", "Message", default=""),
-                                        F.get(r, "Computer", default=None), akey[2])
-                            if anom >= _level_anomaly("medium") else None)
+                    _obj, _src = (_row_object(F.get(r, "Details", "Message", default=""),
+                                              F.get(r, "Computer", default=None), akey[2])
+                                  if anom >= _level_anomaly("medium") else (None, None))
+                    _rk = _row_key(r, _sig) if _sig is not None else None
                     # Every event id of an episode, not only its example row's: a Code
                     # Integrity block then an audit-mode load of one driver read "blocked"
                     # (2026-12-16 review round 5; correlate._driver_rows).
@@ -1916,16 +1940,16 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             # medium+ rules keep every hit so the fold below can split
                             # them into episodes (keys.split_episodes); informational/
                             # low stay one fold — they never reach a finding
-                            "hits": [] if anom >= _level_anomaly("medium") else None,
-                            "sig_rows": {},
+                            "hits": [] if _hot else None,
+                            "sig_rows": {}, "overflow": False,
                         }
                         if agg["hits"] is not None:
                             agg["hits"].append((ts, anom, level, None if _from_disk else r,
-                                                loc, _wids, _sig, _eid, _obj))
+                                                loc, _wids, _sig, _eid, _obj, _rk, _src))
                     else:
                         if agg["hits"] is not None:
                             agg["hits"].append((ts, anom, level, None if _from_disk else r,
-                                                loc, _wids, _sig, _eid, _obj))
+                                                loc, _wids, _sig, _eid, _obj, _rk, _src))
                         agg["n"] += 1
                         if ts and (not agg["first"] or ts < agg["first"]):
                             agg["first"] = ts
@@ -1942,9 +1966,11 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     # this on one host is matched on its first 2,000 events only
                     if len(agg["wids"]) < _WIDS_CAP:
                         agg["wids"].update(_wids)
-                    if _sig is not None and _sig not in agg["sig_rows"] \
-                            and len(agg["sig_rows"]) < _SIG_ROWS_CAP:
-                        agg["sig_rows"][_sig] = _judged_row(r)
+                    if _rk is not None and _rk not in agg["sig_rows"]:
+                        if len(agg["sig_rows"]) < _SIG_ROWS_CAP:
+                            agg["sig_rows"][_rk] = _judged_row(r)
+                        else:
+                            agg["overflow"] = True
 
                 # ---- MFT detections -> criticality-typed event ----------------
                 # Detection={Name,Criticality}; OSPath is the file. Criticality is
@@ -2304,14 +2330,18 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
     # whole history used to have, so a verdict already given stays on the activity
     # it was given for, and later episodes arrive open.
     _episodes = []
-    for (a_id, title, logged), agg in sigma_agg.items():
+    for (a_id, title, logged, hot), agg in sigma_agg.items():
         try:
             if not agg.get("hits"):
-                _episodes.append(((a_id, title, logged), agg, 0))
+                # the low rows of a rule that also fired medium+ here: one row of their own,
+                # beside the episodes (which keep the rule's id)
+                _episodes.append(((a_id, title, logged), agg,
+                                  "low" if (a_id, title, logged, True) in sigma_agg else 0))
                 continue
             for i, ep in enumerate(keys.split_episodes(agg["hits"], lambda h: h[0])):
                 dated = [h for h in ep if h[0]]
-                top = max(ep, key=lambda h: h[1])
+                # the loudest row, then the earliest, then its content: never arrival order
+                top = min(ep, key=lambda h: (-h[1], str(h[0] or "~"), h[6] or "", h[9] or ""))
                 first = min((h[0] for h in dated), default=None)
                 wids, first_wids = set(), set()
                 for h in ep:
@@ -2324,6 +2354,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                 # skipped (2026-12-15 review). They never reach a finding; drop the None.
                 sigs = sorted({h[6] for h in ep} - {None})
                 objs = sorted({h[8] for h in ep} - {None})
+                rks = sorted({h[9] for h in ep} - {None})
+                srcs = sorted({h[10] for h in ep} - {None})
                 _episodes.append(((a_id, title, logged), {
                     "n": len(ep), "first": first,
                     "last": max((h[0] for h in dated), default=None),
@@ -2331,8 +2363,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     "row": top[3] if top[3] is not None else agg["row"], "loc": top[4],
                     "run_id": agg["run_id"], "artifact": agg["artifact"],
                     "wids": wids, "first_wids": first_wids, "variants": _variants(ep),
-                    "sigs": sigs, "rows": _fold_rows(sigs, agg["sig_rows"]), "objs": objs,
-                    "eids": sorted({str(h[7]) for h in ep} - {"None"})}, i))
+                    "sigs": sigs, "rows": _fold_rows(rks, agg["sig_rows"], agg.get("overflow")), "objs": objs,
+                    "srcs": srcs, "eids": sorted({str(h[7]) for h in ep} - {"None"})}, i))
         except Exception as _x:                       # noqa: BLE001 -- one bad item, not the run
             map_skip("Hayabusa/Sigma rule folding", _x)
             continue
@@ -2369,7 +2401,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
             _hh = DET.hashes(pd)
             _edom, _eusr = DET.user(pd)
             eid = keys.event_key(a_id, f"sigma:{title}" + (f"@{logged}" if logged else "")
-                                 + (f"#{agg['first']}" if _ep_i else ""))
+                                 + ("#low" if _ep_i == "low" else f"#{agg['first']}" if _ep_i else ""))
             n = agg["n"]
             ev = _ent(eid, "event",
                       (f"SIGMA: {str(title)[:80]}" if n == 1
@@ -2383,7 +2415,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                       channel=F.get(r, "Channel", default=None),
                       eid_num=F.get(r, "EID", "EventID", default=None),
                       details=raw_details[:_EV_DETAILS_CAP],
-                      truncated=len(raw_details) > _EV_DETAILS_CAP or None,     # weighting.own_text
+                      truncated=len(raw_details) > _EV_DETAILS_CAP or _partial_script(r) or None,  # weighting.own_text
                       cmd_cut=(DET.cut_by_delimiter(raw_details)                # on the WHOLE text
                                if len(raw_details) > _EV_DETAILS_CAP else None),
                       ev_cmdline=DET.cmdline(pd), ev_proc=DET.proc(pd),
@@ -2400,7 +2432,11 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                       # only when the rows are about different things (correlate._routine_object)
                       row_objects=(agg.get("objs") or [])[:_SIGS_KEPT] if len(agg.get("objs") or []) > 1 else None,
                       row_objects_more=len(agg.get("objs") or []) > _SIGS_KEPT or None,
-                      eid_nums=agg.get("eids") if len(agg.get("eids") or []) > 1 else None)
+                      eid_nums=agg.get("eids") if len(agg.get("eids") or []) > 1 else None,
+                      # every source address of the episode when they differ ('' for a row
+                      # that logged none): correlate._egress_logons
+                      row_srcips=(agg.get("srcs") or [])[:_SIGS_KEPT] if len(agg.get("srcs") or []) > 1 else None,
+                      row_srcips_more=len(agg.get("srcs") or []) > _SIGS_KEPT or None)
             ev.severity = from_string(str(agg["level"]))   # true SIGMA level
             ev.last_seen = agg["last"]
             ents.append(ev)

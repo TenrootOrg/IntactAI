@@ -252,7 +252,12 @@ class ThroughTheFuse(unittest.TestCase):
         g = fuse(WEBDAV)
         self.assertFalse([(f.title, f.severity) for f in g.findings if f.severity == "high"])
         (b,) = [f for f in g.findings if f.title.startswith("Burst")]
+        self.assertEqual("medium", b.severity)
         self.assertIn("(the WebDAV client fetching a URL", b.summary)
+        # the lowered detection is still held, lowered by its rule (not merely "no high")
+        (e,) = [e for e in g.by_type("event") if (e.attrs or {}).get("title", "").startswith(WebDavClient.TITLE)]
+        self.assertEqual(("medium", "claim-image-dll-is-webdav-client"), (e.severity, e.attrs["weighting"]["rule"]))
+        self.assertTrue([f for f in g.findings if e.id in f.entity_ids])
 
     def test_a_lowered_member_does_not_stretch_a_burst_around_a_real_high_past_its_hour(self):
         # mediums 02:00-02:02, a real high at 02:30: one tight burst. The WebDAV row at

@@ -28,7 +28,7 @@ from services.fusion import correlate, render, schema, store, weighting  # noqa:
 from services.fusion.mappers.agentic import map_agentic  # noqa: E402
 
 from test_fusion_rules_identity import WIN, win, graph  # noqa: E402
-from test_fusion_night_fix_b import HAY, at, event, fuse, hay, hosts, row, titled  # noqa: E402
+from test_fusion_night_fix_b import HAY, assert_lowered_row, at, event, fuse, hay, hosts, row, titled  # noqa: E402
 
 EVTX = "DetectRaptor.Windows.Detection.Evtx"
 A1 = "asset:endpoint:C.1"
@@ -103,18 +103,20 @@ def _hay_raw(title, details, *, host="WS01", user="LAB\\alice", level="high"):
 
 
 class OwnCollectionNeedsProvenance(unittest.TestCase):
-    def _sev(self, details, user="LAB\\alice", title=OBF, parent=None):
+    def _sev(self, details, user="LAB\\alice", title=OBF, parent=None, errors=None):
         r = _hay_raw(title, details, user=user)
         if parent:                     # the parent the source logged in its own column
             r["_Event"] = {"EventData": {"ParentImage": parent}}
-        g = fuse({HAY: [r]})
+        g = fuse({HAY: [r]}, errors=errors)
         return [f.severity for f in titled(g, title) if not f.title.startswith("Lowered")], g
 
     def test_started_by_the_installed_agent_is_lowered(self):
+        errors = []
         sevs, g = self._sev("Cmdline: powershell.exe -NoProfile -Command x ¦ Proc: C:\\Windows\\System32\\"
-                            "WindowsPowerShell\\v1.0\\powershell.exe", parent=AGENT)
+                            "WindowsPowerShell\\v1.0\\powershell.exe", parent=AGENT, errors=errors)
         self.assertEqual([], [s for s in sevs if s == "high"])
         self.assertTrue(titled(g, "Lowered by rule own-collection"))
+        assert_lowered_row(self, g, OBF, "own-collection", errors)
 
     def test_a_tool_path_in_the_arguments_proves_nothing(self):
         sevs, _ = self._sev("Cmdline: C:\\Users\\Public\\m.exe privilege::debug sekurlsa::logonpasswords "
@@ -128,9 +130,11 @@ class OwnCollectionNeedsProvenance(unittest.TestCase):
         self.assertEqual(["high"], sevs)
 
     def test_the_whole_known_script_as_the_machine_account_is_lowered(self):
-        g = fuse({HAY: [hay(OBF, TRIAGE_FULL, user="WS01$")]})
+        errors = []
+        g = fuse({HAY: [hay(OBF, TRIAGE_FULL, user="WS01$")]}, errors=errors)
         self.assertEqual([], [f for f in g.findings if f.severity == "high"])
         self.assertTrue(titled(g, "Lowered by rule own-collection-script"))
+        assert_lowered_row(self, g, OBF, "own-collection-script", errors)
 
     def test_the_known_script_with_anything_appended_keeps_its_rating(self):
         tampered = TRIAGE_FULL[:-1] + ';net user backdoor P4ss! /add;net localgroup administrators backdoor /add"'

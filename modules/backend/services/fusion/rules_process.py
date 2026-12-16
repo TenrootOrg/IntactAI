@@ -318,11 +318,20 @@ def derive(g, *, baseline=None, errs=None, **_ctx) -> None:
         # on the same process is folded in (its id kept as an alias, so a verdict on it
         # still applies).
         for kind in fold:
-            old = next((x for x in g.findings if about and x.id == _fid(kind, about)), None)
+            old = by_id.get(_fid(kind, about)) if about else None
             if old and sev.rank(f.severity) >= sev.rank(old.severity):
                 g.findings.remove(old)
+                del by_id[old.id]
                 f.aliases.append(old.id)
         g.add_finding(f)
+        by_id.setdefault(f.id, f)
+
+    # The findings by id, kept as rows come and go: a scan of every finding per new row
+    # (and its id recomputed per finding) was quadratic -- many processes from one temp
+    # path (2026-12-16 overnight review). The first row of an id, as the scan found.
+    by_id: dict = {}
+    for x in g.findings:
+        by_id.setdefault(x.id, x)
 
     procs = g.by_type("process")
 
