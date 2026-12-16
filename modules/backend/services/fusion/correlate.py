@@ -773,7 +773,9 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
     hub = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * fleet)
 
     def obj(e):
-        return re.sub(r"\d+", "#", _file_name(path(e)).split(":")[0].lower())
+        # The file's PATH (the user-profile folder blanked), not its name: the fleet's agent.exe
+        # under Program Files lowered and folded C:\Users\Public\agent.exe (2026-12-16 round 6).
+        return re.sub(r"\d+", "#", _USER_DIR.sub(r"\1*", _win_path(path(e))).split(":")[0])
     hosts, days = {}, {}
     for (a, key), evs in per.items():
         for e in evs:
@@ -2373,16 +2375,27 @@ def _injection_strength(e, yaras, jit_shapes=frozenset()) -> str:
     unrelated programs was one injector's stager in Excel and rundll32 (2026-12-15
     review). Malfind's own YARA scan of the region is part of this one signal, never a
     second."""
-    from .rules_process import _base, _specific_rules
+    from .rules_process import _specific_rules
     a = e.attrs or {}
     if a.get("pe_header") or _specific_rules(yaras):
         return "strong"
-    if _base(a.get("name") or e.label.split(" (")[0]) in _JIT_PRONE:
+    if _jit_named(e):
         return "weak"
     size, root = _region_size(a), _install_root(a.get("exe")) or a.get("install_root", "")
     if size and root and yaras and all((y.label, size, root) in jit_shapes for y in yaras):
         return "weak"
     return "generic"
+
+
+def _jit_named(p) -> bool:
+    """A JIT-prone program by name, its image (or the install root another instance on the host
+    names) not in a folder any user can write: OUTLOOK.EXE saved under C:\\Users\\Public with a
+    generic rule hit went medium as "programs that compile code do this" (2026-12-16 round 6).
+    No path at all: the name decides, as before."""
+    from .rules_process import _base, user_writable
+    a = p.attrs or {}
+    return _base(a.get("name") or p.label.split(" (")[0]) in _JIT_PRONE \
+        and not user_writable(a.get("exe") or a.get("install_root") or "")
 
 
 # Script hosts run attacker code more than any other JIT-prone program: their generic
@@ -2576,8 +2589,7 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -
                 p.attrs["install_root"] = roots.pop()
     _jit_shapes = {(y.label, _region_size(p.attrs or {}), _install_root(p.attrs.get("exe")) or p.attrs.get("install_root", ""))
                    for p in g.by_type("process")
-                   if "injected" in p.flags and _base(p.attrs.get("name") or p.label.split(" (")[0]) in _JIT_PRONE
-                   for y in _matched_yara(g, p.id)}
+                   if "injected" in p.flags and _jit_named(p) for y in _matched_yara(g, p.id)}
     for e in list(g.entities.values()):
         if e.type != "process":
             continue
@@ -3797,10 +3809,13 @@ def _fold_routines(groups: dict, name_of, host_of, start_of=None) -> tuple:
 
 
 def _collapse_recurring(g: FusionGraph, grouping: dict) -> None:
+    # One routine is one object (_routine_object): keyed by rule alone, a payload logged at the
+    # task's minute (its episode) folded into the daily row (2026-12-16 round 6).
     by_key: dict = {}
     for f in g.findings:
         if f.id in grouping and f.ts and keys.to_utc_dt(f.ts):
-            by_key.setdefault((grouping[f.id], _detection_name(f)), []).append(f)
+            objs = tuple(sorted(str(o) for o in _row_objects(g, f)[1]))
+            by_key.setdefault((grouping[f.id], _detection_name(f), objs), []).append(f)
     new, drop = _fold_routines(
         by_key, lambda k, f: k[1],
         lambda k, f: f.title.rsplit(" on ", 1)[1] if " on " in f.title else "",
@@ -3851,12 +3866,20 @@ _MAINT_NUM = re.compile(r"[0-9a-f]{6,}|\d+", re.I)
 
 
 def _maintenance_signature(g, f) -> str:
-    """The episode's object with every number, build id and hash blanked."""
+    """The episode's object with every number, build id and hash blanked, plus the objects of
+    the rows of an event whose rows differ: its example row alone let a second service installed
+    beside one update fold into the low row (2026-12-16 round 6). '' when that cannot be told
+    (never folded)."""
+    sig, extra = "", []
     for eid in f.entity_ids or []:
-        det = str(((g.entities.get(eid) or None) and g.entities[eid].attrs or {}).get("details") or "")
-        if det:
-            return " ".join(_MAINT_NUM.sub("#", det.lower()).split())
-    return ""
+        a = (g.entities[eid].attrs or {}) if eid in g.entities else {}
+        if a.get("row_objects_more"):
+            return ""
+        extra += a.get("row_objects") or []
+        det = str(a.get("details") or "")
+        if det and not sig:
+            sig = " ".join(_MAINT_NUM.sub("#", det.lower()).split())
+    return sig + "".join("|" + x for x in sorted(extra)) if sig else ""
 
 
 @_weighting.pattern("recurring_maintenance")
@@ -3942,13 +3965,19 @@ def _routine_account_spread(g: FusionGraph, params: dict | None = None) -> int:
         if not t0 or not t1 or (t1 - t0).days < min_span or obs < min_obs:
             continue
         before = f.severity
-        f.severity = to_sev
+        # High is a FIRST use of a server or a fast spread (_account_spread_severity). The
+        # account's history is real, but not whose hands it is in now: an admin's 60 days on two
+        # servers took their account's first RDP to a third down to low (2026-12-16 round 6).
+        # One step only, the first-use sentence kept.
+        f.severity = "medium" if before == "high" else to_sev
         f.lowered_by = {"rule": "routine-account-spread", "from": before,
                         "reason": "an established, long-running working pattern"}
         f.summary = (f"{f.summary.split(' — consistent with')[0]} — for {(t1 - t0).days} days "
                      f"({obs:,} observations): an established pattern, such as administrators' "
                      f"normal work on their own servers. Lowered from {before}; review it if "
-                     f"this account should not use these hosts.")
+                     f"this account should not use these hosts"
+                     + (", and check the first use above: an established account is what stolen "
+                        "credentials look like." if before == "high" else "."))
         n += 1
     return n
 
@@ -3980,6 +4009,14 @@ def _routine_object(e):
     says nothing (it is never judged)."""
     from .mappers import details as DET
     a = e.attrs or {}
+    # AN EPISODE IS ALL ITS ROWS. The text below is its example row's: a payload logged seconds
+    # after an agent's run joined that run's episode and was folded into the fleet routine,
+    # lowered (2026-12-16 round 6). The mapper keeps the objects of the rows when they differ
+    # (row_objects, this function per row); an episode with too many to keep is never judged.
+    if a.get("row_objects_more"):
+        return None
+    if a.get("row_objects"):
+        return "|".join(a["row_objects"])
     pd = DET.parse_details(str(a.get("details") or ""))
     txt = " ".join(str(x) for x in (
         a.get("ev_cmdline") or pd.get("cmdline") or pd.get("scriptblock"),
@@ -4351,6 +4388,24 @@ def _shown_same_moment(e, shown_at):
     return None
 
 
+# Paths, registry keys and URLs a row names (Details), lower case.
+_NAMED_OBJ = re.compile(r"[^\s¦\"'=,<>|]*[\\/][^\s¦\"'=,<>|]*")
+
+
+def _named_objects(e) -> set:
+    return {m.group().strip(".:;()[]").lower() for m in _NAMED_OBJ.finditer(str((e.attrs or {}).get("details") or ""))
+            } - {""}
+
+
+def _same_named_objects(e, other) -> bool:
+    """Whether two rows can be one record by what they name: when both name paths or keys,
+    one's must hold the other's. Two Defender changes in one second (an exclusion, then
+    real-time protection off) were one event by time alone, and the second sat in no row of its
+    own (2026-12-16 round 6). A row naming nothing is judged by time alone, as before."""
+    a, b = _named_objects(e), _named_objects(other) if other is not None else set()
+    return not (a and b) or a <= b or b <= a
+
+
 def _proc_start(e):
     """(second, image, command line) of a process-start detection (Security 4688, Sysmon 1),
     else None -- what makes two detectors' rows of one record the same record."""
@@ -4391,17 +4446,22 @@ def _twin(index: dict, asset, ps, ids):
 # A console host (conhost.exe) started by a detected process matched the parent's rule as
 # a detection of its own: 2,468 "vssadmin" hits on a real case were conhost children.
 _CONSOLE_GAP_SECONDS = 5
+_CONSOLE_HOSTS = ("\\windows\\system32\\conhost.exe", "\\windows\\syswow64\\conhost.exe")
 
 
 def _console_of_detected(e, starts: dict):
-    """The id of the detected process start this console host belongs to, else None."""
+    """The id of the detected process start this console host belongs to, else None. Windows'
+    own conhost.exe only, and the parent the source logged in its own column: any program NAMED
+    conhost.exe (C:\\Users\\Public\\conhost.exe) started by a detected process was listed as
+    that start's copy, in no row of its own (2026-12-16 round 6)."""
     from .mappers import details as DET
+    from .rules_process import _win_path
     a = e.attrs or {}
     pd = DET.parse_details(str(a.get("details") or ""))
-    proc = str(a.get("ev_proc") or pd.get("proc") or "").replace("/", "\\").lower()
-    parent = str(pd.get("parentproc") or "").replace("/", "\\").lower()
+    proc = _win_path(a.get("ev_proc") or pd.get("proc"))
+    parent = str(a.get("ev_parent") or "").replace("/", "\\").lower()
     t = keys.to_utc_dt(e.first_seen)
-    if not proc.endswith("\\conhost.exe") or not parent or not t:
+    if proc not in _CONSOLE_HOSTS or not parent or not t:
         return None
     return next((pid for x in _assets_of(e) for t2, pid in starts.get((x, parent), ())
                  if t2 and abs((t - t2).total_seconds()) <= _CONSOLE_GAP_SECONDS), None)
@@ -4474,6 +4534,8 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
             dup_of[e.id] = shown_wids[min(_w)]
             continue
         same = None if _w else _shown_same_moment(e, shown_at)
+        if same and not _same_named_objects(e, g.entities.get(same)):
+            same = None
         same = same or _console_of_detected(e, starts)
         if same:
             dup_of[e.id] = same
@@ -5215,7 +5277,7 @@ def _rat_groups(g: FusionGraph, flags) -> tuple:
         args = _arg_tokens(_weighting.own_command(a)) if ran else set()
         for h in _assets_of(e):
             grp = groups.setdefault((h, name.lower()), {"name": name, "evs": [], "paths": set(), "ran": False,
-                                                        "recorded": set(), "writable": False,
+                                                        "recorded": set(), "writable": False, "days": set(),
                                                         "seen_writable": False, "installed": False,
                                                         "control": False})
             grp["evs"].append(e)
@@ -5225,6 +5287,8 @@ def _rat_groups(g: FusionGraph, flags) -> tuple:
             if recorded:
                 grp["recorded"].add(recorded)
             grp["writable"] |= ran and bool(_DROP_DIR.search(path))
+            if ran and _DROP_DIR.search(path) and e.first_seen:
+                grp["days"].add(str(e.first_seen)[:10])
             grp["seen_writable"] |= bool(_DROP_DIR.search(path))
             grp["control"] |= bool(args & set(flags))
     return groups, end
@@ -5254,6 +5318,7 @@ def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
            appeared within params.recent_days of the case's end, installed on few hosts.
            Counterweight: the same tool run from user folders on hub_min_hosts+ hosts is
            the organisation's support practice -> medium, saying so.
+           A push (all on fewer than background_min_spread_days days) keeps high.
     medium installed: ONE row for the tool when on params.fleet_hosts+ hosts (a fleet
            remote-management or support tool, its hosts listed), else one per host; the
            same for a tool only recorded (outside user folders) on that many hosts."""
@@ -5271,6 +5336,10 @@ def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
     for tool, per_host in sorted(by_tool.items()):
         installed_on = [h for h, grp in per_host.items() if grp["installed"]]
         writable_on = [h for h, grp in per_host.items() if grp["writable"]]
+        # A practice is on several days: one day on many hosts is a push, an actor's as easily
+        # as IT's (2026-12-16 round 6).
+        practice = len(writable_on) >= hub and len({d for grp in per_host.values() for d in grp["days"]}) \
+            >= cfg["background_min_spread_days"]
         # only recorded (Amcache/Shimcache), not in a user folder: on several hosts, one row
         seen_on = [h for h, grp in per_host.items()
                    if not (grp["installed"] or grp["ran"] or grp["seen_writable"])]
@@ -5286,7 +5355,7 @@ def _remote_access_tools(g: FusionGraph, params: dict | None = None) -> int:
                 title = f"Remote-access tool {grp['name']} ran from a user-writable folder on {host}"
                 why = (" A folder any user can write is where a support-scam caller or an intruder "
                        "drops one; an installed, managed tool runs from Program Files.")
-                if len(writable_on) >= hub:
+                if practice:
                     severity, low_by = sev.lowered("high", "medium", "remote-access-tools",
                                                    f"run from user folders on {len(writable_on)} hosts")
                     why = (f" Users run it from their own folders on {len(writable_on)} hosts: the "

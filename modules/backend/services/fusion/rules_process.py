@@ -75,6 +75,24 @@ _SYS_DIRS = re.compile(r"^/(?:usr|bin|sbin|opt|lib|lib32|lib64)/")
 _DELETED = " (deleted)"
 
 
+def _appimage_child(g, e) -> bool:
+    """An AppImage's mount is its runtime's FUSE folder: the process descends, through programs in
+    that mount, from the .AppImage file that mounted it. Any user can make /tmp/.mount_x, and an
+    implant there went medium as "an AppImage" (2026-12-16 round 6)."""
+    mount = "/".join(str(e.attrs.get("exe") or "").split("/")[:3]) + "/"
+    seen = {e.id}
+    while True:
+        par = next((g.entities[r.src] for r in g.in_edges(e.id) if r.kind == "spawned"
+                    and r.src in g.entities and r.src not in seen), None)
+        pexe = str((par.attrs or {}).get("exe") or "") if par is not None else ""
+        if pexe.lower().endswith(".appimage"):
+            return True
+        if not pexe.startswith(mount):
+            return False
+        seen.add(par.id)
+        e = par
+
+
 def linux_exe_tier(exe):
     s = str(exe or "").strip()
     if not s.startswith("/"):
@@ -308,28 +326,48 @@ def derive(g, *, baseline=None, errs=None, **_ctx) -> None:
 
     procs = g.by_type("process")
 
+    # Every count of hosts below is a counterweight only over several days (the processes'
+    # start days): one day on 3 hosts is a push, an implant's as easily as a deployment's
+    # (2026-12-16 round 6: the same /tmp path, socket or listener pushed to 3 hosts at once went
+    # medium or low).
+    from .render import phase_cfg
+    cfg = phase_cfg()
+    min_days = cfg["background_min_spread_days"]
+
+    def day(e):
+        t = keys.to_utc_dt(e.attrs.get("createtime") or e.first_seen)
+        return t.date() if t else None
+
+    def spread(hd, k, n):
+        hs, ds = hd.get(k) or (set(), set())
+        return len(hs) >= n and len(ds - {None}) >= min_days
+
+    def count(hd, k, e):
+        hs, ds = hd.setdefault(k, (set(), set()))
+        hs.update(_assets_of(e))
+        ds.add(day(e))
+
     # M7 counterweight: the same path on several hosts is a deployed tool or scanner
     # far more often than a spreading implant; it stays visible, at medium.
     hosts_by_path: dict = {}
     for e in procs:
         if linux_exe_tier(e.attrs.get("exe")) == "high":
-            k = re.sub(r"\d+", "#", str(e.attrs["exe"]))
-            hosts_by_path.setdefault(k, set()).update(_assets_of(e))
+            count(hosts_by_path, re.sub(r"\d+", "#", str(e.attrs["exe"])), e)
 
     # M8 / M10 counterweights: a destination most hosts reach, the same program to the
     # same address on 3+ hosts, the same program listening on 3+ hosts.
-    from .render import phase_cfg
-    cfg = phase_cfg()
     n_fleet = sum(1 for a in g.by_type("asset") if a.id.startswith("asset:endpoint:"))
     share = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * n_fleet)
     pair_hosts: dict = {}
+    dst_hosts: dict = {}
     listen_hosts: dict = {}
     for e in procs:
         for i, live in _linked_iocs(g, e.id):
             if live:
-                pair_hosts.setdefault((_base(e.attrs.get("name") or e.label), i.id), set()).update(_assets_of(e))
+                count(pair_hosts, (_base(e.attrs.get("name") or e.label), i.id), e)
+                count(dst_hosts, i.id, e)
         if _listens(g, e):
-            listen_hosts.setdefault(_image(e.attrs).lower(), set()).update(_assets_of(e))
+            count(listen_hosts, _image(e.attrs).lower(), e)
 
     def _process_rules(e):
         asset, host = host_of(e)
@@ -353,17 +391,20 @@ def derive(g, *, baseline=None, errs=None, **_ctx) -> None:
                 mitre=["T1036.005"], ts=e.first_seen, kind="single"), about=e.id)
 
         tier = linux_exe_tier(exe)
+        if tier == "medium" and not _appimage_child(g, e):
+            tier = "high"
         if tier:
             path = str(exe)[:-len(_DELETED)] if str(exe).endswith(_DELETED) else str(exe)
-            n_hosts = len(hosts_by_path.get(re.sub(r"\d+", "#", str(exe)), ()))
-            fleet = tier == "high" and n_hosts >= 3
+            k = re.sub(r"\d+", "#", str(exe))
+            n_hosts = len(hosts_by_path.get(k, (set(),))[0])
+            fleet = tier == "high" and spread(hosts_by_path, k, 3)
             sevr = "medium" if fleet else tier
             if tier == "low":
                 title = f"Running program's file was replaced on disk — {path} on {host}"
                 summary = (f"{e.label} on {host} started from {path}, which has since been deleted or "
                            f"replaced; a package upgrade without a restart leaves exactly this.")
                 mitre = []
-            elif path.startswith("/tmp/.mount_"):
+            elif tier == "medium":
                 title = f"AppImage running from its temporary mount — {path} on {host}"
                 summary = (f"{e.label} on {host} runs {exe}, inside an AppImage's own mount; check that "
                            f"the AppImage is expected on this host.")
@@ -426,14 +467,15 @@ def derive(g, *, baseline=None, errs=None, **_ctx) -> None:
                 per = []
                 for i in out:
                     n_dst = len(_assets_of(i))
-                    same = len(pair_hosts.get((_base(name), i.id), ()))
+                    same = len(pair_hosts.get((_base(name), i.id), (set(),))[0])
                     named = keys.is_flagged_indicator(i)
                     flag = named or keys.is_flagged_indicator(i, n_dst, n_fleet, cfg["background_min_hosts"])
                     why = (f"the destination {i.label} is flagged ({flag})" if flag else
                            "its command downloads and runs code" if runs else
                            "its command fetches content from the internet" if url else None)
                     rated = "high" if why else "medium"
-                    common = (n_dst >= share or same >= 3) and not (named or runs)
+                    common = ((n_dst >= share and spread(dst_hosts, i.id, 1))
+                              or spread(pair_hosts, (_base(name), i.id), 3)) and not (named or runs)
                     per.append(("low" if common else rated, rated, i, why, (n_dst, same) if common else None))
                 per.sort(key=lambda p: -sev.rank(p[0]))
                 to, rated, top, why_hi, common = per[0]
@@ -465,7 +507,7 @@ def derive(g, *, baseline=None, errs=None, **_ctx) -> None:
         img = _image(e.attrs)
         if ls and user_writable(img):
             loop = all(_loopback(x) for x in ls)
-            fleet = len(listen_hosts.get(img.lower(), ())) >= 3
+            fleet = spread(listen_hosts, img.lower(), 3)
             rated = "high" if "unsigned" in e.flags else "medium"
             sevr, low_by = sev.lowered(rated, "low" if (loop or fleet) else rated, "loopback-or-fleet-listener",
                                        "loopback only, or the same program listens on 3+ hosts")

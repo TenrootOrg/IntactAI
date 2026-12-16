@@ -436,6 +436,24 @@ _SIG_ROWS_CAP = 8
 _SIGS_KEPT = 32               # signatures stored on the episode (baseline matching)
 
 
+_OBJ_MEMO: dict = {}
+
+
+def _row_object(details, recorded, logged) -> str:
+    """correlate._routine_object of ONE row ('' when the row says nothing), memoised on its text
+    and host: a flood of one row shape costs one evaluation."""
+    from types import SimpleNamespace
+    from ..correlate import _routine_object
+    k = hashlib.sha1(f"{recorded}\x1f{logged}\x1f{details}".encode("utf-8", "surrogatepass")).digest()
+    v = _OBJ_MEMO.get(k)
+    if v is None:
+        if len(_OBJ_MEMO) >= 100_000:
+            _OBJ_MEMO.clear()
+        v = _OBJ_MEMO[k] = sys.intern(_routine_object(SimpleNamespace(attrs={
+            "details": str(details or ""), "recorded_host": recorded, "logged_host": logged or None})) or "")
+    return v
+
+
 def _judged_row(r) -> dict:
     """The parts of one Hayabusa row the weighting catalogue reads."""
     raw = str(F.get(r, "Details", "Message", default=""))
@@ -1880,6 +1898,11 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     # row shape keeps one string, not one per hit.
                     _sig = (sys.intern(keys.detail_sig(F.get(r, "Details", "Message", default="")))
                             if anom >= _level_anomaly("medium") else None)
+                    # ... and what a routine is judged by (correlate._routine_object), per row:
+                    # the example row alone let a payload in a routine's episode fold into it.
+                    _obj = (_row_object(F.get(r, "Details", "Message", default=""),
+                                        F.get(r, "Computer", default=None), akey[2])
+                            if anom >= _level_anomaly("medium") else None)
                     # Every event id of an episode, not only its example row's: a Code
                     # Integrity block then an audit-mode load of one driver read "blocked"
                     # (2026-12-16 review round 5; correlate._driver_rows).
@@ -1898,11 +1921,11 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                         }
                         if agg["hits"] is not None:
                             agg["hits"].append((ts, anom, level, None if _from_disk else r,
-                                                loc, _wids, _sig, _eid))
+                                                loc, _wids, _sig, _eid, _obj))
                     else:
                         if agg["hits"] is not None:
                             agg["hits"].append((ts, anom, level, None if _from_disk else r,
-                                                loc, _wids, _sig, _eid))
+                                                loc, _wids, _sig, _eid, _obj))
                         agg["n"] += 1
                         if ts and (not agg["first"] or ts < agg["first"]):
                             agg["first"] = ts
@@ -2300,6 +2323,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                 # str raised TypeError and the WHOLE episode, its high row too, was
                 # skipped (2026-12-15 review). They never reach a finding; drop the None.
                 sigs = sorted({h[6] for h in ep} - {None})
+                objs = sorted({h[8] for h in ep} - {None})
                 _episodes.append(((a_id, title, logged), {
                     "n": len(ep), "first": first,
                     "last": max((h[0] for h in dated), default=None),
@@ -2307,7 +2331,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     "row": top[3] if top[3] is not None else agg["row"], "loc": top[4],
                     "run_id": agg["run_id"], "artifact": agg["artifact"],
                     "wids": wids, "first_wids": first_wids, "variants": _variants(ep),
-                    "sigs": sigs, "rows": _fold_rows(sigs, agg["sig_rows"]),
+                    "sigs": sigs, "rows": _fold_rows(sigs, agg["sig_rows"]), "objs": objs,
                     "eids": sorted({str(h[7]) for h in ep} - {"None"})}, i))
         except Exception as _x:                       # noqa: BLE001 -- one bad item, not the run
             map_skip("Hayabusa/Sigma rule folding", _x)
@@ -2373,6 +2397,9 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                       detail_sigs=(agg.get("sigs") or [])[:_SIGS_KEPT] or None,
                       detail_sigs_more=len(agg.get("sigs") or []) > _SIGS_KEPT or None,
                       detail_rows=agg.get("rows"),
+                      # only when the rows are about different things (correlate._routine_object)
+                      row_objects=(agg.get("objs") or [])[:_SIGS_KEPT] if len(agg.get("objs") or []) > 1 else None,
+                      row_objects_more=len(agg.get("objs") or []) > _SIGS_KEPT or None,
                       eid_nums=agg.get("eids") if len(agg.get("eids") or []) > 1 else None)
             ev.severity = from_string(str(agg["level"]))   # true SIGMA level
             ev.last_seen = agg["last"]

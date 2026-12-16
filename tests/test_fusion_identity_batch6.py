@@ -71,7 +71,9 @@ class SprayRelayCounterweight(unittest.TestCase):
         self.assertTrue(f.lowered_by)
 
     def test_a_relay_without_success_is_low_but_survives_the_floor(self):
+        # a relay by its history: the machine names alone lower nothing (round 6)
         rows = [win(f"u{i}", "DC1", 4625, 3, ip="10.9.9.9", ws=f"PC{i}", at=i) for i in range(6)]
+        rows += [win(f"u{i}", "DC1", 4624, 3, ip="10.9.9.9", ws=f"PC{i}", at=-3 * 24 * 60 + i) for i in range(3)]
         g = graph({WIN: rows})
         f, = found(g, "Failed logons for 6 accounts from 10.9.9.9")
         self.assertEqual(f.severity, "low")

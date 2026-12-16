@@ -160,9 +160,10 @@ def _spray(g, logs) -> set:
         # A relay (gateway/NAT/VPN) fails on its users' behalf. Its proof is HISTORY: 3+
         # accounts already logging on through it before the spray. Machine names are
         # whatever the client sends, and accounts that get in after the failures are the
-        # attack working, so neither lowers a spray that worked (Codex #3, review H1).
+        # attack working, so neither lowers a spray (Codex #3, review H1; a spray that failed
+        # was still lowered to low by the names alone until 2026-12-16 round 6).
         before = {l.user for l in oks if l.first and l.first < t0}
-        relay = len(before) >= 3 or (_relay(ls) and not after)
+        relay = len(before) >= 3
         public = any(l.public for l in win)
         if after:
             sev, low_by = ("medium", _lowered("established-gateway", "high",
@@ -181,9 +182,9 @@ def _spray(g, logs) -> set:
         summary = (f"{len(users)} different accounts failed to log on from {src} between "
                    f"{_iso(t0)} and {_iso(t1)} (on {', '.join(hosts[:5])}). "
                    + (f"{len(before)} accounts already logged on from this source before: a shared "
-                      "gateway/NAT is a possible explanation. " if len(before) >= 3 else
-                      "The address carries several machine names: a shared gateway/NAT is the "
-                      "likely explanation. " if relay else "")
+                      "gateway/NAT is a possible explanation. " if relay else
+                      "The logons carry several machine names; the client chooses those, so they "
+                      "show no shared gateway on their own. " if _relay(ls) else "")
                    + ("It comes from a public address with no successful logon: internet "
                       "password guessing is constant background. " if public and not after
                       and not relay else "")

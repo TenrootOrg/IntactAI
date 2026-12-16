@@ -394,8 +394,12 @@ class LolbinConnection(unittest.TestCase):                        # M8 (identity
         self.assertIn("flagged", f.summary)
 
     def test_the_same_program_and_address_on_three_hosts_is_low(self):
-        # lowered, so still there at a new case's medium floor (batch 6 item 2)
-        fs = [f for f in _fuse(self._data(hosts=(1, 2, 3))) if "holds an outbound" in f.title]
+        # lowered, so still there at a new case's medium floor (batch 6 item 2); started on three
+        # days -- the same pushed to three hosts at once keeps its rating (round 6)
+        d = self._data(hosts=(1, 2, 3))
+        for i, p in enumerate(d["Windows.System.Pslist"]):
+            p["CreateTime"] = f"2026-04-2{7 + i}T08:00:00Z"
+        fs = [f for f in _fuse(d) if "holds an outbound" in f.title]
         self.assertEqual(3, len(fs))
         self.assertEqual({("low", "common-destination")}, {(f.severity, f.lowered_by["rule"]) for f in fs})
 

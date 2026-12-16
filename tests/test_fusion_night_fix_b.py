@@ -290,8 +290,8 @@ class RemoteAccessTools(unittest.TestCase):
 
     def test_user_folder_runs_across_the_fleet_are_the_support_practice(self):
         g, hs = self._g()
-        for i, h in enumerate(hs[:6]):
-            event(g, f"q{i}", h, at(days=3), flags=(), artifact="DetectRaptor.Windows.Detection.Prefetch",
+        for i, h in enumerate(hs[:6]):                  # on several days: one day is a push (round 6)
+            event(g, f"q{i}", h, at(days=3 + i), flags=(), artifact="DetectRaptor.Windows.Detection.Prefetch",
                   detection="RMM - ToolQ", path=f"c:\\users\\u{i}\\downloads\\toolq.exe")
         fs = [f for t, f in self._rat(g).items() if "ToolQ" in t]
         self.assertEqual(6, len(fs))

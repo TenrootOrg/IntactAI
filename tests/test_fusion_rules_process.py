@@ -128,13 +128,16 @@ class LinuxTmpfsExecution(unittest.TestCase):             # M7
         self.assertEqual(("low", "high"), (f.severity, f.lowered_by["from"]))
 
     def test_an_appimage_is_medium(self):
-        (f,) = _titled(_fuse({"Linux.Sys.Pslist": [self._row("/tmp/.mount_EditorAbc/usr/bin/editor")]}),
-                       "AppImage")
+        # started by its .AppImage file: a folder named .mount_x alone is not one (round 6)
+        rows = [dict(self._row("/home/u/Editor.AppImage"), Pid=4000),
+                dict(self._row("/tmp/.mount_EditorAbc/usr/bin/editor"), Ppid=4000)]
+        (f,) = _titled(_fuse({"Linux.Sys.Pslist": rows}), "AppImage")
         self.assertEqual("medium", f.severity)
 
     def test_the_same_tmp_path_on_three_hosts_is_medium(self):
-        rows = [self._row(f"/tmp/scan_{i}{i}/agent", pid=4100 + i, host=f"lx{i}", cid=f"C.L{i}")
-                for i in range(3)]
+        # on three days: the same path pushed to three hosts at once stays high (round 6)
+        rows = [dict(self._row(f"/tmp/scan_{i}{i}/agent", pid=4100 + i, host=f"lx{i}", cid=f"C.L{i}"),
+                     StartTime=f"2026-05-0{1 + i}T08:00:00Z") for i in range(3)]
         fs = _titled(_fuse({"Linux.Sys.Pslist": rows}), "temporary folder")
         self.assertEqual(3, len(fs))
         self.assertEqual({"medium"}, {f.severity for f in fs})

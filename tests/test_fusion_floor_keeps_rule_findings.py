@@ -97,16 +97,20 @@ SCENARIOS = [
                                        dict(_proc(700, "cmd.exe", r"C:\Windows\System32\cmd.exe", host=4), Ppid=600)]},
      ["cmd.exe started by winlogon.exe"]),
     ("M7 upgraded binary, AppImage, fleet path", {"Linux.Sys.Pslist": [
-        _linux("/usr/sbin/sshd (deleted)", 5), _linux("/tmp/.mount_EdAbc/usr/bin/ed", 6)]
-        + [dict(_linux(f"/tmp/scan_{i}{i}/agent", 7 + i)) for i in range(3)]},
+        _linux("/usr/sbin/sshd (deleted)", 5), dict(_linux("/home/u/Ed.AppImage", 6), Pid=4000),
+        dict(_linux("/tmp/.mount_EdAbc/usr/bin/ed", 6), Ppid=4000)]       # started by its AppImage (round 6)
+        + [dict(_linux(f"/tmp/scan_{i}{i}/agent", 7 + i), StartTime=f"2026-03-0{1 + i}T08:00:00Z")
+           for i in range(3)]},                                         # on 3 days: one day is a push
      ["Running program's file was replaced on disk", "AppImage running", "Program running from a temporary folder"]),
     ("M8 one program to one address on 3 hosts", {
-        PSL: [_proc(4100, "rundll32.exe", r"C:\Windows\System32\rundll32.exe", host=h) for h in (11, 12, 13)],
+        PSL: [_proc(4100, "rundll32.exe", r"C:\Windows\System32\rundll32.exe", host=h, ct=f"2026-03-0{h - 10}T08:00:00Z")
+              for h in (11, 12, 13)],
         NET: [_sock(4100, "rundll32.exe", "198.51.100.9", host=h) for h in (11, 12, 13)]},
      ["rundll32.exe holds an outbound connection"]),
     ("M10 loopback and fleet listeners", {
         PSL: [_proc(5200, "agent.exe", r"C:\Users\a\AppData\Local\x\agent.exe", host=14)]
-        + [_proc(5300, "relay.exe", r"C:\Users\Public\relay.exe", host=h) for h in (15, 16, 17)],
+        + [_proc(5300, "relay.exe", r"C:\Users\Public\relay.exe", host=h, ct=f"2026-03-0{h - 14}T08:00:00Z")
+           for h in (15, 16, 17)],
         NET: [_sock(5200, "agent.exe", "127.0.0.1", host=14, status="LISTEN", lport=4444, rport=0, laddr="127.0.0.1")]
         + [_sock(5300, "relay.exe", "0.0.0.0", host=h, status="LISTEN", lport=8080, rport=0, laddr="0.0.0.0")
            for h in (15, 16, 17)]},
@@ -163,8 +167,11 @@ SCENARIOS = [
 
 # rules_identity (owned by the identity batch): the same invariant applies to its counterweights.
 IDENTITY = [
+    # a relay's proof is its history, never the machine names a client sends (round 6)
     ("spray through a relay", {WIN: [_win(f"u{i}", "DC1", 4625, 3, ip="10.0.0.66", ws=f"WS{i % 3}",
-                                          at=f"2026-03-02T09:{i:02d}:00Z") for i in range(6)]},
+                                          at=f"2026-03-02T09:{i:02d}:00Z") for i in range(6)]
+                               + [_win(f"u{i}", "DC1", 4624, 3, ip="10.0.0.66", ws=f"WS{i % 3}",
+                                       at=f"2026-02-27T09:{i:02d}:00Z") for i in range(3)]},
      ["Failed logons for 6 accounts from 10.0.0.66"]),
     ("public egress", {WIN: [_win(f"u{i}", "SRV1", 4624, 3, ip="81.2.3.5", ws="GW",
                                   at=f"2026-03-0{2 + i}T09:00:00Z") for i in range(4)]},
