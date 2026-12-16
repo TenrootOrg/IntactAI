@@ -4,8 +4,8 @@ Upgrades run from the shell on the appliance, as root:
 
 ```bash
 sudo bash scripts/upgrade.sh --list                    # what can I upgrade to?
-bash scripts/upgrade.sh --plan intact-20261008         # what would that change?
-sudo bash scripts/upgrade.sh intact-20261008           # online
+bash scripts/upgrade.sh --plan intact-20261216         # what would that change?
+sudo bash scripts/upgrade.sh intact-20261216           # online
 sudo bash scripts/upgrade.sh --package /media/usb/pkg.tar   # air-gapped
 ```
 
@@ -196,13 +196,13 @@ printed at the end of every run.
 Build the package on a machine with internet access:
 
 ```bash
-bash scripts/prepare_package.sh intact-20261008 /media/usb
+bash scripts/prepare_package.sh intact-20261216 /media/usb
 ```
 
 Carry it across and point `--package` at the file or the directory:
 
 ```bash
-sudo bash scripts/upgrade.sh --package /media/usb/intact-20261008-package.tar
+sudo bash scripts/upgrade.sh --package /media/usb/intact-20261216-package.tar
 ```
 
 Everything comes from the package; nothing is fetched. If the package is

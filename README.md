@@ -38,7 +38,7 @@ original.
 
 ```bash
 # 1. Clone the release you want to install (see Releases for the latest tag)
-git clone --branch intact-20261118 https://github.com/TenrootOrg/IntactAI.git intact
+git clone --branch intact-20261216 https://github.com/TenrootOrg/IntactAI.git intact
 
 # Cloning without --branch gets `main`, which is for DEVELOPMENT. The installer
 # still takes its images from a published release — the one main's VERSION file
@@ -66,14 +66,14 @@ On a machine with internet:
 
 ```bash
 # download and unpack the release into the project folder "intact"
-# (to install a different release, replace intact-20261118 with its tag)
-curl -fL "https://github.com/TenrootOrg/IntactAI/archive/refs/tags/intact-20261118.tar.gz" -o intact-20261118.tar.gz
-mkdir -p intact && tar -xzf intact-20261118.tar.gz --strip-components=1 -C intact
-bash intact/scripts/prepare_package.sh intact-20261118 .   # writes intact-20261118-package.tar
+# (to install a different release, replace intact-20261216 with its tag)
+curl -fL "https://github.com/TenrootOrg/IntactAI/archive/refs/tags/intact-20261216.tar.gz" -o intact-20261216.tar.gz
+mkdir -p intact && tar -xzf intact-20261216.tar.gz --strip-components=1 -C intact
+bash intact/scripts/prepare_package.sh intact-20261216 .   # writes intact-20261216-package.tar
 tar -czf intact.tar.gz intact                               # one file to carry across
 ```
 
-Carry **both** `intact.tar.gz` and `intact-20261118-package.tar` across —
+Carry **both** `intact.tar.gz` and `intact-20261216-package.tar` across —
 two files, whatever the transfer medium (USB, DVD, ...). Then on the air-gapped
 box:
 
@@ -81,11 +81,11 @@ box:
 tar -xzf intact.tar.gz
 cd intact
 nano config.yaml                                    # IP/domain and passwords
-sudo bash install.sh --package ../intact-20261118-package.tar
+sudo bash install.sh --package ../intact-20261216-package.tar
 ```
 
 `--package` is repeatable and also takes a directory of per-module assets. When
-the release publishes an `intact-20261118-system-bundle.tar` (Docker and the host
+the release publishes an `intact-20261216-system-bundle.tar` (Docker and the host
 packages, for a box without Docker), `prepare_package.sh` already puts it inside
 the package, and `install.sh` finds it after unwrapping — nothing extra to carry.
 Carry it as a separate file, beside the package, only for a legacy single-file
@@ -159,7 +159,7 @@ An upgrade runs the **target release's own code** against your live `intact`
 folder — download the release, then run its own `scripts/upgrade.sh` against
 `--root ./intact`. It upgrades only the modules whose version differs, so you
 can jump straight to any newer release in one hop. Every command below is
-copy-paste; **to target a different release, replace `intact-20261118` with
+copy-paste; **to target a different release, replace `intact-20261216` with
 its tag.** Pick the ONE section below that matches your box — each is
 complete on its own, start to finish.
 
@@ -169,9 +169,9 @@ Run this on the box itself:
 
 ```bash
 cd ~
-curl -fL "https://github.com/TenrootOrg/IntactAI/archive/refs/tags/intact-20261118.tar.gz" -o intact-20261118.tar.gz
-mkdir -p intact-20261118 && tar -xzf intact-20261118.tar.gz --strip-components=1 -C intact-20261118
-cd ~ && sudo bash intact-20261118/scripts/upgrade.sh intact-20261118 --root ./intact
+curl -fL "https://github.com/TenrootOrg/IntactAI/archive/refs/tags/intact-20261216.tar.gz" -o intact-20261216.tar.gz
+mkdir -p intact-20261216 && tar -xzf intact-20261216.tar.gz --strip-components=1 -C intact-20261216
+cd ~ && sudo bash intact-20261216/scripts/upgrade.sh intact-20261216 --root ./intact
 ```
 
 ### Air-gapped
@@ -180,23 +180,23 @@ cd ~ && sudo bash intact-20261118/scripts/upgrade.sh intact-20261118 --root ./in
 
 ```bash
 cd ~
-curl -fL "https://github.com/TenrootOrg/IntactAI/archive/refs/tags/intact-20261118.tar.gz" -o intact-20261118.tar.gz
-mkdir -p intact-20261118 && tar -xzf intact-20261118.tar.gz --strip-components=1 -C intact-20261118
+curl -fL "https://github.com/TenrootOrg/IntactAI/archive/refs/tags/intact-20261216.tar.gz" -o intact-20261216.tar.gz
+mkdir -p intact-20261216 && tar -xzf intact-20261216.tar.gz --strip-components=1 -C intact-20261216
 # one file with the engine + every image (add module names for a subset,
 # e.g. add  portainer  as a last argument)
-bash intact-20261118/scripts/prepare_package.sh intact-20261118 .   # -> intact-20261118-package.tar
-tar -czf intact-20261118-checkout.tar.gz intact-20261118            # the release folder, as one file
+bash intact-20261216/scripts/prepare_package.sh intact-20261216 .   # -> intact-20261216-package.tar
+tar -czf intact-20261216-checkout.tar.gz intact-20261216            # the release folder, as one file
 ```
 
-Carry **both** `intact-20261118-checkout.tar.gz` and `intact-20261118-package.tar`
+Carry **both** `intact-20261216-checkout.tar.gz` and `intact-20261216-package.tar`
 to the box — two files, whatever the transfer medium (USB, DVD, ...).
 
 **Step 2 — on the AIR-GAPPED box** (a different machine, a fresh shell):
 
 ```bash
 cd ~
-tar -xzf intact-20261118-checkout.tar.gz
-cd ~ && sudo bash intact-20261118/scripts/upgrade.sh --package intact-20261118-package.tar --root ./intact
+tar -xzf intact-20261216-checkout.tar.gz
+cd ~ && sudo bash intact-20261216/scripts/upgrade.sh --package intact-20261216-package.tar --root ./intact
 ```
 
 Or push-button in the dashboard: **Settings → Online Upgrade / Prepare Package /
@@ -219,10 +219,10 @@ modules are fetched.
 cd ~/intact
 
 # just the platform itself — backend, dashboard, engine (~460 MB)
-# sudo bash scripts/upgrade.sh intact-20261118 --only intact
+# sudo bash scripts/upgrade.sh intact-20261216 --only intact
 
 # the platform plus Velociraptor (755 MB, measured)
-sudo bash scripts/upgrade.sh intact-20261118 --only intact,velociraptor
+sudo bash scripts/upgrade.sh intact-20261216 --only intact,velociraptor
 ```
 
 **Air-gapped** — the same flow as above, with the modules named as the third
@@ -232,27 +232,27 @@ argument to `prepare_package.sh`.
 
 ```bash
 cd ~
-curl -fL "https://github.com/TenrootOrg/IntactAI/archive/refs/tags/intact-20261118.tar.gz" -o intact-20261118.tar.gz
-mkdir -p intact-20261118 && tar -xzf intact-20261118.tar.gz --strip-components=1 -C intact-20261118
+curl -fL "https://github.com/TenrootOrg/IntactAI/archive/refs/tags/intact-20261216.tar.gz" -o intact-20261216.tar.gz
+mkdir -p intact-20261216 && tar -xzf intact-20261216.tar.gz --strip-components=1 -C intact-20261216
 
 # just the platform itself
-# bash intact-20261118/scripts/prepare_package.sh intact-20261118 . intact
+# bash intact-20261216/scripts/prepare_package.sh intact-20261216 . intact
 
 # the platform plus Velociraptor
-bash intact-20261118/scripts/prepare_package.sh intact-20261118 . intact,velociraptor
+bash intact-20261216/scripts/prepare_package.sh intact-20261216 . intact,velociraptor
 
-tar -czf intact-20261118-checkout.tar.gz intact-20261118   # the release folder, as one file
+tar -czf intact-20261216-checkout.tar.gz intact-20261216   # the release folder, as one file
 ```
 
-Carry **both** `intact-20261118-checkout.tar.gz` and `intact-20261118-package.tar`
+Carry **both** `intact-20261216-checkout.tar.gz` and `intact-20261216-package.tar`
 to the box.
 
 **Step 2 — on the AIR-GAPPED box:**
 
 ```bash
 cd ~
-tar -xzf intact-20261118-checkout.tar.gz
-cd ~ && sudo bash intact-20261118/scripts/upgrade.sh --package intact-20261118-package.tar --root ./intact
+tar -xzf intact-20261216-checkout.tar.gz
+cd ~ && sudo bash intact-20261216/scripts/upgrade.sh --package intact-20261216-package.tar --root ./intact
 ```
 
 Notes:
@@ -269,7 +269,7 @@ Notes:
   version is still re-applied when the release changed its files or its containers
   drifted from its compose file, and its human-only default passwords are rotated.
   See *Reading the report* in [docs/UPGRADE.md](docs/UPGRADE.md).
-- **Afterwards the box calls itself `intact-20261118`** even though only some
+- **Afterwards the box calls itself `intact-20261216`** even though only some
   modules moved — `VERSION` is stamped from the tag you upgraded to, not from
   what actually changed. So a box that took `--only intact` reports the same
   version as one that took the whole release, while its Timesketch, ELK and IRIS
