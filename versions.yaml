@@ -63,7 +63,7 @@ volweb: '3.16.0'
 # starts) rewrites versions.backend inside config.yaml and could spin forever if
 # the key is missing, so an upgrade strips config.yaml's old versions block only
 # after the new backend image is running (lib/upgrade/intact/config.sh).
-backend: 'intact-20261130'
+backend: 'intact-20261216'
 
 # Presidio PII NER image (modules/presidio). Its own module and release asset,
 # always installed (no modules.presidio flag) — built by CI as
