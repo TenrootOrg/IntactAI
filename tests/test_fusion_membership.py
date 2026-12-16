@@ -32,11 +32,37 @@ from test_fusion_routine_folds import EVTX, HAY, WIN, at, evtx, fuse, hay  # noq
 N = 40          # more than any old cap (25)
 
 
-def unreachable(g):
+_DETECTOR_FLAGS = {"sigma", "detection", "mft_detection", "injected", "from_detection",
+                   "loldriver", "byovd"}
+
+
+def detector_made(e) -> bool:
+    """An entity a detector produced: a rule's event (SIGMA, DetectRaptor, a file the MFT
+    rules matched, an execution record a rule named), a YARA hit, an injected or detected
+    process, a listed driver, an indicator a detection carries."""
+    return bool(_DETECTOR_FLAGS & set(e.flags or [])) or bool((e.attrs or {}).get("detection")) \
+        or e.type in ("yarahit", "ioc")
+
+
+def unreachable(g, window=None):
+    """Medium+ detector entities of EVERY type in no row (night n1, 2026-12-16): the event-only
+    check passed on a 69-host case with 2,020 MFT hits and 128 execution records in no row.
+    An indicator counts as reachable through a held entity that carries it (the renamed
+    binary's hash, the flagged visit's domain): it is that row's evidence. Indicators are never
+    window-filtered at ingest (structural), so one outside the case's window is not counted.
+
+    EXEMPT BY NAME: a file only present on disk (an MFT name-rule hit no process start or
+    Prefetch/UserAssist/BAM shows ran) is flagged `presence_only` by the fuse and has no row --
+    QA TASK-12666, "a tool on disk is not activity, so it has no place on the Timeline or in
+    the report". The flag, not its absence from a row, is what exempts it."""
     held = {i for f in g.findings for i in list(f.entity_ids or []) + list(f.duplicate_ids or [])}
-    return [e for e in g.by_type("event")
-            if {"sigma", "detection"} & set(e.flags or []) and "context" not in (e.flags or [])
-            and sev.at_least(e.severity, "medium") and e.id not in held]
+    carried = {str(v).lower() for i in held if i in g.entities
+               for k in ("full_hash", "sha256", "domain") for v in [(g.entities[i].attrs or {}).get(k)] if v}
+    return [e for e in g.entities.values()
+            if detector_made(e) and not {"context", "presence_only"} & set(e.flags or [])
+            and sev.at_least(sev.max_level(e.severity, sev.from_anomaly(e.anomaly)), "medium")
+            and e.id not in held and not (e.type == "ioc" and (str(e.label).lower() in carried
+                                                               or not correlate.in_window(e.first_seen, window)))]
 
 
 def episode(rule, h=1, day=3):
@@ -178,7 +204,7 @@ class EveryMediumDetectionIsInAFinding(unittest.TestCase):
                         if with_baseline and lab.get("baseline") else None)
                 g = calibrate.fuse(name, baseline=base, window=lab.get("window"))
                 with self.subTest(fixture=name, baseline=with_baseline):
-                    self.assertEqual([], [(e.id, e.attrs.get("title")) for e in unreachable(g)])
+                    self.assertEqual([], [(e.id, e.attrs.get("title")) for e in unreachable(g, lab.get("window"))])
 
     def test_a_synthetic_big_case(self):
         rows = (episode("T9999-Synthetic Shadow Copy Removal", h=1)

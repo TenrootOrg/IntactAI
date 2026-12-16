@@ -302,6 +302,12 @@ def _public_remote(g, logs, skip: set) -> None:
             g.__dict__.setdefault("egress_addresses", set()).add(ip)
         interactive = any(l.lt == 10 or l.ssh for l in oks)
         new = len(accts) == 1 and bool(pts) and pts[-1] - pts[0] <= timedelta(days=1)
+        # What egress_logons tells a logon detection from this source (night n1, 2026-12-16):
+        # two addresses this row called medium, one account each for weeks, kept 5 high SIGMA
+        # rows beside 37 lowered ones of the same shape.
+        ok_days = len({t.date() for t in _points(oks)})
+        g.__dict__.setdefault("public_sources", {})[ip] = (
+            "egress" if egress else "new" if new else "recurring" if ok_days >= 3 else None, ok_days)
         sev = "low" if egress else "high" if interactive and new else "medium"
         kinds = "/".join(sorted({"RDP" if l.lt == 10 else "SSH" if l.ssh else "network" for l in oks}))
         hosts = sorted({l.host for l in oks})

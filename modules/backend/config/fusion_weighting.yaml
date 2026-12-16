@@ -642,7 +642,7 @@ pattern_rules:
 
   - id: organisation-egress
     pattern: egress_logons
-    reason: "a logon detection from a public address the identity rules judged the organisation's own egress -- one step down, the exposure still listed"
+    reason: "a logon detection from a public address the identity rules judged the organisation's own egress, or a source they saw accounts log on from on 3+ days (known-public-source) -- one step down, the exposure still listed; a source seen on one day for one account, or never seen, keeps its rating"
 
   # Remote-access tools get a row of their own (T1219); the tool is named by the
   # detection's own classification (LolRMM "RMM - <tool>", SIGMA "Remote Access Tool -

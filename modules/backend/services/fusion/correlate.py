@@ -169,6 +169,7 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
     g.identity_decisions = identity_decisions
     g.__dict__.pop("_identity_inputs", None)
     g.__dict__.pop("egress_addresses", None)       # re-judged by rules_identity every fuse
+    g.__dict__.pop("public_sources", None)
     for rid in run_ids or []:
         g.note_run(rid)
     # INGEST FILTER (performance + relevance): only fuse non-asset entities that
@@ -343,6 +344,8 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
              lambda: _whits.update(_weighting.apply_patterns(g, _wcat, _werrs)))
     _guarded(_errs, "_rejudge_bursts", lambda: _rejudge_bursts(g))                       # after the patterns lower
     _guarded(_errs, "_lowered_rows", lambda: _lowered_rows(g))
+    _guarded(_errs, "_driver_rows", lambda: _driver_rows(g))
+    _guarded(_errs, "_quiet_detections", lambda: _quiet_detections(g, baseline=baseline))  # what no row holds: last
     _guarded(_errs, "_recover_mitre_from_text", lambda: _recover_mitre_from_text(g))               # after EVERY finding exists
     _guarded(_errs, "_mitre_from_rule_titles", lambda: _mitre_from_rule_titles(g))                 # titles with no id in them
     _guarded(_errs, "_corroboration", lambda: _corroboration(g))
@@ -541,6 +544,225 @@ def _lowered_rows(g: FusionGraph) -> None:
             ts=times[0] if times else None, kind="derived", occ_count=n,
             occ_latest=times[-1] if times else None,
             lowered_by={"rule": rule, "from": w.get("from"), "reason": w.get("reason") or ""}))
+
+
+# Code Integrity naming a driver it refused, or loaded although revoked. 2026-12-16, a
+# 69-host case: a revoked, known-vulnerable driver blocked on 2 hosts had only the two
+# SIGMA rows of the block, both high, and no row about the driver.
+_DRIVER_FILE = re.compile(r"(?i)[^\\/\s]+\.sys\b")
+_DRIVER_BAD = re.compile(r"(?i)revoked|vulnerable|\bblock|did not meet|violated")
+_DRIVER_LOADED = re.compile(r"(?i)\bis loaded\b|\bloaded into\b|allowed to load")
+
+
+def _driver_rows(g: FusionGraph) -> None:
+    """One row per (host, driver) Code Integrity flagged: medium while every record says it
+    was blocked (it did not load), high once one says it loaded. The SIGMA rows of a block
+    are stepped down to the same medium, saying why; they keep their events, so the driver
+    row holds the same records."""
+    per: dict = {}
+    for e in g.by_type("event"):
+        a = e.attrs or {}
+        title = str(a.get("title") or e.label)
+        if "context" in e.flags or not ("codeintegrity" in str(a.get("channel") or "").lower()
+                                        or "codeintegrity" in title.lower().replace(" ", "")):
+            continue
+        text = str(a.get("details") or a.get("message") or "")
+        m = _DRIVER_FILE.search(text)
+        if not m or not _DRIVER_BAD.search(f"{title} {text}"):
+            continue
+        loaded = bool(_DRIVER_LOADED.search(text)) and "block" not in title.lower()
+        for aid in _assets_of(e):
+            per.setdefault((aid, m.group(0).lower()), []).append((e, loaded, text))
+    for (aid, name), items in sorted(per.items()):
+        evs = [e for e, _, _ in items]
+        loaded = any(l for _, l, _ in items)
+        host = _host_label(g, aid)
+        first, last = _ep_bounds(evs)
+        rules = sorted({str((e.attrs or {}).get("title") or e.label) for e in evs})
+        path = next((w for w in items[0][2].split() if w.lower().endswith(name)), name)
+        g.add_finding(Finding(
+            id=_fid("drv", aid, name),
+            title=(f"Driver {name} flagged by Code Integrity and loaded on {host}" if loaded
+                   else f"Driver {name} blocked from loading by Code Integrity on {host}"),
+            severity="high" if loaded else "medium", confidence="medium",
+            summary=(f"Code Integrity named {path} on {host} ({'; '.join(rules[:3])}): {len(evs)} record(s) "
+                     f"between {first} and {last}. "
+                     + ("A record says it loaded: a revoked or known-vulnerable driver in the kernel is how an "
+                        "intruder gets kernel access (bring your own vulnerable driver, T1068). Find what "
+                        "installed and started it." if loaded else
+                        "Windows blocked it, so it did not load. Something tried to load a revoked or "
+                        "known-vulnerable driver -- the bring-your-own-vulnerable-driver step (T1068), or an "
+                        "old vendor tool: find which program installed it.")),
+            entity_ids=[e.id for e in evs], asset_ids=[aid],
+            sources=sorted({s for e in evs for s in e.sources}),
+            evidence=[x for e in evs[:3] for x in e.evidence[:1]], mitre=["T1068"],
+            ts=first, kind="single", occ_count=len(evs), occ_latest=last))
+        if loaded:
+            continue
+        ids = {e.id for e in evs}
+        for f in g.findings:
+            if f.severity == "high" and not f.lowered_by and f.entity_ids and set(f.entity_ids) <= ids:
+                _step_down(f, "driver-blocked", "Code Integrity blocked the driver; it did not load",
+                           f"Code Integrity blocked {name}, so it did not load (the driver's own row "
+                           "says what to check).")
+
+
+def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
+    """Every medium+ detection reaches a row, or is exempt by name (night n1, 2026-12-16). The
+    mapper keeps a file the MFT name rules matched, and an execution record (Amcache, Prefetch,
+    ...) a rule named, off the detection path on purpose -- their rules match everyday files --
+    and on a 69-host case 2,148 of them (283 high) were in no row at all. Runs last, over what
+    no row holds:
+
+      presence     a file only present on disk -- nothing (a process start, Prefetch,
+                   UserAssist, BAM) shows it ran -- gets NO row: QA TASK-12666, "a tool on disk
+                   is not activity, so it has no place on the Timeline or in the report". It is
+                   flagged `presence_only`, so the membership invariant exempts it by name.
+      fleet        the same file name under the same rule on most hosts on several days (the
+                   fleet-routine thresholds): one row per rule, lowered one step.
+      files        a file shown to run: one row per (host, rule), named like every on-disk row.
+      records      one row per (host, rule) at the rule's rating, but an Amcache/Shimcache record
+                   alone is presence too (night review Y #10): at most medium, "no record shows
+                   it ran" (recorded-not-run). A rule its author rates below medium, raised only
+                   by where the file sits, goes back to that rating (rule-criticality)."""
+    from .render import phase_cfg
+    from .rules_process import _win_path
+    held = {i for f in g.findings for i in f.entity_ids or []} | set(g.__dict__.get("_dup_of") or {})
+    quiet = [e for e in g.by_type("event")
+             if e.id not in held and "context" not in e.flags
+             and ({"sigma", "detection", "mft_detection"} & set(e.flags) or (e.attrs or {}).get("detection"))
+             and sev.at_least(sev.max_level(e.severity, sev.from_anomaly(e.anomaly)), "medium")]
+    if not quiet:
+        return
+    base_titles = set((baseline or {}).get("finding_titles") or [])
+    ran_ix = {k: v for k, v in _file_ran_index(g).items()
+              if v in ("process list", "event log") or any(r in v for r in _RUN_RECORDS)}
+
+    def path(e):
+        return re.sub(r"^\\\\[.?]\\", "", str((e.attrs or {}).get("path") or ""))
+
+    def ran_names(a, evs):
+        return {_file_name(path(e)).lower(): ran_ix[(a, _win_path(path(e)))]
+                for e in evs if (a, _win_path(path(e))) in ran_ix}
+
+    def add(f):
+        g.add_finding(f)
+        if f.title.rsplit(" on ", 1)[0] in base_titles:
+            _lower_for_baseline(f)
+
+    def common(evs):
+        first, last = _ep_bounds(evs)
+        return dict(sources=sorted({s for e in evs for s in e.sources}),
+                    evidence=[x for e in evs[:3] for x in e.evidence[:1]],
+                    entity_ids=[e.id for e in evs], ts=first, occ_count=len(evs), occ_latest=last,
+                    mitre=list(dict.fromkeys(t for e in evs for t in ((e.attrs or {}).get("mitre") or []))))
+
+    per: dict = {}
+    for e in quiet:
+        a_ = e.attrs or {}
+        if a_.get("on_disk"):
+            if not any((a, _win_path(path(e))) in ran_ix for a in _assets_of(e)):
+                if "presence_only" not in e.flags:
+                    e.flags.append("presence_only")
+                continue
+            if "presence_only" in e.flags:          # a run record arrived since the last fuse
+                e.flags.remove("presence_only")
+        key = str(a_.get("title") or a_.get("detection") or e.label)
+        for a in _assets_of(e) or ["?"]:
+            per.setdefault((a, key), []).append(e)
+
+    # The fleet test of _fleet_routine, on the file's name (digits blanked: a versioned
+    # installer is one object).
+    cfg = phase_cfg()
+    fleet = sum(1 for x in g.by_type("asset") if x.id.startswith("asset:endpoint:"))
+    need = max(cfg["background_min_hosts"], cfg["background_host_share"] * fleet)
+    hub = max(cfg["hub_min_hosts"], cfg["hub_host_share"] * fleet)
+
+    def obj(e):
+        return re.sub(r"\d+", "#", _file_name(path(e)).split(":")[0].lower())
+    hosts, days = {}, {}
+    for (a, key), evs in per.items():
+        for e in evs:
+            hosts.setdefault((key, obj(e)), set()).add(a)
+            if e.first_seen:
+                days.setdefault((key, obj(e)), set()).add(str(e.first_seen)[:10])
+
+    def routine(k):
+        return (len(hosts[k]) >= need and len(days.get(k, ())) >= cfg["background_min_spread_days"]) \
+            or (len(hosts[k]) >= hub and len(days.get(k, ())) >= cfg["background_min_days"])
+    fleet_rows: dict = {}
+    if fleet >= cfg["background_min_hosts"]:
+        for (a, key), evs in list(per.items()):
+            if all(routine((key, obj(e))) for e in evs):
+                fleet_rows.setdefault(key, []).append((a, per.pop((a, key))))
+
+    def described(key, evs, where, ran):
+        """(title, summary, parts, shown to run) of a row, `where` = host or "N hosts"."""
+        a_ = evs[0].attrs or {}
+        if all((e.attrs or {}).get("on_disk") for e in evs):
+            return (*_on_disk_row(g, None, key, where, evs, ran=ran), True)
+        art = str(a_.get("artifact") or "")
+        if not any(k in art.lower() for k in _EXEC_ARTIFACTS + ("shimcache", "appcompat")):
+            return f"{key} on {where}", f"{key} matched {len(evs):,}× on {where}.", [], True
+        src = art.rsplit(".", 1)[-1]
+        runs = sorted({str((e.attrs or {}).get("artifact") or "").rsplit(".", 1)[-1]
+                       for e in evs if _shows_run(e)} | set(ran.values()))
+        names = sorted({_file_name(path(e)) for e in evs if path(e)})
+        shown = (", ".join(names[:3]) + (f" +{len(names) - 3} more" if len(names) > 3 else "")) or "a program"
+        rule = str(a_.get("detection") or key)
+        title = (f"{rule}: {shown} ran ({', '.join(runs)}) on {where}" if runs
+                 else f"{rule}: {shown} recorded in {src} (no record shows it ran) on {where}")
+        paths = sorted({path(e) for e in evs if path(e)})
+        summary = (f"The detection rule '{rule}' (rated {a_.get('criticality') or '?'}) named "
+                   f"{len(names) or len(evs)} program(s) on {where}: {'; '.join(paths[:6])}"
+                   f"{'…' if len(paths) > 6 else ''}."
+                   + (f" {', '.join(runs)} shows it ran." if runs else
+                      f" {src} shows the file was there; no process start, Prefetch, UserAssist or BAM "
+                      "record shows it ran."))
+        return title, summary, [], bool(runs)
+
+    def rated(evs, severity, ran):
+        """(severity, lowered_by, sentence): the rule's own rating when every record carries one
+        below what the row would be (a path score raised it); at most medium with no run."""
+        s, by, why = severity, None, ""
+        if all((e.attrs or {}).get("criticality") for e in evs):
+            to = sev.max_level("low", *[sev.from_string((e.attrs or {}).get("criticality")) for e in evs])
+            s, by = sev.lowered(severity, to, "rule-criticality", "the detection rule rates it lower; only "
+                                "where the file sits raised it")
+            if by:
+                crit = str(next(((e.attrs or {}).get("criticality") for e in evs
+                                 if sev.from_string((e.attrs or {}).get("criticality")) == to), to)).title()
+                why = f" The detection rule rates it {crit}; only where the file sits raised it. Lowered from {severity}."
+        if not ran and sev.rank(s) > sev.rank("medium"):
+            s, by = sev.lowered(s, "medium", "recorded-not-run",
+                                "Amcache/Shimcache show the file was there; no record shows it ran")
+            why += f" Lowered from {severity}: present, not shown to run."
+        return s, by, why
+
+    for key, items in sorted(fleet_rows.items()):
+        evs = sorted((e for _, es in items for e in es), key=lambda e: e.first_seen or "9999")
+        hs = [a for a, _ in items]
+        title, summary, _, ran = described(key, evs, f"{len(hs)} hosts",
+                                           {n: s for a, es in items for n, s in ran_names(a, es).items()})
+        top, _, _ = rated(evs, sev.LEVELS[max(sev.rank(e.severity) for e in evs)], ran)
+        nd = len({str(e.first_seen)[:10] for e in evs if e.first_seen})
+        s, by = sev.lowered(top, sev.LEVELS[max(1, sev.rank(top) - 1)], "fleet-routine",
+                            f"the same file under the same rule on {len(hs)} hosts on {nd} days")
+        add(Finding(
+            id=_fid("quietfleet", key), title=title, severity=s, lowered_by=by, confidence="medium",
+            summary=(f"{summary} The same file under the same rule on {len(hs)} of {fleet} hosts on {nd} "
+                     f"days ({', '.join(_host_label(g, a) for a in hs[:10])}{' and more' if len(hs) > 10 else ''}): "
+                     f"a deployed or everyday program more likely than {len(hs)} intrusions; confirm it is "
+                     f"yours. Lowered from {top}."),
+            asset_ids=hs, kind="cross_host", **common(evs)))
+
+    for (a, key), evs in sorted(per.items()):
+        evs.sort(key=lambda e: e.first_seen or "9999")
+        host = _host_label(g, a)
+        title, summary, parts, ran = described(key, evs, host, ran_names(a, evs))
+        s, by, why = rated(evs, sev.LEVELS[max(sev.rank(e.severity) for e in evs)], ran)
+        add(Finding(id=_fid("quiet", a, key), title=title, severity=s, lowered_by=by, confidence="medium",
+                    summary=summary + why, asset_ids=[a], kind="single", parts=parts, **common(evs)))
 
 
 def _legacy_aliases(g: FusionGraph, parts_of: dict) -> None:
@@ -2851,6 +3073,14 @@ def _event_part(e, title, kind=None) -> dict:
 # Records that a program RAN. Shimcache/AppCompatCache is left out: since Windows 10 it
 # lists files Explorer merely saw, so it showed "it ran" for a file only present on disk.
 _EXEC_ARTIFACTS = ("amcache", "prefetch", "userassist", "srum", "bam")
+# What shows a program RAN (night review Y #10): a process start (ev_proc), Prefetch, UserAssist,
+# BAM. Amcache/Shimcache know the file was there, not that it ran.
+_RUN_RECORDS = ("prefetch", "userassist", "bam")
+
+
+def _shows_run(e) -> bool:
+    a = e.attrs or {}
+    return bool(a.get("ev_proc")) or any(k in str(a.get("artifact") or "").lower() for k in _RUN_RECORDS)
 
 
 def _file_name(p) -> str:
@@ -2986,7 +3216,7 @@ def _file_row_severity(rated, renamed, names, paths, h, asset_id, ran_ix, copies
     return lower("medium", "no-execution-record", nope)
 
 
-def _on_disk_row(g: FusionGraph, asset_id, title, host, eps) -> tuple:
+def _on_disk_row(g: FusionGraph, asset_id, title, host, eps, ran=None) -> tuple:
     """(title, summary, parts) for a detection that FOUND FILES on disk (MFT,
     ISE autosave). QA (TASK-12666): the row read as if the tools ran — "fired 4×",
     no file named, 4 files merged with no way to judge one. Now it names its files,
@@ -2997,7 +3227,8 @@ def _on_disk_row(g: FusionGraph, asset_id, title, host, eps) -> tuple:
     k = len(paths) or len(eps)
     shown = ", ".join(names[:3]) + (f" +{len(names) - 3} more" if len(names) > 3 else "")
     rtitle = f"{title} ({k} file{'' if k == 1 else 's'}{': ' + shown if shown else ''}) on {host}"
-    ran = _execution_records(g, asset_id, {n.lower() for n in names})
+    if ran is None:     # a caller with many rows passes it: this scans every entity
+        ran = _execution_records(g, asset_id, {n.lower() for n in names})
     summary = (f"{title}: {k} file{'' if k == 1 else 's'} found on disk on {host}"
                + (": " + "; ".join(paths[:6]) + ("…" if len(paths) > 6 else "") if paths else "")
                + ". The time is the file's own timestamp on disk — when it was written there. "
@@ -4741,10 +4972,18 @@ def _egress_logons(g: FusionGraph, params: dict | None = None) -> int:
     machine names a client sends are not evidence, rules_identity._public_remote) follows
     that verdict: one step down, kept. 2026-12-15: 42 high "External Remote SMB Logon from
     Public IP" rows sat beside a low identity row calling the same address the
-    organisation's gateway. Any other address keeps its rating."""
+    organisation's gateway. Any other address keeps its rating.
+
+    The same for a source the identity rules saw RECUR (accepted logons on 3+ days, not
+    the egress): night n1, 2026-12-16, two such addresses kept 5 high rows beside 37 lowered
+    ones of the same shape while their own identity rows said medium. A source seen on one
+    day for one account keeps its rating and the row says why; an address the identity rules
+    never saw keeps its rating."""
     egress = g.__dict__.get("egress_addresses") or set()
-    if not egress:
+    seen = g.__dict__.get("public_sources") or {}
+    if not egress and not seen:
         return 0
+    recurring = {ip for ip, (v, _) in seen.items() if v == "recurring"}
     from .mappers import details as DET
     n = 0
     for f in g.findings:
@@ -4753,12 +4992,25 @@ def _egress_logons(g: FusionGraph, params: dict | None = None) -> int:
         evs = _row_events(g, f)
         ips = {DET.parse_details(str((e.attrs or {}).get("details") or "")).get("srcip") for e in evs}
         # Accepted logons only: failures from the same address stay with the guessing rules.
-        if not evs or not ips <= egress or any((e.attrs or {}).get("eid_num") not in _LOGON_OK_EIDS for e in evs):
+        if not evs or any((e.attrs or {}).get("eid_num") not in _LOGON_OK_EIDS for e in evs):
             continue
-        _step_down(f, "organisation-egress", "the source is the organisation's own egress (identity rules)",
-                   f"{', '.join(sorted(ips))} is the organisation's own egress by the identity rules "
-                   "(several accounts got in from it on several days); the exposure "
-                   "-- logons accepted from the internet -- is still worth a look.")
+        if ips <= egress:
+            _step_down(f, "organisation-egress", "the source is the organisation's own egress (identity rules)",
+                       f"{', '.join(sorted(ips))} is the organisation's own egress by the identity rules "
+                       "(several accounts got in from it on several days); the exposure "
+                       "-- logons accepted from the internet -- is still worth a look.")
+        elif ips <= egress | recurring:
+            days = max(seen[ip][1] for ip in ips if ip in recurring)
+            _step_down(f, "known-public-source", "the identity rules saw accounts log on from this "
+                       "public source on several days",
+                       f"{', '.join(sorted(ips))}: accounts got in from it on {days} days by the identity "
+                       "rules -- a recurring source, not a first appearance; the exposure -- logons "
+                       "accepted from the internet -- is still worth a look.")
+        else:
+            if any(seen.get(ip, (None,))[0] == "new" for ip in ips):
+                f.summary += (" By the identity rules this source is a first appearance (one account, "
+                              "within one day), so the row keeps its rating.")
+            continue
         n += 1
     return n
 
@@ -4801,7 +5053,7 @@ def _rat_groups(g: FusionGraph, flags) -> tuple:
         # process start or an execution artifact (Prefetch, UserAssist, BAM). Installed:
         # the installed-application inventory -- a Program Files path is not one.
         # Recorded: Amcache/Shimcache know the file was there, not that it ran.
-        ran = bool(a.get("ev_proc")) or any(k in art for k in ("prefetch", "userassist", "bam"))
+        ran = _shows_run(e)
         installed = "applications" in art
         recorded = next((k for k in ("Amcache", "Shimcache") if k.lower() in art), None)
         if "\\windowsapps\\" in path:
