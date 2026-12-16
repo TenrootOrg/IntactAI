@@ -2,10 +2,14 @@
 
   1  2,148 medium+ detections sat in no row: 2,020 files the MFT rules matched (remote-access
      installers in Downloads, network scanners, rule files of an IR toolkit) and 128 execution
-     records a rule named (an AD audit tool, a VPN client). Each now reaches a row: a tool's
-     record at the rule's rating, files on disk per host and rule (high only when a record shows
-     one ran), a folder of detection-rule files one lowered row, the same file on most hosts one
-     lowered row.
+     records a rule named (an AD audit tool, a VPN client). Each now reaches a row or is exempt
+     by name:
+       - a file only PRESENT on disk is not activity and gets no row (QA TASK-12666); it is
+         flagged `presence_only`, which is what the membership invariant exempts;
+       - a file a process start or Prefetch/UserAssist/BAM shows ran gets its row;
+       - an Amcache/Shimcache record is presence too (night review Y #10): medium, "no record
+         shows it ran"; high only with real execution evidence;
+       - the same file on most hosts is one lowered row.
   2  A revoked, known-vulnerable driver blocked by Code Integrity had only the two SIGMA rows of
      the block (high): it has a driver row now, medium while blocked, high once loaded.
   3  SMB logons from public addresses to one server were 37 medium and 5 high for one shape: the
@@ -27,10 +31,11 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 import _optional_deps  # noqa: F401,E402
 from services.fusion import correlate  # noqa: E402
 from test_fusion_routine_folds import HAY, WIN, at, fuse, hay, host, titled  # noqa: E402
-from test_fusion_membership import unreachable  # noqa: E402
+from test_fusion_membership import detector_made, unreachable  # noqa: E402
 
 MFT = "DetectRaptor.Windows.Detection.MFT"
 AMC = "DetectRaptor.Windows.Detection.Amcache"
+PF = "DetectRaptor.Windows.Detection.Prefetch"
 CI = "Microsoft-Windows-CodeIntegrity/Operational"
 
 
@@ -49,11 +54,21 @@ def rows_of(g, e_ids):
 
 
 class ToolRecords(unittest.TestCase):                                     # item 1a
-    def test_an_audit_tool_recorded_in_amcache_gets_its_own_row_at_the_rules_rating(self):
+    def test_an_audit_tool_only_recorded_in_amcache_is_medium_and_says_no_record_shows_it_ran(self):
         g = fuse({AMC: [amc("Enumeration Tools", "High", r"c:\users\a1\downloads\adscan.exe")]}, window=WIN)
         (f,) = titled(g, "Enumeration Tools")
-        self.assertEqual(("high", None), (f.severity, f.lowered_by))
-        self.assertIn("adscan.exe recorded in Amcache", f.title)
+        self.assertEqual(("medium", "recorded-not-run", "high"),
+                         (f.severity, f.lowered_by["rule"], f.lowered_by["from"]))
+        self.assertIn("adscan.exe recorded in Amcache (no record shows it ran) on WS01", f.title)
+        self.assertEqual([], unreachable(g))
+
+    def test_the_same_tool_with_a_prefetch_record_is_high(self):
+        g = fuse({AMC: [amc("Enumeration Tools", "High", r"c:\users\a1\downloads\adscan.exe")],
+                  PF: [amc("Enumeration Tools", "High", r"c:\users\a1\downloads\adscan.exe", day=2)]}, window=WIN)
+        rows = titled(g, "Enumeration Tools")
+        self.assertTrue(rows)
+        self.assertEqual([("high", None)] * len(rows), [(f.severity, f.lowered_by) for f in rows])
+        self.assertTrue(all("ran (" in f.title for f in rows), [f.title for f in rows])
         self.assertEqual([], unreachable(g))
 
     def test_a_rule_rated_low_raised_only_by_its_folder_is_lowered_and_kept(self):
@@ -68,13 +83,13 @@ class ToolRecords(unittest.TestCase):                                     # item
         rows = [amc("VPN Client", "Medium", r"c:\program files\helper\helper.exe", h=h, day=d)
                 for h in range(1, 13) for d in (1, 2, 3)]
         rows.append(amc("Enumeration Tools", "High", r"c:\users\a1\downloads\adscan.exe", h=13))
-        g = fuse({AMC: rows}, window=WIN)
+        g = fuse({AMC: rows, PF: [amc("Enumeration Tools", "High", r"c:\users\a1\downloads\adscan.exe", h=13, day=2)]},
+                 window=WIN)
         (fleet,) = titled(g, "VPN Client")
         self.assertIn("on 12 hosts", fleet.title)
         self.assertEqual(("low", "fleet-routine"), (fleet.severity, fleet.lowered_by["rule"]))
         self.assertEqual(36, len(fleet.entity_ids))
-        (tool,) = titled(g, "Enumeration Tools")
-        self.assertEqual(("high", None), (tool.severity, tool.lowered_by))
+        self.assertEqual({"high"}, {f.severity for f in titled(g, "Enumeration Tools")})
         self.assertEqual([], unreachable(g))
 
     def test_a_few_hosts_keep_a_row_each(self):
@@ -85,50 +100,47 @@ class ToolRecords(unittest.TestCase):                                     # item
 
 
 class FilesOnDisk(unittest.TestCase):                                     # item 1b
-    def test_a_tool_on_disk_that_nothing_shows_ran_is_medium_and_says_so(self):
-        g = fuse({MFT: [mft("Credential Theft", "High", r"C:\Users\Public\dumper.exe")]}, window=WIN)
-        (f,) = titled(g, "Credential Theft")
-        self.assertEqual(("medium", "no-execution-record"), (f.severity, f.lowered_by["rule"]))
-        self.assertIn("(1 file: dumper.exe)", f.title)
-        self.assertIn("not that it ran", f.summary)
-        self.assertEqual([], unreachable(g))
+    """QA TASK-12666: a file only present on disk is not activity -- no row. Exempt by name
+    (`presence_only`), never silently missing."""
 
-    def test_the_same_tool_with_a_record_that_it_ran_stays_high(self):
+    def test_a_tool_only_present_on_disk_has_no_row_and_is_exempt_by_name(self):
+        g = fuse({MFT: [mft("Credential Theft", "High", r"C:\Users\Public\dumper.exe")]}, window=WIN)
+        (e,) = [e for e in g.by_type("event") if "mft_detection" in e.flags]
+        self.assertEqual([], [f.title for f in g.findings if e.id in f.entity_ids])
+        self.assertIn("presence_only", e.flags)
+        self.assertEqual([], unreachable(g))
+        # the exemption is the flag: without it the same entity would be reported
+        e.flags.remove("presence_only")
+        self.assertEqual([e.id], [x.id for x in unreachable(g)])
+
+    def test_amcache_alone_does_not_make_a_file_on_disk_a_run(self):
         g = fuse({MFT: [mft("Credential Theft", "High", r"C:\Users\Public\dumper.exe")],
                   AMC: [amc("Credential Theft", "High", r"c:\users\public\dumper.exe")]}, window=WIN)
-        (f,) = [f for f in titled(g, "Credential Theft") if "file" in f.title]
+        (e,) = [e for e in g.by_type("event") if "mft_detection" in e.flags]
+        self.assertIn("presence_only", e.flags)
+        self.assertEqual([], [f.title for f in g.findings if e.id in f.entity_ids])
+        self.assertEqual([], unreachable(g))
+
+    def test_a_file_on_disk_that_prefetch_shows_ran_gets_its_row(self):
+        g = fuse({MFT: [mft("Credential Theft", "High", r"C:\Users\Public\dumper.exe")],
+                  PF: [amc("Credential Theft", "High", r"c:\users\public\dumper.exe")]}, window=WIN)
+        (e,) = [e for e in g.by_type("event") if "mft_detection" in e.flags]
+        self.assertNotIn("presence_only", e.flags)
+        (f,) = [f for f in g.findings if e.id in f.entity_ids]
         self.assertEqual(("high", None), (f.severity, f.lowered_by))
+        self.assertIn("(1 file: dumper.exe)", f.title)
         self.assertIn("Collected records show it ran", f.summary)
         self.assertEqual([], unreachable(g))
 
-    def test_a_folder_of_detection_rules_is_one_lowered_row(self):
+    def test_rule_files_in_a_rules_folder_are_presence_too(self):
         kit = r"C:\IR\kit\rules\sigma"
-        rules = [mft("Mimikatz Tools", "High", kit + r"\proc\win_mimikatz_cmdline.yml"),
-                 mft("Credential Theft", "High", kit + r"\proc\win_procdump_lsass.yml"),
-                 mft("Credential Theft", "High", kit + r"\access\lsass_access.ps1"),
-                 mft("Attacker Tool - Scanner", "Medium", kit + r"\proc\win_scanner.yml"),
-                 mft("Mimikatz Tools", "High", r"C:\IR\kit\yara\malw_mimikatz.yar")]
-        g = fuse({MFT: rules}, window=WIN)
-        (big,) = titled(g, "Detection-rule files")
-        self.assertIn(r"(4 files) under c:\ir\kit\rules on WS01", big.title)
-        self.assertEqual(("low", "signature-files", "high"),
-                         (big.severity, big.lowered_by["rule"], big.lowered_by["from"]))
-        # one rule file in another folder is not a rule set: its own row, not shown to run
-        (lone,) = [f for f in g.findings if "malw_mimikatz.yar" in f.title]
-        self.assertEqual("medium", lone.severity)
-        self.assertEqual([], unreachable(g))
-
-    def test_a_lone_script_or_a_program_in_a_rules_folder_is_not_a_rule_set(self):
-        g = fuse({MFT: [mft("Mimikatz Tools", "High", r"C:\Users\Public\rules\mimi.ps1"),
-                        mft("Mimikatz Tools", "High", r"C:\IR\kit\rules\a.yml"),
-                        mft("Mimikatz Tools", "High", r"C:\IR\kit\rules\b.yml"),
-                        mft("Mimikatz Tools", "High", r"C:\IR\kit\rules\c.yml"),
-                        mft("Mimikatz Tools", "High", r"C:\IR\kit\rules\mimikatz.exe", day=2)]}, window=WIN)
-        self.assertEqual(1, len(titled(g, "Detection-rule files")))
-        (f,) = [f for f in titled(g, "Mimikatz Tools") if "Detection-rule" not in f.title]
-        self.assertIn("mimi.ps1", f.title)
-        self.assertIn("mimikatz.exe", f.title)
-        self.assertEqual("medium", f.severity)
+        g = fuse({MFT: [mft("Mimikatz Tools", "High", kit + r"\proc\win_mimikatz_cmdline.yml"),
+                        mft("Credential Theft", "High", kit + r"\proc\win_procdump_lsass.yml"),
+                        mft("Credential Theft", "High", kit + r"\access\lsass_access.ps1")]}, window=WIN)
+        self.assertEqual([], [f.title for f in g.findings])
+        evs = [e for e in g.by_type("event") if detector_made(e)]
+        self.assertEqual(3, len(evs))
+        self.assertTrue(all("presence_only" in e.flags for e in evs))
         self.assertEqual([], unreachable(g))
 
 

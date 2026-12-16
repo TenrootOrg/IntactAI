@@ -607,30 +607,24 @@ def _driver_rows(g: FusionGraph) -> None:
                            "says what to check).")
 
 
-# A folder of detection rules: each file IS a signature (a SIGMA rule, a YARA rule, a
-# scanner template) named after the tool it detects, so the MFT file-name rules match it.
-# 2026-12-16, a 69-host case: an IR kit's SIGMA folder and a YARA set in the Recycle Bin read
-# as "Mimikatz Tools" and "Credential Theft". The folder is the first rules-named one.
-_RULES_DIR = re.compile(r"(?i)^(.*?\\(?:rules?|signatures?|sigma|yara|[^\\]*-(?:rules|templates)))\\")
-_RULE_FILE = re.compile(r"(?i)\.(?:yar|yara|yml|yaml|ps1|json|xml|txt|rules?)(?::zone\.identifier)?$")
-_RULE_SET_MIN = 3        # one script in a "rules" folder is a script; a rule set is several
-
-
 def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
-    """Every medium+ detection reaches a row (night n1, 2026-12-16). The mapper keeps a file
-    the MFT name rules matched, and an execution record (Amcache, Prefetch, ...) a rule named,
-    off the detection path on purpose -- their rules match everyday files -- and on a 69-host
-    case 2,148 of them (283 high) were in no row at all. Runs last, over what no row holds:
+    """Every medium+ detection reaches a row, or is exempt by name (night n1, 2026-12-16). The
+    mapper keeps a file the MFT name rules matched, and an execution record (Amcache, Prefetch,
+    ...) a rule named, off the detection path on purpose -- their rules match everyday files --
+    and on a 69-host case 2,148 of them (283 high) were in no row at all. Runs last, over what
+    no row holds:
 
-      rule files   SIGMA/YARA/template files in a rules folder, 3+ on a host: one row per
-                   folder, lowered to low (signature-files), still listed.
+      presence     a file only present on disk -- nothing (a process start, Prefetch,
+                   UserAssist, BAM) shows it ran -- gets NO row: QA TASK-12666, "a tool on disk
+                   is not activity, so it has no place on the Timeline or in the report". It is
+                   flagged `presence_only`, so the membership invariant exempts it by name.
       fleet        the same file name under the same rule on most hosts on several days (the
                    fleet-routine thresholds): one row per rule, lowered one step.
-      files        one row per (host, rule), named like every on-disk row; a high rule stays
-                   high only when a collected record shows a file ran (no-execution-record).
-      records      one row per (host, rule) at the rule's rating; a rule its author rates
-                   below medium, raised only by where the file sits, goes back to that rating
-                   (rule-criticality), kept visible."""
+      files        a file shown to run: one row per (host, rule), named like every on-disk row.
+      records      one row per (host, rule) at the rule's rating, but an Amcache/Shimcache record
+                   alone is presence too (night review Y #10): at most medium, "no record shows
+                   it ran" (recorded-not-run). A rule its author rates below medium, raised only
+                   by where the file sits, goes back to that rating (rule-criticality)."""
     from .render import phase_cfg
     from .rules_process import _win_path
     held = {i for f in g.findings for i in f.entity_ids or []} | set(g.__dict__.get("_dup_of") or {})
@@ -641,9 +635,15 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
     if not quiet:
         return
     base_titles = set((baseline or {}).get("finding_titles") or [])
+    ran_ix = {k: v for k, v in _file_ran_index(g).items()
+              if v in ("process list", "event log") or any(r in v for r in _RUN_RECORDS)}
 
     def path(e):
         return re.sub(r"^\\\\[.?]\\", "", str((e.attrs or {}).get("path") or ""))
+
+    def ran_names(a, evs):
+        return {_file_name(path(e)).lower(): ran_ix[(a, _win_path(path(e)))]
+                for e in evs if (a, _win_path(path(e))) in ran_ix}
 
     def add(f):
         g.add_finding(f)
@@ -657,40 +657,16 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
                     entity_ids=[e.id for e in evs], ts=first, occ_count=len(evs), occ_latest=last,
                     mitre=list(dict.fromkeys(t for e in evs for t in ((e.attrs or {}).get("mitre") or []))))
 
-    rule_sets: dict = {}
-    for e in quiet:
-        p = path(e)
-        m = (e.attrs or {}).get("on_disk") and _RULE_FILE.search(p) and _RULES_DIR.match(p)
-        if m:
-            for a in _assets_of(e):
-                rule_sets.setdefault((a, m.group(1).lower()), []).append(e)
-    in_set = set()
-    for (a, root), evs in sorted(rule_sets.items()):
-        if len(evs) < _RULE_SET_MIN:
-            continue
-        in_set.update(e.id for e in evs)
-        top = max(evs, key=lambda e: sev.rank(e.severity))
-        rules = sorted({str((e.attrs or {}).get("detection") or e.label) for e in evs})
-        why = ("detection rules (SIGMA, YARA, scanner templates) named after the tools they detect, "
-               "in a folder of such rules: a security or IR tool's rule set, not the tools")
-        host = _host_label(g, a)
-        add(Finding(
-            id=_fid("ruleset", a, root),
-            title=f"Detection-rule files on disk ({len(evs)} files) under {root} on {host}",
-            severity="low", confidence="medium",
-            lowered_by={"rule": "signature-files", "from": top.severity, "reason": why},
-            summary=(f"{len(evs)} files under {root} on {host} matched file-name rules "
-                     f"({', '.join(rules[:5])}{' …' if len(rules) > 5 else ''}). They are {why}. Lowered "
-                     f"from {top.severity}; listed so a file planted among them can still be seen."),
-            asset_ids=[a], kind="single",
-            parts=[_event_part(e, path(e), kind="file") for e in evs[:25]], **common(evs)))
-
-    from_rec = ("prefetch", "userassist", "bam")
     per: dict = {}
     for e in quiet:
-        if e.id in in_set:
-            continue
         a_ = e.attrs or {}
+        if a_.get("on_disk"):
+            if not any((a, _win_path(path(e))) in ran_ix for a in _assets_of(e)):
+                if "presence_only" not in e.flags:
+                    e.flags.append("presence_only")
+                continue
+            if "presence_only" in e.flags:          # a run record arrived since the last fuse
+                e.flags.remove("presence_only")
         key = str(a_.get("title") or a_.get("detection") or e.label)
         for a in _assets_of(e) or ["?"]:
             per.setdefault((a, key), []).append(e)
@@ -720,54 +696,55 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
             if all(routine((key, obj(e))) for e in evs):
                 fleet_rows.setdefault(key, []).append((a, per.pop((a, key))))
 
-    ran_ix = _file_ran_index(g)
-
-    def ran_names(a, evs):
-        return {_file_name(path(e)).lower(): ran_ix[(a, _win_path(path(e)))]
-                for e in evs if (a, _win_path(path(e))) in ran_ix}
-
     def described(key, evs, where, ran):
-        """(title, summary, parts) of a row about these events, `where` = host or "N hosts"."""
+        """(title, summary, parts, shown to run) of a row, `where` = host or "N hosts"."""
         a_ = evs[0].attrs or {}
         if all((e.attrs or {}).get("on_disk") for e in evs):
-            return _on_disk_row(g, None, key, where, evs, ran=ran)
+            return (*_on_disk_row(g, None, key, where, evs, ran=ran), True)
         art = str(a_.get("artifact") or "")
         if not any(k in art.lower() for k in _EXEC_ARTIFACTS + ("shimcache", "appcompat")):
-            return f"{key} on {where}", f"{key} matched {len(evs):,}× on {where}.", []
+            return f"{key} on {where}", f"{key} matched {len(evs):,}× on {where}.", [], True
         src = art.rsplit(".", 1)[-1]
-        verb = "ran" if any(k in art.lower() for k in from_rec) else "recorded in"
+        runs = sorted({str((e.attrs or {}).get("artifact") or "").rsplit(".", 1)[-1]
+                       for e in evs if _shows_run(e)} | set(ran.values()))
         names = sorted({_file_name(path(e)) for e in evs if path(e)})
-        shown = ", ".join(names[:3]) + (f" +{len(names) - 3} more" if len(names) > 3 else "")
+        shown = (", ".join(names[:3]) + (f" +{len(names) - 3} more" if len(names) > 3 else "")) or "a program"
         rule = str(a_.get("detection") or key)
-        title = f"{rule}: {shown or 'a program'} {verb} {src} on {where}" if verb == "recorded in" \
-            else f"{rule}: {shown or 'a program'} ran ({src}) on {where}"
+        title = (f"{rule}: {shown} ran ({', '.join(runs)}) on {where}" if runs
+                 else f"{rule}: {shown} recorded in {src} (no record shows it ran) on {where}")
         paths = sorted({path(e) for e in evs if path(e)})
         summary = (f"The detection rule '{rule}' (rated {a_.get('criticality') or '?'}) named "
-                   f"{len(names) or len(evs)} program(s) {src} {'shows ran' if verb == 'ran' else 'records'} on "
-                   f"{where}: {'; '.join(paths[:6])}{'…' if len(paths) > 6 else ''}."
-                   + ("" if verb == "ran" else f" {src} shows the file was there; it is not proof it ran."))
-        return title, summary, []
+                   f"{len(names) or len(evs)} program(s) on {where}: {'; '.join(paths[:6])}"
+                   f"{'…' if len(paths) > 6 else ''}."
+                   + (f" {', '.join(runs)} shows it ran." if runs else
+                      f" {src} shows the file was there; no process start, Prefetch, UserAssist or BAM "
+                      "record shows it ran."))
+        return title, summary, [], bool(runs)
 
-    def rated(evs, severity):
-        """(severity, lowered_by, sentence): the rule's own rating when every record carries
-        one below what the row would be -- a path score raised it, not the rule."""
-        if any(not (e.attrs or {}).get("criticality") for e in evs):
-            return severity, None, ""
-        crits = [sev.from_string((e.attrs or {}).get("criticality")) for e in evs]
-        to = sev.max_level("low", *crits)
-        s, by = sev.lowered(severity, to, "rule-criticality", "the detection rule rates it lower; only "
-                            "where the file sits raised it")
-        crit = str(next(((e.attrs or {}).get("criticality") for e in evs
-                         if sev.from_string((e.attrs or {}).get("criticality")) == to), to)).title()
-        return s, by, (f" The detection rule rates it {crit}; only where the file sits raised it. "
-                       f"Lowered from {severity}." if by else "")
+    def rated(evs, severity, ran):
+        """(severity, lowered_by, sentence): the rule's own rating when every record carries one
+        below what the row would be (a path score raised it); at most medium with no run."""
+        s, by, why = severity, None, ""
+        if all((e.attrs or {}).get("criticality") for e in evs):
+            to = sev.max_level("low", *[sev.from_string((e.attrs or {}).get("criticality")) for e in evs])
+            s, by = sev.lowered(severity, to, "rule-criticality", "the detection rule rates it lower; only "
+                                "where the file sits raised it")
+            if by:
+                crit = str(next(((e.attrs or {}).get("criticality") for e in evs
+                                 if sev.from_string((e.attrs or {}).get("criticality")) == to), to)).title()
+                why = f" The detection rule rates it {crit}; only where the file sits raised it. Lowered from {severity}."
+        if not ran and sev.rank(s) > sev.rank("medium"):
+            s, by = sev.lowered(s, "medium", "recorded-not-run",
+                                "Amcache/Shimcache show the file was there; no record shows it ran")
+            why += f" Lowered from {severity}: present, not shown to run."
+        return s, by, why
 
     for key, items in sorted(fleet_rows.items()):
         evs = sorted((e for _, es in items for e in es), key=lambda e: e.first_seen or "9999")
         hs = [a for a, _ in items]
-        top = sev.LEVELS[max(sev.rank(e.severity) for e in evs)]
-        title, summary, _ = described(key, evs, f"{len(hs)} hosts",
-                                      {n: s for a, es in items for n, s in ran_names(a, es).items()})
+        title, summary, _, ran = described(key, evs, f"{len(hs)} hosts",
+                                           {n: s for a, es in items for n, s in ran_names(a, es).items()})
+        top, _, _ = rated(evs, sev.LEVELS[max(sev.rank(e.severity) for e in evs)], ran)
         nd = len({str(e.first_seen)[:10] for e in evs if e.first_seen})
         s, by = sev.lowered(top, sev.LEVELS[max(1, sev.rank(top) - 1)], "fleet-routine",
                             f"the same file under the same rule on {len(hs)} hosts on {nd} days")
@@ -782,17 +759,8 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
     for (a, key), evs in sorted(per.items()):
         evs.sort(key=lambda e: e.first_seen or "9999")
         host = _host_label(g, a)
-        top = sev.LEVELS[max(sev.rank(e.severity) for e in evs)]
-        ran = ran_names(a, evs)
-        title, summary, parts = described(key, evs, host, ran)
-        if all((e.attrs or {}).get("on_disk") for e in evs):
-            s, by, why = top, None, ""
-            if top == "high" and not ran:
-                s, by = sev.lowered("high", "medium", "no-execution-record",
-                                    "present on disk, not shown to run")
-                why = " Lowered from high: present on disk, not shown to run."
-        else:
-            s, by, why = rated(evs, top)
+        title, summary, parts, ran = described(key, evs, host, ran_names(a, evs))
+        s, by, why = rated(evs, sev.LEVELS[max(sev.rank(e.severity) for e in evs)], ran)
         add(Finding(id=_fid("quiet", a, key), title=title, severity=s, lowered_by=by, confidence="medium",
                     summary=summary + why, asset_ids=[a], kind="single", parts=parts, **common(evs)))
 
@@ -3105,6 +3073,14 @@ def _event_part(e, title, kind=None) -> dict:
 # Records that a program RAN. Shimcache/AppCompatCache is left out: since Windows 10 it
 # lists files Explorer merely saw, so it showed "it ran" for a file only present on disk.
 _EXEC_ARTIFACTS = ("amcache", "prefetch", "userassist", "srum", "bam")
+# What shows a program RAN (night review Y #10): a process start (ev_proc), Prefetch, UserAssist,
+# BAM. Amcache/Shimcache know the file was there, not that it ran.
+_RUN_RECORDS = ("prefetch", "userassist", "bam")
+
+
+def _shows_run(e) -> bool:
+    a = e.attrs or {}
+    return bool(a.get("ev_proc")) or any(k in str(a.get("artifact") or "").lower() for k in _RUN_RECORDS)
 
 
 def _file_name(p) -> str:
@@ -5077,7 +5053,7 @@ def _rat_groups(g: FusionGraph, flags) -> tuple:
         # process start or an execution artifact (Prefetch, UserAssist, BAM). Installed:
         # the installed-application inventory -- a Program Files path is not one.
         # Recorded: Amcache/Shimcache know the file was there, not that it ran.
-        ran = bool(a.get("ev_proc")) or any(k in art for k in ("prefetch", "userassist", "bam"))
+        ran = _shows_run(e)
         installed = "applications" in art
         recorded = next((k for k in ("Amcache", "Shimcache") if k.lower() in art), None)
         if "\\windowsapps\\" in path:
