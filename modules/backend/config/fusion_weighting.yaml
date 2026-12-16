@@ -547,6 +547,111 @@ entity_rules:
          attrs: {title: "Suspicious Eventlog Clearing or Configuration Change Activity", ev_cmdline: 'wevtutil.exe set-log "Microsoft-Windows-TaskScheduler/Operational" /enabled:true'},
          expect: medium}
 
+  # ---- the rule's trigger sits where it does nothing --------------------------------
+  # Origin 2026-12-16, the same 69-host case: high rows whose rule matched a SUBSTRING
+  # that the whole command shows is inert -- an image name in a URL handed to the
+  # Windows WebDAV client, a %SystemRoot% spelling of the driver store, a log FOLDER
+  # handed to a System32 script, an AdFind word without AdFind's -sc, a "\system" in an
+  # output FILE name. Recognised whole (command_is fullmatch, ASCII only: (?a) keeps
+  # look-alike letters such as U+017F out of [a-z]), never by a fragment, and only one
+  # step down, titled so. Copying the shape gains an attacker nothing: leaving the
+  # substring out is not flagged by the rule at all.
+  - id: claim-image-dll-is-webdav-client
+    reason: "the rule is named for rundll32 loading an image file as a DLL; the whole command is the Windows WebDAV client (System32 davclnt.dll, DavSetCookie) given a server and a URL whose name ends like an image -- no image is loaded"
+    # The DLL by its full System32 path (a bare name could load a copy beside a copied
+    # rundll32), the logged image System32's rundll32; nothing before, between or after.
+    when: {type: [event], flags_any: [sigma], attr_regex: {title: '^suspicious rundll32 execution with image extension$'},
+           path_regex: {ev_proc: '^c:\\windows\\(?:system32|syswow64)\\rundll32\.exe$'},
+           command_is: '(?a)"?(?:c:\\windows\\(?:system32|syswow64)\\)?rundll32(?:\.exe)?"?\s+c:\\windows\\system32\\davclnt\.dll,davsetcookie\s+[a-z0-9.-]+\s+https?://[a-z0-9.-]+(?::\d+)?/[a-z0-9/._~%+=-]*'}
+    then: {step_down: true, title_suffix: " (the WebDAV client fetching a URL, no image loaded as a DLL)"}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Rundll32 Execution With Image Extension", ev_proc: 'C:\Windows\System32\rundll32.exe',
+                 ev_cmdline: 'rundll32.exe C:\WINDOWS\system32\davclnt.dll,DavSetCookie files01 http://files01/share/logo.ico'},
+         expect: medium, expect_title: "Suspicious Rundll32 Execution With Image Extension (the WebDAV client fetching a URL, no image loaded as a DLL)"}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Rundll32 Execution With Image Extension", ev_proc: 'C:\Windows\System32\rundll32.exe',
+                 ev_cmdline: 'rundll32.exe C:\Users\Public\cat.png,Start'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Rundll32 Execution With Image Extension", ev_proc: 'C:\Windows\System32\rundll32.exe',
+                 ev_cmdline: 'rundll32.exe C:\Users\Public\cat.png,Start C:\Windows\system32\davclnt.dll,DavSetCookie a http://a/x.ico'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Rundll32 Execution With Image Extension", ev_proc: 'C:\Users\Public\rundll32.exe',
+                 ev_cmdline: 'rundll32.exe C:\Windows\system32\davclnt.dll,DavSetCookie a http://a/x.ico'}, expect: high}
+
+  - id: claim-service-path-is-admin-folder
+    reason: "the rule fired on how the path is spelled (%SystemRoot%) or on an AppData argument; the service program and every path it is given sit in folders only an administrator can write (driver store, System32\\drivers, Program Files, the Default profile), with no shell, script host or encoded text"
+    when: {type: [event], flags_any: [sigma], attr_regex: {title: '^suspicious service path$'},
+           check: service_path_admin_only, args: [details, truncated]}
+    then: {step_down: true, title_suffix: " (program and paths in administrator-only folders)"}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Service Path", details: 'Svc: Example Device Service ¦ Path: %SystemRoot%\System32\DriverStore\FileRepository\exdev.inf_amd64_0123456789abcdef\x64\ExDevService.exe'},
+         expect: medium, expect_title: "Suspicious Service Path (program and paths in administrator-only folders)"}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Service Path", details: 'Svc: Vendor Sharing ¦ Path: "C:\Program Files\Common Files\Vendor\Share.exe" -user_path "C:\Users\Default\AppData\Roaming\Vendor"'},
+         expect: medium}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Service Path", details: 'Svc: GENERICDRV ¦ Path: C:\Users\bob\AppData\Local\Temp\drv\gen64.sys'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Service Path", details: 'Svc: x ¦ Path: "C:\Program Files\Vendor\svc.exe" -load "C:\Users\bob\AppData\Roaming\x.dll"'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Suspicious Service Path", details: 'Svc: x ¦ Path: %SystemRoot%\System32\cmd.exe /c C:\Users\Public\x.exe'}, expect: high}
+
+  - id: claim-script-folder-is-an-argument
+    reason: "the rule is named for a script host running from a suspicious folder; the whole command runs a script that sits in System32 and hands it that folder (a path ending in \\) with plain words and numbers -- nothing runs from the folder"
+    when: {type: [event], flags_any: [sigma], attr_regex: {title: '^script interpreter execution from suspicious folder$'},
+           path_regex: {ev_proc: '^c:\\windows\\(?:system32|syswow64)\\[cw]script\.exe$'},
+           command_is: '(?a)(?!.*\.\.)"?(?:c:\\windows\\(?:system32|syswow64)\\)?[cw]script(?:\.exe)?"?(?:\s+//?(?:b|nologo))*\s+c:\\windows\\(?:system32|syswow64)\\[a-z0-9_-]+\.(?:vbs|js|wsf)(?:\s+(?:[a-z0-9]+|"[a-z0-9 ]*"|[a-z]:\\(?:[a-z0-9_ .-]+\\)+|\$\(arg\d\)))*'}
+    then: {step_down: true, title_suffix: " (a System32 script given the folder as an argument)"}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Script Interpreter Execution From Suspicious Folder", ev_proc: 'C:\Windows\System32\cscript.exe',
+                 ev_cmdline: '"C:\WINDOWS\system32\cscript.exe" /B /nologo C:\WINDOWS\system32\exampleprovider.vbs RemoveLog "Example Monitor" 604800000 C:\PerfLogs\Admin\Example\ $(Arg2)'},
+         expect: medium, expect_title: "Script Interpreter Execution From Suspicious Folder (a System32 script given the folder as an argument)"}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Script Interpreter Execution From Suspicious Folder", ev_proc: 'C:\Windows\System32\cscript.exe',
+                 ev_cmdline: 'cscript.exe C:\PerfLogs\x.vbs'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Script Interpreter Execution From Suspicious Folder", ev_proc: 'C:\Windows\System32\cscript.exe',
+                 ev_cmdline: 'cscript.exe //B C:\Windows\System32\proxy.vbs script:C:\Users\Public\x.sct'}, expect: high}
+
+  # 4688 rows only: there the rule can have matched nothing but the command's words (a
+  # Sysmon row may carry the file's own original name or hash, and then it IS AdFind).
+  # AdFind runs a shortcut only after -sc and a filter only after -f; a command with no
+  # switch at all, only bare words and quoted names, runs none of them.
+  - id: claim-adfind-word-without-adfind-switch
+    reason: "the rule is named for a renamed AdFind; on a process-creation row it matched only a word of AdFind's query vocabulary, and the whole command is a program with bare words and quoted names -- no -sc shortcut, no -f filter, no AdFind query"
+    when: {type: [event], flags_any: [sigma], attr_regex: {title: '^renamed adfind execution$', eid_num: '^4688$'},
+           command_is: '(?a)"?[a-z]:\\[^"&|<>^%!]+\.exe"?(?:\s+(?:[a-z0-9_]+|"[a-z0-9_ .-]*"))*'}
+    then: {step_down: true, title_suffix: " (an AdFind word, no AdFind switch in the command)"}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Renamed AdFind Execution", eid_num: 4688, ev_cmdline: '"C:\Program Files\Agent\CLI.exe" setVariable DomainList ""'},
+         expect: medium, expect_title: "Renamed AdFind Execution (an AdFind word, no AdFind switch in the command)"}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Renamed AdFind Execution", eid_num: 4688, ev_cmdline: 'C:\Users\Public\a.exe -sc domainlist'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Renamed AdFind Execution", eid_num: 1, ev_cmdline: '"C:\Program Files\Agent\CLI.exe" setVariable DomainList ""'}, expect: high}
+
+  # The key exported or saved is named by the command's own operand: not SAM, SECURITY or
+  # SYSTEM (or anything under SYSTEM), so the rule's "\system" matched the output file.
+  - id: claim-hive-dump-is-another-key
+    reason: "the rule is named for dumping the SAM, SECURITY or SYSTEM hive; the whole command exports another HKLM key, and the rule matched \\system in the output file's name"
+    when: {type: [event], flags_any: [sigma], attr_regex: {title: '^dumping of sensitive hives via reg\.exe$'},
+           path_regex: {ev_proc: '^c:\\windows\\(?:system32|syswow64)\\reg\.exe$'},
+           command_is: '(?a)"?(?:c:\\windows\\(?:system32|syswow64)\\)?reg(?:\.exe)?"?\s+(?:export|save)\s+"?(?:hklm|hkey_local_machine)\\(?!(?:sam|security|system)(?:[\\"\s]|$))[a-z0-9_ .{}-]+(?:\\[a-z0-9_ .{}-]+)*"?\s+"?[a-z]:\\[a-z0-9_ .{}()-]+(?:\\[a-z0-9_ .{}()-]+)*"?(?:\s+/(?:y|reg:(?:32|64)))*'}
+    then: {step_down: true, title_suffix: " (another key exported; \\system is in the file name)"}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Dumping of Sensitive Hives Via Reg.EXE", ev_proc: 'C:\Windows\System32\reg.exe',
+                 ev_cmdline: '"C:\windows\System32\REG.EXE" export HKLM\Software\Microsoft\Provisioning C:\windows\SystemTemp\ICD_20260101-000000-000_1.1_1.1\regBefore.txt'},
+         expect: medium, expect_title: "Dumping of Sensitive Hives Via Reg.EXE (another key exported; \\system is in the file name)"}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Dumping of Sensitive Hives Via Reg.EXE", ev_proc: 'C:\Windows\System32\reg.exe', ev_cmdline: 'reg save HKLM\SAM C:\Windows\Temp\sam.save'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Dumping of Sensitive Hives Via Reg.EXE", ev_proc: 'C:\Windows\System32\reg.exe', ev_cmdline: 'reg save HKLM\\SAM C:\x\system.hiv'}, expect: high}
+
   # ---- our own collection --------------------------------------------------------
   # Origin 2026-12-15: 32 high "PowerShell Command Line Obfuscation" rows on 31 hosts
   # were the appliance's own bundled Kerberos-ticket triage artifact (klist + regex
