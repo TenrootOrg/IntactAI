@@ -43,12 +43,18 @@ class ErasingToolsIsNotFused(unittest.TestCase):
         self.assertNotIn(ERASING.lower(), SUPPORTED_ARTIFACTS)
         self.assertEqual(store._filter_supported({ERASING: [{"x": 1}], ISE: [{"y": 1}]}), {ISE: [{"y": 1}]})
 
-    def test_no_finding_even_if_handed_to_the_mapper(self):
+    def test_handed_to_the_mapper_it_reads_as_a_file_on_disk(self):
+        # Ingest drops the artifact (above). Forced through the mapper it is a file an MFT rule
+        # matched like any other, and every medium+ match reaches a row (night n1, 2026-12-16):
+        # one that says the file is on disk, not that the tool ran.
         row = {"Detection": {"Name": "Erasing Tools", "Criticality": "Medium"}, "OSPath": r"C:\sdelete.exe",
                "FNTimestamps": {"Created0x30": "2025-12-05T02:47:30Z"}, "_hostname": "HOSTA", "_client_id": "C.HOSTA"}
         ents, rels = map_agentic({ERASING: [row]}, run_id="r1")
         g = correlate.assemble("c", [(ents, rels)], ["r1"])
-        self.assertEqual([f.title for f in g.findings if "Erasing" in f.title], [])
+        (f,) = [f for f in g.findings if "Erasing" in f.title]
+        self.assertEqual("MFT: Erasing Tools (1 file: sdelete.exe) on HOSTA", f.title)
+        self.assertEqual("medium", f.severity)
+        self.assertIn("not that it ran", f.summary)
 
     def test_not_in_the_agentic_blueprint(self):
         with open(os.path.join(_ROOT, "modules/backend/config/default_blueprints.yaml"), encoding="utf-8") as fh:
