@@ -4182,7 +4182,7 @@ def _fleet_routine(g: FusionGraph, params: dict | None = None) -> int:
         name = _detection_name(f)
         rows.append((f, name, objs))
         for e in evs:
-            k = (name, _routine_object(e))
+            k = (name, _routine_object_of(g, e))
             hosts.setdefault(k, set()).update(_assets_of(e))
             for t in (e.first_seen, e.last_seen):
                 if t:
@@ -4209,7 +4209,20 @@ def _row_objects(g: FusionGraph, f) -> tuple:
     evs = [g.entities[i] for i in f.entity_ids or [] if i in g.entities
            and g.entities[i].type == "event"
            and {"sigma", "detection"} & set(g.entities[i].flags or [])]
-    return evs, {_routine_object(e) for e in evs}
+    return evs, {_routine_object_of(g, e) for e in evs}
+
+
+def _routine_object_of(g: FusionGraph, e):
+    """_routine_object, read once per event during one weighting-pattern pass (apply_patterns'
+    memo; patterns change rows, never an entity). fleet-routine and routine-on-host read each
+    event three times: 6.7 of a real case's 10.6 s of patterns (round 12)."""
+    memo = g.__dict__.get("_pattern_memo")
+    if memo is None:
+        return _routine_object(e)
+    k = ("routine_object", e.id)
+    if k not in memo:
+        memo[k] = _routine_object(e)
+    return memo[k]
 
 
 @_weighting.pattern("routine_on_host")

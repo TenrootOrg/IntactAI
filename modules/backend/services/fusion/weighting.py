@@ -464,47 +464,96 @@ def _norm_sha256(cmd: str) -> str:
     return hashlib.sha256(" ".join(cmd.lower().split()).encode()).hexdigest()
 
 
-def matches(rule: dict, e, art: str | None = None, rows=None) -> bool:
+def matches(rule: dict, e, art: str | None = None, rows=None, memo=None) -> bool:
     """`rows`: every distinct row of a folded episode ({details, ev_proc, ev_cmdline}),
     or False when the episode held more distinct rows than the mapper kept. A rule that
     reads a row's content then matches only when it matches EVERY row, so one benign
-    row never lowers the real detection folded beside it."""
+    row never lowers the real detection folded beside it. `memo`: what was read off
+    e.attrs, shared by the rules tried on one entity (apply_entity)."""
     w = rule.get("when") or {}
-    if rows is not None and _reads_row(w):
+    if rows is not None and _prep(w)["rows"]:
         if rows is False:
             return False
         # A row's own cut verdict, never the example row's: a short folded row inherited
         # cmd_cut=False from a long whole one and its injected " ¦ Zzz: " went unread
         # (2026-12-16 review round 5). Rows of an older mapper carry no key: read their own.
-        return _matches(w, e, art, e.attrs or {}) \
+        return _matches(w, e, art, e.attrs or {}, memo) \
             and all(_matches(w, e, art, {**(e.attrs or {}), "truncated": None, "cmd_cut": None, **r})
                     for r in rows)
-    return _matches(w, e, art, e.attrs or {})
+    return _matches(w, e, art, e.attrs or {}, memo)
 
 
-def _matches(w: dict, e, art, attrs) -> bool:
+# A rule's `when`, lower-cased and compiled once: re-reading it cost more than the test
+# itself, 22 rules x 130k entities on a 69-host case (round 12). Keyed by id() with the
+# dict kept, so a reused id never returns another rule's form. A broken part raises here,
+# inside the caller's try, and the rule is skipped as before.
+# shortcut: never emptied -- one entry per catalogue load; bound it if rules ever churn.
+_PREP: dict = {}
+
+
+def _prep(w: dict) -> dict:
+    hit = _PREP.get(id(w))
+    if hit is not None and hit[0] is w:
+        return hit[1]
+
+    def rx(d):
+        return [(a, re.compile(x, re.I)) for a, x in (d or {}).items()]
+    p = {"art": [_glob(g) for g in _words(w["artifact"])] if "artifact" in w else None,
+         "type": set(_words(w["type"])) if "type" in w else None,
+         "flags": set(_words(w["flags_any"])) if "flags_any" in w else None,
+         "words": [(a, _words(x)) for a, x in (w.get("attr_words") or {}).items()],
+         "attr_rx": rx(w.get("attr_regex")), "path_rx": rx(w.get("path_regex")),
+         "rows": _reads_row(w), "cmd": bool(_COMMAND_KEYS & set(w)),
+         "cmd_whole": bool((_COMMAND_KEYS - {"command_shows"}) & set(w)),
+         "shows": re.compile(w.get("command_shows") or "", re.I),
+         "lacks": re.compile(w["command_lacks"], re.I) if "command_lacks" in w else None,
+         "is": re.compile(w["command_is"], re.I) if "command_is" in w else None,
+         "sha": set(_words(w["command_sha256"])) if "command_sha256" in w else None}
+    _PREP[id(w)] = (w, p)
+    return p
+
+
+def _matches(w: dict, e, art, attrs, memo=None) -> bool:
+    # Every test below is a pure AND, so their order changes no answer -- only the cost:
+    # the cheap ones run first (round 12: the field-ambiguity read ran for every rule on
+    # every entity, 22 x 130k Details parses on a 69-host case). `memo` holds what was read
+    # off these attrs for an earlier rule; the attrs do not change between rules.
+    p = _prep(w)
+    m = {} if memo is None else memo
+    if p["art"] is not None:
+        art = (art if art is not None else _artifact_of(e)).lower()
+        if not any(g.match(art) for g in p["art"]):
+            return False
+    if p["type"] is not None and e.type not in p["type"]:
+        return False
+    if p["flags"] is not None:
+        if "flags" not in m:
+            m["flags"] = {str(f).lower() for f in e.flags or []}
+        if not p["flags"] & m["flags"]:
+            return False
+    for attr, words in p["words"]:
+        k = ("low", attr)
+        if k not in m:
+            m[k] = str(attrs.get(attr) or "").lower()
+        val = m[k]
+        if not val or not any(x in val for x in words):
+            return False
+    for attr, r in p["attr_rx"]:
+        if not r.search(str(attrs.get(attr) or "")):
+            return False
+    for attr, r in p["path_rx"]:                      # the path in one spelling (norm_path)
+        k = ("path", attr)
+        if k not in m:
+            m[k] = norm_path(attrs.get(attr))
+        if not r.search(m[k]):
+            return False
     # A field named twice (or a command not followed at once by Proc): which copy is the
     # logged one is unknown -- parse_details keeps the first, which may be the attacker's
     # `¦ Proc: <a trusted path>` -- so no rule reading the row's fields lowers it (round 9).
-    if _reads_row(w) and _ambiguous_fields(attrs):
-        return False
-    if "artifact" in w:
-        art = (art if art is not None else _artifact_of(e)).lower()
-        if not any(_glob(g).match(art) for g in _words(w["artifact"])):
-            return False
-    if "type" in w and e.type not in _words(w["type"]):
-        return False
-    if "flags_any" in w and not set(_words(w["flags_any"])) & {str(f).lower() for f in e.flags or []}:
-        return False
-    for attr, words in (w.get("attr_words") or {}).items():
-        val = str(attrs.get(attr) or "").lower()
-        if not val or not any(x in val for x in _words(words)):
-            return False
-    for attr, rx in (w.get("attr_regex") or {}).items():
-        if not re.search(rx, str(attrs.get(attr) or ""), re.I):
-            return False
-    for attr, rx in (w.get("path_regex") or {}).items():   # the path in one spelling (norm_path)
-        if not re.search(rx, norm_path(attrs.get(attr)), re.I):
+    if p["rows"]:
+        if "amb" not in m:
+            m["amb"] = _ambiguous_fields(attrs)
+        if m["amb"]:
             return False
     # The claim a rule's NAME makes is absent from the command the row recorded
     # (`command_lacks`): a row with no command says nothing either way and never matches.
@@ -515,19 +564,20 @@ def _matches(w: dict, e, art, attrs) -> bool:
     # (del^ete, "dele"te, %x:~0,2%). `command_is`: the WHOLE command is a harmless shape
     # (fullmatch). `command_sha256`: the whole command, whitespace-collapsed and lower
     # case, is one of these known texts (a known fragment matched with anything appended).
-    if _COMMAND_KEYS & set(w):
-        cmd, whole = own_text(attrs)
-        if not cmd or not re.search(w.get("command_shows") or "", cmd, re.I):
+    if p["cmd"]:
+        if "own" not in m:
+            m["own"] = own_text(attrs)
+        cmd, whole = m["own"]
+        if not cmd or not p["shows"].search(cmd):
             return False
-        if (_COMMAND_KEYS - {"command_shows"}) & set(w) and not whole:
+        if p["cmd_whole"] and not whole:
             return False
-        if "command_lacks" in w and (_UNREADABLE.search(cmd) or _OFFENSIVE.search(cmd)
-                                     or re.search(w["command_lacks"], cmd, re.I)
-                                     or re.search(w["command_lacks"], _plain(cmd), re.I)):
+        if p["lacks"] is not None and (_UNREADABLE.search(cmd) or _OFFENSIVE.search(cmd)
+                                       or p["lacks"].search(cmd) or p["lacks"].search(_plain(cmd))):
             return False
-        if "command_is" in w and (_UNREADABLE.search(cmd) or not re.fullmatch(w["command_is"], cmd.strip(), re.I)):
+        if p["is"] is not None and (_UNREADABLE.search(cmd) or not p["is"].fullmatch(cmd.strip())):
             return False
-        if "command_sha256" in w and _norm_sha256(cmd) not in set(_words(w["command_sha256"])):
+        if p["sha"] is not None and _norm_sha256(cmd) not in p["sha"]:
             return False
     if "check" in w:
         fn = CHECKS[w["check"]]                         # unknown name: KeyError -> skipped
@@ -546,17 +596,21 @@ def apply_entity(e, rules=None, errors=None):
     # Read once and dropped: the rows are only for judging, not for the stored graph.
     rows = (e.attrs or {}).pop("detail_rows", None) if isinstance(e.attrs, dict) else None
     art = _artifact_of(e).lower()              # once per entity, not once per rule
+    memo: dict = {}                            # what the rules read off e.attrs, read once
     # Which rules can apply to this artifact at all, worked out once per artifact:
-    # 204k logon rows then cost one dict lookup, not nine rule checks each.
+    # 204k logon rows then cost one dict lookup, not nine rule checks each. The entity
+    # type too: 11k process entities were tried against 22 event-only rules (round 12).
     byart = cat.setdefault("_by_artifact", {})
-    candidates = byart.get(art)
+    candidates = byart.get((art, e.type))
     if candidates is None:
-        candidates = byart[art] = [r for r in cat.get("entity_rules") or []
-                                   if "artifact" not in (r.get("when") or {})
-                                   or any(_glob(g).match(art) for g in _words(r["when"]["artifact"]))]
+        candidates = byart[(art, e.type)] = [
+            r for r in cat.get("entity_rules") or []
+            if ("artifact" not in (r.get("when") or {})
+                or any(_glob(g).match(art) for g in _words(r["when"]["artifact"])))
+            and ("type" not in (r.get("when") or {}) or e.type in _words(r["when"]["type"]))]
     for rule in candidates:
         try:
-            if not matches(rule, e, art, rows):
+            if not matches(rule, e, art, rows, memo):
                 continue
         except Exception as x:                          # noqa: BLE001 -- a broken rule, not the fuse
             if errors is not None:
@@ -603,10 +657,16 @@ def apply_patterns(g, rules=None, errors=None) -> dict:
     """Run every pattern rule over the graph; {rule id: rows changed}."""
     cat = rules if rules is not None else load()
     done = {}
-    for rule in cat.get("pattern_rules") or []:
-        try:
-            done[rule.get("id")] = int(_PATTERNS[rule["pattern"]](g, dict(rule.get("params") or {})) or 0)
-        except Exception as x:                          # noqa: BLE001
-            if errors is not None:
-                errors.setdefault(rule.get("id", "?"), f"{type(x).__name__}: {x}"[:200])
+    # What a pattern reads off an entity, read once for the whole pass: patterns change
+    # rows, never an entity (round 12). Gone when the pass ends, so nothing goes stale.
+    g.__dict__["_pattern_memo"] = {}
+    try:
+        for rule in cat.get("pattern_rules") or []:
+            try:
+                done[rule.get("id")] = int(_PATTERNS[rule["pattern"]](g, dict(rule.get("params") or {})) or 0)
+            except Exception as x:                      # noqa: BLE001
+                if errors is not None:
+                    errors.setdefault(rule.get("id", "?"), f"{type(x).__name__}: {x}"[:200])
+    finally:
+        g.__dict__.pop("_pattern_memo", None)
     return done
