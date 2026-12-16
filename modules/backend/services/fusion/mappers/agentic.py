@@ -274,7 +274,8 @@ def _hosts_entry_kind(name, addr):
 # file content and can hold credentials.
 _THOR_LEVELS = {"alert": "high", "warning": "medium"}
 _THOR_SAMPLE = 10
-_THOR_REASON_END = re.compile(r"\s+(?:SUBSCORE|REF|MATCHED|MATCHES|TAGS|RULEDATE|SIGTYPE|SIGCLASS)\b", re.I)
+# (?<!\s): from a run of spaces' start only, or a long run was quadratic (round 10)
+_THOR_REASON_END = re.compile(r"(?<!\s)\s+(?:SUBSCORE|REF|MATCHED|MATCHES|TAGS|RULEDATE|SIGTYPE|SIGCLASS)\b", re.I)
 
 
 def _thor_ts(value):

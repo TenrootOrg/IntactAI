@@ -207,7 +207,9 @@ _PS_STEPS = (
      lambda m: "(" + m.group(1) + "," + m.group(2) + ")"),
     (re.compile(rf"(?i)\(\s*({_LIT})\s*-f\s*({_LITS})\s*\)"),
      lambda m: "(" + _q(_fmt(_val(m.group(1)), _items(m.group(2)))) + ")"),
-    (re.compile(rf"(?i)\(?\s*({_LITS})\s*\)?\s*-join\s*({_LIT})"),
+    # (?!(?<=\s)\s): never from inside a run of spaces, which its first space already tried
+    # (32 KB of spaces before a paren cost 6 s, round 10).
+    (re.compile(rf"(?i)(?!(?<=\s)\s)\(?\s*({_LITS})\s*\)?\s*-join\s*({_LIT})"),
      lambda m: _q(_join(_val(m.group(2)), _items(m.group(1))))),
     (re.compile(rf"(?i)([(=,;&|{{]\s*)-join\s*\(?\s*({_LITS})\s*\)?"),
      lambda m: m.group(1) + _q("".join(_items(m.group(2))))),
@@ -363,9 +365,11 @@ _RUNS_NEXT = re.compile(r"(?i)(?:\biex|invoke-expression|\]::create\(|\.invokesc
 # script (`echo reg save ... | cmd`, `Write-Output '...' > u.ps1`; `> howto.txt` stays text).
 _SCRIPT_EXT = r"\.(?:bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|hta)\b"
 # One place that hands the text before it on: a pipe into anything but the screen, or a
-# redirect into a script; a redirect into any other file is checked for a later run.
+# redirect into a script; a redirect into any other file is checked for a later run. The
+# name stops at the next redirect that is itself one (a 16 KB `>.>.` read cost 2.7 s from
+# every `>`, round 10); `>a2>b.bat`'s inner `2>` is not, so it is crossed as before.
 _HANDS_ON = re.compile(r"(?i)(?<!\|)\|(?!\|)\s*(?!out-(?:null|host|default)\b)\S"
-                       rf"|(?<![\d>&])>{{1,2}}\s*[\"']?[^\s&|]*{_SCRIPT_EXT}")
+                       rf"|(?<![\d>&])>{{1,2}}\s*[\"']?(?:[^\s&|>]|(?<=[\d>])>)*{_SCRIPT_EXT}")
 _REDIRECT = re.compile(r"(?<![\d>&])>{1,2}\s*[\"']?([^\s&|;<>\"']+)")
 _SEG_END = re.compile(r"[;\r\n&]")
 _PIPE_OR_REDIRECT = re.compile(r"[|>]")
@@ -701,11 +705,13 @@ def _runtime_exec(e):
 # `resize ... /maxsize=10%|UNBOUNDED|20GB` and `wbadmin start backup` never match.
 _RECOVERY = (
     ("shadow copies deleted", re.compile(r"(?i)\bvssadmin(?:\.exe)?[\"']?\s+delete\s+shadows\b[^|&;\r\n]*")),
-    ("shadow copies deleted", re.compile(r"(?i)\bwmic(?:\.exe)?[\"']?\s+(?:/\S+\s+)*shadowcopy\b[^|&;\r\n]*\bdelete\b[^|&;\r\n]*")),
+    # each scan stops at the next start word (`wmic shadowcopy ` x 3000 cost 2 s, round 10)
+    ("shadow copies deleted", re.compile(r"(?i)\bwmic(?:\.exe)?[\"']?\s+(?:/\S+\s+)*shadowcopy\b"
+                                         r"(?:(?!\bwmic(?:\.exe)?[\"']?\s+(?:/\S+\s+)*shadowcopy\b)[^|&;\r\n])*\bdelete\b[^|&;\r\n]*")),
     ("shadow copies deleted", re.compile(r"(?i)win32_shadowcopy\b[^\r\n]{0,120}?(?:\.delete\(\)|remove-ciminstance|remove-wmiobject)")),
     ("shadow storage shrunk", re.compile(r"(?i)\bvssadmin(?:\.exe)?[\"']?\s+resize\s+shadowstorage\b[^|&;\r\n]*?/maxsize[=:]\s*\d{1,3}\s*(?:mb|kb)\b")),
     ("backup catalogue deleted", re.compile(r"(?i)\bwbadmin(?:\.exe)?[\"']?\s+delete\s+(?:catalog|systemstatebackup)\b[^|&;\r\n]*")),
-    ("boot recovery disabled", re.compile(r"(?i)\bbcdedit(?:\.exe)?[\"']?[^|&;\r\n]*?(?:recoveryenabled\s+(?:no|off|0)\b|bootstatuspolicy\s+ignoreallfailures)")),
+    ("boot recovery disabled", re.compile(r"(?i)\bbcdedit(?:\.exe)?[\"']?(?:(?!\bbcdedit)[^|&;\r\n])*?(?:recoveryenabled\s+(?:no|off|0)\b|bootstatuspolicy\s+ignoreallfailures)")),
 )
 # Deleting ONE copy (the oldest, or a named id) is what backup software does to make room.
 # A WMI where / -Filter counts only when its predicate names one copy (an id, or one
@@ -975,20 +981,27 @@ def _two_acts(hits) -> bool:
 # DetectRaptor-only whoami -> comsvcs MiniDump -> reg save SAM -> PsExec chain was five
 # medium rows, 2026-12-15 review). Counterweight: the same command on most hosts on
 # several days (a backup or management product) is medium, as for MR-1.
+# A scan to the end of the statement from EVERY start word was quadratic: 32 KB of
+# `procdump -ma -e 1 ...` or `ntdsutil x ...` took 2-6 s per reader (round 10). ntdsutil's
+# scan stops at the next start word (which then tries the same rest). procdump's first
+# start reads its whole statement once and says in `hit` whether it found a PID or lsass
+# after its first -ma (any later -ma has less after it); a statement without one is no hit.
+_PD = r"\bprocdump\w*(?:\.exe)?[\"']?\s"
 _CRED_DUMP = (
     # comsvcs' MiniDump export by name (MiniDumpW too) or ordinal 24, also written #+24,
     # #0024 or #-4294967272 (it wraps); a renamed copy is any DLL called with ,MiniDump.
+    # `\s*(?:,\s*)?`, not `\s*,?\s*`: two runs of spaces split a long run every way (round 10).
     ("process memory dumped through comsvcs.dll MiniDump", "T1003.001",
-     re.compile(r"(?i)(?:\bcomsvcs(?:\.dll)?[\"']?\s*,?\s*(?:minidumpw?\b|#(?:\+?0*24|-0*4294967272)\b)"
+     re.compile(r"(?i)(?:\bcomsvcs(?:\.dll)?[\"']?\s*(?:,\s*)?(?:minidumpw?\b|#(?:\+?0*24|-0*4294967272)\b)"
                 r"|\brundll32(?:\.exe)?[\"']?\s+[\"']?[^\s,\"']+\.dll[\"']?\s*,\s*minidumpw?\b)[^|&;\r\n]*")),
     # -ma / -mp (full, mini-plus) of lsass by name under any program name (a renamed copy
     # keeps procdump's switches), or of a PID under procdump's own name. A number that is
     # another switch's value (-e 1, -n 3, -s 5, -c 80, -m 500) is not a PID: a crash or
     # hang capture of a named web worker read as a process dump (round 9).
     ("LSASS memory dumped with procdump", "T1003.001",
-     re.compile(r"(?i)(?:\bprocdump\w*(?:\.exe)?[\"']?\s[^|&;\r\n]*?[-/]m[ap]\b[^|&;\r\n]*?"
-                r"(?<!\S)(?<![-/][ensmcrp]\s)(?<![-/](?:cl|ml|pl|tc)\s)\d+(?!\S)"
-                r"|(?<!\S)[-/]m[ap]\b[^|&;\r\n]*?\blsass)[^|&;\r\n]*")),
+     re.compile(rf"(?i)(?:{_PD}(?:(?>[^|&;\r\n]*?[-/]m[ap]\b)[^|&;\r\n]*?(?P<hit>\blsass"
+                r"|(?<!\S)(?<![-/][ensmcrp]\s)(?<![-/](?:cl|ml|pl|tc)\s)\d+(?!\S)))?"
+                r"|(?P<ma>(?<!\S)[-/]m[ap]\b(?:(?!(?<!\S)[-/]m[ap]\b)[^|&;\r\n])*?\blsass))[^|&;\r\n]*")),
     # The WHOLE hive: `reg save HKLM\SYSTEM\CurrentControlSet\Services\X` is one
     # program's settings, not the boot key (2026-12-15 second review).
     ("registry hive holding credentials saved", "T1003.002",
@@ -996,7 +1009,7 @@ _CRED_DUMP = (
                 r"\\(?:sam|security|system)\\?[\"']?(?=\s|$)[^|&;\r\n]*")),
     # ntdsutil takes any unique prefix: "i" is ifm, "cr fu" is create full (ifm only).
     ("AD database copied with ntdsutil", "T1003.003",
-     re.compile(r"(?i)\bntdsutil(?:\.exe)?[\"']?\s[^|&;\r\n]*?(?:\bifm\b|\bcr\w*\s+(?:sysvol\s+)?fu\w*)[^|&;\r\n]*")),
+     re.compile(r"(?i)\bntdsutil(?:\.exe)?[\"']?\s(?:(?!\bntdsutil(?:\.exe)?[\"']?\s)[^|&;\r\n])*?(?:\bifm\b|\bcr\w*\s+(?:sysvol\s+)?fu\w*)[^|&;\r\n]*")),
 )
 _DUMP_PID = re.compile(r"(?i)(?:minidumpw?|#[+-]?\d+|[-/]m[ap])\b[^|&;\r\n]*?"
                        r"(?<![^\s\"',])(?<![-/][ensmcrp]\s)(?<![-/](?:cl|ml|pl|tc)\s)(\d+)(?![^\s\"',])")
@@ -1025,6 +1038,11 @@ def _printed(text: str, at: int) -> bool:
     return not depth and not re.search(r"(?i)\b(?:do|then|else)\b", rest) and not _consumed(text, at)
 
 
+def _dump_found(m) -> bool:
+    """A procdump statement read once (round 10) is a hit only when it holds a PID or lsass."""
+    return "hit" not in m.re.groupindex or m.group("hit") is not None or m.group("ma") is not None
+
+
 def cred_dump_hits(e) -> list:
     """[(what, technique, command)] for each credential-dumping command in the row that
     is run as code (not printed, quoted or commented out), as the shells resolve it and
@@ -1035,7 +1053,8 @@ def cred_dump_hits(e) -> list:
     for t in _texts(e):
         for v in dict.fromkeys(x for x in (_deobf(t), _expand(t)) if x):
             out += [(what, tid, " ".join(m.group(0).split())[:160])
-                    for what, tid, rx in _CRED_DUMP for m in rx.finditer(v) if not _printed(v, m.start())]
+                    for what, tid, rx in _CRED_DUMP for m in rx.finditer(v)
+                    if _dump_found(m) and not _printed(v, m.start())]
     return list(dict.fromkeys(out))
 
 

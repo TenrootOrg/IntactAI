@@ -594,7 +594,7 @@ def _lowered_rows(g: FusionGraph) -> None:
 # Code Integrity naming a driver it refused, or loaded although revoked. 2026-12-16, a
 # 69-host case: a revoked, known-vulnerable driver blocked on 2 hosts had only the two
 # SIGMA rows of the block, both high, and no row about the driver.
-_DRIVER_FILE = re.compile(r"(?i)[^\\/\s]+\.sys\b")
+_DRIVER_FILE = re.compile(r"(?i)(?<![^\\/\s])[^\\/\s]+\.sys\b")   # from a word's start: linear (round 10)
 _DRIVER_BAD = re.compile(r"(?i)revoked|vulnerable|\bblock|did not meet|violated")
 # Blocked or loaded is read from the event id, never from the message: Velociraptor renders
 # the message in the endpoint's language, and a German "geladen" made a revoked driver that
@@ -4491,7 +4491,9 @@ def _shown_same_moment(e, shown_at):
 
 
 # Paths, registry keys and URLs a row names (Details), lower case.
-_NAMED_OBJ = re.compile(r"[^\s¦\"'=,<>|]*[\\/][^\s¦\"'=,<>|]*")
+# From a word's start only: tried from every character, 32 KB of one slash-free word
+# cost ~30 s per row (round 10).
+_NAMED_OBJ = re.compile(r"(?<![^\s¦\"'=,<>|])[^\s¦\"'=,<>|]*[\\/][^\s¦\"'=,<>|]*")
 
 
 def _named_objects(e) -> set:

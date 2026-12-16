@@ -158,7 +158,7 @@ def _ts(v) -> str | None:
         if n is None:
             return None
         return _dt.datetime.fromtimestamp(n, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    t = re.sub(r"\s*\b(GMT|UTC|Z)\s*$", "", s.replace(" ", " ")).strip()
+    t = re.sub(r"(?<!\s)\s*\b(GMT|UTC|Z)\s*$", "", s.replace(" ", " ")).strip()
     iso = re.match(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$",
                    s.strip())
     if iso:
@@ -476,7 +476,7 @@ def _cef_row(line):
                        parts[:6]))
         ext = parts[6] if len(parts) > 6 else ""
         # CEF extension values may contain spaces: a value runs to the next " key=".
-        for k, v in re.findall(r"(\w+)=((?:[^=\\]|\\.)*?)(?=\s+\w+=|$)", ext):
+        for k, v in re.findall(r"(?<!\w)(\w+)=((?:[^=\\]|\\.)*?)(?=\s+\w+=|$)", ext):
             row[k] = v.replace("\\=", "=").strip()
     else:                                     # LEEF:1.0|Vendor|Product|Version|EventID|attrs (tab)
         parts = body.split("|", 4)

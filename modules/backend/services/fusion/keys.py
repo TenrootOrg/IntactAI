@@ -31,7 +31,9 @@ def _h(s: str, n: int = 10) -> str:
 # run that holds a digit blanked (PIDs, logon ids, GUID parts, build numbers,
 # per-launch pipe suffixes). Used to tell the rows of one folded episode apart and to
 # match a clean baseline on the object a rule fired on, not on the rule's title alone.
-_SIG_VARIABLE = re.compile(r"[0-9a-f]*\d[0-9a-f]*")
+# From a run's start only: tried from every letter of a long digit-free run it was
+# quadratic (8 KB: 2 s per row, round 10); a run either holds a digit or none of it matches.
+_SIG_VARIABLE = re.compile(r"(?<![0-9a-f])[0-9a-f]*\d[0-9a-f]*")
 
 
 # THE WHOLE ROW. It read the first 1,000 characters only, so a benign helper command and
