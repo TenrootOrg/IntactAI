@@ -223,6 +223,47 @@ _PS_STEPS = (
 _PS_HINT = re.compile(r"[+\[]|-f\b|-join\b|\(\s*['\"]|[&.]\s*['\"]", re.I)
 
 
+# What the literal reads of _PS_STEPS may scan for one text. They are tried from every quote,
+# and a '...' read runs through '' pairs and a literal list to its end: `iex` + 32 KB of '
+# took 48 s, a 32 KB ('a','a',...) 5 s (round 10). Past this the text is unreadable, as past
+# _MAX_GROWTH. shortcut: a budget, not a single-pass literal tokenizer -- the retries inside
+# literals are what resolve `# don't` + ('i','e','x') -join '' today; write one if real
+# scripts (a list of thousands of strings) start hitting the budget.
+_LIT_WORK = 2_000_000                   # over all rounds of one text
+
+
+_LIST_NEXT = re.compile(r"\s*,\s*(?=['\"])")
+
+
+def _literal_work(t: str) -> int:
+    """How many characters the literal reads (_LIT, _LITS) scan when tried from every quote
+    of `t`: one pass over the quotes from the end. 0 when they are too few to matter."""
+    n = len(t)
+    if (t.count("'") + t.count('"')) * n <= _LIT_WORK // 12:     # each of 12 rounds' reads
+        return 0
+    sq = [m.start() for m in re.finditer("'", t)]
+    # stop[k]: where a '...' body read ends when the next ' it meets is sq[k] ('' runs on)
+    stop = [n] * (len(sq) + 2)
+    for k in range(len(sq) - 1, -1, -1):
+        stop[k] = stop[k + 2] if k + 1 < len(sq) and sq[k + 1] == sq[k] + 1 else sq[k]
+    ends = {i: stop[k + 1] for k, i in enumerate(sq)}
+    after = n                           # a "..." read stops at the next ", ` or $
+    for i in sorted((m.start() for m in re.finditer("[\"`$]", t)), reverse=True):
+        if t[i] == '"':
+            ends[i] = after
+        after = i
+    reach, work = {}, 0
+    for i in sorted(ends, reverse=True):
+        e = r = ends[i]
+        if e < n and t[e] == t[i]:      # a whole literal: a list read goes on past `, `
+            m = _LIST_NEXT.match(t, e + 1)
+            if m:
+                r = max(e, reach.get(m.end(), e))
+        reach[i] = r
+        work += r - i
+    return work
+
+
 def _deobf(text: str) -> str:
     return _deobf_capped(text)[0]
 
@@ -254,8 +295,13 @@ def _deobf_capped(text: str) -> tuple:
     t = bounded(_CMD_VAR, _cmd_vars(text), text) if ("%" in text or "!" in text) else text
     t = re.sub(r"\^(.?)", r"\1", t, flags=re.S) if "^" in t else t
     t = re.sub(r"`(?=\w)", "", t) if "`" in t else t
+    spent = 0
     for _ in range(12):
         if capped[0] or not _PS_HINT.search(t):
+            break
+        spent += _literal_work(t)
+        if spent > _LIT_WORK:                   # unreadable: MR-1's "built at run time"
+            capped[0] = True
             break
         before = t
         for rx, fn in _PS_STEPS:

@@ -159,7 +159,9 @@ def norm_path(v) -> str:
 
 # The last alternative: a short hex suffix after _ or - (msagent_f8, postex_ab,
 # status_4f) is a C2 framework's default per-run part too; it read as a fixed name.
-_VARIABLE_PART = re.compile(r"\d{2,}|(?=[0-9a-f]*\d)[0-9a-f]{4,}|[_-][0-9a-f]{2,}$", re.I)
+# (?<![0-9a-f]): a hex run is tried from its start only -- where its start failed, no later
+# position of it can match -- each try read the run to its end (32 KB: 9 s, round 11).
+_VARIABLE_PART = re.compile(r"\d{2,}|(?<![0-9a-f])(?=[0-9a-f]*\d)[0-9a-f]{4,}|[_-][0-9a-f]{2,}$", re.I)
 
 
 def fixed_pipe_name(pipe) -> bool:
@@ -241,7 +243,31 @@ _PS_HELPER = re.compile(r"(?i)function\s+(?:pstargetsupportsalternatestreams|pss
 # What a brace count cannot read the way PowerShell does: comments, here-strings,
 # sub-expressions and ${} names, look-alike quotes.
 _PS_OPAQUE = re.compile(r"#|@[\"']|\$[({]|[\u2018-\u201f]")
-_PS_STRING = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"`]|`.)*\"", re.S)
+_PS_SQ = re.compile(r"'(?:[^']|'')*'")
+_PS_DQ = re.compile(r"\"(?:[^\"`]|`.)*\"", re.S)
+
+
+def _blank_ps_strings(s: str) -> str:
+    """Each PowerShell string literal of `s` as '' -- the same as re.sub of
+    '(?:[^']|'')*'|"(?:[^"`]|`.)*" (round 11), in linear time: that regex read from every
+    `"` of a `"`"`"... run to its end (32 KB: seconds). A quote kind whose literal fails once
+    never matches later (its read is deterministic, and every later quote of that kind is
+    inside it), so it is not tried again."""
+    out, pos, dead = [], 0, ""
+    while True:
+        at = [i for i in (-1 if q in dead else s.find(q, pos) for q in "'\"") if i >= 0]
+        if not at:
+            break
+        i = min(at)
+        m = (_PS_SQ if s[i] == "'" else _PS_DQ).match(s, i)
+        if m is None:
+            dead += s[i]
+            out.append(s[pos:i + 1])
+            pos = i + 1
+        else:
+            out.append(s[pos:i] + "''")
+            pos = m.end()
+    return "".join(out) + s[pos:]
 
 
 def powershell_helper_definition(details, truncated=None) -> bool:
@@ -256,7 +282,7 @@ def powershell_helper_definition(details, truncated=None) -> bool:
     if k.strip().lower() != "scriptblock" or "¦" in sb or not m \
             or _PS_OPAQUE.search(sb) or _UNREADABLE.search(sb) or _OFFENSIVE.search(sb):
         return False
-    body, depth = _PS_STRING.sub("''", sb[m.end() - 1:]), 0
+    body, depth = _blank_ps_strings(sb[m.end() - 1:]), 0
     for i, ch in enumerate(body):
         depth += (ch == "{") - (ch == "}")
         if depth == 0:
@@ -396,8 +422,9 @@ def own_text(attrs) -> tuple:
     pd = DET.parse_details(str(attrs.get("details") or ""))
     if str(pd.get("cmdline") or "").strip().lower() not in _NO_VALUE:
         return str(pd["cmdline"]), whole and not DET.cut_by_delimiter(attrs.get("details"))
+    # a script that held " ¦ " ends where its text says, as a command does (round 11)
     return " ".join(str(pd[k]) for k in ("scriptblock", "payload", "data", "contextinfo")
-                    if str(pd.get(k) or "").strip().lower() not in _NO_VALUE), whole
+                    if str(pd.get(k) or "").strip().lower() not in _NO_VALUE), whole and not _cut_by_delimiter(attrs)
 
 
 def own_command(attrs) -> str:

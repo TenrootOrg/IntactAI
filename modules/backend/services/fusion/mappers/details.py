@@ -43,19 +43,36 @@ def parse_details(s) -> dict:
     return out
 
 
+# What a source writes after a script field, in its order (Hayabusa's ScriptBlock/Payload/
+# HostApplication stand alone; agentic._EVTX_KEYS writes Path, ContextInfo, Payload, TgtFile,
+# TgtObj, ParentProc, Data in this order, and no event logs a script beside a parent image).
+_AFTER_SCRIPT = {"scriptblock": ("path", "contextinfo", "payload", "tgtfile", "tgtobj", "data"),
+                 "contextinfo": ("payload", "tgtfile", "tgtobj", "data"),
+                 "payload": ("tgtfile", "tgtobj", "data"),
+                 "data": (), "hostapplication": (), "message": ()}
+
+
 def cut_by_delimiter(raw) -> bool:
     """Whether a Details may end a field where the attacker's text says: " ¦ " is not escaped,
     so `<benign> ¦ Zzz: & <payload>` parses as the benign part (2026-12-16). Any Details
-    naming a field twice (a script block's too, round 9); a "Cmdline: <cmd> ¦ ..." one also
-    when Proc does not follow the command at once. Read it on the WHOLE text: the mapper
-    cuts Details for display (weighting.own_text)."""
+    naming a field twice (a script block's too, round 9); a Cmdline not followed at once by
+    Proc; a script field followed by a field its source never writes after it (round 11:
+    `ScriptBlock: <benign> ¦ ParentImage: <payload>` hid the payload as a parent's text).
+    Read it on the WHOLE text: the mapper cuts Details for display (weighting.own_text)."""
     raw = str(raw or "")
     if _DELIM not in raw:
         return False
     keys = [t.split(":", 1)[0].strip().lower() for t in raw.split(_DELIM)]
     if len(keys) != len(set(keys)):
         return True
-    return raw.lower().startswith("cmdline:") and len(keys) > 1 and keys[1] != "proc"
+    for i, k in enumerate(keys[:-1]):
+        if k == "cmdline" and keys[i + 1] != "proc":
+            return True
+        if k in _AFTER_SCRIPT:
+            order = iter(_AFTER_SCRIPT[k])
+            if not all(x in order for x in keys[i + 1:]):    # in the source's order, or cut
+                return True
+    return False
 
 
 def _intish(v):
