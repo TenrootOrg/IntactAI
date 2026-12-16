@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import bisect
 import collections
 import functools
 import re
@@ -33,9 +34,23 @@ from .correlate import _assets_of, _fid, _host_label
 from .mappers import details as DET
 from .schema import Finding
 
-_MAX_DECODED = 64 * 1024      # one blob's decoded text; a bigger one is cut, never inflated further
+_MAX_DECODED = 64 * 1024      # ALL decoded text of one row (every blob, every depth); the rest is cut
 _MAX_DEPTH = 3                # encoded command inside an encoded command (seen on a real test run)
 _MAX_BLOBS = 20
+# What resolving a text may add to it: 4x the text plus 8 KB, never more than 128 KB. A 30 KB
+# `set a=<15 KB> & echo %a%%a%...` resolved to 71 MB and `iex ('{0}'*k -f 'A'*L)` to 71 MB in
+# 177 s; six such rows took a fuse 118 s and 559 MB (2026-12-16 round 9). Past the budget
+# the text is unreadable: MR-1 reads it as code built at run time, never as nothing.
+_MAX_GROWTH = 128 * 1024
+
+
+class _TooBig(Exception):
+    """Resolving one construct would grow the text past _MAX_GROWTH."""
+
+
+def _room(n: int) -> None:
+    if n > _MAX_GROWTH:
+        raise _TooBig
 
 # PowerShell takes any prefix of -EncodedCommand (-e, -en, -enc ...) or -ec, with - or /
 # or a Unicode dash; the flag word is checked in _expand (llm_sim._decode_ps does the
@@ -90,9 +105,9 @@ def _items(s: str) -> list:
     return [_val(x) for x in re.findall(_LIT, s)]
 
 
-def _cmd_vars(t: str) -> str:
-    """cmd's %v%, !v!, %v:~a,b% and %v:x=y%, for variables `set` on this line or Windows'
-    defaults; any other variable stays as written (unreadable)."""
+def _cmd_vars(t: str):
+    """The substitution for cmd's %v%, !v!, %v:~a,b% and %v:x=y% in `t`, for variables `set`
+    on this line or Windows' defaults; any other variable stays as written (unreadable)."""
     env = dict(_ENV)
     env.update((m.group(1).lower(), m.group(2)) for m in _CMD_SET.finditer(t))
 
@@ -110,8 +125,10 @@ def _cmd_vars(t: str) -> str:
             b = len(v) if len(n) == 1 else (len(v) + n[1] if n[1] < 0 else a + n[1])
             return v[a:b]
         old, _, new = op[1:].partition("=")
-        return re.sub(re.escape(old.lstrip("*")), lambda _m: new, v, flags=re.I)
-    return _CMD_VAR.sub(sub, t)
+        old = old.lstrip("*")
+        _room(len(v) + (v.lower().count(old.lower()) * len(new) if old else 0))
+        return re.sub(re.escape(old), lambda _m: new, v, flags=re.I)
+    return sub
 
 
 def _int(x: str):
@@ -144,6 +161,7 @@ def _pick(v: str, spec: str):
             if not -len(v) <= i < len(v):
                 return None
             out.append(v[i])
+        _room(4 * len(out))
     return out
 
 
@@ -151,9 +169,17 @@ def _list(vals) -> str:
     return _q(vals[0]) if len(vals) == 1 else "(" + ",".join(_q(c) for c in vals) + ")"
 
 
+_FMT_ITEM = re.compile(r"\{(\d{1,6})(?:,[^}]*)?(?::[^}]*)?\}")
+
+
 def _fmt(fmt: str, args: list) -> str:
-    return re.sub(r"\{(\d{1,6})(?:,[^}]*)?(?::[^}]*)?\}",
-                  lambda k: args[int(k.group(1))] if int(k.group(1)) < len(args) else k.group(0), fmt)
+    _room(len(fmt) + sum(len(args[i]) for i in map(int, _FMT_ITEM.findall(fmt)) if i < len(args)))
+    return _FMT_ITEM.sub(lambda k: args[int(k.group(1))] if int(k.group(1)) < len(args) else k.group(0), fmt)
+
+
+def _join(sep: str, items: list) -> str:
+    _room(len(sep) * len(items) + sum(map(len, items)))
+    return sep.join(items)
 
 
 def _known_var(m):
@@ -182,11 +208,11 @@ _PS_STEPS = (
     (re.compile(rf"(?i)\(\s*({_LIT})\s*-f\s*({_LITS})\s*\)"),
      lambda m: "(" + _q(_fmt(_val(m.group(1)), _items(m.group(2)))) + ")"),
     (re.compile(rf"(?i)\(?\s*({_LITS})\s*\)?\s*-join\s*({_LIT})"),
-     lambda m: _q(_val(m.group(2)).join(_items(m.group(1))))),
+     lambda m: _q(_join(_val(m.group(2)), _items(m.group(1))))),
     (re.compile(rf"(?i)([(=,;&|{{]\s*)-join\s*\(?\s*({_LITS})\s*\)?"),
      lambda m: m.group(1) + _q("".join(_items(m.group(2))))),
     (re.compile(rf"(?i)\[string\]::join\(\s*({_LIT})\s*,\s*\(?\s*({_LITS})\s*\)?\s*\)"),
-     lambda m: _q(_val(m.group(1)).join(_items(m.group(2))))),
+     lambda m: _q(_join(_val(m.group(1)), _items(m.group(2))))),
     # ('x') that is not a call's argument list is the literal itself
     (re.compile(rf"(?<![\w)\]'\"])\(\s*({_LIT})\s*\)"), lambda m: m.group(1)),
     # & 'iex', .'DownloadString'(: a quoted name in call position is that name
@@ -195,25 +221,48 @@ _PS_STEPS = (
 _PS_HINT = re.compile(r"[+\[]|-f\b|-join\b|\(\s*['\"]|[&.]\s*['\"]", re.I)
 
 
-@functools.lru_cache(maxsize=512)
 def _deobf(text: str) -> str:
-    """What cmd and PowerShell would run: variables, carets, backticks, a quote pair inside
-    a word (vss"adm"in, "delete"), and PowerShell's string building resolved. Faithful,
-    not a guess: what needs a run-time value is left as written."""
-    t = _cmd_vars(text) if ("%" in text or "!" in text) else text
+    return _deobf_capped(text)[0]
+
+
+@functools.lru_cache(maxsize=512)
+def _deobf_capped(text: str) -> tuple:
+    """(what cmd and PowerShell would run, whether resolving it hit the budget). Variables,
+    carets, backticks, a quote pair inside a word (vss"adm"in, "delete"), and PowerShell's
+    string building resolved. Faithful, not a guess: what needs a run-time value is left as
+    written, and so is what would grow the text past its budget (_MAX_GROWTH)."""
+    left, capped = [min(3 * len(text) + 8192, _MAX_GROWTH)], [False]
+
+    def bounded(rx, fn, t):
+        def one(m):
+            if capped[0]:                       # over budget once: the rest stays as written
+                return m.group(0)
+            try:
+                r = fn(m)
+            except _TooBig:
+                r = None
+            grow = len(r) - (m.end() - m.start()) if r is not None else 0
+            if r is None or grow > left[0]:
+                capped[0] = True
+                return m.group(0)
+            left[0] -= grow
+            return r
+        return rx.sub(one, t)
+
+    t = bounded(_CMD_VAR, _cmd_vars(text), text) if ("%" in text or "!" in text) else text
     t = re.sub(r"\^(.?)", r"\1", t, flags=re.S) if "^" in t else t
     t = re.sub(r"`(?=\w)", "", t) if "`" in t else t
     for _ in range(12):
-        if not _PS_HINT.search(t):
+        if capped[0] or not _PS_HINT.search(t):
             break
         before = t
         for rx, fn in _PS_STEPS:
-            t = rx.sub(fn, t)
+            t = bounded(rx, fn, t)
         if t == before:
             break
     # cmd drops quotes around a word ("delete" "shadows", vss"adm"in); a quoted text with a
     # space or another quote in it is left alone (it is one argument, or PowerShell's string)
-    return re.sub(r"\"([^\"'\s]*)\"", r"\1", t) if '"' in t else t
+    return (re.sub(r"\"([^\"'\s]*)\"", r"\1", t) if '"' in t else t), capped[0]
 
 
 def _texts(e) -> list:
@@ -226,13 +275,19 @@ def _texts(e) -> list:
     if d:
         pd = DET.parse_details(str(d))
         out += ([v for k, v in pd.items() if not k.startswith("parent")] if pd else [d])
+        # A field named twice, or the command not followed at once by Proc: where the
+        # attacker's text ends is unknown, so the whole Details is read too (a payload
+        # followed by " ¦ Cmdline: <a fleet routine>" read as that routine, round 9).
+        if pd and DET.cut_by_delimiter(d):
+            out.append(d)
     out += [v.get("text") for v in a.get("variants") or [] if isinstance(v, dict)]
     return list(dict.fromkeys(str(t) for t in out if t))
 
 
-def _b64(blob: str, context: str) -> str:
-    """Decoded text of one blob, '' when it is not base64. -EncodedCommand is always
-    UTF-16LE; FromBase64String may hold UTF-16, UTF-8 or gzip/deflate bytes."""
+def _b64(blob: str, context: str, limit: int = _MAX_DECODED) -> str:
+    """Decoded text of one blob (at most `limit` bytes), '' when it is not base64.
+    -EncodedCommand is always UTF-16LE; FromBase64String may hold UTF-16, UTF-8 or
+    gzip/deflate bytes."""
     s = re.sub(r"\s+", "", blob)
     s = s[:len(s) // 4 * 4]               # a truncated row: decode what is whole
     try:
@@ -242,22 +297,28 @@ def _b64(blob: str, context: str) -> str:
     if raw[:2] == b"\x1f\x8b" or "deflatestream" in context.lower():
         try:
             raw = zlib.decompressobj(16 + zlib.MAX_WBITS if raw[:2] == b"\x1f\x8b" else -15
-                                     ).decompress(raw, _MAX_DECODED)   # capped: no zip bomb
+                                     ).decompress(raw, limit)   # capped: no zip bomb
         except zlib.error:
             pass
-    raw = raw[:_MAX_DECODED]
+    raw = raw[:limit]
     if len(raw) > 3 and raw[1::2].count(0) >= len(raw) // 4:
         return raw.decode("utf-16le", "replace")
     return raw.decode("utf-8", "replace")
 
 
-@functools.lru_cache(maxsize=512)
 def _expand(text: str) -> str:
-    """`text` (as the shells resolve it, _deobf) with every base64 blob replaced by what it
-    decodes to, nested blobs included (depth/count capped). '' when nothing decoded. In
-    place, so an `iex` outside a blob stays next to the download inside it; a
-    FromBase64String('...') loses its quotes too, or the decoded code reads as a string."""
-    out, seen, any_ = _deobf(text), set(), False
+    return _expand_capped(text)[0]
+
+
+@functools.lru_cache(maxsize=512)
+def _expand_capped(text: str) -> tuple:
+    """(`text` (as the shells resolve it, _deobf) with every base64 blob replaced by what it
+    decodes to, nested blobs included, whether resolving hit a budget). '' when nothing
+    decoded. In place, so an `iex` outside a blob stays next to the download inside it; a
+    FromBase64String('...') loses its quotes too, or the decoded code reads as a string.
+    Depth, count and the decoded total are capped: an 877-character -enc whose script
+    gunzips a blob decoded to 20 x 64 KB and cost 12 s per reader (round 9)."""
+    (out, capped), seen, any_, budget = _deobf_capped(text), set(), False, _MAX_DECODED
     for _ in range(_MAX_DEPTH):
         edits = []
         for rx in (_ENC_ARG, _FROM_B64):
@@ -266,10 +327,14 @@ def _expand(text: str) -> str:
                 if rx is _ENC_ARG and not (m.group(1).lower() == "ec"
                                            or "encodedcommand".startswith(m.group(1).lower())):
                     continue                    # -Encoding, -ErrorAction ...: not a blob
-                if blob in seen or len(seen) >= _MAX_BLOBS:
+                if blob in seen:
+                    continue
+                if len(seen) >= _MAX_BLOBS or budget <= 0:
+                    capped = True                   # a blob left unread: never "nothing here"
                     continue
                 seen.add(blob)
-                d = _b64(blob, out)
+                d = _b64(blob, out, budget)
+                budget -= len(d)
                 head = d[:400]
                 if d and sum(c.isprintable() or c.isspace() for c in head) >= 0.9 * len(head):
                     a, b = m.span(m.lastindex)
@@ -282,8 +347,9 @@ def _expand(text: str) -> str:
         for a, b, d in sorted(edits, reverse=True):
             if all(b <= x or a >= y for x, y, _ in edits if (x, y) != (a, b)):
                 out = out[:a] + d + out[b:]
-        out = _deobf(out)                        # a decoded script may be obfuscated in turn
-    return out if any_ else ""
+        out, c = _deobf_capped(out)              # a decoded script may be obfuscated in turn
+        capped = capped or c
+    return (out if any_ else ""), capped
 
 
 _PRINT_WORD = r"(?:echo|write-(?:output|host|verbose|information|warning|debug))"
@@ -295,8 +361,92 @@ _RUNS_NEXT = re.compile(r"(?i)(?:\biex|invoke-expression|\]::create\(|\.invokesc
                         r"|argumentlist|scriptblock)|\bcmd(?:\.exe)?\s+/[ck]|(?<![\w$)\]])[&.])\s*\(?\s*$")
 # Printed text that is then run: piped into anything but the screen, or written to a
 # script (`echo reg save ... | cmd`, `Write-Output '...' > u.ps1`; `> howto.txt` stays text).
-_CONSUMED = re.compile(r"(?i)^[^;\r\n&]*?(?:(?<!\|)\|(?!\|)\s*(?!out-(?:null|host|default)\b)\S"
-                       r"|(?<![\d>&])>{1,2}\s*[\"']?[^\s&|]*\.(?:bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|hta)\b)")
+_SCRIPT_EXT = r"\.(?:bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|hta)\b"
+# One place that hands the text before it on: a pipe into anything but the screen, or a
+# redirect into a script; a redirect into any other file is checked for a later run.
+_HANDS_ON = re.compile(r"(?i)(?<!\|)\|(?!\|)\s*(?!out-(?:null|host|default)\b)\S"
+                       rf"|(?<![\d>&])>{{1,2}}\s*[\"']?[^\s&|]*{_SCRIPT_EXT}")
+_REDIRECT = re.compile(r"(?<![\d>&])>{1,2}\s*[\"']?([^\s&|;<>\"']+)")
+_SEG_END = re.compile(r"[;\r\n&]")
+_PIPE_OR_REDIRECT = re.compile(r"[|>]")
+
+
+# A command that runs a file by name: started by name, call/start/-File/cmd /c, the call
+# or dot-source operator, or renamed/copied to a script (group: the file's name).
+_FILE = r"[\"']?(?:[^\s&|;<>\"'()]*[\\/])?([^\s&|;<>\"'\\/()]+)[\"']?"
+_RUN_AT = re.compile(rf"(?i)(?:^|[&|;\r\n(])\s*(?:(?:call|start)\s+)?{_FILE}"
+                     rf"|(?<!\S)(?:-file|/[ck])\s+{_FILE}|(?<![\w$])[&.]\s*{_FILE}"
+                     rf"|\b(?:ren|rename|copy|move|mv|cp|copy-item|move-item|rename-item)\s+{_FILE}\s+\S*{_SCRIPT_EXT}")
+_FED = re.compile(rf"<\s*{_FILE}")
+_SHELL = re.compile(r"(?i)\b(?:cmd|powershell|pwsh)(?:\.exe)?\b")
+_PIPED_TO_SHELL = re.compile(r"(?i)\|\s*(?:cmd|powershell|pwsh|iex|invoke-expression)\b")
+_STATEMENT_END = re.compile(r"[&|;\r\n]")
+
+
+def _stem(name: str) -> str:
+    return name.rsplit(".", 1)[0].lower()
+
+
+@functools.lru_cache(maxsize=64)
+def _run_stems(text: str) -> dict:
+    """A file's name without extension -> where the last command of `text` that runs it
+    starts: the forms of _RUN_AT, a file fed to a shell's input (`cmd < a.txt`), or a
+    statement that names it and is piped into a shell or iex (`type a.txt | cmd`). One
+    pass per text, whatever the number of redirects (round 9)."""
+    out: dict = {}
+
+    def put(name, at):
+        k = _stem(name)
+        out[k] = max(out.get(k, -1), at)
+
+    for m in _RUN_AT.finditer(text):
+        put(m.group(m.lastindex), m.start())
+    starts = [m.end() for m in _STATEMENT_END.finditer(text)]
+
+    def statement(pos):
+        k = bisect.bisect_right(starts, pos) - 1
+        return starts[k] if k >= 0 else 0
+    shells = [m.start() for m in _SHELL.finditer(text)]
+    for m in _FED.finditer(text):
+        k = bisect.bisect_left(shells, statement(m.start()))
+        if k < len(shells) and shells[k] < m.start():
+            put(m.group(1), m.start())
+    for m in _PIPED_TO_SHELL.finditer(text):
+        s = statement(m.start())
+        for f in re.finditer(_FILE, text[s:m.start()]):
+            put(f.group(1), s)
+    return out
+
+
+@functools.lru_cache(maxsize=4096)
+def _last_hand_on(text: str, e: int) -> int:
+    """Where the last hand-on of the statement ending at `e` is, -1 if none. Once per
+    statement: a scan from every quote to the statement's end was quadratic (round 9)."""
+    last = -1
+    for m in _PIPE_OR_REDIRECT.finditer(text, max(text.rfind(c, 0, e) for c in ";\r\n&") + 1, e):
+        c = m.start()
+        if _HANDS_ON.match(text, c, e):
+            last = c
+            continue
+        r = _REDIRECT.match(text, c, e)
+        stem = r and _stem(re.split(r"[\\/]", r.group(1))[-1])
+        if stem and _run_stems(text).get(stem, -1) >= r.end():
+            last = c
+    return last
+
+
+def _consumed(text: str, at: int) -> bool:
+    """The printed text from `at` is run after all: piped on, saved as a script, or written
+    to a file that a later command on the line runs (`echo reg save ... > a.txt & cmd <
+    a.txt`, `... > a.txt & ren a.txt a.cmd & a.cmd`, round 9). `> notes.txt & type
+    notes.txt` stays text."""
+    e = _SEG_END.search(text, at)
+    e = e.start() if e else len(text)
+    if text.find("|", at, e) < 0 and text.find(">", at, e) < 0:     # the common case, cheap
+        return False
+    return _last_hand_on(text, e) >= at
+
+
 _EXEC_VAR = re.compile(r"(?i)(?:\biex|invoke-expression(?:\s+-\w+)?|\]::create\(|\.invokescript\(|(?<!\S)-(?:c|command"
                        r"|argumentlist|scriptblock)|\bcmd(?:\.exe)?\s+/[ck]|(?<![\w$])&)\s*[(\"]?\s*\$(\w+)\b"
                        r"|\$(\w+)\s*\)?\s*\|\s*(?:iex|invoke-expression|(?:powershell|pwsh|cmd)(?:\.exe)?)\b")
@@ -305,36 +455,58 @@ _EXEC_VAR = re.compile(r"(?i)(?:\biex|invoke-expression(?:\s+-\w+)?|\]::create\(
 _LINE_END = re.compile(r"[\r\n&|]")
 
 
+_PARENS = re.compile(r"[()]")
+
+
+@functools.lru_cache(maxsize=64)
+def _closers(text: str) -> dict:
+    """Each `(` of `text` -> the index just past its `)`, in one pass: a scan per execute
+    word to its close was quadratic over nested `iex (iex (...` (round 9)."""
+    out, open_ = {}, []
+    for m in _PARENS.finditer(text):
+        if m.group() == "(":
+            open_.append(m.start())
+        elif open_:
+            out[open_.pop()] = m.end()
+    return out
+
+
 def _close_paren(text: str, at: int) -> int:
     """Index just past the `)` closing the `(` at `at` (len(text) when unclosed)."""
-    depth = 0
-    for k in range(at, len(text)):
-        depth += {"(": 1, ")": -1}.get(text[k], 0)
-        if not depth:
-            return k + 1
-    return len(text)
+    return _closers(text).get(at, len(text))
 
 
-def _single_quoted_is_text(text: str, i: int, j: int, run_vars: set) -> bool:
+def _single_quoted_is_text(text: str, i: int, j: int, run_vars: set, s: int) -> bool:
     """The '...' at text[i:j+1] is text, not code. It is code when handed to something
     that runs it (iex '...', -ArgumentList '...', $c = '...'; iex $c), or when it is an
     argument of a program (`rundll32 'comsvcs.dll,MiniDump' ...`, schtasks /tr '...').
     Text: an operator's or parameter's value (-like '...', -Pattern '...'), an assignment
     nothing runs, a method's argument, or what a print command prints (unless that is
-    piped on or saved, _CONSUMED). `iex '...'` was a text-only row (round 7)."""
+    piped on or run, _consumed). `iex '...'` was a text-only row (round 7). `s`: where the
+    quote's statement starts. Read without copying the statement: a 10 KB line of quotes
+    re-split its whole prefix per quote and cost 14 s (round 9)."""
     before = text[max(0, i - 80):i]
     if _RUNS_NEXT.search(before):
         return False
     a = re.search(r"\$(\w+)\s*=\s*$", before)
     if a:
         return a.group(1).lower() not in run_vars
-    seg = re.split(r"[;\r\n|&{}]", text[:i])[-1]
-    words = seg.split()
-    if not words or re.fullmatch(_PRINT_WORD, words[0].lstrip("(@"), re.I):
-        return not _CONSUMED.match(text[j + 1:])      # a bare string statement prints itself
-    return bool(re.search(r"[(,=+]\s*$", seg)) or words[-1].startswith("-")
+    first = _FIRST_WORD.match(text, s, i).group(1)
+    if not first or re.fullmatch(_PRINT_WORD, first.lstrip("(@"), re.I):
+        return not _consumed(text, j + 1)             # a bare string statement prints itself
+    k = i
+    while k > s and text[k - 1].isspace():
+        k -= 1
+    last = max(text.rfind(c, s, k) for c in " \t\v\f") + 1
+    return text[k - 1] in "(,=+" or text[max(last, s)] == "-"
 
 
+_FIRST_WORD = re.compile(r"\s*(\S*)")
+_STATEMENT = re.compile(r"[;\r\n|&{}]")
+_ECHO = re.compile(r"(?i)\s*@?echo\b")
+
+
+@functools.lru_cache(maxsize=64)
 def _literal_mask(text: str) -> str:
     """`text` with comments and quoted TEXT blanked (same length): what PowerShell would
     not run as code (_single_quoted_is_text; double-quoted strings only when printed).
@@ -346,6 +518,7 @@ def _literal_mask(text: str) -> str:
     can miscount); upgrade to a tokenizer if that bites."""
     out, i, n, dq = list(text), 0, len(text), False
     run_vars = {(a or b).lower() for a, b in _EXEC_VAR.findall(text)} if "$" in text else set()
+    starts = [m.end() for m in _STATEMENT.finditer(text)]     # where each statement starts
     while i < n:
         c = text[i]
         if c == "`":                                       # escape character
@@ -361,7 +534,7 @@ def _literal_mask(text: str) -> str:
                     continue
                 j += 2 if text[j] == "`" else 1
             j = min(j, n)
-            if not _CONSUMED.match(text[j + 1:]):
+            if not _consumed(text, j + 1):
                 out[i + 1:j] = " " * (j - i - 1)
                 for a, b in subs:
                     out[a:b] = _literal_mask(text[a:b])
@@ -375,11 +548,12 @@ def _literal_mask(text: str) -> str:
                 j += 2 if text[j] == "'" else 1            # '' is a quote inside the string
             # Unclosed, or cmd's echo across & or |: to cmd a quote is a plain character
             # (`echo don't & reg save ...` runs the save; PowerShell would run nothing)
-            if j >= n or (re.match(r"(?i)\s*@?echo\b", re.split(r"[;\r\n|&{}]", text[:i])[-1])
-                          and re.search(r"[&|]", text[i:j])):
+            k = bisect.bisect_right(starts, i) - 1
+            s = starts[k] if k >= 0 else 0
+            if j >= n or (_ECHO.match(text, s, i) and re.search(r"[&|]", text[i:j])):
                 i += 1
                 continue
-            if _single_quoted_is_text(text, i, j, run_vars):
+            if _single_quoted_is_text(text, i, j, run_vars, s):
                 out[i + 1:j] = " " * (j - i - 1)
             i = j + 1
             continue
@@ -460,11 +634,14 @@ def _cradle(text: str):
     return hit
 
 
-# Run-time decoding: a key, a reversal by length, characters picked from a variable or
+# Run-time decoding: a key, a reversal by length, characters picked from a variable and
 # joined with nothing between them. Lines joined with a separator are a script being
-# assembled, not decoded (`[ScriptBlock]::Create($Lines -join "`n")`, 19 hosts).
+# assembled, not decoded (`[ScriptBlock]::Create($Lines -join "`n")`, 19 hosts) -- a
+# slice of them too (`iex ($c[0..20] -join [Environment]::NewLine)`, round 9): an index
+# list counts only through the empty -join it feeds.
 _RUNTIME = re.compile(r"(?i)-bxor\b|\[char\]\s*\$|\[char\[\]\]\s*\$|frombase64string\(\s*\$|securestringtobstr"
-                      r"|ptrtostring|\[array\]::reverse|-join\s*(?:''|\"\"|\(\s*''\s*\))|(?:^|[(=,;&|{])\s*-join\b|\$[\w:]+(?:\.\w+(?:\(\))?)?\[[^\]\r\n]*(?:,|\.\.)")
+                      r"|ptrtostring|\[array\]::reverse|-join\s*(?:''|\"\"|\(\s*''\s*\))|(?:^|[(=,;&|{])\s*-join\b"
+                      r"|::join\(\s*(?:''|\"\")\s*,")
 
 
 def _runtime(text: str):
@@ -511,6 +688,8 @@ def runtime_exec(e):
 
 def _runtime_exec(e):
     for t in _texts(e):
+        if _deobf_capped(t)[1] or _expand_capped(t)[1]:
+            return " ".join(t.split())[:300]     # too big to resolve: unreadable, never nothing
         for v in (_deobf(t), _expand(t)):
             s = v and _runtime(v)
             if s:
@@ -803,9 +982,12 @@ _CRED_DUMP = (
      re.compile(r"(?i)(?:\bcomsvcs(?:\.dll)?[\"']?\s*,?\s*(?:minidumpw?\b|#(?:\+?0*24|-0*4294967272)\b)"
                 r"|\brundll32(?:\.exe)?[\"']?\s+[\"']?[^\s,\"']+\.dll[\"']?\s*,\s*minidumpw?\b)[^|&;\r\n]*")),
     # -ma / -mp (full, mini-plus) of lsass by name under any program name (a renamed copy
-    # keeps procdump's switches), or of a PID under procdump's own name.
+    # keeps procdump's switches), or of a PID under procdump's own name. A number that is
+    # another switch's value (-e 1, -n 3, -s 5, -c 80, -m 500) is not a PID: a crash or
+    # hang capture of a named web worker read as a process dump (round 9).
     ("LSASS memory dumped with procdump", "T1003.001",
-     re.compile(r"(?i)(?:\bprocdump\w*(?:\.exe)?[\"']?\s[^|&;\r\n]*?[-/]m[ap]\b[^|&;\r\n]*?(?<!\S)\d+(?!\S)"
+     re.compile(r"(?i)(?:\bprocdump\w*(?:\.exe)?[\"']?\s[^|&;\r\n]*?[-/]m[ap]\b[^|&;\r\n]*?"
+                r"(?<!\S)(?<![-/][ensmcrp]\s)(?<![-/](?:cl|ml|pl|tc)\s)\d+(?!\S)"
                 r"|(?<!\S)[-/]m[ap]\b[^|&;\r\n]*?\blsass)[^|&;\r\n]*")),
     # The WHOLE hive: `reg save HKLM\SYSTEM\CurrentControlSet\Services\X` is one
     # program's settings, not the boot key (2026-12-15 second review).
@@ -816,14 +998,17 @@ _CRED_DUMP = (
     ("AD database copied with ntdsutil", "T1003.003",
      re.compile(r"(?i)\bntdsutil(?:\.exe)?[\"']?\s[^|&;\r\n]*?(?:\bifm\b|\bcr\w*\s+(?:sysvol\s+)?fu\w*)[^|&;\r\n]*")),
 )
-_DUMP_PID = re.compile(r"(?i)(?:minidumpw?|#[+-]?\d+|[-/]m[ap])\W+(\d+)")
+_DUMP_PID = re.compile(r"(?i)(?:minidumpw?|#[+-]?\d+|[-/]m[ap])\b[^|&;\r\n]*?"
+                       r"(?<![^\s\"',])(?<![-/][ensmcrp]\s)(?<![-/](?:cl|ml|pl|tc)\s)(\d+)(?![^\s\"',])")
 
 
 def _printed(text: str, at: int) -> bool:
     """The command at `at` is only text: inside a comment or a quoted/printed string, or
     an argument of echo/Write-Output (`echo "reg save HKLM\\SAM ..."` was high). Not when
-    the printed text is piped on or saved (`echo ... | cmd`, `> x.bat`, round 7)."""
-    seg = re.split(r"[|&;\r\n]", text[:at])[-1]
+    the printed text is piped on or saved (`echo ... | cmd`, `> x.bat`, round 7), or
+    written to a file a later command runs (round 9). The mask is built once per text:
+    once per match made a 10 KB line cost 14 s (round 9)."""
+    seg = text[max(text.rfind(c, 0, at) for c in "|&;\r\n") + 1:at]
     if _literal_mask(text)[at:at + 3] != text[at:at + 3]:
         return True
     words = list(re.finditer(rf"(?i)(?:^|[\s(]){_PRINT_WORD}\b", seg))
@@ -837,7 +1022,7 @@ def _printed(text: str, at: int) -> bool:
         depth += (c in "({") - (c in ")}")
         if depth < 0:
             return False
-    return not depth and not re.search(r"(?i)\b(?:do|then|else)\b", rest) and not _CONSUMED.match(text[at:])
+    return not depth and not re.search(r"(?i)\b(?:do|then|else)\b", rest) and not _consumed(text, at)
 
 
 def cred_dump_hits(e) -> list:
@@ -899,8 +1084,12 @@ def _cred_dump_rule(g, errs=None) -> None:
 # obfuscation _deobf resolves (the plain words may only appear once it has). Plain
 # substrings first, then a few patterns each behind a substring it needs: one regex of
 # every alternative cost 5 s per pass over a 69-host case's 54 MB of row text (round 7).
+# The obfuscation half is _deobf's own triggers, each in the form _deobf accepts: cmd's
+# %v:..% AND !v:..! (delayed expansion), a variable `set` on the line, -f items with an
+# alignment or format ({0,1}, {0:x}), a '+' of quoted or parenthesised pieces
+# (('ie')+('x')), [string]::Join. Each of those hid an attack _deobf reads (round 9).
 _HINT_WORDS = ("vssadmin", "shadowcopy", "wbadmin", "bcdedit", "comsvcs", "procdump", "ntdsutil", "minidump",
-               "lsass", "frombase64string", "-bxor", "invoke-expression", "[char", "-join", "mdr",
+               "lsass", "frombase64string", "-bxor", "invoke-expression", "[char", "-join", "::join", "mdr",
                "scriptblock]::create", "invokescript", "securestring", "ptrtostring", "::reverse",
                "downloadstring", "downloaddata", "downloadfile", "net.webclient", "invoke-webrequest",
                "invoke-restmethod", "reflection.assembly]::load", "start-bitstransfer", "httpclient",
@@ -908,10 +1097,10 @@ _HINT_WORDS = ("vssadmin", "shadowcopy", "wbadmin", "bcdedit", "comsvcs", "procd
 _HINT_RX = tuple((n, re.compile(rx)) for n, rx in (
     ("iex", r"\biex\b"), ("iwr", r"\biwr\s"), ("irm", r"\birm\s"),
     ("reg", r"\breg(?:\.exe)?['\s]+(?:save|export)"),
-    ("%", r"%[a-z_][\w()]*:"), ("set", r"\bset\s+\w+="), ("{", r"\{\d+\}"),
-    ("$", r"\$(?:env:\w+|shellid|pshome|verbosepreference)\s*(?:\.tostring\(\))?\[|\$[\w:]+\S*\[\s*-?\d+\s*(?:,|\.\.)"),
+    ("%", r"%[a-z_][\w()]*:"), ("!", r"![a-z_][\w()]*:"), ("set", r"\bset\s+\w+="), ("{", r"\{\d{1,6}[,:}]"),
+    ("$", r"\$(?:env:[\w()]+|shellid|pshome|verbosepreference)\s*(?:\.tostring\(\))?\[|\$[\w:]+\S*\[\s*-?\d+\s*(?:,|\.\.)"),
     ("|", r"\|\s*(?:powershell|pwsh)")))
-_HINT_JOIN = re.compile(r"['\"]\s*\+\s*['\"]")
+_HINT_JOIN = re.compile(r"['\")\]]\s*\+\s*[('\"]")
 _HINT_ENC = re.compile(_ENC_ARG.pattern.removeprefix("(?i)"))
 _HINT_DASHES = ("-e", "/e", "\u2013", "\u2014", "\u2015")
 

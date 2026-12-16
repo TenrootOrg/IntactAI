@@ -519,10 +519,16 @@ def _hour_core(members, hot, span) -> bool:
     It asked that every member within an hour of ANY high fit in one hour, so a second
     high detection 80 minutes after the first widened that union and made a high burst
     medium: more evidence, a lower row (2026-12-16 overnight review). A window that
-    qualifies stays qualified whatever is added, so the answer only ever goes up. Any
-    qualifying window can slide right until its start is a member's or a high's time."""
+    qualifies stays qualified whatever is added, so the answer only ever goes up."""
+    return bool(_hour_windows(members, hot, span))
+
+
+def _hour_windows(members, hot, span) -> list:
+    """The start of every window _hour_core qualifies, by time. Any qualifying window can
+    slide right until its start is a member's or a high's time, so those are the starts."""
+    out: list = []
     if not hot or not members:
-        return False
+        return out
     starts = sorted({t for t, _ in members} | set(hot))
     count: dict = {}
     lo = hi = 0
@@ -538,8 +544,8 @@ def _hour_core(members, hot, span) -> bool:
                     del count[w]
             lo += 1
         if len(count) >= 2 and bisect.bisect_left(hot, s) < bisect.bisect_right(hot, s + span):
-            return True
-    return False
+            out.append(s)
+    return out
 
 
 def _rule_lowered(e):
@@ -3940,7 +3946,7 @@ def _maintenance_signature(g, f) -> str:
     sig, extra = "", []
     for eid in f.entity_ids or []:
         a = (g.entities[eid].attrs or {}) if eid in g.entities else {}
-        if a.get("row_objects_more"):
+        if a.get("row_objects_more") or CUT_OBJECT in (a.get("row_objects") or ()):
             return ""
         extra += a.get("row_objects") or []
         det = str(a.get("details") or "")
@@ -4081,6 +4087,9 @@ _NAME = re.compile(r"(?i)(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])"
                    r"|(?<![\w.\\/:-])(?![0-9a-f]+\b|s-1-)[a-z][\w$@-]*\d[\w$@-]*(?![\w.\\/:])")
 
 
+CUT_OBJECT = "\x00cut"           # a row whose fields may end where the attacker says (mapper)
+
+
 def _routine_object(e):
     """A detection row's object -- its command, else its image and target, else the
     service or group change it logged -- with what varies per run blanked (the host's own
@@ -4098,7 +4107,11 @@ def _routine_object(e):
     if a.get("row_objects_more"):
         return None
     if a.get("row_objects"):
-        return "|".join(a["row_objects"])
+        return None if CUT_OBJECT in a["row_objects"] else "|".join(a["row_objects"])
+    # A field named twice: `<payload> # ¦ Cmdline: <the fleet routine>` read as the routine
+    # and folded into it (round 9). Which copy is the logged one is unknown: never judged.
+    if a.get("cmd_cut") or (a.get("cmd_cut") is None and DET.cut_by_delimiter(a.get("details"))):
+        return None
     pd = DET.parse_details(str(a.get("details") or ""))
     txt = " ".join(str(x) for x in (
         a.get("ev_cmdline") or pd.get("cmdline") or pd.get("scriptblock"),
@@ -4419,28 +4432,34 @@ def _span_label(seconds: float) -> str:
     return f"{round(seconds / 86400, 1):g} days"
 
 
-def _bursts(evs: list, when=lambda e: e.first_seen) -> list:
+def _bursts(evs: list, when=lambda e: e.first_seen, span=True) -> list:
     """Split one host's detections into bursts separated by COORD_MAX_GAP_HOURS of
     quiet — measured from the PREVIOUS detection, so each one keeps the burst open
-    another 2 hours. Undated events form their own group. Never raises: on a
-    surprise the detections stay together, exactly as before this split existed."""
+    another 2 hours — and (`span`) at most COORD_MAX_SPAN_HOURS long, cut back from the
+    chain's LAST detection: cut forward from its first, one detection added at 06:40 moved
+    every later cut and split a high burst into two medium ones (round 9). Undated events
+    form their own group. Never raises: on a surprise the detections stay together,
+    exactly as before this split existed."""
     try:
         dated = sorted(((keys.to_utc_dt(when(e)), e) for e in evs), key=lambda x: (x[0] is None, x[0] or 0))
         undated = [e for t, e in dated if t is None]
-        out, cur, last, start = [], [], None, None
+        chains, last = [], None
         for t, e in dated:
             if t is None:
                 continue
-            if last is not None and ((t - last).total_seconds() > COORD_MAX_GAP_HOURS * 3600
-                                     or (t - start).total_seconds() > COORD_MAX_SPAN_HOURS * 3600):
-                out.append(cur)
-                cur = []
-            if not cur:
-                start = t
-            cur.append(e)
+            if last is None or (t - last).total_seconds() > COORD_MAX_GAP_HOURS * 3600:
+                chains.append([])
+            chains[-1].append((t, e))
             last = t
-        if cur:
-            out.append(cur)
+        out = []
+        for ch in chains:
+            segs, end = [], None
+            for t, e in reversed(ch):
+                if end is None or (span and (end - t).total_seconds() > COORD_MAX_SPAN_HOURS * 3600):
+                    segs.append([])
+                    end = t
+                segs[-1].append(e)
+            out += [sg[::-1] for sg in reversed(segs)]
         if undated:
             out.append(undated)
         return out
@@ -4812,8 +4831,34 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
     burst_hot = g.__dict__.setdefault("_burst_hot", {})   # burst id -> what made it high
     high_ents = {i for f in g.findings if sev.at_least(f.severity, "high")
                  and not f.title.startswith("Burst of") for i in f.entity_ids or []}
+    _gap = datetime.timedelta(seconds=COORD_HIGH_SPAN_SECONDS)
+
+    def _recs(e):
+        return (e.attrs or {}).get("win_ids") or [(e.attrs or {}).get("record_key") or e.id]
+
+    def _chain_hours(chain):
+        """(the starts of the qualifying hours of a whole gap chain, its high detections as
+        [(time, id, a member high on its own)]). A 4-hour cut can fall inside a qualifying
+        hour (one detection added at 06:40 moved the cut and a high burst became two medium
+        ones, round 9); judged on the chain, every segment holding a member of a qualifying
+        hour is high wherever the cut falls. Same reading as a segment's own judgement below."""
+        c_evs = [e for e, shown in chain if not shown]
+        c_t = sorted(t for e in c_evs for t in [keys.to_utc_dt(e.first_seen)] if t)
+        c_hot = [(t, e.id, False) for e, shown in chain if shown and sev.at_least(e.severity, "high")
+                 for t in [keys.to_utc_dt(e.first_seen)] if t and c_t and c_t[0] <= t <= c_t[-1]]
+        c_hot += [(t, e.id, sev.at_least(e.severity, "high")) for e in c_evs
+                  if sev.at_least(e.severity, "high") or e.id in high_ents
+                  for t in [keys.to_utc_dt(e.first_seen)] if t]
+        c_hot.sort(key=lambda h: (h[0], h[1]))
+        c_inert = {w for e in c_evs if _rule_lowered(e) for w in _recs(e)}
+        c_core = sorted(((t, _recs(e)) for e in c_evs for t in [keys.to_utc_dt(e.first_seen)]
+                         if t and not c_inert.intersection(_recs(e))), key=lambda x: x[0])
+        return _hour_windows(c_core, [h[0] for h in c_hot], _gap), c_hot
+
     for (asset_id, logged), items in per_asset.items():
-      for seg in _bursts(items, when=lambda it: it[0].first_seen):
+      for seg, (c_wins, c_hot) in ((sg, ch_j) for ch in _bursts(items, when=lambda it: it[0].first_seen, span=False)
+                                   for ch_j in [_chain_hours(ch)]
+                                   for sg in _bursts(ch, when=lambda it: it[0].first_seen)):
         evs = [e for e, shown in seg if not shown]
         if not evs:
             continue
@@ -4870,8 +4915,6 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
         # on one record are one observation -- and a span of an hour at most. Otherwise
         # medium: a cluster worth a look, not an attack on its own. The record count
         # sets severity only, never whether the burst exists (FIX B6).
-        def _recs(e):
-            return (e.attrs or {}).get("win_ids") or [(e.attrs or {}).get("record_key") or e.id]
         records = {w for e in evs for w in _recs(e)}
         # A member counts as high when its own rating is, or when a content rule judged
         # its record high (a decoded download-and-execute row holds the member itself).
@@ -4882,7 +4925,6 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
         # The hour is judged on the CORE: the members within an hour of a high detection.
         # A straggler 87 minutes after a same-second high cluster made the whole burst
         # medium (the attack fixture, once baseline matching by object let it in).
-        _gap = datetime.timedelta(seconds=COORD_HIGH_SPAN_SECONDS)
         # A member a claim rule stepped down (its trigger shown inert), or another rule on
         # that same record, is listed, never judged: a WebDAV fetch ten minutes after a
         # high detection stretched that core past its hour and made the burst medium
@@ -4890,7 +4932,16 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
         inert = {w for e in evs if _rule_lowered(e) for w in _recs(e)}
         core = sorted(((t, _recs(e)) for e in evs for t in [keys.to_utc_dt(e.first_seen)]
                        if t and not inert.intersection(_recs(e))), key=lambda x: x[0])
-        burst_sev = "high" if _hour_core(core, hot, _gap) else "medium"
+        # ... and on the whole gap chain (_chain_hours): a member inside a qualifying hour
+        # makes the segment high; the high detections near it are what keeps it high.
+        touched = any(k >= 0 and c_wins[k] >= t - _gap
+                      for t, _ in core for k in [bisect.bisect_right(c_wins, t) - 1])
+        if touched:
+            lo, hi = core[0][0] - _gap, core[-1][0] + _gap
+            near = c_hot[bisect.bisect_left(c_hot, (lo,)):bisect.bisect_right(c_hot, (hi, "\uffff"))]
+            hot_ids += [h[1] for h in near]
+            member_hot = member_hot or any(h[2] for h in near)
+        burst_sev = "high" if touched or _hour_core(core, hot, _gap) else "medium"
         same_rec = len(titles) - len(records) if len(records) < len(titles) else 0
         # The techniques the rules DECLARE join a high burst's list (a DetectRaptor-only
         # chain read as T1003 alone, 2026-12-15 review). They never formed the burst above,

@@ -464,9 +464,6 @@ class ShufflingTheInputChangesNoFinding(unittest.TestCase):
             self.assertEqual(want, shape(fuse(dict(data), window=WIN)), seed)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class AmcacheIsNotARunForFileRows(unittest.TestCase):
     """_file_row_severity counted an Amcache entry as "shows it ran" while the quiet-
@@ -486,3 +483,7 @@ class AmcacheIsNotARunForFileRows(unittest.TestCase):
             "high", False, ["tool.exe"], [path], "h1", "A", ran, {}, 10, 3)
         self.assertEqual("high", sevr)
         self.assertIn("show it ran", why)
+
+
+if __name__ == "__main__":
+    unittest.main()

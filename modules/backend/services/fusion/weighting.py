@@ -373,6 +373,13 @@ def _cut_by_delimiter(attrs) -> bool:
     return bool(attrs.get("truncated")) or DET.cut_by_delimiter(attrs.get("details"))
 
 
+def _ambiguous_fields(attrs) -> bool:
+    from .mappers import details as DET
+    if attrs.get("cmd_cut") is not None:
+        return bool(attrs["cmd_cut"])
+    return DET.cut_by_delimiter(attrs.get("details"))
+
+
 def own_text(attrs) -> tuple:
     """(the command the row itself recorded, whether that text is whole). Its command
     line (the mappers keep it uncut), a PowerShell history line, else what a PowerShell
@@ -449,6 +456,11 @@ def matches(rule: dict, e, art: str | None = None, rows=None) -> bool:
 
 
 def _matches(w: dict, e, art, attrs) -> bool:
+    # A field named twice (or a command not followed at once by Proc): which copy is the
+    # logged one is unknown -- parse_details keeps the first, which may be the attacker's
+    # `¦ Proc: <a trusted path>` -- so no rule reading the row's fields lowers it (round 9).
+    if _reads_row(w) and _ambiguous_fields(attrs):
+        return False
     if "artifact" in w:
         art = (art if art is not None else _artifact_of(e)).lower()
         if not any(_glob(g).match(art) for g in _words(w["artifact"])):

@@ -445,13 +445,15 @@ def _row_object(details, recorded, logged) -> tuple:
     shape costs one evaluation. The address is per row because the egress pattern judges
     an episode by every source in it, not its example row's (2026-12-16 overnight review)."""
     from types import SimpleNamespace
-    from ..correlate import _routine_object
+    from ..correlate import CUT_OBJECT, _routine_object
     k = hashlib.sha1(f"{recorded}\x1f{logged}\x1f{details}".encode("utf-8", "surrogatepass")).digest()
     v = _OBJ_MEMO.get(k)
     if v is None:
         if len(_OBJ_MEMO) >= 100_000:
             _OBJ_MEMO.clear()
+        # a row whose fields may end where the attacker says keeps its episode unjudged
         v = _OBJ_MEMO[k] = (
+            CUT_OBJECT if DET.cut_by_delimiter(str(details or "")) else
             sys.intern(_routine_object(SimpleNamespace(attrs={
                 "details": str(details or ""), "recorded_host": recorded, "logged_host": logged or None})) or ""),
             sys.intern(str(DET.srcip(DET.parse_details(str(details or ""))) or "")))

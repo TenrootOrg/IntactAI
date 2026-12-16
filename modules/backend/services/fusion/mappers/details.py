@@ -20,11 +20,15 @@ _DELIM = " ¦ "
 
 
 def parse_details(s) -> dict:
-    """Split a Details string into a lowercased key->value dict (last value wins).
-    Splits on ` ¦ ` then the FIRST `: ` (values contain ':' — paths, URLs, times)."""
+    """Split a Details string into a lowercased key->value dict. Splits on ` ¦ ` then the
+    FIRST `: ` (values contain ':' — paths, URLs, times). A key named again never replaces
+    the first value: " ¦ " is not escaped, so `<payload> # ¦ Cmdline: <a routine>` made the
+    routine the row's command (round 9). Every later copy is kept as `key#2`, `key#3`...,
+    and such a row is not whole (cut_by_delimiter): which copy is the logged one is unknown."""
     out: dict = {}
     if not isinstance(s, str) or not s:
         return out
+    copies: dict = {}
     for tok in s.split(_DELIM):
         if ": " in tok:
             k, v = tok.split(": ", 1)
@@ -34,20 +38,24 @@ def parse_details(s) -> dict:
             continue
         k = k.strip().lower()
         if k:
-            out[k] = v.strip()
+            copies[k] = n = copies.get(k, 0) + 1
+            out[k if n == 1 else f"{k}#{n}"] = v.strip()
     return out
 
 
 def cut_by_delimiter(raw) -> bool:
-    """Whether a "Cmdline: <cmd> ¦ Proc: ..." Details may end the command where the attacker's
-    text says: " ¦ " is not escaped, so `<benign> ¦ Zzz: & <payload>` parses as the benign part
-    (2026-12-16). Whole only when no field is named twice and Proc follows the command at once.
-    Read it on the WHOLE text: the mapper cuts Details for display (weighting.own_text)."""
+    """Whether a Details may end a field where the attacker's text says: " ¦ " is not escaped,
+    so `<benign> ¦ Zzz: & <payload>` parses as the benign part (2026-12-16). Any Details
+    naming a field twice (a script block's too, round 9); a "Cmdline: <cmd> ¦ ..." one also
+    when Proc does not follow the command at once. Read it on the WHOLE text: the mapper
+    cuts Details for display (weighting.own_text)."""
     raw = str(raw or "")
-    if not raw.lower().startswith("cmdline:"):
+    if _DELIM not in raw:
         return False
     keys = [t.split(":", 1)[0].strip().lower() for t in raw.split(_DELIM)]
-    return len(keys) != len(set(keys)) or (len(keys) > 1 and keys[1] != "proc")
+    if len(keys) != len(set(keys)):
+        return True
+    return raw.lower().startswith("cmdline:") and len(keys) > 1 and keys[1] != "proc"
 
 
 def _intish(v):
