@@ -153,7 +153,7 @@ class RoutineMediums(unittest.TestCase):                                   # fix
         (f,) = titled(g, MED)
         self.assertIn("(recurring, 16 days)", f.title)
         self.assertEqual("medium", f.severity)
-        self.assertIn("started on", f.summary)
+        self.assertIn("first appears on", f.summary)
 
     def test_a_medium_on_a_few_days_stays_its_own_rows(self):
         g = fuse({HAY: med_rows(1, (3, 9)) + [other(1, 1)]})
@@ -321,7 +321,7 @@ class RoutineFromLogStart(unittest.TestCase):                              # fix
         (f,) = titled(g, DAILY)
         self.assertIn("recurring daily", f.title)
         self.assertEqual("high", f.severity)
-        self.assertIn("started on 2026-03-21", f.summary)
+        self.assertIn("first appears on 2026-03-21", f.summary)
 
 
 if __name__ == "__main__":

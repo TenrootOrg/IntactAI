@@ -3586,9 +3586,14 @@ def _judge_routine(t0, start, per, severity, lowered_by):
                     "reason": "a routine present from the start of this host's logs"}, (
             f" It runs from the start of this host's logs ({start:%Y-%m-%d}), or is older than "
             f"them: an established routine, lowered from {severity}.")
+    # Worded as what is known: the "start" is the earliest other record in that log, and
+    # the detection source may simply cover less of it (Hayabusa's first day read as "new
+    # persistence" on every routine of a real case, 2026-12-16 night).
     return severity, lowered_by, (
-        f" It started on {t0:%Y-%m-%d}, {(t0 - start).days} day(s) after this host's logs begin: "
-        f"a routine that starts mid-way is how new persistence looks, so it keeps its severity.")
+        f" It first appears on {t0:%Y-%m-%d}, {(t0 - start).days} day(s) after the earliest other "
+        f"record in this host's log ({start:%Y-%m-%d}). A routine that appears partway through can "
+        f"be new persistence, so it keeps its severity; check whether this detection source "
+        f"covers the earlier period.")
 
 
 def _fold_routines(groups: dict, name_of, host_of, start_of=None) -> tuple:
