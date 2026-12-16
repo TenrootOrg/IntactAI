@@ -593,7 +593,11 @@ def _driver_rows(g: FusionGraph) -> None:
             sysmon_loads.update((aid, m.group(0).lower()) for aid in _assets_of(e))
         if not m or sysmon_load or not _DRIVER_BAD.search(f"{title} {text}"):
             continue
-        loaded = eid not in _CI_BLOCKED if eid else "block" not in title.lower()
+        # The strongest state any of the episode's events records (the mapper keeps every id
+        # in eid_nums): a block then an audit-mode load of one driver is a load (2026-12-16
+        # review round 5: an attacker blocked once, then switching the policy to audit).
+        ids = {int(x) for x in a.get("eid_nums") or [] if str(x).isdigit()} | ({eid} if eid else set())
+        loaded = bool(ids - _CI_BLOCKED) if ids else "block" not in title.lower()
         for aid in _assets_of(e):
             per.setdefault((aid, m.group(0).lower()), []).append((e, loaded, text))
     for (aid, name), items in sorted(per.items()):
@@ -639,11 +643,23 @@ def _driver_rows(g: FusionGraph) -> None:
 # exfil.zip, 111 translation files of a scanner on a real case). Their home folders hold the
 # live hive and directory database, never a copy. An ISE autosave is script text someone
 # typed, never a program that ran: it keeps its row too.
-_ACTIVITY_FILE = re.compile(r"(?i)\.(?:dmp|mdmp|hdmp|kirbi|ccache|hiv)$|^ntds(?:\.dit)?$"
+# Round 5 (2026-12-16) added what that list missed: a dump archived under the process's name
+# (lsass.zip, lsass_0412.rar), a directory database under any name (*.dit), a BloodHound
+# archive or JSON without a timestamp, the remote-exec tools' own output and batch files
+# (__output, execute.bat), and a directory dump written as text (ad_users.txt, subnets.txt).
+# Not "every file of a rule named for outputs": on a real case that was 12 high rows of a
+# browser's prt_domains.json and a game's ota_groups.json, so a JSON named <x>_users.json
+# without a timestamp stays presence. Only the live hives and the live ntds.dit, directly in
+# their folders, are excluded: config\systemprofile is SYSTEM's profile, where a dump
+# written as SYSTEM lands.
+_ACTIVITY_FILE = re.compile(r"(?i)\.(?:dmp|mdmp|hdmp|kirbi|ccache|hiv|dit)$|^ntds(?:\.dit)?$"
                             r"|^(?:sam|system|security)(?:\.(?:save|sav|bak|hive|dat))?$"
-                            r"|(?:dump|dmp)\.(?:txt|csv|json|log|out|bin)$|(?:19|20)\d{12}")
+                            r"|(?:dump|dmp)\.(?:txt|csv|json|log|out|bin)$|(?:19|20)\d{12}"
+                            r"|^lsass[^.]*$|bloodhound[^\\.]*(?:\.json)?$|^__output|^execute\.bat$"
+                            r"|^(?:[a-z0-9]+[_-])?(?:users|computers|subnets|trusts|groups|domains|dcs|ous|gpos"
+                            r"|spns|admins|domain_admins)\.(?:txt|csv)$")
 _ARCHIVE_EXT = re.compile(r"(?i)\.(?:7z|zip|rar|gz|tar|cab)$")
-_HIVE_HOME = re.compile(r"^\\windows\\(?:system32\\config|ntds)\\")
+_HIVE_HOME = re.compile(r"(?i)^\\windows\\(?:system32\\config|ntds)\\(?:ntds(?:\.dit)?|sam|system|security)$")
 
 
 def _disk_path(p) -> str:
@@ -2597,7 +2613,7 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -
     # parent, and a browser starting an extension's native-messaging helper -- how
     # every such helper launches, 7 of 7 high "phishing" chains on a real case -- is
     # a low row of its own (FIX P11-P13).
-    from .rules_process import _base
+    from .rules_process import _base, _win_path
     for e in g.by_type("process"):
         if _base(e.attrs.get("name") or e.label.split(" (")[0]) not in _CHAIN_CHILDREN:
             continue
@@ -2615,8 +2631,13 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -
             host = _host_label(g, asset[0]) if asset else "?"
             cmd = str(e.attrs.get("cmdline") or "")
             office = _base(par.attrs.get("name") or par.label.split(" (")[0]) in _OFFICE_APPS
-            if not office and _NATIVE_HELPER.search(cmd):
-                helper = cmd.split('""', 1)[1].split('"', 1)[0] if '""' in cmd else e.label
+            helper = cmd.split('""', 1)[1].split('"', 1)[0] if '""' in cmd else e.label
+            # The browser at its installed path and the helper in an administrator-only folder
+            # (where an installer's manifest points); an exact imitation from a user folder, or
+            # a browser NAMED so anywhere, is the chain it looks like (2026-12-16 review round 5).
+            native = (_NATIVE_HELPER.search(cmd) and _ADMIN_ROOT.search(_win_path(par.attrs.get("exe")))
+                      and _ADMIN_ROOT.search(_win_path(helper)))
+            if not office and native:
                 g.add_finding(Finding(
                     id=_fid("chain", e.id),
                     title=f"Browser started an extension's native helper — {_file_name(helper)} on {host}",
@@ -3240,7 +3261,10 @@ def _file_ran_index(g: FusionGraph, by_name: dict | None = None) -> dict:
                     if by_name is not None:
                         # a Prefetch name keeps only the first 29 characters
                         by_name.setdefault((aid, (pf.group(1) if pf else _file_name(wp))[:29]), src)
-                    continue
+                    if pf or wp.startswith("{"):
+                        continue
+                # "~1" in a path is also a folder anyone can NAME so: the full path counts as
+                # itself too, or x~1\adfind.exe that ran read "no execution record" (round 5)
                 ix.setdefault((aid, wp), src)
     return ix
 
@@ -5091,14 +5115,16 @@ _LOGON_OK_EIDS = {4624, 1149, 21, 22, 25}     # accepted logon, RDP auth/session
 @_weighting.pattern("egress_logons")
 def _egress_logons(g: FusionGraph, params: dict | None = None) -> int:
     """A detection of a logon from a public address the identity rules already judged
-    the organisation's own egress (several accounts GOT IN from it on several days; the
-    machine names a client sends are not evidence, rules_identity._public_remote) follows
+    the organisation's own egress (several accounts GOT IN from it on several days over a
+    week or more; the machine names a client sends are not evidence,
+    rules_identity._public_remote) follows
     that verdict: one step down, kept. 2026-12-15: 42 high "External Remote SMB Logon from
     Public IP" rows sat beside a low identity row calling the same address the
     organisation's gateway. Any other address keeps its rating.
 
     The same for a source the identity rules saw RECUR (accepted logons on 3+ days at least
-    two days apart, from several accounts or from one for weeks; not the egress): night n1,
+    two days apart -- a week for RDP/SSH --, from several accounts or from one for weeks; not
+    the egress): night n1,
     2026-12-16, two such addresses kept 5 high rows beside 37 lowered ones of the same shape
     while their own identity rows said medium. A source seen on one day for one account keeps
     its rating and the row says why; an address the identity rules never saw keeps its rating."""

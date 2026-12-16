@@ -34,9 +34,10 @@ def at(hours=0, days=0):
     return (T0 + dt.timedelta(hours=hours, days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def hay(title, cmd, *, host="WS01", ts="2026-03-02T10:00:00Z", level="high", user="LAB\\alice"):
+def hay(title, cmd, *, host="WS01", ts="2026-03-02T10:00:00Z", level="high", user="LAB\\alice",
+        proc="C:\\Windows\\System32\\cmd.exe"):
     return {"Title": title, "Level": level, "Channel": "Sec", "EID": 4688, "Computer": host, "Timestamp": ts,
-            "Details": f"Cmdline: {cmd} ¦ Proc: C:\\Windows\\System32\\cmd.exe ¦ User: {user}",
+            "Details": f"Cmdline: {cmd} ¦ Proc: {proc} ¦ User: {user}",
             "_hostname": host, "_client_id": f"C.{host}"}
 
 
@@ -74,7 +75,8 @@ def row(g, e, severity="high"):
 class ATitleSaysWhatTheCommandShows(unittest.TestCase):
     def test_a_backup_creating_a_copy_is_not_called_a_deletion(self):
         g = fuse({HAY: [hay("Shadow Copies Deletion Using Operating Systems Utilities",
-                            'vssadmin.exe Create Shadow /AutoRetry=15 /For=\\\\?\\Volume{0}\\')]})
+                            'vssadmin.exe Create Shadow /AutoRetry=15 /For=\\\\?\\Volume{0}\\',
+                            proc="C:\\Windows\\System32\\vssadmin.exe")]})
         (f,) = titled(g, "Shadow Copies Deletion")
         self.assertIn("(no deletion in the command)", f.title)
         self.assertEqual("medium", f.severity)
@@ -87,7 +89,8 @@ class ATitleSaysWhatTheCommandShows(unittest.TestCase):
 
     def test_a_log_being_enabled_is_not_called_clearing(self):
         g = fuse({HAY: [hay("Suspicious Eventlog Clearing or Configuration Change Activity",
-                            "wevtutil.exe sl Microsoft-Windows-PrintService/Operational /e:true")]})
+                            "wevtutil.exe sl Microsoft-Windows-PrintService/Operational /e:true",
+                            proc="C:\\Windows\\System32\\wevtutil.exe")]})
         (f,) = titled(g, "Eventlog Clearing")
         self.assertIn("enables a log", f.title)
         self.assertEqual("medium", f.severity)
@@ -175,8 +178,8 @@ class LogonScriptsAndEgress(unittest.TestCase):
         self.assertEqual({"high"}, {f.severity for f in rows})
 
     def _egress_graph(self):
-        logons = [win(u, "SRV1", 4624, 3, ip="203.0.113.50", ws=f"LAP{u}", at=d * 24 * 60)
-                  for d, u in enumerate(("alice", "bob", "carol"))]
+        logons = [win(u, "SRV1", 4624, 3, ip="203.0.113.50", ws=f"LAP{u}", at=d * 4 * 24 * 60)
+                  for d, u in enumerate(("alice", "bob", "carol"))]          # a week: round 5
         g = graph({WIN: logons})
         h = keys.asset_id("C.SRV1")
         return g, h

@@ -96,8 +96,10 @@ class AnEpisodeIsJudgedOnEveryRow(unittest.TestCase):
         self.assertEqual("medium", fs[0].severity)
 
     def test_benign_rows_alone_are_still_lowered_even_when_they_differ(self):
-        g = fuse({HAY: [hit(self.TITLE, self.HELPER.format(ext=c * 32), f"2026-03-01T03:{10 + i}:00Z",
-                            level="medium", rec=i) for i, c in enumerate("abc")]})
+        # the parent the source logged: the browser at its install path (review round 5)
+        chrome = {"EventData": {"ParentImage": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"}}
+        g = fuse({HAY: [dict(hit(self.TITLE, self.HELPER.format(ext=c * 32), f"2026-03-01T03:{10 + i}:00Z",
+                                 level="medium", rec=i), **chrome) for i, c in enumerate("abc")]})
         self.assertEqual([], self._sigma(g))
         self.assertTrue([f for f in g.findings if f.lowered_by], [f.title for f in g.findings])
 

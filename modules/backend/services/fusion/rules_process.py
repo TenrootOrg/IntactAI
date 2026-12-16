@@ -60,7 +60,12 @@ def os_name_tier(name, exe):
     if p.startswith(("\\windows\\winsxs\\", "\\windows\\servicing\\")):
         return "low"                      # component store / servicing stack copy
     if p.endswith(homes):
-        return "medium"                   # a nested Windows tree: container layer, shadow copy, mounted image
+        # A nested Windows tree: container layer, shadow copy, mounted image -- unless it sits
+        # where any user can write (C:\Users\Public\Windows\System32\svchost.exe read medium,
+        # 2026-12-16 review round 5).
+        from .correlate import _DROP_DIR
+        prefix = p[:-len(next(h for h in homes if p.endswith(h)))]
+        return "high" if _DROP_DIR.search(prefix + "\\x") else "medium"
     return "high"
 
 

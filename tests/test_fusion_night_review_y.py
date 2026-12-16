@@ -163,7 +163,8 @@ class ACutCommandProvesNoAbsence(unittest.TestCase):
 
     def test_a_backup_creating_a_copy_is_still_named_for_what_it_does(self):
         g = fuse({EVTX: [_evtx(SHADOW, '"C:\\Windows\\system32\\vssadmin.exe" Create Shadow /AutoRetry=15 '
-                                       '/For=\\\\?\\Volume{0e0e0e0e-1111-2222-3333-444455556666}\\')]})
+                                       '/For=\\\\?\\Volume{0e0e0e0e-1111-2222-3333-444455556666}\\',
+                               NewProcessName="C:\\Windows\\System32\\vssadmin.exe")]})
         self.assertTrue(titled(g, "Lowered by rule claim-shadow-deletion-not-in-command"))
 
     def test_a_create_followed_by_anything_else_is_not_the_harmless_shape(self):
@@ -219,7 +220,8 @@ class ObfuscationBeatsALacksTest(unittest.TestCase):
 
     def test_the_plain_benign_shapes_are_still_lowered(self):
         g = fuse({HAY: [hay("Suspicious Eventlog Clearing or Configuration Change Activity",
-                            "wevtutil.exe sl Microsoft-Windows-PrintService/Operational /e:true")]})
+                            "wevtutil.exe sl Microsoft-Windows-PrintService/Operational /e:true",
+                            proc="C:\\Windows\\System32\\wevtutil.exe")]})
         self.assertTrue(titled(g, "clears nothing"))
 
 
@@ -291,7 +293,7 @@ class WorkstationNamesAreNotEgress(unittest.TestCase):
         self.assertEqual(("high", None), (f.severity, f.lowered_by))
 
     def test_many_accounts_getting_in_on_many_days_is_still_the_egress(self):
-        rows = [win(f"u{i}", "SRV1", 4624, 3, ip="203.0.113.62", ws="GW", at=i * 24 * 60) for i in range(4)]
+        rows = [win(f"u{i}", "SRV1", 4624, 3, ip="203.0.113.62", ws="GW", at=i * 3 * 24 * 60) for i in range(4)]
         g = graph({WIN: rows})
         self.assertIn("203.0.113.62", g.__dict__.get("egress_addresses") or set())
 

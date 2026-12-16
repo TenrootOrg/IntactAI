@@ -245,8 +245,9 @@ def proc(pid, ppid, name, exe, ct, cmd=None, h=1, **extra):
 
 
 class SpawnChains(unittest.TestCase):                                      # P11-P13
-    def _chain(self, parent, child, cmd=None, pct="2026-03-01T08:00:00Z", cct="2026-03-01T08:01:00Z"):
-        g = fuse({PSL: [proc(10, 4, parent, f"C:\\Apps\\{parent}", pct),
+    def _chain(self, parent, child, cmd=None, pct="2026-03-01T08:00:00Z", cct="2026-03-01T08:01:00Z",
+               pdir="C:\\Apps"):
+        g = fuse({PSL: [proc(10, 4, parent, f"{pdir}\\{parent}", pct),
                         proc(20, 10, child, f"C:\\Windows\\System32\\{child}", cct, cmd)]})
         return [f for f in g.findings if f.id.startswith(correlate._fid("chain", "")[:0]) and "→" in f.title
                 or "native helper" in f.title]
@@ -264,10 +265,16 @@ class SpawnChains(unittest.TestCase):                                      # P11
         helper = (r'C:\WINDOWS\system32\cmd.exe /d /s /c ""C:\Program Files\Vendor\host.exe" '
                   r'chrome-extension://abcdefghijklmnopabcdefghijklmnop/" < \\.\pipe\chrome.nativeMessaging.in.0a1b '
                   r'> \\.\pipe\chrome.nativeMessaging.out.0a1b')
-        (f,) = self._chain("chrome.exe", "cmd.exe", helper)
+        (f,) = self._chain("chrome.exe", "cmd.exe", helper, pdir="C:\\Program Files\\Google\\Chrome\\Application")
         self.assertEqual("low", f.severity)
         self.assertIn("host.exe", f.title)
         self.assertEqual([], f.mitre)
+        # review round 5: a browser NAMED so in a user folder, or a helper in one, is the chain
+        (f,) = self._chain("chrome.exe", "cmd.exe", helper, pdir="C:\\Users\\Public")
+        self.assertEqual("high", f.severity)
+        (f,) = self._chain("chrome.exe", "cmd.exe", helper.replace("Program Files\\Vendor", "Users\\Public\\upd"),
+                           pdir="C:\\Program Files\\Google\\Chrome\\Application")
+        self.assertEqual("high", f.severity)
 
 
 def renamed(name, orig, path, sha, h=1, btime="2026-03-01T10:00:00Z"):

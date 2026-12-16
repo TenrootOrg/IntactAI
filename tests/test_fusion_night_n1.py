@@ -191,7 +191,7 @@ class PublicSourceLogons(unittest.TestCase):                              # item
 
     def _g(self):
         from test_fusion_rules_identity import WIN as LOGONS, win, graph
-        logons = ([win(u, "SRV1", 4624, 3, ip="203.0.113.50", ws=f"LAP{u}", at=d * 24 * 60)
+        logons = ([win(u, "SRV1", 4624, 3, ip="203.0.113.50", ws=f"LAP{u}", at=d * 4 * 24 * 60)
                    for d, u in enumerate(("alice", "bob", "carol"))]                    # egress
                   + [win("dave", "SRV1", 4624, 3, ip="198.51.100.20", ws="HOME", at=d * 24 * 60)
                      for d in (0, 3, 9, 20)]                                           # recurring

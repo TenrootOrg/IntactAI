@@ -233,11 +233,43 @@ def service_path_admin_only(details, truncated=None) -> bool:
             and all(re.fullmatch(r"(?a)[-/][a-z0-9_]+", t, re.I) or admin(t) for t in toks[1:]))
 
 
+# PowerShell's own Copy-Item -ToSession helpers, each logged as a script block that only
+# DEFINES the function. "function PSSetFileMetadata {...}" anywhere in a timestomp script, or
+# "; whoami" after the definition, lowered it (2026-12-16 review round 5).
+_PS_HELPER = re.compile(r"(?i)function\s+(?:pstargetsupportsalternatestreams|pssetfilemetadata|psgetfilemetadata"
+                        r"|pscopyfiletoremotesession|pscopytosessionhelper|pscopyfromsessionhelper)\s*\{")
+# What a brace count cannot read the way PowerShell does: comments, here-strings,
+# sub-expressions and ${} names, look-alike quotes.
+_PS_OPAQUE = re.compile(r"#|@[\"']|\$[({]|[\u2018-\u201f]")
+_PS_STRING = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"`]|`.)*\"", re.S)
+
+
+def powershell_helper_definition(details, truncated=None) -> bool:
+    """Details is one "ScriptBlock:" field holding ONE helper definition and nothing else: it
+    starts with the definition and its first "{" closes at the very end, counted with strings
+    left out. Text the count cannot read the way PowerShell does is never the helper."""
+    if truncated:
+        return False
+    k, _, sb = str(details or "").partition(":")
+    sb = sb.strip()
+    m = _PS_HELPER.match(sb)
+    if k.strip().lower() != "scriptblock" or "¦" in sb or not m \
+            or _PS_OPAQUE.search(sb) or _UNREADABLE.search(sb) or _OFFENSIVE.search(sb):
+        return False
+    body, depth = _PS_STRING.sub("''", sb[m.end() - 1:]), 0
+    for i, ch in enumerate(body):
+        depth += (ch == "{") - (ch == "}")
+        if depth == 0:
+            return i == len(body) - 1
+    return False
+
+
 CHECKS = {"same_program": same_program, "installer_of_same_program": installer_of_same_program,
           "local_ip": local_ip, "random_label": random_label,
           "writes_own_settings": writes_own_settings, "no_content": no_content,
           "fixed_pipe_name": fixed_pipe_name, "collection_provenance": collection_provenance,
-          "service_path_admin_only": service_path_admin_only}
+          "service_path_admin_only": service_path_admin_only,
+          "powershell_helper_definition": powershell_helper_definition}
 
 
 def pattern(name):
@@ -354,7 +386,7 @@ def own_text(attrs) -> tuple:
         return str(attrs["command"]), whole
     pd = DET.parse_details(str(attrs.get("details") or ""))
     if str(pd.get("cmdline") or "").strip().lower() not in _NO_VALUE:
-        return str(pd["cmdline"]), whole
+        return str(pd["cmdline"]), whole and not DET.cut_by_delimiter(attrs.get("details"))
     return " ".join(str(pd[k]) for k in ("scriptblock", "payload", "data", "contextinfo")
                     if str(pd.get(k) or "").strip().lower() not in _NO_VALUE), whole
 
@@ -372,10 +404,16 @@ _UNREADABLE = re.compile(r"[%!][^%!\s]*:~|%[a-z_]\w*%|![a-z_]\w*!|(?:^|[&|(])\s*
 # Another offensive technique in view: a rule's name being absent from such a command
 # lowers nothing (2026-12-15 night review 2: token-privilege code beside
 # Invoke-ReflectivePEInjection -PEBytes went "no Mimikatz command", one step down).
+# Hands-on activity chained after the benign text counts too: recon, a download cradle,
+# text run as code, an encoded command (2026-12-16 review round 5: "; whoami /all" or
+# "& powershell -enc ..." appended to the benign example still lowered).
 _OFFENSIVE = re.compile(r"reflectivepe|reflective\w*(?:loader|inject)|pebytes|shellcode|virtualalloc"
                         r"|writeprocessmemory|createremotethread|ntcreatethreadex|queueuserapc"
                         r"|minidumpwritedump|frombase64string|invoke-tokenmanipulation"
-                        r"|impersonateloggedonuser|duplicatetoken|sedebugprivilege", re.I)
+                        r"|impersonateloggedonuser|duplicatetoken|sedebugprivilege"
+                        r"|\bwhoami\b|\bnet1?(?:\.exe)?\s+(?:user|group|localgroup|accounts)\b|\bnltest\b|\bquser\b"
+                        r"|invoke-expression|\biex\b|downloadstring|downloadfile|net\.webclient|invoke-webrequest"
+                        r"|start-bitstransfer|(?<![\w-])[-/](?:e|ec|enc|encodedcommand)\s+[a-z0-9+/=]{16,}", re.I)
 # What cmd and PowerShell drop before running a word: carets, backticks, quotes, and
 # '+' joins of quoted pieces (del^ete, "dele"te, 'de'+'lete').
 _SPLICE = re.compile(r"['\"]\s*\+\s*['\"]")
@@ -399,8 +437,12 @@ def matches(rule: dict, e, art: str | None = None, rows=None) -> bool:
     if rows is not None and _reads_row(w):
         if rows is False:
             return False
+        # A row's own cut verdict, never the example row's: a short folded row inherited
+        # cmd_cut=False from a long whole one and its injected " ¦ Zzz: " went unread
+        # (2026-12-16 review round 5). Rows of an older mapper carry no key: read their own.
         return _matches(w, e, art, e.attrs or {}) \
-            and all(_matches(w, e, art, dict(e.attrs or {}, **r)) for r in rows)
+            and all(_matches(w, e, art, {**(e.attrs or {}), "truncated": None, "cmd_cut": None, **r})
+                    for r in rows)
     return _matches(w, e, art, e.attrs or {})
 
 

@@ -173,7 +173,7 @@ class PublicAddress(unittest.TestCase):
         self.assertNotIn("malicious", f.title.lower())
 
     def test_the_organisations_egress_is_low(self):
-        rows = [win(f"u{i}", "SRV1", 4624, 3, ip="81.2.3.5", ws="GW", at=i * 24 * 60) for i in range(4)]
+        rows = [win(f"u{i}", "SRV1", 4624, 3, ip="81.2.3.5", ws="GW", at=i * 3 * 24 * 60) for i in range(4)]
         f, = found(graph({WIN: rows}), "Successful network logon from a public address 81.2.3.5")
         self.assertEqual(f.severity, "low")
 

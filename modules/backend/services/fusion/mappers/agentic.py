@@ -442,9 +442,12 @@ def _judged_row(r) -> dict:
     pd = DET.parse_details(raw)
     out = {"details": raw[:_EV_DETAILS_CAP], "ev_proc": DET.proc(pd), "ev_cmdline": DET.cmdline(pd),
            "ev_parent": _parent_image(r)}
-    if len(raw) > _EV_DETAILS_CAP:
-        out["truncated"] = True       # a cut script block proves no absence (weighting.own_text)
-        out["cmd_cut"] = DET.cut_by_delimiter(raw)      # read on the whole text, not the cut copy
+    # Both keys on EVERY row: a row without them inherited the example row's verdict when the
+    # catalogue merged it over the episode, and a short injected row read "whole" (2026-12-16
+    # review round 5). A cut script block proves no absence (weighting.own_text); the delimiter
+    # is read on the whole text, not the cut copy.
+    out["truncated"] = len(raw) > _EV_DETAILS_CAP or None
+    out["cmd_cut"] = DET.cut_by_delimiter(raw)
     return out
 
 
@@ -1877,6 +1880,11 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     # row shape keeps one string, not one per hit.
                     _sig = (sys.intern(keys.detail_sig(F.get(r, "Details", "Message", default="")))
                             if anom >= _level_anomaly("medium") else None)
+                    # Every event id of an episode, not only its example row's: a Code
+                    # Integrity block then an audit-mode load of one driver read "blocked"
+                    # (2026-12-16 review round 5; correlate._driver_rows).
+                    _eid = (F.get(r, "EID", "EventID", default=None)
+                            if anom >= _level_anomaly("medium") else None)
                     if agg is None:
                         sigma_agg[akey] = agg = {
                             "n": 1, "first": ts, "last": ts, "anom": anom, "level": level,
@@ -1890,11 +1898,11 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                         }
                         if agg["hits"] is not None:
                             agg["hits"].append((ts, anom, level, None if _from_disk else r,
-                                                loc, _wids, _sig))
+                                                loc, _wids, _sig, _eid))
                     else:
                         if agg["hits"] is not None:
                             agg["hits"].append((ts, anom, level, None if _from_disk else r,
-                                                loc, _wids, _sig))
+                                                loc, _wids, _sig, _eid))
                         agg["n"] += 1
                         if ts and (not agg["first"] or ts < agg["first"]):
                             agg["first"] = ts
@@ -2299,7 +2307,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     "row": top[3] if top[3] is not None else agg["row"], "loc": top[4],
                     "run_id": agg["run_id"], "artifact": agg["artifact"],
                     "wids": wids, "first_wids": first_wids, "variants": _variants(ep),
-                    "sigs": sigs, "rows": _fold_rows(sigs, agg["sig_rows"])}, i))
+                    "sigs": sigs, "rows": _fold_rows(sigs, agg["sig_rows"]),
+                    "eids": sorted({str(h[7]) for h in ep} - {"None"})}, i))
         except Exception as _x:                       # noqa: BLE001 -- one bad item, not the run
             map_skip("Hayabusa/Sigma rule folding", _x)
             continue
@@ -2363,7 +2372,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                       variants=agg.get("variants") or None,
                       detail_sigs=(agg.get("sigs") or [])[:_SIGS_KEPT] or None,
                       detail_sigs_more=len(agg.get("sigs") or []) > _SIGS_KEPT or None,
-                      detail_rows=agg.get("rows"))
+                      detail_rows=agg.get("rows"),
+                      eid_nums=agg.get("eids") if len(agg.get("eids") or []) > 1 else None)
             ev.severity = from_string(str(agg["level"]))   # true SIGMA level
             ev.last_seen = agg["last"]
             ents.append(ev)

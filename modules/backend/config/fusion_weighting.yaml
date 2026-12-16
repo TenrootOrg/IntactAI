@@ -248,7 +248,9 @@ entity_rules:
     when: {type: [event], flags_any: [sigma], attr_words: {title: [suspicious service path]},
            # Windows' own -k groups only: svchost -k <a new group> is how ServiceDll
            # persistence runs, and it was lowered like the stock ones.
-           attr_regex: {details: 'path:\s*(%systemroot%|c:\\windows)\\system32\\svchost\.exe\s+-k\s+(netsvcs|localservice\w*|localsystem\w*|networkservice\w*|dcomlaunch|rpcss|print|wersvcgroup|appmodel|utcsvc|wbiosvcgroup|unistacksvcgroup|swprv|defragsvc|imgsvc|termsvcs|sdrsvc|smbsvcs|camera|wusvcs|appx\w*|gpsvcgroup|appreadiness|icservice|rdxgroup|smphost|secsvcs|clipboardsvcgroup|ngcsvcgroup|kpssvcgroup|autotimesvc|diagnostics|peerdist|bcastdvruserservice)(\s+-p)?\s*($|¦)'}}
+           # Exactly "Svc: <name> ¦ Path: <the shared host and group>": a second "¦ Path:" written
+           # into a service's own path or name read as the stock group (2026-12-16 review round 5).
+           attr_regex: {details: '^svc:[^¦]*¦\s*path:\s*(%systemroot%|c:\\windows)\\system32\\svchost\.exe\s+-k\s+(netsvcs|localservice\w*|localsystem\w*|networkservice\w*|dcomlaunch|rpcss|print|wersvcgroup|appmodel|utcsvc|wbiosvcgroup|unistacksvcgroup|swprv|defragsvc|imgsvc|termsvcs|sdrsvc|smbsvcs|camera|wusvcs|appx\w*|gpsvcgroup|appreadiness|icservice|rdxgroup|smphost|secsvcs|clipboardsvcgroup|ngcsvcgroup|kpssvcgroup|autotimesvc|diagnostics|peerdist|bcastdvruserservice)(\s+-p)?\s*$'}}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
@@ -268,10 +270,12 @@ entity_rules:
          attrs: {title: "Suspicious Service Path", details: 'Svc: x ¦ Path: cmd.exe /c powershell -enc AAA'},
          expect: high}
 
+  # The WHOLE script block is one helper definition (weighting.powershell_helper_definition):
+  # a helper's name in a comment or beside a real timestomp went low (2026-12-16 review round 5).
   - id: remoting-copy-helpers
     reason: "PowerShell's own Copy-Item -ToSession helper functions, run in the remote session -- a file copy, not ADS abuse or timestomping (the copy itself is judged by its own rule)"
     when: {type: [event], flags_any: [sigma], attr_words: {title: [alternate data stream, timestomp]},
-           attr_regex: {details: 'pstargetsupportsalternatestreams|pssetfilemetadata|psgetfilemetadata|pscopyfiletoremotesession|pscopytosessionhelper|pscopyfromsessionhelper'}}
+           check: powershell_helper_definition, args: [details, truncated]}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
@@ -280,28 +284,49 @@ entity_rules:
       - {type: event, flags: [sigma], anomaly: 15,
          attrs: {title: "Powershell Timestomp", details: 'ScriptBlock: function PSSetFileMetadata { ... }'},
          expect: low}
-      # a real timestomp script keeps its severity:
+      # a real timestomp script keeps its severity, also with a helper's name in it:
       - {type: event, flags: [sigma], anomaly: 15,
          attrs: {title: "Powershell Timestomp", details: 'ScriptBlock: $f=Get-Item .\kx.lock; $f.CreationTime=(Get-Item C:\Windows\System32\cmd.exe).CreationTime'},
+         expect: medium}
+      - {type: event, flags: [sigma], anomaly: 15,
+         attrs: {title: "Powershell Timestomp", details: 'ScriptBlock: $f=Get-Item C:\Users\Public\x.exe; $f.CreationTime=''01/01/2015 10:00'' # PSSetFileMetadata'},
+         expect: medium}
+      - {type: event, flags: [sigma], anomaly: 15,
+         attrs: {title: "Powershell Timestomp", details: 'ScriptBlock: function PSSetFileMetadata { ''{'' }; & { $f=Get-Item x.exe; $f.CreationTime=0; ''}'' }'},
          expect: medium}
 
   # Origin 2026-10-18: one workstation of a 69-host hunt kept 737,520 medium rows; 90% were
   # this one launch, tripping four rules at once (stdin redirection, "getsystem" named pipe,
   # cmd stream redirection, Electron child process).
+  # 2026-12-16 review round 5: the shape alone lowered an exact imitation (a helper in
+  # C:\Users\Public, any parent). Now: the WHOLE command (System32 cmd.exe), the logged parent a
+  # Chromium browser installed in Program Files, the helper in an administrator-only folder
+  # (where an installer's manifest points). A per-user helper or browser keeps its rating.
   - id: browser-native-messaging-host
-    reason: "a Chromium browser starting an extension's native-messaging helper -- cmd.exe wired to the browser's own nativeMessaging pipes, how every such helper is launched"
+    reason: "a Chromium browser installed in Program Files starting an extension's native-messaging helper installed in an administrator-only folder -- cmd.exe wired to the browser's own nativeMessaging pipes, how every such helper is launched"
     when: {type: [event], flags_any: [sigma],
-           attr_regex: {details: 'cmdline:\s*\S*cmd\.exe\s+/d\s+/s\s+/c\s+""[^"¦]+\.exe"\s+chrome-extension://[a-p]{32}/(\s+--parent-window=\d+)?"\s*<\s*\\\\\.\\pipe\\chrome\.nativemessaging\.in\.[0-9a-f]+\s*>\s*\\\\\.\\pipe\\chrome\.nativemessaging\.out\.[0-9a-f]+\s*(¦|$)'}}
+           path_regex: {ev_parent: '^c:\\program files(?: \(x86\))?\\[^\\]+(?:\\[^\\]+)*\\(?:chrome|msedge|brave|vivaldi|opera)\.exe$',
+                        ev_proc: '^$|^c:\\windows\\system32\\cmd\.exe$'},
+           command_is: '(?a)(?!.*\.\.)"?(?:c:\\windows\\system32\\)?cmd\.exe"?\s+/d\s+/s\s+/c\s+""c:\\(?:program files(?: \(x86\))?|windows)\\[a-z0-9_ .()-]+(?:\\[a-z0-9_ .()-]+)*\.exe"\s+chrome-extension://[a-p]{32}/(?:\s+--parent-window=\d+)?"\s*<\s*\\\\\.\\pipe\\chrome\.nativemessaging\.in\.[0-9a-f]+\s*>\s*\\\\\.\\pipe\\chrome\.nativemessaging\.out\.[0-9a-f]+'}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 15,
-         attrs: {title: "Susp CmdLine (Possible Meterpreter getsystem)",
+         attrs: {title: "Susp CmdLine (Possible Meterpreter getsystem)", ev_parent: 'C:\Program Files\Google\Chrome\Application\chrome.exe',
                  details: 'Cmdline: C:\WINDOWS\system32\cmd.exe /d /s /c ""C:\Program Files (x86)\ExampleVendor\host.exe" chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba/ --parent-window=0" < \\.\pipe\chrome.nativeMessaging.in.0123456789abcdef > \\.\pipe\chrome.nativeMessaging.out.0123456789abcdef ¦ Proc: C:\Windows\System32\cmd.exe ¦ PID: 13'},
          expect: low}
+      # a per-user helper, an unlogged parent, a browser named so in a user folder: as rated
       - {type: event, flags: [sigma], anomaly: 15,
-         attrs: {title: "Suspicious Electron Application Child Processes",
+         attrs: {title: "Suspicious Electron Application Child Processes", ev_parent: 'C:\Program Files\Google\Chrome\Application\chrome.exe',
                  details: 'Cmdline: C:\WINDOWS\system32\cmd.exe /d /s /c ""C:\Users\a\AppData\Local\Helper\helper.exe" chrome-extension://abcdefghijklmnopabcdefghijklmnop/" < \\.\pipe\chrome.nativeMessaging.in.fedcba9876543210 > \\.\pipe\chrome.nativeMessaging.out.fedcba9876543210'},
-         expect: low}
+         expect: medium}
+      - {type: event, flags: [sigma], anomaly: 15,
+         attrs: {title: "Susp CmdLine (Possible Meterpreter getsystem)",
+                 details: 'Cmdline: C:\WINDOWS\system32\cmd.exe /d /s /c ""C:\Program Files (x86)\ExampleVendor\host.exe" chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba/ --parent-window=0" < \\.\pipe\chrome.nativeMessaging.in.0123456789abcdef > \\.\pipe\chrome.nativeMessaging.out.0123456789abcdef ¦ Proc: C:\Windows\System32\cmd.exe ¦ PID: 13'},
+         expect: medium}
+      - {type: event, flags: [sigma], anomaly: 15,
+         attrs: {title: "Susp CmdLine (Possible Meterpreter getsystem)", ev_parent: 'C:\Users\Public\chrome.exe',
+                 details: 'Cmdline: C:\WINDOWS\system32\cmd.exe /d /s /c ""C:\Program Files (x86)\ExampleVendor\host.exe" chrome-extension://ponmlkjihgfedcbaponmlkjihgfedcba/ --parent-window=0" < \\.\pipe\chrome.nativeMessaging.in.0123456789abcdef > \\.\pipe\chrome.nativeMessaging.out.0123456789abcdef ¦ Proc: C:\Windows\System32\cmd.exe ¦ PID: 13'},
+         expect: medium}
       # the real getsystem pattern keeps its severity:
       - {type: event, flags: [sigma], anomaly: 15,
          attrs: {title: "Susp CmdLine (Possible Meterpreter getsystem)",
@@ -391,31 +416,54 @@ entity_rules:
 
   - id: image-locked-not-replaced
     reason: "Sysmon process tampering of type 'image is locked for access' -- routine; hollowing reads 'image is replaced'"
-    when: {type: [event], flags_any: [sigma], attr_words: {title: [proc tampering], details: [image is locked for access]}}
+    # The Type FIELD, not the phrase anywhere: a folder named "image is locked for access" took
+    # a hollowing ("Image is replaced") to low (2026-12-16 review round 5). A path holds no ':'.
+    when: {type: [event], flags_any: [sigma], attr_words: {title: [proc tampering]},
+           attr_regex: {details: '(?:^|¦)\s*type:\s*image is locked for access\s*(?:¦|$)'}}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 15,
          attrs: {title: "Proc Tampering", details: 'Proc: C:\Windows\System32\wbem\WMIADAP.exe ¦ Type: Image is locked for access'}, expect: low}
       - {type: event, flags: [sigma], anomaly: 15,
          attrs: {title: "Proc Tampering", details: 'Proc: C:\Users\a\x.exe ¦ Type: Image is replaced'}, expect: medium}
+      - {type: event, flags: [sigma], anomaly: 15,
+         attrs: {title: "Proc Tampering", details: 'Type: Image is replaced ¦ Proc: C:\Users\Public\image is locked for access\svc.exe'}, expect: medium}
 
   - id: deletion-rule-on-a-create
     reason: "a rule about a DELETION that fired on a key CREATION -- the event contradicts the rule"
-    when: {type: [event], flags_any: [sigma], attr_words: {title: [deletion], details: ["eventtype: createkey"]}}
+    # The registry row's own first field, not the phrase anywhere: "& echo EventType: CreateKey"
+    # in a command took a shadow-copy deletion to low (2026-12-16 review round 5).
+    when: {type: [event], flags_any: [sigma], attr_words: {title: [deletion]},
+           attr_regex: {details: '^eventtype:\s*createkey\s*(?:¦|$)'}}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "RunMRU Registry Key Deletion - Registry", details: 'EventType: CreateKey ¦ TgtObj: HKU\S-1-5-21-1-500\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU'}, expect: low}
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "RunMRU Registry Key Deletion - Registry", details: 'EventType: DeleteKey ¦ TgtObj: HKU\S-1-5-21-1-500\Software\Microsoft\Windows\CurrentVersion\Explorer\RunMRU'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Shadow Copies Deletion Using Operating Systems Utilities", details: 'Cmdline: vssadmin.exe delete shadows /all /quiet & echo EventType: CreateKey ¦ Proc: C:\Windows\System32\vssadmin.exe'}, expect: high}
 
+  # Windows\Temp is writable by every user, who also picks the GUID folder and the file name:
+  # mimikatz saved as <guid>\dismhost.exe went low (2026-12-16 review round 5). The WHOLE command
+  # is dismhost's own (its program and a session GUID), and a logged parent is the servicing stack.
   - id: os-servicing-helper
-    reason: "the Windows servicing helper started from its own per-run folder under Windows\\Temp -- component installs and updates"
-    when: {type: [event], flags_any: [sigma], attr_regex: {ev_proc: '(?i)\\windows\\temp\\[0-9a-f-]{36}\\dismhost\.exe$'}}
+    reason: "the Windows servicing helper started from its own per-run folder under Windows\\Temp, with only its session GUID, by the servicing stack -- component installs and updates"
+    when: {type: [event], flags_any: [sigma],
+           path_regex: {ev_proc: '^c:\\windows\\temp\\[0-9a-f-]{36}\\dismhost\.exe$',
+                        ev_parent: '^$|^c:\\windows\\(?:system32|syswow64|servicing|winsxs)\\'},
+           command_is: '(?a)"?(?:c:\\windows\\temp\\[0-9a-f-]{36}\\)?dismhost\.exe"?(?:\s+\{[0-9a-f-]{36}\})?'}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [sigma], anomaly: 15,
-         attrs: {title: "WmiPrvSE Spawned A Process", ev_proc: 'C:\Windows\Temp\877306D1-C5B7-46FA-841E-4FBA6346B328\DismHost.exe'}, expect: low}
+         attrs: {title: "WmiPrvSE Spawned A Process", ev_proc: 'C:\Windows\Temp\877306D1-C5B7-46FA-841E-4FBA6346B328\DismHost.exe',
+                 ev_cmdline: 'C:\Windows\Temp\877306D1-C5B7-46FA-841E-4FBA6346B328\DismHost.exe {5BD4BF3A-0A04-4A2D-90B6-5AC0B5A2F04A}'}, expect: low}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "HackTool - Mimikatz Execution", ev_proc: 'C:\Windows\Temp\0f8fad5b-d9cb-469f-a165-70867728950e\dismhost.exe',
+                 ev_cmdline: 'C:\Windows\Temp\0f8fad5b-d9cb-469f-a165-70867728950e\dismhost.exe privilege::debug sekurlsa::logonpasswords exit'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 15,
+         attrs: {title: "WmiPrvSE Spawned A Process", ev_proc: 'C:\Windows\Temp\877306D1-C5B7-46FA-841E-4FBA6346B328\DismHost.exe', ev_parent: 'C:\Users\Public\x.exe',
+                 ev_cmdline: 'C:\Windows\Temp\877306D1-C5B7-46FA-841E-4FBA6346B328\DismHost.exe {5BD4BF3A-0A04-4A2D-90B6-5AC0B5A2F04A}'}, expect: medium}
       - {type: event, flags: [sigma], anomaly: 15,
          attrs: {title: "WmiPrvSE Spawned A Process", ev_proc: 'C:\Windows\Temp\dismhost.exe'}, expect: medium}
 
@@ -442,7 +490,9 @@ entity_rules:
     # The harmless shapes recognised whole (fullmatch), not deletion inferred absent.
     when: {type: [event], flags_any: [sigma, detection],
            attr_words: {title: [delete volume shadow, shadow copies deletion, shadow copy deletion]},
-           command_is: '"?(?:[a-z]:\\(?:[^"&|<>;]*\\)?)?vssadmin(?:\.exe)?"?\s+(?:create\s+shadow|list\s+shadows?)(?:\s+[^&|<>;"''`$()^%]*)?'}
+           # The OS tool, not a copy named so elsewhere (2026-12-16 review round 5).
+           path_regex: {ev_proc: '^$|^c:\\windows\\(?:system32|syswow64)\\vssadmin\.exe$'},
+           command_is: '"?(?:[a-z]:\\windows\\(?:system32|syswow64)\\)?vssadmin(?:\.exe)?"?\s+(?:create\s+shadow|list\s+shadows?)(?:\s+[^&|<>;"''`$()^%]*)?'}
     then: {step_down: true, title_suffix: " (no deletion in the command)"}
     examples:
       - {type: event, flags: [detection, sigma], anomaly: 15,
@@ -523,7 +573,8 @@ entity_rules:
     # nothing" (2026-12-15 night review 2). A second command, a variable or a redirect
     # is not this shape.
     when: {type: [event], flags_any: [sigma, detection], attr_words: {title: [log clear, eventlog clear]},
-           command_is: '"?(?:[a-z]:\\[^"&|<>^%!]*\\)?wevtutil(?:\.exe)?"?\s+(?:sl|set-log)\s+(?:"[^"&|<>^%!]+"|[^\s"&|<>^%!]+)\s+/e(?:nabled)?:true'}
+           path_regex: {ev_proc: '^$|^c:\\windows\\(?:system32|syswow64)\\wevtutil\.exe$'},
+           command_is: '"?(?:[a-z]:\\windows\\(?:system32|syswow64)\\)?wevtutil(?:\.exe)?"?\s+(?:sl|set-log)\s+(?:"[^"&|<>^%!]+"|[^\s"&|<>^%!]+)\s+/e(?:nabled)?:true'}
     then: {step_down: true, title_suffix: " (the command enables a log, it clears nothing)"}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
@@ -623,7 +674,9 @@ entity_rules:
   - id: claim-adfind-word-without-adfind-switch
     reason: "the rule is named for a renamed AdFind; on a process-creation row it matched only a word of AdFind's query vocabulary, and the whole command is a program with bare words and quoted names -- no -sc shortcut, no -f filter, no AdFind query"
     when: {type: [event], flags_any: [sigma], attr_regex: {title: '^renamed adfind execution$', eid_num: '^4688$'},
-           command_is: '(?a)(?:"[a-z]:\\[^"&|<>^%!]+\.exe"|[a-z]:\\[^"\s&|<>^%!]+\.exe)(?:\s+(?:[a-z0-9_]+|"[a-z0-9_ .-]*"))*'}
+           # The program in an administrator-only folder; a quoted "-sc" is still a switch (Windows
+           # strips the quotes) (2026-12-16 review round 5).
+           command_is: '(?a)(?!.*\.\.)(?:"[a-z]:\\(?:program files(?: \(x86\))?|windows)\\[^"&|<>^%!]+\.exe"|[a-z]:\\(?:program files(?: \(x86\))?|windows)\\[^"\s&|<>^%!]+\.exe)(?:\s+(?:[a-z0-9_]+|"(?![-/])[a-z0-9_ .-]*"))*'}
     then: {step_down: true, title_suffix: " (an AdFind word, no AdFind switch in the command)"}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
@@ -636,6 +689,10 @@ entity_rules:
          attrs: {title: "Renamed AdFind Execution", eid_num: 4688, ev_cmdline: 'C:\Users\Public\a.exe -sc trustdmp x.exe'}, expect: high}
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Renamed AdFind Execution", eid_num: 1, ev_cmdline: '"C:\Program Files\Agent\CLI.exe" setVariable DomainList ""'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Renamed AdFind Execution", eid_num: 4688, ev_cmdline: '"C:\Program Files\Agent\CLI.exe" "-sc" "trustdmp"'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Renamed AdFind Execution", eid_num: 4688, ev_cmdline: '"C:\Program Files\..\Users\Public\a.exe" setVariable x'}, expect: high}
 
   # The key exported or saved is named by the command's own operand: not SAM, SECURITY or
   # SYSTEM (or anything under SYSTEM), so the rule's "\system" matched the output file.

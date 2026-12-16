@@ -280,6 +280,7 @@ def _brute_one(g, asset, src, ls) -> bool:
 
 
 _RECUR_ONE_ACCOUNT_DAYS = 14         # one account from one public source: weeks, not a dwell
+_EGRESS_MIN_DAYS = 7                 # first to last session from an egress / interactive source
 
 
 def _public_remote(g, logs, skip: set) -> None:
@@ -300,7 +301,13 @@ def _public_remote(g, logs, skip: set) -> None:
         # (three names, one account, minutes apart was "the egress"), and failures are
         # anyone's (two failed guesses made a lone success look like many users). Several
         # names stay context in the summary, never a reason to lower.
-        egress = len({l.acct.id for l in oks}) >= 3 and len({t.date() for t in _points(oks)}) >= 3
+        # 2026-12-16 review round 5: three valid credentials (a stealer log, a phishing batch)
+        # on three dates within 24 h made "the egress" and stepped RDP rows down. A gateway is
+        # used for a week or more.
+        ok_pts = _points(oks)
+        span = ok_pts[-1] - ok_pts[0] if ok_pts else timedelta(0)
+        egress = len({l.acct.id for l in oks}) >= 3 and len({t.date() for t in ok_pts}) >= 3 \
+            and span >= timedelta(days=_EGRESS_MIN_DAYS)
         if egress:                  # the weighting pattern egress_logons follows this verdict
             g.__dict__.setdefault("egress_addresses", set()).add(ip)
         interactive = any(l.lt == 10 or l.ssh for l in oks)
@@ -311,11 +318,12 @@ def _public_remote(g, logs, skip: set) -> None:
         # Recurring is not dwell time: one account's 24 h session over three dates, or one
         # attacker back on three days of a week, kept no high row (2026-12-16 review round
         # 4). Three dates two days apart or more, and several accounts or one for weeks.
-        ok_pts = _points(oks)
+        # An interactive (RDP/SSH) source needs the egress span too (round 5: two accounts'
+        # RDP over two days stepped down).
         ok_days = len({t.date() for t in ok_pts})
-        span = ok_pts[-1] - ok_pts[0] if ok_pts else timedelta(0)
         recurring = ok_days >= 3 and span >= timedelta(days=2) and (
-            len({l.acct.id for l in oks}) >= 2 or span >= timedelta(days=_RECUR_ONE_ACCOUNT_DAYS))
+            len({l.acct.id for l in oks}) >= 2 or span >= timedelta(days=_RECUR_ONE_ACCOUNT_DAYS)) \
+            and (not interactive or span >= timedelta(days=_EGRESS_MIN_DAYS))
         g.__dict__.setdefault("public_sources", {})[ip] = (
             "egress" if egress else "new" if new else "recurring" if recurring else None, ok_days)
         sev = "low" if egress else "high" if interactive and new else "medium"
