@@ -93,10 +93,15 @@ _args_is_gzip() {
 _args_arm_exit_cleanup() {
     [[ -n "${_ARGS_EXIT_ARMED:-}" ]] && return 0
     _ARGS_EXIT_ARMED=1
+    _ARGS_EXIT_PID="$BASHPID"
     _ARGS_PREV_EXIT="$(trap -p EXIT)"
     trap '_args_on_exit' EXIT
 }
 _args_on_exit() {
+    # Only in the shell that armed it: a subshell that chains "the previous trap" sees this one
+    # (trap -p inside $( ) shows the parent's) and deleted the dependency bundle
+    # mid-install (2026-12-16, lib/deps.sh _bundle_list_arm_exit).
+    [[ "$BASHPID" == "${_ARGS_EXIT_PID:-}" ]] || return 0
     if (( ${#INTACT_UNWRAP_DIRS[@]} > 0 )); then
         rm -rf -- "${INTACT_UNWRAP_DIRS[@]}" 2>/dev/null || true
     fi

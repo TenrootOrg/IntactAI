@@ -528,10 +528,12 @@ ensure_module_credentials() {
 _cred_arm_exit_blank() {
     [[ -n "${_CRED_EXIT_ARMED:-}" ]] && return 0
     _CRED_EXIT_ARMED=1
+    _CRED_EXIT_PID="$BASHPID"
     _CRED_PREV_EXIT="$(trap -p EXIT)"
     trap '_cred_on_exit' EXIT
 }
 _cred_on_exit() {
+    [[ "$BASHPID" == "${_CRED_EXIT_PID:-}" ]] || return 0   # only the shell that armed it
     blank_config_passwords >/dev/null 2>&1 || true
     if [[ -n "${_CRED_PREV_EXIT:-}" ]]; then
         eval "set -- ${_CRED_PREV_EXIT#trap -- }"

@@ -350,13 +350,8 @@ _apt_install_from_bundle() {
     # Belt-and-suspenders against that same leftover: an EXIT trap fires even
     # if this function (or something it calls) exits non-zero or the script
     # is killed mid-install, which a plain cleanup-at-the-end block would not
-    # cover. Chained, not set: a bare `trap ... EXIT` here replaced the one
-    # parse_install_args sets to delete the multi-GB unwrap (lib/args.sh).
-    if [[ -z "${_BUNDLE_LIST_EXIT_ARMED:-}" ]]; then
-        _BUNDLE_LIST_EXIT_ARMED=1
-        _BUNDLE_LIST_PREV_EXIT="$(trap -p EXIT)"
-        trap '_bundle_list_on_exit' EXIT
-    fi
+    # cover.
+    _bundle_list_arm_exit
 
     # Same guard install_dependencies()/install_docker_online() already use
     # before touching apt -- missing here meant a freshly-booted VM (exactly
@@ -394,7 +389,23 @@ _apt_install_from_bundle() {
     return 0
 }
 
+# Chained, not set: a bare `trap ... EXIT` replaced the one parse_install_args
+# sets to delete the multi-GB unwrap (lib/args.sh). Armed in the installer's own
+# shell: armed inside $( ), `trap -p` there shows the PARENT's traps, the chain
+# ran the parent's cleanup when the subshell ended and deleted the extracted
+# bundle mid-install (no ubuntu-version marker, 2026-12-16). So every handler
+# runs only in the shell that armed it, and callers that capture
+# _apt_install_from_bundle arm this one first.
+_bundle_list_arm_exit() {
+    # Once per install: a subshell inherits the flag and never re-arms, or its
+    # "previous trap" would be this one and it would call itself without end.
+    [[ -n "${_BUNDLE_LIST_EXIT_ARMED:-}" ]] && return 0
+    _BUNDLE_LIST_EXIT_ARMED="$BASHPID"
+    _BUNDLE_LIST_PREV_EXIT="$(trap -p EXIT)"
+    trap '_bundle_list_on_exit' EXIT
+}
 _bundle_list_on_exit() {
+    [[ "$BASHPID" == "${_BUNDLE_LIST_EXIT_ARMED:-}" ]] || return 0   # only the shell that armed it
     rm -f "$_INTACT_BUNDLE_APT_LIST"
     if [[ -n "${_BUNDLE_LIST_PREV_EXIT:-}" ]]; then
         eval "set -- ${_BUNDLE_LIST_PREV_EXIT#trap -- }"
@@ -456,6 +467,7 @@ install_dependencies_from_package() {
     # error for the end-of-install report. Word splitting on $missing is the intent.
     # shellcheck disable=SC2086
     local rc=0
+    _bundle_list_arm_exit                 # here, not inside the $( ) below
     out="$(_apt_install_from_bundle "$bundle_dir" $missing 2>&1)" || rc=$?
     printf '%s\n' "$out" >> "$LOG_FILE"
     if (( rc != 0 )); then
