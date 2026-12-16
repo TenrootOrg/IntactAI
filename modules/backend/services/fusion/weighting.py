@@ -329,16 +329,14 @@ _NO_VALUE = ("", "null", "-", "n/a", "none")
 
 
 def _cut_by_delimiter(attrs) -> bool:
-    """The command may end where the attacker's text says. A Hayabusa row's command is read
-    back out of its display Details ("Cmdline: <cmd> ¦ Proc: ..."), which does not escape
-    the " ¦ " delimiter: `<benign> ¦ Zzz: & <payload>` reads as the benign part, a second
-    "Cmdline:" replaces it (2026-12-16; the "¦ ParentProc:" trap of night review 2). Whole
-    only when Details names no field twice and Proc follows the command at once."""
-    raw = str(attrs.get("details") or "")
-    if not raw.lower().startswith("cmdline:"):
-        return False
-    keys = [t.split(":", 1)[0].strip().lower() for t in raw.split(" ¦ ")]
-    return len(keys) != len(set(keys)) or (len(keys) > 1 and keys[1] != "proc")
+    """The command may end where the attacker's text says (mappers.details.cut_by_delimiter;
+    the "¦ ParentProc:" trap of night review 2). The mapper reads that on the whole Details
+    when it cuts Details for display (cmd_cut); a cut Details without that verdict proves
+    nothing -- padding past the cut hid the injected field (2026-12-16 review round 4)."""
+    from .mappers import details as DET
+    if attrs.get("cmd_cut") is not None:
+        return bool(attrs["cmd_cut"])
+    return bool(attrs.get("truncated")) or DET.cut_by_delimiter(attrs.get("details"))
 
 
 def own_text(attrs) -> tuple:

@@ -35,7 +35,7 @@ from test_fusion_membership import detector_made, unreachable  # noqa: E402
 
 MFT = "DetectRaptor.Windows.Detection.MFT"
 AMC = "DetectRaptor.Windows.Detection.Amcache"
-PF = "DetectRaptor.Windows.Detection.Prefetch"
+PF = "Windows.Timeline.Prefetch"
 CI = "Microsoft-Windows-CodeIntegrity/Operational"
 
 
@@ -47,6 +47,14 @@ def mft(rule, crit, path, h=1, day=1):
 def amc(rule, crit, path, h=1, day=1):
     return {"EntryPath": path, "EntryName": path.rsplit("\\", 1)[-1], "KeyMTime": at(day, 11),
             "Detection": {"Name": rule, "Criticality": crit}, **host(h)}
+
+
+def pf(path, h=1, day=2):
+    """Windows.Timeline.Prefetch's real columns (review round 4): the .pf file is the source, and
+    the program's name alone -- Prefetch records no folder."""
+    exe = path.rsplit("\\", 1)[-1].upper()
+    return {"event_time": at(day, 12), "parser": "Prefetch", "file_name": exe,
+            "source": f"C:\\Windows\\Prefetch\\{exe}-1A2B3C4D.pf", "prefetch_count": 2, **host(h)}
 
 
 def rows_of(g, e_ids):
@@ -64,7 +72,7 @@ class ToolRecords(unittest.TestCase):                                     # item
 
     def test_the_same_tool_with_a_prefetch_record_is_high(self):
         g = fuse({AMC: [amc("Enumeration Tools", "High", r"c:\users\a1\downloads\adscan.exe")],
-                  PF: [amc("Enumeration Tools", "High", r"c:\users\a1\downloads\adscan.exe", day=2)]}, window=WIN)
+                  PF: [pf(r"c:\users\a1\downloads\adscan.exe")]}, window=WIN)
         rows = titled(g, "Enumeration Tools")
         self.assertTrue(rows)
         self.assertEqual([("high", None)] * len(rows), [(f.severity, f.lowered_by) for f in rows])
@@ -83,7 +91,7 @@ class ToolRecords(unittest.TestCase):                                     # item
         rows = [amc("VPN Client", "Medium", r"c:\program files\helper\helper.exe", h=h, day=d)
                 for h in range(1, 13) for d in (1, 2, 3)]
         rows.append(amc("Enumeration Tools", "High", r"c:\users\a1\downloads\adscan.exe", h=13))
-        g = fuse({AMC: rows, PF: [amc("Enumeration Tools", "High", r"c:\users\a1\downloads\adscan.exe", h=13, day=2)]},
+        g = fuse({AMC: rows, PF: [pf(r"c:\users\a1\downloads\adscan.exe", h=13)]},
                  window=WIN)
         (fleet,) = titled(g, "VPN Client")
         self.assertIn("on 12 hosts", fleet.title)
@@ -123,7 +131,7 @@ class FilesOnDisk(unittest.TestCase):                                     # item
 
     def test_a_file_on_disk_that_prefetch_shows_ran_gets_its_row(self):
         g = fuse({MFT: [mft("Credential Theft", "High", r"C:\Users\Public\dumper.exe")],
-                  PF: [amc("Credential Theft", "High", r"c:\users\public\dumper.exe")]}, window=WIN)
+                  PF: [pf(r"c:\users\public\dumper.exe")]}, window=WIN)
         (e,) = [e for e in g.by_type("event") if "mft_detection" in e.flags]
         self.assertNotIn("presence_only", e.flags)
         (f,) = [f for f in g.findings if e.id in f.entity_ids]

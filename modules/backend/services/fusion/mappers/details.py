@@ -38,6 +38,18 @@ def parse_details(s) -> dict:
     return out
 
 
+def cut_by_delimiter(raw) -> bool:
+    """Whether a "Cmdline: <cmd> ¦ Proc: ..." Details may end the command where the attacker's
+    text says: " ¦ " is not escaped, so `<benign> ¦ Zzz: & <payload>` parses as the benign part
+    (2026-12-16). Whole only when no field is named twice and Proc follows the command at once.
+    Read it on the WHOLE text: the mapper cuts Details for display (weighting.own_text)."""
+    raw = str(raw or "")
+    if not raw.lower().startswith("cmdline:"):
+        return False
+    keys = [t.split(":", 1)[0].strip().lower() for t in raw.split(_DELIM)]
+    return len(keys) != len(set(keys)) or (len(keys) > 1 and keys[1] != "proc")
+
+
 def _intish(v):
     try:
         return str(int(str(v).strip()))

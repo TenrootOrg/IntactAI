@@ -444,6 +444,7 @@ def _judged_row(r) -> dict:
            "ev_parent": _parent_image(r)}
     if len(raw) > _EV_DETAILS_CAP:
         out["truncated"] = True       # a cut script block proves no absence (weighting.own_text)
+        out["cmd_cut"] = DET.cut_by_delimiter(raw)      # read on the whole text, not the cut copy
     return out
 
 
@@ -2177,6 +2178,9 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                      # Content for the catalogue, the content rules and
                                      # the baseline, read like a Hayabusa row (FIX D2).
                                      details=_det_txt or None, truncated=_det_cut or None,
+                                     # whether the command is whole, read on the WHOLE text
+                                     cmd_cut=(DET.cut_by_delimiter(_det_full)
+                                              if len(_det_full) > _EV_DETAILS_CAP else None),
                                      ev_cmdline=DET.cmdline(_det_pd), ev_proc=DET.proc(_det_pd),
                                      ev_parent=_parent_image(r) if _evlog else None,
                                      # PROMOTE ONLY WHAT THE RULE SET STANDS BEHIND.
@@ -2347,6 +2351,8 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                       eid_num=F.get(r, "EID", "EventID", default=None),
                       details=raw_details[:_EV_DETAILS_CAP],
                       truncated=len(raw_details) > _EV_DETAILS_CAP or None,     # weighting.own_text
+                      cmd_cut=(DET.cut_by_delimiter(raw_details)                # on the WHOLE text
+                               if len(raw_details) > _EV_DETAILS_CAP else None),
                       ev_cmdline=DET.cmdline(pd), ev_proc=DET.proc(pd),
                       ev_pid=DET.pid(pd), ev_parentpid=DET.parentpid(pd), ev_parent=_parent_image(r),
                       ev_user=(f"{_edom}\\{_eusr}" if _edom and _eusr else _eusr),

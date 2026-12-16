@@ -279,6 +279,9 @@ def _brute_one(g, asset, src, ls) -> bool:
     return True
 
 
+_RECUR_ONE_ACCOUNT_DAYS = 14         # one account from one public source: weeks, not a dwell
+
+
 def _public_remote(g, logs, skip: set) -> None:
     """Successful network/RDP/SSH logon whose source is a public address (T1133/T1078).
     An address the spray/brute-force rows already report is not repeated here."""
@@ -305,9 +308,16 @@ def _public_remote(g, logs, skip: set) -> None:
         # What egress_logons tells a logon detection from this source (night n1, 2026-12-16):
         # two addresses this row called medium, one account each for weeks, kept 5 high SIGMA
         # rows beside 37 lowered ones of the same shape.
-        ok_days = len({t.date() for t in _points(oks)})
+        # Recurring is not dwell time: one account's 24 h session over three dates, or one
+        # attacker back on three days of a week, kept no high row (2026-12-16 review round
+        # 4). Three dates two days apart or more, and several accounts or one for weeks.
+        ok_pts = _points(oks)
+        ok_days = len({t.date() for t in ok_pts})
+        span = ok_pts[-1] - ok_pts[0] if ok_pts else timedelta(0)
+        recurring = ok_days >= 3 and span >= timedelta(days=2) and (
+            len({l.acct.id for l in oks}) >= 2 or span >= timedelta(days=_RECUR_ONE_ACCOUNT_DAYS))
         g.__dict__.setdefault("public_sources", {})[ip] = (
-            "egress" if egress else "new" if new else "recurring" if ok_days >= 3 else None, ok_days)
+            "egress" if egress else "new" if new else "recurring" if recurring else None, ok_days)
         sev = "low" if egress else "high" if interactive and new else "medium"
         kinds = "/".join(sorted({"RDP" if l.lt == 10 else "SSH" if l.ssh else "network" for l in oks}))
         hosts = sorted({l.host for l in oks})

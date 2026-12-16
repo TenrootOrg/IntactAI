@@ -623,7 +623,7 @@ entity_rules:
   - id: claim-adfind-word-without-adfind-switch
     reason: "the rule is named for a renamed AdFind; on a process-creation row it matched only a word of AdFind's query vocabulary, and the whole command is a program with bare words and quoted names -- no -sc shortcut, no -f filter, no AdFind query"
     when: {type: [event], flags_any: [sigma], attr_regex: {title: '^renamed adfind execution$', eid_num: '^4688$'},
-           command_is: '(?a)"?[a-z]:\\[^"&|<>^%!]+\.exe"?(?:\s+(?:[a-z0-9_]+|"[a-z0-9_ .-]*"))*'}
+           command_is: '(?a)(?:"[a-z]:\\[^"&|<>^%!]+\.exe"|[a-z]:\\[^"\s&|<>^%!]+\.exe)(?:\s+(?:[a-z0-9_]+|"[a-z0-9_ .-]*"))*'}
     then: {step_down: true, title_suffix: " (an AdFind word, no AdFind switch in the command)"}
     examples:
       - {type: event, flags: [sigma], anomaly: 30,
@@ -631,6 +631,9 @@ entity_rules:
          expect: medium, expect_title: "Renamed AdFind Execution (an AdFind word, no AdFind switch in the command)"}
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Renamed AdFind Execution", eid_num: 4688, ev_cmdline: 'C:\Users\Public\a.exe -sc domainlist'}, expect: high}
+      # an unquoted program is one token: it must not run to a later word ending in .exe
+      - {type: event, flags: [sigma], anomaly: 30,
+         attrs: {title: "Renamed AdFind Execution", eid_num: 4688, ev_cmdline: 'C:\Users\Public\a.exe -sc trustdmp x.exe'}, expect: high}
       - {type: event, flags: [sigma], anomaly: 30,
          attrs: {title: "Renamed AdFind Execution", eid_num: 1, ev_cmdline: '"C:\Program Files\Agent\CLI.exe" setVariable DomainList ""'}, expect: high}
 

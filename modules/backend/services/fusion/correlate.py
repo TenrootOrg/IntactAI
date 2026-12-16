@@ -561,7 +561,14 @@ def _lowered_rows(g: FusionGraph) -> None:
 # SIGMA rows of the block, both high, and no row about the driver.
 _DRIVER_FILE = re.compile(r"(?i)[^\\/\s]+\.sys\b")
 _DRIVER_BAD = re.compile(r"(?i)revoked|vulnerable|\bblock|did not meet|violated")
-_DRIVER_LOADED = re.compile(r"(?i)\bis loaded\b|\bloaded into\b|allowed to load")
+# Blocked or loaded is read from the event id, never from the message: Velociraptor renders
+# the message in the endpoint's language, and a German "geladen" made a revoked driver that
+# LOADED read "blocked", stepped down (2026-12-16 review round 4). Code Integrity's blocks:
+# 3004 unverifiable hash, 3023 revoked driver, 3033/3063 signing level / shared sections not
+# met, 3036 revoked certificate, 3077 policy, 3104 protected process. Any other id (3001,
+# 3021/3022 loaded, 3076/3034/3064 audit-only) or Sysmon 6 means it loaded. With no id, only
+# "block" in the rule's title says blocked.
+_CI_BLOCKED = {3004, 3023, 3033, 3036, 3063, 3077, 3104}
 
 
 def _driver_rows(g: FusionGraph) -> None:
@@ -570,22 +577,28 @@ def _driver_rows(g: FusionGraph) -> None:
     are stepped down to the same medium, saying why; they keep their events, so the driver
     row holds the same records."""
     per: dict = {}
+    sysmon_loads: set = set()           # (host, driver) a Sysmon 6 driver load names
     for e in g.by_type("event"):
         a = e.attrs or {}
         title = str(a.get("title") or e.label)
-        if "context" in e.flags or not ("codeintegrity" in str(a.get("channel") or "").lower()
+        chan = str(a.get("channel") or "").lower()
+        eid = int(a["eid_num"]) if str(a.get("eid_num") or "").isdigit() else None
+        sysmon_load = eid == 6 and "sysmon" in chan
+        if "context" in e.flags or not (sysmon_load or "codeintegrity" in chan
                                         or "codeintegrity" in title.lower().replace(" ", "")):
             continue
         text = str(a.get("details") or a.get("message") or "")
         m = _DRIVER_FILE.search(text)
-        if not m or not _DRIVER_BAD.search(f"{title} {text}"):
+        if m and sysmon_load:
+            sysmon_loads.update((aid, m.group(0).lower()) for aid in _assets_of(e))
+        if not m or sysmon_load or not _DRIVER_BAD.search(f"{title} {text}"):
             continue
-        loaded = bool(_DRIVER_LOADED.search(text)) and "block" not in title.lower()
+        loaded = eid not in _CI_BLOCKED if eid else "block" not in title.lower()
         for aid in _assets_of(e):
             per.setdefault((aid, m.group(0).lower()), []).append((e, loaded, text))
     for (aid, name), items in sorted(per.items()):
         evs = [e for e, _, _ in items]
-        loaded = any(l for _, l, _ in items)
+        loaded = any(l for _, l, _ in items) or (aid, name) in sysmon_loads
         host = _host_label(g, aid)
         first, last = _ep_bounds(evs)
         rules = sorted({str((e.attrs or {}).get("title") or e.label) for e in evs})
@@ -617,6 +630,43 @@ def _driver_rows(g: FusionGraph) -> None:
                            "says what to check).")
 
 
+# What activity LEFT on disk, unlike a tool on disk (QA TASK-12666): a memory dump, a Kerberos
+# ticket, a copied ntds.dit or SAM/SYSTEM/SECURITY hive, a dump written as text, a collector's
+# timestamped output (yyyymmddhhmmss in the name) -- also inside an archive named so. These get
+# their row (2026-12-16 review round 4: lsass.dmp, a .kirbi and collector zips were
+# presence-only, in no row). Any other file a rule named -- a program, a tool's own data, a
+# rule file, an archive named for a tool -- stays presence (a clean fixture's Procdump.zip and
+# exfil.zip, 111 translation files of a scanner on a real case). Their home folders hold the
+# live hive and directory database, never a copy. An ISE autosave is script text someone
+# typed, never a program that ran: it keeps its row too.
+_ACTIVITY_FILE = re.compile(r"(?i)\.(?:dmp|mdmp|hdmp|kirbi|ccache|hiv)$|^ntds(?:\.dit)?$"
+                            r"|^(?:sam|system|security)(?:\.(?:save|sav|bak|hive|dat))?$"
+                            r"|(?:dump|dmp)\.(?:txt|csv|json|log|out|bin)$|(?:19|20)\d{12}")
+_ARCHIVE_EXT = re.compile(r"(?i)\.(?:7z|zip|rar|gz|tar|cab)$")
+_HIVE_HOME = re.compile(r"^\\windows\\(?:system32\\config|ntds)\\")
+
+
+def _disk_path(p) -> str:
+    return re.sub(r"^\\\\[.?]\\", "", str(p or ""))
+
+
+def _only_present(e) -> bool:
+    """A file on disk whose row needs a record that it ran (TASK-12666): not an ISE autosave,
+    not what activity left."""
+    from .rules_process import _win_path
+    a = e.attrs or {}
+    wp = _win_path(_disk_path(a.get("path")))
+    left = _ACTIVITY_FILE.search(_ARCHIVE_EXT.sub("", _file_name(wp))) and not _HIVE_HOME.match(wp)
+    return bool(a.get("on_disk")) and "autosave" not in str(a.get("artifact") or "").lower() and not left
+
+
+def _file_sig(e) -> str:
+    """A file a row names, for baseline matching: its full path, and its hash when known."""
+    from .rules_process import _win_path
+    a = e.attrs or {}
+    return f"{_win_path(_disk_path(a.get('path')))}|{str(a.get('full_hash') or '').lower()}"
+
+
 def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
     """Every medium+ detection reaches a row, or is exempt by name (night n1, 2026-12-16). The
     mapper keeps a file the MFT name rules matched, and an execution record (Amcache, Prefetch,
@@ -628,6 +678,8 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
                    UserAssist, BAM) shows it ran -- gets NO row: QA TASK-12666, "a tool on disk
                    is not activity, so it has no place on the Timeline or in the report". It is
                    flagged `presence_only`, so the membership invariant exempts it by name.
+                   What activity left (a dump, a ticket, a collector's output: _only_present)
+                   and an ISE autosave get their row like a file shown to run.
       fleet        the same file name under the same rule on most hosts on several days (the
                    fleet-routine thresholds): one row per rule, lowered one step.
       files        a file shown to run: one row per (host, rule), named like every on-disk row.
@@ -645,19 +697,36 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
     if not quiet:
         return
     base_titles = set((baseline or {}).get("finding_titles") or [])
-    ran_ix = {k: v for k, v in _file_ran_index(g).items()
-              if v in ("process list", "event log") or any(r in v for r in _RUN_RECORDS)}
+    base_files = _baseline_sigs({"sigma_sigs": (baseline or {}).get("file_sigs")})
+    by_name: dict = {}
+    ran_ix = _file_ran_index(g, by_name)
+
+    def runs(v):
+        return v in ("process list", "event log") or any(r in v for r in _RUN_RECORDS)
 
     def path(e):
-        return re.sub(r"^\\\\[.?]\\", "", str((e.attrs or {}).get("path") or ""))
+        return _disk_path((e.attrs or {}).get("path"))
+
+    def ran_at(a, p):
+        """What shows the file at p ran on host a: a record of its full path, else one that
+        names only a program of this name (Prefetch, a per-user UserAssist folder, an 8.3
+        path) -- said so, never passed off as the path."""
+        v = ran_ix.get((a, _win_path(p)))
+        if v and runs(v):
+            return v
+        v = by_name.get((a, _file_name(_win_path(p))[:29]))
+        return f"{v}, same name; folder not recorded" if v and runs(v) else None
 
     def ran_names(a, evs):
-        return {_file_name(path(e)).lower(): ran_ix[(a, _win_path(path(e)))]
-                for e in evs if (a, _win_path(path(e))) in ran_ix}
+        return {_file_name(path(e)).lower(): r for e in evs if (r := ran_at(a, path(e)))}
 
-    def add(f):
+    def add(f, evs):
         g.add_finding(f)
-        if f.title.rsplit(" on ", 1)[0] in base_titles:
+        # The same rule on the same file (full path, hash when known) as on the clean
+        # baseline; never rule + file name alone: an attacker names the file (2026-12-16
+        # review round 4, procdump.exe from C:\\Users\\Public lowered by the admin's copy).
+        t = f.title.rsplit(" on ", 1)[0]
+        if t in base_titles and base_files.get(t) and {_file_sig(e) for e in evs} <= base_files[t]:
             _lower_for_baseline(f)
 
     def common(evs):
@@ -670,13 +739,12 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
     per: dict = {}
     for e in quiet:
         a_ = e.attrs or {}
-        if a_.get("on_disk"):
-            if not any((a, _win_path(path(e))) in ran_ix for a in _assets_of(e)):
-                if "presence_only" not in e.flags:
-                    e.flags.append("presence_only")
-                continue
-            if "presence_only" in e.flags:          # a run record arrived since the last fuse
-                e.flags.remove("presence_only")
+        if _only_present(e) and not any(ran_at(a, path(e)) for a in _assets_of(e)):
+            if "presence_only" not in e.flags:
+                e.flags.append("presence_only")
+            continue
+        if "presence_only" in e.flags:          # a run record arrived since the last fuse
+            e.flags.remove("presence_only")
         key = str(a_.get("title") or a_.get("detection") or e.label)
         for a in _assets_of(e) or ["?"]:
             per.setdefault((a, key), []).append(e)
@@ -764,7 +832,7 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
                      f"days ({', '.join(_host_label(g, a) for a in hs[:10])}{' and more' if len(hs) > 10 else ''}): "
                      f"a deployed or everyday program more likely than {len(hs)} intrusions; confirm it is "
                      f"yours. Lowered from {top}."),
-            asset_ids=hs, kind="cross_host", **common(evs)))
+            asset_ids=hs, kind="cross_host", **common(evs)), evs)
 
     for (a, key), evs in sorted(per.items()):
         evs.sort(key=lambda e: e.first_seen or "9999")
@@ -772,7 +840,7 @@ def _quiet_detections(g: FusionGraph, *, baseline=None) -> None:
         title, summary, parts, ran = described(key, evs, host, ran_names(a, evs))
         s, by, why = rated(evs, sev.LEVELS[max(sev.rank(e.severity) for e in evs)], ran)
         add(Finding(id=_fid("quiet", a, key), title=title, severity=s, lowered_by=by, confidence="medium",
-                    summary=summary + why, asset_ids=[a], kind="single", parts=parts, **common(evs)))
+                    summary=summary + why, asset_ids=[a], kind="single", parts=parts, **common(evs)), evs)
 
 
 def _legacy_aliases(g: FusionGraph, parts_of: dict) -> None:
@@ -1055,11 +1123,15 @@ def baseline_fingerprint(g: FusionGraph) -> dict:
     # A title with any row of unknown content keeps title-only matching (no sigs).
     sigma_sigs = sorted(x for x in sigs if x.rpartition(_SIG_SEP)[0] not in partial)
     finding_titles = sorted({f.title.rsplit(" on ", 1)[0] for f in g.findings})
+    # the files each row named (_quiet_detections lowers a row only for the same files)
+    file_sigs = sorted({f"{f.title.rsplit(' on ', 1)[0]}{_SIG_SEP}{_file_sig(e)}" for f in g.findings
+                        for e in (g.entities.get(i) for i in f.entity_ids or [])
+                        if e is not None and e.type == "event" and (e.attrs or {}).get("path")})
     svc_paths = sorted({(e.attrs.get("binary") or "").lower()
                         for e in g.by_type("service") if e.attrs.get("binary")})
     assets = list(g.by_type("asset"))
     return {"sigma_titles": sorted(sigma_titles), "sigma_sigs": sigma_sigs,
-            "finding_titles": finding_titles, "service_paths": svc_paths,
+            "finding_titles": finding_titles, "file_sigs": file_sigs, "service_paths": svc_paths,
             "host_role": assets[0].label if assets else "?"}
 
 
@@ -3117,12 +3189,31 @@ def _execution_records(g: FusionGraph, asset_id, names: set) -> dict:
     return out
 
 
-def _file_ran_index(g: FusionGraph) -> dict:
+# KnownFolder GUIDs UserAssist writes for a fixed folder. A per-user one (Downloads, Desktop)
+# leaves the user unknown, so that record gives only the program's name.
+_KNOWN_FOLDERS = {"{6d809377-6af0-444b-8957-a3773f02200e}": "\\program files",
+                  "{905e63b6-c1bf-494e-b29c-65b732d3d21a}": "\\program files",
+                  "{7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e}": "\\program files (x86)",
+                  "{1ac14e77-02e7-4e5d-b744-2eb1ae5198b7}": "\\windows\\system32",
+                  "{d65231b0-b2f1-4857-a4ce-a8e7c6ea7d27}": "\\windows\\syswow64",
+                  "{f38bf404-1d43-42f2-9305-67de0b28fc23}": "\\windows",
+                  "{62ab5d82-fdc1-4dc3-a9dd-070d1d495d97}": "\\programdata",
+                  "{dfdf76a2-c82a-4d63-906a-5644ac457385}": "\\users\\public"}
+_PF_FILE = re.compile(r"^(.+)-[0-9a-f]{8}\.pf$")
+_SHORT_DIR = re.compile(r"~\d")
+
+
+def _file_ran_index(g: FusionGraph, by_name: dict | None = None) -> dict:
     """{(asset, path): what shows that file RAN}, by full path, never by base name (a
     renamed cmd.exe called svchost.exe "ran" because the real svchost.exe was in the
     process list) nor by hash (a copy of cmd.exe has cmd.exe's hash, and cmd.exe runs).
     A row whose acting process (ev_proc) is the file counts too (Sysmon/4688 process
-    starts, a file it wrote)."""
+    starts, a file it wrote).
+
+    A record that does not give the full path -- Prefetch (NAME.EXE-HASH.pf), a UserAssist
+    path under a per-user KnownFolder GUID, an 8.3 short path (C:\\PROGRA~3\\x.exe) -- goes
+    to `by_name` {(asset, program name): what}, when the caller passes it: matched with
+    full paths, each left the tool it ran presence-only (2026-12-16 review round 4)."""
     from .rules_process import _win_path
     ix: dict = {}
     for e in g.entities.values():
@@ -3138,8 +3229,19 @@ def _file_ran_index(g: FusionGraph) -> dict:
             continue
         for aid in _assets_of(e) or []:
             for p in paths:
-                if p:
-                    ix.setdefault((aid, _win_path(p)), src)
+                if not p:
+                    continue
+                wp = _win_path(p)
+                guid, _, rest = wp.partition("\\")
+                if guid in _KNOWN_FOLDERS:
+                    wp = f"{_KNOWN_FOLDERS[guid]}\\{rest}"
+                pf = _PF_FILE.match(_file_name(wp))
+                if pf or wp.startswith("{") or _SHORT_DIR.search(wp):
+                    if by_name is not None:
+                        # a Prefetch name keeps only the first 29 characters
+                        by_name.setdefault((aid, (pf.group(1) if pf else _file_name(wp))[:29]), src)
+                    continue
+                ix.setdefault((aid, wp), src)
     return ix
 
 
@@ -4995,11 +5097,11 @@ def _egress_logons(g: FusionGraph, params: dict | None = None) -> int:
     Public IP" rows sat beside a low identity row calling the same address the
     organisation's gateway. Any other address keeps its rating.
 
-    The same for a source the identity rules saw RECUR (accepted logons on 3+ days, not
-    the egress): night n1, 2026-12-16, two such addresses kept 5 high rows beside 37 lowered
-    ones of the same shape while their own identity rows said medium. A source seen on one
-    day for one account keeps its rating and the row says why; an address the identity rules
-    never saw keeps its rating."""
+    The same for a source the identity rules saw RECUR (accepted logons on 3+ days at least
+    two days apart, from several accounts or from one for weeks; not the egress): night n1,
+    2026-12-16, two such addresses kept 5 high rows beside 37 lowered ones of the same shape
+    while their own identity rows said medium. A source seen on one day for one account keeps
+    its rating and the row says why; an address the identity rules never saw keeps its rating."""
     egress = g.__dict__.get("egress_addresses") or set()
     seen = g.__dict__.get("public_sources") or {}
     if not egress and not seen:
