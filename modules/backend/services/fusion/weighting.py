@@ -197,10 +197,47 @@ def collection_provenance(parent) -> bool:
     return bool(_AGENT_BIN.match(p) or _AGENT_TOOL.match(p))
 
 
+# What the "Suspicious Service Path" rule fires on besides a spelling: a shell, script host
+# or LOLBin named in the path, or 50+ base64-like characters (its own selection list).
+_SVC_STRONG = re.compile(r"powershell|cmd\.exe|csc\.exe|mshta\.exe|regsvr32\.exe|rundll32\.exe|wscript\.exe"
+                         r"|cscript\.exe|msiexec\.exe|certutil\.exe|bitsadmin\.exe|[a-z0-9/+=]{50}", re.I)
+# Folders only an administrator can write: the driver store, System32\drivers, Program
+# Files, the Default profile. ASCII names only (no look-alike letters, no "..").
+_ADMIN_DIR = re.compile(r"(?a)c:\\(?:windows\\system32\\(?:driverstore\\filerepository|drivers)"
+                        r"|program files(?: \(x86\))?|users\\default)(?:\\[a-z0-9_ (){}-]+(?:\.[a-z0-9_ (){}-]+)*)+\\?")
+_TOKEN = re.compile(r'"([^"]*)"|(\S+)')
+
+
+def service_path_admin_only(details, truncated=None) -> bool:
+    """A 7045 row ("Svc: <name> ¦ Path: <ImagePath>") whose program -- quoted, or one
+    unbroken token -- is an .exe in an administrator-only folder, every other token a
+    switch or a path in such a folder, and nothing the rule flags for itself. The rule
+    fires on "%SystemRoot%" and "appdata" anywhere; the driver store spelled that way, or
+    Program Files given the Default profile, has nothing a user can plant. A second "¦"
+    (one written into a service name) reads as another field: never matched; nor is a
+    path cut for display (an argument past the cut is unread)."""
+    if truncated:
+        return False
+    parts = str(details or "").split("¦")
+    if len(parts) != 2 or not parts[0].strip().lower().startswith("svc:") \
+            or not parts[1].strip().lower().startswith("path:"):
+        return False
+    image = parts[1].strip()[5:].strip()
+    if not image or _SVC_STRONG.search(image):
+        return False
+    toks = [q or b for q, b in _TOKEN.findall(image)]
+
+    def admin(t):
+        return bool(_ADMIN_DIR.fullmatch(norm_path(t)))
+    return (admin(toks[0]) and norm_path(toks[0]).endswith(".exe")
+            and all(re.fullmatch(r"(?a)[-/][a-z0-9_]+", t, re.I) or admin(t) for t in toks[1:]))
+
+
 CHECKS = {"same_program": same_program, "installer_of_same_program": installer_of_same_program,
           "local_ip": local_ip, "random_label": random_label,
           "writes_own_settings": writes_own_settings, "no_content": no_content,
-          "fixed_pipe_name": fixed_pipe_name, "collection_provenance": collection_provenance}
+          "fixed_pipe_name": fixed_pipe_name, "collection_provenance": collection_provenance,
+          "service_path_admin_only": service_path_admin_only}
 
 
 def pattern(name):
@@ -291,6 +328,19 @@ _COMMAND_KEYS = frozenset(("command_lacks", "command_shows", "command_is", "comm
 _NO_VALUE = ("", "null", "-", "n/a", "none")
 
 
+def _cut_by_delimiter(attrs) -> bool:
+    """The command may end where the attacker's text says. A Hayabusa row's command is read
+    back out of its display Details ("Cmdline: <cmd> ¦ Proc: ..."), which does not escape
+    the " ¦ " delimiter: `<benign> ¦ Zzz: & <payload>` reads as the benign part, a second
+    "Cmdline:" replaces it (2026-12-16; the "¦ ParentProc:" trap of night review 2). Whole
+    only when Details names no field twice and Proc follows the command at once."""
+    raw = str(attrs.get("details") or "")
+    if not raw.lower().startswith("cmdline:"):
+        return False
+    keys = [t.split(":", 1)[0].strip().lower() for t in raw.split(" ¦ ")]
+    return len(keys) != len(set(keys)) or (len(keys) > 1 and keys[1] != "proc")
+
+
 def own_text(attrs) -> tuple:
     """(the command the row itself recorded, whether that text is whole). Its command
     line (the mappers keep it uncut), a PowerShell history line, else what a PowerShell
@@ -301,7 +351,7 @@ def own_text(attrs) -> tuple:
     from .mappers import details as DET
     whole = not attrs.get("truncated")
     if str(attrs.get("ev_cmdline") or "").strip().lower() not in _NO_VALUE:
-        return str(attrs["ev_cmdline"]), True
+        return str(attrs["ev_cmdline"]), not _cut_by_delimiter(attrs)
     if str(attrs.get("command") or "").strip().lower() not in _NO_VALUE:
         return str(attrs["command"]), whole
     pd = DET.parse_details(str(attrs.get("details") or ""))

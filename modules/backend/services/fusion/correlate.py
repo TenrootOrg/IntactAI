@@ -510,6 +510,16 @@ def _attach_duplicates(g: FusionGraph) -> None:
             row_of[t].duplicate_ids.append(d)
 
 
+def _rule_lowered(e):
+    """The lowered_by of a row built from a detection a weighting rule stepped down but
+    kept at medium+ (the claim-* rules): the row says by what and from what, as the
+    "Lowered by rule" rows do for those taken below medium."""
+    w = (e.attrs or {}).get("weighting") or {}
+    if w.get("from") and sev.rank(w["from"]) > sev.rank(e.severity):
+        return {"rule": w.get("rule"), "from": w["from"], "reason": w.get("reason") or ""}
+    return None
+
+
 def _lowered_rows(g: FusionGraph) -> None:
     """One low row per rule that lowered detections below medium, so what a rule
     explained away is one click away instead of gone (the "lowered" flag, set at
@@ -2557,7 +2567,7 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -
                         f"{(' (' + ', '.join(chans) + ')') if chans else ''}.",
                 entity_ids=[e.id for e in evs], asset_ids=[asset_id],
                 sources=top.sources, evidence=list(top.evidence), mitre=[],
-                ts=first, kind="single", occ_count=n, occ_latest=latest))
+                ts=first, kind="single", occ_count=n, occ_latest=latest, lowered_by=_rule_lowered(top)))
             _sigma_rows.add(_sid)
             # the same rule about the same objects on the clean baseline: lowered
             # (never a critical), never dropped
@@ -4147,7 +4157,7 @@ def _lone_medium_detections(g: FusionGraph, *, baseline=None, window=None) -> No
                 # detections of a big case in no finding (2026-12-15); the panel shows the first 200.
                 entity_ids=[e.id for e in evs], asset_ids=[asset_id],
                 sources=top.sources, evidence=list(top.evidence), mitre=[],
-                ts=first, kind="single", occ_count=n, occ_latest=latest))
+                ts=first, kind="single", occ_count=n, occ_latest=latest, lowered_by=_rule_lowered(top)))
             if _in_baseline(title, evs, base_titles, base_sigs):
                 _lower_for_baseline(g.findings[-1])
 
@@ -4366,8 +4376,14 @@ def _coordinated_activity(g: FusionGraph, *, window=None, baseline=None) -> None
         # A straggler 87 minutes after a same-second high cluster made the whole burst
         # medium (the attack fixture, once baseline matching by object let it in).
         _gap = datetime.timedelta(seconds=COORD_HIGH_SPAN_SECONDS)
+        # A member a claim rule stepped down (its trigger shown inert), or another rule on
+        # that same record, is listed, never judged: a WebDAV fetch ten minutes after a
+        # high detection stretched that core past its hour and made the burst medium
+        # (2026-12-16, a 69-host case).
+        inert = {w for e in evs if _rule_lowered(e) for w in _recs(e)}
         core = [(t, e) for e in evs for t in [keys.to_utc_dt(e.first_seen)]
-                if t and bisect.bisect_left(hot, t - _gap) < bisect.bisect_right(hot, t + _gap)]
+                if t and not inert.intersection(_recs(e))
+                and bisect.bisect_left(hot, t - _gap) < bisect.bisect_right(hot, t + _gap)]
         tight = bool(core) and (max(core, key=lambda x: x[0])[0] - min(core, key=lambda x: x[0])[0]
                                 ).total_seconds() <= COORD_HIGH_SPAN_SECONDS
         burst_sev = ("high" if hot and tight and len({w for _, e in core for w in _recs(e)}) >= 2

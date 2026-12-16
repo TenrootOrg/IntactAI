@@ -178,7 +178,9 @@ SVC_SEC = "Service Installed By Unusual Client - Security"
 
 def svc_rows(h, day, name="AgentUpd", build=None, second=0, rec0=0):
     b = build or 21300 + day
-    path = rf"%SystemRoot%\system32\Drivers\Agent\{b}-{name}Service.exe"
+    # Windows\Temp, which anyone can write: System32\Drivers spelled %SystemRoot% is an
+    # inert trigger the catalogue lowers one step (claim-service-path-is-admin-folder)
+    path = rf"%SystemRoot%\Temp\Agent\{b}-{name}Service.exe"
     return [hay(SVC, at(day, 10, 0, second), f"Svc: {name} ¦ Path: {path}", h=h, rec=rec0 + h * 100 + day,
                 eid=7045, channel="System"),
             hay(SVC_SEC, at(day, 10, 0, second), f"Svc: {name} ¦ Path: {path} ¦ User: WS{h:02d}$ ¦ "
