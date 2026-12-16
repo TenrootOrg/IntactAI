@@ -9,10 +9,10 @@
 #
 # Sidecars (<module>_<sidecar>) move only when their main module's own release
 # moves them. Values stay quoted: '9.4' unquoted would load as a float.
-elk: '9.5.7'
+elk: '9.6.0'
 iris: v2.4.29
 plaso: '20261027'
-portainer: '2.45.4'
+portainer: '2.45.5'
 timesketch: '20261014'
 velociraptor: '0.77.4'
 # Kept for older releases' packages and upgrade bookkeeping only: a release no
