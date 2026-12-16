@@ -124,6 +124,7 @@ class Card(unittest.TestCase):
             self.skipTest("no node on this host")
         js = r"""
 const fs=require("fs"); const src=fs.readFileSync(process.argv[1],"utf8");
+var document={documentElement:{getAttribute:()=>null}};   // the page reads the Read-only flag (G-063)
 eval(src.match(/const ID_VERDICTS=\[.*?\];/s)[0].replace("const ","var ")); eval(src.match(/function idVerdictSel\(cid,it\)\{[\s\S]*?\n\}/)[0]);
 const esc=s=>String(s), jsa=s=>String(s);
 console.log(JSON.stringify([idVerdictSel("c1",{key:"k",verdict:"compromised"}), idVerdictSel("c1",{key:"k"})]));"""
@@ -142,6 +143,7 @@ console.log(JSON.stringify([idVerdictSel("c1",{key:"k",verdict:"compromised"}), 
             self.skipTest("no node on this host")
         js = r"""
 const fs=require("fs"); const src=fs.readFileSync(process.argv[1],"utf8");
+var document={documentElement:{getAttribute:()=>null}};   // the page reads the Read-only flag (G-063)
 for (const n of ["_entHosts","_hostPeople","_idDecision","_riskWhy","_vchip","_hostStatusSelect","_hostStatusTags"]) eval(src.match(new RegExp("function "+n+"\\([^)]*\\)\\{[\\s\\S]*?\\n\\}"))[0]);
 const esc=s=>String(s), jsa=s=>String(s);
 eval(src.match(/const HOST_STATUS_LABEL=\{.*?\};/)[0].replace("const ", "var "));   // the host-status helpers read it

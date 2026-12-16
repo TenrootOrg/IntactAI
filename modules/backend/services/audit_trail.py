@@ -28,6 +28,7 @@ CATEGORIES = {
     "case": "Cases", "dashboard": "Workflows",
     "velociraptor": "Collection", "velociraptor_offline": "Collection", "blueprints": "Collection",
     "scheduler": "Collection", "agentic": "Collection", "agentic_cli": "Collection", "client": "Collection",
+    "nextron": "Collection",
     "memory": "Memory", "aws": "Cloud", "azure": "Cloud", "timesketch": "Timeline", "uploads": "Uploads",
 }
 

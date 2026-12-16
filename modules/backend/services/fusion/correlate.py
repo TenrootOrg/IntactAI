@@ -664,7 +664,7 @@ def _driver_rows(g: FusionGraph) -> None:
         ids = {e.id for e in evs}
         for f in g.findings:
             if f.severity == "high" and not f.lowered_by and f.entity_ids and set(f.entity_ids) <= ids:
-                _step_down(f, "driver-blocked", "Code Integrity blocked the driver; it did not load",
+                _lower_by_counterweight(f, "driver-blocked", "Code Integrity blocked the driver; it did not load",
                            f"Code Integrity blocked {name}, so it did not load (the driver's own row "
                            "says what to check).")
 
@@ -5209,7 +5209,7 @@ def in_window(ts, window) -> bool:
 
 # ------------------------------------------- logon scripts, egress, remote-access tools
 
-def _step_down(f, rule: str, reason: str, sentence: str) -> None:
+def _lower_by_counterweight(f, rule: str, reason: str, sentence: str) -> None:
     """One level down (never below low), stamped, the row kept: a counterweight lowers."""
     f.severity, f.lowered_by = sev.lowered(f.severity, sev.LEVELS[max(1, sev.rank(f.severity) - 1)],
                                            rule, reason)
@@ -5314,7 +5314,7 @@ def _logon_script(g: FusionGraph, params: dict | None = None) -> int:
             continue
         k = sorted(ks)[0]
         s, nh, nd = f"{k[0].upper()}\\{k[1]}", len(hosts[k]), len(days[k])
-        _step_down(f, "logon-script", f"the domain logon script {s} on {nh} hosts over {nd} days",
+        _lower_by_counterweight(f, "logon-script", f"the domain logon script {s} on {nh} hosts over {nd} days",
                    f"{s} runs from this domain's logon-script share, by the same command, on {nh} "
                    f"hosts on {nd} days, from the start of their logs: the domain's own logon script.")
         n += 1
@@ -5378,13 +5378,13 @@ def _egress_logons(g: FusionGraph, params: dict | None = None) -> int:
         if not evs or not all(eids(e) <= _LOGON_OK_EIDS for e in evs):
             continue
         if ips <= egress:
-            _step_down(f, "organisation-egress", "the source is the organisation's own egress (identity rules)",
+            _lower_by_counterweight(f, "organisation-egress", "the source is the organisation's own egress (identity rules)",
                        f"{', '.join(sorted(ips))} is the organisation's own egress by the identity rules "
                        "(several accounts got in from it on several days); the exposure "
                        "-- logons accepted from the internet -- is still worth a look.")
         elif ips <= egress | recurring:
             days = max(seen[ip][1] for ip in ips if ip in recurring)
-            _step_down(f, "known-public-source", "the identity rules saw accounts log on from this "
+            _lower_by_counterweight(f, "known-public-source", "the identity rules saw accounts log on from this "
                        "public source on several days",
                        f"{', '.join(sorted(ips))}: accounts got in from it on {days} days by the identity "
                        "rules -- a recurring source, not a first appearance; the exposure -- logons "

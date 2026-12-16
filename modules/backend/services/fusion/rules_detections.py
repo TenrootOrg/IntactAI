@@ -188,20 +188,29 @@ def _known_var(m):
     return m.group(0) if v is None else _q(v)
 
 
+def _char_list(m):
+    cs = [_chr(x.strip()) for x in m.group(1).split(",")]
+    return "(" + ",".join(cs) + ")" if all(cs) else m.group(0)
+
+
+def _indexed(m):
+    p = _pick(_val(m.group(1)), m.group(2))
+    return _list(p) if p else m.group(0)
+
+
 # PowerShell's string building, each rewritten to the literal it yields (repeated until
 # nothing changes): [char] codes, indexing a known value, '+' joins, -f reorders, -join.
 _PS_STEPS = (
     (re.compile(r"(?i)\[char\]\s*\(?\s*(0x[0-9a-f]+|\d+)\s*\)?"), lambda m: _chr(m.group(1)) or m.group(0)),
     (re.compile(r"(?i)\[char\[\]\]\s*\(\s*((?:0x[0-9a-f]+|\d+)(?:\s*,\s*(?:0x[0-9a-f]+|\d+))*)\s*\)"),
-     lambda m: (lambda cs: "(" + ",".join(cs) + ")" if all(cs) else m.group(0))(
-         [_chr(x.strip()) for x in m.group(1).split(",")])),
+     _char_list),
     (re.compile(r"(?i)\$(env:[\w()]+|shellid|pshome|verbosepreference)(?:\.tostring\(\))?(?=\s*\[)"), _known_var),
     (re.compile(r"(?i)\[string\]\s*\$(verbosepreference)\b"), _known_var),
     (re.compile(r"(?i)\(\s*(?:get-variable|gv|get-childitem|gci|dir|ls|get-item|gi)\s+['\"]?(?:variable:)?"
                 r"\*?mdr\*['\"]?\s*\)\.name"), lambda m: _q("MaximumDriveCount")),
     (re.compile(rf"\(\s*({_LIT})\s*\)(?=\s*\[)"), lambda m: m.group(1)),
     (re.compile(rf"({_LIT})\s*\[\s*(-?\d+(?:\s*(?:,|\.\.)\s*-?\d+)*)\s*\]"),
-     lambda m: (lambda p: _list(p) if p else m.group(0))(_pick(_val(m.group(1)), m.group(2)))),
+     _indexed),
     (re.compile(rf"({_LIT})\s*\+\s*({_LIT})"), lambda m: _q(_val(m.group(1)) + _val(m.group(2)))),
     (re.compile(rf"\(\s*({_LITS})\s*\)\s*\+\s*({_LIT})"),
      lambda m: "(" + m.group(1) + "," + m.group(2) + ")"),

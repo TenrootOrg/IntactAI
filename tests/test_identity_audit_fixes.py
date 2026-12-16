@@ -189,6 +189,7 @@ class Page(unittest.TestCase):
             self.skipTest("no node on this host")
         js = r"""
 const fs=require("fs"); const src=fs.readFileSync(process.argv[1],"utf8");
+var document={documentElement:{getAttribute:()=>null}};   // the page reads the Read-only flag (G-063)
 eval(src.match(/function idCard\(cid,it,dm\)\{[\s\S]*?\n\}/)[0]);
 eval(src.match(/const ID_VERDICTS=\[.*?\];/s)[0].replace("const ","var ")); eval(src.match(/function idVerdictSel\(cid,it\)\{[\s\S]*?\n\}/)[0]); eval(src.match(/function _idDecision\(it\)\{[\s\S]*?\n\}/)[0]); eval(src.match(/function _hostRow\(label\)\{[^\n]*\}/)[0]);
 const esc=s=>String(s).replace(/[<>&"]/g,""), jsa=s=>String(s); window={_idExpand:{k:true},_riskData:{rows:[{host:"WS1",severity:"high",risk_score:70}]}};

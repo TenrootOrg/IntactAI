@@ -56,14 +56,14 @@ state() { python3 -c "import json,sys; d=json.load(open('$STATE')); print(d.get(
 
 echo "seed_volweb_admin locks VolWeb's built-in accounts:"
 export STATE="$FAKE/state1.json"
-read_config() { echo "tenroot"; }
+module_admin_user() { echo "tenroot"; }   # where the seeder reads the name since 2026-11-30
 seed_volweb_admin >/dev/null || fail "seeder exited non-zero"
 [[ "$(state admin)" == "[False, None, True]" ]] && ok "admin is inactive with no usable password" || fail "admin still usable: $(state admin)"
 [[ "$(state user)" == "[False, None, False]" ]] && ok "user is inactive with no usable password" || fail "user still usable: $(state user)"
 [[ "$(state tenroot)" == "[True, 'S3cret-!\$\"x', True]" ]] && ok "Intact's admin is an active superuser with the stored password" || fail "tenroot wrong: $(state tenroot)"
 
 export STATE="$FAKE/state2.json"
-read_config() { echo "admin"; }
+module_admin_user() { echo "admin"; }   # where the seeder reads the name since 2026-11-30
 seed_volweb_admin >/dev/null || fail "seeder exited non-zero"
 [[ "$(state admin)" == "[True, 'S3cret-!\$\"x', True]" ]] && ok "a configured id of 'admin' is kept active" || fail "configured admin locked: $(state admin)"
 [[ "$(state user)" == "[False, None, False]" ]] && ok "user is still locked when the id is 'admin'" || fail "user still usable: $(state user)"

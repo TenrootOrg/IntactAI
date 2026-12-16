@@ -490,4 +490,16 @@ test_apply_passwords_is_root_only() {
     assert_eq "$(_config_password_raw timesketch password)" "New1Sketch2x!"
 }
 
+# GitHub's Ubuntu 24.04 runners block unprivileged user namespaces (AppArmor), so `unshare -r`
+# cannot give these tests the root the script insists on there; they run on a dev box or an
+# appliance. Skipped by name, so a silent pass is never mistaken for a run.
+if ! unshare -r true 2>/dev/null; then
+    while IFS= read -r fn; do
+        if declare -f "$fn" | grep -qE '(^|[^[:alnum:]_])_apply([^[:alnum:]_]|$)'; then
+            unset -f "$fn"
+            echo "SKIP $fn: no user namespaces here (unshare -r)"
+        fi
+    done < <(declare -F | awk '{print $3}' | grep '^test_')
+fi
+
 run_all_tests

@@ -847,7 +847,17 @@ check_ready() {
     # Newer than Intact's own Velociraptor would be a downgrade: the older server
     # may not read the newer datastore. Stops here, before anything changed.
     local intact_velo
-    intact_velo="$(python3 -c 'import sys,yaml; print(((yaml.safe_load(open(sys.argv[1])) or {}).get("versions") or {}).get("velociraptor") or "")' "$CFG" 2>/dev/null)"
+    # Versions left config.yaml on 2026-11-30: the box's own record first, then the release
+    # pins, then an old config.yaml's versions block. Read from config.yaml alone it came back
+    # empty, and a newer risx server was migrated onto an older one (CI, 2026-12-16).
+    intact_velo="$(python3 -c '
+import os, sys, yaml
+def get(p, block):
+    if not os.path.exists(p): return ""
+    d = yaml.safe_load(open(p)) or {}
+    return str(((d.get("versions") or {}) if block else d).get("velociraptor") or "")
+print(get(sys.argv[1], False) or get(sys.argv[2], False) or get(sys.argv[3], True))' \
+        "$ROOT/data/state/versions.yaml" "$ROOT/versions.yaml" "$CFG" 2>/dev/null)"
     if [[ -n "$ID_VER" && -n "$intact_velo" && "$ID_VER" != "$intact_velo" \
           && "$(printf '%s\n' "$intact_velo" "$ID_VER" | sort -V | tail -1)" == "$ID_VER" ]]; then
         die "risx runs Velociraptor $ID_VER, newer than Intact's $intact_velo: its datastore may not be readable by the older server — use an Intact release with Velociraptor $ID_VER or newer"

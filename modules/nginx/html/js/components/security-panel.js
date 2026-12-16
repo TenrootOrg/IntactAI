@@ -321,7 +321,7 @@
           if (this.from) p.set('since', new Date(this.from).toISOString());
           if (this.to) p.set('until', new Date(this.to).toISOString());
         } else if (PERIODS[this.period]) {
-          p.set('since', new Date(Date.now() - PERIODS[this.period] * 86400000).toISOString());
+          p.set('since', new Date(Date.now() - PERIODS[this.period] * 86400000).toISOString());  // local-clock-ok: a days-wide filter window, not a duration shown as running time
         }
         for (const k of ['user', 'category', 'result', 'q']) if (this[k]) p.set(k, this[k].trim());
         for (const [k, v] of Object.entries(extra || {})) p.set(k, v);

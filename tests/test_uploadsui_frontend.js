@@ -20,7 +20,16 @@ function fakeEl(id) {
 }
 
 function loadUploader(blockResult) {
-  let last = null;
+  let last = null, lastXhr = null;
+  // The one-request path (every page but the upgrade package): its XHR and the pre-check fetch.
+  class FakeXHR {
+    constructor() { this.upload = {}; this.headers = {}; this.sent = null; this.aborted = false; lastXhr = this; }
+    open(method, url) { this.url = url; }
+    setRequestHeader(k, v) { this.headers[k] = v; }
+    send(body) { this.sent = body; }
+    abort() { this.aborted = true; if (this.onabort) this.onabort(); }
+  }
+  const fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
   class FakeUpload {
     constructor(file, opts) { this.opts = opts; this.url = ''; this.aborted = null; last = this; }
     findPreviousUploads() { return Promise.resolve([]); }
@@ -29,10 +38,11 @@ function loadUploader(blockResult) {
   }
   const win = { ActiveCase: { blockIfSystem: async () => blockResult, get: () => 'c1' } };
   const ctx = { tus: { Upload: FakeUpload }, window: win, document: { getElementById: () => null }, console: { log() {}, error() {} },
-                location: {} };
+                location: {}, crypto: require('crypto').webcrypto,   // a browser always has it; node 18 has no global
+                XMLHttpRequest: FakeXHR, fetch };
   const names = Object.keys(ctx);
   new Function(...names, read('js/upload.js'))(...names.map(n => ctx[n]));
-  return { TusUploader: win.TusUploader, lastUpload: () => last };
+  return { TusUploader: win.TusUploader, lastUpload: () => last, lastXhr: () => lastXhr };
 }
 
 const tick = () => new Promise(r => setTimeout(r, 0));
@@ -46,11 +56,11 @@ const tick = () => new Promise(r => setTimeout(r, 0));
     await tick();
     assert.strictEqual(cancelled, 1, 'a blocked upload must fire onCancel');
   }
-  // 2. registered as soon as tusd gives the url; Stop aborts and fires onCancel
+  // 2. tus (the upgrade package only): registered as soon as tusd gives the url; Stop aborts and fires onCancel
   {
     const { TusUploader, lastUpload } = loadUploader(false);
     let cancelled = 0;
-    new TusUploader({ purpose: 'memory', onCancel: () => cancelled++ }).upload({ name: 'a.raw' });
+    new TusUploader({ purpose: 'upgrade_package', onCancel: () => cancelled++ }).upload({ name: 'a.tar' });
     await tick();
     const up = lastUpload();
     up.url = 'https://x/api/uploads/abc123';
@@ -60,6 +70,24 @@ const tick = () => new Promise(r => setTimeout(r, 0));
     assert.strictEqual(up.aborted, true);
     assert.strictEqual(cancelled, 1, 'Stop must fire onCancel');
     assert.ok(!TusUploader._active.has('abc123'));
+  }
+  // 2b. one request (every other page): registered before the first byte, the body sent only
+  //     once the server said yes, and Stop aborts it and fires onCancel
+  {
+    const { TusUploader, lastXhr } = loadUploader(false);
+    let cancelled = 0;
+    new TusUploader({ purpose: 'memory', onCancel: () => cancelled++ }).upload({ name: 'a.raw', size: 10 });
+    for (let i = 0; i < 5; i++) await tick();
+    const x = lastXhr();
+    assert.ok(x, 'a memory upload goes in one request');
+    const id = x.headers['X-Upload-Id'];
+    assert.ok(id && TusUploader._active.has(id), 'registered before the first byte');
+    assert.strictEqual(x.url, '/api/upload-direct');
+    assert.ok(x.sent, 'the body is sent once the server said yes');
+    assert.ok(TusUploader.abortUpload(id));
+    assert.strictEqual(x.aborted, true);
+    assert.strictEqual(cancelled, 1, 'Stop must fire onCancel');
+    assert.ok(!TusUploader._active.has(id));
   }
   // 3. memory store: its uploaders wire onCancel to the busy flags
   {

@@ -28,13 +28,22 @@ import _optional_deps  # noqa: F401,E402
 from services import audit_trail as at  # noqa: E402
 
 
-def _req(endpoint, method="POST", view_args=None, body=None, path="/api/x"):
-    r = types.SimpleNamespace(endpoint=endpoint, method=method, view_args=view_args or {}, path=path)
+def _req(endpoint, method="POST", view_args=None, body=None, path="/api/x", content_length=None):
+    # content_length as Flask gives it: None when the request sent no length
+    r = types.SimpleNamespace(endpoint=endpoint, method=method, view_args=view_args or {}, path=path,
+                              content_length=content_length)
     r.get_json = lambda silent=False: body
     return r
 
 
 class WhatALineSays(unittest.TestCase):
+    def test_an_upload_body_is_never_read_for_its_field_names(self):
+        def boom(silent=False):
+            raise AssertionError("read a multi-GB upload body")
+        r = _req("uploads.upload_direct", content_length=5 << 30)
+        r.get_json = boom
+        self.assertIsNone(at.fields_set(r))
+
     def test_category_label_target_result(self):
         e = at.entry_for(_req("velociraptor.velociraptor_upgrade_clients", view_args={"case_id": "c1"}), 202)
         self.assertEqual(("Collection", "Velociraptor clients upgraded", "case_id=c1", "done"),

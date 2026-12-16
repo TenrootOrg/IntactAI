@@ -87,6 +87,7 @@ EOF
     cp "$REPO/scripts/migrate/risx_to_intact.sh" "$REPO/scripts/migrate/risx_lib.sh" \
        "$REPO/scripts/migrate/transform_config.py" "$W/intact/scripts/migrate/"
     cp "$REPO/config.yaml" "$W/intact/config.yaml"
+    cp "$REPO/versions.yaml" "$W/intact/versions.yaml"     # a real checkout's release pins
     # what the install leaves: lib/secrets.sh and the Velociraptor store
     mkdir -p "$W/intact/lib" "$W/intact/modules/velociraptor/secrets"
     # the installer's own password step runs at step 3: its real libraries
@@ -250,8 +251,10 @@ test_a_missing_store_stops_before_verified() {
 }
 
 test_every_known_default_is_flagged_not_only_123123() {
+    # The shipped config.yaml has no password lines since 2026-11-30: the operator's editor adds
+    # one under a module, as a hand-set password would be.
     _world
-    printf '#!/bin/bash\nsed -i "0,/password:.*/s//password: changeme/" "$1"\n' > "$W/bin/ed-weak"
+    printf '#!/bin/bash\nsed -i "0,/^  elk:/s//  elk:\\n    password: changeme/" "$1"\n' > "$W/bin/ed-weak"
     chmod +x "$W/bin/ed-weak"
     RC=0
     OUT="$(printf '\ny\n' | PATH="$W/bin:$PATH" HOME="$W/home" EDITOR=ed-weak \
@@ -264,7 +267,7 @@ test_a_lab_box_is_not_warned_about_passwords_the_install_accepts() {
     # QA, 2026-11-18: allow_weak_passwords: true, known passwords in config.yaml,
     # step 3 said "the install refuses" -- and the install then accepted them.
     _world
-    printf '#!/bin/bash\nsed -i "0,/password:.*/s//password: changeme/" "$1"\ngrep -q "^allow_weak_passwords:" "$1" && sed -i "s/^allow_weak_passwords:.*/allow_weak_passwords: true/" "$1" || echo "allow_weak_passwords: true" >> "$1"\n' > "$W/bin/ed-lab"
+    printf '#!/bin/bash\nsed -i "0,/^  elk:/s//  elk:\\n    password: changeme/" "$1"\ngrep -q "^allow_weak_passwords:" "$1" && sed -i "s/^allow_weak_passwords:.*/allow_weak_passwords: true/" "$1" || echo "allow_weak_passwords: true" >> "$1"\n' > "$W/bin/ed-lab"
     chmod +x "$W/bin/ed-lab"
     RC=0
     OUT="$(printf '%b' "$NORMAL" | PATH="$W/bin:$PATH" HOME="$W/home" EDITOR=ed-lab VELO_LOGIN_WAIT=1 \
