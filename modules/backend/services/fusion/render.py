@@ -3655,8 +3655,10 @@ def _recommendations_md(graph, findings, assets) -> str:
     # The domain's own key in the attacker's hands (a forged ticket, credentials dumped on a
     # domain controller): resetting the account a forged ticket names does nothing; the key
     # that signs every ticket must change, twice (2026-12-17 review).
-    if any(f.severity == "critical" and ("Kerberos ticket forged" in f.title or "domain-level compromise" in (f.summary or ""))
-           for f in findings):
+    _domain_key = any(f.severity == "critical" and ("Kerberos ticket forged" in f.title
+                                                    or "domain-level compromise" in (f.summary or ""))
+                      for f in findings)
+    if _domain_key:
         recs.append(("Domain key", "Reset the krbtgt account password twice, with replication "
                      "completing in between, and expect every Kerberos ticket to be re-issued; "
                      "then reset the domain administrator and service accounts. Resetting the "
@@ -3665,6 +3667,13 @@ def _recommendations_md(graph, findings, assets) -> str:
     if xacct and calm:
         recs.append(("Accounts", "Ask the owners of these accounts whether they used them on "
                      "these hosts at those times: " + ", ".join(e.label for e in xacct[:6]) + "."))
+    elif xacct and _domain_key:
+        # After a forged ticket, the name on it can be anyone's: "reset kmalone" advised
+        # resetting the identity the attacker forged (2026-12-17 review).
+        recs.append(("Credentials", "Review the accounts used across multiple hosts ("
+                     + ", ".join(e.label for e in xacct[:6]) + "): a forged ticket can carry any "
+                     "account's name, so resetting those accounts does not remove the attacker's "
+                     "access -- the krbtgt reset above does."))
     elif xacct:
         recs.append(("Credentials", "Reset and review the accounts used across multiple "
                      "hosts (" + ", ".join(e.label for e in xacct[:6]) + "); rotate tier-0 "
