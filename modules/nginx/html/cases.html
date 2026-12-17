@@ -431,7 +431,10 @@ function _noteCaseStamp(p,d){
   if(was!==undefined && was!==s){ const keep=_getMemo.get(p); _memoClear(); if(keep) _getMemo.set(p,keep); }
 }
 const api=(p,o)=>{
-  if(o&&o.method&&String(o.method).toUpperCase()!=='GET') return fetch(p,o).then(r=>r.json());
+  // A proxy timeout (502/503/504) is an HTML page, not JSON: say so as an error the
+  // caller can tell apart, instead of a SyntaxError that reads as "failed" (_refusionOutlived).
+  if(o&&o.method&&String(o.method).toUpperCase()!=='GET') return fetch(p,o).then(r=>
+    [502,503,504].includes(r.status) ? {error:'gateway_timeout', gateway_timeout:true} : r.json());
   let e=_getMemo.get(p);
   if(!e){
     e={p:fetch(p,o).then(r=>r.json())};
@@ -2505,6 +2508,37 @@ function _applyCfgLocally(cfg){
   const since=$('#case-since'), st=(cfg.time_window||{}).start;
   if(since) since.innerHTML = asList(curInfo.scopes).length>1 ? '' : _sinceText(st);
 }
+// The proxy stops waiting for a request after 5 minutes (nginx /api/ proxy_read_timeout
+// 300s). The first re-fuse after a fusion code change re-maps everything and took 8: the
+// page said "Refusion failed" while the server went on and finished, and the Log (rightly)
+// never said it failed (2026-12-17). A gateway reply is "still running": follow the Log
+// to the real end -- "Refusion complete", or a "Refusion ..." row with status error.
+async function _logRows(id){
+  try{ const d=await api('/api/cases/'+id+'/log'); return asList(d&&d.log); }catch(e){ return null; }
+}
+async function _logMark(id){ const L=await _logRows(id)||[]; return L.length?String(L[L.length-1].ts||''):''; }
+// {ok:true} | {ok:false, detail} | {ok:null} when the Log showed no end in ~2 hours.
+async function _followRefusion(id,mark){
+  for(let i=0;i<1440;i++){                       // every 5 s: ~2 hours (counted, not clocked)
+    await new Promise(res=>setTimeout(res,5000));
+    const rows=(await _logRows(id)||[]).filter(e=>String(e.ts||'')>mark);
+    for(const e of rows){
+      const a=String(e.action||'');
+      if(a==='Refusion complete') return {ok:true, warn:String(e.status||'')==='warning'};
+      if(a.startsWith('Refusion') && String(e.status||'').toLowerCase()==='error') return {ok:false, detail:String(e.detail||'')};
+    }
+    if(typeof logRefresh==='function' && window._logCase===id) logRefresh();
+  }
+  return {ok:null};
+}
+async function _refusionOutlived(id,mark,what){
+  toast(what+' is still running on the server: the page stopped waiting, the server did not. Follow it in the Log; this page refreshes when it ends.', 9000);
+  const end=await _followRefusion(id,mark);
+  toast(end.ok===true ? (end.warn ? what+' complete, with warnings: see the Log.' : what+' complete. Data, risk and timeline are up to date.')
+      : end.ok===false ? what+' failed: '+(end.detail||'see the Log for details.').slice(0,200)
+      : 'No end to the '+what.toLowerCase()+' in the Log yet. It may still be running; check the Log.', 8000);
+  return end;
+}
 // Refusion = SAVE config → re-fuse the DATA (deterministic graph). Fast, no LLM/tokens.
 // The /rescan endpoint persists the posted config (set_analysis_config) before fusing,
 // so saving is always the first step — there is no separate Save button.
@@ -2528,8 +2562,10 @@ async function doRefusion(id){
   setTab('log');
   if(typeof logRefresh==='function') logRefresh();
   toast('Refusion started. Progress is shown in the Log.');
+  const mark = await _logMark(id);
   try{
     const r = await api('/api/cases/'+id+'/rescan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});
+    if(r && r.gateway_timeout){ await _refusionOutlived(id,mark,'Refusion'); openCase(id); return; }
     // A crashed rescan is a 500 with a JSON {error}; it used to toast "Refusion
     // complete" while the Log said it crashed. Busy carries `error` too (below).
     if(r && r.error==='conflict'){ _cfgConflict(r); return; }
@@ -2565,7 +2601,16 @@ async function doRescanLLM(id){
   const cfg = await _railCfg(); if(Object.keys(cfg).length) cfg.version = _cfgBase||0; cfg.trigger = 'rescan_llm';
   _cfgDirty=false;
   _applyCfgLocally(cfg);    // an LLM rescan is minutes long — show the save now
-  const r = await api('/api/cases/'+id+'/rescan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});
+  const mark = await _logMark(id);
+  let r;
+  try{ r = await api('/api/cases/'+id+'/rescan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)}); }
+  catch(e){ toast('Rescan failed. See the Log for details.'); openCase(id); return; }
+  if(r && r.gateway_timeout){
+    setTab('log'); if(typeof logRefresh==='function') logRefresh();
+    const end = await _refusionOutlived(id,mark,'Rescan');
+    if(end.ok!==true){ openCase(id); return; }
+    r = {};                  // re-fused: go on to the report, as a normal reply does
+  }
   if(r && r.error==='conflict'){ _cfgConflict(r); return; }
   if(r && r.version) _cfgBase=r.version;
   if(r && r.busy){ toast('This case is already being re-fused. Please try again shortly.'); return; }

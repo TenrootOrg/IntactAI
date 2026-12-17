@@ -17,11 +17,15 @@ const src = html.slice(a, b + endMark.length);
 
 let timers = [];
 const calls = [];
-let answers = {};
+let answers = {}, statuses = {};
 const window = {
   fetch: (p, o) => { calls.push(((o && o.method) || 'GET') + ' ' + p);
                      const body = answers[p] || {};
-                     return Promise.resolve({ json: () => Promise.resolve(JSON.parse(JSON.stringify(body))) }); },
+                     const status = statuses[p] || 200;
+                     // A proxy timeout answers an HTML page: json() throws on it.
+                     return Promise.resolve({ status, json: () => [502, 503, 504].includes(status)
+                       ? Promise.reject(new SyntaxError('Unexpected token <'))
+                       : Promise.resolve(JSON.parse(JSON.stringify(body))) }); },
 };
 const setTimeout = (fn) => { timers.push(fn); return timers.length; };
 const fetch = (p, o) => window.fetch(p, o);
@@ -66,6 +70,15 @@ const ok = (c, why) => { console.log((c ? '  ok   ' : '  FAIL ') + why); if (!c)
 
   ok((await api('/api/x', { method: 'POST' })) !== undefined && calls[calls.length - 1] === 'POST /api/x',
      'a POST through api() is never memoised');
+
+  // The proxy gave up on a 5-minute request (2026-12-17): a gateway error, not a crash.
+  for (const st of [502, 503, 504]) {
+    statuses['/api/slow'] = st;
+    const r = await api('/api/slow', { method: 'POST' });
+    ok(r && r.error === 'gateway_timeout' && r.gateway_timeout === true, `a POST answered ${st} by the proxy is gateway_timeout`);
+  }
+  statuses['/api/slow'] = 500; answers['/api/slow'] = { error: 'fuse crashed' };
+  ok((await api('/api/slow', { method: 'POST' })).error === 'fuse crashed', "a backend 500 keeps the backend's own error");
 
   if (failed) { console.log(failed + ' failure(s)'); process.exit(1); }
   console.log('all ok');

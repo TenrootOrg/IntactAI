@@ -36,6 +36,10 @@ const $ = (sel) => {
                                   addEventListener(){}, style:{}, dataset:{}});
 };
 const api = (p, o) => apiImpl(p, o);
+const _realSetTimeout = globalThis.setTimeout;
+// The Log follower's 5 s ticks run instantly, only around the gateway checks below.
+const fastTimers = on => { globalThis.setTimeout = on ? (fn) => _realSetTimeout(fn, 0) : _realSetTimeout; };
+const asList = v => Array.isArray(v) ? v : [];
 const toast = (m) => toasts.push(m);
 const escape = s => s, mdToHtml = s => s;
 const lastToast = () => toasts[toasts.length - 1] || '';
@@ -62,6 +66,9 @@ const SHOW_INVESTIGATE = false;
 const _acInit = () => {};   // the chat autocomplete: tests/case_chat_autocomplete.js
 const loadAiCost = () => {};   // the header's AI spend: tests/case_ai_cost.js
 
+for (const f of ['_logRows', '_logMark']) eval('async ' + grab(f));
+eval('async ' + grab('_followRefusion'));
+eval('async ' + grab('_refusionOutlived'));
 for (const f of ['doRefusion', 'regenReport', 'stopReportGenPoll', 'pollReportGen',
                  'renderChat', 'reattachPendingTurn', 'ask', 'drawMsgs',
                  '_chatThread', '_chatAdopt', '_chatDrawTabs', '_chatStartPoll'])
@@ -90,6 +97,30 @@ for (const f of ['doRefusion', 'regenReport', 'stopReportGenPoll', 'pollReportGe
   await doRefusion('A');
   check('a good rescan still says complete', lastToast(),
         'Refusion complete. Data, risk and timeline are up to date.');
+
+  // The proxy gave up after 5 minutes (503) while the server went on: never "failed".
+  // Follow the Log past the mark to its real end (2026-12-17).
+  fastTimers(true);
+  const old = {ts: '2026-12-17T08:00:00Z', action: 'Refusion complete', status: 'success'};
+  let rows = [old];
+  // What api() makes of a proxy 502/503/504 on a POST (checked in test_case_api_memo.js).
+  const gateway = (rows, end) => (p) => p.endsWith('/log') ? Promise.resolve({log: rows})
+    : (rows.push(end), Promise.resolve({error: 'gateway_timeout', gateway_timeout: true}));
+  apiImpl = gateway(rows, {ts: '2026-12-17T08:30:00Z', action: 'Refusion complete', status: 'success'});
+  toasts = [];
+  await doRefusion('A');
+  check('a gateway timeout says still running, then complete from the Log',
+        [toasts.some(t => t.startsWith('Refusion is still running on the server')), lastToast()],
+        [true, 'Refusion complete. Data, risk and timeline are up to date.']);
+  rows = [old]; apiImpl = gateway(rows, {ts: '2026-12-17T08:31:00Z', action: 'Refusion failed', status: 'error',
+                                          detail: 'failed during mapping — MemoryError'});
+  await doRefusion('A');
+  check('a gateway timeout then a real failure in the Log says failed, with why', lastToast(),
+        'Refusion failed: failed during mapping — MemoryError');
+  rows = [old]; apiImpl = (p) => p.endsWith('/log') ? Promise.resolve({log: rows}) : Promise.resolve({error: 'fuse crashed'});
+  await doRefusion('A');
+  check('a real 500 still says failed at once', lastToast(), 'Refusion failed. See the Log for details.');
+  fastTimers(false);
 
   // ---- F2: report POST ----
   apiImpl = () => Promise.resolve({error: 'synthesis failed'});
