@@ -4097,7 +4097,7 @@ def risk_table_md(graph, *, window=None, min_severity="informational") -> str:
                             key=lambda r: (_order.get(r["host"], 99), -(r.get("risk_score") or 0)))
         shown = (chain_rows + outside)[:RISK_TABLE_MAX_ROWS]
         # Not "ranked by risk": the order is the chains' (#81).
-        out[1] = out[1].replace("Hosts ranked by risk (0-100;", "Risk is 0-100 (")
+        out[1] = out[1].replace("Hosts ranked by risk (0-100; ", "Risk is 0-100 (")
         out.insert(2, "_Order: the hosts of the linked chains in story order, then every other host with a "
                       "high or critical finding by risk; the full ranking is in the console._\n")
     for i, r in enumerate(shown, 1):

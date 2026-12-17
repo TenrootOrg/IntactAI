@@ -323,7 +323,7 @@ def open_evidence(sp, verdict=None) -> str:
         return ("Also open, outside the linked chains: " + " and ".join(parts) + ". Check them as "
                 "part of this investigation; \"routine\" is a judgement from how often a rule fires, "
                 "not proof it is harmless.")
-    if verdict == "none":
+    if verdict in ("none", "suspicious"):
         # A clean verdict: a check to do, not an alarm ("Not cleared" over a clean machine read as
         # a finding, round-3 review #86).
         return ("Before closing, confirm with IT: " + " and ".join(parts) + ". \"Routine\" is a "
