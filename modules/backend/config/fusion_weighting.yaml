@@ -356,6 +356,24 @@ entity_rules:
          attrs: {title: "Powershell WMI Persistence", details: "ScriptBlock: function wmi { $FilterArgs = @{name='x'; Query='SELECT * FROM __InstanceCreationEvent'} }"},
          expect: medium}
 
+  # A handle opened with QUERY rights only (query information / limited information /
+  # synchronize: 0x400, 0x1000, 0x100000) cannot read memory, inject or terminate. A
+  # telemetry service doing exactly that to the monitoring agent was headlined as
+  # "offensive tooling / Sysmon tampering" in every APT29 report (2026-12-17 review).
+  # Any read, write, terminate or thread right keeps the detection as it was.
+  - id: query-only-process-handle
+    reason: "a process handle with query rights only -- it cannot read memory, inject or terminate; monitoring and inventory tools open processes this way all day"
+    when: {type: [event], flags_any: [sigma],
+           attr_regex: {details: '(?i)tgtproc:[^¦]*¦.*\baccess:\s*0x0*(?:400|1000|1400|100400|101000|101400)\s*(¦|$)'}}
+    then: {anomaly: 1, only_lower: true}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 60,
+         attrs: {title: "HackTool - Process Access To Monitoring Agent", details: 'SrcProc: C:\Program Files\Agent\TelemetryService.exe ¦ TgtProc: C:\windows\Sysmon.exe ¦ Access: 0x1400 ¦ SrcPID: 3324'}, expect: low}
+      - {type: event, flags: [sigma], anomaly: 60,
+         attrs: {title: "LSASS Access From Non System Account", details: 'SrcProc: C:\Users\a\x.exe ¦ TgtProc: C:\windows\system32\lsass.exe ¦ Access: 0x1010 ¦ SrcPID: 77'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 60,
+         attrs: {title: "Potential Credential Dumping Activity Via LSASS", details: 'SrcProc: C:\tools\m.exe ¦ TgtProc: C:\windows\system32\lsass.exe ¦ Access: 0x1fffff ¦ SrcPID: 528'}, expect: high}
+
   - id: os-raw-disk-read
     reason: "a raw disk read by the kernel or a Windows system binary -- indexing, backup and telemetry do this all day"
     when: {type: [event], flags_any: [sigma], attr_words: {title: [raw access read]},

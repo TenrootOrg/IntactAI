@@ -3635,8 +3635,12 @@ def _recommendations_md(graph, findings, assets) -> str:
     elif hot:
         recs.append(("Containment", "Isolate the most-affected host(s) from the network "
                      "pending eradication: " + ", ".join(a.label for a in hot) + "."))
+    # Every way of staying: the list missed a detected Run key, a WMI subscription and a
+    # Startup item because their titles said none of these words (2026-12-17 review).
     pers = list(dict.fromkeys(f.title for f in findings
-                if any(k in f.title.lower() for k in ("service", "persist", "task", "autorun"))))
+                if any(k in f.title.lower() for k in ("service", "persist", "task", "autorun",
+                                                      "run key", "wmi subscription", "event consumer",
+                                                      "startup", "logon script", "scheduled"))))
     if pers and calm:
         recs.append(("Services and tasks", "Ask the team that manages these computers whether "
                      "these services and tasks were installed on purpose: " + "; ".join(pers[:4]) + "."))
@@ -3648,6 +3652,15 @@ def _recommendations_md(graph, findings, assets) -> str:
         recs.append(("Credentials", "Treat these identities as compromised (analyst verdict): "
                      "reset their passwords, revoke sessions and tokens, and review what they "
                      "touched — " + "; ".join(owned[:6]) + "."))
+    # The domain's own key in the attacker's hands (a forged ticket, credentials dumped on a
+    # domain controller): resetting the account a forged ticket names does nothing; the key
+    # that signs every ticket must change, twice (2026-12-17 review).
+    if any(f.severity == "critical" and ("Kerberos ticket forged" in f.title or "domain-level compromise" in (f.summary or ""))
+           for f in findings):
+        recs.append(("Domain key", "Reset the krbtgt account password twice, with replication "
+                     "completing in between, and expect every Kerberos ticket to be re-issued; "
+                     "then reset the domain administrator and service accounts. Resetting the "
+                     "account a forged ticket was made for does not stop it."))
     xacct = [e for e in graph.by_type("account") if "cross_host" in (e.flags or [])]
     if xacct and calm:
         recs.append(("Accounts", "Ask the owners of these accounts whether they used them on "

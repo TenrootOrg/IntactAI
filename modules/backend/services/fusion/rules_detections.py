@@ -948,6 +948,116 @@ def _download_exec_rule(g, errs=None) -> None:
               note=note, new_title=f"{what} on {host}", new_id=_fid("mr1", asset_id, key), ts=first, idx=idx)
 
 
+# MR-4. A service (or any command) that echoes into a named pipe: a SYSTEM service
+# connecting to a pipe its creator listens on hands that creator a SYSTEM token. It is
+# how "getsystem" works, and the Szechuan DC's later re-escalations (services mszhao,
+# pmhrio) were only low-level "service installed" rows (2026-12-17). The pipe write is
+# the evidence, not a tool name; routine (fleet-wide, every day) rows stay medium.
+_PIPE_ESC = re.compile(r"(?i)(?:\bcmd(?:\.exe)?|%comspec%)[\"']?\s+/c\s+echo\s+\S+\s*>\s*\\\\\.\\pipe\\([^\s\"'|&;]+)")
+
+
+def pipe_escalation_hits(e) -> list:
+    """[(pipe, command)] for each command in the row that echoes into a named pipe."""
+    out = []
+    if not _hinted(e):
+        return out
+    for t in _texts(e):
+        for v in dict.fromkeys(x for x in (_deobf(t), _expand(t)) if x):
+            for m in _PIPE_ESC.finditer(v):
+                if not _printed(v, m.start()):
+                    out.append((m.group(1), " ".join(m.group(0).split())[:160]))
+    return list(dict.fromkeys(out))
+
+
+def _pipe_escalation_rule(g, errs=None) -> None:
+    groups: dict = {}
+    for e, hits in _each_event(g, pipe_escalation_hits, errs, "_pipe_escalation_rule"):
+        for pipe, cmd in hits:
+            for a in _assets_of(e) or ["?"]:
+                groups.setdefault((a, pipe), []).append((e, cmd))
+    if not groups:
+        return
+    routine = _routine_keys(g, [(_norm(h[1]), h[0]) for hs in groups.values() for h in hs])
+    idx = _single_rows(g)
+    for (asset_id, pipe), hs in groups.items():
+        host = _host_label(g, asset_id)
+        fleet = _norm(hs[0][1]) in routine
+        note = (f"A command on {host} writes into the named pipe {pipe}: {secret_args.hide(hs[0][1])[0]}. "
+                "Run as a service, it gives whoever listens on that pipe a SYSTEM token "
+                "(privilege escalation by named-pipe impersonation)."
+                + (" The same command runs on most hosts on several days: confirm it is yours."
+                   if fleet else ""))
+        ents = list({h[0].id: h[0] for h in hs}.values())
+        first = min((x.first_seen for x in ents if x.first_seen), default=None)
+        _show(g, ents, prefix="Privilege escalation", severity="medium" if fleet else "high",
+              mitre=["T1134.001", "T1543.003"], note=note,
+              new_title=f"Privilege escalation: a command writes into the pipe {pipe} on {host}",
+              new_id=_fid("mr4", asset_id, pipe), ts=first, idx=idx)
+
+
+# MR-5. One account opening the admin share (ADMIN$ / C$) of three or more hosts within ten
+# minutes: share spraying, or a tool being pushed. APT3's spray over IT001, ACCT001 and the
+# DC was only low-level "NetShare Access" rows (2026-12-17). Management software does this
+# too: the same account on most hosts on several days is routine and stays medium.
+_ADMIN_SHARE = re.compile(r"(?i)sharename:\s*\\\\\*\\(admin\$|c\$)")
+_SRC_USER = re.compile(r"(?i)(?:^|¦)\s*srcuser:\s*([^¦]+?)\s*(?:¦|$)")
+_SPRAY_HOSTS, _SPRAY_SECONDS = 3, 600
+
+
+def _user_admin_share(e) -> bool:
+    """A row opening an admin share as a user (not a machine account): MR-5 reads these."""
+    d = str((e.attrs or {}).get("details") or "")
+    u = _SRC_USER.search(d) if _ADMIN_SHARE.search(d) else None
+    return bool(u) and not u.group(1).strip().endswith("$")
+
+
+def _admin_share_rule(g, errs=None) -> None:
+    rows = []
+    for e in g.by_type("event"):
+        try:
+            d = str((e.attrs or {}).get("details") or "")
+            if not d or not _ADMIN_SHARE.search(d):
+                continue
+            u = _SRC_USER.search(d)
+            t = keys.to_utc_dt(e.first_seen)
+            if not u or t is None or u.group(1).strip().endswith("$"):
+                continue                                  # machine accounts sync shares all day
+            for a in _assets_of(e):
+                rows.append((u.group(1).strip().lower(), t, a, e))
+        except Exception as x:                            # noqa: BLE001
+            if errs is not None:
+                errs.append(("_admin_share_rule", x))
+    if not rows:
+        return
+    rows.sort(key=lambda r: (r[0], r[1]))
+    routine = _routine_keys(g, [(r[0], r[3]) for r in rows])
+    idx, i = _single_rows(g), 0
+    while i < len(rows):
+        j = i
+        while j + 1 < len(rows) and rows[j + 1][0] == rows[i][0] and \
+                (rows[j + 1][1] - rows[i][1]).total_seconds() <= _SPRAY_SECONDS:
+            j += 1
+        win = rows[i:j + 1]
+        hosts = {r[2] for r in win}
+        if len(hosts) >= _SPRAY_HOSTS:
+            acct, fleet = rows[i][0], rows[i][0] in routine
+            names = ", ".join(sorted(_host_label(g, h) for h in hosts))
+            span = int((win[-1][1] - win[0][1]).total_seconds() // 60)
+            note = (f"The account {acct} opened the admin share of {len(hosts)} hosts within "
+                    f"{span or 1} minute(s): {names}. That is how a password is sprayed or a tool "
+                    "is pushed before remote execution."
+                    + (" The same account does this on most hosts on several days: a management "
+                       "tool is the likely source; confirm it is yours." if fleet else ""))
+            ents = list({r[3].id: r[3] for r in win}.values())
+            _show(g, ents, prefix="Admin share access", severity="medium" if fleet else "high",
+                  mitre=["T1021.002", "T1110.003"], note=note,
+                  new_title=f"Admin share access: {acct} on {len(hosts)} hosts within {span or 1} min",
+                  new_id=_fid("mr5", acct, str(win[0][1])), ts=win[0][3].first_seen, idx=idx)
+            i = j + 1
+        else:
+            i += 1
+
+
 def _recovery_rule(g, errs=None) -> None:
     per_host: dict = {}
     for e, hits in _each_event(g, recovery_hits, errs, "_recovery_rule"):
@@ -1063,6 +1173,18 @@ _CRED_DUMP = (
      re.compile(r"(?i)\breg(?:\.exe)?[\"']?\s+(?:save|export)\s+[\"']?(?:hklm|hkey_local_machine)"
                 r"\\(?:sam|security|system)\\?[\"']?(?=\s|$)[^|&;\r\n]*")),
     # ntdsutil takes any unique prefix: "i" is ifm, "cr fu" is create full (ifm only).
+    # The credential modules' own command syntax: reading logon secrets from LSASS, and
+    # the SAM / LSA secrets / a DC's replicated hashes. The rule NAME "Mimikatz Execution"
+    # is lowered (a name is not evidence); the command that RAN is the evidence, and it
+    # sat at medium on 12 hosts of the 108-host lab (2026-12-17). Printed or quoted text
+    # does not count (_printed).
+    ("credentials read from LSASS memory (sekurlsa module)", "T1003.001",
+     re.compile(r"(?i)\bsekurlsa::(?:logonpasswords|wdigest|msv|kerberos|ekeys|tspkg|credman|minidump)\b[^|&;\r\n]*")),
+    ("domain or local credential store read (lsadump module)", "T1003",
+     re.compile(r"(?i)\blsadump::(?:dcsync|sam|secrets|lsa|cache|trust)\b[^|&;\r\n]*")),
+    # A Kerberos ticket forged from a stolen domain key: the domain is the attacker's.
+    ("Kerberos ticket forged (golden or silver ticket)", "T1558.001",
+     re.compile(r"(?i)\bkerberos::(?:golden|silver)\b[^|&;\r\n]*")),
     ("AD database copied with ntdsutil", "T1003.003",
      re.compile(r"(?i)\bntdsutil(?:\.exe)?[\"']?\s(?:(?!\bntdsutil(?:\.exe)?[\"']?\s)[^|&;\r\n])*?(?:\bifm\b|\bcr\w*\s+(?:sysvol\s+)?fu\w*)[^|&;\r\n]*")),
 )
@@ -1119,6 +1241,14 @@ def _lsass_pids(g) -> set:
     return {(a.id, str(p)) for a in g.by_type("asset") for p in (a.attrs or {}).get("lsass_pids") or []}
 
 
+def _render_roles(g) -> dict:
+    from . import render
+    try:
+        return render.host_roles(g)
+    except Exception:                                        # noqa: BLE001
+        return {}
+
+
 def _cred_dump_rule(g, errs=None) -> None:
     groups: dict = {}
     for e, hits in _each_event(g, cred_dump_hits, errs, "_cred_dump_rule"):
@@ -1149,7 +1279,17 @@ def _cred_dump_rule(g, errs=None) -> None:
                    "product is the likely source; confirm it is yours." if fleet else ""))
         ents = list({h[0].id: h[0] for h in hs}.values())
         first = min((e.first_seen for e in ents if e.first_seen), default=None)
-        _show(g, ents, prefix=prefix, severity="medium" if fleet or weak else "high",
+        # DOMAIN COMPROMISE IS CRITICAL. A ticket forged from the domain key, or credentials
+        # dumped on a host whose own events show it is a domain controller: APT29's krbtgt
+        # dump and golden ticket read "high" next to a phishing macro (2026-12-17 review).
+        # Counterweight: the command itself (not a rule name), not fleet routine, and the
+        # DC role from that host's evidence, never its name.
+        domain = (not (fleet or weak)
+                  and ("forged" in what or asset_id in _render_roles(g)))
+        if domain:
+            note += (" This is a domain-level compromise: the domain's own key material or a "
+                     "domain controller's credentials are in the attacker's hands.")
+        _show(g, ents, prefix=prefix, severity="critical" if domain else ("medium" if fleet or weak else "high"),
               mitre=sorted({h[1] for h in hs}), note=note, new_title=f"{prefix}: {what} on {host}",
               new_id=_fid("mr3", asset_id, what, key), ts=first, idx=idx)
 
@@ -1167,7 +1307,8 @@ _HINT_WORDS = ("vssadmin", "shadowcopy", "wbadmin", "bcdedit", "comsvcs", "procd
                "scriptblock]::create", "invokescript", "securestring", "ptrtostring", "::reverse",
                "downloadstring", "downloaddata", "downloadfile", "net.webclient", "invoke-webrequest",
                "invoke-restmethod", "reflection.assembly]::load", "start-bitstransfer", "httpclient",
-               "webrequest]::create", "curl", "wget")
+               "webrequest]::create", "curl", "wget", "sekurlsa::", "lsadump::", "kerberos::", "\\.\\pipe\\",
+               "\\*\\admin$", "\\*\\c$")
 _HINT_RX = tuple((n, re.compile(rx)) for n, rx in (
     ("iex", r"\biex\b"), ("iwr", r"\biwr\s"), ("irm", r"\birm\s"),
     ("reg", r"\breg(?:\.exe)?['\s]+(?:save|export)"),
@@ -1210,7 +1351,8 @@ def keep_for_rules(ents) -> None:
             if not _hinted(e):
                 continue
             dx = download_exec(e)
-            keep = (dx and dx[2]) or recovery_hits(e) or cred_dump_hits(e) or runtime_exec(e)
+            keep = (dx and dx[2]) or recovery_hits(e) or cred_dump_hits(e) or runtime_exec(e) \
+                or pipe_escalation_hits(e) or _user_admin_share(e)
         except Exception as x:                          # noqa: BLE001
             # one row only, and kept: a row these rules cannot read is unreadable, never
             # proven harmless (as code built at run time is)
@@ -1227,7 +1369,8 @@ def derive(g, *, errs=None, **_ctx) -> None:
     recorded in `errs` (the case's partial-analysis list)."""
     from .correlate import _record_error
     errs = [] if errs is None else errs
-    for rule in (_download_exec_rule, _recovery_rule, _cred_dump_rule):
+    for rule in (_download_exec_rule, _recovery_rule, _cred_dump_rule, _pipe_escalation_rule,
+                 _admin_share_rule):
         try:
             rule(g, errs)
         except Exception as e:                          # noqa: BLE001
