@@ -719,6 +719,55 @@ def ongoing_md(graph, *, window=None, min_severity="informational", limit=15) ->
     return "\n".join(out)
 
 
+PHASE_GROW_HOURS = 2      # how long after a chain's last step a high finding still joins it
+PHASE_GROW_MAX = 30       # at most this many joined per chain (a fleet's copies stay a sample)
+
+
+def _grow_story_phases(graph, sp, pairs, dated):
+    """Each story's phase plus the high findings on its hosts or accounts from its start to
+    PHASE_GROW_HOURS after its end that no story took. A phase of the story's own steps only
+    lost Szechuan's getsystem and Defender-off and the Day-2 session on the next host, and the
+    model told the case from the phase alone (round-3 reviews, #79/#84/#68). Rules set aside
+    as routine stay out; the rows of a host's earlier name stay out."""
+    import datetime as _dt
+    try:
+        from . import story as _st
+        norm = _title_normaliser(graph)
+        routine = {r.get("rule") for r in sp.get("routine_rules") or []}
+        used = {f.id for _, c in pairs for _, f in c}
+        out = []
+        for st, c in pairs:
+            hosts = {a for _, f in c for a in (f.asset_ids or [])}
+            accs = {e for _, f in c for e in (f.entity_ids or []) if e.startswith("account:") and _st._user(e)}
+            # From the real steps: a summary row ("account used on N hosts") carries the
+            # account's first use, the lab build in Szechuan (#73).
+            real = [t for t, f in c if f.kind != "cross_host"] or [t for t, _ in c]
+            lo, hi = min(real), max(real) + _dt.timedelta(hours=PHASE_GROW_HOURS)
+            extra = []
+            for t, f in dated:
+                if t < lo or t > hi or f.id in used or f.kind == "cross_host" \
+                        or not sev.at_least(f.severity, "high"):
+                    continue
+                if not (hosts & set(f.asset_ids or []) or accs & set(f.entity_ids or [])):
+                    continue
+                if _st.rule_name(norm, f) in routine:
+                    continue
+                try:
+                    if graph.before_current_name(f):
+                        continue
+                except Exception:                            # noqa: BLE001
+                    pass
+                extra.append((t, f))
+            extra.sort(key=lambda x: (-sev.rank(x[1].severity), x[0]))
+            extra = extra[:PHASE_GROW_MAX]
+            used |= {f.id for _, f in extra}
+            out.append((st, sorted(c + extra, key=lambda x: x[0])))
+        return out
+    except Exception as e:                                   # noqa: BLE001 -- never lose the phases
+        print(f"[FUSION] phase growth skipped: {e}", flush=True)
+        return pairs
+
+
 def zoom_targets(graph, *, window=None, min_severity="informational",
                  n=MACRO_TIMEFRAMES, gap_days=7, mode=None, force_phases=False):
     """Deterministic phases of the case: contiguous groups of findings, each a
@@ -772,6 +821,7 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
                              key=lambda x: x[0]))
                  for st in sp.get("stories") or []]
         pairs = [(st, c) for st, c in pairs if c]
+        pairs = _grow_story_phases(graph, sp, pairs, dated)
         clusters = [c for _, c in pairs]
         briefs = [_story_brief(st) for st, _ in pairs]
     elif mode == "episode":

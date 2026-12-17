@@ -87,6 +87,18 @@ def _hour(ts):
     return (t.hour, t.date(), t) if t else (None, None, None)
 
 
+def rule_name(norm, f) -> str:
+    """The rule a finding is a step of (the name routine_rules are keyed on)."""
+    rule = _BURST.sub("Burst — ", _TAIL.sub("", _HEX.sub("#", render._rule_key(norm, f))).strip())
+    if rule.startswith("Burst — "):
+        # A burst is its leading detection: "Burst of 7 … — Shadow Copies Creation …, X
+        # +2 more" lists other rules and counts that differ each week, so a weekly
+        # backup's burst never read as the same rule again and never as routine
+        # (2026-12-03).
+        rule = re.split(r",| \+\d+ more|…", rule, 1)[0].strip()
+    return rule
+
+
 def _user(account_id) -> str:
     """'account:domain:corp.local\\Jdoe' / 'account:corp\\jdoe' -> 'user:jdoe'; '' for a
     machine or built-in account. The same person under three spellings is one link.
@@ -242,13 +254,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         host = ",".join(sorted(f.asset_ids or []))
         # One step per rule, not per hash name: 25 binaries copied under hash names in
         # one hour are one step.
-        rule = _BURST.sub("Burst — ", _TAIL.sub("", _HEX.sub("#", render._rule_key(norm, f))).strip())
-        if rule.startswith("Burst — "):
-            # A burst is its leading detection: "Burst of 7 … — Shadow Copies Creation …, X
-            # +2 more" lists other rules and counts that differ each week, so a weekly
-            # backup's burst never read as the same rule again and never as routine
-            # (2026-12-03).
-            rule = re.split(r",| \+\d+ more|…", rule, 1)[0].strip()
+        rule = rule_name(norm, f)
         # The same rule on one host on one day is one step -- unless the findings carry
         # different fingerprints: the routine 06:00 AnyDesk alert and an intruder's 01:00
         # session with a new AnyDesk ID were one step, "a session from 01:00 to 06:00".
