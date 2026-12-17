@@ -4568,7 +4568,8 @@ def _open_evidence_md(case_id, d, report, g=None):
         at = report.find("## Executive Summary")
         nl = report.find("\n", at) if at >= 0 else -1
         report = (report[:nl + 1] + "\n" + fix + report[nl + 1:]) if nl >= 0 else fix + "\n" + report
-    if line and "Not cleared:" not in report and "Also open, outside the chains" not in report:
+    if line and not any(k in report for k in ("Not cleared:", "Also open, outside the",
+                                              "Before closing, confirm with IT:")):
         at = report.find("## Executive Summary")
         if at >= 0:
             # Under the case's own verdict line, not above it (#46).

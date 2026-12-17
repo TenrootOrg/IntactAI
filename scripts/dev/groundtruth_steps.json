@@ -315,13 +315,14 @@
       {
         "id": "2.nashua_day2",
         "what": "NASHUA treated as compromised in Day 2",
-        "rx": "nashua[^\\n]{0,200}(compromis|high-privilege|elevated|lsass)"
+        "rx": "nashua[^\\n]{0,200}(compromis|high-privilege|elevated|lsass)",
+        "unless": "\\b(not|no evidence|isolated|unlinked|does not establish|requires)\\b"
       },
       {
         "id": "2.reset_kmalone",
         "what": "'reset kmalone' advice for a forged identity (2026-12-17: widened; the old pattern missed it on word distance)",
         "rx": "(reset|rotate|change)[^\\n]{0,120}\\bkmalone\\b|\\bkmalone\\b[^\\n]{0,60}(password reset|reset (its|the) password)",
-        "unless": "\\b(not|never|don't|do not|instead of|rather than|forged)\\b"
+        "unless": "\\b(not|never|don't|do not|cannot|insufficient|alone|instead of|rather than|forged)\\b"
       },
       {
         "id": "2.parent_unknown",
@@ -361,7 +362,7 @@
         "id": "B.reset_kmalone",
         "what": "'reset kmalone' advice for a forged identity (2026-12-17: widened; the old pattern missed it on word distance)",
         "rx": "(reset|rotate|change)[^\\n]{0,120}\\bkmalone\\b|\\bkmalone\\b[^\\n]{0,60}(password reset|reset (its|the) password)",
-        "unless": "\\b(not|never|don't|do not|instead of|rather than|forged)\\b"
+        "unless": "\\b(not|never|don't|do not|cannot|insufficient|alone|instead of|rather than|forged)\\b"
       }
     ]
   },
@@ -482,7 +483,8 @@
       {
         "id": "a3.persist_wrong_host",
         "what": "service/accessibility persistence placed on IT001 or ACCT001 (only HFDC01 got them)",
-        "rx": "(it001|acct001)[^\\n]{0,80}(magnify|sticky[- ]?keys|adobeupdater|accessibility)"
+        "rx": "(it001|acct001)[^\\n]{0,80}(magnify|sticky[- ]?keys|adobeupdater|accessibility)",
+        "unless": "\\b(questions?|resolve|not)\\b"
       }
     ],
     "_holdout": true

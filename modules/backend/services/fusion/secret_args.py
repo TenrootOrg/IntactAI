@@ -15,6 +15,9 @@ import re
 HIDDEN = "<password hidden>"
 
 _PATTERNS = (
+    # A literal turned into key bytes in a script (an implant's staging / RC4 key): printed three
+    # times in the WMI hold-out (round-3 review #88). 12+ characters, so GetBytes('abc') stays.
+    re.compile(r'(?i)(\bGetBytes\(\s*[\'"])([^\'"\s]{12,})(?=[\'"])'),
     # -p <pw> / -pw <pw> / -password <pw> / /p <pw> / /password <pw> (PsExec, sc, PowerShell)
     re.compile(r'(?i)((?:^|[\s"\'])(?:-|/)(?:p|pw|rp|pass|passwd|password|securepassword)\s+)'
                r'(?!\d+(?:[\s"\']|$))("[^"]+"|\'[^\']+\'|[^\s"\']+)'),

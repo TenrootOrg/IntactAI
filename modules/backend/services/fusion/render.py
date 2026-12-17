@@ -3986,8 +3986,10 @@ def risk_table_md(graph, *, window=None, min_severity="informational") -> str:
         chain_rows = sorted((r for r in rows if r["host"] in _ch),
                             key=lambda r: (_order.get(r["host"], 99), -(r.get("risk_score") or 0)))
         shown = (chain_rows + outside)[:RISK_TABLE_MAX_ROWS]
-        out.insert(2, "_The hosts in the linked chains, then every other host with a high or critical "
-                      "finding; the full ranking is in the console._\n")
+        # Not "ranked by risk": the order is the chains' (#81).
+        out[1] = out[1].replace("Hosts ranked by risk (0-100;", "Risk is 0-100 (")
+        out.insert(2, "_Order: the hosts of the linked chains in story order, then every other host with a "
+                      "high or critical finding by risk; the full ranking is in the console._\n")
     for i, r in enumerate(shown, 1):
         cov = ", ".join(r["modules"]) or "—"
         # Words, not a 🔺 that rendered as an empty box in the exports.
@@ -5079,9 +5081,12 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
             times = f" · ×{len(fs)}" if len(fs) > 1 else ""
             # The old names the rows were logged under: grouping took "(logged as ...)" off the
             # title and pre-rename rows read as current (#66).
-            olds = compact_hosts(sorted({m.group(1) for f2 in fs
-                                         if (m := _LOGGED_AS_NAME.search(f2.title or ""))}))
-            hs += (f" (logged as {', '.join(olds[:3])}" + ("…" if len(olds) > 3 else "") + ")") if olds else ""
+            # Per host ("X logged as Y"): one tag after a mixed row read as if every host had the
+            # old name (round-3 review #85).
+            pairs = sorted({f"{_host_label(graph, (f2.asset_ids or ['?'])[0])} as {m.group(1)}"
+                            for f2 in fs if (m := _LOGGED_AS_NAME.search(f2.title or ""))})
+            hs += (f" (logged: {', '.join(pairs[:3])}" + (f" +{len(pairs) - 3} more" if len(pairs) > 3 else "")
+                   + ")") if pairs else ""
             out.append(f"- `{when}` · **[{sv}]** {title}{mitre}{times}{hs}")
             # WHAT happened, not only the rule's name: summary detail printed titles alone and
             # APT3's report stated 3 of the 13 attack steps its own graph held (2026-12-17).

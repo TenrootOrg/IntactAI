@@ -320,9 +320,14 @@ def open_evidence(sp, verdict=None) -> str:
         parts.append(f"{lt:,} single step(s) that link to no chain"
                      + (f" (the strongest: {'; '.join(top)})" if top else ""))
     if verdict == "corroborated":
-        return ("Also open, outside the chains above: " + " and ".join(parts) + ". Check them as "
+        return ("Also open, outside the linked chains: " + " and ".join(parts) + ". Check them as "
                 "part of this investigation; \"routine\" is a judgement from how often a rule fires, "
                 "not proof it is harmless.")
+    if verdict == "none":
+        # A clean verdict: a check to do, not an alarm ("Not cleared" over a clean machine read as
+        # a finding, round-3 review #86).
+        return ("Before closing, confirm with IT: " + " and ".join(parts) + ". \"Routine\" is a "
+                "judgement from how often a rule fires, not proof it is harmless.")
     return ("Not cleared: " + " and ".join(parts) + ". \"Routine\" is a judgement from how often a "
             "rule fires, not proof it is harmless: confirm these with IT before calling the "
             "environment clean.")

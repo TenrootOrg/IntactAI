@@ -74,6 +74,8 @@ class Offline(unittest.TestCase):
         nost = {**sp, "stories": []}
         self.assertIn("Not cleared:", sr._no_story(nost, "threat_hunting"))
         self.assertEqual(sr.open_evidence({"routine_rules": [], "leads_total": 0}), "")
+        # A clean verdict gets a check to do, not "Not cleared" (#86).
+        self.assertTrue(sr.open_evidence(sp, verdict="none").startswith("Before closing, confirm with IT:"))
         self.assertNotIn("## Timeline of Events", md)
 
     def test_no_story_in_a_hunt_is_said_plainly(self):

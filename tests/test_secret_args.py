@@ -45,6 +45,13 @@ class Hide(unittest.TestCase):
             once = sa.hide(cmd)[0]
             self.assertEqual((once, 0), sa.hide(once))
 
+    def test_script_key_literal_hidden(self):
+        """An implant's staging key turned into bytes is key material (round-3 review #88)."""
+        out, n = sa.hide("$K=[Text.Encoding]::ASCII.GetBytes('0]rX3Y4:()JchAbCd');$R=GetBytes('abc')")
+        self.assertEqual(n, 1)
+        self.assertNotIn("0]rX3Y4", out)
+        self.assertIn("GetBytes('abc')", out)
+
 
 if __name__ == "__main__":
     unittest.main()
