@@ -3693,7 +3693,13 @@ def _recommendations_md(graph, findings, assets) -> str:
     _rank = {h: i for i, h in enumerate(dict.fromkeys(_first))}
     hot = sorted(hot, key=lambda a: (_rank.get(a.label, len(_rank)),
                                      0 if a in crit else 1))
-    _hot_names = compact_hosts([a.label for a in hot])
+    # Name the chains' hosts and the critical ones; COUNT the other high hosts. Naming every
+    # high host made "Check first" list all 70 hosts of a busy hunt and containment the whole
+    # 108-host fleet (round-3 review). Without chains: the top six by risk, as before.
+    _named = [a for a in hot if a.label in _rank or a in crit] if _rank else hot[:max(6, len(crit))]
+    _rest = len(hot) - len(_named)
+    _hot_names = compact_hosts([a.label for a in _named]) + (
+        [f"and {_rest} other host(s) with high findings (see Host Risk)"] if _rest else [])
     calm = _calm_here(graph, findings)
     if hot and calm:
         recs.append(("Check first", "Review these hosts first: " + ", ".join(_hot_names[:15])

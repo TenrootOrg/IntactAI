@@ -44,8 +44,9 @@ class Containment(unittest.TestCase):
         line = [l for l in rec.splitlines() if "Containment" in l][0]
         named = line.split("hosts first: ")[1].rstrip(".").split(", ")
         self.assertEqual(named[0], "CRIT")                      # critical first, always there
-        # Then EVERY other high host (2026-12-17, #68: containment named 4 of 24), as a range.
-        self.assertEqual(named[1:], ["H0–7 (8)"])
+        # Then the next five by risk, and the other high hosts COUNTED, not dropped (round 3:
+        # naming all of them listed a whole fleet; naming 6 silently dropped the rest).
+        self.assertEqual(named[1:], ["H3–7 (5)", "and 3 other host(s) with high findings (see Host Risk)"])
 
 
 class Span(unittest.TestCase):
