@@ -28,9 +28,12 @@ HISTORY = "/app/data/fusion_scorecard.jsonl"
 def noise(cid) -> dict:
     g = store.load_graph(cid)
     hosts = max(1, sum(1 for e in g.entities.values() if e.type == "asset"))
-    hi = sum(1 for f in g.findings if f.severity in ("high", "critical"))
-    return {"case": cid, "hosts": hosts, "findings": len(g.findings), "high": hi,
-            "per_host": round(len(g.findings) / hosts, 2), "high_per_host": round(hi / hosts, 2)}
+    # "Lowered by rule X: N detection(s)" rows are bookkeeping, not alerts: counted, they made
+    # a clean DC look noisier after a rule LOWERED things (2026-12-17).
+    real = [f for f in g.findings if not (f.title or "").startswith("Lowered by rule")]
+    hi = sum(1 for f in real if f.severity in ("high", "critical"))
+    return {"case": cid, "hosts": hosts, "findings": len(real), "high": hi,
+            "per_host": round(len(real) / hosts, 2), "high_per_host": round(hi / hosts, 2)}
 
 
 def main():

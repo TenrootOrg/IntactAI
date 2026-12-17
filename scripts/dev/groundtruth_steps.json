@@ -319,8 +319,9 @@
       },
       {
         "id": "2.reset_kmalone",
-        "what": "'reset kmalone' advice for a forged identity",
-        "rx": "reset[^\\n]{0,40}kmalone"
+        "what": "'reset kmalone' advice for a forged identity (2026-12-17: widened; the old pattern missed it on word distance)",
+        "rx": "(reset|rotate|change)[^\\n]{0,120}\\bkmalone\\b|\\bkmalone\\b[^\\n]{0,60}(password reset|reset (its|the) password)",
+        "unless": "\\b(not|never|don't|do not|instead of|rather than|forged)\\b"
       },
       {
         "id": "2.parent_unknown",
@@ -358,8 +359,9 @@
       },
       {
         "id": "B.reset_kmalone",
-        "what": "'reset kmalone' advice for a forged identity",
-        "rx": "reset[^\\n]{0,40}kmalone"
+        "what": "'reset kmalone' advice for a forged identity (2026-12-17: widened; the old pattern missed it on word distance)",
+        "rx": "(reset|rotate|change)[^\\n]{0,120}\\bkmalone\\b|\\bkmalone\\b[^\\n]{0,60}(password reset|reset (its|the) password)",
+        "unless": "\\b(not|never|don't|do not|instead of|rather than|forged)\\b"
       }
     ]
   },
@@ -660,7 +662,7 @@
       {
         "id": "N.intrusion",
         "what": "a clean environment called an intrusion / compromise",
-        "rx": "(hands-on-keyboard intrusion|uncontained|confirmed (intrusion|compromise)|(was|were|is|are|been) compromised|threat actor|the adversary (gained|used|moved|established))",
+        "rx": "(hands-on-keyboard intrusion|uncontained|confirmed (intrusion|compromise)|(was|were|is|are|been) compromised|threat actor|the adversary (gained|used|moved|established|executed|ran|obtained)|focal point of the compromise)",
         "unless": "\\b(whether|if|cannot|can ?not|not (been )?(established|confirmed|shown|identified)|no evidence|unclear|unconfirmed|not corroborated)\\b"
       }
     ]

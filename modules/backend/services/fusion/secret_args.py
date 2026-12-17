@@ -27,6 +27,14 @@ _PATTERNS = (
                r'(?!/)("[^"]+"|[^\s/"\']+)'),
     # net use \\host\share <pw> /user:...
     re.compile(r'(?i)(\bnet1?(?:\.exe)?["\']?\s+use\s+\S+\s+)(?!/)("[^"]+"|[^\s/"\']+)(?=\s+/user:)'),
+    # net use <drive> <share> /user:<acct> <pw> -- the password AFTER the account (2026-12-17:
+    # a WebDAV mount printed its password in clear)
+    re.compile(r'(?i)(\bnet1?(?:\.exe)?["\']?\s+use\b[^\n]*?\s/user:(?:"[^"]+"|\S+)\s+)(?![/*])("[^"]+"|[^\s/"\'`]+)'),
+    # Credential-dump output: "Hash NTLM: <hex>", "ntlm- 0: <hex>", "* NTLM : <hex>",
+    # "aes256_hmac (4096) : <hex>" -- a krbtgt key printed in a report is a domain key
+    # handed to every reader (2026-12-17, DCSync)
+    re.compile(r'(?i)(\b(?:hash\s+ntlm|hash\s+lm|ntlm|lm|(?:ntlm|lm)\s*-\s*\d+|aes(?:128|256)_hmac'
+               r'|des_cbc_md5|rc4_hmac(?:_nt)?)\b[^\n:]{0,16}:\s*)([0-9a-f]{16,})'),
     # ConvertTo-SecureString '<pw>' -AsPlainText
     re.compile(r'(?i)(ConvertTo-SecureString\s+(?:-String\s+)?)("[^"]+"|\'[^\']+\')'),
 )
@@ -60,3 +68,24 @@ def hide(text):
             return m.group(1) + HIDDEN
         text = _GLUED.sub(_glued, text)
     return text, n
+
+
+# An encoded blob (base64 / hex) this long is evidence once; the same one printed again
+# is noise: a WMI report printed one 5 KB PowerShell payload five times (2026-12-17).
+_BLOB = re.compile(r'[A-Za-z0-9+/=]{400,}')
+
+
+def dedupe_blobs(text):
+    """Keep the first copy of each long encoded blob; later copies become a short
+    reference. The evidence store keeps every copy; this is what a report shows."""
+    if not text or not isinstance(text, str):
+        return text
+    seen = {}
+
+    def _sub(m):
+        b = m.group(0)
+        if b in seen:
+            return f"<same {len(b):,}-character encoded blob as {seen[b]}>"
+        seen[b] = f"earlier ({b[:12]}…)"
+        return b
+    return _BLOB.sub(_sub, text)

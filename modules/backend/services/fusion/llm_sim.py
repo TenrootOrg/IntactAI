@@ -280,8 +280,9 @@ def _real_llm(system_prompt: str, user_message: str, *, run_id=None,
     user_message, _inj = injection.guard(user_message, run_id=run_id)
     # Passwords typed on command lines stay in the evidence, not in what the model
     # reads: it quoted one back into a report six times (secret_args.py).
-    from .secret_args import hide as _hide_secrets
+    from .secret_args import hide as _hide_secrets, dedupe_blobs
     user_message, _n_secret = _hide_secrets(user_message)
+    user_message = dedupe_blobs(user_message)           # one copy of each long encoded blob
     if _n_secret:
         _case_event(run_id, "LLM input · passwords hidden", "info",
                     f"{_n_secret} password(s) typed on command lines were replaced by "
@@ -2819,7 +2820,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
                 else:
                     _outside_ep = _outside
                 payload = {"case_totals": payload.get("scope", {}),
-                           "phases": [{"n": z["n"], "window": z["window"],
+                           "phases": [{"n": z["n"], "window": render.shown_window(z),
                                        "name": (_phase_out.get(z["n"]) or {}).get("masked_name") or None,
                                        "hosts": z.get("host_labels") or [],
                                        "findings": z["finding_count"],

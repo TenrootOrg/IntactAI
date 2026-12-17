@@ -2436,9 +2436,15 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
     # two rows at two times, not one row at May. The FIRST episode keeps the id the
     # whole history used to have, so a verdict already given stays on the activity
     # it was given for, and later episodes arrive open.
+    # Named steps for the case Log: on a 625k-row case these ran 2.5 minutes after the
+    # last "mapping" line with nothing said, and read as stuck (2026-12-17).
+    fusion_tick("reassembling multi-part PowerShell scripts")
     _whole_scripts(script_parts, _disk_rows)
+    fusion_tick("folding detections into episodes", 0, len(sigma_agg))
     _episodes = []
-    for (a_id, title, logged, hot), agg in sigma_agg.items():
+    for _ei, ((a_id, title, logged, hot), agg) in enumerate(sigma_agg.items()):
+        if _ei % 2000 == 0:
+            fusion_tick("folding detections into episodes", _ei, len(sigma_agg))
         try:
             if not agg.get("hits"):
                 # the low rows of a rule that also fired medium+ here: one row of their own,

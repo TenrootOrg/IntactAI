@@ -232,6 +232,90 @@ def open_payload(path):
     return Payload(path, index)
 
 
+def ensure_streamed(path):
+    """Rewrite an older single-line raw_results.json in the streamed layout, in place,
+    WITHOUT loading it: rows are decoded one at a time (a few MB of memory for any
+    size). True when the file is (now) streamed.
+
+    2026-12-17: a 661 MB single-line payload was refused by the fuse's memory guard
+    on a box with 3.7 GB free, and the host's whole Day-2 evidence was missing from
+    the case. Streaming it is the cure; the original is replaced only once the new
+    file is complete (Writer.close is an atomic rename), and a file that does not
+    parse is left exactly as it was."""
+    if open_payload(path) is not None:
+        return True
+    try:
+        with open(path, "rb") as f:
+            if f.read(1) != b"{":
+                return False
+    except OSError:
+        return False
+    dec = json.JSONDecoder()
+    w = Writer(path)
+    try:
+        with open(path, encoding="utf-8") as f:
+            st = {"buf": "", "pos": 0, "eof": False}
+
+            def fill():
+                chunk = f.read(1 << 22)
+                st["eof"] = not chunk
+                st["buf"], st["pos"] = st["buf"][st["pos"]:] + chunk, 0
+
+            def ws():
+                while True:
+                    b, p = st["buf"], st["pos"]
+                    while p < len(b) and b[p] in " \t\r\n":
+                        p += 1
+                    st["pos"] = p
+                    if p < len(b) or st["eof"]:
+                        return
+                    fill()
+
+            def peek():
+                ws()
+                if st["pos"] >= len(st["buf"]):
+                    raise ValueError("unexpected end of file")
+                return st["buf"][st["pos"]]
+
+            def take(ch):
+                if peek() != ch:
+                    raise ValueError(f"expected {ch!r}")
+                st["pos"] += 1
+
+            def value():
+                while True:
+                    ws()
+                    try:
+                        v, end = dec.raw_decode(st["buf"], st["pos"])
+                        if end < len(st["buf"]) or st["eof"]:   # a value cut at the edge reads short
+                            st["pos"] = end
+                            return v
+                    except ValueError:
+                        if st["eof"]:
+                            raise
+                    fill()
+
+            fill()
+            take("{")
+            while peek() != "}":
+                art = value()
+                take(":")
+                take("[")
+                w.start(art)
+                while peek() != "]":
+                    w.row(value())
+                    if peek() == ",":
+                        take(",")
+                take("]")
+                if peek() == ",":
+                    take(",")
+        w.close()
+    except BaseException:
+        w.abort()
+        return False
+    return open_payload(path) is not None
+
+
 def write(path, data):
     """Write a {artifact: rows} mapping (lists, Rows, any iterables) streamed.
     Writing a Payload over the same file it reads is a no-op."""

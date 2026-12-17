@@ -22,7 +22,7 @@ from . import report_history as _rh
 from .schema import FusionGraph
 from . import correlate, llm_sim, keys, render, budget
 from . import case_mode as _mode
-from .secret_args import hide as _hide_secrets
+from .secret_args import hide as _hide_secrets, dedupe_blobs as _dedupe_blobs
 from .mappers import map_memory, map_agentic, map_timesketch, map_cloud
 from .mappers.agentic import SUPPORTED_ARTIFACTS, _artifact_base
 
@@ -1504,7 +1504,13 @@ def _reported(case_id):
         return None
 
 
-def _agentic_collected_data(rid, det, log=None):
+class PayloadTooBig(RuntimeError):
+    """A run's rows could not be read without risking the host's memory. Raised to the
+    fuse (strict=True) so the run is SKIPPED loudly -- case Log error, PARTIAL graph --
+    instead of mapping to nothing and reading "4 of 4 runs" (2026-12-17)."""
+
+
+def _agentic_collected_data(rid, det, log=None, strict=False):
     """The real agentic pipeline persists rows to /data/downloads/<rid>/raw_results.json
     (not into details, to avoid bloating the SQLite blob). Prefer details.collected_data
     (test/legacy runs), else read the file. This is what makes a REAL agentic run fuseable."""
@@ -1518,9 +1524,16 @@ def _agentic_collected_data(rid, det, log=None):
         # row, so its size no longer decides whether the fuse fits in memory.
         from services import raw_results
         streamed = raw_results.open_payload(fp)
+        if streamed is None and raw_results.ensure_streamed(fp):
+            streamed = raw_results.open_payload(fp)       # an older single-line file, now streamed
         if streamed is not None:
             return streamed
         if _payload_too_big(fp, log=log):
+            if strict:
+                import os
+                raise PayloadTooBig(f"its raw_results.json ({os.path.getsize(fp) / 1e6:,.0f} MB) is "
+                                    "an older single-line file that could not be streamed and is too "
+                                    "big for the free memory")
             return {}
         try:
             with open(fp) as f:
@@ -1634,7 +1647,7 @@ def _velo_hunt_contribution(rid, det, log=None, collected_at=None):
         det["hostnames"] = saved.get("hostnames") or det.get("hostnames") or {}
         if log:
             log(f"hunt {hunt_id or flow_id}: settled in Velociraptor and already saved in full — not re-read", "info")
-        return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log), _map)
+        return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map)
     cd = {}
     _scratch = None
     try:
@@ -1689,6 +1702,8 @@ def _live_pull_target(rid, det, log=None):
     if not os.path.exists(fp):
         return fp, None
     prev = raw_results.open_payload(fp)
+    if prev is None and raw_results.ensure_streamed(fp):
+        prev = raw_results.open_payload(fp)
     if prev is not None:
         return fp, prev
     if _payload_too_big(fp, log=log):
@@ -2037,8 +2052,8 @@ def _contribution_for_run_in_org(run, log=None, refetch=False):
             if rows is None:
                 fp = "" if det.get("collected_data") else _raw_results_path(rid, det)
                 if fp:
-                    return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log), _map)
-                rows = _agentic_collected_data(rid, det, log=log)
+                    return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map)
+                rows = _agentic_collected_data(rid, det, log=log, strict=True)
             return _map(rows)
         if atype in ("velociraptor_hunt", "velociraptor_offline_import",
                      "velociraptor_adopt"):
@@ -2124,9 +2139,9 @@ def _contribution_for_run_in_org(run, log=None, refetch=False):
                                              hostnames=det.get("hostnames") or {})
                     _relabel_source(ents, rels, "agentic", "velociraptor")
                     return ents, rels
-                return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log), _map_hunt)
+                return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map_hunt)
             from .mappers.external import map_external
-            return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log),
+            return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True),
                                lambda rows: map_external(rows, run_id=rid,
                                                          data_type=det.get("data_type") or "other",
                                                          label=det.get("file_name") or rid))
@@ -2972,7 +2987,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                     detail="explicit", max_identities=llm_ident,
                     case_mode=_mode.of(d), identity_verdicts=d.get("identity_verdicts") or None)
             report = _mode.titled(report, d)
-            report = _hide_secrets(report)[0]   # passwords on command lines (secret_args.py)
+            report = _dedupe_blobs(_hide_secrets(report)[0])   # passwords on command lines; one copy of a blob
             if _offline:
                 report = _offline_tag(report, _offline)
         except Exception as _e:                               # noqa: BLE001
@@ -5608,7 +5623,7 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
                 should_continue=(lambda: _generation_is_current(case_id, gen_id)),
                 case_mode=_mode.of(d), identity_verdicts=d.get("identity_verdicts") or None)
         report = _mode.titled(report, d)
-        report = _hide_secrets(report)[0]       # passwords on command lines (secret_args.py)
+        report = _dedupe_blobs(_hide_secrets(report)[0])   # passwords on command lines; one copy of a blob
         if offline:
             report = _offline_tag(report, offline)
         if will_narrate:

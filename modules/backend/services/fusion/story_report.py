@@ -326,9 +326,13 @@ def why_macro(sp, mode) -> list:
     span = (f", {render.fmt_ts(a['first'])[:10]} → {render.fmt_ts(a['last'])[:10]}"
             if a.get("first") and a.get("last") else "")
     out = [f"The case holds {a.get('total', 0):,} detection(s) on {a.get('hosts', 0)} host(s){span}.",
-           f"{n} chain(s) of linked steps stood out, so the case is shown as separate chains (macro) "
-           "instead of one narrative. Each chain has its own section here and its own card on the "
-           "Analysis tab; zoom into a card for a focused report on its hosts and dates only.",
+           (f"{n} chain(s) of linked steps stood out. A threat hunt reads the whole case as one "
+            "review, so the report lists them inside it; on the Analysis tab each chain has its own "
+            "card -- zoom into a card for a focused report on its hosts and dates only."
+            if mode == "threat_hunting" else
+            f"{n} chain(s) of linked steps stood out, so the case is shown as separate chains (macro) "
+            "instead of one narrative. Each chain has its own section here and its own card on the "
+            "Analysis tab; zoom into a card for a focused report on its hosts and dates only."),
            "A chain is steps the evidence ties together: a rare or new account, host or indicator "
            "they share, the same person on both hosts, a logon from one host to the next, or an "
            "account working at hours it never works."

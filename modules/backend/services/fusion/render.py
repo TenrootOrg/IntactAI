@@ -875,6 +875,10 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
         out.append({
             "title": title, "severity": top_sev, "finding_count": len(dets),
             "row_count": len(fs),
+            # When the activity itself ran: `window` is padded (up to an hour each side) so a
+            # zoom never clips its own edge, and printed as the phase's time it read "ends
+            # 04:21:48" for a last step at 03:21:48 (2026-12-17). Shown times use this.
+            "activity": {"start": lo.strftime("%Y-%m-%dT%H:%M:%S"), "end": hi.strftime("%Y-%m-%dT%H:%M:%S")},
             "cross_host": cross, "mitre": mitre,
             "hosts": sorted(hosts.keys()), "host_labels": labels,
             "window": {"start": start, "end": end}, "span_hours": span_h,
@@ -965,6 +969,11 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
     return out
 
 
+def shown_window(z) -> dict:
+    """The times to PRINT for a phase: when its activity ran, not the padded zoom window."""
+    return z.get("activity") or z["window"]
+
+
 def _substantial(z) -> bool:
     """Is this window worth a section of its own?
 
@@ -1040,7 +1049,7 @@ def phases_at_a_glance_md(zt, names=None) -> str:
            "|---|---|---|---|---|---|---|"]
     _p = _win_precision(rows)
     for z in rows:
-        w, hs = z["window"], (z.get("host_labels") or [])
+        w, hs = shown_window(z), (z.get("host_labels") or [])
         hosts = ", ".join(hs[:4]) + ("…" if len(hs) > 4 else "")
         nm = names.get(z["n"]) or (z.get("top_titles") or ["—"])[0][:48]
         mitre = ", ".join((z.get("mitre") or [])[:4]) or "—"
@@ -1362,7 +1371,7 @@ def timeframes_for_payload(zt):
     """The fixed, numbered anchors the macro model narrates from. Compact on purpose:
     the findings themselves are already in the payload; this is the index that says
     which of them belong to which window."""
-    return [{"n": z["n"], "window": z["window"], "hosts": z.get("host_labels") or [],
+    return [{"n": z["n"], "window": shown_window(z), "hosts": z.get("host_labels") or [],
              "critical_count": z.get("critical_count", 0),
              "finding_count": z["finding_count"], "cross_host": z.get("cross_host", 0),
              "severity": z["severity"], "mitre": z.get("mitre") or [],
@@ -1412,7 +1421,7 @@ def suspicious_timeframes_md(graph, *, window=None, min_severity="informational"
             "|---|---|---|---|---|---|"]
     for i, z in enumerate(zt, 1):
         i = z.get("n", i)
-        w = z["window"]
+        w = shown_window(z)
         labels = z.get("host_labels") or []
         hosts = ", ".join(labels[:6]) + ("…" if len(labels) > 6 else "")
         mitre = ", ".join((z.get("mitre") or [])[:4]) or "—"
@@ -4022,7 +4031,7 @@ def _time_of_day(steps) -> str:
 
 
 def linked_groups_payload(graph, *, window=None, min_severity="informational", limit=6) -> list:
-    out = [{"hosts": z.get("host_labels") or [], "window": z["window"], "detections": z["finding_count"],
+    out = [{"hosts": z.get("host_labels") or [], "window": shown_window(z), "detections": z["finding_count"],
              "top_detections": (z.get("top_titles") or [])[:4],
              **({"rare_links": z["rare_links"]} if z.get("rare_links") else {}),
              **({"new_hosts": z["new_hosts"]} if z.get("new_hosts") else {}),
