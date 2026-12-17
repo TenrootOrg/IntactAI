@@ -1258,7 +1258,7 @@ def phase_section_md(graph, z, body, *, name, min_severity="informational", eff_
     rows = z.get("row_count") or len(pf)
     return "\n".join([
         f"### Phase {z['n']} — {name}\n",
-        f"- **Window:** `{z['window']['start']}` → `{z['window']['end']}`\n"
+        f"- **Window:** `{shown_window(z)['start']}` → `{shown_window(z)['end']}`\n"   # when it ran (#45)
         f"- **Hosts:** {hs or '—'}\n"
         f"- **Detections:** {z['finding_count']} distinct in {rows} timeline rows "
         f"({z.get('critical_count', 0)} critical)\n"
@@ -1349,7 +1349,8 @@ def outside_phases_digest(graph, findings, limit=40):
         # The evidence, not only the title: APT3's DC takeover and APT29 Day 2 sat here
         # as one-liners, and the model wrote "domain-controller compromise is not
         # established" over them (2026-12-17 review).
-        ev = _finding_evidence(graph, f, cap_events=1, cap_chars=SUMMARY_EVIDENCE_CHARS)
+        ev = _finding_evidence(graph, f, cap_events=1, cap_chars=SUMMARY_EVIDENCE_CHARS,
+                               strongest_first=True)
         if ev:
             seen[t]["evidence"] = ev[0]
         rows.append(seen[t])
@@ -1812,7 +1813,7 @@ SUMMARY_EVIDENCE_CHARS = 260       # the one evidence line a summary-detail grou
 
 
 def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
-                      cap_chars=EXPLICIT_EVIDENCE_CHARS) -> list:
+                      cap_chars=EXPLICIT_EVIDENCE_CHARS, strongest_first=False) -> list:
     """Per-event explicit evidence for a finding — the real cmdline / path / user /
     target IP / full hash captured on its linked event entities (EXPLICIT mode only;
     the lossy ontology drops these from the summary view). Capped for budget safety."""
@@ -1821,7 +1822,12 @@ def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
         return "" if x.lower() in ("", "unknown", "-", "n/a", "none") else _readable(x)
 
     lines, variants = [], []
-    for eid in (f.entity_ids or []):
+    eids = list(f.entity_ids or [])
+    if strongest_first:
+        # One line for a burst: its strongest member, not the first listed -- that was often
+        # a search indexer or WMI host under a credential-theft burst (#58).
+        eids.sort(key=lambda i: -float(getattr(graph.entities.get(i), "anomaly", 0) or 0))
+    for eid in eids:
         e = graph.entities.get(eid)
         if not e or e.type != "event":
             continue
@@ -4959,7 +4965,8 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
             # One evidence line per high+ group (command / process / account / target).
             if sev.at_least(sv, "high"):
                 for f2 in fs:
-                    ev = _finding_evidence(graph, f2, cap_events=1, cap_chars=SUMMARY_EVIDENCE_CHARS)
+                    ev = _finding_evidence(graph, f2, cap_events=1, cap_chars=SUMMARY_EVIDENCE_CHARS,
+                                           strongest_first=True)
                     if ev:
                         out.append(f"    - `{ev[0]}`")
                         break

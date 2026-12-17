@@ -4547,6 +4547,22 @@ def _open_evidence_md(case_id, d, report, g=None):
     except Exception as e:                                   # noqa: BLE001 -- never lose the report
         print(f"[FUSION] open-evidence sections skipped on {case_id}: {e}", flush=True)
         return report
+    # The domain key is a fixed action, not the model's to weaken: both AI reports made the
+    # krbtgt reset conditional while the evidence showed a forged ticket (#53).
+    try:
+        gg = g if g is not None else view_graph(case_id, d)
+        domain_key = any(f.severity == "critical" and ("Kerberos ticket forged" in (f.title or "")
+                                                     or "domain-level compromise" in (f.summary or ""))
+                         for f in gg.findings)
+    except Exception:                                        # noqa: BLE001
+        domain_key = False
+    if domain_key and not re.search(r"(?is)krbtgt.{0,200}twice|twice.{0,200}krbtgt", report):
+        fix = ("> **Domain key:** the evidence shows the domain's own key material in the attacker's "
+               "hands. Reset the krbtgt account password twice, with replication completing in "
+               "between; resetting the accounts a forged ticket names does not remove access.\n")
+        at = report.find("## Executive Summary")
+        nl = report.find("\n", at) if at >= 0 else -1
+        report = (report[:nl + 1] + "\n" + fix + report[nl + 1:]) if nl >= 0 else fix + "\n" + report
     if line and "Not cleared:" not in report:
         at = report.find("## Executive Summary")
         if at >= 0:
@@ -4556,8 +4572,15 @@ def _open_evidence_md(case_id, d, report, g=None):
             first = report.find("\n## ")
             cut = first + 1 if first >= 0 else len(report)
             report = report[:cut] + "> " + line + "\n\n" + report[cut:]
-    if tail and "## What was set aside" not in report:
-        report = report.rstrip() + "\n\n" + "\n".join(tail) + "\n"
+    # Only when something WAS set aside (a small case printed the section with nothing in
+    # it), and before the report's closing footer, not after it (#47).
+    if tail and (sp.get("routine_rules") or []) and "## What was set aside" not in report:
+        block = "\n".join(tail).rstrip() + "\n"
+        foot = report.rfind("\n---\n")
+        if foot >= 0 and len(report) - foot < 1200:
+            report = report[:foot].rstrip() + "\n\n" + block + report[foot:]
+        else:
+            report = report.rstrip() + "\n\n" + block
     return report
 
 

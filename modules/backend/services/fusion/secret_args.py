@@ -44,6 +44,10 @@ _PATTERNS = (
 # switch means a password. Elsewhere "-Path" or "-PassThru" would match.
 _ARCHIVER = re.compile(r'(?i)\b(?:7z|7za|7zr|7zg|rar|winrar)(?:\.exe)?\b')
 _GLUED = re.compile(r'(?i)((?:^|\s)-h?p)(?!\d+(?:\s|$))([^\s"\'-][^\s"\']*)')
+_ARCHIVER_CMD = re.compile(r'(?i)\b(?:7z|7za|7zr|7zg|rar|winrar)(?:\.exe)?\b[^|&;\n`]*')
+_WDIGEST = re.compile(r'(?i)primary:wdigest[^\n]*')
+_WDIGEST_ITEM = re.compile(r'(\b\d{2}\s+)([0-9a-f]{32})\b')
+_RANDOM_VALUE = re.compile(r'(?i)(random\s+value\s*:\s*)([0-9a-f]{16,})')
 
 
 def hide(text):
@@ -66,7 +70,22 @@ def hide(text):
                 return m.group(0)
             n += 1
             return m.group(1) + HIDDEN
-        text = _GLUED.sub(_glued, text)
+
+        # Only the archiver's OWN command: from its name to the next separator or line end.
+        # Over the whole text, a report holding "7z" anywhere turned every "-Path" into
+        # "-P<password hidden>" (2026-12-17 review).
+        def _segment(m):
+            return _GLUED.sub(_glued, m.group(0))
+        text = _ARCHIVER_CMD.sub(_segment, text)
+    if "wdigest" in text.lower() or "random value" in text.lower():
+        # Credential-dump output: the numbered WDigest hash list and the "Random Value" of a
+        # replicated account are key material too (DCSync review, 2026-12-17).
+        def _hashes(m):
+            nonlocal n
+            n += 1
+            return m.group(1) + HIDDEN
+        text = _WDIGEST.sub(lambda m: _WDIGEST_ITEM.sub(_hashes, m.group(0)), text)
+        text = _RANDOM_VALUE.sub(_hashes, text)
     return text, n
 
 

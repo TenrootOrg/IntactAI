@@ -2319,6 +2319,8 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
             if len(json.dumps(alt)) < len(json.dumps(p)):
                 p, chosen = alt, eff_detail
         z["_detail"] = chosen          # reported, so a thin section is never ambiguous
+        # When the phase's activity ran; the window above is padded for zooming (#45).
+        p = {**p, "phase_activity": render.shown_window(z)}
         if z.get("links"):
             # What ties this phase's hosts together (render._episode_link_labels): the model
             # was given three hosts and no reason they are one story.
