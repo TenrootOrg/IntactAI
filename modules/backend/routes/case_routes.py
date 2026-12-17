@@ -999,6 +999,12 @@ def get_zoom_targets(case_id):
                                                      "belief_word", "zoom")}
                             for s in sp.get("leads") or [] if s.get("zoom")]
             out["leads_total"] = int(sp.get("leads_total") or 0)
+            # Every rule set aside as routine, worst first, with why: nothing put away is out
+            # of sight on the tab either (2026-12-17).
+            rr = sp.get("routine_rules") or []
+            out["routine"] = [{k: r.get(k) for k in ("rule", "hosts", "rows", "severity", "why", "first", "last")}
+                              for r in rr[:60]]
+            out["routine_total"] = {"rules": len(rr), "rows": sum(int(r.get("rows") or 0) for r in rr)}
             if sp.get("stories"):
                 out["explain"] = _sr.why_macro(sp, _cm.of(d))
     except Exception as e:                                # noqa: BLE001
@@ -1518,13 +1524,39 @@ def rescan(case_id):
     # The rail's settings are saved first: refused, if a colleague saved them since.
     # A Refusion pressed with the rail not on screen posts no settings: nothing to claim.
     stamp = None
-    if set(cfg) - {"trigger", "version"}:
+    if set(cfg) - {"trigger", "version", "background"}:
         stamp, refused = _claim_edit(case_id, "config", cfg)
         if refused:
             return refused
+    trig = _trigs.get(cfg.get("trigger"), store.TRIGGER_API_FUSE)
+    if cfg.pop("background", False):
+        # The page asks for this: a first re-fuse after a fusion code change re-maps every
+        # row and outlived the proxy's 5-minute limit, so the page said "failed" while the
+        # server finished (2026-12-17). Start it, answer at once; the page follows the case
+        # Log to "Refusion complete" or a Refusion error. API callers that do not ask keep
+        # the old answer-when-done behaviour.
+        import threading
+        from flask import copy_current_request_context
+
+        @copy_current_request_context              # keeps who clicked, for the case Log
+        def _run():
+            try:
+                store.rescan(case_id, cfg, trigger=trig)
+            except ValueError as e:
+                if stamp:
+                    store.release_edit(case_id, "config", stamp)
+                store.log_case_event(case_id, "Refusion failed", "error", str(e)[:300])
+            except store.FusionBusy:
+                store.log_case_event(case_id, "Refusion · already running", "info",
+                                     "a re-fuse of this case was already running; the settings "
+                                     "are saved and the next Refusion uses them")
+            except Exception as e:                 # noqa: BLE001 -- fuse_case logged it already
+                print(f"[FUSION] background Refusion on {case_id}: {type(e).__name__}: {e}", flush=True)
+        threading.Thread(target=_run, daemon=True, name=f"rescan-{case_id}").start()
+        return jsonify({"case_id": case_id, "status": "started",
+                        **({"version": stamp["v"]} if stamp else {})}), 202
     try:
-        res = store.rescan(case_id, cfg,
-                           trigger=_trigs.get(cfg.get("trigger"), store.TRIGGER_API_FUSE))
+        res = store.rescan(case_id, cfg, trigger=trig)
     except ValueError as e:
         if stamp:
             store.release_edit(case_id, "config", stamp)

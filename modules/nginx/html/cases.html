@@ -2040,7 +2040,7 @@ function loadZoomTargets(id){
     const explain = (_zoomTargets.length && Array.isArray(d.explain) && d.explain.length)
       ? `<details class="zt-rest" style="margin:0 0 8px"><summary class="zt-meta">Why this is a broad (macro) view</summary><div class="zt-meta">`
         + d.explain.map(x=>`<div style="padding:2px 0">• ${esc(x)}</div>`).join('') + `</div></details>` : '';
-    const html = !_zoomTargets.length && !_zoomLeads.length ? '' : `<div class="zoomwrap">
+    const html = !_zoomTargets.length && !_zoomLeads.length && !(d&&Array.isArray(d.routine)&&d.routine.length) ? '' : `<div class="zoomwrap">
       <div class="zoomhdr">🔎 Broad scope — zoom into a suspicious window to get the focused analysis</div>${explain}
       <div class="zoomrow">`+ _zoomTargets.map((t,i)=>`
         <div class="zoomcard sev-${esc(t.severity||'')}${t.rollup?' zt-rollup':''}">
@@ -2049,7 +2049,7 @@ function loadZoomTargets(id){
           <div class="zt-win">${esc((t.window||{}).start||'')} → ${esc((t.window||{}).end||'')}</div>
           ${_ztDecision(t)}
           ${t.rollup ? _ztRest(id, t, i) : `<button data-needs="write" class="dlbtn zt-go" onclick="applyZoom('${esc(id)}',${i})">Analyze this scope →</button>`}
-        </div>`).join('')+_ztLeads(id, d.leads_total)+`</div></div>`;
+        </div>`).join('')+_ztLeads(id, d.leads_total)+_ztRoutine(d)+`</div></div>`;
     _zoomHtml={id, html};
     if(el.innerHTML!==html) el.innerHTML=html;
   }).catch(()=>{});      // a failed refresh keeps the cards already on screen
@@ -2086,6 +2086,20 @@ function _ztLeads(id,total){
         <span class="zt-meta">${esc(l.title||'')} · ${l.host_count||0} host(s) · ${esc(l.belief_word||'')}</span>
         <button data-needs="write" class="dlbtn zt-go" onclick="applyZoomLead('${esc(id)}',${j})">Analyze →</button></div>`).join('')
     +((total||0)>_zoomLeads.length?`<div class="zt-meta" style="padding-top:4px">…and ${total-_zoomLeads.length} more</div>`:'')
+    +`</div></details></div>`;
+}
+// Set aside as routine: every rule the story engine put away, with why (#25). Shown so a
+// reader can check nothing real was set aside; every row stays on the Timeline.
+function _ztRoutine(d){
+  const rr=(d&&Array.isArray(d.routine))?d.routine:[]; const tot=(d&&d.routine_total)||{};
+  if(!rr.length) return '';
+  return `<div class="zoomcard zt-rollup"><div class="zt-title">${esc((tot.rules||rr.length)+' rule(s) set aside as routine — '+(tot.rows||0).toLocaleString()+' detection(s)')}</div>
+    <div class="zt-meta" style="margin-top:6px">Rules that fire across the fleet, every day on a host, or on a schedule, with nothing rare in them. A critical, anything you confirmed, an account at hours it never works, or anything rare or new is never set aside.</div>
+    <details class="zt-rest"><summary>Show the ${rr.length} rule(s), worst first</summary><div class="zt-restlist">`
+    +rr.map(r=>`<div class="zt-restrow">
+        <span class="chip c-${esc(r.severity||'')}">${esc(r.severity||'')}</span>
+        <span class="zt-meta">${esc(r.rule||'')} · ${r.hosts||0} host(s) · ${(r.rows||0).toLocaleString()} · ${esc((r.why||[]).join('; '))}</span></div>`).join('')
+    +((tot.rules||0)>rr.length?`<div class="zt-meta" style="padding-top:4px">…and ${tot.rules-rr.length} more in the report</div>`:'')
     +`</div></details></div>`;
 }
 function applyZoomLead(id,j){
@@ -2553,6 +2567,7 @@ async function doRefusion(id){
   // running on its own.
   if(Object.keys(cfg).length) cfg.version = _cfgBase||0;   // only settings that came from the rail
   cfg.trigger = 'refusion';
+  cfg.background = true;    // the server answers at once and the page follows the Log (#23)
   _cfgDirty=false;          // saved: the redraw below may show the stored values
   _applyCfgLocally(cfg);    // ...and the stored values are these, from this moment on
   // Move to the Log so the operator watches the refusion progress live. The
@@ -2566,6 +2581,14 @@ async function doRefusion(id){
   try{
     const r = await api('/api/cases/'+id+'/rescan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});
     if(r && r.gateway_timeout){ await _refusionOutlived(id,mark,'Refusion'); openCase(id); return; }
+    if(r && r.status==='started'){
+      if(r.version) _cfgBase=r.version;
+      const end = await _followRefusion(id,mark);
+      toast(end.ok===true ? (end.warn ? 'Refusion complete, with warnings: see the Log.' : 'Refusion complete. Data, risk and timeline are up to date.')
+          : end.ok===false ? 'Refusion failed: '+(end.detail||'see the Log for details.').slice(0,200)
+          : 'No end to the refusion in the Log yet. It may still be running; check the Log.', 8000);
+      openCase(id); if(typeof logRefresh==='function') logRefresh(); return;
+    }
     // A crashed rescan is a 500 with a JSON {error}; it used to toast "Refusion
     // complete" while the Log said it crashed. Busy carries `error` too (below).
     if(r && r.error==='conflict'){ _cfgConflict(r); return; }

@@ -56,6 +56,10 @@ library later.
 - Nothing needs stopping first. `scripts/upgrade.sh` stops and starts what it needs.
 - The run takes 5–20 minutes depending on how many modules moved and whether
   images have to be downloaded.
+- **Upgrading from intact-20261118 or older:** the dashboard login keeps its
+  username and password, but admins now need two-factor authentication. The
+  first sign-in after the upgrade opens the 2FA setup straight away, and the
+  rest of the dashboard waits until it is done. Have an authenticator app ready.
 
 ## What it does
 

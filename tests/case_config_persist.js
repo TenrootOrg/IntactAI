@@ -96,7 +96,7 @@ function run({ railMounted = true, rescanReply = {} } = {}) {
     const { api, calls } = run({ railMounted: false });
     await api.doRefusion('case_1');
     const rescan = calls.api.find(c => c.url.endsWith('/rescan'));
-    check(rescan && Object.keys(rescan.body).length === 1 && rescan.body.trigger === 'refusion',
+    check(rescan && Object.keys(rescan.body).filter(k => k !== 'background').length === 1 && rescan.body.trigger === 'refusion',
       'an unmounted rail must post only the trigger, never guessed settings');
   }
 
