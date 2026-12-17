@@ -1068,40 +1068,43 @@ _EV_USER = re.compile(r"(?i)(?:^|¦)\s*(?:user|subjectusername|srcuser):\s*([^¦
 
 
 def _dcsync_event_rule(g, errs=None) -> None:
-    hits = []
-    for f in g.findings:
+    # From the EVENTS, like the other rules here: the rows' findings are built after this pass,
+    # so reading g.findings saw nothing (round-3 final test).
+    groups: dict = {}
+    for e in g.by_type("event"):
         try:
-            if not _DCSYNC_TITLE.search(f.title or "") or f.severity == "critical":
+            a = e.attrs or {}
+            if not _DCSYNC_TITLE.search(str(a.get("title") or e.label or "")):
                 continue
-            users = set()
-            for eid in f.entity_ids or []:
-                e = g.entities.get(eid)
-                if e is not None and e.type == "event":
-                    m = _EV_USER.search(str((e.attrs or {}).get("details") or ""))
-                    if m:
-                        users.add(m.group(1).strip().lower())
-            users = {u for u in users if u and not u.endswith("$")}
-            if users:
-                hits.append((f, users))
+            m = _EV_USER.search(str(a.get("details") or ""))
+            u = m.group(1).strip().lower() if m else ""
+            if not u or u.endswith("$"):
+                continue
+            for asset in _assets_of(e) or ["?"]:
+                groups.setdefault((asset, u), []).append(e)
         except Exception as x:                               # noqa: BLE001
             if errs is not None:
                 errs.append(("_dcsync_event_rule", x))
-    if not hits:
+    if not groups:
         return
     days: dict = {}
-    for f, users in hits:
-        t = keys.to_utc_dt(f.ts) if f.ts else None
-        for u in users:
-            days.setdefault(u, set()).add(t.date() if t else None)
-    for f, users in hits:
-        if any(len(days[u] - {None}) >= 3 for u in users):
+    for (_a, u), es in groups.items():
+        for e in es:
+            t = keys.to_utc_dt(e.first_seen) if e.first_seen else None
+            if t:
+                days.setdefault(u, set()).add(t.date())
+    idx = _single_rows(g)
+    for (asset, u), es in groups.items():
+        if len(days.get(u, ())) >= 3:
             continue                                          # a sync account's routine
-        sev.raise_to(f, "critical")
-        note = (f"Directory replication by the user account {', '.join(sorted(users))}: the domain's "
-                "password hashes were copied out (DCSync). This is a domain-level compromise: the "
-                "domain's own key material is in the attacker's hands.")
-        if note not in (f.summary or ""):
-            f.summary = f"{f.summary or ''} {note}".strip()
+        host = _host_label(g, asset)
+        first = min((e.first_seen for e in es if e.first_seen), default=None)
+        note = (f"Directory replication by the user account {u} on {host}: the domain's password "
+                "hashes were copied out (DCSync). This is a domain-level compromise: the domain's "
+                "own key material is in the attacker's hands.")
+        _show(g, es, prefix="Directory replication (DCSync)", severity="critical", mitre=["T1003.006"],
+              note=note, new_title=f"Directory replication (DCSync) by {u} on {host}",
+              new_id=_fid("mr6", asset, u), ts=first, idx=idx)
 
 
 # Direction from the command itself (#70): a command on host A that names host B as its
