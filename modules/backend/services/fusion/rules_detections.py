@@ -1058,6 +1058,92 @@ def _admin_share_rule(g, errs=None) -> None:
             i += 1
 
 
+# MR-6. Directory replication by a USER account (event 4662 with replication rights; the
+# rule names "DcSync" / "replication from non-machine account"): the domain's secrets copied
+# out -- a domain compromise, however the source host ran it. It sat at medium on the DCSync
+# hold-out because no command line said "dcsync" (#71). Counterweight: an account that
+# replicates on 3+ different days is a sync service; it is left as it was.
+_DCSYNC_TITLE = re.compile(r"(?i)replication from non[- ]?(?:machine|dc)|\bdc ?sync\b")
+_EV_USER = re.compile(r"(?i)(?:^|¦)\s*(?:user|subjectusername|srcuser):\s*([^¦]+?)\s*(?:¦|$)")
+
+
+def _dcsync_event_rule(g, errs=None) -> None:
+    hits = []
+    for f in g.findings:
+        try:
+            if not _DCSYNC_TITLE.search(f.title or "") or f.severity == "critical":
+                continue
+            users = set()
+            for eid in f.entity_ids or []:
+                e = g.entities.get(eid)
+                if e is not None and e.type == "event":
+                    m = _EV_USER.search(str((e.attrs or {}).get("details") or ""))
+                    if m:
+                        users.add(m.group(1).strip().lower())
+            users = {u for u in users if u and not u.endswith("$")}
+            if users:
+                hits.append((f, users))
+        except Exception as x:                               # noqa: BLE001
+            if errs is not None:
+                errs.append(("_dcsync_event_rule", x))
+    if not hits:
+        return
+    days: dict = {}
+    for f, users in hits:
+        t = keys.to_utc_dt(f.ts) if f.ts else None
+        for u in users:
+            days.setdefault(u, set()).add(t.date() if t else None)
+    for f, users in hits:
+        if any(len(days[u] - {None}) >= 3 for u in users):
+            continue                                          # a sync account's routine
+        sev.raise_to(f, "critical")
+        note = (f"Directory replication by the user account {', '.join(sorted(users))}: the domain's "
+                "password hashes were copied out (DCSync). This is a domain-level compromise: the "
+                "domain's own key material is in the attacker's hands.")
+        if note not in (f.summary or ""):
+            f.summary = f"{f.summary or ''} {note}".strip()
+
+
+# Direction from the command itself (#70): a command on host A that names host B as its
+# target (\\\\B\\share, /node:B, -ComputerName B, psexec \\\\B) is movement FROM A TO B. The
+# reports guessed direction from "one account on two hosts" and reversed a WMI attack.
+_TARGET_RX = re.compile(r"(?i)(?:\\\\([A-Za-z0-9][\w.-]{1,62})\b|/node:\"?([A-Za-z0-9][\w.-]{1,62})"
+                        r"|-computername\s+\"?([A-Za-z0-9][\w.-]{1,62}))")
+
+
+def _direction_rule(g, errs=None) -> None:
+    names = {}
+    for a in g.by_type("asset"):
+        if a.label:
+            names[a.label.lower()] = a
+            names[a.label.split(".")[0].lower()] = a
+    if len({x.id for x in names.values()}) < 2:
+        return
+    for f in g.findings:
+        try:
+            src = set(f.asset_ids or [])
+            if len(src) != 1 or "Direction:" in (f.summary or ""):
+                continue
+            texts = [f.summary or ""]
+            for eid in (f.entity_ids or [])[:20]:
+                e = g.entities.get(eid)
+                if e is not None and e.type == "event":
+                    texts += [t for t in _texts(e) if t]
+            tgts = []
+            for t in texts:
+                for m in _TARGET_RX.finditer(t):
+                    n = next(x for x in m.groups() if x).lower()
+                    a = names.get(n) or names.get(n.split(".")[0])
+                    if a is not None and a.id not in src and a.label not in tgts:
+                        tgts.append(a.label)
+            if tgts:
+                f.summary = (f"{f.summary or ''} Direction: from {_host_label(g, next(iter(src)))} to "
+                             f"{', '.join(tgts[:4])} (the command names the target).").strip()
+        except Exception as x:                               # noqa: BLE001
+            if errs is not None:
+                errs.append(("_direction_rule", x))
+
+
 def _recovery_rule(g, errs=None) -> None:
     per_host: dict = {}
     for e, hits in _each_event(g, recovery_hits, errs, "_recovery_rule"):
@@ -1402,7 +1488,7 @@ def derive(g, *, errs=None, **_ctx) -> None:
     from .correlate import _record_error
     errs = [] if errs is None else errs
     for rule in (_download_exec_rule, _recovery_rule, _cred_dump_rule, _pipe_escalation_rule,
-                 _admin_share_rule):
+                 _admin_share_rule, _dcsync_event_rule, _direction_rule):
         try:
             rule(g, errs)
         except Exception as e:                          # noqa: BLE001
