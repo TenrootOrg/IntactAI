@@ -1715,9 +1715,10 @@ _DETAIL_LABELS = {"user": "User", "proc": "Process", "cmdline": "Command", "pid"
 # arrived in the collector's own order, so two lines from the same detection could
 # list the same facts in a different sequence and had to be read word by word.
 # Anything not named here keeps its place at the end, in the order it arrived.
-_FIELD_ORDER = ("User", "Target user", "Source user", "Account", "Domain", "SID",
+# "Recorded as" first: at the end of a long command it was cut off on the krbtgt rows (#80).
+_FIELD_ORDER = ("Recorded as", "User", "Target user", "Source user", "Account", "Domain", "SID",
                 "Target SID", "Logon ID", "Logon type", "Process", "Command",
-                "Parent", "Parent command", "Recorded as", "Parent PID", "PID", "Process GUID", "Image",
+                "Parent", "Parent command", "Parent PID", "PID", "Process GUID", "Image",
                 "Path", "Service", "Start type", "Source host", "Source IP",
                 "Source port", "Target host", "Target IP", "Target port", "Protocol",
                 "Target machine ID", "SHA256", "MD5", "Imphash", "Hashes", "Threat",
@@ -1840,6 +1841,33 @@ _RECORD_KIND = {1: "process start (ran)", 4688: "process start (ran)",
 SUMMARY_EVIDENCE_CHARS = 260       # the one evidence line a summary-detail group carries
 
 
+# What the line must keep when it is cut: a "module::command" call, or a word of the rule's own
+# title. The DCSync line was cut before "lsadump::dcsync" (#80).
+_CALL = re.compile(r"\b\w+::\w+")
+_TITLE_STOP = {"detected", "suspicious", "process", "execution", "possible", "potential", "windows",
+               "command", "via", "with", "from", "using", "sigma", "hayabusa", "activity"}
+
+
+def _excerpt(s, cap, f):
+    """s cut to cap characters, keeping its start and the part that shows what the rule matched."""
+    low = s.lower()
+    at = -1
+    m = _CALL.search(s)
+    if m:
+        at = m.start()
+    else:
+        words = [w for w in re.findall(r"[a-z][a-z0-9]{4,}", (getattr(f, "title", "") or "").lower())
+                 if w not in _TITLE_STOP]
+        hits = [low.find(w) for w in words if low.find(w) >= 0]
+        at = min(hits) if hits else -1
+    head = cap // 2
+    if at < 0 or at + 40 < cap - 1:
+        return s[:cap - 1] + "…"
+    tail = cap - head - 3
+    start = max(head, at - tail // 3)
+    return s[:head].rstrip() + " … " + s[start:start + tail].strip() + "…"
+
+
 def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
                       cap_chars=EXPLICIT_EVIDENCE_CHARS, strongest_first=False) -> list:
     """Per-event explicit evidence for a finding — the real cmdline / path / user /
@@ -1854,7 +1882,15 @@ def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
     if strongest_first:
         # One line for a burst: its strongest member, not the first listed -- that was often
         # a search indexer or WMI host under a credential-theft burst (#58).
-        eids.sort(key=lambda i: -float(getattr(graph.entities.get(i), "anomaly", 0) or 0))
+        # A record of something that RAN before script text: the golden-ticket rows showed a
+        # "New-Object System.String" block and the model called the commands strings (#80).
+        def _ran(i):
+            try:
+                return int(((graph.entities.get(i) or _SimpleNS(attrs={})).attrs or {}).get("eid_num") or 0) \
+                    in (1, 4688, 4103)
+            except (TypeError, ValueError):
+                return False
+        eids.sort(key=lambda i: (not _ran(i), -float(getattr(graph.entities.get(i), "anomaly", 0) or 0)))
     for eid in eids:
         e = graph.entities.get(eid)
         if not e or e.type != "event":
@@ -1942,7 +1978,7 @@ def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
         from .secret_args import hide as _hide
         s = _hide(s)[0]
         if len(s) > cap_chars:
-            s = s[:cap_chars - 1] + "…"
+            s = _excerpt(s, cap_chars, f)
         if s and s not in lines:
             lines.append(s)
         # The same rule firing again later with other arguments is folded into this
@@ -2911,6 +2947,19 @@ def settled_facts(graph) -> list:
     for aid, r in host_roles(graph).items():
         out.append(f"{_host_label(graph, aid)} is a domain controller (from its own events: "
                    f"{', '.join(r['because'])}).")
+    # Which chain leads: the AI's Impact line named a one-host cluster of critical alerts while
+    # its summary led with the planted six-host chain (KESTREL round 3, #82).
+    try:
+        sp = _STORIES.get() if stories_engine() else None
+        st = ((sp or {}).get("stories") or [None])[0]
+        if st and st.get("hosts"):
+            hs = compact_hosts(list(st["hosts"]))
+            out.insert(0, f"The most strongly linked chain is on {', '.join(hs[:6])}"
+                          + (f" (+{len(hs) - 6} more)" if len(hs) > 6 else "")
+                          + ": lead the summary, the risk and the impact with it. A severity alone, "
+                          "on hosts outside it, does not outrank it; say those after it.")
+    except Exception:                                        # noqa: BLE001
+        pass
     return out[:8]
 
 
@@ -3098,8 +3147,10 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
                     f"evidence the activity spread laterally or shares adversary infrastructure, "
                     f"so this should be treated as an environment-wide event, not single-host alerts.")
     if (crit or high) and verdict["level"] == "corroborated" and calm:
+        _chains = bool(((_STORIES.get() if stories_engine() else None) or {}).get("stories"))
         bits.append("**Bottom line:** start with the items under What to check"
-                    + (", the critical finding(s) first" if crit else "")
+                    + (", the linked chains first, then the critical finding(s)" if crit and _chains
+                       else ", the critical finding(s) first" if crit else "")
                     + ". If a check cannot explain what was seen, raise it with the security team.")
     elif (crit or high) and verdict["level"] == "corroborated":
         bits.append("**Bottom line:** immediate containment of the priority hosts and a "
@@ -3596,9 +3647,17 @@ def _story_bursts_md(sp) -> str:
             else "no host (cloud or mailbox)"
         what = list(dict.fromkeys(p for p in (_plain(n) for n in names) if p))
         accs = sorted({x for s in steps for x in s.get("accounts") or []})
+        # The indicators the link rests on and what is new or off-hours: the line named accounts
+        # only, and the shared domain, the new laptop and the night hours were nowhere (#83).
+        inds = sorted({x.strip() for w in st.get("evidence") or [] if w.startswith("shares ")
+                       for x in w[7:].split(",") if x.strip() and "\\" not in x and x.strip() not in accs})
+        odd = [x for x in st.get("stands_out") or []][:3]
         out.append(f"- **{when}** on {host_s} — {len(names)} different detection(s)"
                    + (f", {crit} critical" if crit else "") + ", linked by the evidence"
-                   + (f" (accounts: {', '.join(accs[:3])})" if accs else "") + ". "
+                   + (" (" + "; ".join(([f"accounts: {', '.join(accs[:3])}"] if accs else [])
+                                       + ([f"indicators: {', '.join(inds[:3])}"] if inds else [])) + ")"
+                      if accs or inds else "") + ". "
+                   + (("Stands out: " + "; ".join(odd) + ". ") if odd else "")
                    + ((what[0][:1].upper() + what[0][1:] + ("; " + "; ".join(what[1:3]) if len(what) > 1 else "") + ". ") if what else "")
                    + "Rules: " + "; ".join(n if len(n) <= 70 else n[:70].rsplit(" ", 1)[0] + "…" for n in names[:4])
                    + (f" (+{len(names) - 4})" if len(names) > 4 else "") + ".")

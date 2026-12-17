@@ -137,5 +137,22 @@ class OneConsistentShape(unittest.TestCase):
         self.assertIn("Start type: demand start", line)
 
 
+class CutKeepsWhatMatched(unittest.TestCase):
+    """A long line is cut around the call the rule matched, not before it (round-3 review #80)."""
+
+    def test_call_kept(self):
+        from types import SimpleNamespace as NS
+        s = "Recorded as: process start (ran) · Command: " + "x" * 400 + " lsadump::dcsync /user:krbtgt"
+        out = render._excerpt(s, 260, NS(title="Mimikatz Use"))
+        self.assertLessEqual(len(out), 262)
+        self.assertIn("lsadump::dcsync", out)
+        self.assertTrue(out.startswith("Recorded as: process start (ran)"))
+
+    def test_short_match_is_a_plain_cut(self):
+        from types import SimpleNamespace as NS
+        s = "Command: mimikatz.exe " + "y" * 400
+        self.assertEqual(render._excerpt(s, 100, NS(title="Mimikatz Use")), s[:99] + "…")
+
+
 if __name__ == "__main__":
     unittest.main()
