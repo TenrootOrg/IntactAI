@@ -142,7 +142,7 @@ class Stories(unittest.TestCase):
         push = [s for s in steps if s.get("push") and s["rule"] == "Agent rollout"]
         self.assertEqual(len(push), 1)
         self.assertEqual(len(push[0]["hosts"]), 12)
-        self.assertIn("on 12 hosts at once", push[0]["title"])
+        self.assertIn("on 12 hosts at ", push[0]["title"])          # "at once", or "at the same second" (#64)
 
     def test_a_noisy_host_alone_is_not_a_hunt_story(self):
         c, _ = hunt_case()

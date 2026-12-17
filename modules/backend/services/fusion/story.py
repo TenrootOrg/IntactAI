@@ -463,7 +463,13 @@ def _fold_pushes(steps):
                     b = min(0.95, b + PUSH_BONUS)
                 out.append({**top, "host": ",".join(sorted(hosts)), "hosts": hosts, "new": new, "belief": round(b, 3),
                             "ids": [x for g in grp for x in g["ids"]],
-                            "title": f"{top['title'].rsplit(' on ', 1)[0]} on {len(hosts)} hosts at once",
+                            # The same second on every host is what copies of one machine look
+                            # like as much as a push: say so, do not assert a push (#64).
+                            "title": f"{top['title'].rsplit(' on ', 1)[0]} on {len(hosts)} hosts "
+                                     + ("at the same second (identical activity: copies of one machine "
+                                        "or one push -- check which)"
+                                        if len({g['t'].replace(microsecond=0) for g in grp}) == 1
+                                        else "at once"),
                             "end": max(g["end"] or "" for g in grp), "t_end": max(g["t_end"] or g["t"] for g in grp),
                             "users": sorted(set().union(*(g["users"] for g in grp))),
                             "users_by_host": {h: set(g["users"]) for g in grp for h in g["hosts"]},
@@ -541,7 +547,7 @@ def _link(a, b, logons, busy):
         # "rare" -- yet the same account taking over a DC and then pushing ransomware an
         # hour later is one attack (simulation, 2026-12-02). It must be the push's actor:
         # a user on one of 29 pushed hosts made a 29-host story of a benign case (2026-12).
-        s, why, ev = 0.65, f"the same account {_uname(u)}, then pushed to many hosts", True
+        s, why, ev = 0.65, f"the same account {_uname(u)}, then on many hosts at once", True
     elif other_host and a["people"] and gap <= LOGON_LINK_DAYS and (
             u := _logged_on(logons, a["people"], next(iter(sorted(b["hosts"]))), a["t"], b["t_end"] or b["t"],
                             a["hosts"])):

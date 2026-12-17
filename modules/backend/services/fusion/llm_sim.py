@@ -1759,7 +1759,11 @@ EVIDENCE_RULE = (
     "Never say a finding has no details, times or command lines when the payload carries them. "
     "settled_facts were established from the evidence: state them as facts, never as "
     "possibilities, and never weaken the action they name. An evidence line 'Recorded as: "
-    "process start (ran)' or 'pipeline run (ran)' is a command that ran, not a string."
+    "process start (ran)' or 'pipeline run (ran)' is a command that ran, not a string. "
+    "Lead with the chain the evidence links most strongly (more hosts, shared accounts, domains "
+    "or addresses in linked_by), not the one with the loudest alerts; between equal chains keep "
+    "the payload's order. Hosts named 'at the same second' are identical activity: never call "
+    "them a push or coordinated without a transfer or remote command between them."
 )
 
 # The rule above is about judgement only: generic behaviours (a linked chain, a schedule,

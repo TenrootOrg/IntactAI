@@ -822,7 +822,9 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
     _znorm = None
     for cl in clusters:
         fs = [f for _, f in cl]
-        times = [t for t, _ in cl]
+        # The window comes from real findings: an "account used on N hosts" summary row set
+        # Szechuan's phase start on the lab build, two days before the intrusion (#73).
+        times = [t for t, f in cl if f.kind != "cross_host"] or [t for t, _ in cl]
         hosts = {}
         for f in fs:
             for a in (f.asset_ids or []):
@@ -3684,16 +3686,25 @@ def _recommendations_md(graph, findings, assets) -> str:
                                            -(sc.get(a.id) or {}).get("risk_intensity", 0)))
     hot = [a for a in ranked if sev.at_least((sc.get(a.id) or {}).get("severity") or "informational", "high")]
     crit = [a for a in hot if (sc.get(a.id) or {}).get("severity") == "critical"]
-    hot = crit + [a for a in hot if a not in crit][:max(0, 6 - len(crit))]
+    # The linked chains' hosts first, in story order (#63), then the other critical and high
+    # hosts -- every one of them: containment named 4 of 24 hosts on the 108-host lab (#68).
+    _sp = _STORIES.get() if stories_engine() else None
+    _first = [h for st in (_sp or {}).get("stories") or [] for h in st.get("hosts") or []]
+    _rank = {h: i for i, h in enumerate(dict.fromkeys(_first))}
+    hot = sorted(hot, key=lambda a: (_rank.get(a.label, len(_rank)),
+                                     0 if a in crit else 1))
+    _hot_names = compact_hosts([a.label for a in hot])
     calm = _calm_here(graph, findings)
     if hot and calm:
-        recs.append(("Check first", "Review these hosts first: " + ", ".join(a.label for a in hot)
-                     + "." + (" Start with the critical finding(s) on " + ", ".join(a.label for a in crit)
-                              + "." if crit else "")
+        recs.append(("Check first", "Review these hosts first: " + ", ".join(_hot_names[:15])
+                     + (f" and {len(_hot_names) - 15} more" if len(_hot_names) > 15 else "")
+                     + "." + (" Critical finding(s) are on " + ", ".join(compact_hosts([a.label for a in crit])[:8])
+                              + "; check them in the same pass." if crit else "")
                      + " If a check cannot explain what was seen, raise it with the security team."))
     elif hot:
-        recs.append(("Containment", "Isolate the most-affected host(s) from the network "
-                     "pending eradication: " + ", ".join(a.label for a in hot) + "."))
+        recs.append(("Containment", "Isolate the affected host(s) from the network pending "
+                     "eradication, the linked chains' hosts first: " + ", ".join(_hot_names[:15])
+                     + (f" and {len(_hot_names) - 15} more" if len(_hot_names) > 15 else "") + "."))
     # Every way of staying: the list missed a detected Run key, a WMI subscription and a
     # Startup item because their titles said none of these words (2026-12-17 review).
     def _where(f):
@@ -3951,7 +3962,15 @@ def risk_table_md(graph, *, window=None, min_severity="informational") -> str:
         # other host with a high or critical finding: chains only hid APT29's day-two foothold
         # and its domain controller (2026-12-17).
         outside = [r for r in rows if r["host"] not in _ch and sev.at_least(r["severity"] or "informational", "high")]
-        shown = ([r for r in rows if r["host"] in _ch] + outside)[:RISK_TABLE_MAX_ROWS]
+        # Chain hosts in STORY order (story 1 first), risk breaking ties: a one-host cluster of
+        # loud alerts sat above the six-host planted chain by raw score (#63).
+        _order = {}
+        for i, st in enumerate((_sp or {}).get("stories") or []):
+            for h in st.get("hosts") or []:
+                _order.setdefault(h, i)
+        chain_rows = sorted((r for r in rows if r["host"] in _ch),
+                            key=lambda r: (_order.get(r["host"], 99), -(r.get("risk_score") or 0)))
+        shown = (chain_rows + outside)[:RISK_TABLE_MAX_ROWS]
         out.insert(2, "_The hosts in the linked chains, then every other host with a high or critical "
                       "finding; the full ranking is in the console._\n")
     for i, r in enumerate(shown, 1):
@@ -4513,6 +4532,10 @@ def _push_pattern(graph, fs, norm=None) -> str:
     if len(hs) < cfg["burst_min_hosts"] or hours > cfg["burst_hours"]:
         return ""
     shown_r = re.sub(r"^Burst of \d+ detections[^—]*—\s*", "", best[0])   # the rules, not the wrapper
+    if len({t.replace(microsecond=0) for t in ts}) == 1:
+        # Every host at the same second: identical copies read as "a push" (#64).
+        return (f"\"{_cut(shown_r, 80)}\" on {len(hs)} hosts at the same second: identical activity "
+                "-- copies of one machine or one push; check which")
     return (f"\"{_cut(shown_r, 80)}\" on {len(hs)} hosts within {max(round(hours, 1), 0.1):g} h: a push to many "
             "hosts at once (a deployment or an attack)")
 
