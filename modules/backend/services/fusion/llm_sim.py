@@ -1756,7 +1756,10 @@ EVIDENCE_RULE = (
     "script, Run key, service, scheduled task, WMI subscription) set by an unidentified party is "
     "never 'administrative' or 'routine' unless the analyst said so. Use the severity each "
     "finding is printed with; never call a finding High that is printed Medium, or the reverse. "
-    "Never say a finding has no details, times or command lines when the payload carries them."
+    "Never say a finding has no details, times or command lines when the payload carries them. "
+    "settled_facts were established from the evidence: state them as facts, never as "
+    "possibilities, and never weaken the action they name. An evidence line 'Recorded as: "
+    "process start (ran)' or 'pipeline run (ran)' is a command that ran, not a string."
 )
 
 # The rule above is about judgement only: generic behaviours (a linked chain, a schedule,
@@ -2347,7 +2350,15 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
                 p, chosen = alt, eff_detail
         z["_detail"] = chosen          # reported, so a thin section is never ambiguous
         # When the phase's activity ran; the window above is padded for zooming (#45).
-        p = {**p, "phase_activity": render.shown_window(z)}
+        p = {**p, "phase_activity": render.shown_window(z),
+             # The phase's own counts, to copy, never to compute: AI phase totals drifted from the
+             # tables printed under them (23 for 14, "four hosts" for two, #67).
+             "phase_facts": {"detections": z.get("finding_count"), "timeline_rows": z.get("row_count"),
+                             "host_count": len(z.get("host_labels") or []),
+                             "hosts": render.compact_hosts(z.get("host_labels") or [])[:12],
+                             "critical": z.get("critical_count", 0)}}
+        if (_sf3 := render.settled_facts(graph)):
+            p = {**p, "settled_facts": _sf3}
         if z.get("links"):
             # What ties this phase's hosts together (render._episode_link_labels): the model
             # was given three hosts and no reason they are one story.
@@ -2833,6 +2844,8 @@ def generate_report(graph, *, window=None, min_severity="informational",
                 payload.update(_open_items(_sp_now))
             if (_roles := render.host_roles_payload(graph)):
                 payload["host_roles"] = _roles
+            if (_sf := render.settled_facts(graph)):
+                payload["settled_facts"] = _sf
             _over = len(json.dumps(payload, default=str)) - bc
             if _over > 0:
                 # The case is trimmed to the budget BEFORE the analyst's triage, the key
@@ -2922,7 +2935,9 @@ def generate_report(graph, *, window=None, min_severity="informational",
                 payload = {"case_totals": payload.get("scope", {}),
                            "phases": [{"n": z["n"], "window": render.shown_window(z),
                                        "name": (_phase_out.get(z["n"]) or {}).get("masked_name") or None,
-                                       "hosts": z.get("host_labels") or [],
+                                       "hosts": render.compact_hosts(z.get("host_labels") or []),
+                                       "host_count": len(z.get("host_labels") or []),
+                                       "timeline_rows": z.get("row_count"),
                                        "findings": z["finding_count"],
                                        "critical": z.get("critical_count", 0),
                                        **({"not_analysed": _phase_out[z["n"]]["error"]}
@@ -2949,6 +2964,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
                            **({"key_finding_details": _crit} if _crit else {}),
                            **(_open_items(render._STORIES.get()) if render._STORIES.get() else {}),
                            **({"host_roles": _hr} if (_hr := render.host_roles_payload(graph)) else {}),
+                           **({"settled_facts": _sf2} if (_sf2 := render.settled_facts(graph)) else {}),
                            **_analyst}
                 payload_str = json.dumps(_with_decoded(payload))
                 if mask:

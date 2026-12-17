@@ -1715,7 +1715,7 @@ _DETAIL_LABELS = {"user": "User", "proc": "Process", "cmdline": "Command", "pid"
 # Anything not named here keeps its place at the end, in the order it arrived.
 _FIELD_ORDER = ("User", "Target user", "Source user", "Account", "Domain", "SID",
                 "Target SID", "Logon ID", "Logon type", "Process", "Command",
-                "Parent", "Parent command", "Parent PID", "PID", "Process GUID", "Image",
+                "Parent", "Parent command", "Recorded as", "Parent PID", "PID", "Process GUID", "Image",
                 "Path", "Service", "Start type", "Source host", "Source IP",
                 "Source port", "Target host", "Target IP", "Target port", "Protocol",
                 "Target machine ID", "SHA256", "MD5", "Imphash", "Hashes", "Threat",
@@ -1823,6 +1823,9 @@ def compact_hosts(labels) -> list:
     return out
 
 
+_RECORD_KIND = {1: "process start (ran)", 4688: "process start (ran)",
+                4103: "PowerShell pipeline run (ran)", 4104: "PowerShell script text",
+                7045: "service installed", 4697: "service installed"}
 SUMMARY_EVIDENCE_CHARS = 260       # the one evidence line a summary-detail group carries
 
 
@@ -1871,6 +1874,14 @@ def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
         # payload.exe" was in every raw row and in no report (2026-12-17).
         if has_proc:
             add("Parent", a.get("ev_parent"))
+        # Ran, or only text? A process start and a PowerShell pipeline run are executions; a
+        # script block is text that may only define a tool. The model called logged golden-
+        # ticket and krbtgt commands "strings" and doubted they ran (#69).
+        try:
+            _eid = int(a.get("eid_num") or 0)
+        except (TypeError, ValueError):
+            _eid = 0
+        add("Recorded as", _RECORD_KIND.get(_eid))
         add("Target IP", a.get("ev_tgtip"))
         add("SHA256", a.get("ev_sha256"))
         # THE DESCRIPTION, when nothing else says what happened.
@@ -2872,6 +2883,24 @@ def host_roles(graph) -> dict:
     except Exception:                                        # noqa: BLE001
         pass
     return out
+
+
+def settled_facts(graph) -> list:
+    """Facts the deterministic layer established, for the model to state and never weaken:
+    the AI made the krbtgt reset conditional and called a logged forged ticket a "string"
+    while the evidence showed both (#69)."""
+    out = []
+    crit = [f for f in graph.findings if f.severity == "critical"]
+    if any("Kerberos ticket forged" in (f.title or "") for f in crit):
+        out.append("A Kerberos ticket was forged with the domain key (a critical finding): the domain "
+                   "key is compromised; recovery is resetting the krbtgt account twice.")
+    elif any("domain-level compromise" in (f.summary or "") for f in crit):
+        out.append("Credentials were dumped on a domain controller or replicated from the directory "
+                   "(a critical finding): treat the domain key as compromised; reset krbtgt twice.")
+    for aid, r in host_roles(graph).items():
+        out.append(f"{_host_label(graph, aid)} is a domain controller (from its own events: "
+                   f"{', '.join(r['because'])}).")
+    return out[:8]
 
 
 def host_roles_payload(graph) -> list:
@@ -5020,11 +5049,25 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
             # APT3's report stated 3 of the 13 attack steps its own graph held (2026-12-17).
             # One evidence line per high+ group (command / process / account / target).
             if sev.at_least(sv, "high"):
+                # Up to three DIFFERENT evidence lines (host names ignored when comparing): one
+                # line per rule hid mimikatz.exe behind another host's Defender line (#65).
+                _sigs, _n = set(), 0
                 for f2 in fs:
                     ev = _finding_evidence(graph, f2, cap_events=1, cap_chars=SUMMARY_EVIDENCE_CHARS,
                                            strongest_first=True)
-                    if ev:
-                        out.append(f"    - `{ev[0]}`")
+                    if not ev:
+                        continue
+                    sig = ev[0]
+                    for a2 in (f2.asset_ids or []):
+                        lb = _host_label(graph, a2)
+                        if lb:
+                            sig = sig.replace(lb, "<host>").replace(lb.split(".")[0], "<host>")
+                    if sig in _sigs:
+                        continue
+                    _sigs.add(sig)
+                    out.append(f"    - `{ev[0]}`")
+                    _n += 1
+                    if _n >= 3:
                         break
         if _omitted:
             out.append(f"- _… {_omitted} further **non-critical** recurring detection "

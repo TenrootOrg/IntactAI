@@ -100,6 +100,16 @@ def _user(account_id) -> str:
     return f"user:{name}"
 
 
+_ID_PREFIX = re.compile(r"^(?:account|ioc|user)(?::(?:domain|ip|url|hash|email|file|sha256|md5|asset))?:")
+
+
+def _shown(entity_id) -> str:
+    """An entity id as a reader names it: "ioc:domain:dom7331.example" -> "dom7331.example".
+    The phase line printed "shares domain:c137\\administrator" (#74). A URL or an IPv6
+    address keeps its own colons."""
+    return _ID_PREFIX.sub("", str(entity_id))
+
+
 def _uname(u) -> str:
     """The account name to show for a _user() key."""
     return u[5:].split("|", 1)[0]
@@ -519,7 +529,7 @@ def _link(a, b, logons, busy):
     other_host = not (a["hosts"] & b["hosts"])
     s, why, ev = 0.0, "", False
     if shared:
-        s, why, ev = 0.9, "shares " + ", ".join(sorted(x.split(":", 1)[1] for x in shared)), True
+        s, why, ev = 0.9, "shares " + ", ".join(sorted(_shown(x) for x in shared)), True
     elif other_host and gap <= 1 and (u := next(iter(sorted(a["people"] & b["people"])), "")):
         s, why, ev = 0.65, f"the same account {_uname(u)} on both hosts", True
     elif gap <= 1 and (u := next(iter(sorted(set(a.get("odd", ())) & set(b.get("odd", ())))), "")):
