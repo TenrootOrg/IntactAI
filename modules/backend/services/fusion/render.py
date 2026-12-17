@@ -3199,9 +3199,10 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
                     f"so this should be treated as an environment-wide event, not single-host alerts.")
     if (crit or high) and verdict["level"] == "corroborated" and calm:
         _chains = bool(((_STORIES.get() if stories_engine() else None) or {}).get("stories"))
-        bits.append("**Bottom line:** start with the items under What to check"
-                    + (", the linked chains first, then the critical finding(s)" if crit and _chains
-                       else ", the critical finding(s) first" if crit else "")
+        bits.append(("**Bottom line:** start with the linked chains under Activity to look at closely, "
+                     "then the items under What to check" + (", the critical finding(s) first" if crit else "")
+                     if _chains else "**Bottom line:** start with the items under What to check"
+                     + (", the critical finding(s) first" if crit else ""))
                     + ". If a check cannot explain what was seen, raise it with the security team.")
     elif (crit or high) and verdict["level"] == "corroborated":
         bits.append("**Bottom line:** immediate containment of the priority hosts and a "
@@ -3702,7 +3703,9 @@ def _story_bursts_md(sp) -> str:
         # only, and the shared domain, the new laptop and the night hours were nowhere (#83).
         inds = sorted({x.strip() for w in st.get("evidence") or [] if w.startswith("shares ")
                        for x in w[7:].split(",") if x.strip() and "\\" not in x and x.strip() not in accs})
-        odd = [x for x in st.get("stands_out") or []][:3]
+        # Hours before "first appears" lines: the night-hours fact was the 4th and was cut (round 4).
+        _so = st.get("stands_out") or []
+        odd = ([x for x in _so if "first appear" not in x] + [x for x in _so if "first appear" in x])[:4]
         out.append(f"- **{when}** on {host_s} — {len(names)} different detection(s)"
                    + (f", {crit} critical" if crit else "") + ", linked by the evidence"
                    + (" (" + "; ".join(([f"accounts: {', '.join(accs[:3])}"] if accs else [])
