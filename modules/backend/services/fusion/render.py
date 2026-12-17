@@ -1798,6 +1798,7 @@ _ENTITY = re.compile(r"&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);")
 
 
 _LAST_NUM = re.compile(r"^(.*?)(\d+)(\D*)$")
+_LOGGED_AS = re.compile(r" \(logged as [^)]*\)$")
 
 
 def compact_hosts(labels) -> list:
@@ -4973,6 +4974,9 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
         _labels = {a.label for a in graph.by_type("asset") if a.label}
 
         def _norm_title(t):
+            # "... on ALClient022K01 (logged as ALClient02K01)": the old name is the same machine,
+            # and with it no two copies ever grouped -- 112 rows of one fact (#56).
+            t = _LOGGED_AS.sub("", t)
             for lb in _labels:
                 if t.endswith(f" on {lb}"):
                     return t[: -(len(lb) + 4)]

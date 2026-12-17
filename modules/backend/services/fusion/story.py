@@ -855,9 +855,14 @@ def payload(graph, result, *, leads_max=15) -> dict:
                     # lateral movement, exfiltration) is more believable than its alerts one by
                     # one: the lab APT29 and LockBit chains, medium Sigma rules each, read
                     # "possible". An admin's one-stage patch night gains nothing.
-                    "strength": belief_word(sum(s["belief"] for s in _rated) / max(len(_rated), 1)
-                                            + min(0.2, 0.05 * max(0, len([t for t in st["tactics"]
-                                                                          if t != "Unclassified"]) - 1))),
+                    # A chain held only by proximity (same host, close in time) is at most
+                    # "likely": a one-host cluster of loud alerts led the KESTREL report over a
+                    # six-host chain linked by accounts and a domain (#54).
+                    "strength": belief_word(min(
+                        sum(s["belief"] for s in _rated) / max(len(_rated), 1)
+                        + min(0.2, 0.05 * max(0, len([t for t in st["tactics"] if t != "Unclassified"]) - 1)),
+                        1.0 if (any(l.get("evidence") for l in st["links"]) or st["anchored"]
+                                or len(st["steps"]) < 2) else 0.84)),
                     "hosts": [render._host_label(graph, a) for a in hosts],
                     "tactics": st["tactics"], "start": steps[0]["start"], "end": steps[-1]["end"],
                     "steps": steps, "weakest": st["weakest"],

@@ -356,6 +356,21 @@ entity_rules:
          attrs: {title: "Powershell WMI Persistence", details: "ScriptBlock: function wmi { $FilterArgs = @{name='x'; Query='SELECT * FROM __InstanceCreationEvent'} }"},
          expect: medium}
 
+  # An "outbound" detection whose own event says the connection was NOT initiated by this
+  # host (Initiated: false) is the other side: an inbound connection to the local service.
+  # Inbound RDP from a hypervisor and the DCs was read as 36 rows of "Outbound RDP ... Lateral
+  # Movement" (108-host review, #57). Lowered to medium, not hidden: inbound RDP still matters.
+  - id: outbound-rule-on-inbound-connection
+    reason: "the event says the connection was accepted, not opened (Initiated: false): the rule's 'outbound' reading does not apply; inbound remote access is kept at medium"
+    when: {type: [event], flags_any: [sigma], attr_words: {title: [outbound]},
+           attr_regex: {details: '(?i)(^|¦)\s*initiated:\s*false\s*(¦|$)'}}
+    then: {anomaly: 15, only_lower: true}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 60,
+         attrs: {title: "Outbound RDP Connections Over Non-Standard Tools", details: 'Initiated: false ¦ Proto: tcp ¦ SrcIP: 192.168.22.10 ¦ TgtPort: 3389 ¦ Proc: C:\Windows\System32\svchost.exe'}, expect: medium}
+      - {type: event, flags: [sigma], anomaly: 60,
+         attrs: {title: "Outbound RDP Connections Over Non-Standard Tools", details: 'Initiated: true ¦ Proto: tcp ¦ TgtIP: 10.0.0.5 ¦ TgtPort: 3389 ¦ Proc: C:\Users\a\x.exe'}, expect: high}
+
   # A handle opened with QUERY rights only (query information / limited information /
   # synchronize: 0x400, 0x1000, 0x100000) cannot read memory, inject or terminate. A
   # telemetry service doing exactly that to the monitoring agent was headlined as

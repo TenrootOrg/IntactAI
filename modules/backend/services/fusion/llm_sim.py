@@ -2303,6 +2303,24 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
         if z.get("episode") and z.get("finding_ids"):
             import copy as _copy
             _ids = set(z["finding_ids"])
+            # Plus the high/critical findings on the phase's own hosts within an hour of its
+            # activity: a phase made of the credential steps alone hid the same hosts' launch,
+            # persistence and new account from its write-up (APT29 day 2, #50). Only what this
+            # model call reads changes; the phase, its card and its timeline do not.
+            try:
+                from datetime import timedelta as _td
+                from . import keys
+                _aw = render.shown_window(z)
+                _lo = keys.to_utc_dt(_aw["start"]) - _td(hours=1)
+                _hi = keys.to_utc_dt(_aw["end"]) + _td(hours=1)
+                _hs = set(z.get("hosts") or [])
+                for _f in graph.findings:
+                    _t = keys.to_utc_dt(_f.ts) if _f.ts else None
+                    if (_t and _lo <= _t <= _hi and _hs & set(_f.asset_ids or [])
+                            and sev.at_least(_f.severity, "high")):
+                        _ids.add(_f.id)
+            except Exception:                                # noqa: BLE001 -- the phase as it was
+                pass
             _g = _copy.copy(graph)
             _g._case_findings = render._case_findings(graph)
             _g.findings = [f for f in graph.findings if f.id in _ids]
