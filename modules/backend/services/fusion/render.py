@@ -1817,11 +1817,20 @@ def compact_hosts(labels) -> list:
             out.append(lb)
     for (pre, suf, width), items in groups.items():
         items.sort()
-        if len(items) < 3:
-            out += [lb for _, lb in items]
-            continue
-        lo, hi = items[0][0], items[-1][0]
-        out.append(f"{pre}{lo:0{width}d}–{hi:0{width}d}{suf} ({len(items)})")
+        # Consecutive numbers only: "WS-023–035 (4)" read as thirteen hosts (round 3).
+        runs, cur = [], [items[0]]
+        for it in items[1:]:
+            if it[0] == cur[-1][0] + 1:
+                cur.append(it)
+            else:
+                runs.append(cur)
+                cur = [it]
+        runs.append(cur)
+        for r in runs:
+            if len(r) < 3:
+                out += [lb for _, lb in r]
+            else:
+                out.append(f"{pre}{r[0][0]:0{width}d}–{r[-1][0]:0{width}d}{suf} ({len(r)})")
     return out
 
 
