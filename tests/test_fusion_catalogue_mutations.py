@@ -43,6 +43,7 @@ DROP = "C:\\Users\\Public\\"
 EXEMPT = {
     "query-only-process-handle": "matches an access mask in the event details, not a command or path",
     "outbound-rule-on-inbound-connection": "matches the connection direction field, not a command or path",
+    "admin-group-add-by-system-session": "matches the logon ID field (the SYSTEM session), not a command or path",
     "web-local-address": "a web-history category and the visited domain, not a command or path",
     "web-generated-name-on-abused-tld": "a web-history category and the visited domain",
     "web-malicious-purpose": "a web-history category",

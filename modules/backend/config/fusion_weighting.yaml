@@ -376,6 +376,19 @@ entity_rules:
   # telemetry service doing exactly that to the monitoring agent was headlined as
   # "offensive tooling / Sysmon tampering" in every APT29 report (2026-12-17 review).
   # Any read, write, terminate or thread right keeps the detection as it was.
+  - id: admin-group-add-by-system-session
+    reason: "a member added to the local Administrators group by the machine's own SYSTEM session (logon ID 999 / 0x3e7) -- setup, group policy and management services do this; one step down, still listed. A person's session adding a member stays high"
+    when: {type: [event], flags_any: [sigma], attr_words: {title: [local admin]},
+           attr_regex: {details: '(?i)(^|¦)\s*LID:\s*(?:999|0x0*3e7)\s*(¦|$)'}}
+    then: {step_down: true, only_lower: true}
+    examples:
+      - {type: event, flags: [sigma], anomaly: 60, severity: high,
+         attrs: {title: "User Added To Local Admin Grp", details: 'SrcSID: S-1-5-21-1-2-3-1106 ¦ TgtGrp: Administrators ¦ LID: 999'}, expect: medium}
+      - {type: event, flags: [sigma], anomaly: 60, severity: high,
+         attrs: {title: "User Added To Local Admin Grp", details: 'SrcSID: S-1-5-21-1-2-3-1106 ¦ TgtGrp: Administrators ¦ LID: 108202'}, expect: high}
+      - {type: event, flags: [sigma], anomaly: 60, severity: high,
+         attrs: {title: "User Added To Local Admin Grp", details: 'SrcSID: S-1-5-21-1-2-3-1106 ¦ TgtGrp: Administrators ¦ LID: 9990'}, expect: high}
+
   - id: query-only-process-handle
     reason: "a process handle with query rights only -- it cannot read memory, inject or terminate; monitoring and inventory tools open processes this way all day"
     when: {type: [event], flags_any: [sigma],
