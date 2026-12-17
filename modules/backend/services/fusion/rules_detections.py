@@ -1260,6 +1260,13 @@ def _cred_dump_rule(g, errs=None) -> None:
         return
     routine = _routine_keys(g, [(k[2], h[0]) for k, hs in groups.items() for h in hs])
     idx, lsass = _single_rows(g), None
+    roles = _render_roles(g)
+    # When was the domain key first taken (the krbtgt secret read, or a DCSync that ran)? A
+    # "forged ticket" earlier than that is a script that only CONTAINS the command: the
+    # Invoke-Mimikatz source matched at 08:01, three minutes before the krbtgt dump (#51).
+    _key_theft = sorted(str(h[0].first_seen) for (a, w, k), hs2 in groups.items() for h in hs2
+                        if h[0].first_seen and "forged" not in w and ("dcsync" in k or "krbtgt" in k))
+    first_key = _key_theft[0] if _key_theft else None
     for (asset_id, what, key), hs in groups.items():
         host = _host_label(g, asset_id)
         fleet = key in routine
@@ -1285,8 +1292,14 @@ def _cred_dump_rule(g, errs=None) -> None:
         # dump and golden ticket read "high" next to a phishing macro (2026-12-17 review).
         # Counterweight: the command itself (not a rule name), not fleet routine, and the
         # DC role from that host's evidence, never its name.
+        forged = "forged" in what
+        forged_ok = forged and first_key is not None and str(first or "") >= first_key
+        # #61: a DCSync that ran replicates the domain's secrets from ANY host.
         domain = (not (fleet or weak)
-                  and ("forged" in what or asset_id in _render_roles(g)))
+                  and (forged_ok or "dcsync" in key or (not forged and asset_id in roles)))
+        if forged and not forged_ok:
+            note += (" No theft of the domain key appears before it in this evidence: the forging "
+                     "command may only be present in a script, not run. Check whether a ticket was used.")
         if domain:
             note += (" This is a domain-level compromise: the domain's own key material or a "
                      "domain controller's credentials are in the attacker's hands.")
