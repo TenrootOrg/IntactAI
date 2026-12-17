@@ -536,6 +536,14 @@ def _link(a, b, logons, busy):
             u := _logged_on(logons, a["people"], next(iter(sorted(b["hosts"]))), a["t"], b["t_end"] or b["t"],
                             a["hosts"])):
         s, why, ev = 0.8, f"{_uname(u)} logged on to the next host in between", True
+    elif (a["hosts"] and a["hosts"] == b["hosts"] and gap * 24 <= NEAR_HOURS
+          and a.get("calm") and b.get("calm") and not (a["routine"] or b["routine"])
+          and not (a["links"] and b["links"] and not (a["links"] & b["links"]))):
+        # Minutes apart on one host, nothing else around them: one operator's session. At
+        # 0.45 a DC takeover (admin share, new service, SYSTEM shell within the hour) stayed
+        # outside the chain that reached that DC (APT3 hold-out, 2026-12-17). Calm only:
+        # on a busy host everything is within two hours of something.
+        s, why = 0.6, f"same host within {NEAR_HOURS} hours on a quiet stretch"
     elif (a["hosts"] and a["hosts"] == b["hosts"]   # a 30-host push is not "the same host" as everything
           and gap <= SAME_HOST_DAYS and not (a["routine"] or b["routine"])
           # Each with its own fingerprint (rare account, indicator): two actors can share a
@@ -634,7 +642,15 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
         hosts = {h for i in members for h in live[i]["hosts"]}
         has_ev = any(e[4] for e in edges)
         crit = any(live[i]["severity"] == "critical" or live[i]["anchor"] for i in members)
-        if not (has_ev or crit or any(mass(i) for i in members) or (not need_ev and len(hosts) > 1)):
+        # Hands-on attacker techniques chained together (credential theft, an attack tool,
+        # injection...) in two or more stages are a story without a rare account: APT29's
+        # second day (Mimikatz, certutil, PowerView on one host as one user) was a heap of
+        # leads (2026-12-17). Routine rows never get here, so a tool the fleet runs daily
+        # does not qualify.
+        hands_on = (sum(1 for i in members if live[i].get("attack")) >= 2
+                    and len({live[i]["tactic"] for i in members} - {"Unclassified"}) >= 2)
+        if not (has_ev or crit or hands_on or any(mass(i) for i in members)
+                or (not need_ev and len(hosts) > 1)):
             continue
         used |= members
         out.append(_story(graph, live, seed, members, edges, hosts))

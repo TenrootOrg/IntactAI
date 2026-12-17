@@ -1784,6 +1784,30 @@ def _readable(x: str) -> str:
 _ENTITY = re.compile(r"&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);")
 
 
+_LAST_NUM = re.compile(r"^(.*?)(\d+)(\D*)$")
+
+
+def compact_hosts(labels) -> list:
+    """Host names that differ only in their last number, as one range: "ALClient022K01–K12
+    (12)". A 108-host case of 12 identical copies listed every copy by name, 59% of the
+    report (2026-12-17). Fewer than three in a run stay as names."""
+    groups, out = {}, []
+    for lb in labels:
+        m = _LAST_NUM.match(lb or "")
+        if m:
+            groups.setdefault((m.group(1), m.group(3), len(m.group(2))), []).append((int(m.group(2)), lb))
+        else:
+            out.append(lb)
+    for (pre, suf, width), items in groups.items():
+        items.sort()
+        if len(items) < 3:
+            out += [lb for _, lb in items]
+            continue
+        lo, hi = items[0][0], items[-1][0]
+        out.append(f"{pre}{lo:0{width}d}–{hi:0{width}d}{suf} ({len(items)})")
+    return out
+
+
 SUMMARY_EVIDENCE_CHARS = 260       # the one evidence line a summary-detail group carries
 
 
@@ -3826,10 +3850,14 @@ def risk_table_md(graph, *, window=None, min_severity="informational") -> str:
     _sp = _STORIES.get() if stories_engine() else None
     _ch = {h for st in (_sp or {}).get("stories") or [] for h in st.get("hosts") or []}
     if _ch:
-        # The hosts of the linked chains: the full ranking put the fleet's routine noise at
-        # "high" under a report whose phases had set it aside (2026-12-02/03).
-        shown = [r for r in rows if r["host"] in _ch][:RISK_TABLE_MAX_ROWS]
-        out.insert(2, "_The hosts in the linked chains; the full ranking is in the console._\n")
+        # The hosts of the linked chains first: the full ranking put the fleet's routine noise
+        # at "high" under a report whose phases had set it aside (2026-12-02/03). Then every
+        # other host with a high or critical finding: chains only hid APT29's day-two foothold
+        # and its domain controller (2026-12-17).
+        outside = [r for r in rows if r["host"] not in _ch and sev.at_least(r["severity"] or "informational", "high")]
+        shown = ([r for r in rows if r["host"] in _ch] + outside)[:RISK_TABLE_MAX_ROWS]
+        out.insert(2, "_The hosts in the linked chains, then every other host with a high or critical "
+                      "finding; the full ranking is in the console._\n")
     for i, r in enumerate(shown, 1):
         cov = ", ".join(r["modules"]) or "—"
         # Words, not a 🔺 that rendered as an empty box in the exports.
@@ -4580,7 +4608,9 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
         return ""
     chrono = sorted(prof, key=lambda p: (p["first"] or "9999", -p["risk"]))
     worst = max(prof, key=lambda p: (p["risk"], sev.rank(p["sev"])))
-    entry = chrono[0]
+    # Where it started: the earliest host whose findings reach high, not the earliest row of
+    # any kind -- a burst of agent noise named the wrong first host (APT29 Day 2, 2026-12-17).
+    entry = next((p for p in chrono if sev.at_least(p["sev"], "high")), chrono[0])
 
     # how the adversary moved between systems (the "infrastructure" view)
     xacct = [e for e in graph.by_type("account") if "cross_host" in (e.flags or [])]
@@ -4623,9 +4653,13 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
                    f"That is often normal administration; check that it is expected before "
                    f"reading it as lateral movement.")
     elif move:
-        out.append(f"\nThe adversary pivoted between systems rather than acting locally: "
-                   f"{_join_nat(move)} — evidence of lateral movement using shared "
-                   f"credentials or tooling. Treat this as one environment-wide intrusion.")
+        # An account or a file seen on two hosts is not movement: it reversed the direction
+        # of a WMI attack and made a DC "a hop" in DCSync (2026-12-17 review). Movement is
+        # stated where a source and a target are recorded (the phases and timeline say so).
+        out.append(f"\nSome accounts or files appear on more than one host: {_join_nat(move)}. "
+                   f"That can be lateral movement or ordinary administration; the timeline names "
+                   f"a source and a target where one was recorded (a remote logon, a remote "
+                   f"service, an admin-share write).")
 
     # 3. the focal point — most-compromised host gets the spotlight
     if worst['tactics']:
@@ -4893,7 +4927,7 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
             when = fmt_ts(ts_all[0])
             if len(ts_all) > 1 and ts_all[-1] != ts_all[0]:
                 when += f" → {fmt_ts(ts_all[-1])}"
-            hosts = sorted({_host_label(graph, a) for f2 in fs for a in (f2.asset_ids or [])})
+            hosts = compact_hosts(sorted({_host_label(graph, a) for f2 in fs for a in (f2.asset_ids or [])}))
             hs = (f" · {', '.join(hosts[:4])}" + ("…" if len(hosts) > 4 else "")) if hosts else ""
             mitre = f" `[{', '.join(mit)}]`" if mit else ""
             times = f" · ×{len(fs)}" if len(fs) > 1 else ""
