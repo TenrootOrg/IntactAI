@@ -94,9 +94,11 @@ def hide(text):
 _BLOB = re.compile(r'[A-Za-z0-9+/=]{400,}')
 
 
-def dedupe_blobs(text):
+def dedupe_blobs(text, shorten_first=False):
     """Keep the first copy of each long encoded blob; later copies become a short
-    reference. The evidence store keeps every copy; this is what a report shows."""
+    reference. The evidence store keeps every copy; this is what a report shows.
+    shorten_first: the report prints even the first copy only in part -- a 5 KB blob is
+    unreadable on paper and the Timeline has it whole (#77). The model's input keeps it."""
     if not text or not isinstance(text, str):
         return text
     seen = {}
@@ -106,5 +108,7 @@ def dedupe_blobs(text):
         if b in seen:
             return f"<same {len(b):,}-character encoded blob as {seen[b]}>"
         seen[b] = f"earlier ({b[:12]}…)"
+        if shorten_first and len(b) > 300:
+            return f"{b[:300]}…<{len(b):,}-character encoded blob, whole on the Timeline>"
         return b
     return _BLOB.sub(_sub, text)

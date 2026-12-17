@@ -2997,7 +2997,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                     detail="explicit", max_identities=llm_ident,
                     case_mode=_mode.of(d), identity_verdicts=d.get("identity_verdicts") or None)
             report = _mode.titled(report, d)
-            report = _dedupe_blobs(_hide_secrets(report)[0])   # passwords on command lines; one copy of a blob
+            report = _dedupe_blobs(_hide_secrets(report)[0], shorten_first=True)   # passwords on command lines; one copy of a blob
             report = _open_evidence_md(case_id, d, report, g=gr)
             if _offline:
                 report = _offline_tag(report, _offline)
@@ -5694,7 +5694,7 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
                 should_continue=(lambda: _generation_is_current(case_id, gen_id)),
                 case_mode=_mode.of(d), identity_verdicts=d.get("identity_verdicts") or None)
         report = _mode.titled(report, d)
-        report = _dedupe_blobs(_hide_secrets(report)[0])   # passwords on command lines; one copy of a blob
+        report = _dedupe_blobs(_hide_secrets(report)[0], shorten_first=True)   # passwords on command lines; one copy of a blob
         report = _open_evidence_md(case_id, d, report)
         if offline:
             report = _offline_tag(report, offline)

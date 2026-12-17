@@ -1747,7 +1747,16 @@ EVIDENCE_RULE = (
     "and the host restarted later, say whether the persisted program ran after the restart. "
     "set_aside lists high-severity rules judged routine and leads lists single steps that link "
     "to no chain: they are not attacks and never join a chain, and while either is not empty "
-    "the environment is not called healthy or clean."
+    "the environment is not called healthy or clean. "
+    # #76 (round-2 review): the test hedge came back three times in one report, a logon-script
+    # persistence read as "a short administrative session", and "High" was written over
+    # findings printed Medium.
+    "Ask about an announced security test at most once in the whole report, as a question, "
+    "never as a key judgement or a reason to lower the risk. A persistence mechanism (logon "
+    "script, Run key, service, scheduled task, WMI subscription) set by an unidentified party is "
+    "never 'administrative' or 'routine' unless the analyst said so. Use the severity each "
+    "finding is printed with; never call a finding High that is printed Medium, or the reverse. "
+    "Never say a finding has no details, times or command lines when the payload carries them."
 )
 
 # The rule above is about judgement only: generic behaviours (a linked chain, a schedule,

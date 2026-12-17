@@ -1799,6 +1799,7 @@ _ENTITY = re.compile(r"&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);")
 
 _LAST_NUM = re.compile(r"^(.*?)(\d+)(\D*)$")
 _LOGGED_AS = re.compile(r" \(logged as [^)]*\)$")
+_LOGGED_AS_NAME = re.compile(r"\(logged as ([^)]*)\)$")
 
 
 def compact_hosts(labels) -> list:
@@ -1914,6 +1915,10 @@ def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
         # inline-code span and corrupt the whole report. Collapse + neutralise.
         s = " · ".join(parts)
         s = " ".join(s.split()).replace("`", "'")
+        # Mask BEFORE cutting: a key cut at the line's end no longer looks like a key, and a
+        # 7-character piece of a krbtgt hash reached the report (#72).
+        from .secret_args import hide as _hide
+        s = _hide(s)[0]
         if len(s) > cap_chars:
             s = s[:cap_chars - 1] + "…"
         if s and s not in lines:
@@ -1927,7 +1932,7 @@ def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
         # repeats and pushed its screen-capture and WebDAV lines out (APT29 Day 1).
         if sev.at_least(e.severity or "informational", "high"):
             for v in (a.get("variants") or []):
-                t = " ".join(str(v.get("text") or "").split()).replace("`", "'")
+                t = _hide(" ".join(str(v.get("text") or "").split()).replace("`", "'"))[0]
                 if t and t[:60] not in s:
                     vl = f"Also at {v.get('ts')} ({v.get('n', 1)} hit(s)): {t}"
                     variants.append(vl if len(vl) <= cap_chars else vl[:cap_chars - 1] + "…")
@@ -5005,6 +5010,11 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
             hs = (f" · {', '.join(hosts[:4])}" + ("…" if len(hosts) > 4 else "")) if hosts else ""
             mitre = f" `[{', '.join(mit)}]`" if mit else ""
             times = f" · ×{len(fs)}" if len(fs) > 1 else ""
+            # The old names the rows were logged under: grouping took "(logged as ...)" off the
+            # title and pre-rename rows read as current (#66).
+            olds = compact_hosts(sorted({m.group(1) for f2 in fs
+                                         if (m := _LOGGED_AS_NAME.search(f2.title or ""))}))
+            hs += (f" (logged as {', '.join(olds[:3])}" + ("…" if len(olds) > 3 else "") + ")") if olds else ""
             out.append(f"- `{when}` · **[{sv}]** {title}{mitre}{times}{hs}")
             # WHAT happened, not only the rule's name: summary detail printed titles alone and
             # APT3's report stated 3 of the 13 attack steps its own graph held (2026-12-17).
