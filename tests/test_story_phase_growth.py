@@ -46,5 +46,20 @@ class Growth(unittest.TestCase):
             self.assertNotIn(i, ids)
 
 
+
+class PhaseCounts(unittest.TestCase):
+    """A phase's text never counts more than the phase holds (#78)."""
+
+    def test_counts(self):
+        from services.fusion import llm_sim
+        z = {"finding_count": 2, "row_count": 3, "host_labels": ["A", "B"]}
+        fix = lambda t: llm_sim._fix_counts(t, z)  # noqa: E731
+        self.assertEqual(fix("Phase 2 holds seven findings across four hosts."),
+                         "Phase 2 holds 2 findings across 2 hosts.")
+        self.assertEqual(fix("It has 2 critical detections on 1 host."), "It has 2 critical detections on 1 host.")
+        self.assertEqual(fix("Of the case's 70 hosts, two are here."), "Of the case's 70 hosts, two are here.")
+        self.assertEqual(fix("3 timeline rows"), "3 timeline rows")
+
+
 if __name__ == "__main__":
     unittest.main()

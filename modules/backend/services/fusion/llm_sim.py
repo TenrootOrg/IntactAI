@@ -2076,6 +2076,43 @@ def _scope_max_severity(graph, window, min_severity) -> str | None:
 _SEV_WORD = re.compile(r"(\*\*(?:Risk|Severity):\*\*\s*|\*\*Risk:\s*)(critical|high|medium|low)\b", re.I)
 
 
+_NUM_WORDS = {w: i for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen twenty".split())}
+_COUNT_RX = re.compile(r"(?i)\b(\d{1,6}|" + "|".join(_NUM_WORDS) + r")(\s+(?:distinct|separate|different|"
+                       r"high[- ]severity|critical|high|medium|low|related|timeline)?\s*)"
+                       r"(findings?|detections?|alerts?|rows?|hosts?|machines?|systems?)\b")
+
+
+def _fix_counts(text, z) -> str:
+    """A phase's text may not count more findings or hosts than the phase holds. Given the exact
+    counts, the model still wrote "seven findings" for 2 and "60" for 48 in 5 of 9 reports
+    (round-3 reviews, #78): a number above the phase's own total becomes that total. Smaller
+    numbers can be a subset ("4 high findings") and stay."""
+    try:
+        n_find = max(int(z.get("finding_count") or 0), int(z.get("row_count") or 0))
+        n_host = len(z.get("host_labels") or [])
+    except (TypeError, ValueError):
+        return text
+    if not text or not n_find:
+        return text
+
+    def _sub(m):
+        raw, mid, noun = m.group(1), m.group(2), m.group(3)
+        v = int(raw) if raw.isdigit() else _NUM_WORDS.get(raw.lower())
+        cap = n_host if noun.lower().rstrip("s") in ("host", "machine", "system") else n_find
+        if v is None or not cap or v <= cap:
+            return m.group(0)
+        # "of the case's 70 hosts" counts the case, not the phase.
+        if re.search(r"(?i)\b(case|environment|fleet|organi[sz]ation|domain|overall|in total|whole|entire)\b",
+                     m.string[max(0, m.start() - 40):m.start()]):
+            return m.group(0)
+        word = str(cap if noun.lower().rstrip("s") in ("host", "machine", "system")
+                   else int(z.get("finding_count") or cap))
+        return word + mid + noun
+    return _COUNT_RX.sub(_sub, text)
+
+
 def _cap_severity_word(text, ceiling, what, why=None) -> str:
     """Hold a model-written "**Risk:** X" / "**Severity:** X" to `ceiling`, the
     strongest finding it describes, and say so when it had to. WEIGHTING_RULE asks;
@@ -2462,7 +2499,7 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
                 if m:
                     name = m.group(1).strip().strip("*").strip()
                     text = text[:m.start()] + text[m.end():]
-                masked_body = _cap_severity_word(text.strip(), z.get("severity"), "phase")
+                masked_body = _fix_counts(_cap_severity_word(text.strip(), z.get("severity"), "phase"), z)
                 results[z["n"]] = {"name": _revert_mask(name, mask), "body": _revert_mask(masked_body, mask),
                                    "masked_name": name, "masked_body": masked_body}
                 if not should_continue or should_continue():   # a stopped run's lines are not this run's
