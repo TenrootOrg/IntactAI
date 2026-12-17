@@ -1769,7 +1769,8 @@ _DETAIL_LABELS = {"user": "User", "proc": "Process", "cmdline": "Command", "pid"
 _FIELD_ORDER = ("Recorded as", "User", "Target user", "Source user", "Account", "Domain", "SID",
                 "Target SID", "Logon ID", "Logon type", "Process", "Command",
                 "Parent", "Parent command", "Parent PID", "PID", "Process GUID", "Image",
-                "Path", "Service", "Start type", "Source host", "Source IP",
+                # The service's short name before its (long) path: the path cut it off (round 4).
+                "Service", "Path", "Start type", "Source host", "Source IP",
                 "Source port", "Target host", "Target IP", "Target port", "Protocol",
                 "Target machine ID", "SHA256", "MD5", "Imphash", "Hashes", "Threat",
                 "Rule severity", "Type", "Log", "Channel", "Event ID", "Record ID",
