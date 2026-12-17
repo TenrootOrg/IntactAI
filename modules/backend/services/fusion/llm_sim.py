@@ -2103,13 +2103,19 @@ def _fix_counts(text, z) -> str:
         cap = n_host if noun.lower().rstrip("s") in ("host", "machine", "system") else n_find
         if v is None or not cap or v <= cap:
             return m.group(0)
-        # "of the case's 70 hosts" counts the case, not the phase.
-        if re.search(r"(?i)\b(case|environment|fleet|organi[sz]ation|domain|overall|in total|whole|entire)\b",
-                     m.string[max(0, m.start() - 40):m.start()]):
+        # Only a sentence about THIS phase: "the scope lists 4 hosts" counts the case, and was
+        # rewritten into "the scope lists 1 hosts and 2 findings" (round-4 review).
+        st = max(m.string.rfind(". ", 0, m.start()), m.string.rfind("\n", 0, m.start())) + 1
+        en = min([i for i in (m.string.find(". ", m.end()), m.string.find("\n", m.end())) if i >= 0] or [len(m.string)])
+        sent = m.string[st:en]
+        if not re.search(r"(?i)\b(this|the) phase\b|\bphase \d", sent) or re.search(
+                r"(?i)\b(scope|case|environment|fleet|organi[sz]ation|domain|overall|in total|whole|entire|all phases)\b",
+                sent):
             return m.group(0)
-        word = str(cap if noun.lower().rstrip("s") in ("host", "machine", "system")
-                   else int(z.get("finding_count") or cap))
-        return word + mid + noun
+        n = cap if noun.lower().rstrip("s") in ("host", "machine", "system") else int(z.get("finding_count") or cap)
+        if n == 1 and noun.lower().endswith("s"):
+            noun = noun[:-1]
+        return str(n) + mid + noun
     return _COUNT_RX.sub(_sub, text)
 
 

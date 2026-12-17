@@ -45,6 +45,10 @@ class Hide(unittest.TestCase):
             once = sa.hide(cmd)[0]
             self.assertEqual((once, 0), sa.hide(once))
 
+    def test_switch_or_separator_after_p_is_not_a_password(self):
+        for cmd in ("svchost.exe -k DcomLaunch -p · SHA256: abc", "svchost.exe -k netsvcs -p -s Schedule"):
+            self.assertEqual((cmd, 0), sa.hide(cmd))
+
     def test_script_key_literal_hidden(self):
         """An implant's staging key turned into bytes is key material (round-3 review #88)."""
         out, n = sa.hide("$K=[Text.Encoding]::ASCII.GetBytes('0]rX3Y4:()JchAbCd');$R=GetBytes('abc')")

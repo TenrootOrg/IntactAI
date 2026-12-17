@@ -59,6 +59,11 @@ class PhaseCounts(unittest.TestCase):
         self.assertEqual(fix("It has 2 critical detections on 1 host."), "It has 2 critical detections on 1 host.")
         self.assertEqual(fix("Of the case's 70 hosts, two are here."), "Of the case's 70 hosts, two are here.")
         self.assertEqual(fix("3 timeline rows"), "3 timeline rows")
+        # Only sentences about the phase; never "the scope" (round-4 review).
+        self.assertEqual(fix("Although the scope lists 4 hosts and 36 findings, it is one phase."),
+                         "Although the scope lists 4 hosts and 36 findings, it is one phase.")
+        z1 = {"finding_count": 1, "row_count": 1, "host_labels": ["A"]}
+        self.assertEqual(llm_sim._fix_counts("This phase has three hosts.", z1), "This phase has 1 host.")
 
 
 if __name__ == "__main__":

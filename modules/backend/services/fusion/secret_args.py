@@ -20,7 +20,9 @@ _PATTERNS = (
     re.compile(r'(?i)(\bGetBytes\(\s*[\'"])([^\'"\s]{12,})(?=[\'"])'),
     # -p <pw> / -pw <pw> / -password <pw> / /p <pw> / /password <pw> (PsExec, sc, PowerShell)
     re.compile(r'(?i)((?:^|[\s"\'])(?:-|/)(?:p|pw|rp|pass|passwd|password|securepassword)\s+)'
-               r'(?!\d+(?:[\s"\']|$))("[^"]+"|\'[^\']+\'|[^\s"\']+)'),
+               # Not a separator or the next switch: "svchost -k DcomLaunch -p · SHA256" lost its "·"
+               # and read as a hidden password (round-4 review).
+               r'(?!\d+(?:[\s"\']|$))(?![-/·¦|])("[^"]+"|\'[^\']+\'|[^\s"\']+)'),
     # /p:<pw> /password:<pw> /pass:<pw> (schtasks, net use, runas-style tools)
     re.compile(r'(?i)((?:^|[\s"\'])/(?:p|pass|passwd|password|pw):)("[^"]+"|[^\s"\']+)'),
     # Kerberos / NTLM key material: /rc4:<hex> /aes256:<hex> /ntlm:<hex> (Mimikatz-style)
