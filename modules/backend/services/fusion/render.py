@@ -1263,6 +1263,12 @@ def phase_section_md(graph, z, body, *, name, min_severity="informational", eff_
         f"- **Detections:** {z['finding_count']} distinct in {rows} timeline rows "
         f"({z.get('critical_count', 0)} critical)\n"
         + (f"- **Linked by:** {', '.join(z['links'])}\n" if z.get("links") else "")
+        # A story phase says what ties it and what is new (domain, IP, new host or account,
+        # hours) -- the offline chain line dropped them (#55).
+        + (f"- **Linked by:** {'; '.join((z.get('story_brief') or {}).get('linked_by') or [])}\n"
+           if not z.get("links") and (z.get("story_brief") or {}).get("linked_by") else "")
+        + (f"- **Stands out:** {'; '.join(str(x) for x in ((z.get('story_brief') or {}).get('stands_out') or [])[:4])}\n"
+           if (z.get("story_brief") or {}).get("stands_out") else "")
         + (f"- **Pattern:** {z['pattern']}\n" if z.get("pattern") else ""),   # blank line: the body is not a bullet
         (body or "").rstrip() + "\n",
         timeline_md(graph, pf, window=z["window"], eff_detail=eff_detail,
@@ -1405,9 +1411,15 @@ def _story_brief(st) -> dict:
     return {"note": STORY_NOTE, "strength": st.get("strength"),
             "linked_by": st.get("evidence") or [], "stands_out": st.get("stands_out") or [],
             **({"confirmed_by_analyst": confirmed} if confirmed else {}),
+            # The linking entities and "new" flags per step: the model wrote "no transfer
+            # destination" for a step that carried the IP, and never said a host or account
+            # was new to the case (KESTREL review, #55).
             "steps": [{"when": s.get("start"), "hosts": s.get("hosts"), "what": s.get("title"),
                        "accounts": s.get("accounts") or [], "how_likely": s.get("belief_word"),
-                       "linked_because": s.get("linked_because") or ""}
+                       "linked_because": s.get("linked_because") or "",
+                       **({"rare": s["rare"]} if s.get("rare") else {}),
+                       **({"new_to_case": s["new"]} if s.get("new") else {}),
+                       **({"outside_usual_hours_for": s["odd_hours_for"]} if s.get("odd_hours_for") else {})}
                       for s in steps[:40]]}
 
 
@@ -3157,7 +3169,13 @@ _LOOK_FIRST = _tf_re.compile(
 
 
 _PLAIN = (   # (pattern, what a manager reads); first match wins
-    (r"ransom|lockbit|encrypt|shadow cop", "files may have been encrypted or recovery copies removed"),
+    # By what the rule detects (#59): an Office installer loading the shadow-copy library read
+    # "files may have been encrypted or recovery copies removed" on a clean machine.
+    (r"ransom|lockbit|encrypt", "files may have been encrypted"),
+    (r"(?:delet|remov|wipe|resize)\w*.{0,40}shadow cop|shadow cop\w*.{0,40}(?:delet|remov|wipe|resize)",
+     "recovery copies (shadow copies) were removed"),
+    (r"shadow cop|\bvss", "a program used the shadow-copy service (backups and installers do this; "
+                          "so does an attacker copying locked files)"),
     (r"keylog|keystroke", "keystrokes were recorded"),
     (r"inject|hollow", "code was injected into a running program"),
     (r"lsass|mimikatz|credential|sekurlsa|hashdump", "a program read the memory that holds passwords"),
@@ -3643,7 +3661,13 @@ def _recommendations_md(graph, findings, assets) -> str:
                      "pending eradication: " + ", ".join(a.label for a in hot) + "."))
     # Every way of staying: the list missed a detected Run key, a WMI subscription and a
     # Startup item because their titles said none of these words (2026-12-17 review).
-    pers = list(dict.fromkeys(f.title for f in findings
+    def _where(f):
+        # A service or task created REMOTELY ("sc \\\\HFDC01 create ...") is logged where the
+        # command ran, but lives on the target: eradication named the wrong host (#62).
+        txt = " ".join([f.summary or ""] + _finding_evidence(graph, f, cap_events=2, cap_chars=400))
+        m = re.search(r"(?i)\b(?:sc|schtasks|reg)(?:\.exe)?\b[^\n|&;]{0,40}?\\\\([A-Za-z0-9][\w.-]{1,62})", txt)
+        return f"{f.title} (created on {m.group(1)})" if m else f.title
+    pers = list(dict.fromkeys(_where(f) for f in findings
                 if any(k in f.title.lower() for k in ("service", "persist", "task", "autorun",
                                                       "run key", "wmi subscription", "event consumer",
                                                       "startup", "logon script", "scheduled"))))
@@ -3674,12 +3698,21 @@ def _recommendations_md(graph, findings, assets) -> str:
         recs.append(("Accounts", "Ask the owners of these accounts whether they used them on "
                      "these hosts at those times: " + ", ".join(e.label for e in xacct[:6]) + "."))
     elif xacct and _domain_key:
-        # After a forged ticket, the name on it can be anyone's: "reset kmalone" advised
-        # resetting the identity the attacker forged (2026-12-17 review).
-        recs.append(("Credentials", "Review the accounts used across multiple hosts ("
-                     + ", ".join(e.label for e in xacct[:6]) + "): a forged ticket can carry any "
-                     "account's name, so resetting those accounts does not remove the attacker's "
-                     "access -- the krbtgt reset above does."))
+        # Per account (#52): the identity a forged ticket names is not that account's password
+        # -- the krbtgt reset removes it -- while accounts used across hosts may have had their
+        # real passwords taken and still need a reset ("resetting them does nothing" was wrong
+        # for the harvested ones).
+        forged = {m.group(1).strip("'\"").lower().split("\\")[-1]
+                  for f in findings if "Kerberos ticket forged" in (f.title or "")
+                  for m in re.finditer(r"(?i)/user:(\S+)", f.summary or "")}
+        named = [e.label for e in xacct[:6]]
+        real = [n for n in named if n.lower().split("\\")[-1] not in forged]
+        fake = [n for n in named if n.lower().split("\\")[-1] in forged]
+        recs.append(("Credentials", (("Reset the passwords of the accounts used across hosts ("
+                                      + ", ".join(real) + "): they may have been taken. ") if real else "")
+                     + (("The forged ticket names " + ", ".join(fake) + ": that is not their "
+                         "password -- the krbtgt reset above removes that access. ") if fake else "")
+                     + "End their sessions after the resets."))
     elif xacct:
         recs.append(("Credentials", "Reset and review the accounts used across multiple "
                      "hosts (" + ", ".join(e.label for e in xacct[:6]) + "); rotate tier-0 "
@@ -3958,7 +3991,9 @@ _TACTIC_VERB = {
     "Credential Access": "harvested credentials",
     "Defense Evasion": "took steps to evade or disable defenses",
     "Discovery": "performed host and domain reconnaissance",
-    "Lateral Movement": "moved laterally to other systems",
+    # No direction from a host's own rows: "WORKSTATION6 moved laterally" named the victim as
+    # the source of a WMI attack (#60). The timeline names source and target where recorded.
+    "Lateral Movement": "was involved in remote logons or remote execution between systems",
     "Persistence": "established persistence",
     "Command & Control": "established command-and-control",
     "Exfiltration / Tooling": "staged tooling or data for exfiltration",
@@ -4901,9 +4936,16 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
     # finding, the earliest, for each stage no high finding covers.
     _have = {_phase(f) for f in tl}
     _extra = {}
+    # Only beside the high findings: their hosts, their time span, and not a row a weighting
+    # rule lowered (setup rows, a monitoring agent reading LSASS, hosts not involved that day
+    # came in as "stages", #49).
+    _hh = {a for f in tl for a in (f.asset_ids or [])}
+    _t0, _t1 = (min(f.ts for f in tl), max(f.ts for f in tl)) if tl else (None, None)
     for f in sorted((f for f in findings
                      if f.ts and finding_in_window(f, window) and f.kind != "cross_host"
-                     and f.severity == "medium"), key=lambda f: f.ts):
+                     and f.severity == "medium" and not f.lowered_by
+                     and _t0 and _t0 <= f.ts <= _t1
+                     and set(f.asset_ids or []) & _hh), key=lambda f: f.ts):
         st = _phase(f)
         if st and st not in _have and st not in _extra and st != "Unclassified":
             _extra[st] = f

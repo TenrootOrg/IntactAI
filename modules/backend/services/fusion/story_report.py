@@ -298,9 +298,12 @@ def set_aside_high(sp) -> list:
             for r in (sp.get("routine_rules") or []) if r["severity"] in ("high", "critical")][:SET_ASIDE_MAX]
 
 
-def open_evidence(sp) -> str:
+def open_evidence(sp, verdict=None) -> str:
     """One sentence on what is still open outside the stories, or "" when nothing is: the
-    report never reads as "all clear" while high-severity rules were only judged routine."""
+    report never reads as "all clear" while high-severity rules were only judged routine.
+    Names the strongest leads (it used to give bare counts nothing else on the page matched)
+    and words its ending by the case verdict: "before calling the environment clean" read
+    oddly on a confirmed intrusion (#46)."""
     hi = [r for r in (sp.get("routine_rules") or []) if r["severity"] in ("high", "critical")]
     lt = int(sp.get("leads_total") or 0)
     if not hi and not lt:
@@ -309,13 +312,23 @@ def open_evidence(sp) -> str:
     if hi:
         w = hi[0]
         more = f" +{w['hosts'] - 3} more" if w["hosts"] > 3 else ""
-        parts.append(f"{len(hi)} high-severity rule(s) were set aside as routine (the most frequent: "
+        parts.append(f"{len(hi)} high-severity rule(s) set aside as routine (the most frequent: "
                      f"{w['rule']} on {', '.join(w['host_labels'][:3])}{more})")
     if lt:
-        parts.append(f"{lt:,} lead(s) link to no chain")
+        top = [f"{_RX_HOST_TAIL.sub('', str(x.get('title') or ''))} on {', '.join((x.get('hosts') or [])[:2])}"
+               for x in (sp.get("leads") or [])[:2]]
+        parts.append(f"{lt:,} single step(s) that link to no chain"
+                     + (f" (the strongest: {'; '.join(top)})" if top else ""))
+    if verdict == "corroborated":
+        return ("Also open, outside the chains above: " + " and ".join(parts) + ". Check them as "
+                "part of this investigation; \"routine\" is a judgement from how often a rule fires, "
+                "not proof it is harmless.")
     return ("Not cleared: " + " and ".join(parts) + ". \"Routine\" is a judgement from how often a "
             "rule fires, not proof it is harmless: confirm these with IT before calling the "
             "environment clean.")
+
+
+_RX_HOST_TAIL = re.compile(r" on [^ ]+$")
 
 
 def why_macro(sp, mode) -> list:

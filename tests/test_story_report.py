@@ -69,7 +69,7 @@ class Offline(unittest.TestCase):
         sp = story.for_case(c.g, mode="threat_hunting")
         md = sr.render_offline(c.g, sp, case_name="S", mode="threat_hunting")
         head = md[md.index("## Why this is a broad"):md.index("## Stories")]
-        self.assertIn("Not cleared: 1 high-severity rule(s) were set aside as routine", head)
+        self.assertIn("Not cleared: 1 high-severity rule(s) set aside as routine", head)
         self.assertIn("Service Account Password Dumped on H8", head)
         nost = {**sp, "stories": []}
         self.assertIn("Not cleared:", sr._no_story(nost, "threat_hunting"))

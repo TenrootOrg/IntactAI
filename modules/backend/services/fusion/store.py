@@ -4543,14 +4543,19 @@ def _open_evidence_md(case_id, d, report, g=None):
         if not report or not _r.stories_engine():
             return report
         sp = case_stories(case_id, d, g=g)            # g: the fuse's own graph, not yet saved
-        line, tail = _sr.open_evidence(sp), _sr._set_aside(sp)
+        gv = g if g is not None else view_graph(case_id, d)
+        try:
+            level = _r.case_verdict(gv, gv.findings).get("level")
+        except Exception:                                    # noqa: BLE001
+            level = None
+        line, tail = _sr.open_evidence(sp, verdict=level), _sr._set_aside(sp)
     except Exception as e:                                   # noqa: BLE001 -- never lose the report
         print(f"[FUSION] open-evidence sections skipped on {case_id}: {e}", flush=True)
         return report
     # The domain key is a fixed action, not the model's to weaken: both AI reports made the
     # krbtgt reset conditional while the evidence showed a forged ticket (#53).
     try:
-        gg = g if g is not None else view_graph(case_id, d)
+        gg = gv
         domain_key = any(f.severity == "critical" and ("Kerberos ticket forged" in (f.title or "")
                                                      or "domain-level compromise" in (f.summary or ""))
                          for f in gg.findings)
@@ -4563,11 +4568,14 @@ def _open_evidence_md(case_id, d, report, g=None):
         at = report.find("## Executive Summary")
         nl = report.find("\n", at) if at >= 0 else -1
         report = (report[:nl + 1] + "\n" + fix + report[nl + 1:]) if nl >= 0 else fix + "\n" + report
-    if line and "Not cleared:" not in report:
+    if line and "Not cleared:" not in report and "Also open, outside the chains" not in report:
         at = report.find("## Executive Summary")
         if at >= 0:
-            nl = report.find("\n", at)
-            report = report[:nl + 1] + "\n> " + line + "\n" + report[nl + 1:]
+            # Under the case's own verdict line, not above it (#46).
+            va = report.find("**Assessment:**", at)
+            cut = report.find("\n\n", va) if va >= 0 else -1
+            nl = cut + 1 if cut >= 0 and cut - at < 3000 else report.find("\n", at) + 1
+            report = report[:nl] + "\n> " + line + "\n" + report[nl:]
         else:
             first = report.find("\n## ")
             cut = first + 1 if first >= 0 else len(report)
