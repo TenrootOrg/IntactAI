@@ -855,13 +855,14 @@ class ARefusionReportIsTheTimeframes(unittest.TestCase):
         seen = self._fuse(d)
         self.assertEqual(["f_in"], seen["findings"], "f_out is outside the window, f_b is on ALDC03")
         self.assertEqual(WIN, seen["window"])
-        self.assertEqual("# the report\n", d["report_md"])
+        self.assertTrue(d["report_md"].startswith("# the report\n"), d["report_md"][:80])   # + what is open (2026-12-17)
 
     def test_switching_away_mid_run_files_the_report_under_its_timeframe(self):
         sid, d = self._case()
         self._fuse(d, switch_to="full")
         entry = next(s for s in d["scopes"] if s["id"] == sid)
-        self.assertEqual("# the report\n", entry["report_md"])
+        # Every saved report now ends with what was set aside (2026-12-17); the scope's own text leads.
+        self.assertTrue(entry["report_md"].startswith("# the report\n"), entry["report_md"][:80])
         self.assertEqual("# whole case\n", d["report_md"], "the whole case keeps its own")
 
 

@@ -41,6 +41,7 @@ DROP = "C:\\Users\\Public\\"
 
 # Rules whose input is not a command or a path an attacker writes.
 EXEMPT = {
+    "query-only-process-handle": "matches an access mask in the event details, not a command or path",
     "web-local-address": "a web-history category and the visited domain, not a command or path",
     "web-generated-name-on-abused-tld": "a web-history category and the visited domain",
     "web-malicious-purpose": "a web-history category",

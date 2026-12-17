@@ -163,7 +163,8 @@ class OneListFeedsCardsTableAndModel(unittest.TestCase):
         self.assertEqual(p["scope"]["altitude"], "macro")
         zt = render.zoom_targets(self.g)
         self.assertEqual([t["n"] for t in p["timeframes"]], [z["n"] for z in zt])
-        self.assertEqual([t["window"] for t in p["timeframes"]], [z["window"] for z in zt])
+        # The payload carries when the activity ran, not the padded zoom window (2026-12-17).
+        self.assertEqual([t["window"] for t in p["timeframes"]], [render.shown_window(z) for z in zt])
         self.assertTrue(all(t["findings"] for t in p["timeframes"]))
 
     def test_focused_payload_has_no_timeframes(self):

@@ -1984,6 +1984,16 @@ def _cached_map(fp, det, load_rows, map_rows):
         print(f"[FUSION] map cache unreadable, re-mapping: {cache}: {e}", flush=True)
     before = dict(box) if box is not None else {}
     rows = load_rows()
+    try:
+        # Reading may have rewritten an older single-line file in the streamed layout
+        # (raw_results.ensure_streamed): key the cache on the file as it is NOW, or the
+        # next fuse misses it and maps the whole run again.
+        st2 = os.stat(fp)
+        if (st2.st_size, st2.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
+            key = json.dumps([st2.st_size, st2.st_mtime_ns, _mapper_code_hash(),
+                              det.get("hostnames") or {}], sort_keys=True, default=str)
+    except OSError:
+        pass
     ents, rels = map_rows(rows)
     if rows:                                           # {} = unreadable / too big for now: not a result
         skips = {w: (n - before.get(w, (0, None))[0], first)

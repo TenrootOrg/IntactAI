@@ -1173,6 +1173,9 @@ _CRED_DUMP = (
      re.compile(r"(?i)\breg(?:\.exe)?[\"']?\s+(?:save|export)\s+[\"']?(?:hklm|hkey_local_machine)"
                 r"\\(?:sam|security|system)\\?[\"']?(?=\s|$)[^|&;\r\n]*")),
     # ntdsutil takes any unique prefix: "i" is ifm, "cr fu" is create full (ifm only).
+    ("AD database copied with ntdsutil", "T1003.003",
+     re.compile(r"(?i)\bntdsutil(?:\.exe)?[\"']?\s(?:(?!\bntdsutil(?:\.exe)?[\"']?\s)[^|&;\r\n])*?(?:\bifm\b|\bcr\w*\s+(?:sysvol\s+)?fu\w*)[^|&;\r\n]*")),
+    # (Kept LAST: tests read the entries above by position.)
     # The credential modules' own command syntax: reading logon secrets from LSASS, and
     # the SAM / LSA secrets / a DC's replicated hashes. The rule NAME "Mimikatz Execution"
     # is lowered (a name is not evidence); the command that RAN is the evidence, and it
@@ -1185,8 +1188,6 @@ _CRED_DUMP = (
     # A Kerberos ticket forged from a stolen domain key: the domain is the attacker's.
     ("Kerberos ticket forged (golden or silver ticket)", "T1558.001",
      re.compile(r"(?i)\bkerberos::(?:golden|silver)\b[^|&;\r\n]*")),
-    ("AD database copied with ntdsutil", "T1003.003",
-     re.compile(r"(?i)\bntdsutil(?:\.exe)?[\"']?\s(?:(?!\bntdsutil(?:\.exe)?[\"']?\s)[^|&;\r\n])*?(?:\bifm\b|\bcr\w*\s+(?:sysvol\s+)?fu\w*)[^|&;\r\n]*")),
 )
 _DUMP_PID = re.compile(r"(?i)(?:minidumpw?|#[+-]?\d+|[-/]m[ap])\b[^|&;\r\n]*?"
                        r"(?<![^\s\"',])(?<![-/][ensmcrp]\s)(?<![-/](?:cl|ml|pl|tc)\s)(\d+)(?![^\s\"',])")
