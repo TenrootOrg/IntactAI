@@ -34,12 +34,14 @@ asserted, not just the fact of a refusal.
 """
 
 import threading
+import time
 
 from lib import api as api_lib
 
 # A fast box may serialise two requests without ever overlapping. Retry a few
 # times before concluding the lock is not being exercised.
 ATTEMPTS = 5
+BUSY_WAIT_S = 30       # between attempts when the case was already busy before both fired
 
 
 def register(runner, cfg):
@@ -98,8 +100,14 @@ def register(runner, cfg):
                 t.join()
             codes = sorted(v[0] for v in out.values())
             bodies = [v[1] for v in out.values() if v[1]]
-            if 409 in codes:
+            if 409 in codes and codes.count(409) < 2:
                 break
+            if codes.count(409) == 2:
+                # Both refused: something else (the report rebuild the earlier phase
+                # started) still held the case. That is the lock working, not the
+                # collision under test: wait and fire again (2026-12-16, [409, 409] on 5/5
+                # runs of the release test).
+                time.sleep(BUSY_WAIT_S)
 
         detail["attempts"] = attempts_used
         detail["codes"] = codes
