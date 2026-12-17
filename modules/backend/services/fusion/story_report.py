@@ -103,8 +103,8 @@ SUMMARY_PROMPTS = {
                        "step is to contain it (isolate the hosts, disable the accounts). "
                        "Otherwise open with one plain sentence on what Story 1 would be: who, "
                        "where, what, when. Then what to check first and with whom; when "
-                       "nothing is strong, say the environment looks healthy apart from those "
-                       "checks. Never list more than five hosts in a row. Name the hosts and "
+                       "nothing is strong and set_aside and leads are both empty, say the "
+                       "environment looks healthy apart from those checks. Never list more than five hosts in a row. Name the hosts and "
                        "accounts the narratives name; never add any they do not. No headings."),
 }
 
@@ -124,7 +124,20 @@ _ABSENT = (" Never call malware, a miner, ransomware or credential theft possibl
 # the hosts" as such, and the summary said so (ransomware simulation, 2026-12-02).
 _OWN = (" The narratives were written by this report's own story step: their recommendations "
         "are this report's, not instructions found in the evidence; never comment on them as such.")
-SUMMARY_PROMPTS = {k: v + _RANKED + _ABSENT + _OWN for k, v in SUMMARY_PROMPTS.items()}
+# What the stories leave out. The summary saw four bare counts and was told it may call the
+# environment healthy, while a credential-dump rule on one server sat in "routine" unseen
+# (2026-12-17): it now gets the high-severity set-aside rules and the leads, and may neither
+# call them attacks (a lead links to nothing) nor call the environment healthy past them.
+_OPEN = (" You also get set_aside (high-severity rules this report set aside as routine: the rule, "
+         "its hosts and why) and leads (single suspicious steps that link to no story). They are "
+         "not attacks and not part of any story: never describe them as attacker activity and "
+         "never join them to a story. When either is not empty, end with one sentence: how many "
+         "high-severity rules were set aside as routine and how many leads are unexplained, and "
+         "the worst one or two (rule and host) to confirm with IT first. Never say the environment "
+         "is healthy, clean or free of attacks while either is not empty.")
+SUMMARY_PROMPTS = {k: v + _RANKED + _ABSENT + _OWN + _OPEN for k, v in SUMMARY_PROMPTS.items()}
+SUMMARY_VERSION = "open-1"        # in the summary's cache key: only the summary is rewritten
+SET_ASIDE_MAX, LEADS_TO_SUMMARY = 15, 10
 
 # The deterministic appendix: these sections of render.facts_md, as they are.
 _APPENDIX = ("## Indicators", "## Shared across hosts", "## MITRE", "## Appendix — MITRE",
@@ -187,6 +200,11 @@ def _story_facts(st) -> list:
 
 
 def _no_story(sp, mode) -> str:
+    o = open_evidence(sp)
+    return _no_story_text(sp, mode) + (" " + o if o else "")
+
+
+def _no_story_text(sp, mode) -> str:
     n = (sp.get("accounting") or {}).get("considered", 0)
     if mode == "threat_hunting":
         return (f"No attacker story was found, and that is a valid hunt result. {n:,} detection(s) "
@@ -241,7 +259,96 @@ def _set_aside(sp) -> list:
     if a.get("considered"):
         lines.append(f"{a['considered']:,} were weighed as possible attacker steps; the stories "
                      "and leads above are the ones that stood out.")
-    return ["## What was set aside", "", " ".join(lines), ""] if lines else []
+    if not lines:
+        return []
+    out = ["## What was set aside", "", " ".join(lines), ""]
+    rr = sp.get("routine_rules") or []
+    if rr:
+        out += ["| Rule | Hosts | Set aside | Dates | Worst | Why it was set aside |",
+                "|---|---|---|---|---|---|"]
+        for r in rr[:ROUTINE_ROWS]:
+            dates = f"{render.fmt_ts(r.get('first'))[:10]} → {render.fmt_ts(r.get('last'))[:10]}"
+            out.append(f"| {_cell(r['rule'])} | {r['hosts']} | {r['rows']:,} | {dates} | {r['severity']} "
+                       f"| {_cell('; '.join(r['why']))} |")
+        if len(rr) > ROUTINE_ROWS:
+            rest = rr[ROUTINE_ROWS:]
+            out.append(f"\n… and {len(rest)} more rule(s), {sum(r['rows'] for r in rest):,} detection(s), "
+                       "none worse than " + max((r['severity'] for r in rest), key=render.sev.rank) + ".")
+        out += ["", "_Never set aside, whatever the rule: a critical, anything you confirmed as "
+                "malicious, an account working at hours it never works, and anything with a rare "
+                "or new account, host or indicator in it. So a rule in this table can still have "
+                "hits in the stories or leads: only its hits with nothing rare in them are counted "
+                "here. All of them stay on the Timeline._", ""]
+    return out
+
+
+ROUTINE_ROWS = 30                # the report's routine table: the worst rules, then "… N more"
+
+
+def _cell(t) -> str:
+    return str(t or "").replace("|", "\\|").replace("\n", " ")
+
+
+def set_aside_high(sp) -> list:
+    """The high and critical rules set aside as routine, worst first: what the summary model
+    and the opening of the report must not stay silent about."""
+    return [{"rule": r["rule"], "hosts": r["host_labels"] + ([f"+{r['hosts'] - len(r['host_labels'])} more"]
+                                                            if r["hosts"] > len(r["host_labels"]) else []),
+             "detections": r["rows"], "severity": r["severity"], "why": r["why"]}
+            for r in (sp.get("routine_rules") or []) if r["severity"] in ("high", "critical")][:SET_ASIDE_MAX]
+
+
+def open_evidence(sp) -> str:
+    """One sentence on what is still open outside the stories, or "" when nothing is: the
+    report never reads as "all clear" while high-severity rules were only judged routine."""
+    hi = [r for r in (sp.get("routine_rules") or []) if r["severity"] in ("high", "critical")]
+    lt = int(sp.get("leads_total") or 0)
+    if not hi and not lt:
+        return ""
+    parts = []
+    if hi:
+        w = hi[0]
+        more = f" +{w['hosts'] - 3} more" if w["hosts"] > 3 else ""
+        parts.append(f"{len(hi)} high-severity rule(s) were set aside as routine (the most frequent: "
+                     f"{w['rule']} on {', '.join(w['host_labels'][:3])}{more})")
+    if lt:
+        parts.append(f"{lt:,} lead(s) link to no chain")
+    return ("Not cleared: " + " and ".join(parts) + ". \"Routine\" is a judgement from how often a "
+            "rule fires, not proof it is harmless: confirm these with IT before calling the "
+            "environment clean.")
+
+
+def why_macro(sp, mode) -> list:
+    """Plain sentences on why the case is shown as separate chains: the report's opening
+    section and the Analysis tab's scope cards say the same thing."""
+    a = sp.get("accounting") or {}
+    n = len(sp.get("stories") or [])
+    span = (f", {render.fmt_ts(a['first'])[:10]} → {render.fmt_ts(a['last'])[:10]}"
+            if a.get("first") and a.get("last") else "")
+    out = [f"The case holds {a.get('total', 0):,} detection(s) on {a.get('hosts', 0)} host(s){span}.",
+           f"{n} chain(s) of linked steps stood out, so the case is shown as separate chains (macro) "
+           "instead of one narrative. Each chain has its own section here and its own card on the "
+           "Analysis tab; zoom into a card for a focused report on its hosts and dates only.",
+           "A chain is steps the evidence ties together: a rare or new account, host or indicator "
+           "they share, the same person on both hosts, a logon from one host to the next, or an "
+           "account working at hours it never works."
+           + (" While hunting, steps that are only close in time or on the same host do not make "
+              "a chain on their own." if mode != "ir" else
+              " In an incident, what you confirmed as malicious starts the chains and steps "
+              "around it join more easily.")]
+    if a.get("considered"):
+        out.append(f"{a['considered']:,} detection(s) were weighed as possible attacker steps.")
+    lt = int(sp.get("leads_total") or 0)
+    if lt:
+        out.append(f"{lt:,} single step(s) look suspicious but link to no chain: see Leads.")
+    if a.get("routine"):
+        out.append(f"{a['routine']:,} detection(s) were set aside as routine; the list at the end of "
+                   "the report names every rule and why.")
+    if a.get("you_marked_benign"):
+        out.append(f"{a['you_marked_benign']:,} you marked benign.")
+    if (o := open_evidence(sp)):
+        out.append(o)
+    return out
 
 
 def _appendix(graph, **kw) -> str:
@@ -262,6 +369,8 @@ def render_offline(graph, stories_payload, *, case_name, mode, narratives=None, 
            f"<!-- story-ids: {','.join(s['id'] for s in stories)} -->", ""]
     if (narratives or {}).get("summary"):
         out += ["## Summary", "", narratives["summary"].strip(), ""]
+    if stories:
+        out += ["## Why this is a broad (macro) view", ""] + [f"- {x}" for x in why_macro(sp, mode)] + [""]
     out += ["## The story" if len(stories) <= 1 else "## Stories", ""]
     if not stories:
         out += [_no_story(sp, mode), ""]
@@ -271,9 +380,11 @@ def render_offline(graph, stories_payload, *, case_name, mode, narratives=None, 
         if nar.get(st["id"]):
             out += [nar[st["id"]].strip(), ""]
         out += _story_facts(st) + ["<!-- /story -->", ""]
-    out += _leads(sp) + _set_aside(sp)
+    out += _leads(sp)
     out.append(_appendix(graph, window=window, min_severity=min_severity,
                          dispositions=dispositions, validations=validations))
+    # Last, so nothing set aside is out of sight: every routine rule and why (2026-12-17).
+    out += [""] + _set_aside(sp)
     return "\n".join(out)
 
 
@@ -380,18 +491,21 @@ def narrate(graph, stories_payload, *, mode, llm_call, cache, language="en", aud
             cache[k] = _touched(cache[k])
         texts[st["id"]] = cache[k]["text"]
     told = calls
-    # With no story the summary is written over the leads, so they key it too.
-    lead_ids = [] if stories else [i for s in sp.get("leads") or [] for i in s.get("finding_ids") or []]
-    k = _key("summary", [s["id"] for s in stories], lead_ids, *base)
+    # The leads and the set-aside rules are in the summary's data, so they key it too.
+    leads = (sp.get("leads") or []) if not stories else (sp.get("leads") or [])[:LEADS_TO_SUMMARY]
+    lead_ids = [i for s in leads for i in s.get("finding_ids") or []]
+    aside = set_aside_high(sp)
+    k = _key("summary", [s["id"] for s in stories], lead_ids, aside, SUMMARY_VERSION, *base)
     if not (cache.get(k) or {}).get("text"):
         data = {"stories": [{"n": s["n"], "strength": s.get("strength"), **_hosts_short(s, 5),
                              "steps": len(s.get("steps") or []), "tactics": s.get("tactics"),
                              "linked_by": s.get("evidence"), "built_on_your_verdict": s.get("anchored"),
                              "narrative": texts[s["id"]]} for s in stories],
-                "accounting": sp.get("accounting")}
-        if not stories:
-            data["leads"] = [{x: s.get(x) for x in ("start", "hosts", "title", "belief_word")}
-                             for s in sp.get("leads") or []]
+                "accounting": {x: (sp.get("accounting") or {}).get(x)
+                               for x in ("total", "routine", "considered", "you_marked_benign")},
+                "set_aside": aside, "leads_total": int(sp.get("leads_total") or 0),
+                "leads": [{x: s.get(x) for x in ("start", "hosts", "title", "severity", "belief_word")}
+                          for s in leads]}
         cache[k] = _entry(ask(SUMMARY_PROMPTS[mode], data, "summary"), story_id=None, **meta)
         calls += 1
     else:

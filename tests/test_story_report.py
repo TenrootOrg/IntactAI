@@ -55,6 +55,25 @@ class Offline(unittest.TestCase):
         self.assertIn("are routine for this organisation", md)
         self.assertIn("## What was set aside", md)
         self.assertIn("## Limitations", md)               # the deterministic appendix
+        # Why macro opens the report; the routine table, rule by rule, closes it.
+        self.assertLess(md.index("## Why this is a broad (macro) view"), md.index("## Stories"))
+        self.assertGreater(md.index("## What was set aside"), md.index("## Limitations"))
+        self.assertIn("| BG Service Path | 30 |", md)
+        self.assertIn("fleet background: on 30 of 30 hosts", md)
+        self.assertIn("Never set aside, whatever the rule", md)
+
+    def test_open_evidence_is_said_with_and_without_stories(self):
+        c, atk, ins = two_story_case()
+        for d in range(0, 40, 5):
+            c.hit("Service Account Password Dumped", "asset:h8", T0 + timedelta(days=d, hours=1))
+        sp = story.for_case(c.g, mode="threat_hunting")
+        md = sr.render_offline(c.g, sp, case_name="S", mode="threat_hunting")
+        head = md[md.index("## Why this is a broad"):md.index("## Stories")]
+        self.assertIn("Not cleared: 1 high-severity rule(s) were set aside as routine", head)
+        self.assertIn("Service Account Password Dumped on H8", head)
+        nost = {**sp, "stories": []}
+        self.assertIn("Not cleared:", sr._no_story(nost, "threat_hunting"))
+        self.assertEqual(sr.open_evidence({"routine_rules": [], "leads_total": 0}), "")
         self.assertNotIn("## Timeline of Events", md)
 
     def test_no_story_in_a_hunt_is_said_plainly(self):
@@ -120,6 +139,19 @@ class WithModel(unittest.TestCase):
         sp = story.for_case(self.c.g, mode="threat_hunting")
         self.assertEqual(set(sr.narratives_for({"story_narratives": self.store}, sp,
                                                mode="threat_hunting")), {s["id"] for s in sp["stories"]})
+
+    def test_the_summary_sees_what_was_set_aside_and_may_not_call_it_healthy(self):
+        # The summary saw four counts and could call the environment healthy while a
+        # high-severity rule sat in "routine" unseen (2026-12-17).
+        for d in range(0, 40, 5):
+            self.c.hit("Service Account Password Dumped", "asset:h8", T0 + timedelta(days=d, hours=1))
+        _gen(self.c.g)
+        system, user = self.calls[-1]
+        self.assertIn("Never say the environment is healthy", system)
+        self.assertIn("set_aside and leads are both empty", system)
+        self.assertIn("Service Account Password Dumped", user)
+        self.assertIn('"set_aside"', user)
+        self.assertIn('"leads"', user)
 
     def test_a_changed_story_is_the_only_one_retold(self):
         sp = story.for_case(self.c.g, mode="threat_hunting")

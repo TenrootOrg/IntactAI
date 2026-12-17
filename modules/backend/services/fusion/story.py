@@ -216,6 +216,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
     people = {e for e in spread if e.startswith("user:") and len(spread[e]) <= hub}
 
     acc = Counter(total=len(allf))
+    routine_rules = {}
     groups = defaultdict(list)
     for f in allf:
         ids = [f.id, *(f.aliases or [])]
@@ -250,6 +251,16 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
     # days months apart (a patch night every few weeks): three of them, by a rare admin
     # account, were a "story" in a case with no attack at all (simulation, 2026-12-02).
     host_days = Counter((h, r) for h, r, _d in {k[:3] for k in groups})
+    # A folded "(recurring daily ...)" row is many days in one finding: count them, or a
+    # real nightly job on one host fell short of HOST_ROUTINE_DAYS.
+    for (h, r, _d, _fp), fv in groups.items():
+        for f, _ in fv:
+            if isinstance(f.recurring, dict) and str(f.recurring.get("days") or "").isdigit():
+                host_days[(h, r)] += max(0, int(f.recurring["days"]) - 1)
+    # Fleet background is ACROSS the fleet: on many hosts or on many days. "Repeats on a
+    # schedule" alone set aside a credential dump on ONE server as fleet background
+    # (2026-12-17); a repeating rule is routine only by the host-habit or schedule tests.
+    fleet_bg = {r for r, i in bg.items() if any(not w.startswith("repeats") for w in i.get("why") or [])}
     # The cadence must carry the step's own fingerprint: on the planted clone the 7-Zip
     # rename recurs on WS-035 for months, and the insider's new account in it is not part
     # of that cadence -- the patch nights' admin account is.
@@ -326,13 +337,32 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         # the analyst marked compromised keeps the routine of their usual hours: making all
         # of it suspect turned months of an admin's daytime work into three "stories" --
         # the intruder is in what is NOT usual for them (simulation, 2026-12-02).
-        routine = ((((rule in bg or host_days[(host, rule)] >= HOST_ROUTINE_DAYS) and not rare_here and not new)
+        routine = ((((rule in fleet_bg or host_days[(host, rule)] >= HOST_ROUTINE_DAYS) and not rare_here and not new)
                     or periodic(host, rule, {e for e in ents if e.split(":", 1)[0] in ("account", "ioc", "user")
                                              and not _HEX.fullmatch(e.rsplit(":", 1)[-1])
                                              and (e.startswith("ioc:") or _user(e))}))
                    and sev_ != "critical" and not confirmed and not odd)
         if routine:
             b *= ROUTINE_FACTOR
+            # Why, per rule, for the report's "set aside" list: a reader must be able to
+            # check that nothing real was put away (2026-12-17).
+            fleet = rule in fleet_bg and not rare_here and not new
+            nd = host_days[(host, rule)]
+            r = routine_rules.setdefault(rule, {"rows": 0, "hosts": set(), "first": None, "last": None,
+                                                "severity": "informational", "fleet": None,
+                                                "host_days": 0, "cadence_days": 0})
+            r["rows"] += len(fs)
+            r["hosts"].update(h for h in host.split(",") if h)
+            r["first"] = min(filter(None, (r["first"], start)), default=None)
+            r["last"] = max(filter(None, (r["last"], fs[-1].ts)), default=None)
+            if render.sev.rank(sev_) > render.sev.rank(r["severity"]):
+                r["severity"] = sev_
+            if fleet:
+                r["fleet"] = [w for w in bg[rule]["why"] if not w.startswith("repeats")]
+            elif nd >= HOST_ROUTINE_DAYS and not rare_here and not new:
+                r["host_days"] = max(r["host_days"], nd)
+            else:
+                r["cadence_days"] = max(r["cadence_days"], len(days_of[(host, rule, None)]))
         comp_hit = bool(ents & comp) and not routine
         if comp_hit:
             b += COMPROMISED_BONUS
@@ -381,7 +411,13 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         s["calm"] = bool(s["t"]) and (bisect.bisect_right(ts, s["t"] + _td(NEAR_HOURS))
                                       - bisect.bisect_left(ts, s["t"] - _td(NEAR_HOURS))) <= CALM_MAX
     busy = 0
-    return steps, dict(acc), quiet, logons, busy
+    acc = dict(acc)
+    times = sorted(f.ts for f in allf if f.ts)
+    acc.update(hosts=nhosts if allf else 0, first=times[0] if times else None,
+               last=times[-1] if times else None)
+    # Private: stories() moves it out, so it never reaches the model's accounting.
+    acc["_routine_rules"] = routine_rules
+    return steps, acc, quiet, logons, busy
 
 
 def _fold_pushes(steps):
@@ -523,6 +559,7 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
     steps, acc, quiet, logons, busy = build_steps(graph, estimates=estimates,
                                                   identity_verdicts=identity_verdicts,
                                                   dispositions=dispositions, validations=validations)
+    routine_rules = acc.pop("_routine_rules", {})
     live = [s for s in steps if not s["routine"] and s["belief"] >= P["gain_min"]]
     # Candidate neighbours through indexes, not all pairs (tens of thousands of steps).
     by_key = defaultdict(list)
@@ -612,7 +649,7 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
     leads = sorted((s for i, s in enumerate(live) if i not in used and s["belief"] >= P["seed_min"]),
                    key=lambda s: -s["belief"])
     return {"mode": mode if mode in PROFILES else "threat_hunting", "stories": out, "leads": leads,
-            "accounting": acc, "quiet_hours": sorted(quiet)}
+            "accounting": acc, "quiet_hours": sorted(quiet), "routine_rules": routine_rules}
 
 
 def _td(hours):
@@ -683,7 +720,18 @@ def _step_out(graph, s, why=""):
                     for e in s["new"]][:5],
             "push": bool(s.get("push")), "odd_hours_for": [_uname(u) for u in s.get("odd", ())],
             "confirmed_by_you": bool(s.get("confirmed")),
-            "linked_because": why}
+            "linked_because": why,
+            # What "Analyze →" narrows to: every host (the list above stops at five) and the
+            # step's time, padded like a phase card's window.
+            "zoom": {"host_labels": labels, "window": _zoom_window(s["t"], s.get("t_end") or s["t"])}}
+
+
+def _zoom_window(lo, hi):
+    if not lo:
+        return None
+    pad = _td(min(1.0, max(5.0, ((hi or lo) - lo).total_seconds() * 0.25) / 3600))
+    return {"start": (lo - pad).strftime("%Y-%m-%dT%H:%M:%S"),
+            "end": ((hi or lo) + pad).strftime("%Y-%m-%dT%H:%M:%S")}
 
 
 def _questions(graph, st):
@@ -802,7 +850,27 @@ def payload(graph, result, *, leads_max=15) -> dict:
                     "questions": _questions(graph, st)})
     return {"mode": result["mode"], "stories": out,
             "leads": [_step_out(graph, s) for s in result["leads"][:leads_max]],
-            "leads_total": len(result["leads"]), "accounting": result["accounting"]}
+            "leads_total": len(result["leads"]), "accounting": result["accounting"],
+            "routine_rules": _routine_out(graph, result.get("routine_rules") or {})}
+
+
+def _routine_out(graph, rr) -> list:
+    """The rules set aside as routine, one row each with WHY, worst first: the report lists
+    them so a reader can check that nothing real was put away."""
+    rows = []
+    for rule, r in rr.items():
+        why = []
+        if r["fleet"]:
+            why.append("fleet background: " + ", ".join(r["fleet"]))
+        if r["host_days"]:
+            why.append(f"a host's habit: fires on the same host on up to {r['host_days']} days")
+        if r["cadence_days"]:
+            why.append(f"a schedule: comes back on {r['cadence_days']} days with the same account or indicator")
+        rows.append({"rule": rule, "rows": r["rows"], "hosts": len(r["hosts"]),
+                     "host_labels": sorted(render._host_label(graph, a) for a in r["hosts"])[:5],
+                     "first": r["first"], "last": r["last"], "severity": r["severity"], "why": why})
+    rows.sort(key=lambda x: (-render.sev.rank(x["severity"]), -x["rows"], x["rule"]))
+    return rows
 
 
 def for_case(graph, *, mode, estimates=None, identity_verdicts=None, dispositions=None, validations=None) -> dict:

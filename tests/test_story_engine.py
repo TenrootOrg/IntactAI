@@ -90,6 +90,52 @@ class Stories(unittest.TestCase):
             self.assertFalse(ids & bg)
         self.assertGreater(res["accounting"]["routine"], 1000)
 
+    def test_every_routine_detection_is_listed_with_its_reason(self):
+        # The report lists each rule set aside and why, so nothing real disappears into a
+        # count (2026-12-17). The table must add up to the accounting, exactly.
+        c, atk = hunt_case()
+        for d in range(0, 60, 9):            # one host's own habit: same rule on 7 days
+            c.hit("Nightly script", "asset:h7", T0 + timedelta(days=d, hours=3), severity="medium")
+        res = story.stories(c.g, mode="threat_hunting")
+        rows = story.payload(c.g, res)["routine_rules"]
+        self.assertEqual(sum(r["rows"] for r in rows), res["accounting"]["routine"])
+        by = {r["rule"]: r for r in rows}
+        self.assertTrue(by["BG Service Path"]["why"][0].startswith("fleet background: on 30 of"))
+        self.assertEqual(by["BG Service Path"]["hosts"], 30)
+        self.assertIn("same host on up to 7 days", by["Nightly script"]["why"][0])
+        self.assertFalse({"Encoded PowerShell", "Credential dump", "Remote service"} & set(by))
+        self.assertNotIn("_routine_rules", res["accounting"])
+
+    def test_repeating_alone_is_not_fleet_background(self):
+        # A credential dump on ONE server, folded as "(recurring daily ...)", was set aside as
+        # fleet background (2026-12-17). Two days of it on one host is not routine at all; a
+        # folded 40-day job is that host's habit, and says so.
+        c, _ = hunt_case()
+        short = [c.hit("Password Dumped (recurring daily ~01:39)", "asset:h8", T0 + timedelta(days=d, hours=15))
+                 for d in (30, 31)]
+        for f in c.g.findings:
+            if f.id in short:
+                f.recurring = {"period": "daily", "days": 1, "tod": "01:39", "per_day_max": 1}
+        steps, *_ = story.build_steps(c.g)
+        mine = [s for s in steps if set(s["ids"]) & set(short)]
+        self.assertTrue(mine and not any(s["routine"] for s in mine))
+        c2, _ = hunt_case()
+        job = c2.hit("Password Dumped (recurring daily ~01:39)", "asset:h8", T0 + timedelta(days=30, hours=15))
+        next(f for f in c2.g.findings if f.id == job).recurring = {"period": "daily", "days": 40,
+                                                                   "tod": "01:39", "per_day_max": 1}
+        rows = {r["rule"]: r for r in story.payload(c2.g, story.stories(c2.g))["routine_rules"]}
+        r = next(v for k, v in rows.items() if k.startswith("Password Dumped"))
+        self.assertEqual(r["why"], ["a host's habit: fires on the same host on up to 40 days"])
+
+    def test_a_lead_zooms_to_all_its_hosts(self):
+        c, _ = hunt_case()
+        steps, *_ = story.build_steps(c.g)
+        push = next(s for s in steps if s.get("push") and s["rule"] == "Agent rollout")
+        z = story._step_out(c.g, push)["zoom"]
+        self.assertEqual(len(z["host_labels"]), 12)          # the shown list stops at five
+        self.assertLess(z["window"]["start"], push["start"])
+        self.assertGreater(z["window"]["end"], push["end"].rstrip("Z"))
+
     def test_a_push_is_one_step(self):
         c, _ = hunt_case()
         steps, *_ = story.build_steps(c.g)

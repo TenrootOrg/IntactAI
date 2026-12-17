@@ -988,8 +988,22 @@ def get_zoom_targets(case_id):
         # only when it was. Absent (deterministic report, or not yet narrated) the
         # card keeps its date/count title.
         render.name_cards_from_report(targets, d.get("report_md") or "")
-    return jsonify({"case_id": case_id, "altitude": altitude, "reason": reason,
-                    "targets": targets})
+    out = {"case_id": case_id, "altitude": altitude, "reason": reason, "targets": targets}
+    # Story engine: why the case is macro (the report's own opening, word for word) and
+    # the leads, which link to no story and had no card at all (2026-12-17).
+    try:
+        if render.stories_engine():
+            from services.fusion import case_mode as _cm, story_report as _sr
+            sp = store.case_stories(case_id, d)
+            out["leads"] = [{k: s.get(k) for k in ("start", "hosts", "host_count", "title", "severity",
+                                                     "belief_word", "zoom")}
+                            for s in sp.get("leads") or [] if s.get("zoom")]
+            out["leads_total"] = int(sp.get("leads_total") or 0)
+            if sp.get("stories"):
+                out["explain"] = _sr.why_macro(sp, _cm.of(d))
+    except Exception as e:                                # noqa: BLE001
+        print(f"[FUSION] zoom_targets leads skipped on {case_id}: {e}", flush=True)
+    return jsonify(out)
 
 
 @case_bp.route("/api/cases/<case_id>/stories", methods=["GET"])
