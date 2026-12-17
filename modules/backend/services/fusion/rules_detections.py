@@ -1242,6 +1242,17 @@ def _lsass_pids(g) -> set:
     return {(a.id, str(p)) for a in g.by_type("asset") for p in (a.attrs or {}).get("lsass_pids") or []}
 
 
+_FUNC_DEF = re.compile(r"(?im)\bfunction\s+[\w-]+\s*(?:\(|\{)")
+
+
+def _defines_functions(e) -> bool:
+    """The row's text is a script that DEFINES functions (a module's source, e.g. a whole
+    credential toolkit loaded by a 4104 block): a command named in it is present, not run.
+    The Invoke-Mimikatz source names lsadump::dcsync and kerberos::golden in its help, and
+    both read as a domain compromise three minutes before the real one (2026-12-17, #51/#61)."""
+    return any(len(_FUNC_DEF.findall(t or "")) >= 3 for t in _texts(e))
+
+
 def _render_roles(g) -> dict:
     from . import render
     try:
@@ -1265,7 +1276,8 @@ def _cred_dump_rule(g, errs=None) -> None:
     # "forged ticket" earlier than that is a script that only CONTAINS the command: the
     # Invoke-Mimikatz source matched at 08:01, three minutes before the krbtgt dump (#51).
     _key_theft = sorted(str(h[0].first_seen) for (a, w, k), hs2 in groups.items() for h in hs2
-                        if h[0].first_seen and "forged" not in w and ("dcsync" in k or "krbtgt" in k))
+                        if h[0].first_seen and "forged" not in w and ("dcsync" in k or "krbtgt" in k)
+                        and not _defines_functions(h[0]))
     first_key = _key_theft[0] if _key_theft else None
     for (asset_id, what, key), hs in groups.items():
         host = _host_label(g, asset_id)
@@ -1294,9 +1306,15 @@ def _cred_dump_rule(g, errs=None) -> None:
         # DC role from that host's evidence, never its name.
         forged = "forged" in what
         forged_ok = forged and first_key is not None and str(first or "") >= first_key
+        # Only in a script's source (functions defined around it): present, not run.
+        source_only = all(_defines_functions(h[0]) for h in hs)
         # #61: a DCSync that ran replicates the domain's secrets from ANY host.
-        domain = (not (fleet or weak)
+        domain = (not (fleet or weak or source_only)
                   and (forged_ok or "dcsync" in key or (not forged and asset_id in roles)))
+        if source_only:
+            note += (" The command appears inside a script that defines functions (a tool's source "
+                     "loaded into memory): it is present, which is serious, but this row does not "
+                     "show it ran.")
         if forged and not forged_ok:
             note += (" No theft of the domain key appears before it in this evidence: the forging "
                      "command may only be present in a script, not run. Check whether a ticket was used.")
