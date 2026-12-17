@@ -83,15 +83,16 @@ class Enforced(unittest.TestCase):
         g = graph(("User Added To Local Admin Grp", "high", ["T1098"]))
         text = "## Executive Summary\nAn intrusion.\n\n**Risk: HIGH** — uncontained.\n"
         out = llm_sim._apply_verdict(text, g, None, "informational")
-        self.assertIn("**Risk: MEDIUM _(the model said HIGH; held by the case assessment (suspicious", out)
+        self.assertIn("**Risk: MEDIUM**", out)
+        self.assertNotIn("the model said", out)       # the reader sees the held word only (2026-12-17)
         self.assertTrue(out.split("\n")[2].startswith("**Assessment:** suspicious activity"), out)
 
     def test_one_cap_one_note(self):
         """The strongest-finding cap and the verdict cap used to stack two notes."""
         g = graph(("User Added To Local Admin Grp", "high", ["T1098"]))
         out = llm_sim._apply_verdict("## Executive Summary\nx\n**Risk: CRITICAL** — y\n", g, None, "informational")
-        self.assertEqual(1, out.count("_(the model said"), out)
-        self.assertIn("**Risk: MEDIUM _(the model said CRITICAL; held by the case assessment", out)
+        self.assertEqual(0, out.count("the model said"), out)
+        self.assertEqual(1, out.count("**Risk: MEDIUM**"), out)
 
     def test_a_corroborated_case_keeps_its_risk(self):
         g = graph(("Mimikatz Use", "high", ["T1003.001"]))

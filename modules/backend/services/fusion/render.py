@@ -1346,6 +1346,12 @@ def outside_phases_digest(graph, findings, limit=40):
         seen[t] = {"title": t, "severity": f.severity, "count": 1,
                    "hosts": sorted({_host_label(graph, a) for a in (f.asset_ids or [])}),
                    "first": f.ts}
+        # The evidence, not only the title: APT3's DC takeover and APT29 Day 2 sat here
+        # as one-liners, and the model wrote "domain-controller compromise is not
+        # established" over them (2026-12-17 review).
+        ev = _finding_evidence(graph, f, cap_events=1, cap_chars=SUMMARY_EVIDENCE_CHARS)
+        if ev:
+            seen[t]["evidence"] = ev[0]
         rows.append(seen[t])
         if len(rows) >= limit:
             break
@@ -1696,7 +1702,7 @@ _DETAIL_LABELS = {"user": "User", "proc": "Process", "cmdline": "Command", "pid"
 # Anything not named here keeps its place at the end, in the order it arrived.
 _FIELD_ORDER = ("User", "Target user", "Source user", "Account", "Domain", "SID",
                 "Target SID", "Logon ID", "Logon type", "Process", "Command",
-                "Parent command", "Parent PID", "PID", "Process GUID", "Image",
+                "Parent", "Parent command", "Parent PID", "PID", "Process GUID", "Image",
                 "Path", "Service", "Start type", "Source host", "Source IP",
                 "Source port", "Target host", "Target IP", "Target port", "Protocol",
                 "Target machine ID", "SHA256", "MD5", "Imphash", "Hashes", "Threat",
@@ -1778,6 +1784,9 @@ def _readable(x: str) -> str:
 _ENTITY = re.compile(r"&(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);")
 
 
+SUMMARY_EVIDENCE_CHARS = 260       # the one evidence line a summary-detail group carries
+
+
 def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
                       cap_chars=EXPLICIT_EVIDENCE_CHARS) -> list:
     """Per-event explicit evidence for a finding — the real cmdline / path / user /
@@ -1814,6 +1823,10 @@ def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
         elif _v(a.get("ev_proc")):
             add("Process", a.get("ev_proc"))
             has_proc = True
+        # The parent image the source logged: auditpol "launched from a Meterpreter
+        # payload.exe" was in every raw row and in no report (2026-12-17).
+        if has_proc:
+            add("Parent", a.get("ev_parent"))
         add("Target IP", a.get("ev_tgtip"))
         add("SHA256", a.get("ev_sha256"))
         # THE DESCRIPTION, when nothing else says what happened.
@@ -2777,6 +2790,46 @@ VERDICT_BREADTH_TECHNIQUES = 4
 _TOOL_RULE = _tf_re.compile(r"\bhack ?tool\b", _tf_re.I)
 
 
+# Events only a domain controller logs. A host's ROLE comes from its own evidence, never
+# its name: the APT3 report would not call HFDC01 the DC although Kerberos traffic went to
+# it, and so never rated the SYSTEM shell there as a domain compromise (2026-12-17).
+_DC_EVENTS = {4661: "directory/SAM object handle (4661)", 4662: "directory object access (4662)",
+              4741: "computer account created (4741)", 4742: "computer account changed (4742)",
+              4768: "Kerberos ticket granted (4768)", 4769: "Kerberos service ticket (4769)",
+              4771: "Kerberos pre-authentication failed (4771)",
+              4928: "directory replication (4928)", 4929: "directory replication (4929)",
+              4932: "directory replication (4932)", 4933: "directory replication (4933)"}
+
+
+def host_roles(graph) -> dict:
+    """{asset id: {"role": "domain controller", "because": [...]}} from DC-only event IDs."""
+    cache = getattr(graph, "_roles_cache", None)
+    if cache is not None and cache[0] == len(graph.entities):
+        return cache[1]
+    seen: dict = {}
+    for e in graph.entities.values():
+        if e.type != "event":
+            continue
+        a = e.attrs or {}
+        try:
+            eid = int(a.get("eid_num") or 0)
+        except (TypeError, ValueError):
+            continue
+        if eid in _DC_EVENTS:
+            for aid in a.get("_assets") or []:
+                seen.setdefault(aid, set()).add(_DC_EVENTS[eid])
+    out = {aid: {"role": "domain controller", "because": sorted(why)[:3]} for aid, why in seen.items()}
+    try:
+        graph._roles_cache = (len(graph.entities), out)
+    except Exception:                                        # noqa: BLE001
+        pass
+    return out
+
+
+def host_roles_payload(graph) -> list:
+    return [{"host": _host_label(graph, aid), **v} for aid, v in host_roles(graph).items()]
+
+
 def case_verdict(graph, findings) -> dict:
     """{level, ceiling, reasons, line} for the findings a report covers.
 
@@ -2899,7 +2952,7 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
         sev_word = "moderate"
     elif verdict["ceiling"] == "low":
         sev_word = "low"
-    calm = _CALM.get()
+    calm = _CALM.get() or verdict["level"] != "corroborated"
     bits.append(
         f"{'This review covered activity' if calm else 'This investigation correlated suspicious activity'} across "
         f"**{len(affected) or len(assets)} of {len(assets)} host(s)** and surfaced "
@@ -3549,7 +3602,7 @@ def _recommendations_md(graph, findings, assets) -> str:
     hot = [a for a in ranked if sev.at_least((sc.get(a.id) or {}).get("severity") or "informational", "high")]
     crit = [a for a in hot if (sc.get(a.id) or {}).get("severity") == "critical"]
     hot = crit + [a for a in hot if a not in crit][:max(0, 6 - len(crit))]
-    calm = _CALM.get()
+    calm = _calm_here(graph, findings)
     if hot and calm:
         recs.append(("Check first", "Review these hosts first: " + ", ".join(a.label for a in hot)
                      + "." + (" Start with the critical finding(s) on " + ", ".join(a.label for a in crit)
@@ -3769,6 +3822,7 @@ def risk_table_md(graph, *, window=None, min_severity="informational") -> str:
     # puts what matters on top, so show that and COUNT the tail rather than
     # printing a page of nominal hosts (the tail is still in the console).
     shown = rows[:RISK_TABLE_MAX_ROWS]
+    _dc_labels = {_host_label(graph, aid) for aid in host_roles(graph)}
     _sp = _STORIES.get() if stories_engine() else None
     _ch = {h for st in (_sp or {}).get("stories") or [] for h in st.get("hosts") or []}
     if _ch:
@@ -3785,7 +3839,8 @@ def risk_table_md(graph, *, window=None, min_severity="informational") -> str:
         why = (r["why"] or "").replace("|", "／")
         if len(why) > 140:                 # at a word, not "Certi"
             why = why[:140].rsplit(" ", 1)[0].rstrip(" —-,;:(") + "…"
-        out.append(f"| {i} | **{r['host']}** | {r['risk_score']} | {r['severity']} | "
+        role = " (domain controller)" if r["host"] in _dc_labels else ""
+        out.append(f"| {i} | **{r['host']}**{role} | {r['risk_score']} | {r['severity']} | "
                    f"{chm} | {why} | {cov} |")
     if _ch and len(rows) > len(shown):
         out.append("")
@@ -3876,6 +3931,19 @@ _TACTIC_CALM = {
     "Exfiltration / Tooling": "archiving or file-transfer tools",
     "Privilege Escalation": "privilege changes",
 }
+
+
+def _calm_here(graph, findings) -> bool:
+    """Calm (no "adversary", no "isolate") wording: a threat hunt, or a case whose own
+    verdict is not corroborated attacker activity. A clean DC read "no attack evidence"
+    in its first line and "the adversary executed code ... isolate the DC" below it
+    (2026-12-17 review): the words must follow the verdict."""
+    if _CALM.get():
+        return True
+    try:
+        return case_verdict(graph, findings)["level"] != "corroborated"
+    except Exception:                                        # noqa: BLE001
+        return False
 
 
 @contextlib.contextmanager
@@ -4520,7 +4588,7 @@ def _attack_assessment(graph, assets, findings, *, window=None, initial_access=N
              if e.attrs.get("ioc_kind") == "hash" and "cross_host" in (e.flags or [])]
     xfind = [f for f in findings if f.kind == "cross_host"]
 
-    calm = _CALM.get()
+    calm = _calm_here(graph, findings)
     out = ["## Activity Assessment\n" if calm else "## Attack Assessment\n"]
     # 1. opening — entry point + scope, as a story
     if calm:
@@ -4765,6 +4833,22 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
                  # signals under the floor are visible at all — so it belongs here.
                  and sev.at_least(f.severity, "high")),
                 key=lambda f: (f.ts, -sev.rank(f.severity)))
+    # EVERY ATTACK STAGE SHOWS UP. High/critical only lost whole stages that the evidence
+    # held at medium -- APT29's collection and exfiltration (email, the WebDAV copy, screen
+    # capture), its initial access, a new local account (2026-12-17 review). One medium
+    # finding, the earliest, for each stage no high finding covers.
+    _have = {_phase(f) for f in tl}
+    _extra = {}
+    for f in sorted((f for f in findings
+                     if f.ts and finding_in_window(f, window) and f.kind != "cross_host"
+                     and f.severity == "medium"), key=lambda f: f.ts):
+        st = _phase(f)
+        if st and st not in _have and st not in _extra and st != "Unclassified":
+            _extra[st] = f
+    if _extra:
+        tl = sorted(tl + list(_extra.values()), key=lambda f: (f.ts, -sev.rank(f.severity)))
+        out.append(f"_Also shown: one medium finding for each attack stage no high finding covers "
+                   f"({', '.join(sorted(_extra))})._\n")
     _too_many = eff_detail != "summary" and len(tl) > EXPLICIT_MAX_EVENTS
     if _too_many:
         eff_detail = "summary"
@@ -4814,6 +4898,15 @@ def timeline_md(graph, findings, *, window=None, eff_detail="summary",
             mitre = f" `[{', '.join(mit)}]`" if mit else ""
             times = f" · ×{len(fs)}" if len(fs) > 1 else ""
             out.append(f"- `{when}` · **[{sv}]** {title}{mitre}{times}{hs}")
+            # WHAT happened, not only the rule's name: summary detail printed titles alone and
+            # APT3's report stated 3 of the 13 attack steps its own graph held (2026-12-17).
+            # One evidence line per high+ group (command / process / account / target).
+            if sev.at_least(sv, "high"):
+                for f2 in fs:
+                    ev = _finding_evidence(graph, f2, cap_events=1, cap_chars=SUMMARY_EVIDENCE_CHARS)
+                    if ev:
+                        out.append(f"    - `{ev[0]}`")
+                        break
         if _omitted:
             out.append(f"- _… {_omitted} further **non-critical** recurring detection "
                        "group(s) omitted at this altitude — every critical group is "

@@ -2988,6 +2988,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                     case_mode=_mode.of(d), identity_verdicts=d.get("identity_verdicts") or None)
             report = _mode.titled(report, d)
             report = _dedupe_blobs(_hide_secrets(report)[0])   # passwords on command lines; one copy of a blob
+            report = _open_evidence_md(case_id, d, report, g=gr)
             if _offline:
                 report = _offline_tag(report, _offline)
         except Exception as _e:                               # noqa: BLE001
@@ -4521,6 +4522,35 @@ def _narration_outcome(report):
     return False, (m.group(1).strip() if m else "the model did not return a narrative")
 
 
+def _open_evidence_md(case_id, d, report, g=None):
+    """The report says what is still open, whoever wrote it: a "Not cleared" line under the
+    Executive Summary heading and, last, every rule set aside as routine with WHY.
+    2026-12-17: those were added to the story renderer, which the box does not use -- the
+    report it writes had neither, and could call a case with a credential-dump rule judged
+    routine on one server healthy."""
+    try:
+        from . import render as _r, story_report as _sr
+        if not report or not _r.stories_engine():
+            return report
+        sp = case_stories(case_id, d, g=g)            # g: the fuse's own graph, not yet saved
+        line, tail = _sr.open_evidence(sp), _sr._set_aside(sp)
+    except Exception as e:                                   # noqa: BLE001 -- never lose the report
+        print(f"[FUSION] open-evidence sections skipped on {case_id}: {e}", flush=True)
+        return report
+    if line and "Not cleared:" not in report:
+        at = report.find("## Executive Summary")
+        if at >= 0:
+            nl = report.find("\n", at)
+            report = report[:nl + 1] + "\n> " + line + "\n" + report[nl + 1:]
+        else:
+            first = report.find("\n## ")
+            cut = first + 1 if first >= 0 else len(report)
+            report = report[:cut] + "> " + line + "\n\n" + report[cut:]
+    if tail and "## What was set aside" not in report:
+        report = report.rstrip() + "\n\n" + "\n".join(tail) + "\n"
+    return report
+
+
 def _keep_ai_report(current_md, new_md):
     """Why an offline report must NOT replace the AI report a timeframe has, or None.
 
@@ -5624,6 +5654,7 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
                 case_mode=_mode.of(d), identity_verdicts=d.get("identity_verdicts") or None)
         report = _mode.titled(report, d)
         report = _dedupe_blobs(_hide_secrets(report)[0])   # passwords on command lines; one copy of a blob
+        report = _open_evidence_md(case_id, d, report)
         if offline:
             report = _offline_tag(report, offline)
         if will_narrate:

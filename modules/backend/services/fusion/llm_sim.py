@@ -1727,6 +1727,29 @@ JUDGEMENT_RULE = (
     "each other: say once that the raw events should be preserved and checked."
 )
 
+EVIDENCE_RULE = (
+    "EVIDENCE. Before writing that something is not established, not compromised, unknown or "
+    "undetermined, check every list in the payload (the phases, outside_phases, "
+    "key_finding_details, set_aside, leads): when a finding there shows it, say what that "
+    "finding shows instead. A domain controller is known from the evidence: Kerberos ticket "
+    "service, directory replication, or the krbtgt account handled on that host. Code run as "
+    "SYSTEM on a domain controller, the krbtgt secret read or a forged Kerberos ticket is a "
+    "domain compromise: critical, recovered by resetting the krbtgt account twice -- never by "
+    "resetting the account a forged ticket names. A script or function that was only defined "
+    "did not run: say it ran only when its invocation or its output is in the evidence. When "
+    "a remote-execution tool runs on one host and a service or process starts on another "
+    "host under the same account within about a minute, the activity went from the first "
+    "host to the second: say so. A server address inside a decoded script is an indicator: "
+    "name it. Take host names, host counts, finding counts and times only from the payload's "
+    "own rows and phase headers; never add, multiply or estimate them. Hosts whose names "
+    "differ only by a copy suffix and show the same detections at the same seconds are copies "
+    "of one activity: tell it once and give the range of names. When persistence was created "
+    "and the host restarted later, say whether the persisted program ran after the restart. "
+    "set_aside lists high-severity rules judged routine and leads lists single steps that link "
+    "to no chain: they are not attacks and never join a chain, and while either is not empty "
+    "the environment is not called healthy or clean."
+)
+
 # The rule above is about judgement only: generic behaviours (a linked chain, a schedule,
 # a rare indicator), no product or case names -- tuned on synthetic cases, it must not turn
 # another environment's routine into an incident (2026-12-03).
@@ -2051,10 +2074,9 @@ def _cap_severity_word(text, ceiling, what, why=None) -> str:
         if sev.rank(said.lower()) <= sev.rank(cap):
             return m.group(0)
         word = cap.upper() if said.isupper() else cap.capitalize()
-        if why:
-            return f"{m.group(1)}{word} _(the model said {said}; held by {why})_"
-        return (f"{m.group(1)}{word} _(the model said {said}; held to the strongest "
-                f"finding in this {what}, which is {ceiling})_")
+        # The capped word alone: "(the model said High; held to ...)" printed five times on a
+        # clean machine read as a hidden alarm to its reader (2026-12-17 review).
+        return f"{m.group(1)}{word}"
     return _SEV_WORD.sub(fix, text)
 
 
@@ -2147,8 +2169,53 @@ def _decode_ps(text):
         if len(script) < 8 or sum(c.isprintable() or c in "\r\n\t" for c in script) < 0.95 * len(script):
             return m.group(0)                      # not a UTF-16 script: leave the blob as it is
         cut_note = ", blob cut short so decoded only as far as it goes" if cut < len(blob) else ""
-        return f"{flag} <base64, {len(blob)} chars> [decoded by Intact{cut_note}: {script.strip()}]"
+        addrs = _script_addresses(script)
+        found = f" [server addresses in it: {', '.join(addrs)}]" if addrs else ""
+        return f"{flag} <base64, {len(blob)} chars> [decoded by Intact{cut_note}: {script.strip()}]{found}"
     return _ENC_RX.sub(one, text)
+
+
+_ADDR_RX = re.compile(r"\bhttps?://[^\s'\"`;)]+|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{2,5})?\b")
+_NESTED_B64 = re.compile(r"FromBase64String\(\s*['\"]([A-Za-z0-9+/=]{16,})['\"]")
+
+
+def _script_addresses(script, depth=0) -> list:
+    """Server addresses (URLs, IPs) a decoded script reaches for, including ones behind a
+    second FromBase64String layer. The model wrote "server address not decoded here" over
+    a decoded stager and October's report named the C2 (2026-12-17 review)."""
+    found = list(dict.fromkeys(m.group(0).rstrip(".,") for m in _ADDR_RX.finditer(script or "")))
+    if depth < 2:
+        for m in _NESTED_B64.finditer(script or ""):
+            try:
+                raw = base64.b64decode(m.group(1) + "=" * (-len(m.group(1)) % 4))
+            except ValueError:
+                continue
+            for enc in ("utf-16-le", "utf-8"):
+                try:
+                    inner = raw.decode(enc)
+                except UnicodeDecodeError:
+                    continue
+                found += [a for a in _script_addresses(inner, depth + 1) if a not in found]
+                break
+    return [a for a in found if not a.startswith(("0.", "127.", "255."))][:8]
+
+
+def _open_items(sp) -> dict:
+    """What the stories leave open, for the report model: the high-severity rules set aside
+    as routine (rule, hosts, why) and the strongest leads. Without them it saw nothing of a
+    credential-dump rule judged routine on one server and could call the case healthy
+    (2026-12-17)."""
+    from . import story_report as _sr
+    out = {}
+    aside = _sr.set_aside_high(sp)
+    if aside:
+        out["set_aside"] = aside
+    leads = (sp.get("leads") or [])[:_sr.LEADS_TO_SUMMARY]
+    if leads:
+        out["leads"] = [{k: x.get(k) for k in ("start", "hosts", "title", "severity", "belief_word")}
+                        for x in leads]
+        out["leads_total"] = int(sp.get("leads_total") or len(leads))
+    return out
 
 
 def _with_decoded(obj):
@@ -2265,7 +2332,7 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
         body = json.dumps(_with_decoded(p))
         if mask:
             body = _apply_mask(body, mask)
-        sys_p = _family_skills(PHASE_SYSTEM_PROMPT, graph) + "\n\n" + WEIGHTING_RULE + "\n\n" + READABILITY_RULE + "\n\n" + JUDGEMENT_RULE
+        sys_p = _family_skills(PHASE_SYSTEM_PROMPT, graph) + "\n\n" + WEIGHTING_RULE + "\n\n" + READABILITY_RULE + "\n\n" + JUDGEMENT_RULE + "\n\n" + EVIDENCE_RULE
         if (analyst or {}).get("automated_estimates"):
             sys_p = sys_p + "\n\n" + ESTIMATES_RULE
         if master_prompt:
@@ -2733,6 +2800,10 @@ def generate_report(graph, *, window=None, min_severity="informational",
                 # The one-call report (Threat Hunting) reads the whole case: the chains the
                 # evidence links go first, or the attack drowns in the routine rows.
                 payload["linked_activity"] = [render._story_brief(st) for st in _sp_now.get("stories") or []]
+            if _sp_now:
+                payload.update(_open_items(_sp_now))
+            if (_roles := render.host_roles_payload(graph)):
+                payload["host_roles"] = _roles
             _over = len(json.dumps(payload, default=str)) - bc
             if _over > 0:
                 # The case is trimmed to the budget BEFORE the analyst's triage, the key
@@ -2847,6 +2918,8 @@ def generate_report(graph, *, window=None, min_severity="informational",
                            **({"further_episodes_review": _further["texts"]}
                               if _further["texts"] else {}),
                            **({"key_finding_details": _crit} if _crit else {}),
+                           **(_open_items(render._STORIES.get()) if render._STORIES.get() else {}),
+                           **({"host_roles": _hr} if (_hr := render.host_roles_payload(graph)) else {}),
                            **_analyst}
                 payload_str = json.dumps(_with_decoded(payload))
                 if mask:
@@ -2865,7 +2938,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
                         mask._ner_skip = set()
             system = _family_skills(SYNTHESIS_SYSTEM_PROMPT if altitude == "macro"
                                     else REPORT_SYSTEM_PROMPT_FOCUSED, graph, final=True) + "\n\n" + WEIGHTING_RULE
-            system += "\n\n" + READABILITY_RULE + "\n\n" + JUDGEMENT_RULE
+            system += "\n\n" + READABILITY_RULE + "\n\n" + JUDGEMENT_RULE + "\n\n" + EVIDENCE_RULE
             if altitude == "macro" and _zt and any((_phase_out.get(z["n"]) or {}).get("error")
                                                    for z in render.analysable(_zt)):
                 system += ("\n\nSome phases carry `not_analysed` instead of an analysis: the "

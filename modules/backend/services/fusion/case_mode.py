@@ -45,7 +45,9 @@ HUNT_RULE = (
     "something 'needs urgent/prompt' action. When the evidence shows the account signed in "
     "on that host, name it as the person to ask. In Recommended Next Steps lead with what to check and "
     "whom to ask; containment only as 'if this was not expected'. Say the environment looks "
-    "healthy when nothing stands out.")
+    "healthy only when nothing stands out AND nothing is left open: while the payload lists "
+    "high-severity rules set aside as routine (set_aside) or leads that link to no chain, "
+    "say instead how many of each remain and which one to confirm first.")
 
 TITLE_IR = "# Incident Case Report — "
 TITLE_HUNT = "# Threat Hunting Review — "

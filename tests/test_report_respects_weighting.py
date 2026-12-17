@@ -58,10 +58,10 @@ class TheReportCannotOutRateTheEvidence(unittest.TestCase):
     def test_risk_and_phase_severity_are_held_to_the_strongest_finding(self):
         _, report = run("macro")
         self.assertNotIn("Risk: CRITICAL**", report)
-        self.assertIn("**Risk: HIGH _(the model said CRITICAL; held to the strongest finding in this case, which is high)_**", report)
+        self.assertIn("**Risk: HIGH**", report)
+        self.assertNotIn("the model said", report)    # held, without the model's own word (2026-12-17)
         self.assertNotIn("**Severity:** Critical", report)
-        self.assertIn("**Severity:** High _(the model said Critical; held to the strongest finding "
-                      "in this phase, which is high)_", report)
+        self.assertIn("**Severity:** High", report)
 
     def test_the_cap_changes_nothing_at_or_below_the_ceiling(self):
         for text in ("**Risk: HIGH** — x", "- **Severity:** Medium", "**Risk: LOW** — y"):
@@ -69,7 +69,7 @@ class TheReportCannotOutRateTheEvidence(unittest.TestCase):
 
     def test_an_informational_ceiling_reads_low(self):
         out = llm_sim._cap_severity_word("- **Severity:** High", "informational", "phase")
-        self.assertTrue(out.startswith("- **Severity:** Low _(the model said High"), out)
+        self.assertEqual(out, "- **Severity:** Low")
 
 
 if __name__ == "__main__":
