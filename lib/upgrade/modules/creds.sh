@@ -250,11 +250,20 @@ _u_creds_flush() {
 # refresh the marker, and show a module installed in this run.
 # Never fails: the module is already applied.
 _u_creds_after() {
-    local m="$1" k u line
+    local m="$1" k u line label
     # Rotation honours the lab switch (allow_weak_passwords) itself, and
     # refreshes the marker for every module.
     creds_rotate_known_defaults "$m" || true
-    for line in "${CREDS_ROTATED_SHOW[@]}"; do _u_creds_show "$line"; done
+    for line in "${CREDS_ROTATED_SHOW[@]}"; do
+        # The value goes to the terminal only (secret_show_once), and a
+        # dashboard upgrade has none: its log said just "Credentials were set",
+        # so nobody learned a login had changed until it was refused (release
+        # test 2026-12-16). Which login changed always goes to the log; the
+        # value never does.
+        IFS='|' read -r label u _ <<<"$line"
+        log_warn "  ${m}: the ${label} password of login '${u}' was CHANGED by this upgrade (it was publicly known) — see the new one: sudo scripts/show-credentials.sh"
+        _u_creds_show "$line"
+    done
     CREDS_ROTATED_SHOW=()
     _u_creds_blank_env "$m"
     _u_creds_blank_config

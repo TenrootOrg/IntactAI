@@ -71,6 +71,22 @@ test_sweep_keeps_secrets_private() {
     assert_eq "$(_mode modules/nginx/config/local/timesketch-sso.conf)" "600" "Timesketch SSO include private"
 }
 
+# The backend trusts only a root-owned setup token; the chown -R handed it to
+# the tree owner and setup said "No setup token exists" (2026-12-16). A fake
+# chown on PATH records what the sweep re-owns (a non-root test cannot make
+# root-owned files).
+test_chown_skips_the_setup_token() {
+    mkdir -p "$WORK/data/state/backend" "$WORK/lib" "$WORK/.bin"
+    echo x > "$WORK/data/state/backend/setup_token"
+    echo x > "$WORK/lib/ordinary.sh"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$@" >> "%s/.chown.log"\n' "$WORK" > "$WORK/.bin/chown"
+    chmod +x "$WORK/.bin/chown"; : > "$WORK/.chown.log"
+    PATH="$WORK/.bin:$PATH" fix_source_permissions >/dev/null 2>&1
+    local log; log="$(cat "$WORK/.chown.log")"
+    assert_contains "$log" "$WORK/lib/ordinary.sh" "the rest of the tree is still re-owned"
+    assert_not_contains "$log" "data/state/backend" "token dir and token left root-owned"
+}
+
 # The same backups must never reach git.
 test_backups_are_gitignored() {
     git -C .. rev-parse --git-dir >/dev/null 2>&1 || { echo "  (skipped: not a git checkout)"; return 0; }

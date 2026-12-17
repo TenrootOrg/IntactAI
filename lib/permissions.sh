@@ -18,8 +18,15 @@ fix_source_permissions() {
     local uid=$(stat -c '%u' "${SCRIPT_DIR}")
     local gid=$(stat -c '%g' "${SCRIPT_DIR}")
 
-    # Fix ownership for entire project
-    chown -R "${uid}:${gid}" "${SCRIPT_DIR}" 2>/dev/null || true
+    # Fix ownership for entire project -- except data/state/backend, which the
+    # sweeps below skip too. It holds the dashboard setup/reset token, and the
+    # backend trusts only a ROOT-owned token: a plain `chown -R` handed it to
+    # the tree owner, so re-running install.sh before setup was claimed, or
+    # upgrading a box with a pending token, left setup answering "No setup
+    # token exists" (release test 2026-12-16). -h: chown -R's own default,
+    # a symlink is re-owned itself, never what it points to.
+    find "${SCRIPT_DIR}" -path "${SCRIPT_DIR}/data/state/backend" -prune \
+        -o -exec chown -h "${uid}:${gid}" {} + 2>/dev/null || true
 
     # Fix directory permissions (755 = rwxr-xr-x) -- except the private ones:
     # every secrets/ dir is 0700 (re-asserted further down), data/tmp holds

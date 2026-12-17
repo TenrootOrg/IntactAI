@@ -556,6 +556,29 @@ test_an_install_shows_its_human_credential() {
     assert_eq "${U_CREDS_SHOW[0]}" "Timesketch|tenroot|Gen1Erated"
 }
 
+# A dashboard upgrade has no terminal, so the value is shown nowhere: the log
+# must still say which login changed (2026-12-16), and never the value.
+test_a_rotated_login_is_named_in_the_log_without_its_value() {
+    _world
+    LOG_FILE="$T/upgrade.log"; : > "$LOG_FILE"
+    local out
+    out="$(
+        # No EXIT trap here: the inherited one would delete $ROOTS with the log.
+        trap - EXIT; _U_CREDS_TRAP=1
+        creds_rotate_known_defaults() { CREDS_ROTATED_SHOW+=("Velociraptor GUI|tenroot|Rot4ted.Secret"); }
+        _u_creds_after velociraptor 2>&1
+        echo "queued: ${U_CREDS_SHOW[*]}"
+    )"
+    local log; log="$(cat "$LOG_FILE")"
+    assert_contains "$log" "velociraptor: the Velociraptor GUI password of login 'tenroot' was CHANGED"
+    assert_contains "$log" "sudo scripts/show-credentials.sh"
+    assert_contains "$out" "login 'tenroot' was CHANGED" "on the run's output too (the dashboard streams it)"
+    assert_contains "$out" "queued: Velociraptor GUI|tenroot|Rot4ted.Secret" "still queued for the terminal block"
+    out="${out/queued: */}"
+    assert_not_contains "$log$out" "Rot4ted.Secret" "the value itself never reaches the log or stdout"
+    LOG_FILE=/dev/null
+}
+
 test_optional_env_files_are_not_reported_missing() {
     _world
     source ../lib/upgrade/modules/shared.sh
