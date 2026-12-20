@@ -43,6 +43,8 @@ USER = ORIGIN = "autopilot"
 MAX_AUTO = 20                 # automatic changes per run: a bad rating cannot rewrite a whole case
 MAX_AUTO_CASE = 60            # ... and over the case's life
 LEAD_INTERVAL_S = 1800        # an automatic fuse re-runs the lead agent at most every 30 min
+EVIDENCE_PER_RUN = 50         # evidence files autopilot attaches in one run (one per story step)
+_EV_FINDINGS, _EV_ROWS = 10, 3  # per file: findings described, raw rows shown for each
 RUNS_KEPT = 10
 QUESTIONS_KEPT = 20
 BUDGET_NEAR = 0.9             # stop the lead agent at 90% of the case's AI budget
@@ -179,6 +181,88 @@ def policy_actions(d, stories, *, host_ids=None, cap=MAX_AUTO) -> list:
 
 # --- a run -------------------------------------------------------------------------
 
+def _evidence_text(case_id, g, story_n, step, findings) -> str:
+    """What one evidence file says: the step, then per finding where its evidence is
+    (Velociraptor run, flow, artifact, row), its key fields and its first raw rows.
+    Passwords typed on command lines are hidden; every value is cut."""
+    import json
+    from . import it_questions, secret_args
+    st = _store()
+    lines = [f"Evidence -- {step.get('title') or 'story step'}",
+             f"Attack story {story_n} · step rated {step.get('belief_word') or '?'}"
+             + (f" · {step['tactic']}" if step.get("tactic") else ""),
+             "Hosts: " + (", ".join(step.get("hosts") or []) or "-"),
+             "Accounts: " + (", ".join(step.get("accounts") or []) or "-"),
+             f"Time: {step.get('start') or '?'} to {step.get('end') or '?'}",
+             f"Attached automatically by autopilot; linked to {len(findings)} Timeline event(s).", ""]
+    no_rows = True
+    for f in findings[:_EV_FINDINGS]:
+        t = it_questions.technical(g, f)
+        lines += [f"== {f.title}", f"   Time: {t.get('time')}   Host: {t.get('host') or '-'}"
+                  + (f"   Technique: {', '.join(t['techniques'])}" if t.get("techniques") else "")]
+        for src in t.get("sources") or []:
+            lines.append("   Where: " + " · ".join(v for v in (src.get("run"), ("flow " + src["flow"]) if src.get("flow") else "",
+                                                               src.get("artifact"), ("row " + src["row"]) if src.get("row") else "") if v))
+        lines += [f"   {k}: {v}" for k, v in t.get("fields") or []]
+        try:
+            rows = st.get_evidence_rows(case_id, f.id, max_rows=_EV_ROWS) or []
+        except Exception:                                # noqa: BLE001 -- the kept fields above still stand
+            rows = []
+        for r in rows[:_EV_ROWS]:
+            no_rows = False
+            txt = secret_args.hide(json.dumps(r.get("row"), default=str, ensure_ascii=False))[0]
+            lines.append(f"   Raw row ({r.get('artifact')} row {r.get('row_index')}): {txt[:1500]}")
+        lines.append("")
+    if len(findings) > _EV_FINDINGS:
+        lines.append(f"... and {len(findings) - _EV_FINDINGS} more event(s) of the same step, linked as well.")
+    if no_rows:
+        lines.append("The raw rows are not on this appliance; above is what the analysis kept of them.")
+    return "\n".join(lines) + "\n"
+
+
+def _attach_evidence(case_id, d, stories, acted) -> int:
+    """One evidence file per story step autopilot acted on (applied or carded), linked
+    to every Timeline row of the step -- one file for the event, not one per row. A step
+    is attached once (details["autopilot_evidence"]); at most EVIDENCE_PER_RUN a run."""
+    import io
+    import re as _re
+    from . import case_files
+    st = _store()
+    done = set((d or {}).get("autopilot_evidence") or [])
+    g = st.view_graph(case_id, d)
+    by_id = {f.id: f for f in g.findings}
+    new = []
+    for sty in (stories or {}).get("stories") or []:
+        for step in sty.get("steps") or []:
+            ids = [i for i in step.get("finding_ids") or [] if i in acted and i in by_id]
+            key = ",".join(sorted(ids))[:300]
+            if not ids or key in done or key in new:
+                continue
+            title = str(step.get("title") or "step").rsplit(" on ", 1)[0][:120]
+            hosts = ", ".join(step.get("hosts") or [])[:60]
+            res = case_files.add(
+                case_id, io.BytesIO(_evidence_text(case_id, g, sty.get("n"), step, [by_id[i] for i in ids]).encode()),
+                "evidence-" + (_re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-")[:60] or "step") + ".txt",
+                name=f"Evidence: {title}" + (f" on {hosts}" if hosts else ""),
+                description=(f"Attached by autopilot for attack story {sty.get('n')}: where the evidence is "
+                             f"(Velociraptor run, flow, artifact, row), its key fields and raw rows."),
+                source="other", source_other="Autopilot", finding_ids=ids, added_by=USER)
+            if res.get("error"):
+                st.log_case_event(case_id, "Autopilot · evidence not attached", "warning", f"{title}: {res['error']}"[:300])
+                continue
+            new.append(key)
+            if len(new) >= EVIDENCE_PER_RUN:
+                break
+        if len(new) >= EVIDENCE_PER_RUN:
+            break
+    if new:
+        st._ws().mutate_run_details(case_id, lambda x: x.update(
+            autopilot_evidence=list(dict.fromkeys(list(x.get("autopilot_evidence") or []) + new))[-2000:]))
+        st.log_case_event(case_id, "Autopilot · evidence attached", "info",
+                          f"{len(new)} evidence file(s), one per story step, each linked to its Timeline rows")
+    return len(new)
+
+
 def _brief(a) -> dict:
     return {k: a.get(k) for k in ("id", "action", "title", "why", "status", "created_at")}
 
@@ -222,6 +306,8 @@ def _summary(out) -> str:
     lines = [f"**Autopilot** — applied {len(out['applied'])}, {len(out['cards'])} card(s) wait for you, "
              f"{len(out['questions'])} question(s) for the organisation."]
     lines += [f"- Applied: {a['title']}" for a in out["applied"]]
+    if out.get("evidence"):
+        lines.append(f"- Evidence attached to {out['evidence']} event(s) on the Timeline (📎), one file per story step")
     lines += [f"- Waiting: {a['title']}" for a in out["cards"]]
     lines += [f"- Skipped: {x}" for x in out["skipped"]]
     lines += [f"- Paused: {x}" for x in out["paused"]]
@@ -312,10 +398,12 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
     try:
         stories = st.case_stories(case_id, d) or {}
         big = {"rows": 0, "host": False}             # how much this run changed: a report card past it
+        acted = set()                                 # the findings autopilot acted on: their evidence
         for name, args, why, auto in policy_actions(d, stories, host_ids=_host_ids(case_id, d)):
             args = _still_open(case_id, name, args)
             if args is None:
                 continue
+            acted.update(args.get("finding_ids") or [])
             try:
                 a = actions.propose(case_id, name, args, user=user, why=why, origin=ORIGIN)
                 if auto:
@@ -327,6 +415,11 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
                     out["cards"].append(_brief(a))
             except Exception as e:                       # noqa: BLE001 -- one change, never the run
                 out["skipped"].append(f"{name}: {e}"[:300])
+        if acted:
+            try:
+                out["evidence"] = _attach_evidence(case_id, st.get_case(case_id) or d, stories, acted)
+            except Exception as e:                       # noqa: BLE001 -- evidence never fails the run
+                out["skipped"].append(f"evidence: {type(e).__name__}: {e}"[:300])
         out["questions"] = [q.get("text") for s in stories.get("stories") or []
                             for q in s.get("questions") or [] if q.get("text")][:QUESTIONS_KEPT]
         # The lead agent is many model calls: not on every automatic fuse -- when the

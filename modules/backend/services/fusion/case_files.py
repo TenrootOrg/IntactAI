@@ -178,6 +178,7 @@ def listing(d) -> list:
                     "source_other": _s(x.get("source_other"), 100) if x.get("source") not in SOURCES
                     or x.get("source") == "other" else "",
                     "finding_id": _s(x.get("finding_id"), 100), "finding_title": _s(x.get("finding_title"), 300),
+                    "links": links_of(x),
                     "added_at": x.get("added_at"), "added_by": x.get("added_by"),
                     "edited_by": x.get("edited_by"), "edited_at": x.get("edited_at"),
                     "data_type": x.get("data_type") or "", "run_id": _s(x.get("run_id"), 100),
@@ -209,25 +210,54 @@ def path_of(case_id, file_id) -> str | None:
     return p if os.path.isfile(p) else None
 
 
-def _event(case_id, finding_id) -> dict | None:
-    """Host, time and title of a Timeline row — read from the case itself, never
-    trusted from the browser."""
+# One file can support several Timeline rows (one screenshot of a whole event, one
+# extract for a story step): its links are a list. The first link stays in the old
+# finding_id / finding_title fields, so every reader written for one link still works
+# and files saved before keep theirs.
+MAX_LINKS = 200
+
+
+def _events(case_id, finding_ids) -> list:
+    """Host, time and title of each Timeline row named, in order, unknown ones left
+    out -- read from the case itself, never trusted from the browser (one graph load)."""
     st = _store()
     from .correlate import _part_ids
     g = st.load_graph(case_id)
-    # a part of a bundled row (one rule / file / detection) links to its ROW
-    f = next((f for f in g.findings if finding_id in f.ids() or finding_id in _part_ids(f)), None)
-    if f is None:
-        return None
-    hosts = []
-    for a in f.asset_ids or []:
-        e = g.entities.get(a)
-        hosts.append(e.label if e is not None else a)
-    return {"finding_id": f.id, "finding_title": f.title, "host": ", ".join(hosts), "time": f.ts or ""}
+    out, seen = [], set()
+    for finding_id in finding_ids:
+        # a part of a bundled row (one rule / file / detection) links to its ROW
+        f = next((f for f in g.findings if finding_id in f.ids() or finding_id in _part_ids(f)), None)
+        if f is None or f.id in seen:
+            continue
+        seen.add(f.id)
+        hosts = []
+        for a in f.asset_ids or []:
+            e = g.entities.get(a)
+            hosts.append(e.label if e is not None else a)
+        out.append({"finding_id": f.id, "finding_title": f.title, "host": ", ".join(hosts), "time": f.ts or ""})
+    return out
+
+
+def _event(case_id, finding_id) -> dict | None:
+    ev = _events(case_id, [finding_id])
+    return ev[0] if ev else None
+
+
+def links_of(x) -> list:
+    """[{finding_id, finding_title}] of a stored item: its list, or its one old link."""
+    raw = x.get("links") if isinstance(x.get("links"), list) else (
+        [{"finding_id": x.get("finding_id"), "finding_title": x.get("finding_title")}] if x.get("finding_id") else [])
+    out, seen = [], set()
+    for v in raw:
+        fid = _s((v or {}).get("finding_id") if isinstance(v, dict) else "", 100)
+        if fid and fid not in seen:
+            seen.add(fid)
+            out.append({"finding_id": fid, "finding_title": _s(v.get("finding_title"), 300)})
+    return out[:MAX_LINKS]
 
 
 def add(case_id, stream, file_name, *, name, description, host="", time="", source="", finding_id="",
-        source_other="", data_type="", src_path=None) -> dict:
+        source_other="", data_type="", src_path=None, finding_ids=None, added_by=None) -> dict:
     """Save one evidence file; its SHA-256 is computed while it is written. With a
     `data_type` it is log data: parsed in the background and used in the analysis.
 
@@ -249,11 +279,13 @@ def add(case_id, stream, file_name, *, name, description, host="", time="", sour
         if closed:
             return {"error": closed}
     name, description = _s(name, 200), _s(description, 1000)
-    link = {}
-    if _s(finding_id, 100):
-        link = _event(case_id, _s(finding_id, 100))
-        if not link:
+    link, links = {}, []
+    wanted = [_s(x, 100) for x in ([finding_id] + list(finding_ids or [])) if _s(x, 100)][:MAX_LINKS]
+    if wanted:
+        links = _events(case_id, wanted)
+        if not links:
             return {"error": "that Timeline event is not in the case any more — refresh and try again"}
+        link = links[0]
     fname = _clean_file_name(file_name)
     if link and not name:
         # From a Timeline event the event says what it is about: the name is made
@@ -297,7 +329,8 @@ def add(case_id, stream, file_name, *, name, description, host="", time="", sour
             "source": "timeline" if link else (source if source in SOURCES else "other"),
             "source_other": "" if link or source in SOURCES and source != "other" else _s(source_other, 100),
             "finding_id": link.get("finding_id", ""), "finding_title": link.get("finding_title", ""),
-            "added_at": st._now_iso(), "added_by": st._actor()}
+            "links": [{"finding_id": x["finding_id"], "finding_title": x["finding_title"]} for x in links],
+            "added_at": st._now_iso(), "added_by": added_by or st._actor()}
     if data_type and data_type != external_logs.NOTES and is_velociraptor_collection(dest):
         # Whatever log type was picked: a Velociraptor collection is not a log export.
         item.update(data_type=VELOCIRAPTOR, source="velociraptor", source_other="")
@@ -312,13 +345,15 @@ def add(case_id, stream, file_name, *, name, description, host="", time="", sour
     st.log_case_event(case_id, "Evidence added", "info",
                       f"{name} — {fname} ({size:,} bytes) · SHA-256 {item['sha256']}"
                       + (f" · linked to {item['finding_title']}" if link else "")
+                      + (f" and {len(links) - 1} more Timeline event(s)" if len(links) > 1 else "")
                       + (f" · {what} in run {item['run_id']}" if data_type else ""))
     return with_log_status([next(x for x in listing({"case_files": [item]}))])[0]
 
 
 def update(case_id, file_id, fields) -> dict:
-    """Edit name, description, host, time, source; finding_id ""
-    unlinks the Timeline event. Name and description cannot be emptied."""
+    """Edit name, description, host, time, source; finding_id "" unlinks every Timeline
+    event; link_finding_id links one more, unlink_finding_id removes one. Name and
+    description cannot be emptied."""
     st = _store()
     if not st.get_case(case_id):
         return {"error": "case not found"}
@@ -328,6 +363,14 @@ def update(case_id, file_id, fields) -> dict:
     if "source" in fields and fields.get("source") not in SOURCES:
         return {"error": f"source must be one of: {', '.join(SOURCES)}"}
     found, old = {}, {}
+    add_link = _events(case_id, [_s(fields.get("link_finding_id"), 100)]) if _s(fields.get("link_finding_id"), 100) else []
+    if _s(fields.get("link_finding_id"), 100) and not add_link:
+        return {"error": "that Timeline event is not in the case any more — refresh and try again"}
+
+    def _relink(v, links):
+        v["links"] = links[:MAX_LINKS]
+        v["finding_id"] = links[0]["finding_id"] if links else ""
+        v["finding_title"] = links[0]["finding_title"] if links else ""
 
     def _mutate(vals):
         vals = vals if isinstance(vals, list) else []
@@ -346,7 +389,13 @@ def update(case_id, file_id, fields) -> dict:
                 if "ai" in fields:
                     v["ai"] = bool(fields.get("ai"))
                 if "finding_id" in fields and not _s(fields.get("finding_id"), 100):
-                    v["finding_id"], v["finding_title"] = "", ""
+                    _relink(v, [])
+                if add_link:
+                    _relink(v, links_of(v) + [{"finding_id": add_link[0]["finding_id"],
+                                               "finding_title": add_link[0]["finding_title"]}])
+                    _relink(v, links_of(v))                   # de-duplicated
+                if _s(fields.get("unlink_finding_id"), 100):
+                    _relink(v, [x for x in links_of(v) if x["finding_id"] != _s(fields.get("unlink_finding_id"), 100)])
                 a = st._attrib()
                 v["edited_by"], v["edited_at"] = a["by"], a["at"]
                 found.update(v)
@@ -357,6 +406,8 @@ def update(case_id, file_id, fields) -> dict:
         return {"error": "no such evidence"}
     changed = [k for k in ("name", "description", "host", "time", "source", "source_other", "ai", "finding_id")
                if k in fields and old.get(k) != found.get(k)]
+    if links_of(old) != links_of(found) and "finding_id" not in changed:
+        changed.append("links")
     if "ai" in changed and found.get("run_id"):
         _use_in_analysis(case_id, found["run_id"], bool(found.get("ai")))
     if changed:
@@ -469,7 +520,8 @@ def with_evidence(md, d) -> str:
         where = " · ".join(v for v in (x["host"], x["time"]) if v)
         head = f"- **{x['name']}**" + (f" — {where}" if where else "")
         if x["finding_title"]:
-            head += f" · supports: {x['finding_title']}"
+            more = len(x.get("links") or []) - 1
+            head += f" · supports: {x['finding_title']}" + (f" and {more} more event(s)" if more > 0 else "")
         elif x["source"] != "other" or x["source_other"]:
             head += f" · from {x['source_other'] or _SOURCE_LABEL.get(x['source'], x['source'])}"
         out.append(head)
@@ -589,8 +641,8 @@ def per_finding(d) -> dict:
     """{finding id: how many evidence items are linked to it} — for the Timeline."""
     out: dict = {}
     for f in listing(d):
-        if f["finding_id"]:
-            out[f["finding_id"]] = out.get(f["finding_id"], 0) + 1
+        for ln in f.get("links") or []:
+            out[ln["finding_id"]] = out.get(ln["finding_id"], 0) + 1
     return out
 
 

@@ -1514,6 +1514,24 @@ function _evList(){ return Array.isArray(curInfo&&curInfo.case_files)?curInfo.ca
 // Evidence = proof the analyst attached (report only). Data = log imports and
 // incident notes the analysis reads: its own tab.
 function _evOnly(){ return _evList().filter(x=>!x.data_type); }
+// One file can support several Timeline events (a screenshot of a whole event, autopilot's
+// extract for a story step): its links. An item from before has only finding_id.
+function _evLinks(x){ return Array.isArray(x&&x.links)&&x.links.length?x.links:(x&&x.finding_id?[{finding_id:x.finding_id,finding_title:x.finding_title||''}]:[]); }
+function evShowEvents(id){
+  const x=_evList().find(v=>v.id===id); if(!x) return;
+  const L=_evLinks(x);
+  alert(`"${x.name}" supports ${L.length} Timeline event(s):\n\n`+L.slice(0,40).map(l=>'• '+(l.finding_title||l.finding_id)).join('\n')+(L.length>40?`\n… and ${L.length-40} more`:''));
+}
+// From an open Timeline event: link a file that is already in Evidence to this event too.
+function evLinkExisting(fid){
+  const sel=document.getElementById('ev-link-sel'); const id=sel&&sel.value; if(!id) return;
+  evPatch(id,{link_finding_id:fid}).then(item=>{ if(item){ toast('Linked to this event too.'); const b=document.getElementById('ev-attach'); if(b) b.innerHTML='<div class="agnote">Linked: <b>'+esc(item.name)+'</b></div>'; } });
+}
+function _evLinkPicker(fid){
+  const L=_evOnly().filter(x=>!_evLinks(x).some(l=>l.finding_id===fid));
+  if(!L.length) return '';
+  return `<span style="margin-left:10px;font-size:12px">or link one already in Evidence: <select id="ev-link-sel" style="max-width:260px"><option value="">— pick —</option>${L.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</select> <button class="ghost" data-needs="write" onclick="evLinkExisting('${esc(fid)}')">Link</button></span>`;
+}
 function _dataList(){ return _evList().filter(x=>x.data_type); }
 const EV_NOTES='notes';
 // An offline collection added here is recognised by the server and imported like
@@ -1592,7 +1610,7 @@ function _evItem(x){
     <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">
       <b>${esc(x.name)}</b>
       <span style="color:var(--muted);font-size:11px">${esc([x.data_type?'':_evSrc(x.source, x.source_other), x.time||''].filter(Boolean).join(' · '))}</span>
-      ${x.finding_id?`<span class="elink" style="font-size:11px" title="Open this event on the Timeline" onclick="evGoEvent('${esc(x.finding_id)}')">→ ${esc(lab.length>70?lab.slice(0,70)+'…':lab)}</span>`:''}
+      ${x.finding_id?`<span class="elink" style="font-size:11px" title="Open this event on the Timeline" onclick="evGoEvent('${esc(x.finding_id)}')">→ ${esc(lab.length>70?lab.slice(0,70)+'…':lab)}</span>`:''}${_evLinks(x).length>1?`<span class="elink" style="font-size:11px" title="${esc(_evLinks(x).slice(1,12).map(l=>l.finding_title).join('\n'))}" onclick="evShowEvents('${esc(x.id)}')"> and ${_evLinks(x).length-1} more event(s)</span>`:''}
       <span style="margin-left:auto;display:flex;gap:10px;align-items:center;font-size:11px">
         <span class="elink" onclick="evEditToggle('${esc(x.id)}')">${edit?'close':'edit'}</span>
         <span style="color:var(--muted);cursor:pointer" title="Delete" onclick="evDel('${esc(x.id)}')">✕</span></span>
@@ -1653,13 +1671,13 @@ function renderData(info){
 function renderEvidence(info){
   const cid=info.case_id, all=_evOnly(), f=window._evFilter||'';
   _evHostList(cid);
-  const L=f?all.filter(x=>x.finding_id===f):all;
+  const L=f?all.filter(x=>_evLinks(x).some(l=>l.finding_id===f)):all;
   const groups={};
   L.forEach(x=>{ const h=(x.host||'').trim()||'\u0000'; (groups[h]=groups[h]||[]).push(x); });
   const keys=Object.keys(groups).sort((a,b)=>a==='\u0000'?1:b==='\u0000'?-1:a.localeCompare(b));
   const body=keys.map(h=>`<h4 style="margin:14px 0 2px;text-transform:none">${h==='\u0000'?'<span style="color:var(--muted)">Not linked to a host</span>':esc(h)} <span style="color:var(--muted);font-weight:400">· ${groups[h].length}</span></h4>`
       +groups[h].sort((a,b)=>String(a.time||'').localeCompare(String(b.time||''))).map(_evItem).join('')).join('');
-  const fl=f?(all.find(x=>x.finding_id===f)||{}).finding_title||'this event':'';
+  const fl=f?((all.flatMap(_evLinks).find(l=>l.finding_id===f))||{}).finding_title||'this event':'';
   $('#tabc').innerHTML=`<datalist id="ev-hosts">${(window._evHosts||[]).map(h=>`<option value="${esc(h)}">`).join('')}</datalist>
     <p class="ent-cap">Evidence for this case — screenshots, e-mails, logs, exports from TimeSketch, Kibana or IRIS. Attach from a Timeline event (open it → <b>📎 Attach evidence</b>) and it is linked to that event and its host; or add it here. It goes into the report (with its pictures, also in the PDF and HTML) only when <b>Include evidence in the report</b> is on — on the Analysis tab${info.include_evidence?' (<span style="color:#3fb950">on</span>)':' (off)'}.
     Log exports and the customer's own account (a chat, interview notes) are not evidence — add them on the <span class="elink" onclick="setTab('data')">External data</span> tab.</p>
@@ -1700,7 +1718,7 @@ function _evRefresh(fn){
   if(!curInfo) return;
   curInfo.case_files=fn(Array.isArray(curInfo.case_files)?curInfo.case_files:[]);
   // the Timeline's 📎 counts follow
-  const n={}; curInfo.case_files.forEach(x=>{ if(x.finding_id) n[x.finding_id]=(n[x.finding_id]||0)+1; });
+  const n={}; curInfo.case_files.forEach(x=>_evLinks(x).forEach(l=>{ n[l.finding_id]=(n[l.finding_id]||0)+1; }));
   (window._tlData||[]).forEach(r=>{ r.evidence=n[r.finding_id]||0; });
   if(tab==='evidence') renderEvidence(curInfo); else if(tab==='data') renderData(curInfo);
   else if(tab==='timeline' && typeof tlPaint==='function') tlPaint();
@@ -3013,7 +3031,7 @@ function openFindingDetail(fid){
       ${f.summary?`<p style="font-size:13px;margin:6px 0">${esc(f.summary)}</p>`:''}
       ${(f.mitre&&f.mitre.length)?`<div style="font-size:11px;color:var(--muted)">MITRE: ${f.mitre.map(esc).join(', ')}</div>`:''}
       ${(f.sources&&f.sources.length)?`<div style="font-size:11px;color:var(--muted)">source: ${f.sources.map(esc).join(', ')}</div>`:''}
-      <div style="margin-top:10px"><label class="dlbtn" style="font-size:12px;cursor:pointer" title="Pick a screenshot, e-mail or log — or paste a picture with Ctrl+V — it is attached to this event and its host straight away, named from the event">📎 Attach evidence<input type="file" multiple style="display:none" onchange="evAttachFiles('${esc(f.id||fid)}',this.files);this.value=''"/></label><span style="color:var(--muted);font-size:11px;margin-left:8px">or paste a picture (Ctrl+V)</span><div id="ev-attach"></div></div>
+      <div style="margin-top:10px"><label class="dlbtn" style="font-size:12px;cursor:pointer" title="Pick a screenshot, e-mail or log — or paste a picture with Ctrl+V — it is attached to this event and its host straight away, named from the event">📎 Attach evidence<input type="file" multiple style="display:none" onchange="evAttachFiles('${esc(f.id||fid)}',this.files);this.value=''"/></label><span style="color:var(--muted);font-size:11px;margin-left:8px">or paste a picture (Ctrl+V)</span>${_evLinkPicker(f.id||fid)}<div id="ev-attach"></div></div>
       <h4 style="margin:14px 0 4px;text-transform:none">Occurrences${more}</h4>
       ${occHtml}`;
   }).catch(_=>{dr.innerHTML='<div style="color:#f85149">could not load detail</div>';});
