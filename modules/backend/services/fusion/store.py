@@ -2160,6 +2160,12 @@ def _contribution_for_run_in_org(run, log=None, refetch=False):
                                lambda rows: map_external(rows, run_id=rid,
                                                          data_type=det.get("data_type") or "other",
                                                          label=det.get("file_name") or rid))
+    except PayloadTooBig:
+        # The fuse's own handler (_contributions) SKIPS it loudly: case Log error, a
+        # PARTIAL graph. Caught here it read "mapped 1 of 1 run(s)" and 0 findings
+        # with nothing in the Log (QA, 2026-12-16: a 2 GB offline collection on a
+        # 15 GB box; the fuses pass no log, so even the warning below was silent).
+        raise
     except Exception as e:  # never let one run break the fuse
         if log:
             log(f"fuse: run {rid} ({atype}) skipped: {e}", "warning")
