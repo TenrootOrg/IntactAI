@@ -2758,7 +2758,7 @@ function tlBuild(){
         <option value="severity" ${f.order==='severity'?'selected':''}>order: severity</option>
       </select>
       <span class="grow"></span>
-      <button data-needs="write" class="ghost" onclick="tlQuestionsLang(this)" title="A page of questions for the organisation (a manager, the CTO, IT) about the open story steps, critical and high rows (at most 40), each with what we saw and why it matters. They answer Yes / No / Not sure, save the page and send it back.">⇩ Questions for the organisation</button><span id="tlq-lang" style="display:none;margin-left:4px"><a class="dlbtn" href="/api/cases/${esc(window._tlCase)}/timeline/questions?lang=en">English</a> <a class="dlbtn" href="/api/cases/${esc(window._tlCase)}/timeline/questions?lang=he">עברית</a></span>
+      <button data-needs="write" class="ghost" onclick="tlQuestionsLang(this)" title="A page of questions for the organisation (a manager, the CTO, IT) about the open story steps, critical and high rows (at most 40), each with what we saw and why it matters. They answer Yes / No / Not sure, save the page and send it back.">⇩ Questions for the organisation</button><span id="tlq-lang" style="display:none;margin-left:4px"><a class="dlbtn" href="/api/cases/${esc(window._tlCase)}/timeline/questions?lang=en" onclick="return qDownload(event,this.href)">English</a> <a class="dlbtn" href="/api/cases/${esc(window._tlCase)}/timeline/questions?lang=he" onclick="return qDownload(event,this.href)">עברית</a></span>
       <button data-needs="write" class="ghost" onclick="$('#tlq-file').click()" title="Import a questions page the organisation answered: Yes becomes Known, No becomes True positive (and, in incident response, the host compromised), empty changes nothing">⇧ Import answers</button>
       <input id="tlq-file" type="file" accept=".html,text/html" style="display:none" onchange="tlImportAnswers(this)">
       <button data-needs="write" class="ghost" onclick="tlAddToggle()">+ Add event</button>
@@ -3145,6 +3145,24 @@ function tlValidateMany(ids,status){
   tlPaint();
   _tlHold(ids.map(id=>({finding_id:id,status,title:t[id]||''})));
 }
+// The questionnaire takes a while to make (the model rewords it: ~20 s on a big case):
+// say so, then download it -- a plain link showed nothing until the file arrived.
+let _qBusy=false;
+function qDownload(ev, href){
+  if(ev) ev.preventDefault();
+  if(_qBusy){ toast('The questionnaire is still being prepared…'); return false; }
+  _qBusy=true; toast('Preparing the questionnaire… (about 20 seconds on a big case)', 25000);
+  fetch(href).then(r=>{ if(!r.ok) return r.json().catch(()=>({})).then(d=>{ throw new Error(d.error||('HTTP '+r.status)); });
+      const cd=r.headers.get('Content-Disposition')||'', m=/filename="([^"]+)"/.exec(cd);
+      return r.blob().then(b=>({b, name:(m&&m[1])||'questions-for-the-organisation.html'})); })
+    .then(({b,name})=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=name;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+      toast('Questionnaire downloaded — send it to whoever can answer, then drop the answered file in the chat.', 6000); })
+    .catch(e=>toast('The questionnaire was not made: '+e.message))
+    .finally(()=>{ _qBusy=false; });
+  return false;
+}
+
 // The language comes first: the page is generated only once one is picked.
 function tlQuestionsLang(btn){ const s=document.getElementById('tlq-lang'); if(s) s.style.display=s.style.display==='none'?'inline':'none'; }
 
@@ -3848,7 +3866,7 @@ function drawMsgs(keepScroll){const m=$('#msgs'); if(!m)return;
       ? `<div class="chatwho">${esc(x.author||'')}${x.author&&x.ts?' · ':''}${x.ts?esc(_hhmm(x.ts)):''}${ro?` · <span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span>`:''}</div>`
       : (x.role==='user' && ro ? `<div class="chatwho"><span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span></div>` : '');
     // x.links: real links a local panel adds (mdToHtml has no link syntax); escaped here
-    const links=(x.links||[]).map(l=>`<a href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join(' · ');
+    const links=(x.links||[]).map(l=>`<a href="${esc(l.href)}" target="_blank" rel="noopener"${/\/timeline\/questions/.test(l.href)?' onclick="return qDownload(event,this.href)"':''}>${esc(l.label)}</a>`).join(' · ');
     return `<div class="msg ${x.role==='user'?'u':'a md'}" dir="auto">${who}${x.role==='user'?escape(x.content):mdToHtml(x.content)}${links?`<div style="margin-top:6px">${links}</div>`:''}</div>`
       + (x.role==='user'?'':_actCards(x.actions));}).join('');
   m.scrollTop=(keepScroll && !atEnd) ? top : m.scrollHeight;}
