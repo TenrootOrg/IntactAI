@@ -333,9 +333,11 @@ def _tool_step(case_id, tool, targs, allowed, reg, mask, steps, on_step, result_
         res = _call(reg, case_id, tool, real_args)
     steps.append({"tool": str(tool), "args": real_args})
     on_step(len(steps))
-    txt = json.dumps(llm_sim._with_decoded(res), default=str)[:result_chars]
     with _MASK_LOCK:
         investigate._enrich_mask_from_result(mask, res)
+        if mask and tool in actions.PROSE_READS:       # prose: strictly, see actions.PROSE_READS
+            res = llm_sim._mask_human(res, mask)
+        txt = json.dumps(llm_sim._with_decoded(res), default=str)[:result_chars]
         return llm_sim._apply_mask(txt, mask) if mask else txt
 
 

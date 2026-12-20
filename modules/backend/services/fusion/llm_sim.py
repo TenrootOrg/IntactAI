@@ -3761,6 +3761,8 @@ def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_
         else:
             res = _inv._safe_tool(case_id, call["tool"], args)
         _inv._enrich_mask_from_result(mask, res)
+        if mask and call["tool"] in _act.PROSE_READS:
+            res = _mask_human(res, mask)
         res_txt = json.dumps(_with_decoded(res), default=str)[:_inv._MAX_TOOL_RESULT_CHARS * 2]
         if mask:
             res_txt = _apply_mask(res_txt, mask)

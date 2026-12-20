@@ -62,6 +62,22 @@ class CardsNow(unittest.TestCase):
         self.assertEqual(store._cards_now({}), {})
 
 
+class ProseMasking(unittest.TestCase):
+    def test_prose_reads_are_masked_strictly_for_the_lead(self):
+        # the report text and card reasons are prose: a bare name in a sentence went out in clear
+        from services.fusion import agents, llm_sim
+        self.assertTrue({"report", "case_actions", "case_files", "org_questions"} <= actions.PROSE_READS)
+        strict = []
+        reg = {"report": (lambda cid, a: {"report": "almogs ran it on fs-02"}, "")}
+        with mock.patch.object(llm_sim, "_mask_human", lambda o, m: strict.append(o) or {"report": "USER1 ran it"}), \
+                mock.patch.object(llm_sim, "_apply_mask", lambda t, m, **k: t), \
+                mock.patch.object(agents.investigate, "_enrich_mask_from_result", lambda *a: None), \
+                mock.patch.object(agents, "_call", lambda reg, cid, tool, args: reg[tool][0](cid, args)):
+            txt = agents._tool_step("c1", "report", {}, ["report"], reg, object(), [], lambda n: None, 5000)
+        self.assertEqual(strict, [{"report": "almogs ran it on fs-02"}])
+        self.assertNotIn("almogs", txt)
+
+
 class LeadContext(unittest.TestCase):
     def test_the_lead_gets_what_the_customer_reported_and_hidden_hosts(self):
         # the chat had the interview and the organisation's answers; the lead did not

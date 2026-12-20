@@ -576,6 +576,13 @@ def _mutate_action(case_id, action_id, fn):
     return out["a"]
 
 
+# Reads whose results are PROSE a person or a model wrote (the report, card reasons, file
+# descriptions, Log lines, questions): masked strictly (llm_sim._mask_human), like the chat
+# question -- the evidence masking finds names in identifier positions only, and a bare name
+# in a sentence went out in clear (review 2026-12-20).
+PROSE_READS = frozenset({"report", "case_actions", "case_files", "case_log", "autopilot", "org_questions",
+                         "report_history", "case_info"})
+
 # Proposers that are not a person: their card is the same card as anyone's identical one.
 _AUTO_ORIGINS = frozenset({"autopilot", "organisation", "suggestion"})
 
