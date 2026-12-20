@@ -185,6 +185,33 @@ class Stories(unittest.TestCase):
                             identity_verdicts=[{"accounts": ["account:corp\\helpdesk"], "verdict": "compromised"}])
         self.assertIn(fid, story_ids(res)[0])
 
+    def test_a_compromised_host_is_evidence_around_its_attack_not_for_all_time(self):
+        # KESTREL evaluation, 2026-12-20: approving "compromised" on 7 hosts pulled 2024 rows,
+        # daily jobs and fleet pushes on them into the stories (17 attack rows + 294 others)
+        c, atk = hunt_case()
+        old = c.hit("Odd registry change", "asset:h1", T0 + timedelta(days=5), severity="medium")
+        near = c.hit("Odd firewall rule", "asset:h1", T0 + timedelta(days=61), severity="medium")
+        c.g.host_status_ids = {"asset:h1": "compromised"}
+        conf = [{"finding_id": atk[0], "status": "true_positive"}]
+        steps = {s["ids"][0]: s for s in story.build_steps(c.g, validations=conf)[0]}
+        self.assertFalse(steps[old]["anchor"])                # 55 days before the attack on h1
+        self.assertNotIn("asset:h1", steps[old]["links"])
+        self.assertTrue(steps[near]["anchor"])                # the day after: in scope
+        # with nothing confirmed on it, the mark still counts whenever (unchanged)
+        steps = {s["ids"][0]: s for s in story.build_steps(c.g)[0]}
+        self.assertTrue(steps[old]["anchor"])
+
+    def test_one_compromised_host_does_not_pull_a_push_into_the_story(self):
+        c, atk = hunt_case()
+        push = [c.hit("Fleet service path", f"asset:h{i}", T0 + timedelta(days=61, seconds=i), severity="medium")
+                for i in range(10, 16)] + [c.hit("Fleet service path", "asset:h1", T0 + timedelta(days=61, seconds=9),
+                                                 severity="medium")]
+        c.g.host_status_ids = {"asset:h1": "compromised"}
+        steps = story.build_steps(c.g, validations=[{"finding_id": atk[0], "status": "true_positive"}])[0]
+        folded = next(s for s in steps if set(push) <= set(s["ids"]))
+        self.assertFalse(folded["anchor"])
+        self.assertNotIn("asset:h1", folded["links"])
+
     def test_decision_model_estimates_move_belief(self):
         # The store hands {"label", "p"} dicts; a number used to be assumed (TypeError).
         c, atk = hunt_case()

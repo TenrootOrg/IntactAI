@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import bisect
 import re
+from datetime import timedelta
 from collections import Counter, defaultdict
 
 from . import correlate, keys, render
@@ -49,6 +50,11 @@ SAME_HOST_DAYS, QUIET_DAYS, LINK_DAYS, NEAR_HOURS = 3, 30, 60, 2
 # admin or user on a real domain -- tied two months of routine admin work into "chains"
 # (2026-12-03); lateral movement by logon takes hours or days.
 LOGON_LINK_DAYS = 2
+# A host or person marked compromised is evidence around the attack, not for all time: from
+# a few days before its first confirmed attacker row to a month after its last. Unbounded,
+# approving "compromised" on 7 KESTREL hosts pulled 2024 rows, daily jobs and fleet pushes
+# on them into the stories -- 17 attack rows became 17 + 294 (evaluation, 2026-12-20).
+COMP_BEFORE_DAYS, COMP_AFTER_DAYS = 3, 30
 CROSS_HOST_MAX = 0.45            # a step of cross-host account summaries alone: at most "possible"
 CALM_MAX = 6                  # steps within +-NEAR_HOURS (itself included) for a stretch to be calm
 PUSH_MINUTES, PUSH_HOSTS, HOST_ROUTINE_DAYS, MASS_HOSTS = 10, 3, 5, 10
@@ -215,6 +221,21 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
     def accounts(f):
         return {u for u in who_all(f) if u.startswith("account:")} | \
                {e for e in (f.entity_ids or []) if e.startswith("account:")}
+
+    # When each compromised host or person was confirmed in the attack (see COMP_*_DAYS).
+    conf_t = defaultdict(list)
+    for f in allf:
+        t_ = _hour(f.ts)[2]
+        if t_ and any(verdict.get(i) == "malicious" for i in (f.id, *(f.aliases or []))):
+            for e in (set(f.asset_ids or []) | set(f.entity_ids or []) | who(f)) & comp:
+                conf_t[e].append(t_)
+    comp_window = {e: (min(ts_) - timedelta(days=COMP_BEFORE_DAYS), max(ts_) + timedelta(days=COMP_AFTER_DAYS))
+                   for e, ts_ in conf_t.items()}
+
+    def comp_at(e, t_):
+        """Whether `e` counts as compromised at t_ (always, when nothing confirms it)."""
+        w = comp_window.get(e)
+        return w is None or t_ is None or w[0] <= t_ <= w[1]
 
     # Rare = in few findings AND on few hosts: an account on 32 hosts is the admin, not a lead.
     spread, count = defaultdict(set), Counter()
@@ -383,7 +404,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                 r["host_days"] = max(r["host_days"], nd)
             else:
                 r["cadence_days"] = max(r["cadence_days"], len(days_of[(host, rule, None)]))
-        on_comp = (ents | set(host.split(","))) & comp
+        on_comp = {e for e in (ents | set(host.split(","))) & comp if comp_at(e, _hour(start)[2])}
         comp_hit = bool(on_comp) and not routine
         if comp_hit:
             b += COMPROMISED_BONUS
@@ -408,6 +429,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                       "hours": {_hour(f.ts)[0] for f in fs} - {None},
                       "tactic": render._phase(worst), "users": sorted(users - {""}),
                       "links": set(rare_here) | (on_comp if comp_hit else set()), "people": users & people,
+                      "comp_links": on_comp if comp_hit else set(),
                       "odd": sorted(odd),
                       "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or comp_hit,
                       "confirmed": confirmed, "spread": spread, "attack": attack,
@@ -468,6 +490,10 @@ def _fold_pushes(steps):
                 # suspicious than any one of those hosts alone: a miner pushed to 95 hosts
                 # read "possible" (simulation, 2026-12-02). Not for a confirmed step's 0.99.
                 b = top["belief"]
+                # One compromised host among a push's many is no reason to pull the push in:
+                # a fleet-wide service-path rule joined the story through it (2026-12-20).
+                if top.get("comp_links") and not top.get("confirmed"):
+                    b = max(0.02, b - COMPROMISED_BONUS)
                 # Many hosts: three servers in an admin's ten-minute window are not a mass
                 # action, and the bonus rated a patch night above a real intrusion.
                 if b < 0.95 and _mass({**top, "hosts": hosts, "new": new, "push": True}):
@@ -485,7 +511,10 @@ def _fold_pushes(steps):
                             "users": sorted(set().union(*(g["users"] for g in grp))),
                             "users_by_host": {h: set(g["users"]) for g in grp for h in g["hosts"]},
                             "accounts": sorted(set().union(*(g["accounts"] for g in grp))),
-                            "links": set().union(*(g["links"] for g in grp)),
+                            "links": set().union(*(g["links"] - g.get("comp_links", set()) for g in grp)),
+                            "comp_links": set(),
+                            "anchor": any(g.get("confirmed") for g in grp) or any(
+                                g.get("anchor") and not g.get("comp_links") for g in grp),
                             "people": set().union(*(g["people"] for g in grp)),
                             "odd": sorted(set().union(*(g.get("odd", ()) for g in grp))),
                             "confirmed": any(g.get("confirmed") for g in grp),
