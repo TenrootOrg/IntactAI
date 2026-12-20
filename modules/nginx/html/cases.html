@@ -2758,9 +2758,6 @@ function tlBuild(){
         <option value="severity" ${f.order==='severity'?'selected':''}>order: severity</option>
       </select>
       <span class="grow"></span>
-      <button data-needs="write" class="ghost" onclick="tlQuestionsLang(this)" title="A page of questions for the organisation (a manager, the CTO, IT) about the open story steps, critical and high rows (at most 40), each with what we saw and why it matters. They answer Yes / No / Not sure, save the page and send it back.">⇩ Questions for the organisation</button><span id="tlq-lang" style="display:none;margin-left:4px"><a class="dlbtn" href="/api/cases/${esc(window._tlCase)}/timeline/questions?lang=en" onclick="return qDownload(event,this.href)">English</a> <a class="dlbtn" href="/api/cases/${esc(window._tlCase)}/timeline/questions?lang=he" onclick="return qDownload(event,this.href)">עברית</a></span>
-      <button data-needs="write" class="ghost" onclick="$('#tlq-file').click()" title="Import a questions page the organisation answered: Yes becomes Known, No becomes True positive (and, in incident response, the host compromised), empty changes nothing">⇧ Import answers</button>
-      <input id="tlq-file" type="file" accept=".html,text/html" style="display:none" onchange="tlImportAnswers(this)">
       <button data-needs="write" class="ghost" onclick="tlAddToggle()">+ Add event</button>
     </div>
     <div id="tladd" class="tladd">
@@ -3163,32 +3160,9 @@ function qDownload(ev, href){
   return false;
 }
 
-// The language comes first: the page is generated only once one is picked.
-function tlQuestionsLang(btn){ const s=document.getElementById('tlq-lang'); if(s) s.style.display=s.style.display==='none'?'inline':'none'; }
-
-// The organisation's answers come back as the page we exported. First ask the server what it would
-// write (dry run), show that, then write it: ONE batch, one re-fuse, like the Timeline.
-async function tlImportAnswers(inp){
-  const f=inp.files&&inp.files[0]; inp.value=''; if(!f) return;
-  const cid=window._tlCase, url='/api/cases/'+cid+'/timeline/questions/import';
-  const send=dry=>{ const fd=new FormData(); fd.append('file',f); return api(url+(dry?'?dry=1':''),{method:'POST',body:fd}); };
-  try{
-    const p=await send(true);
-    if(!p||p.error) throw new Error((p&&p.error)||'no reply');
-    if(!p.answered){ toast('Nothing answered in this file — no change.'); return; }
-    const by=p.answered_by?` from ${p.answered_by}`:'';
-    if(!confirm(`Import ${p.answered} answer(s)${by}?\n\n${p.rows} Timeline row(s) will be set (Yes = Known, No = True positive).`
-      +(p.kept_yours?`\n${p.kept_yours} row(s) you decided after the export keep your verdict.`:'')
-      +(p.changed_since?`\n${p.changed_since} row(s) have new activity since the export and are left for you.`:'')
-      +(p.unanswered?`\n${p.unanswered} question(s) left empty change nothing.`:'')
-      +'\n\nThe case is re-fused once. No AI model is used.')) return;
-    const r=await send(false);
-    if(!r||r.error) throw new Error((r&&r.error)||'no reply');
-    toast(`${r.answered} answer(s) imported${by}.`+((r.applied||[]).length||(r.cards||[]).length?` ${(r.applied||[]).length} host change(s) applied, ${(r.cards||[]).length} card(s) in the chat.`:'')
-          +((r.result||{}).busy?' A fuse is already running; the Timeline catches up after it.':''), 6000);
-    renderTimeline(cid);
-  }catch(e){ toast('The answers could not be imported: '+((e&&e.message)||e)); }
-}
+// The Timeline's own "Questions for the organisation" and "Import answers" buttons are
+// gone (QA, 2026-12-20): the chat's "Ask the organisation" downloads the page, and the
+// answered page is dropped into the chat (chat_files.py imports it).
 function tlAddSubmit(){
   const g=id=>(document.getElementById(id)||{}).value||'';
   const body={ts:g('tla-ts'),host:g('tla-host'),title:g('tla-title'),severity:g('tla-sev'),notes:g('tla-notes')};
