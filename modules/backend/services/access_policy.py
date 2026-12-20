@@ -390,6 +390,9 @@ POLICY = {
     "config.llm_reachability": READONLY,
     "agentic_cli.cli_status": ADMIN,
     "agentic_cli.cli_test": ADMIN,
+    # Claude Code's setup-token pasted in Settings: as sensitive as an API key, saved
+    # by the same role that saves those (config.save_config).
+    "agentic_cli.cli_token": ADMIN,
     "maintenance.openrouter_catalog_status": ADMIN,
     "maintenance.refresh_openrouter_models": ADMIN,
     "maintenance.test_openrouter_models": ADMIN,

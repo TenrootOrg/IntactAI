@@ -2181,14 +2181,14 @@ document.addEventListener('alpine:init', () => {
                 where: "Claude Code is read from that user's",
                 logout: 'sudo ./scripts/connect_claude.sh --disconnect',
                 docs: 'https://code.claude.com/docs/en/setup',
-                // connect_claude.sh runs in the appliance directory ({dir}: the backend's
-                // INTACT_HOST_PATH, from the status call): it stores the token and
-                // recreates the backend once, so it can see the CLI.
+                // The token goes in the field below the command (cliSaveToken). The
+                // script ({dir}: the backend's INTACT_HOST_PATH) is only for a backend
+                // that cannot see an installed Claude Code: it re-points and recreates it.
                 install: 'curl -fsSL https://claude.ai/install.sh | bash\n' +
                          'export PATH="$HOME/.local/bin:$PATH"\n' +
-                         'claude setup-token\n' +
-                         'cd {dir} && sudo ./scripts/connect_claude.sh   # paste the token',
-                login: 'claude setup-token && cd {dir} && sudo ./scripts/connect_claude.sh' },
+                         'claude setup-token        # then paste its token in this panel\n' +
+                         '# installed but still not found? cd {dir} && sudo ./scripts/connect_claude.sh',
+                login: 'claude setup-token' },
         },
         cliVendor() {
             return this.CLI_VENDORS[this.config?.agentic?.online_llm?.provider] || this.CLI_VENDORS['codex-subscription'];
@@ -2197,6 +2197,9 @@ document.addEventListener('alpine:init', () => {
                version: null, path: null, source: null, host_path: '' },
         cliBusy: false,
         cliTesting: false,
+        // Claude Code's setup-token as typed: cleared after every save attempt, so the
+        // page never keeps it (POST /api/agentic/cli/token stores it encrypted).
+        cliTokenInput: '',
         _cliTimer: null,
 
         isSubscription() {
@@ -2346,6 +2349,41 @@ document.addEventListener('alpine:init', () => {
             } finally {
                 this.cliBusy = false;
                 this.cliRefresh();
+            }
+        },
+
+        async cliSaveToken() {
+            const token = (this.cliTokenInput || '').trim();
+            if (!token) return;
+            this.cliBusy = true;
+            try {
+                const r = await fetch('/api/agentic/cli/token', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ provider: this.config.agentic.online_llm.provider, token })
+                });
+                const d = await r.json().catch(() => ({}));
+                if (r.ok && d.success) this.showMessage('Token saved — press Test connection to prove it works', 'success');
+                else this.showMessage(d.error || ('Token not saved (HTTP ' + r.status + ')'), 'error');
+            } catch (e) {
+                this.showMessage('Token not saved: ' + e.message, 'error');
+            } finally {
+                this.cliTokenInput = '';
+                this.cliBusy = false;
+                await this.cliRefresh();
+            }
+        },
+
+        async cliForgetToken() {
+            if (!confirm('Remove the stored Claude token? Case Analysis stops using the Claude subscription.')) return;
+            this.cliBusy = true;
+            try {
+                const r = await fetch('/api/agentic/cli/token', { method: 'DELETE' });
+                this.showMessage(r.ok ? 'Token removed' : 'Token not removed (HTTP ' + r.status + ')', r.ok ? 'success' : 'error');
+            } catch (e) {
+                this.showMessage('Token not removed: ' + e.message, 'error');
+            } finally {
+                this.cliBusy = false;
+                await this.cliRefresh();
             }
         },
 

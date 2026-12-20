@@ -44,6 +44,22 @@ global.CustomEvent = function (name, init) { this.name = name; this.detail = (in
       install: s.cliInstallCommands(), login: s.cliLoginCommand(), where: s.cliVendor().where,
     };
   }
+  // the pasted token: POSTed once, then the field is empty whatever the answer
+  calls.length = 0;
+  const posted = [];
+  global.fetch = async (url, opt) => {
+    calls.push(url); if (opt && opt.body) posted.push(JSON.parse(opt.body));
+    const ok = !(opt && opt.method === 'POST' && JSON.parse(opt.body).token === 'bad');
+    return { ok, status: ok ? 200 : 400, json: async () => (ok ? { success: true } : { success: false, error: 'not a setup-token' }) };
+  };
+  global.confirm = () => true;
+  s.showMessage = (m, kind) => { (out.messages = out.messages || []).push(kind); };
+  s.cliTokenInput = '  sk-ant-oat01-xyz  '; await s.cliSaveToken();
+  out.afterGood = s.cliTokenInput; out.postedToken = posted[0] && posted[0].token;
+  s.cliTokenInput = 'bad'; await s.cliSaveToken();
+  out.afterBad = s.cliTokenInput;
+  await s.cliForgetToken();
+  out.tokenCalls = calls.filter(u => u === '/api/agentic/cli/token').length;
   console.log = console.info;
   process.stdout.write(JSON.stringify(out));
 })().catch(e => { process.stdout.write(JSON.stringify({ crash: String(e) })); });
@@ -69,13 +85,26 @@ class SubscriptionModels(unittest.TestCase):
 
     def test_the_connect_command_pastes_as_is(self):
         c = self.got["claude-subscription"]
-        self.assertIn("cd /opt/intact && sudo ./scripts/connect_claude.sh", c["install"])
-        self.assertEqual(c["login"], "claude setup-token && cd /opt/intact && sudo ./scripts/connect_claude.sh")
+        self.assertIn("claude setup-token", c["install"])
+        self.assertIn("cd /opt/intact && sudo ./scripts/connect_claude.sh", c["install"])   # only if not found
+        self.assertEqual(c["login"], "claude setup-token")                               # token: the field
         self.assertNotIn("{dir}", c["install"] + c["login"])
 
     def test_codex_keeps_its_wording(self):
         self.assertEqual(self.got["codex-subscription"]["where"], "the credential is read from that user's")
         self.assertNotIn("connect_claude", self.got["codex-subscription"]["install"])
+
+
+class TokenField(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.got = run(SCRIPT, "js/stores/settings.js")
+
+    def test_saved_trimmed_and_never_kept(self):
+        self.assertEqual(self.got["postedToken"], "sk-ant-oat01-xyz")
+        self.assertEqual((self.got["afterGood"], self.got["afterBad"]), ("", ""))
+        self.assertEqual(self.got["messages"][:3], ["success", "error", "success"])
+        self.assertEqual(self.got["tokenCalls"], 3)                    # save, refused save, remove
 
 
 class ClaudeModelField(unittest.TestCase):

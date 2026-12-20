@@ -1889,6 +1889,20 @@
                                         <button @click="$store.settings.cliCopy($store.settings.cliLoginCommand(), 'Login command')"
                                                 class="bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded text-xs shrink-0">Copy</button>
                                     </div>
+                                    <!-- Claude Code: the setup-token it printed goes here (stored
+                                         encrypted; services/agentic/claude_cli.py save_token). -->
+                                    <div x-show="$store.settings.config.agentic.online_llm.provider === 'claude-subscription'" class="mt-3">
+                                        <label class="block text-xs text-gray-400 mb-1">Paste the token it printed (starts with sk-ant-oat01-)</label>
+                                        <div class="flex gap-2">
+                                            <input type="password" x-model="$store.settings.cliTokenInput" autocomplete="off" spellcheck="false"
+                                                   @keydown.enter="$store.settings.cliSaveToken()" placeholder="sk-ant-oat01-…"
+                                                   class="flex-1 bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
+                                            <button @click="$store.settings.cliSaveToken()"
+                                                    :disabled="$store.settings.cliBusy || !$store.settings.cliTokenInput"
+                                                    class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-3 py-1.5 rounded text-sm font-medium">Save token</button>
+                                        </div>
+                                        <p class="text-[11px] text-gray-500 mt-1">Stored encrypted on this appliance and never shown again. Revoke it at claude.ai/settings/claude-code.</p>
+                                    </div>
                                     <button @click="$store.settings.cliRecheck()"
                                             :disabled="$store.settings.cliBusy"
                                             class="mt-3 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-3 py-1.5 rounded text-sm font-medium">
@@ -1914,10 +1928,14 @@
                                                 class="bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 px-3 py-1.5 rounded text-sm font-medium">
                                             <span x-text="$store.settings.cliTesting ? 'Testing…' : 'Test connection'"></span>
                                         </button>
-                                        <span class="text-xs text-gray-500">
+                                        <span class="text-xs text-gray-500" x-show="$store.settings.cli.source !== 'store'">
                                             Proves a live round-trip. Sign out with
                                             <code class="text-gray-400" x-text="$store.settings.cliVendor().logout"></code> on the host.
                                         </span>
+                                        <!-- a token pasted here is removed here -->
+                                        <button x-show="$store.settings.cli.source === 'store'"
+                                                @click="$store.settings.cliForgetToken()" :disabled="$store.settings.cliBusy"
+                                                class="bg-gray-700 hover:bg-gray-600 disabled:bg-gray-800 px-3 py-1.5 rounded text-sm font-medium">Remove token</button>
                                     </div>
                                 </div>
 

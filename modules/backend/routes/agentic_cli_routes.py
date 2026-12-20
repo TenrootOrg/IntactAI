@@ -126,6 +126,22 @@ def cli_status():
 # credential in the secret store is still checked first, and is still refreshed
 # on use. Nobody has to re-do anything.
 
+@agentic_cli_bp.route('/api/agentic/cli/token', methods=['POST', 'DELETE'])
+def cli_token():
+    """Claude Code's setup-token, pasted in Settings: POST {token} stores it (encrypted,
+    services/agentic/claude_cli.py), DELETE forgets it. The token is never returned.
+    Only Claude: codex's sign-in stays the host's `codex login` (see above). The audit
+    trail records the request with its field names, never the value (audit_trail.SECRET)."""
+    from services.agentic import claude_cli
+    if request.method == 'DELETE':
+        claude_cli.forget_token()
+        return jsonify({"success": True})
+    res = claude_cli.save_token((request.get_json(silent=True) or {}).get("token"))
+    if res.get("error"):
+        return jsonify({"success": False, "error": res["error"]}), 400
+    return jsonify({"success": True, "status": claude_cli.detect()})
+
+
 @agentic_cli_bp.route('/api/agentic/cli/test', methods=['POST'])
 def cli_test():
     """Round-trip a trivial prompt, as an Actions workflow."""

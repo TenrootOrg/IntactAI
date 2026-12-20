@@ -66,6 +66,10 @@ class Base(unittest.TestCase):
             p = mock.patch.object(claude_cli, name, val)
             p.start()
             self.addCleanup(p.stop)
+        # no real database: a stored (pasted) token is PastedToken's concern
+        db = mock.patch("services.storage.secret_store.get_secret", lambda k: None)
+        db.start()
+        self.addCleanup(db.stop)
         env = mock.patch.dict(os.environ, {"FAKE_LOG": self.log, "ANTHROPIC_API_KEY": "sk-ant-api03-x"})
         env.start()
         self.addCleanup(env.stop)
@@ -141,7 +145,48 @@ class Run(Base):
         with self.assertRaises(subscription_cli.SubscriptionCLIError) as e:
             claude_cli.run_prompt("q")
         self.assertEqual(e.exception.reason, "cli_not_authenticated")
-        self.assertIn("connect_claude.sh", str(e.exception))
+        self.assertIn("Settings -> Agentic", str(e.exception))
+
+
+class PastedToken(Base):
+    """A token pasted in Settings: stored encrypted, read back, the host file wins."""
+    def setUp(self):
+        super().setUp()
+        from services.storage import cloud_secrets
+        self.db = {}
+        key = os.path.join(self.tmp, "state", "cloud_secrets.key")
+        for p in (mock.patch.dict(os.environ, {"INTACT_CLOUD_KEY_PATH": key}),
+                  mock.patch.object(cloud_secrets, "_FERNET", [None]),
+                  mock.patch("services.storage.secret_store.set_secret", lambda k, v: self.db.__setitem__(k, v) or True),
+                  mock.patch("services.storage.secret_store.get_secret", lambda k: self.db.get(k)),
+                  mock.patch("services.storage.secret_store.delete_secret", lambda k: self.db.pop(k, None) is not None)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_stored_encrypted_and_used(self):
+        self.assertIn("error", claude_cli.save_token("sk-ant-api03-" + "b" * 40))
+        self.assertEqual(self.db, {})
+        self.assertEqual(claude_cli.save_token("  " + TOKEN + "\n"), {"ok": True})
+        raw = self.db[claude_cli.SECRET_KEY]
+        self.assertTrue(raw.startswith("enc:v1:"))
+        self.assertNotIn(TOKEN[13:], raw)
+        d = claude_cli.detect()
+        self.assertEqual((d["authenticated"], d["credential_source"]), (True, "store"))
+        claude_cli.run_prompt("q")
+        self.assertEqual(self.calls()[-1]["env"]["CLAUDE_CODE_OAUTH_TOKEN"], TOKEN)
+
+    def test_the_host_file_wins_and_forget_disconnects(self):
+        claude_cli.save_token(TOKEN)
+        other = "sk-ant-oat01-" + "c" * 40
+        self.connect(other)
+        self.assertEqual(claude_cli._token_source(), (other, "host"))
+        os.remove(self.token_file)
+        self.assertTrue(claude_cli.forget_token())
+        self.assertFalse(claude_cli.has_credentials())
+
+    def test_a_lost_key_reads_as_not_connected(self):
+        self.db[claude_cli.SECRET_KEY] = "enc:v1:not-a-fernet-token"
+        self.assertFalse(claude_cli.has_credentials())
 
 
 class Wiring(Base):

@@ -2,10 +2,11 @@
 
 The same contract as codex (subscription_cli.py): the appliance never installs the
 CLI and never signs in. The operator installs Claude Code on the host the ordinary
-way and runs `claude setup-token`; scripts/connect_claude.sh stores that token in
-modules/backend/secrets/ (0600, gitignored) and recreates the backend so the two
-read-only mounts below exist. subscription_cli hands every "claude-subscription"
-call to this module.
+way and runs `claude setup-token`, then pastes the token in Settings -> Agentic
+(save_token: encrypted with the box's key, in the secret store, which no backup or
+export carries) -- or on the host, scripts/connect_claude.sh writes it to
+modules/backend/secrets/ (0600, gitignored); the host file wins when both exist.
+subscription_cli hands every "claude-subscription" call to this module.
 
   /host/claude-pkg       the operator's ~/.local/share/claude: every release the
                          installer fetched, as versions/<x.y.z>. Version-free, so
@@ -36,6 +37,43 @@ _VERSION_RE = re.compile(r"^\d+\.\d+\.\d+")
 # What `claude setup-token` prints: sk-ant-oat01-<base64url>. Checked so a pasted
 # prompt, a blank line or an API key (sk-ant-api...) is refused with a reason.
 TOKEN_RE = re.compile(r"^sk-ant-oat\d\d-[A-Za-z0-9_-]{20,}$")
+SECRET_KEY = "claude_cli_token"
+_ENC = "enc:v1:"
+
+
+def _fernet():
+    # the cloud credentials' per-box key (data/state/backend/cloud_secrets.key): never
+    # in the database, an export, git or a support bundle
+    from services.storage import cloud_secrets
+    return cloud_secrets._fernet()
+
+
+def save_token(token) -> dict:
+    """Settings -> Agentic: store a pasted setup-token. {ok} or {error}; never echoes it."""
+    t = str(token or "").strip()
+    if not TOKEN_RE.match(t):
+        return {"error": "that is not a setup-token: run `claude setup-token` on the host and paste "
+                         "the line it prints, which starts with sk-ant-oat01-"}
+    from services.storage.secret_store import set_secret
+    if not set_secret(SECRET_KEY, _ENC + _fernet().encrypt(t.encode()).decode()):
+        return {"error": "could not store the token"}
+    return {"ok": True}
+
+
+def forget_token() -> bool:
+    from services.storage.secret_store import delete_secret
+    return bool(delete_secret(SECRET_KEY))
+
+
+def _stored_token():
+    from services.storage.secret_store import get_secret
+    v = get_secret(SECRET_KEY) or ""
+    if not v.startswith(_ENC):
+        return None
+    try:
+        return _fernet().decrypt(v[len(_ENC):].encode()).decode()
+    except Exception:                                    # noqa: BLE001 -- a lost key reads as not connected
+        return None
 
 
 
@@ -63,13 +101,24 @@ def is_installed() -> bool:
     return os.path.isfile(p) and os.access(p, os.X_OK)
 
 
-def _token():
+def _token_source():
+    """(token, "host" | "store") or (None, None)."""
     try:
         with open(TOKEN_FILE, encoding="utf-8") as f:
             t = f.read().strip()
+        if TOKEN_RE.match(t):
+            return t, "host"
     except OSError:
-        return None
-    return t if TOKEN_RE.match(t) else None
+        pass
+    try:
+        t = _stored_token()
+    except Exception:                                    # noqa: BLE001 -- no database: not connected
+        t = None
+    return (t, "store") if t and TOKEN_RE.match(t) else (None, None)
+
+
+def _token():
+    return _token_source()[0]
 
 
 def has_credentials() -> bool:
@@ -90,8 +139,8 @@ def _run(args, timeout, stdin_data=None):
     token = _token()
     if not token:
         raise sub.SubscriptionCLIError(
-            "Claude: not connected. On the host run `claude setup-token`, then "
-            "`sudo ./scripts/connect_claude.sh` in the appliance directory.", "cli_not_authenticated")
+            "Claude: not connected. On the host run `claude setup-token`, then paste the token "
+            "in Settings -> Agentic.", "cli_not_authenticated")
     parent = "/dev/shm" if os.path.isdir("/dev/shm") else None
     home = tempfile.mkdtemp(prefix="intact-claude-home-", dir=parent)
     os.chmod(home, 0o700)
@@ -149,9 +198,9 @@ def detect() -> dict:
            "host_path": os.environ.get("INTACT_HOST_PATH") or ""}
     if not is_installed():
         out["searched"] = [os.path.join(PKG_DIR, "versions", "*")]
-        out["detail"] = ("Claude Code is not visible to the appliance. Install it on the host, run "
-                         "`claude setup-token`, then `sudo ./scripts/connect_claude.sh` in the appliance "
-                         "directory: it stores the token and recreates the backend so it can see the CLI.")
+        out["detail"] = ("Claude Code is not visible to the appliance. Install it on the host; if it is "
+                         "installed and still not found, run `sudo ./scripts/connect_claude.sh` in the "
+                         "appliance directory: it re-points the backend at it and recreates the backend.")
         return out
     out.update(installed=True, path=binary_path())
     try:
@@ -161,11 +210,11 @@ def detect() -> dict:
     except Exception:                                    # noqa: BLE001
         pass
     if not has_credentials():
-        out["detail"] = ("Found, but not connected: run `claude setup-token` on the host, then "
-                         "`sudo ./scripts/connect_claude.sh` and paste the token it printed.")
+        out["detail"] = ("Found, but not connected: run `claude setup-token` on the host and paste "
+                         "the token it prints below.")
         return out
     # A token's validity is known only by using it: Test connection makes that call.
-    out.update(authenticated=True, auth_mode="setup-token", credential_source="host",
+    out.update(authenticated=True, auth_mode="setup-token", credential_source=_token_source()[1],
                detail="Connected with a setup-token. Test connection proves a live call.")
     return out
 
