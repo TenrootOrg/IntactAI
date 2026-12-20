@@ -3689,6 +3689,11 @@ def it_questions_export(case_id, lang=None, refine=None) -> tuple:
         qs, total = itq._numbered(qs + ask), total + len(ask)
     except Exception as e:                       # noqa: BLE001 -- the questions page without them
         log_case_event(case_id, "Questions · data requests left out", "warning", f"{type(e).__name__}: {e}"[:200])
+    if not qs:
+        # An empty page was sent to the organisation ("0 question(s)", QA 2026-12-20, on
+        # a case with no findings): refuse, so the analyst hears it instead.
+        raise ValueError("nothing to ask the organisation in this case yet: no open questions and "
+                         "no logs to request")
     from . import llm_sim
     if refine if refine is not None else bool(llm_sim._use_real() or llm_sim._llm_available()):
         qs = itq.refine_with_model(qs, lang, _masked_model_call(case_id, d, g))

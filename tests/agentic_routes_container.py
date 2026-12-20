@@ -211,6 +211,10 @@ try:
     check("intake no longer pending", c.get(f"/api/cases/{cid}/intake").get_json().get("pending") is False)
     check("empty answers -> 400", c.post(f"/api/cases/{cid}/intake", json={"answers": {}}).status_code == 400)
 
+    # the rows above all have verdicts by now: one open high row gives the page a question
+    g.findings.append(schema.Finding(id="fq", title="Remote access tool run", severity="high", confidence="medium",
+                                     summary="s", ts=T0.isoformat(), mitre=[], entity_ids=[], asset_ids=[FS],
+                                     kind="single"))
     oq = c.get(f"/api/cases/{cid}/org_questions").get_json()
     check("questions for the organisation answer", isinstance(oq.get("questions"), list), oq)
     for lang in ("en", "he"):
@@ -218,6 +222,13 @@ try:
         page = r.get_data(as_text=True)
         check(f"questionnaire page ({lang})", r.status_code == 200 and ("dir=\"rtl\"" in page) == (lang == "he"),
               (r.status_code, page[:200]))
+
+    # a case with nothing to ask gets no empty page (QA: "0 question(s)" sent on Default)
+    empty = c.post("/api/cases", json={"name": "nothing to ask"}).get_json()
+    eid = empty.get("case_id") or empty.get("id")
+    r = c.get(f"/api/cases/{eid}/timeline/questions?lang=en&refine=0")
+    check("no questionnaire for a case with nothing to ask", r.status_code == 409 and "nothing to ask" in
+          (r.get_json() or {}).get("error", ""), (r.status_code, r.get_data(as_text=True)[:200]))
 
     # the answered page comes back through the chat and through External data
     import re as _re

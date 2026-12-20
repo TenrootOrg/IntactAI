@@ -3759,7 +3759,8 @@ function chatSendFiles(id, files){
 
 // --- autopilot (services/fusion/autopilot.py) ---------------------------------------
 let _apOn=null;
-function _orgCount(d){ const b=$('#orgbtn'); if(b&&d) b.textContent='Ask the organisation'+(d.open?` (${d.open})`:''); }
+let _orgOpen=null;
+function _orgCount(d){ const b=$('#orgbtn'); if(d) _orgOpen=d.open||0; if(b&&d) b.textContent='Ask the organisation'+(d.open?` (${d.open})`:''); }
 function apLoad(id){
   api('/api/cases/'+id+'/org_questions?summary=1').then(d=>{ if(_chatCase===id) _orgCount(d); }).catch(()=>{});
   api('/api/cases/'+id+'/autopilot').then(d=>{
@@ -3787,7 +3788,7 @@ function chatPanel(id, kind){
 }
 // "Ask the organisation": the file, and only the file -- pick the language, it downloads.
 // It used to post a summary in the chat; the chat is not where a download belongs (QA).
-function orgLang(){ const s=$('#orglang'); if(s) s.style.display=s.style.display==='none'?'inline':'none'; }
+function orgLang(){ if(_orgOpen===0){ toast('Nothing to ask the organisation in this case yet.'); return; } const s=$('#orglang'); if(s) s.style.display=s.style.display==='none'?'inline':'none'; }
 
 // --- the opening interview (services/fusion/intake.py) ------------------------------
 function intakeLoad(id){

@@ -1939,8 +1939,11 @@ def timeline_questions_export(case_id):
     if not store.get_case(case_id):
         return jsonify({"error": "case not found"}), 404
     refine = request.args.get("refine")
-    page, name = store.it_questions_export(case_id, lang=request.args.get("lang"),
-                                           refine=None if refine is None else refine in ("1", "true"))
+    try:
+        page, name = store.it_questions_export(case_id, lang=request.args.get("lang"),
+                                               refine=None if refine is None else refine in ("1", "true"))
+    except ValueError as e:                  # nothing to ask: no empty page to send
+        return jsonify({"error": str(e)}), 409
     return Response(page, mimetype="text/html",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
