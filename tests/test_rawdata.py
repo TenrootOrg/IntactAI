@@ -323,6 +323,7 @@ class TestCollectArtifact(Base):
         for a, msg in (({"parameters": {"Nope": "1"}}, "no parameter"),
                        ({"parameters": {"IocRegex": "a\x00b"}}, "text value"),
                        ({"artifact": "Server.Utils.X"}, "Collection page"),
+                       ({"artifact": "Windows.Memory.Acquisition"}, "containment_collect_memory"),
                        ({"artifact": "Win'dows"}, "name one"),
                        ({"hosts": []}, "name the case hosts"),
                        ({"hosts": ["LAB01"]}, "no Velociraptor client"),

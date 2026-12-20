@@ -208,8 +208,11 @@ class HostAndOtherTests(unittest.TestCase):
         s = step("fx", "Defense Evasion", "2027-05-15T01:30:00Z", "2027-05-15T01:45:00Z",
                  title="Process injection")
         sys_ = by(dg.build(stories(s), graph(), [], FULL, set())["system"], "id")
-        self.assertEqual(sys_["sys:memory"]["how"]["action"], "manual")
-        self.assertNotIn("sys:memory", by(dg.build(stories(s), graph(), [], FULL, {"memory"})["system"], "id"))
+        # the memory card itself, one per host (it said "manual" while the card existed)
+        self.assertEqual(sys_["sys:memory:WS-12"]["how"], {"action": "containment_collect_memory",
+                                                           "args": {"host": "WS-12"}})
+        self.assertFalse([i for i in by(dg.build(stories(s), graph(), [], FULL, {"memory"})["system"], "id")
+                          if i.startswith("sys:memory")])
 
     def test_nothing_missing(self):
         r = dg.build({"stories": [], "leads": []}, graph(), [], FULL, set())

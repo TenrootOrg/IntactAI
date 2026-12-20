@@ -401,9 +401,13 @@ def build(stories, g, files, collected, run_types, language="en", index_error=No
             if "memory" in run_types:
                 have.append(t["have_run"].format(what="memory"))
                 continue
-            system.append({"id": "sys:memory", "what": t["what_memory"].format(hosts=", ".join(hs)),
-                           "how": {"action": "manual", "args": {"page": t["memory_page"], "hosts": hs}},
-                           "why": _why(x)})
+            # One memory card per host (containment_collect_memory: the Volatile Memory
+            # pipeline, the whole image). It said "manual" while the card existed, and the
+            # chat was told to use collect_artifact, which cuts a dump short (audit 2026-12-20).
+            for h in hs[:COLLECT_HOSTS_MAX]:
+                system.append({"id": f"sys:memory:{h}", "what": t["what_memory"].format(hosts=h),
+                               "how": {"action": "containment_collect_memory", "args": {"host": h}},
+                               "why": _why(x, [h]) or _why(x)})
             continue
         got = {h: (collected or {}).get(keys.norm_host(h), set()) for h in hs}
         # a DNS read is never "already collected": an earlier EvtxHunter read other logs

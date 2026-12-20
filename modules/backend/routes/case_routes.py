@@ -2382,13 +2382,19 @@ def chat(case_id):
     from services.fusion import llm_sim as _llm_sim
     try:
         ans = store.chat_case(case_id, q, user=me, thread=thread)
-    except _llm_sim.ChatEscalate:
+    except _llm_sim.ChatEscalate as esc:
         # The model judged it a broad question: the lead agent takes the analyst's own
         # words (its answer and cards land in this thread); the page follows its progress.
+        # With the chat's own reading beside them: a follow-up ("do the same for the
+        # other host") meant nothing to the lead without the thread it came from (audit
+        # 2026-12-20). esc.question is back in real values (llm_sim.ChatEscalate).
+        lead_q = q
+        if esc.question and str(esc.question).strip() and str(esc.question).strip() != q.strip():
+            lead_q = f"{q}\n\n(As the chat read it in this conversation: {str(esc.question).strip()[:1500]})"
         from services.fusion import agents
         rid = agents.new_run_id()
         import threading as _th
-        _th.Thread(target=_deep_run, args=(case_id, rid, q, me, thread), daemon=True,
+        _th.Thread(target=_deep_run, args=(case_id, rid, lead_q, me, thread), daemon=True,
                    name=f"deep-{case_id}").start()
         return jsonify({"case_id": case_id, "thread": thread, "deep_run_id": rid}), 202
     finally:

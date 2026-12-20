@@ -484,11 +484,16 @@ def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset, size=
 # --- the lead --------------------------------------------------------------------------
 
 def _context_text(case_id, d):
-    """The analyst's own decisions (verdicts, host marks, manual events): the lead plans around them."""
+    """The analyst's own decisions (verdicts, host marks, manual events) and what the
+    customer reported (the opening interview, the organisation's answers, notes files):
+    the lead plans around them. The chat had the reported facts and the lead did not --
+    the lead never knew what the interview or the organisation said (audit 2026-12-20)."""
     try:
         ctx = llm_sim.analyst_context(d.get("dispositions") or None, d.get("timeline_validations") or None,
                                       d.get("manual_timeline_events") or None, store.view_graph(case_id, d),
-                                      d.get("disposition_checklist") or None)
+                                      d.get("disposition_checklist") or None, reported=store._reported(case_id))
+        if d.get("excluded_hosts"):
+            ctx = {**(ctx or {}), "excluded_hosts": list(d["excluded_hosts"])[:50]}
     except Exception:                                      # noqa: BLE001 -- a help, never a blocker
         return ""
     return ("ANALYST CONTEXT (the analyst's own decisions -- take them as given):\n"
@@ -513,7 +518,10 @@ def _merge(case_id, convo, reg, mask, legend, hunt, tool_list, max_helpers, more
     sigs = "; ".join(f"{n} {s}" for n, s in actions.registry()[1].items())
     for _ in range(4):                                     # propose + answer + two repairs, at most
         from . import language as _language       # the answer is in the analyst's language (their question's)
-        system = LEAD_MERGE_SYSTEM.format(sigs=sigs, cap=actions.turn_cap(),
+        # what is LEFT of the turn's card cap: the helpers' own proposals count against it,
+        # and the lead was shown the whole cap (audit 2026-12-20)
+        left = max(0, actions.turn_cap() - len(actions.turn_proposals()))
+        system = LEAD_MERGE_SYSTEM.format(sigs=sigs, cap=left,
                                           more=_MORE_ROUND.format(tools=tool_list) if more else _NO_MORE) \
             + _language.instruction()
         # The cards that exist NOW: the lead wrote "Proposed marking: ..." with none made
@@ -532,10 +540,15 @@ def _merge(case_id, convo, reg, mask, legend, hunt, tool_list, max_helpers, more
             briefs = _plan(json.dumps(obj), reg, max_helpers)
             if briefs:
                 return None, briefs
+        if isinstance(obj.get("propose"), list) and state["proposed"]:
+            # a second list used to fall through as "a round it cannot have": say what happened
+            convo += ("\n\nYou already proposed once in this run; those cards are the ones that exist. "
+                      "Write the answer in markdown now.")
+            continue
         if isinstance(obj.get("propose"), list) and not state["proposed"]:
             state["proposed"] = True
             outs = []
-            for p in obj["propose"][:actions.turn_cap()]:
+            for p in obj["propose"][:left]:
                 with _MASK_LOCK:
                     p = investigate._revert_obj(p, mask)
                 outs.append(_propose(case_id, p))
@@ -585,7 +598,10 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
     mask = investigate._mask_for_case(d, store.load_graph(case_id), case_id)
     legend = llm_sim._MASK_IDENTITY_LEGEND if mask else ""
     from . import case_mode as _mode
-    hunt = ("\n\n" + _mode.HUNT_RULE) if _mode.of(d) == _mode.HUNT else ""
+    # Threat Hunting's rule AND the operator's own Steering, as the chat gets them: the lead
+    # had the hunt rule only (audit 2026-12-20). The Steering is the operator's prose: masked.
+    steer = _mode.steering(d)
+    hunt = ("\n\n" + llm_sim._mask_human(steer, mask)) if steer else ""
     reg = tools()
     # reg holds (fn, description): the model reads the description, never the function
     tool_list = "\n".join(f"  {n}: {spec[1]}" for n, spec in reg.items())

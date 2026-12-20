@@ -29,7 +29,6 @@ INVESTIGATE_SYSTEM = (
     "  list_findings({\"limit\":N})      -> {total_findings,shown,findings:[{id,title,severity,hosts,ts,kind}]}.\n"
     "  search({\"query\":\"...\"})         -> {total_matches,shown,findings:[...]} ranked by relevance.\n"
     "  evidence({\"finding_id\":\"...\"})   -> {shown,total_rows,more_available,rows:[...]}; total_rows is the real count — when it exceeds `shown` you are reading a SAMPLE, so cite total_rows for how many, never the rows you saw.\n"
-    "  evidence({\"finding_id\":\"...\"})  -> the RAW rows behind a finding (the ground truth).\n"
     "  clusters({})                    -> suspicious (host-cluster, time-window) hotspots.\n"
     "  pivot({\"value\":\"<account|host|process|ip>\",\"window\":{\"start\":\"...\",\"end\":\"...\"}}) "
     "-> raw EVENTS mentioning that value across the case (the classic investigative "

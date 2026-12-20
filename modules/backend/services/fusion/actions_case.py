@@ -577,7 +577,115 @@ def risk(case_id, args) -> dict:
             "total_hosts": len(rows)}
 
 
+# --- what the model could not see (audit 2026-12-20) -----------------------------------
+# The chat and the lead agent had no read of the case's cards, its report text, its runs,
+# its attached files, autopilot or the questions for the organisation: "did my collection
+# finish?", "what does section 3 say?", "you already proposed that and I said no" had no
+# answer. Metadata only, bounded; the model's masking applies as to every read tool.
+REPORT_CHARS = 8000
+
+
+def case_actions(case_id, args) -> dict:
+    """The case's cards: what waits, what was applied, rejected or undone, and by whom."""
+    status = str((args or {}).get("status") or "").strip() or None
+    acts = _a.list_actions(_case(case_id), status=status)
+    return {"total": len(acts), "cards": [
+        {"id": a.get("id"), "action": a.get("action"), "title": _cut(a.get("title"), 200),
+         "status": a.get("status"), "origin": a.get("origin"), "proposed_by": a.get("proposed_by"),
+         "decided_by": a.get("decided_by"), "created": a.get("created_at"), "why": _cut(a.get("why"), 200)}
+        for a in acts[-40:]]}
+
+
+def report(case_id, args) -> dict:
+    """The current report's text, or the part under the heading that names `section`."""
+    md = str(_case(case_id).get("report_md") or "")
+    if not md:
+        return {"report": "", "note": "the case has no report yet (regenerate_report makes one)"}
+    sec = str((args or {}).get("section") or "").strip().lower()
+    heads = [i for i, ln in enumerate(md.splitlines()) if ln.startswith("#")]
+    if sec:
+        lines = md.splitlines()
+        at = next((i for i in heads if sec in lines[i].lower()), None)
+        if at is None:
+            return {"note": f"no heading names '{sec}'", "headings": [lines[i][:120] for i in heads][:60]}
+        level = len(lines[at]) - len(lines[at].lstrip("#"))
+        end = next((i for i in heads if i > at and len(lines[i]) - len(lines[i].lstrip("#")) <= level), len(lines))
+        md = "\n".join(lines[at:end])
+    return {"report": md[:REPORT_CHARS], "chars": len(md), "cut": len(md) > REPORT_CHARS,
+            "headings": [md.splitlines()[i][:120] for i in heads][:60] if not sec else None}
+
+
+def case_runs(case_id, args) -> dict:
+    """The case's runs -- collections, hunts, memory, cloud scans, external logs, imports --
+    with their state, so a collection proposed earlier can be followed to its end."""
+    from services.workflow_service import get_automation_run
+    st = _a._store()
+    d = _case(case_id)
+    out = []
+    for rid in list(st._members_for_case(case_id, d))[-40:]:
+        r = get_automation_run(rid, with_logs=False) or {}
+        det = r.get("details") or {}
+        out.append({"run_id": rid, "type": r.get("automation_type"), "name": _cut(r.get("name"), 120),
+                    "status": r.get("status"), "created": r.get("created_at"), "finished": r.get("completed_at"),
+                    "hosts": (det.get("hostnames") or det.get("hosts") or [])[:10] if isinstance(
+                        det.get("hostnames") or det.get("hosts"), list) else None,
+                    "error": _cut(r.get("error"), 200)})
+    return {"total": len(out), "runs": out}
+
+
+def case_files_list(case_id, args) -> dict:
+    """The evidence attached to the case -- names, descriptions, hosts, times, linked rows and a
+    log's parse state -- never the files themselves."""
+    from . import case_files
+    items = case_files.with_log_status(case_files.listing(_case(case_id)))
+    keep = ("id", "name", "description", "file_name", "kind", "data_type", "host", "time", "source",
+            "finding_title", "ai", "added_at", "added_by")
+    return {"total": len(items), "files": [
+        {**{k: x.get(k) for k in keep}, "description": _cut(x.get("description"), 300),
+         "linked_rows": len(x.get("links") or []),
+         "log": {k: (x.get("log") or {}).get(k) for k in ("status", "rows", "alerts", "first_ts", "last_ts", "error")}
+         if x.get("log") else None}
+        for x in items[:LIST_CAP * 2]]}
+
+
+def autopilot_state(case_id, args) -> dict:
+    """Autopilot: on or off, and what its last runs applied, carded and paused on."""
+    d = _case(case_id)
+    ap = d.get("autopilot") or {}
+    return {"enabled": bool(ap.get("enabled")), "by": ap.get("by"), "runs": [
+        {"started": r.get("started_at"), "finished": r.get("finished_at"), "applied": len(r.get("applied") or []),
+         "cards": len(r.get("cards") or []), "paused": (r.get("paused") or [])[:3], "summary": _cut(r.get("summary"), 600)}
+        for r in (d.get("autopilot_runs") or [])[-3:]]}
+
+
+def org_questions(case_id, args) -> dict:
+    """The questions only the organisation can answer (the questionnaire's), and whether a
+    questionnaire went out and came back."""
+    from . import it_questions
+    st = _a._store()
+    d = _case(case_id)
+    qs = it_questions.org_questions(case_id, d, st.view_graph(case_id, d), stories=st.case_stories(case_id, d))
+    ex = [x for x in d.get("it_question_exports") or [] if isinstance(x, dict)]
+    return {"open": len(qs), "questions": [
+        {"id": q.get("id"), "question": _cut(q.get("question") or q.get("text"), 300), "host": q.get("host"),
+         "answer_kind": q.get("answer_kind"), "finding_ids": (q.get("finding_ids") or [])[:5]} for q in qs[:15]],
+        "exports": [{"at": x.get("exported_at"), "by": x.get("by"), "questions": x.get("questions"),
+                     "answered_at": x.get("answered_at") or x.get("imported_at")} for x in ex[-5:]]}
+
+
 READ_TOOLS = {
+    "case_actions": (case_actions, '{"status":"pending|applied|rejected|undone"} -> the case\'s cards (optional '
+                                   'filter): action, title, status, who proposed and decided -- check it before '
+                                   'proposing a change the analyst already rejected'),
+    "report": (report, '{"section":"<words of a heading>"} -> the current report text (the part under that '
+                       'heading, or the start plus its headings), at most 8000 chars'),
+    "case_runs": (case_runs, '{} -> the case\'s runs (collections, hunts, memory, cloud scans, external logs) '
+                             'with status, hosts and errors -- follow a collection to its end'),
+    "case_files": (case_files_list, '{} -> the evidence attached to the case: name, description, host, time, '
+                                    'linked rows and a log file\'s parse state (never the files\' content)'),
+    "autopilot": (autopilot_state, '{} -> autopilot on/off and what its last 3 runs applied, carded and paused on'),
+    "org_questions": (org_questions, '{} -> the open questions only the organisation can answer, and the '
+                                     'questionnaires sent and answered'),
     "stories": (stories, '{"max_steps":12} -> the attacker stories: the most believable chains of steps '
                          '(host, rule, time, accounts, why linked) and the strongest leads -- START HERE on a big case'),
     "risk": (risk, '{"limit":15} -> hosts ranked by risk, with the reasons behind each score'),

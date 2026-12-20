@@ -472,7 +472,9 @@ def scopes(case_id, args) -> dict:
 
 
 READ_TOOLS = {
-    "timeline_query": (timeline_query, '{"host","start","end","severity","status","text","limit"} -> Timeline rows (max 100)'),
+    "timeline_query": (timeline_query, '{"host","start","end","severity","status","text","limit"} -> Timeline rows '
+                                       '(max 100); "text" matches the row title, host and phase only -- for words in '
+                                       'command lines or paths use search or pivot'),
     "checklist": (checklist, '{"status":"pending|accepted|declined"} -> disposition checklist items (max 100)'),
     "scopes": (scopes, '{} -> saved scopes and the selected one'),
 }

@@ -493,6 +493,10 @@ def _prep_collect_artifact(case_id, d, g, a):
         raise ActionError("name one Velociraptor artifact, e.g. Windows.EventLogs.EvtxHunter")
     if _NOT_COLLECTABLE.search(art):
         raise ActionError(f"{art} is not one the Collection page runs on a host")
+    if re.search(r"(?i)\.Memory\.(Acquisition|AVML)|WinPmem", art):
+        # a plain collection cuts a memory dump short (containment.py): the memory card
+        raise ActionError("memory is captured with containment_collect_memory {\"host\"} (the whole "
+                          "image, then its analysis), not with collect_artifact")
     if _CHANGES.search(art):
         raise ActionError(f"{art} runs commands or changes the endpoint: start it on the Collection page "
                           "if you mean to (the chat only collects evidence)")
