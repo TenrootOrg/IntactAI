@@ -1324,8 +1324,11 @@ def org_questions(case_id):
             req = len(data_gaps.gaps(case_id, det, g).get("external") or [])
         except Exception:                                   # noqa: BLE001 -- the questions still count
             req = 0
-        nq = getattr(itq.org_questions, "total", len(qs))
-        return jsonify({"case_id": case_id, "questions": nq, "requests": req, "open": nq + req})
+        # what the questionnaire holds (the most decisive, capped), not every open row:
+        # KESTREL read "Ask the organisation (1612)" for a page of 48
+        nq = len(qs)
+        return jsonify({"case_id": case_id, "questions": nq, "requests": req, "open": nq + req,
+                        "open_rows": getattr(itq.org_questions, "total", nq)})
     lang = intake.language(det, request.args.get("lang"))
     if request.args.get("refine") in ("1", "true"):
         qs = itq.refine_with_model(qs, lang, store._masked_model_call(case_id, det, g))
