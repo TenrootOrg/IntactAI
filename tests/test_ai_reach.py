@@ -87,6 +87,9 @@ class FitToModel(unittest.TestCase):
         self.assertLess(len(d["rows"]), 100)
         self.assertIn(f"{len(d['rows'])} of 100 shown", d["cut_to_fit"])
         self.assertEqual(investigate.fit_json({"a": 1}, 100), '{"a": 1}')
+        st = {"stories": [{"n": n, "steps": [{"t": "y" * 300} for _ in range(25)]} for n in (1, 2, 3)]}
+        d = json.loads(investigate.fit_json(st, 12000))
+        self.assertEqual(len(d["stories"]), 3)                   # steps trimmed, every story kept
 
     def test_a_story_lists_every_account_not_only_the_steps_shown(self):
         st = mock.Mock()

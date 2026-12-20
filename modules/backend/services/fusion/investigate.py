@@ -98,21 +98,36 @@ _NAME_TERM = re.compile(r"[a-z0-9]+(?:[-_.\\][a-z0-9]+)+")
 
 
 def fit_json(obj, limit) -> str:
-    """`obj` as JSON of at most `limit` chars, by trimming its longest list and SAYING so.
-    Cut as text, a 100-row Timeline answer reached the model as 60 rows of broken JSON with
-    nothing saying more existed (evaluation, 2026-12-20)."""
+    """`obj` as JSON of at most `limit` chars, by trimming its longest list -- wherever it is,
+    a story's steps before the stories themselves -- and SAYING so. Cut as text, a 100-row
+    Timeline answer reached the model as 60 rows of broken JSON with nothing saying more
+    existed; trimmed at the top only, three long stories became none (evaluation, 2026-12-20)."""
+    import copy
     txt = json.dumps(obj, default=str)
     if len(txt) <= limit or not isinstance(obj, dict):
         return txt[:limit]
-    o = dict(obj)
-    for _ in range(40):
-        lists = [(k, v) for k, v in o.items() if isinstance(v, list) and v]
-        if not lists:
+    o, notes = copy.deepcopy(obj), {}
+
+    def lists(x, path=""):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                yield from lists(v, f"{path}.{k}" if path else k)
+        elif isinstance(x, list):
+            if len(x) > 1:
+                yield path, x
+            for i, v in enumerate(x):
+                yield from lists(v, f"{path}[{i}]")
+    for _ in range(200):
+        cands = list(lists(o))
+        if not cands:
             break
-        k, v = max(lists, key=lambda kv: len(json.dumps(kv[1], default=str)))
-        o[k] = v[:len(v) * 3 // 4] if len(v) > 1 else []
-        o["cut_to_fit"] = (f"{k}: {len(o[k])} of {len(obj[k])} shown -- the result was too long; "
-                           "narrow the query (host, time, severity) for the rest")
+        # the deepest lists first (a story's steps before the stories), the longest among them
+        path, lst = max(cands, key=lambda pl: (pl[0].count("["), len(json.dumps(pl[1], default=str))))
+        total = notes.get(path, (0, len(lst)))[1]
+        del lst[max(1, len(lst) * 3 // 4):]
+        notes[path] = (len(lst), total)
+        o["cut_to_fit"] = "; ".join(f"{p}: {n} of {t} shown" for p, (n, t) in list(notes.items())[:8]) \
+            + " -- the result was too long; narrow the query for the rest"
         txt = json.dumps(o, default=str)
         if len(txt) <= limit:
             return txt
