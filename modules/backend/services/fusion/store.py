@@ -3753,7 +3753,9 @@ def _apply_org_answers(case_id, meta, p, who) -> dict:
             a = actions.propose(case_id, name, args, user=me, why=why, origin="organisation")
             if apply_now:
                 applied.append(actions.decide(case_id, a["id"], "apply", user=me))
-            else:
+            elif a["id"] not in {c["id"] for c in cards}:
+                # one account named by several questions is one card: it was counted (and
+                # listed in the chat) once per question -- "26 cards" for 23 (2026-12-20)
                 cards.append(a)
         except actions.ActionError as e:
             log_case_event(case_id, "Questions for the organisation · change not made", "warning", f"{name}: {e}"[:300])

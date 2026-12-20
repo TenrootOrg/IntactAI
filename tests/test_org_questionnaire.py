@@ -218,6 +218,12 @@ class Answers(unittest.TestCase):
         out = self.apply("threat_hunting", [], meta)
         self.assertFalse(any("jdoe" in t for t in out["cards"]), out["cards"])
 
+    def test_an_account_in_two_questions_is_one_card(self):
+        meta = {"questions": [{"id": f"q{i}", "accounts": ["account:corp\\jdoe"], "question": "Theirs?"} for i in (1, 2)],
+                "answers": {"q1": {"answer": "no"}, "q2": {"answer": "no"}}}
+        out = self.apply("threat_hunting", [], meta)
+        self.assertEqual(sum("jdoe" in t for t in out["cards"]), 1, out["cards"])
+
     def test_an_account_answer_is_a_card_for_the_person(self):
         meta = {"questions": [{"id": "q3", "accounts": ["account:corp\\jdoe"], "question": "Is jdoe's activity theirs?"}],
                 "answers": {"q3": {"answer": "no"}}}
