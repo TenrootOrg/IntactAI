@@ -288,6 +288,17 @@ _MASK_ID_KEYS = {
 }
 
 
+# Raw rows (fusion/rawdata.py: any artifact, Timesketch) carry names under keys no list
+# can know (Raddr.IP, computer_name, _host ...) and inside free text (a command line, an
+# event message): matched by the key's ENDING, and by shape inside every string. Internal
+# addresses only: an external address is an indicator the analyst needs to read.
+_MASK_KEY_END = re.compile(r"(?i)(?:^|[_.])?(host|host_?name|computer|computer_?name|workstation|machine|machine_?name|device_?name)$"), \
+    re.compile(r"(?i)(?:user|user_?name|account|account_?name)$"), \
+    re.compile(r"(?i)(?:^|[_.])(?:src|dst|dest|source|destination|remote|local|client|r|l)?_?(?:ip|ipaddr|ipaddress|addr|address)$")
+_PRIVATE_IP = re.compile(r"\b(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b")
+_DOMAIN_USER = re.compile(r"\b[A-Za-z][A-Za-z0-9-]{0,14}\\[A-Za-z0-9._$-]{1,64}")
+
+
 def _enrich_mask_from_result(mask, obj):
     """A8: register identifier-shaped VALUES found in a tool result (raw evidence /
     pivot rows) into the mask BEFORE it is applied — so a hostname/user/ip that lives
@@ -314,16 +325,32 @@ def _enrich_mask_from_result(mask, obj):
                 if isinstance(v, str):
                     if kl in _MASK_ID_KEYS:
                         reg(v, _MASK_ID_KEYS[kl])
+                    elif _MASK_KEY_END[0].search(kl) and 0 < len(v) <= 255:
+                        reg(v, "host")
+                    elif _MASK_KEY_END[1].search(kl) and 0 < len(v) <= 128:
+                        reg(v, "user")
+                    elif _MASK_KEY_END[2].search(kl) and _PRIVATE_IP.fullmatch(v.strip()):
+                        reg(v, "ip_int")
                     elif v[:1] == "{":                 # a stringified raw row (evidence())
                         try:
                             walk(json.loads(v), depth + 1)
                         except Exception:
                             pass
+                    shapes(v)
                 else:
                     walk(v, depth + 1)
         elif isinstance(o, list):
             for x in o:
                 walk(x, depth + 1)
+        elif isinstance(o, str):
+            shapes(o)
+
+    def shapes(v):
+        """Names inside free text: a cut cell no longer parses as JSON, its text still does."""
+        for ip in _PRIVATE_IP.findall(v):
+            reg(ip, "ip_int")
+        for du in _DOMAIN_USER.findall(v):
+            reg(du, "user")
 
     try:
         walk(obj)

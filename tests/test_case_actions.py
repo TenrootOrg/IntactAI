@@ -185,6 +185,27 @@ class Lifecycle(Base):
         actions.undo("c1", a["id"], user="ana")
         self.assertEqual(self.st.calls[-1], ("host", WS, "isolated"))
 
+    def test_undo_refuses_when_it_was_changed_since(self):
+        a = self.propose("set_host_status", {"host": "WS-12", "status": "compromised"})
+        actions.decide("c1", a["id"], "apply", user="ana")
+        self.st.d["host_status"] = {WS: "reimaged"}         # a colleague, on the Risk tab, after
+        with self.assertRaisesRegex(actions.ActionError, "changed since it was applied .it is reimaged"):
+            actions.undo("c1", a["id"], user="ana")
+        self.assertEqual(self.st.d["host_status"], {WS: "reimaged"}, "their change stays")
+        self.assertEqual(actions.get_action(self.st.d, a["id"])["status"], "applied")
+
+    def test_the_cap_drops_finished_cards_first(self):
+        keep = self.propose("set_host_status", {"host": "WS-12", "status": "compromised"})
+        actions.decide("c1", keep["id"], "apply", user="ana")
+        with mock.patch.object(actions, "ACTIONS_CAP", 3):
+            r = self.propose("set_host_status", {"host": "FS-02", "status": "isolated"})
+            actions.decide("c1", r["id"], "reject", user="ana")
+            self.propose("set_host_status", {"host": "LAB01", "status": "clean"})
+            self.propose("set_verdict", {"finding_id": "f1", "status": "true_positive"})
+        ids = [x["id"] for x in self.st.d["case_actions"]]
+        self.assertIn(keep["id"], ids, "an applied card keeps its Undo")
+        self.assertNotIn(r["id"], ids, "the rejected one went first")
+
     def test_identity_and_event(self):
         a = self.propose("set_identity_verdict", {"account": "jdoe", "verdict": "compromised"})
         self.assertEqual(a["args"]["accounts"], ["account:corp\\jdoe"])
@@ -363,13 +384,16 @@ class Collecting(Base):
         views = types.ModuleType("routes.agentic_routes")
         views.start_agentic_run = object()
         with mock.patch.dict(sys.modules, {"routes.agentic_routes": views}), \
-                mock.patch.object(actions, "_call_view", side_effect=lambda v, b: sent.update(b) or {"run_id": "r1"}), \
+                mock.patch.object(actions, "_call_view", side_effect=lambda v, b, case_id=None, **k: sent.update(b, _case=case_id, _ep=k.get("endpoint")) or {"run_id": "r1"}), \
                 mock.patch.object(actions.threading, "Thread") as th:
             actions.decide("c1", a["id"], "apply", user="ana")
         self.assertEqual(sent, {"blueprint_id": "agentic_quick_wins", "collection_minutes": 20,
-                                "client_ids": ["C.aaaaaaaaaaaaaaaa", "C.bbbbbbbbbbbbbbbb"]})
+                                "client_ids": ["C.aaaaaaaaaaaaaaaa", "C.bbbbbbbbbbbbbbbb"],
+                                "_case": "c1", "_ep": "agentic.start_agentic_run"},
+                         "started as the card's case (its run is tagged to it), checked against the route's rule")
         self.assertIn(("attach", ("r1",)), self.st.calls)
-        self.assertEqual(th.call_args.kwargs["args"], ("c1", "r1"))       # watched: re-fused when it lands
+        th.assert_not_called()          # no watcher of its own: autofuse re-fuses once when the case is quiet
+        self.assertNotIn(("watch", "r1"), self.st.calls)
         with self.assertRaises(actions.ActionError):
             actions.undo("c1", a["id"], user="ana")
 
@@ -388,14 +412,20 @@ class Collecting(Base):
         views.run_bestpractice_hunts = object()
         sent = {}
         with mock.patch.dict(sys.modules, {"routes.velociraptor_routes": views}), \
-                mock.patch.object(actions, "_call_view", side_effect=lambda v, b: sent.update(b) or reply), \
+                mock.patch.object(actions, "_call_view", side_effect=lambda v, b, case_id=None, **k: sent.update(b, _case=case_id, _ep=k.get("endpoint")) or reply), \
                 mock.patch.object(actions.threading, "Thread"):
             actions.decide("c1", a["id"], "apply", user="ana")
         return sent
 
+    def test_cards_say_what_they_are_and_whether_undo_exists(self):
+        h = self.propose("run_hunt", {"blueprint": "agentic_quick_wins"})
+        c = self.propose("set_host_status", {"host": "WS-12", "status": "compromised"})
+        self.assertEqual((h["kind"], h["undoable"]), ("hunt", False))
+        self.assertEqual((c["kind"], c["undoable"]), ("change", True))
+
     def test_a_hunt_over_the_fleet(self):
         sent = self.hunt({"run_id": "h1", "hunt_id": "H.123"})
-        self.assertEqual((sent["artifacts"], sent["include_labels"]), (self.BP["artifacts"], ["finance"]))
+        self.assertEqual((sent["artifacts"], sent["include_labels"], sent["_case"]), (self.BP["artifacts"], ["finance"], "c1"))
         self.assertIn(("attach", ("h1",)), self.st.calls)
 
     def test_a_refused_hunt_is_an_error(self):
@@ -406,6 +436,29 @@ class Collecting(Base):
     def test_blueprints_say_what_reaches_the_case(self):
         self.assertEqual(actions.list_blueprints(),
                          [{"id": "agentic_quick_wins", "name": "QuickWins", "artifacts": 2, "reach_the_case": 1}])
+
+
+class RoleOfTheWrappedRoute(unittest.TestCase):
+    """_call_view runs a route in-process, past the before_request gate: the analyst's role
+    is checked against that route's own rule instead (review 2026-12-20)."""
+
+    def check(self, role, rule):
+        from services import access_policy, case_access, users
+        flask = types.ModuleType("flask")
+        flask.has_request_context, flask.session = (lambda: True), {}
+        with mock.patch.dict(sys.modules, {"flask": flask}), \
+                mock.patch.object(case_access, "caller_row", return_value=None if role is None else {"role": role}), \
+                mock.patch.object(access_policy, "rule_for", return_value=rule):
+            return actions._may_call("x.y", "POST")
+
+    def test_roles(self):
+        from services import access_policy, users
+        self.check(users.OPERATOR, access_policy.Rule(users.OPERATOR))                # equal: fine
+        self.check(None, access_policy.Rule(users.SUPERADMIN))                        # the box itself
+        with self.assertRaisesRegex(actions.ActionError, "role cannot"):
+            self.check(users.OPERATOR, access_policy.Rule(users.ADMIN))
+        with self.assertRaisesRegex(actions.ActionError, "password"):
+            self.check(users.SUPERADMIN, access_policy.Rule(users.ADMIN, step_up=True))
 
 
 class FollowUps(Base):

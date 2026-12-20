@@ -67,7 +67,11 @@ const mine = (canWrite) => { _chatThreads = [{user: 'ana', can_write: canWrite, 
   check('the preview and why are shown', [has(m, 'high 64 → critical 92'), has(m, 'Why: ransom note')], [true, true]);
   check('a hunt is labelled Hunt, a change Change', [has(m, '>Hunt<'), has(m, '>Change<')], [true, true]);
   check('titles are escaped', [has(m, '&lt;QuickWins&gt;'), has(m, '<QuickWins>')], [true, false]);
-  check('Apply all for two waiting cards', has(m, 'Apply all (2)'), true);
+  check('no Apply all when one of the two is a hunt (approved on its own)', has(m, 'Apply all'), false);
+  _acts.a4 = card('a4', {title: 'Mark host FS-02 isolated'}); chatHist[1].actions.push('a4');
+  drawMsgs(); m = $('#msgs').innerHTML;
+  check('Apply all for two waiting changes, the hunt left out', has(m, 'Apply all (2)'), true);
+  chatHist[1].actions.pop(); delete _acts.a4; drawMsgs(); m = $('#msgs').innerHTML;
 
   mine(false);                                       // a colleague's read-only tab
   drawMsgs(); m = $('#msgs').innerHTML;
@@ -93,6 +97,12 @@ const mine = (canWrite) => { _chatThreads = [{user: 'ana', can_write: canWrite, 
   _acts.a2 = card('a2', {action: 'run_hunt', status: 'applied', decided_by: 'ana'});
   drawMsgs(); m = $('#msgs').innerHTML;
   check('an applied hunt has no Undo', (m.match(/>Undo</g) || []).length, 1);
+  _acts.a2 = card('a2', {action: 'refusion', title: 'Refusion', status: 'applied', undoable: false, kind: 'change'});
+  drawMsgs(); m = $('#msgs').innerHTML;
+  check('a change the server marks not undoable has no Undo', (m.match(/>Undo</g) || []).length, 1);
+  _acts.a2 = card('a2', {action: 'collect_artifact', status: 'pending', kind: 'collect'});
+  drawMsgs();
+  check('a collect_artifact card is labelled Collect', has($('#msgs').innerHTML, '>Collect<'), true);
 
   // a refused Apply: toast says why, the cards are reloaded from the server
   _acts.a3 = card('a3'); chatHist.push({role: 'assistant', content: 'x', actions: ['a3']});

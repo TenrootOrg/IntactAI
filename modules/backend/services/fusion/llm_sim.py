@@ -466,7 +466,9 @@ CHAT_TOOLS_PROMPT = (
     "Fetch only what the question needs — at most {n} fetches. When you answer, write it "
     "for the analyst in markdown (not JSON), and never mention the tools or ids."
 )
-MAX_CHAT_FETCHES = 4
+# 6, not 4: with raw-data lookups (one host, one window, one value) an answer can need a
+# sources list, a query and a narrower second query on top of the case lookups.
+MAX_CHAT_FETCHES = 6
 
 # The grounded analyst pass. Anti-hallucination discipline mirrors the agentic HARD
 # RULES (FACT vs INFERENCE, cite only what's in the graph). The deterministic findings
@@ -3737,10 +3739,12 @@ def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_
         if not call:
             break                             # an answer (or an empty reply: checked below)
         args = _inv._revert_obj(call["args"], mask)
+        from . import actions as _act
         if call["tool"] in ("propose", "blueprints"):   # changes for the analyst to apply (fusion/actions.py)
-            from . import actions as _act
             res = (_act.propose_from_chat(case_id, args) if call["tool"] == "propose"
                    else _act.list_blueprints())
+        elif call["tool"] in _act.read_tools():       # each area's lookups (raw data, Timeline, identities ...)
+            res = _act.run_read_tool(case_id, call["tool"], args)
         else:
             res = _inv._safe_tool(case_id, call["tool"], args)
         _inv._enrich_mask_from_result(mask, res)

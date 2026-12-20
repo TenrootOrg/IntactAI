@@ -1,0 +1,207 @@
+"""The agentic Case Analysis routes with REAL Flask, the real store and a fresh SQLite
+DB, inside a throwaway container from the backend image (its empty /app/data, no
+network): case actions (propose -> decide -> undo, through the routes and through the
+in-process route calls), the read tools, the chat route's cards, and the deep
+investigation routes. Only the case graph is seeded in memory and the model scripted.
+Run through tests/test_agentic_routes_container.py, or by hand:
+  docker run --rm --network none -v <repo>/modules/backend:/src:ro -v <repo>/tests:/t:ro \
+    -w /src -e PYTHONPATH=/src --entrypoint python3 intact-backend:<tag> /t/agentic_routes_container.py"""
+import json
+import sys
+import time
+import traceback
+from datetime import datetime, timedelta, timezone
+from unittest import mock
+
+sys.path.insert(0, "/src")
+from flask import Flask  # noqa: E402
+
+from routes.case_routes import case_bp  # noqa: E402
+from services.fusion import actions, agents, llm_sim, schema, store  # noqa: E402
+
+FAIL = []
+
+
+def check(label, ok, detail=""):
+    print(("  PASS  " if ok else "  FAIL  ") + label + ("" if ok else f"   <- {detail}"))
+    if not ok:
+        FAIL.append(label)
+
+
+app = Flask(__name__)
+app.secret_key = "t"
+app.register_blueprint(case_bp)
+c = app.test_client()
+
+# --- a case and its graph ------------------------------------------------------
+r = c.post("/api/cases", json={"name": "route test"})
+check("create a case", r.status_code in (200, 201), r.get_data(as_text=True)[:200])
+cid = (r.get_json() or {}).get("case_id") or (r.get_json() or {}).get("id")
+WS, FS = "asset:endpoint:C.aaaaaaaaaaaaaaaa", "asset:endpoint:C.bbbbbbbbbbbbbbbb"
+T0 = datetime(2026, 1, 1, 10, tzinfo=timezone.utc)
+g = schema.FusionGraph(case_id=cid)
+for aid, label in ((WS, "WS-12"), (FS, "FS-02")):
+    g.upsert(schema.Entity(id=aid, type="asset", label=label))
+for i, (aid, sev) in enumerate(((WS, "medium"), (FS, "high"))):
+    g.findings.append(schema.Finding(id=f"f{i}", title=f"Rule {i}", severity=sev, confidence="medium", summary="s",
+                                     ts=(T0 + timedelta(hours=i)).isoformat(), mitre=[], entity_ids=[],
+                                     asset_ids=[aid], kind="single"))
+store.load_graph = lambda case_id, **k: g if case_id == cid else schema.FusionGraph(case_id=case_id)
+
+
+def risk_of(host):
+    rows = (c.get(f"/api/cases/{cid}/risk").get_json() or {}).get("rows") or []
+    return next((x for x in rows if x["host"] == host), {})
+
+
+def propose(name, args):
+    with app.test_request_context():
+        return actions.propose(cid, name, args, user="system", origin="chat")
+
+
+def decide(aid, decision="apply"):
+    return c.post(f"/api/cases/{cid}/actions/{aid}/decide", json={"decision": decision})
+
+
+try:
+    # --- host status card: preview, apply through the route, risk, undo --------
+    base = risk_of("WS-12")
+    a = propose("set_host_status", {"host": "ws-12", "status": "compromised"})
+    lst = c.get(f"/api/cases/{cid}/actions?status=pending").get_json()
+    check("GET actions lists the pending card", any(x["id"] == a["id"] for x in lst["actions"]), lst)
+    r = decide(a["id"])
+    check("decide apply -> 200 applied", r.status_code == 200 and r.get_json()["action"]["status"] == "applied",
+          r.get_data(as_text=True)[:300])
+    after = risk_of("WS-12")
+    check("Risk route: compromised host is critical", after.get("severity") == "critical" and
+          after.get("reasons", [""])[0] == "Analyst: marked compromised", (base, after))
+    check("decide again -> 409", decide(a["id"]).status_code == 409)
+    r = c.post(f"/api/cases/{cid}/actions/{a['id']}/undo")
+    check("undo -> 200 undone", r.status_code == 200 and r.get_json()["action"]["status"] == "undone",
+          r.get_data(as_text=True)[:300])
+    check("Risk back after undo", risk_of("WS-12").get("severity") == base.get("severity"), risk_of("WS-12"))
+    check("unknown action id -> 404", decide("act:nope").status_code == 404)
+    check("bad decision -> 409", decide(propose("set_host_status", {"host": "FS-02", "status": "isolated"})["id"],
+                                        "maybe").status_code == 409)
+
+    # --- area actions that run a ROUTE through _call_view (real Flask context) ---
+    a = propose("update_case", {"name": "route test renamed", "case_description": "from the chat"})
+    r = decide(a["id"])
+    det = store.get_case(cid)
+    check("update_case via _call_view renames the case", r.status_code == 200 and det.get("name") == "route test renamed",
+          (r.get_data(as_text=True)[:300], det.get("name")))
+    r = c.post(f"/api/cases/{cid}/actions/{a['id']}/undo")
+    check("update_case undo restores the name", store.get_case(cid).get("name") == "route test",
+          (r.get_data(as_text=True)[:300], store.get_case(cid).get("name")))
+
+    a = propose("set_analysis_config", {"min_severity": "high"})
+    r = decide(a["id"])
+    check("set_analysis_config via the config route", r.status_code == 200 and
+          store.get_case(cid).get("min_severity") == "high", (r.get_data(as_text=True)[:300], store.get_case(cid).get("min_severity")))
+    r = c.post(f"/api/cases/{cid}/actions/{a['id']}/undo")
+    check("set_analysis_config undo", r.status_code == 200 and store.get_case(cid).get("min_severity") != "high",
+          (r.get_data(as_text=True)[:200], store.get_case(cid).get("min_severity")))
+
+    a = propose("set_branding", {"customer_name": "ACME", "tlp": "GREEN"})
+    check("set_branding applies", decide(a["id"]).status_code == 200)
+
+    a = propose("create_scope", {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z", "label": "day one"})
+    r = decide(a["id"])
+    check("create_scope applies", r.status_code == 200, r.get_data(as_text=True)[:300])
+    check("scopes read tool sees it", any("day one" in json.dumps(s) for s in
+                                           (actions.run_read_tool(cid, "scopes", {}).get("scopes") or [])),
+          actions.run_read_tool(cid, "scopes", {}))
+    check("create_scope undo", c.post(f"/api/cases/{cid}/actions/{a['id']}/undo").status_code == 200)
+
+    a = propose("add_timeline_event", {"title": "User saw a ransom note", "ts": "2026-01-01T12:00:00Z", "host": "WS-12"})
+    check("add_timeline_event applies", decide(a["id"]).status_code == 200)
+    tl = actions.run_read_tool(cid, "timeline_query", {"text": "ransom"})
+    check("timeline_query finds the event", tl.get("rows") and "ransom" in tl["rows"][0]["title"].lower(), tl)
+    check("add_timeline_event undo", c.post(f"/api/cases/{cid}/actions/{a['id']}/undo").status_code == 200)
+
+    for name in ("case_info", "report_history", "ai_cost", "case_log", "checklist", "identities", "raw_sources"):
+        out = actions.run_read_tool(cid, name, {})
+        check(f"read tool {name} answers", isinstance(out, dict) and (name == "raw_sources" or "error" not in out), out)
+
+    # --- the chat route returns the turn's cards and stores their ids ---------
+    def fake_chat(graph, question, **kw):
+        actions.propose_from_chat(cid, {"action": "set_host_status", "args": {"host": "FS-02", "status": "compromised"},
+                                        "why": "test"})
+        return "Proposed: FS-02 compromised. It waits for your approval."
+    with mock.patch.object(llm_sim, "chat", fake_chat), \
+            mock.patch.object(store, "_configured_fusion_model", return_value=("m", "claude", {})):
+        r = c.post(f"/api/cases/{cid}/chat", json={"question": "FS-02 is compromised"})
+    body = r.get_json() or {}
+    check("chat route answers with the cards", r.status_code == 200 and len(body.get("actions") or []) == 1,
+          r.get_data(as_text=True)[:300])
+    hist = c.get(f"/api/cases/{cid}/chat").get_json()
+    msgs = hist["threads"][0]["messages"]
+    check("chat history keeps the card ids", msgs[-1].get("actions") == [a2["id"] for a2 in body.get("actions") or []],
+          msgs[-1])
+
+    # --- the deep investigation routes: 202, progress, answer + cards in the chat
+    def fake_deep(case_id, question, *, user="system", thread=None, run_id=None, **kw):
+        actions.begin_turn(user, thread)
+        actions.propose_from_chat(case_id, {"action": "set_host_status", "args": {"host": "WS-12", "status": "isolated"}})
+        agents._progress(case_id, run_id, lambda rec: rec.update(status="done", answer="deep answer"))
+        return {"answer": "Deep answer: WS-12 should be isolated (waits for you).", "proposals": actions.turn_proposals()}
+    with mock.patch.object(agents, "deep_investigate", fake_deep):
+        r = c.post(f"/api/cases/{cid}/deep", json={"question": "what happened on WS-12?"})
+        check("deep -> 202 + run id", r.status_code == 202 and r.get_json().get("run_id"), r.get_data(as_text=True)[:200])
+        rid = r.get_json().get("run_id")
+        for _ in range(40):
+            p = c.get(f"/api/cases/{cid}/deep/{rid}").get_json()
+            if p.get("status") == "done":
+                break
+            time.sleep(0.1)
+    check("deep progress reaches done", p.get("status") == "done", p)
+    time.sleep(0.3)
+    msgs = c.get(f"/api/cases/{cid}/chat").get_json()["threads"][0]["messages"]
+    check("deep answer and its card land in the chat", "Deep answer" in msgs[-1]["content"] and len(msgs[-1].get("actions") or []) == 1,
+          msgs[-1])
+    check("deep without a question -> 400", c.post(f"/api/cases/{cid}/deep", json={}).status_code == 400)
+    # --- more cards through the real routes ----------------------------------------
+    a = propose("set_verdict", {"finding_id": "f1", "status": "false_positive"})
+    r = decide(a["id"])
+    check("set_verdict applies (real validate_timeline)", r.status_code == 200, r.get_data(as_text=True)[:300])
+    vals = {v["finding_id"]: v["status"] for v in store.get_case(cid).get("timeline_validations") or []}
+    check("the Timeline verdict is stored", vals.get("f1") == "false_positive", vals)
+    check("set_verdict undo", c.post(f"/api/cases/{cid}/actions/{a['id']}/undo").status_code == 200)
+
+    a = propose("set_verdict_many", {"finding_ids": ["f0", "f1"], "status": "known"})
+    check("set_verdict_many applies", decide(a["id"]).status_code == 200)
+
+    a = propose("run_collection", {"blueprint": "agentic_quick_wins", "hosts": ["WS-12"], "minutes": 5})
+    r = decide(a["id"])
+    back = actions.get_action(store.get_case(cid), a["id"])
+    # The Collection route answers "started" at once and the run fails later on its own (as the
+    # Collection page button does): the card is applied and the run is attached to the case.
+    rid = ((back.get("result") or {}).get("run_ids") or "")
+    check("a collection starts through the Collection route and its run is attached",
+          r.status_code == 200 and back["status"] == "applied" and rid and rid in (store._members_for_case(cid, store.get_case(cid)) or []),
+          (r.status_code, back.get("status"), back.get("result")))
+
+    a = propose("refusion", {})
+    r = decide(a["id"])
+    check("refusion starts (Refusion button route)", r.status_code == 200, r.get_data(as_text=True)[:300])
+    check("refusion is not undoable", a.get("undoable") is False)
+
+    ids = actions.run_read_tool(cid, "identities", {"name": "x"})
+    check("identities read tool with a filter", "error" not in ids, ids)
+    # --- rights: a signed-in session whose user is not on this box may not decide ----
+    a = propose("set_host_status", {"host": "WS-12", "status": "clean"})
+    with c.session_transaction() as sess:
+        sess["uid"] = "nobody-here"
+    check("an unknown user cannot apply a card (403)", decide(a["id"]).status_code == 403)
+    check("nor undo one (403)", c.post(f"/api/cases/{cid}/actions/{a['id']}/undo").status_code == 403)
+    check("nor start a deep investigation (403)",
+          c.post(f"/api/cases/{cid}/deep", json={"question": "q"}).status_code == 403)
+    check("the card is still waiting", actions.get_action(store.get_case(cid), a["id"])["status"] == "pending")
+    with c.session_transaction() as sess:
+        sess.pop("uid", None)
+except Exception:
+    traceback.print_exc()
+    FAIL.append("exception")
+
+print(f"\n{len(FAIL)} FAILED: {FAIL}" if FAIL else "\nALL PASS")
+sys.exit(1 if FAIL else 0)

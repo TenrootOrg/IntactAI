@@ -178,6 +178,9 @@ POLICY = {
     "case.case_actions": READONLY,
     "case.decide_case_action": OPERATOR,
     "case.undo_case_action": OPERATOR,
+    # The lead agent (services/fusion/agents.py): asks like the chat, progress readable like it.
+    "case.deep_investigation": OPERATOR,
+    "case.deep_investigation_progress": READONLY,
     # Destroying a case or its activity log: an Operator may (decided
     # 2026-11-25: Operator = Admin minus the Settings page and users). The
     # audit log still records who did it.

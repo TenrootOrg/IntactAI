@@ -133,7 +133,7 @@
      rendered elements a blank line -- the gaping answer of 2026-10-21. */
   .actcard{margin:6px 0 8px;padding:9px 12px;border:1px solid var(--bd);border-radius:8px;background:var(--panel);max-width:88%;font-size:13px}
   .actcard .ah{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:5px} .actcard .ab{margin-left:auto;font-size:11px;font-weight:500;padding:1px 7px;border-radius:5px;background:rgba(219,109,40,.18);color:var(--high)}
-  .actcard table{width:100%;border-collapse:collapse} .actcard td{padding:2px 0;vertical-align:top} .actcard td.ak{color:var(--muted);width:34%}
+  .actcard table{width:100%;border-collapse:collapse} .actcard td{padding:2px 0;vertical-align:top} .actcard td.ak{color:var(--muted);width:34%} .actcard td{word-break:break-word;white-space:pre-wrap}
   .actcard .aw{color:var(--muted);font-size:12px;margin-top:5px} .actcard .abtn{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap} .actcard .abtn button{font-size:12px;padding:5px 12px}
   .actcard .ast{font-size:12px;color:var(--muted)} .actcard .ast.ok{color:var(--ok)} .actcard .aerr{color:var(--crit);font-size:12px;margin-top:5px}
   .actall{font-size:12px;color:var(--muted);margin:-2px 0 8px;max-width:88%}
@@ -3498,6 +3498,7 @@ function renderChat(id){
     <div class="chat"><div class="msgs" id="msgs"></div><div id="chatasking" class="chatasking"></div>
     <div class="chatbar" data-needs="write"><div class="qwrap"><input id="q" autocomplete="off" placeholder="ask anything about this case — risk, attack path, a host/account/IP, what to do next…"/><div id="qghost" aria-hidden="true"></div></div>
     <button id="askbtn" onclick="ask('${id}')">Ask</button>
+    <button id="deepbtn" class="ghost" data-needs="write" onclick="deepAsk('${id}')" title="The lead agent plans the investigation, sends helper agents to dig into the case and its raw data (one host, a time window, an IP or value), merges what they find and proposes changes as cards. Slower: several model calls.">Deep investigation</button>
     ${SHOW_INVESTIGATE ? `<button id="invbtn" class="ghost" onclick="investigateAsk('${id}')" title="Agentic deep-dive: the model looks up the RAW evidence to answer, grounding every claim (slower — a few model calls)">🔬 Investigate</button>` : ''}</div></div></div>`;
   $('#q').addEventListener('keydown',e=>{if(e.key==='Enter')ask(id);});
   _acInit(id);
@@ -3605,6 +3606,59 @@ function investigateAsk(id){
      done((d.answer||'(no answer)')+(trace?('\n\n---\n_🔧 investigated via: '+trace+(d.truncated?' · step budget reached':'')+'_'):''));
    }).catch(e=>done('⚠️ '+((e&&e.message)||e)));
 }
+// The lead agent (services/fusion/agents.py): POST .../deep starts it, GET
+// .../deep/<run> is its progress -- each helper's goal, status and steps -- drawn
+// into the pending answer until the run ends; then the saved thread (the answer and
+// its cards) replaces the placeholder.
+let _deepPoll=null;
+function _deepProgressMd(p){
+  const hs=(p&&p.helpers)||[];
+  const st={done:'done',failed:'failed',budget:'stopped at its step limit',running:'working',queued:'waiting'};
+  const lines=hs.map((h,i)=>`${i+1}. ${h.goal||'…'} — _${st[h.status]||h.status||'working'}${h.steps?`, ${h.steps} step${h.steps===1?'':'s'}`:''}_`);
+  // statuses (agents.py): queued, planning, "round N", merging, done, failed
+  const s=String((p&&p.status)||'starting'), rn=(/^round (\d+)/.exec(s)||[])[1];
+  const head=rn?`_The lead agent sent ${hs.length} helper${hs.length===1?'':'s'}${rn>1?` (round ${rn})`:''}:_`
+    :(s==='merging'?'_The lead agent is writing the answer…_':'_The lead agent is planning…_');
+  return head+(lines.length?'\n\n'+lines.join('\n'):'');
+}
+function deepAsk(id){
+  if(_asking){ toast('Still answering a question. Ask again once it is done.'); return; }
+  const t0=_chatThread(_chatSel);
+  if(t0 && !t0.can_write){ toast('This conversation is read-only. Ask in My chat.'); return; }
+  const q=$('#q').value.trim(); if(!q){ toast('Type the question for the investigation first.'); return; }
+  $('#q').value='';
+  const thread=_chatSel||_chatMe||null;
+  _asking=true; _pendingQ=q; _askCase=_chatCase=id; _askThread=thread;
+  chatHist.push({role:'user',content:q});
+  chatHist.push({role:'assistant',content:_deepProgressMd(null),pending:true});
+  drawMsgs();
+  const btn=$('#deepbtn'); if(btn){btn.disabled=true; btn.textContent='Investigating…';}
+  const end=(msg)=>{
+    if(_deepPoll){ clearInterval(_deepPoll); _deepPoll=null; }
+    _asking=false; _pendingQ=null; _askCase=null; _askThread=null;
+    const b=$('#deepbtn'); if(b){b.disabled=false; b.textContent='Deep investigation';}
+    if(msg){ const i=chatHist.findIndex(m=>m.pending); if(i>=0) chatHist.splice(i,1,{role:'assistant',content:msg}); drawMsgs(); return; }
+    loadAiCost(id);
+    api('/api/cases/'+id+'/chat').then(d=>{ if(_chatCase===id) _chatAdopt(d,false); }).catch(()=>{});
+  };
+  fetch('/api/cases/'+id+'/deep',{method:'POST',headers:{'Content-Type':'application/json'},
+                                  body:JSON.stringify(thread&&thread!==_chatMe?{question:q,thread}:{question:q})})
+    .then(r=>r.json().then(d=>{ if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d; }))
+    .then(d=>{
+      let polls=0;                     // counted, not timed: no duration from the viewer's clock
+      const rid=d.run_id;
+      _deepPoll=setInterval(()=>{
+        // The server always ends a run (done / failed); this is for a backend restart mid-run.
+        if(++polls>720){ end('⚠️ No answer after about 30 minutes. The investigation may have stopped (a backend restart?) — ask again.'); return; }
+        api('/api/cases/'+id+'/deep/'+encodeURIComponent(rid)).then(p=>{
+          if(_chatCase===id){ const i=chatHist.findIndex(m=>m.pending);
+            if(i>=0){ chatHist[i].content=_deepProgressMd(p); drawMsgs(true); } }
+          if(p && (p.status==='done'||p.status==='failed'||p.status==='error')) end();
+        }).catch(()=>{});
+      }, 2500);
+    })
+    .catch(e=>end('⚠️ The investigation did not start: '+e.message));
+}
 function clearChat(id){
   const t=_chatThread(_chatSel)||{}, mine=_chatSel===_chatMe;
   if(!confirm(mine?'Clear your conversation?':`Clear ${t.label||_chatSel}'s conversation? It is gone for everyone.`))return;
@@ -3666,7 +3720,7 @@ function _actState(a){
   const by=a.decided_by?` by ${esc(a.decided_by)}`:'';
   if(_actBusy[a.id]) return '<span class="ast">Working…</span>';
   if(a.status==='applied') return `<span class="ast ok">Applied${by}${a.applied_by_typing?' (typed confirm)':''}</span>`
-    + (/^run_/.test(a.action)?'':` <button class="ghost" data-needs="write" onclick="actUndo('${jsa(a.id)}')">Undo</button>`);
+    + (a.undoable===false||/^run_/.test(a.action)?'':` <button class="ghost" data-needs="write" onclick="actUndo('${jsa(a.id)}')">Undo</button>`);
   if(a.status==='rejected') return `<span class="ast">Rejected${by}, nothing changed</span>`;
   if(a.status==='undone') return `<span class="ast">Undone by ${esc(a.undone_by||'')}</span>`;
   if(a.status==='applying'||a.status==='undoing') return '<span class="ast">Working…</span>';
@@ -3675,7 +3729,7 @@ function _actState(a){
        + `<button class="ghost" data-needs="write" onclick="actDecide('${jsa(a.id)}','reject')">Reject</button>`;
 }
 function _actCard(a){
-  const kind=/^run_/.test(a.action)?(a.action==='run_hunt'?'Hunt':'Collect'):'Change';
+  const kind={hunt:'Hunt',collect:'Collect'}[a.kind]||(/^run_/.test(a.action)?(a.action==='run_hunt'?'Hunt':'Collect'):'Change');
   const rows=(a.preview||[]).map(r=>`<tr><td class="ak">${esc(r.label)}</td><td>${r.before?esc(r.before)+' → ':''}${esc(r.after)}</td></tr>`).join('');
   const fu=_actFollow[a.id]||[];
   const follow=fu.length?`<div class="aw">Logged on to from this host after its first finding, not marked: <b>${fu.map(h=>esc(h.label)).join(', ')}</b>
@@ -3688,7 +3742,8 @@ function _actCard(a){
 function _actCards(ids){
   const list=(ids||[]).map(i=>_acts[i]).filter(Boolean);
   if(!list.length) return '';
-  const open=list.filter(a=>a.status==='pending'&&!_actBusy[a.id]);
+  // A collection or hunt is approved on its own card, never in a batch: Apply all is for changes.
+  const open=list.filter(a=>a.status==='pending'&&!_actBusy[a.id]&&a.kind!=='collect'&&a.kind!=='hunt'&&!/^run_/.test(a.action));
   return list.map(_actCard).join('') + (open.length>1&&_actCanWrite()
     ? `<div class="actall"><span class="elink" data-needs="write" onclick="actApplyAll('${jsa(open[0].id)}')">Apply all (${open.length})</span></div>`:'');
 }
@@ -3705,7 +3760,7 @@ function actDecide(aid, decision){
   return _actPost(aid,'decide',{decision}).then(a=>{
     if(!a) return;
     toast(decision==='apply'
-      ? (/^run_/.test(a.action)?'Started. Its results are attached to this case and re-analysed when they land.'
+      ? (a.kind==='collect'||a.kind==='hunt'||/^run_/.test(a.action)?'Started. Its results are attached to this case and re-analysed when they land.'
                                :'Applied. The case is re-analysed with it; Undo puts it back.')
       : 'Rejected. Nothing was changed.');
   }).catch(e=>{ toast('Not applied: '+e.message); loadActs(_chatCase); });
@@ -3717,7 +3772,8 @@ function actUndo(aid){
 // The open cards of the answer that holds `aid` (ids stay out of the onclick attribute).
 async function actApplyAll(aid0){
   const msg=chatHist.find(m=>(m.actions||[]).includes(aid0));
-  const ids=((msg&&msg.actions)||[]).filter(i=>_acts[i]&&_acts[i].status==='pending');
+  const ids=((msg&&msg.actions)||[]).filter(i=>{ const a=_acts[i];
+    return a&&a.status==='pending'&&a.kind!=='collect'&&a.kind!=='hunt'&&!/^run_/.test(a.action); });
   for(const aid of ids){                        // one at a time: each re-analyses the case
     try{ await _actPost(aid,'decide',{decision:'apply'}); }
     catch(e){ toast('Stopped: '+e.message); loadActs(_chatCase); return; }

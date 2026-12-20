@@ -7600,12 +7600,13 @@ def _exchange(question, answer, user, asked_at=None, actions=None) -> list:
     return [{"role": "user", "content": question, "author": user, "ts": asked_at or _now_iso()}, reply]
 
 
-def append_chat_exchange(case_id, question, answer, user="system", thread=None):
+def append_chat_exchange(case_id, question, answer, user="system", thread=None, actions=None):
     """Persist a Q&A produced OUTSIDE llm_sim.chat (e.g. an agentic investigation)
     into the same capped thread, so it survives reloads like any chat turn and
-    gives later chat turns the context. Same atomic append + cap as chat()."""
+    gives later chat turns the context. Same atomic append + cap as chat().
+    `actions`: the ids of the cards it proposed (fusion/actions.py)."""
     _ws().mutate_run_details(case_id, lambda details: _append_to_thread(
-        details, str(thread or user), _exchange(question, answer, user)))
+        details, str(thread or user), _exchange(question, answer, user, actions=actions)))
 
 
 def get_chat(case_id) -> dict:

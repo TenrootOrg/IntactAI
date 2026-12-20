@@ -1162,6 +1162,61 @@ def investigate_case(case_id):
     return jsonify({"case_id": case_id, "question": q, **res})
 
 
+def _deep_run(case_id, rid, q, me, thread):
+    """The lead agent's run (services/fusion/agents.py), off the request: its answer and
+    the cards it proposed land in the asker's chat thread like any chat turn."""
+    from services.fusion import agents
+    try:
+        res = agents.deep_investigate(case_id, q, user=me, thread=thread, run_id=rid)
+    except Exception as e:                                  # noqa: BLE001 -- said in the chat, not lost
+        res = {"error": f"{type(e).__name__}: {e}"[:300]}
+    if res.get("error"):
+        # a terminal status whatever failed, or the page polls for ever (review 2026-12-20)
+        agents._progress(case_id, rid, lambda rec: rec.update(status="failed", error=str(res["error"])[:300]))
+    answer = res.get("answer") or ("⚠️ The investigation did not finish: " + str(res.get("error") or "no answer"))
+    try:
+        store.append_chat_exchange(case_id, q, answer, user=me, thread=thread,
+                                   actions=[a["id"] for a in (res.get("proposals") or []) if a.get("id")])
+    except Exception:                                       # noqa: BLE001
+        pass
+
+
+@case_bp.route("/api/cases/<case_id>/deep", methods=["POST"])
+def deep_investigation(case_id):
+    """{question, thread?}: the lead agent plans, sends helper agents to dig (case data
+    and raw data narrowly: a host, a window, a value), merges, and proposes changes as
+    cards. 202 + {run_id}; GET .../deep/<run_id> is its live progress."""
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    b = request.get_json(silent=True) or {}
+    q = (b.get("question") or "").strip()
+    if not q:
+        return jsonify({"error": "question required"}), 400
+    me, may_ask, may_take_over = _chat_rights(det)
+    thread = str(b.get("thread") or me)
+    if thread == store.EARLIER_CHAT or not may_ask or (thread != me and not may_take_over):
+        return jsonify({"error": "ask in your own chat"}), 403
+    from services.fusion import agents
+    rid = agents.new_run_id() if hasattr(agents, "new_run_id") else "deep:" + __import__("uuid").uuid4().hex[:12]
+    import threading as _th
+    _th.Thread(target=_deep_run, args=(case_id, rid, q, me, thread), daemon=True,
+               name=f"deep-{case_id}").start()
+    return jsonify({"case_id": case_id, "run_id": rid, "status": "started"}), 202
+
+
+@case_bp.route("/api/cases/<case_id>/deep/<run_id>", methods=["GET"])
+def deep_investigation_progress(case_id, run_id):
+    """The lead agent's live progress: its helpers, each one's goal, status and steps."""
+    from services.fusion import agents
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    p = agents.get_progress(det, run_id)
+    return (jsonify({"case_id": case_id, "run_id": run_id, **p}) if p
+            else (jsonify({"case_id": case_id, "run_id": run_id, "status": "starting"}), 200))
+
+
 @case_bp.route("/api/cases/<case_id>/findings/<finding_id>/evidence", methods=["GET"])
 def finding_evidence(case_id, finding_id):
     """Drill from a finding to the RAW rows its evidence locators point at — the

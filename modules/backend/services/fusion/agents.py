@@ -1,0 +1,433 @@
+"""Lead agent for the Case Analysis chat: one question, several narrow investigators.
+
+A lead (master) model call plans the investigation and dispatches up to 4 helper
+agents IN PARALLEL, each with a narrow brief (goal, tools, optional hosts / time
+window / values). Each helper runs investigate.py's bounded tool protocol over only
+the tools it was given and returns a short structured result. The lead merges the
+results into one grounded answer, may propose changes (cards the analyst applies,
+actions.propose_from_chat), and may send ONE more round of helpers for a gap.
+
+Why helpers and not one long loop: a broad case question ("how did they get in, and
+where did they go?") needs several unrelated lookups; one 6-step loop runs out of
+steps on the first thread, and a single context mixing every result loses the
+relations. Narrow briefs keep each helper's prompt small and its tool calls precise.
+
+Everything is bounded: helpers <= max_helpers per round, steps <= max_steps per
+helper, rounds <= max_rounds. Every model call goes through llm_sim._real_llm, so the
+case AI budget, injection guard, password hiding and usage metrics apply per call.
+"""
+import contextvars
+import importlib
+import json
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+from . import actions, investigate, llm_sim, store
+
+DEEP_RUNS_CAP = 10
+_EXTRA_TOOL_MODULES = ("rawdata", "actions_case", "actions_timeline", "actions_identity")
+_DEFAULT_TOOLS = ["list_findings", "search", "evidence", "pivot"]
+_PURPOSE = "deep investigation"
+# The mask's pseudonym counter and propose_from_chat's per-turn cap are check-then-act:
+# parallel helpers would race them (two originals on one pseudonym, a 4th proposal).
+_MASK_LOCK = threading.Lock()
+_PROPOSE_LOCK = threading.Lock()
+
+_INV_TOOLS = {
+    "list_findings": '{"limit":N} -> the case findings, most severe first {total_findings,shown,findings:[{id,title,severity,hosts,ts}]}',
+    "search": '{"query":"words"} -> findings ranked by relevance',
+    "evidence": '{"finding_id":"<id>"} -> the raw rows behind a finding; total_rows is the real count',
+    "pivot": '{"value":"<account|host|process|ip>","window":{"start":"ISO","end":"ISO"}} -> raw events mentioning the value',
+    "clusters": '{} -> suspicious (host group, time window) hotspots, the phases on the page',
+    "logs": '{"query":"<ip|account|host|hash|words>","window":{...}} -> rows of attached log exports and incident notes',
+}
+
+
+def tools() -> dict:
+    """{name: (fn(case_id, args) -> dict, description)}, assembled per call: the
+    read/raw/case modules are written separately and may be absent on a box."""
+    reg = {n: ((lambda cid, a, n=n: investigate._safe_tool(cid, n, a)), desc) for n, desc in _INV_TOOLS.items()}
+    reg["blueprints"] = ((lambda cid, a: actions.list_blueprints()),
+                         "{} -> collection blueprints and how many of their artifacts reach the case")
+    for name in _EXTRA_TOOL_MODULES:
+        try:
+            mod = importlib.import_module(f"{__package__}.{name}")
+        except Exception:                                  # noqa: BLE001 -- not on this box yet
+            continue
+        for tname, spec in (getattr(mod, "READ_TOOLS", None) or {}).items():
+            if isinstance(spec, tuple) and len(spec) == 2 and callable(spec[0]):
+                reg.setdefault(tname, spec)                # the graph tools keep their names
+    # every area's proposable actions (registry), not the six base ones (review 2026-12-20)
+    sigs = "; ".join(f"{n} {s}" for n, s in actions.registry()[1].items())
+    reg["propose"] = ((lambda cid, a: _propose(cid, a)),
+                      '{"action":"<name>","args":{...},"why":"<evidence, one line>"} -> a change card '
+                      f"the analyst applies or rejects (NOT done). Actions: {sigs}")
+    return reg
+
+
+def _propose(case_id, args):
+    with _PROPOSE_LOCK:
+        return actions.propose_from_chat(case_id, args)
+
+
+def _call(reg, case_id, name, args):
+    """A tool from another module may raise: the helper gets an error it can recover from."""
+    try:
+        return reg[name][0](case_id, args if isinstance(args, dict) else {})
+    except Exception as e:                                 # noqa: BLE001
+        return {"error": f"tool '{name}' failed: {type(e).__name__}: {e}"}
+
+
+# --- prompts ------------------------------------------------------------------------
+
+_RULES = (
+    "HARD RULES: ground every claim in tool results; label each point FACT (a tool showed "
+    "it) or INFERENCE (your reasoning); never invent a host, account, hash, IP or time. "
+    "Prefer NARROW raw queries (one host, a short time window, one value) over wide ones: "
+    "the raw data is large. Propose a collection (collect_artifact / run_collection / "
+    "run_hunt) only when the data the question needs is genuinely missing from the case.")
+
+LEAD_PLAN_SYSTEM = (
+    "You are the LEAD investigator of a DFIR case. You do not look at data yourself: you "
+    "split the analyst's question into 1-{n} narrow, independent lines of inquiry and give "
+    "each to a helper agent that runs in parallel with only the tools you assign it.\n"
+    + _RULES + "\n\nTools you can assign:\n{tools}\n\n"
+    "Reply with EXACTLY ONE JSON object, nothing else:\n"
+    '{{"helpers":[{{"goal":"<one narrow question>","tools":["<tool>",...],'
+    '"focus":{{"hosts":[],"start":"<ISO or empty>","end":"<ISO or empty>","values":[]}}}}]}}\n'
+    "Give a helper only the tools its goal needs. Use as few helpers as the question needs; "
+    "a simple question is one helper. Fill focus only with hosts/values/times the question "
+    "or the analyst context names. Give `propose` only to a helper whose goal is to "
+    "check whether a change the analyst stated (or the evidence plainly shows) should be "
+    "made.")
+
+HELPER_SYSTEM = (
+    "You are a helper investigator on a DFIR case with ONE narrow goal. Pull what you need "
+    "with your tools and stop as soon as the goal is answered.\n" + _RULES + "\n\n"
+    "Your tools (no others exist for you):\n{tools}\n\n"
+    "Respond with EXACTLY ONE JSON object, nothing else:\n"
+    '  to use a tool -> {{"tool":"<name>","args":{{...}}}}\n'
+    '  when finished -> {{"final":{{"found":"<what the tools showed, FACT/INFERENCE>",'
+    '"evidence":["<finding id / time / host / row you saw>"],"unknown":"<what is still not known>"}}}}\n'
+    "You have at most {steps} tool calls. When `shown` is less than the total you are reading "
+    "a sample: say so, never report the sample as the count.")
+
+LEAD_MERGE_SYSTEM = (
+    "You are the LEAD investigator of a DFIR case. Your helpers investigated the analyst's "
+    "question; their results are below. Write the answer for the analyst.\n" + _RULES + "\n\n"
+    "Reply with ONE of:\n"
+    "  the ANSWER in markdown: lead with the direct answer, then the supporting facts with "
+    "times and hosts, FACT vs INFERENCE, confidence (HIGH/MODERATE/LOW), what is still "
+    "unknown. Do not name tools, helpers or internal ids. If changes were proposed, say what "
+    "was proposed and that it waits for the analyst to apply it -- never that it is done.\n"
+    '  {{"propose":[{{"action":"<name>","args":{{...}},"why":"<evidence>"}}]}} -- changes the '
+    "results plainly support or the analyst stated, as cards for the analyst (at most 3; you "
+    "will then be asked for the answer). Actions: {sigs}\n"
+    "{more}")
+
+_MORE_ROUND = ('  {{"helpers":[...same shape as the plan...]}} -- ONE more round, only if a gap '
+               "decisive for the question remains and a narrow lookup could close it.\n"
+               "Tools for a new round:\n{tools}")
+_NO_MORE = "No more helper rounds are available: answer from what the helpers found."
+
+
+# --- progress ------------------------------------------------------------------------
+
+def _progress(case_id, rid, fn):
+    """Mutate this run's live record (details["deep_runs"][rid]); the last DEEP_RUNS_CAP kept."""
+    def _m(details):
+        runs = dict(details.get("deep_runs") or {}) if isinstance(details.get("deep_runs"), dict) else {}
+        rec = dict(runs.pop(rid, None) or {})
+        fn(rec)
+        rec["updated_at"] = store._now_iso()
+        runs[rid] = rec                                    # re-inserted: newest last
+        # Trim finished runs first: evicting a LIVE one left its page polling "starting"
+        # for ever (review 2026-12-20).
+        items = list(runs.items())
+        while len(items) > DEEP_RUNS_CAP:
+            old = next((i for i, (_k, r) in enumerate(items) if r.get("status") in ("done", "failed")), 0)
+            items.pop(old)
+        details["deep_runs"] = dict(items)
+    try:
+        store._ws().mutate_run_details(case_id, _m)
+    except Exception:                                      # noqa: BLE001 -- progress never fails the run
+        pass
+
+
+def get_progress(d, run_id):
+    """The live record of one deep run on case row `d`, or None."""
+    runs = (d or {}).get("deep_runs")
+    return runs.get(run_id) if isinstance(runs, dict) else None
+
+
+# --- helpers ---------------------------------------------------------------------------
+
+def _plan(raw, reg, max_helpers):
+    """Validated briefs from the lead's JSON ([] when unusable: the caller then sends one
+    broad helper, so a malformed reply still investigates instead of failing the run)."""
+    obj = investigate._parse(raw) if raw else None
+    hs = obj.get("helpers") if isinstance(obj, dict) else None
+    out = []
+    for h in (hs if isinstance(hs, list) else [])[:max_helpers]:
+        if not isinstance(h, dict) or not str(h.get("goal") or "").strip():
+            continue
+        ts = [t for t in (h.get("tools") or []) if isinstance(t, str) and t in reg] or list(_DEFAULT_TOOLS)
+        f = h.get("focus") if isinstance(h.get("focus"), dict) else {}
+        focus = {"hosts": [str(x) for x in (f.get("hosts") or [])][:10] if isinstance(f.get("hosts"), list) else [],
+                 "start": str(f.get("start") or ""), "end": str(f.get("end") or ""),
+                 "values": [str(x) for x in (f.get("values") or [])][:10] if isinstance(f.get("values"), list) else []}
+        out.append({"goal": str(h["goal"]).strip()[:400], "tools": list(dict.fromkeys(ts)), "focus": focus})
+    return out
+
+
+def _result_text(fin):
+    if isinstance(fin, dict):
+        ev = fin.get("evidence") or []
+        ev = "; ".join(str(x) for x in ev) if isinstance(ev, list) else str(ev)
+        return (f"FOUND: {fin.get('found') or ''}\nEVIDENCE: {ev}\nUNKNOWN: {fin.get('unknown') or ''}")[:4000]
+    return str(fin or "")[:4000]
+
+
+def _helper(case_id, brief, reg, mask, legend, max_steps, on_step):
+    """One helper's bounded loop. Returns {goal, tools, steps, result, status, masked}.
+    `masked` is the result in the model's (pseudonym) space, for the merge prompt."""
+    allowed = [t for t in brief["tools"] if t in reg]
+    system = legend + HELPER_SYSTEM.format(
+        tools="\n".join(f"  {t}({reg[t][1]})" for t in allowed), steps=max_steps)
+    f = brief["focus"]
+    focus = "; ".join(x for x in (
+        f"hosts: {', '.join(f['hosts'])}" if f["hosts"] else "",
+        f"window: {f['start'] or '…'} to {f['end'] or '…'}" if (f["start"] or f["end"]) else "",
+        f"values: {', '.join(f['values'])}" if f["values"] else "") if x)
+    with _MASK_LOCK:
+        convo = [llm_sim._apply_mask(f"GOAL: {brief['goal']}\nFOCUS: {focus or 'none given'}\n\nBegin.", mask)]
+    steps, status, nudged = [], "done", False
+
+    def ask():
+        return llm_sim._real_llm(system, "\n\n".join(convo), run_id=case_id, purpose=_PURPOSE)
+
+    def finish(fin, st):
+        txt = _result_text(fin)
+        with _MASK_LOCK:
+            real = llm_sim._revert_mask(txt, mask)
+        return {"goal": brief["goal"], "tools": allowed, "steps": steps, "result": real,
+                "status": st, "masked": txt}
+
+    try:
+        for _ in range(max_steps):
+            obj = investigate._parse(ask())
+            if not isinstance(obj, dict):
+                convo.append("(your last message was not valid JSON -- respond with ONE JSON object only)")
+                continue
+            if "final" in obj:
+                if not steps and not nudged:               # answered from memory: look first (investigate A1)
+                    nudged = True
+                    convo.append("You have called no tool yet -- you have seen no evidence. Call a tool first.")
+                    continue
+                return finish(obj["final"], "done")
+            tool, targs = obj.get("tool"), obj.get("args") if isinstance(obj.get("args"), dict) else {}
+            with _MASK_LOCK:
+                real_args = investigate._revert_obj(targs, mask)
+            if tool not in allowed:                       # validated against THIS brief, not the registry
+                res = {"error": f"tool '{tool}' is not assigned to you; use one of: {', '.join(allowed)}"}
+            else:
+                res = _call(reg, case_id, tool, real_args)
+            steps.append({"tool": str(tool), "args": real_args})
+            on_step(len(steps))
+            txt = json.dumps(llm_sim._with_decoded(res), default=str)[:investigate._MAX_TOOL_RESULT_CHARS * 2]
+            with _MASK_LOCK:
+                investigate._enrich_mask_from_result(mask, res)
+                txt = llm_sim._apply_mask(txt, mask) if mask else txt
+            convo.append(json.dumps({"tool": tool, "args": targs}))
+            convo.append(f"TOOL[{tool}] RESULT:\n{txt}")
+        status = "budget"                                  # out of steps: answer from what was gathered
+        convo.append('Step budget reached. Give your {"final":{...}} now from what the tools showed.')
+        obj = investigate._parse(ask())
+        fin = obj.get("final") if isinstance(obj, dict) else None
+        return finish(fin or {"found": "", "unknown": "the step budget ran out before a conclusion"}, status)
+    except Exception as e:                                 # noqa: BLE001 -- this helper's failure, not the run's
+        code = llm_sim._classify_llm_error(e)
+        why = llm_sim.llm_error_message(code) if code != "llm_error" else f"{type(e).__name__}: {e}"[:300]
+        return finish(f"failed: {why}", "budget" if code == "case_budget" else "failed")
+
+
+def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset):
+    """Run `briefs` in parallel threads; progress slots offset..offset+n-1."""
+    def on_step(i):
+        def step(n):
+            _progress(case_id, rid, lambda r: r["helpers"][i].update(steps=n))
+        return step
+
+    def run(i, b):
+        out = _helper(case_id, b, reg, mask, legend, max_steps, on_step(i))
+
+        def _done(r):
+            r["helpers"][i].update(status=out["status"], steps=len(out["steps"]))
+        _progress(case_id, rid, _done)
+        store.log_case_event(case_id, "Deep investigation · helper finished",
+                             "info" if out["status"] == "done" else "warning",
+                             f"helper {i + 1}: {out['status']}, {len(out['steps'])} tool call(s)")
+        return out
+
+    _progress(case_id, rid, lambda r: r.setdefault("helpers", []).extend(
+        {"goal": llm_sim._revert_mask(b["goal"], mask), "status": "running", "steps": 0} for b in briefs))
+    # contextvars are per thread: copy the turn (actions.begin_turn) into each helper
+    # so its `propose` lands in this answer's cards; the proposals list is shared.
+    with ThreadPoolExecutor(max_workers=max(1, len(briefs))) as ex:
+        futs = [ex.submit(contextvars.copy_context().run, run, offset + i, b) for i, b in enumerate(briefs)]
+        return [f.result() for f in futs]
+
+
+# --- the lead --------------------------------------------------------------------------
+
+def _context_text(case_id, d):
+    """The analyst's own decisions (verdicts, host marks, manual events): the lead plans around them."""
+    try:
+        ctx = llm_sim.analyst_context(d.get("dispositions") or None, d.get("timeline_validations") or None,
+                                      d.get("manual_timeline_events") or None, store.view_graph(case_id, d),
+                                      d.get("disposition_checklist") or None)
+    except Exception:                                      # noqa: BLE001 -- a help, never a blocker
+        return ""
+    return ("ANALYST CONTEXT (the analyst's own decisions -- take them as given):\n"
+            + json.dumps(ctx, default=str)[:8000] + "\n\n") if ctx else ""
+
+
+def _json_reply(raw):
+    """The reply as a JSON object when the WHOLE reply is one (fenced or not), else None:
+    a markdown answer is the answer, never parsed for braces inside it."""
+    t = (raw or "").strip()
+    if t.startswith("```"):
+        t = t.strip("`").split("\n", 1)[-1] if "\n" in t else t.strip("`")
+        t = t.rsplit("```", 1)[0].strip()
+    obj = investigate._parse(t) if t.startswith("{") else None
+    return obj if isinstance(obj, dict) else None
+
+
+def _merge(case_id, convo, reg, mask, legend, hunt, tool_list, max_helpers, more, state):
+    """One merge step: (answer, None), or (None, briefs) for one more round. The lead
+    may put proposals on cards once per run, then is asked for the answer."""
+    # every area's proposable actions (registry), not the six base ones (review 2026-12-20)
+    sigs = "; ".join(f"{n} {s}" for n, s in actions.registry()[1].items())
+    for _ in range(4):                                     # propose + answer + two repairs, at most
+        system = LEAD_MERGE_SYSTEM.format(sigs=sigs, more=_MORE_ROUND.format(tools=tool_list) if more else _NO_MORE)
+        raw = llm_sim._real_llm(legend + system + hunt, convo, run_id=case_id, purpose=_PURPOSE) or ""
+        obj = _json_reply(raw)
+        if obj is None:
+            return raw.strip(), None
+        if more and obj.get("helpers"):
+            briefs = _plan(json.dumps(obj), reg, max_helpers)
+            if briefs:
+                return None, briefs
+        if isinstance(obj.get("propose"), list) and not state["proposed"]:
+            state["proposed"] = True
+            outs = []
+            for p in obj["propose"][:actions.MAX_PROPOSALS_PER_TURN]:
+                with _MASK_LOCK:
+                    p = investigate._revert_obj(p, mask)
+                outs.append(_propose(case_id, p))
+            res = json.dumps(outs, default=str)
+            with _MASK_LOCK:
+                res = llm_sim._apply_mask(res, mask) if mask else res
+            convo += f"\n\nPROPOSAL RESULTS: {res}\n\nNow write the answer in markdown."
+            continue
+        if isinstance(obj.get("answer"), str):
+            return obj["answer"], None
+        more = False                                       # asked for a round it cannot have: answer now
+        convo += "\n\n" + _NO_MORE + " Write the answer in markdown now."
+    return "", None
+
+
+def _err(msg, code):
+    return {"error": msg, "reason": code, "answer": msg, "plan": [], "helpers": [], "proposals": [], "rounds": 0}
+
+
+def deep_investigate(case_id, question, *, user="system", thread=None, run_id=None,
+                     max_helpers=4, max_steps=6, max_rounds=2):
+    """Plan -> parallel helpers -> merge (-> at most one more round). See module doc."""
+    rid = run_id or new_run_id()
+    max_helpers, max_steps, max_rounds = max(1, min(int(max_helpers), 4)), max(1, int(max_steps)), max(1, min(int(max_rounds), 2))
+    d = store.get_case(case_id)
+    if not d:
+        return _err("case not found", "not_found")
+    actions.begin_turn(user, str(thread or user))     # proposals become this chat turn's cards
+    _progress(case_id, rid, lambda r: r.update(status="planning", started_at=r.get("started_at") or store._now_iso(),
+                                               question=str(question or "")[:500], helpers=r.get("helpers") or []))
+    store.log_case_event(case_id, "Deep investigation · started", "info", f"{len(question or '')} chars")
+
+    def fail(code):
+        msg = llm_sim.llm_error_message(code)
+        _progress(case_id, rid, lambda r: r.update(status="failed", answer=msg))
+        store.log_case_event(case_id, "Deep investigation · failed", "error", code)
+        return _err(msg, code)
+
+    if not (llm_sim._use_real() or llm_sim._llm_available()):
+        return fail(llm_sim._llm_unavailable_reason() or "missing_key")
+    mask = investigate._mask_for_case(d, store.load_graph(case_id), case_id)
+    legend = llm_sim._MASK_IDENTITY_LEGEND if mask else ""
+    from . import case_mode as _mode
+    hunt = ("\n\n" + _mode.HUNT_RULE) if _mode.of(d) == _mode.HUNT else ""
+    reg = tools()
+    tool_list = "\n".join(f"  {n}: {desc}" for n, desc in reg.items())
+    head = llm_sim._apply_mask(f"CASE: {case_id}\nQUESTION: {question}\n\n{_context_text(case_id, d)}", mask)
+
+    try:
+        raw = llm_sim._real_llm(legend + LEAD_PLAN_SYSTEM.format(n=max_helpers, tools=tool_list) + hunt,
+                                head + "Plan the investigation.", run_id=case_id, purpose=_PURPOSE)
+    except Exception as e:                                 # noqa: BLE001
+        return fail(llm_sim._classify_llm_error(e))
+    briefs = _plan(raw, reg, max_helpers) or [{"goal": str(question)[:400], "tools": list(_DEFAULT_TOOLS),
+                                               "focus": {"hosts": [], "start": "", "end": "", "values": []}}]
+    plan, results, rounds, state = [], [], 0, {"proposed": False}
+    while True:
+        rounds += 1
+        plan += briefs
+        _progress(case_id, rid, lambda r, n=rounds: r.update(status=f"round {n}"))
+        store.log_case_event(case_id, "Deep investigation · round", "info", f"round {rounds}: {len(briefs)} helper(s)")
+        results += _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, len(results))
+        _progress(case_id, rid, lambda r: r.update(status="merging"))
+        convo = head + "HELPER RESULTS:\n" + "\n\n".join(
+            f"[{i + 1}] goal: {r['goal']} (status: {r['status']})\n{r['masked']}" for i, r in enumerate(results))
+        try:
+            answer, briefs = _merge(case_id, convo, reg, mask, legend, hunt, tool_list,
+                                    max_helpers, rounds < max_rounds, state)
+        except Exception as e:                             # noqa: BLE001
+            return fail(llm_sim._classify_llm_error(e))
+        if answer is not None:
+            break
+    if not answer.strip():
+        answer = "The investigation finished without a written answer. What the helpers found:\n\n" + \
+                 "\n\n".join(f"- {r['goal']}: {r['masked']}" for r in results)
+    with _MASK_LOCK:
+        answer = llm_sim._revert_mask(answer, mask)
+    props = actions.turn_proposals()
+    out = {"answer": answer, "plan": investigate._revert_obj(plan, mask),
+           "helpers": [{k: r[k] for k in ("goal", "tools", "steps", "result", "status")} for r in results],
+           "proposals": props, "rounds": rounds}
+    for h in out["helpers"]:
+        h["goal"] = llm_sim._revert_mask(h["goal"], mask)
+    _progress(case_id, rid, lambda r: r.update(status="done", answer=answer, proposals=[p.get("id") for p in props]))
+    store.log_case_event(case_id, "Deep investigation · finished", "ok",
+                         f"{rounds} round(s), {len(results)} helper(s), {len(props)} proposal(s)")
+    return out
+
+
+def new_run_id() -> str:
+    return "deep:" + uuid.uuid4().hex[:12]
+
+
+def start_deep_investigation(case_id, question, user="system", thread=None) -> str:
+    """Launch deep_investigate in a daemon thread; the route answers 202 with the id
+    and the page polls get_progress."""
+    rid = new_run_id()
+    _progress(case_id, rid, lambda r: r.update(status="queued", started_at=store._now_iso(),
+                                               question=str(question or "")[:500], helpers=[]))
+
+    def _run():
+        try:
+            deep_investigate(case_id, question, user=user, thread=thread, run_id=rid)
+        except Exception as e:                             # noqa: BLE001 -- a thread has no caller to raise to
+            _progress(case_id, rid, lambda r: r.update(status="failed", answer=f"failed: {type(e).__name__}"))
+            store.log_case_event(case_id, "Deep investigation · failed", "error", type(e).__name__)
+    threading.Thread(target=_run, daemon=True, name=f"deep-{rid}").start()
+    return rid

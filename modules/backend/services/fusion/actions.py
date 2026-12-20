@@ -30,6 +30,11 @@ FOLLOW_UP_MAX = 5                 # hosts proposed for a check after one is mark
 COMPROMISED = ("compromised", "isolated")
 
 _PENDING, _APPLIED, _REJECTED, _UNDONE = "pending", "applied", "rejected", "undone"
+# What cannot be put back (each one's revert says why): the card offers no Undo for them.
+NO_UNDO = frozenset({"run_collection", "run_hunt", "collect_artifact", "refusion", "rescan_llm",
+                     "regenerate_report", "mark_seen", "delete_scope"})
+# Collections and hunts: their card says so (the UI's badge).
+COLLECTS = frozenset({"run_collection", "run_hunt", "collect_artifact"})
 
 
 class ActionError(ValueError):
@@ -376,14 +381,46 @@ def _prep_hunt(case_id, d, g, a):
              ("Results", "", "attached to this case as they arrive, re-analysed when the hunt ends")], {})
 
 
-def _call_view(view, body) -> dict:
-    """Run a route function with `body`, as the signed-in analyst: its own checks apply."""
-    from flask import current_app, session
+def _may_call(endpoint, method) -> None:
+    """The analyst's role against the wrapped route's own rule (access_policy): the
+    before_request gate does not run for a view called in-process. Deciding a card needs
+    Operator; a route that needs more -- Admin, a password typed again -- must not be
+    reachable through a card by a lower role (review 2026-12-20)."""
+    if not endpoint:
+        return
+    from flask import has_request_context, session
+    if not has_request_context():
+        return
+    from services import access_policy, case_access, users
+    row = case_access.caller_row(session)
+    if row is None:                                      # the box itself (loopback, no session)
+        return
+    rule = access_policy.rule_for(endpoint, method)
+    if rule.step_up:
+        raise ActionError("this needs your password again: do it on its page")
+    if users.rank(row.get("role")) < users.rank(rule.role):
+        raise ActionError(f"your role cannot do this ({endpoint} needs {rule.role})")
+
+
+def _call_view(view, body, case_id=None, endpoint=None, method="POST") -> dict:
+    """Run a route function with `body`, as the signed-in analyst: its own checks apply.
+    `case_id`: the case the card belongs to, as the active case (g.case_id, what the app
+    reads off X-Case-Id): the run a collection or hunt starts is tagged to it, not to
+    whatever case another tab made active -- attach_runs refuses a run of another case."""
+    from flask import current_app, g, session
+    _may_call(endpoint, method)
     outer = dict(session)
     with current_app.test_request_context(json=body):
         from flask import session as inner
         inner.update(outer)
-        resp = view()
+        before = getattr(g, "case_id", None)
+        if case_id:
+            g.case_id = case_id
+        try:
+            resp = view()
+        finally:
+            if case_id:
+                g.case_id = before
     resp, code = (resp if isinstance(resp, tuple) else (resp, getattr(resp, "status_code", 200)))[:2]
     data = resp.get_json(silent=True) if hasattr(resp, "get_json") else None
     if code >= 400 or not isinstance(data, dict) or data.get("error"):
@@ -392,17 +429,24 @@ def _call_view(view, body) -> dict:
 
 
 def _watch(case_id, run_ids):
+    """Attach the runs to the case. No watcher of our own: every run type a card starts
+    (velociraptor_collection / _hunt / _adopt) is in workflow_service.AGENTIC_TYPES, so its
+    terminal status arms autofuse -- ONE debounced re-fuse when the case goes quiet. A
+    watch_and_fuse per run re-fused at once, per run, on top of that: ten hosts, ten full
+    rebuilds (review 2026-12-20)."""
     st = _store()
     members, rejected = st.attach_runs(case_id, run_ids)
-    for rid in run_ids:
-        threading.Thread(target=st.watch_and_fuse, args=(case_id, rid), daemon=True).start()
+    if rejected:                  # started, but tagged to another case: say so where the analyst looks
+        st.log_case_event(case_id, "Action · run not attached", "warning",
+                          f"{len(rejected)} run(s) belong to another case: see Workflows")
     return {"run_ids": ",".join(run_ids), "attached": len(members), "rejected": len(rejected)}
 
 
 def _apply_collect(case_id, a):
     from routes.agentic_routes import start_agentic_run
     res = _call_view(start_agentic_run, {"blueprint_id": a["blueprint_id"], "client_ids": a["client_ids"],
-                                         "collection_minutes": a["minutes"]})
+                                         "collection_minutes": a["minutes"]}, case_id=case_id,
+                     endpoint="agentic.start_agentic_run")
     return _watch(case_id, [res["run_id"]])
 
 
@@ -411,7 +455,8 @@ def _apply_hunt(case_id, a):
     bp = _blueprint({"blueprint": a["blueprint_id"]})
     res = _call_view(run_bestpractice_hunts, {"blueprint_id": a["blueprint_id"], "blueprint_name": bp.get("name"),
                                               "artifacts": bp.get("artifacts") or [],
-                                              "include_labels": a.get("labels") or []})
+                                              "include_labels": a.get("labels") or []}, case_id=case_id,
+                     endpoint="velociraptor.run_bestpractice_hunts")
     rids = res.get("run_ids") or ([res["run_id"]] if res.get("run_id") and res.get("hunt_id") else [])
     if not rids:
         # the bulk route answers 200 with hunt_id None when Velociraptor refused the hunt
@@ -442,6 +487,52 @@ SIGNATURES = {
     "run_collection": '{"blueprint":"<id or name>","hosts":["<case host>",...],"minutes":30}',
     "run_hunt": '{"blueprint":"<id or name>","labels":["<client label>",...]}  (no labels = the whole fleet)',
 }
+
+
+# --- the whole list: this module's actions plus each area's own module -----------
+# Each area module (actions_case, actions_timeline, actions_identity, rawdata) exports
+# ACTIONS / SIGNATURES (same contract as above) and READ_TOOLS {name: (fn(case_id,
+# args) -> dict, description)}. Merged lazily: they import this module's helpers.
+_AREA_MODULES = ("actions_case", "actions_timeline", "actions_identity", "rawdata")
+_REG = {}
+
+
+def registry() -> tuple:
+    """(actions, signatures, read_tools) of every area. A module that fails to import
+    is left out and logged once, never a broken chat."""
+    if not _REG:
+        import importlib
+        acts, sigs, reads, now = dict(ACTIONS), dict(SIGNATURES), {}, {}
+        for name in _AREA_MODULES:
+            try:
+                m = importlib.import_module(f"{__package__}.{name}")
+            except Exception as e:                       # noqa: BLE001
+                print(f"[ACTIONS] {name} not loaded: {type(e).__name__}: {e}", flush=True)
+                continue
+            acts.update(getattr(m, "ACTIONS", {}) or {})
+            sigs.update(getattr(m, "SIGNATURES", {}) or {})
+            reads.update(getattr(m, "READ_TOOLS", {}) or {})
+            now.update(getattr(m, "STATE_NOW", {}) or {})   # {name: fn(d, args) -> undo payload now}
+        _REG.update(actions=acts, signatures=sigs, reads=reads, state_now=now)
+    return _REG["actions"], _REG["signatures"], _REG["reads"]
+
+
+def read_tools() -> dict:
+    return registry()[2]
+
+
+def run_read_tool(case_id, name, args) -> dict:
+    """A read tool, as the chat and the lead agent call it: never raises."""
+    t = read_tools().get(name)
+    if not t:
+        return {"error": f"unknown tool '{name}'"}
+    try:
+        out = t[0](case_id, args if isinstance(args, dict) else {})
+        return out if isinstance(out, dict) else {"result": out}
+    except ActionError as e:
+        return {"error": str(e)}
+    except Exception as e:                               # noqa: BLE001 -- a lookup, never a crash
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
 
 
 # --- storage ----------------------------------------------------------------------
@@ -487,20 +578,22 @@ def _mutate_action(case_id, action_id, fn):
 
 def propose(case_id, name, args, *, user="system", thread=None, why="", origin="chat") -> dict:
     """Validate `args` against the case and store a pending action. Raises ActionError."""
-    if name not in ACTIONS:
-        raise ActionError(f"unknown action '{name}' (one of: {', '.join(ACTIONS)})")
+    acts = registry()[0]
+    if name not in acts:
+        raise ActionError(f"unknown action '{name}' (one of: {', '.join(acts)})")
     st = _store()
     d = st.get_case(case_id)
     if not d:
         raise ActionError("case not found")
     g = st.view_graph(case_id, d, scoped=False)
-    stored, title, rows, undo = ACTIONS[name][0](case_id, d, g, dict(args or {}))
+    stored, title, rows, undo = acts[name][0](case_id, d, g, dict(args or {}))
     act = {"id": _new_id(case_id, name), "action": name, "args": stored, "title": title,
            "preview": [{"label": a, "before": b, "after": c} for a, b, c in rows],
            "why": str(why or "").strip()[:600], "status": _PENDING, "origin": origin,
            "proposed_by": "model" if origin in ("chat", "follow_up") else user,
            "for_user": user, "thread": str(thread or user), "created_at": st._now_iso(),
-           "undo": undo}
+           "undo": undo, "undoable": name not in NO_UNDO,
+           "kind": "hunt" if name == "run_hunt" else ("collect" if name in COLLECTS else "change")}
 
     def _m(details):
         acts = [a for a in (details.get("case_actions") or []) if isinstance(a, dict)]
@@ -512,7 +605,11 @@ def propose(case_id, name, args, *, user="system", thread=None, why="", origin="
             act.update(same)
             return
         acts.append(act)
-        details["case_actions"] = acts[-ACTIONS_CAP:]
+        # Over the cap, rejected/undone cards go first: dropping an applied one loses its Undo.
+        while len(acts) > ACTIONS_CAP:
+            old = next((i for i, x in enumerate(acts) if x.get("status") in (_REJECTED, _UNDONE)), 0)
+            acts.pop(old)
+        details["case_actions"] = acts
     st._ws().mutate_run_details(case_id, _m)
     st.log_case_event(case_id, "Action · proposed", "info", f"{act['title']} ({act['origin']}) — awaiting the analyst")
     return act
@@ -540,13 +637,14 @@ def decide(case_id, action_id, decision, *, user="system") -> dict:
         # What Undo puts back is what is there NOW: a proposal can wait while a colleague
         # changes the same host or finding on the Risk tab or the Timeline.
         undo_now = _state_now(a["action"], st.get_case(case_id) or {}, a["args"])
-        res = ACTIONS[a["action"]][1](case_id, dict(a["args"]))
+        res = registry()[0][a["action"]][1](case_id, dict(a["args"]))
     except Exception as e:                                # noqa: BLE001 -- back to pending, say why
         _mutate_action(case_id, action_id, lambda x: {**x, "status": _PENDING, "decided_by": None,
                                                       "decided_at": None, "error": f"{type(e).__name__}: {e}"[:300]})
         raise
     if isinstance(res, dict) and res.get("error"):
-        _mutate_action(case_id, action_id, lambda x: {**x, "status": _PENDING, "error": str(res["error"])[:300]})
+        _mutate_action(case_id, action_id, lambda x: {**x, "status": _PENDING, "decided_by": None,
+                                                      "decided_at": None, "error": str(res["error"])[:300]})
         raise ActionError(str(res["error"]))
     undo = dict(a.get("undo") or {}, **undo_now)
     if a["action"] == "add_timeline_event" and isinstance(res, dict):
@@ -571,11 +669,35 @@ def _state_now(name, d, args) -> dict:
     if name == "set_identity_verdict":
         prev = st._identity_verdict_for(d.get("identity_verdicts") or [], args["accounts"])
         return {"verdict": (prev or {}).get("verdict", "") if isinstance(prev, dict) else (prev or "")}
-    return {}
+    registry()
+    fn = _REG.get("state_now", {}).get(name)       # an area module's own (actions_timeline ...)
+    return fn(d, args) if fn else {}
+
+
+def _changed_since(name, d, args):
+    """What is there now, when it is no longer what this action set -- else None. Undo
+    then refuses: putting back the state before Apply would wipe a colleague's (or a
+    later card's) change made since (review 2026-12-20)."""
+    if name == "set_host_status":
+        now = _store().host_statuses(d).get(args["host"], "")
+        return (now or "none") if now != args["status"] else None
+    if name == "set_verdict":
+        now = _tl_status(d, args["finding_id"])
+        return now if now != args["status"] else None
+    if name == "set_identity_verdict":
+        prev = _store()._identity_verdict_for(d.get("identity_verdicts") or [], args["accounts"])
+        now = (prev or {}).get("verdict", "") if isinstance(prev, dict) else (prev or "")
+        return (now or "none") if now != args["verdict"] else None
+    return None
 
 
 def undo(case_id, action_id, *, user="system") -> dict:
     st = _store()
+    cur = get_action(st.get_case(case_id) or {}, action_id)
+    if cur and cur.get("status") == _APPLIED:
+        now = _changed_since(cur["action"], st.get_case(case_id) or {}, cur["args"])
+        if now is not None:
+            raise ActionError(f"changed since it was applied (it is {now} now): change it on its tab instead")
 
     def _claim(a):
         if a.get("status") != _APPLIED:
@@ -585,7 +707,7 @@ def undo(case_id, action_id, *, user="system") -> dict:
     with _LOCK:
         a = _mutate_action(case_id, action_id, _claim)
     try:
-        ACTIONS[a["action"]][2](case_id, dict(a["args"]), dict(a.get("undo") or {}))
+        registry()[0][a["action"]][2](case_id, dict(a["args"]), dict(a.get("undo") or {}))
     except Exception:
         _mutate_action(case_id, action_id, lambda x: {**x, "status": _APPLIED})
         raise
@@ -627,8 +749,9 @@ def propose_from_chat(case_id, args) -> dict:
     if len(t["proposed"]) >= MAX_PROPOSALS_PER_TURN:
         return {"error": f"at most {MAX_PROPOSALS_PER_TURN} proposals per answer"}
     a = args if isinstance(args, dict) else {}
-    if str(a.get("action") or "") not in SIGNATURES:   # set_disposition is the verdict detector's, not the model's
-        return {"error": f"unknown action (one of: {', '.join(SIGNATURES)})"}
+    sigs = registry()[1]
+    if str(a.get("action") or "") not in sigs:   # set_disposition is the verdict detector's, not the model's
+        return {"error": f"unknown action (one of: {', '.join(sigs)})"}
     try:
         act = propose(case_id, str(a.get("action") or ""), a.get("args") if isinstance(a.get("args"), dict) else {},
                       user=t["user"], thread=t["thread"], why=a.get("why") or "", origin="chat")
@@ -642,7 +765,9 @@ def propose_from_chat(case_id, args) -> dict:
 
 def chat_prompt() -> str:
     """The chat's instructions for proposing changes (appended to its tool list)."""
-    lines = "\n".join(f"    {n} {sig}" for n, sig in SIGNATURES.items())
+    _acts, sigs, reads = registry()
+    lines = "\n".join(f"    {n} {sig}" for n, sig in sigs.items())
+    looks = "".join(f"\n  {n}({{...}}) -> {desc}" for n, (_fn, desc) in reads.items())
     return ("\n\nCHANGING THE CASE: you cannot change anything yourself. When the analyst states a "
             "fact that should change the case -- a host is compromised or clean, a finding is or is "
             "not the attacker, a person's account is compromised, an event to add to the Timeline -- "
@@ -650,7 +775,14 @@ def chat_prompt() -> str:
             "  {\"tool\":\"propose\",\"args\":{\"action\":\"<name>\",\"args\":{...},"
             "\"why\":\"<the evidence, one line>\"}}\n"
             f"Actions:\n{lines}\n"
-            "To collect more evidence: blueprints({}) lists what can be collected (and how many of its "
+            + (f"\nMORE LOOKUPS (same JSON form, read-only):{looks}\n" if looks else "")
+            + ("DATA THE CASE DOES NOT ANALYSE (detections are not always enough): raw_sources lists what "
+               "was collected per host, mapped or raw-only; raw_query reads ONE source narrowly -- a host or "
+               "two, a time range, a value (an IP, a hash, a name) -- never a whole artifact; "
+               "timesketch_query searches the case's timeline the same way. If the data is not there, "
+               "propose collect_artifact: one existing artifact with parameters on the hosts that matter.\n"
+               if "raw_query" in reads else "")
+            + "To collect more evidence: blueprints({}) lists what can be collected (and how many of its "
             "artifacts reach the case); propose run_collection for case hosts or run_hunt to search the "
             "fleet -- only when the analyst asks, or the question needs data the case does not have, "
             "and say it takes time (the case is re-analysed when the results land).\n"
