@@ -249,6 +249,14 @@ try:
     check("a page this case never sent is refused", ((r.get_json() or {}).get("files") or [{}])[0].get("status") == "failed",
           r.get_data(as_text=True)[:300])
 
+    # one chat: an old "autopilot" tab is folded into the chat autopilot writes in, on open
+    store._ws().mutate_run_details(cid, lambda x: (x.setdefault("chat_threads", {}).update(
+        autopilot=[{"role": "user", "content": "Autopilot run", "author": "autopilot", "ts": "2026-01-01T00:00:00Z"},
+                   {"role": "assistant", "content": "applied 1", "ts": "2026-01-01T00:00:01Z"}]),
+        x.update(autopilot={"enabled": True, "by": "dana"})))
+    threads = {t["user"] for t in c.get(f"/api/cases/{cid}/chat").get_json()["threads"]}
+    check("the autopilot tab is folded into one chat on open", "autopilot" not in threads and "dana" in threads, threads)
+
     sm = c.get(f"/api/cases/{cid}/org_questions?summary=1").get_json()
     check("Ask the organisation: one count", {"questions", "requests", "open"} <= set(sm), sm)
     # one Ask: when the model hands the question to the lead agent, the chat answers 202 + a run

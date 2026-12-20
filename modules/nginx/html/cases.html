@@ -3081,6 +3081,18 @@ document.addEventListener('paste',e=>{
     const pic=_evPastedPicture(e); if(!pic) return;
     e.preventDefault(); window._evPasted=pic;
     const n=$('#evn-pasted'); if(n) n.textContent='📋 pasted picture ready — '+pic.name;
+    return;
+  }
+  // The chat: Ctrl+V of files (a screenshot, files copied from a folder) is the same as
+  // dropping them -- each goes where it belongs (chatSendFiles). Text pastes as text.
+  if(tab==='chat' && _chatCase){
+    const files=[...((e.clipboardData||{}).files||[])];
+    if(!files.length) return;
+    e.preventDefault();
+    const ts=new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');
+    // a screenshot arrives nameless ("image.png"): name it by the time it was pasted
+    chatSendFiles(_chatCase, files.map((f,i)=>/^image\.(png|jpe?g|gif|webp)$/i.test(f.name||'')
+      ? new File([f], `pasted-${ts}${files.length>1?'-'+(i+1):''}.${(f.name.split('.').pop()||'png').toLowerCase()}`, {type:f.type}) : f));
   }
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeFindingDetail();});
@@ -3521,13 +3533,12 @@ function renderChat(id){
   $('#tabc').innerHTML=`<div id="chatwrap">
     <div class="chathead"><div class="chattools">
       <button class="ghost" data-needs="write" id="apbtn" onclick="apToggle('${id}')" title="Autopilot works the case by itself: it applies only what the attack stories back (true positives, hosts in incident response), journaled with Undo, and asks you where a confirmation is needed">Autopilot: …</button><span class="apbadge" id="apwait"></span>
-      <button class="ghost" onclick="chatPanel('${id}','containment')" title="What to contain, in what order and why: hosts, accounts, indicators">Containment</button>
       <button class="ghost" id="orgbtn" onclick="chatPanel('${id}','org')" title="What we need from the organisation: questions only they can answer and the logs to send, in one questionnaire (English or Hebrew)">Ask the organisation</button>
     </div><div class="chattabs" id="chattabs"></div><button data-needs="write" class="ghost chatfs" id="chatclear" onclick="clearChat('${id}')" title="Clear this conversation">Clear</button><button class="ghost chatfs" id="chatfsbtn" onclick="toggleChatFull()" title="Full screen (Esc to exit)">⛶ Full screen</button></div>
     <div id="chatro" class="chatro" style="display:none"></div>
     <div class="chat"><div class="msgs" id="msgs"></div><div id="chatasking" class="chatasking"></div>
     <div id="intakebox"></div>
-    <div class="chatbar" data-needs="write"><button class="ghost" id="attachbtn" title="Attach files: collections, log exports, notes, e-mails, screenshots -- each goes where it belongs" onclick="document.getElementById('chatfiles').click()">📎</button><input type="file" id="chatfiles" multiple style="display:none" onchange="chatSendFiles('${id}',this.files)"><div class="qwrap"><input id="q" dir="auto" autocomplete="off" placeholder="ask anything about this case — risk, attack path, a host/account/IP, what to do next…"/><div id="qghost" aria-hidden="true"></div></div>
+    <div class="chatbar" data-needs="write"><button class="ghost" id="attachbtn" title="Attach files: collections, log exports, notes, e-mails, screenshots -- each goes where it belongs. You can also drop them here or paste them with Ctrl+V." onclick="document.getElementById('chatfiles').click()">📎</button><input type="file" id="chatfiles" multiple style="display:none" onchange="chatSendFiles('${id}',this.files)"><div class="qwrap"><input id="q" dir="auto" autocomplete="off" placeholder="ask anything about this case — risk, attack path, a host/account/IP, what to do next…"/><div id="qghost" aria-hidden="true"></div></div>
     <button id="askbtn" onclick="ask('${id}')">Ask</button>
 
     ${SHOW_INVESTIGATE ? `<button id="invbtn" class="ghost" onclick="investigateAsk('${id}')" title="Agentic deep-dive: the model looks up the RAW evidence to answer, grounding every claim (slower — a few model calls)">🔬 Investigate</button>` : ''}</div></div></div>`;

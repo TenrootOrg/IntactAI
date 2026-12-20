@@ -2429,6 +2429,14 @@ def chat_history(case_id):
     det = store.get_case(case_id)
     if not det:
         return jsonify({"error": "case not found"}), 404
+    # One chat: a case with the old "autopilot" tab gets it folded into the chat autopilot
+    # now writes in, the first time the chat is opened (not at autopilot's next run).
+    if "autopilot" in (det.get("chat_threads") or {}):
+        from services.fusion import autopilot as _ap
+        target = _ap.chat_thread(det)
+        if target != "autopilot":
+            store._ws().mutate_run_details(case_id, lambda x: _ap._fold_old_thread(x, target))
+            det = store.get_case(case_id) or det
     out = _chat_payload(case_id, det)
     if request.args.get("since") and request.args.get("since") == out["version"]:
         return jsonify({"case_id": case_id, "unchanged": True, "version": out["version"],
