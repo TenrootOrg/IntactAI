@@ -78,6 +78,27 @@ class ProseMasking(unittest.TestCase):
         self.assertNotIn("almogs", txt)
 
 
+class FitToModel(unittest.TestCase):
+    def test_a_long_result_is_trimmed_whole_and_says_so(self):
+        import json
+        from services.fusion import investigate
+        r = {"matched": 127, "rows": [{"title": "x" * 150, "host": "SRV-DC01"} for _ in range(100)]}
+        d = json.loads(investigate.fit_json(r, 12000))           # still valid JSON
+        self.assertLess(len(d["rows"]), 100)
+        self.assertIn(f"{len(d['rows'])} of 100 shown", d["cut_to_fit"])
+        self.assertEqual(investigate.fit_json({"a": 1}, 100), '{"a": 1}')
+
+    def test_a_story_lists_every_account_not_only_the_steps_shown(self):
+        st = mock.Mock()
+        st.get_case.return_value = {"case_mode": "threat_hunting"}
+        st.case_stories.return_value = {"stories": [{"n": 1, "steps": [
+            {"accounts": ["corp\\a"]}] * 12 + [{"accounts": ["corp\\b"]}] * 9}]}
+        with mock.patch.object(actions, "_store", return_value=st):
+            out = ac.stories("c1", {"max_steps": 12})
+        self.assertEqual(out["stories"][0]["accounts"], ["corp\\a", "corp\\b"])
+        self.assertEqual(len(out["stories"][0]["steps"]), 12)
+
+
 class LeadContext(unittest.TestCase):
     def test_the_lead_gets_what_the_customer_reported_and_hidden_hosts(self):
         # the chat had the interview and the organisation's answers; the lead did not

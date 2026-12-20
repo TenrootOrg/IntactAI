@@ -337,7 +337,7 @@ def _tool_step(case_id, tool, targs, allowed, reg, mask, steps, on_step, result_
         investigate._enrich_mask_from_result(mask, res)
         if mask and tool in actions.PROSE_READS:       # prose: strictly, see actions.PROSE_READS
             res = llm_sim._mask_human(res, mask)
-        txt = json.dumps(llm_sim._with_decoded(res), default=str)[:result_chars]
+        txt = investigate.fit_json(llm_sim._with_decoded(res), result_chars)
         return llm_sim._apply_mask(txt, mask) if mask else txt
 
 

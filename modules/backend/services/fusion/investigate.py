@@ -90,10 +90,42 @@ _SEARCH_STOP = frozenset((
 ))
 
 
+# A name with joiners -- a host "lt-018", an account "corp\\u0574", a technique "t1059.001",
+# a date "2027-04-07" -- is ONE term. Split, "lt" was dropped as short and "018" matched
+# WS-018 as well: 13 Mimikatz rows on WS-018 ranked above the one on LT-018, and the chat
+# answered that LT-018 had none (evaluation, 2026-12-20).
+_NAME_TERM = re.compile(r"[a-z0-9]+(?:[-_.\\][a-z0-9]+)+")
+
+
+def fit_json(obj, limit) -> str:
+    """`obj` as JSON of at most `limit` chars, by trimming its longest list and SAYING so.
+    Cut as text, a 100-row Timeline answer reached the model as 60 rows of broken JSON with
+    nothing saying more existed (evaluation, 2026-12-20)."""
+    txt = json.dumps(obj, default=str)
+    if len(txt) <= limit or not isinstance(obj, dict):
+        return txt[:limit]
+    o = dict(obj)
+    for _ in range(40):
+        lists = [(k, v) for k, v in o.items() if isinstance(v, list) and v]
+        if not lists:
+            break
+        k, v = max(lists, key=lambda kv: len(json.dumps(kv[1], default=str)))
+        o[k] = v[:len(v) * 3 // 4] if len(v) > 1 else []
+        o["cut_to_fit"] = (f"{k}: {len(o[k])} of {len(obj[k])} shown -- the result was too long; "
+                           "narrow the query (host, time, severity) for the rest")
+        txt = json.dumps(o, default=str)
+        if len(txt) <= limit:
+            return txt
+    return txt[:limit]
+
+
 def _query_terms(q):
-    """Discriminating lowercase terms from a free-text query."""
-    return [t for t in re.split(r"[^a-z0-9]+", (q or "").lower())
-            if t and len(t) > 2 and t not in _SEARCH_STOP]
+    """Discriminating lowercase terms from a free-text query: joined names whole, then words."""
+    ql = (q or "").lower()
+    names = _NAME_TERM.findall(ql)
+    words = [t for t in re.split(r"[^a-z0-9]+", _NAME_TERM.sub(" ", ql))
+             if t and len(t) > 2 and t not in _SEARCH_STOP]
+    return names + words
 
 
 def _term_hit(t, hay):
@@ -134,7 +166,11 @@ def _tool(case_id, name, args):
             return []
         scored = []
         for f in g.findings:
-            hay = ((f.title or "") + " " + (f.summary or "")).lower()
+            # the row's hosts and time too: a title need not name its host
+            hay = " ".join([f.title or "", f.summary or "", f.ts or ""]
+                           + [render._host_label(g, a) for a in (f.asset_ids or [])[:6]]
+                           + [str(g.entities[e].label or "") for e in (f.entity_ids or [])[:10]
+                              if e in g.entities]).lower()
             n = sum(1 for t in terms if _term_hit(t, hay))
             if n:
                 scored.append((n / len(terms), sev.rank(f.severity), f))

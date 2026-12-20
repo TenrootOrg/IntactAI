@@ -551,8 +551,11 @@ def stories(case_id, args) -> dict:
         return {k: x.get(k) for k in ("start", "hosts", "title", "severity", "tactic", "belief_word",
                                       "accounts", "rare", "new", "odd_hours_for", "linked_because",
                                       "confirmed_by_you")} | {"finding_ids": (x.get("finding_ids") or [])[:5]}
+    # every account of the story, not only of the steps shown: asked "which accounts are in
+    # story 1", the chat named two of three from its first 12 of 21 steps (2026-12-20)
     out = [{"story": s.get("n"), "strength": s.get("strength"), "confidence": s.get("confidence"),
             "hosts": s.get("hosts"), "tactics": s.get("tactics"), "start": s.get("start"), "end": s.get("end"),
+            "accounts": sorted({a for x in s.get("steps") or [] for a in x.get("accounts") or []})[:20],
             "evidence": (s.get("evidence") or [])[:8], "weakest": s.get("weakest"),
             "stands_out": (s.get("stands_out") or [])[:5], "questions": (s.get("questions") or [])[:5],
             "steps": [step(x) for x in (s.get("steps") or [])[:n]], "steps_total": len(s.get("steps") or [])}

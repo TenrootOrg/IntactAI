@@ -347,6 +347,23 @@ class SearchRanking(unittest.TestCase):
         self.assertTrue(out["findings"], "no hits for 'log clearing'")
         self.assertEqual(out["findings"][0]["id"], "f2")
 
+    def test_a_host_name_is_one_term(self):
+        """'Mimikatz LT-018' found 13 rows on WS-018 first ("018"), and the one on LT-018 was
+        answered as missing (evaluation, 2026-12-20): a joined name is matched whole."""
+        g = schema.FusionGraph(case_id="c")
+        for aid, lab in (("asset:ws", "WS-018"), ("asset:lt", "LT-018")):
+            g.upsert(schema.Entity(id=aid, type="asset", label=lab))
+        for i in range(5):
+            g.findings.append(schema.Finding(id=f"w{i}", title="Mimikatz Execution via PowerShell on WS-018",
+                                             severity="critical", confidence="medium", summary="",
+                                             asset_ids=["asset:ws"], ts=_ts(i)))
+        g.findings.append(schema.Finding(id="lt", title="Mimikatz Execution via PowerShell", severity="high",
+                                         confidence="medium", summary="", asset_ids=["asset:lt"], ts=_ts(9)))
+        with _Patched(investigate.store, load_graph=lambda c: g):
+            out = investigate._tool("c", "search", {"query": "Mimikatz LT-018"})
+        self.assertEqual(out["findings"][0]["id"], "lt")      # its host is not even in its title
+        self.assertEqual(investigate._query_terms("on corp\\u0574 at 2027-04-07"), ["corp\\u0574", "2027-04-07"])
+
     def test_word_order_and_extra_terms_do_not_break_match(self):
         g = self._graph()
         with _Patched(investigate.store, load_graph=lambda c: g):
