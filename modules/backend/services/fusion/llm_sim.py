@@ -3793,7 +3793,7 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
          run_id=None, dispositions=None, validations=None, full_context=None,
          max_output_tokens=None, require_llm=False, mask=None, max_identities=None,
          excluded_hosts=None, master_prompt=None, manual_events=None, checklist=None,
-         tool_case=None, reported=None) -> str:
+         tool_case=None, reported=None, cards_now=None) -> str:
     """Grounded Q&A. Real path narrates the distilled graph; simulated = deterministic
     retrieval. Surfaces operator dispositions (what's been triaged as benign/IT).
     `mask` (optional DataAnonymizer) anonymizes the LLM payload the same way
@@ -3886,6 +3886,11 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
                                                also_finding_ids=[v.get("finding_id") for v in (validations or [])])
             # the analyst's triage, validations and manual events -- same as the report
             _ac = analyst_context(dispositions, validations, manual_events, graph, checklist, reported)
+            if cards_now:
+                # The cards as they are NOW: the chat said "16 cards still pending" from an old
+                # message in its history after every one was applied (evaluation, 2026-12-20).
+                # In _ac, so it is masked strictly like the rest of the analyst's own context.
+                _ac["case_cards_now"] = cards_now
             payload.update(_ac)
             if excluded_hosts:
                 # Taken out of the analysis in Configuration: say so rather than

@@ -51,6 +51,17 @@ class Reads(unittest.TestCase):
         self.assertEqual((out["enabled"], out["runs"][0]["applied"], out["runs"][0]["cards"]), (True, 1, 2))
 
 
+class CardsNow(unittest.TestCase):
+    def test_the_chat_gets_the_cards_as_they_are_now(self):
+        from services.fusion import store
+        d = {"case_actions": [{"status": "applied", "title": "Mark host A compromised"},
+                              {"status": "pending", "title": "Mark host B compromised"},
+                              {"status": "rejected", "title": "Hunt the fleet"}]}
+        self.assertEqual(store._cards_now(d), {"by_status": {"applied": 1, "pending": 1, "rejected": 1},
+                                               "waiting": ["Mark host B compromised"]})
+        self.assertEqual(store._cards_now({}), {})
+
+
 class LeadContext(unittest.TestCase):
     def test_the_lead_gets_what_the_customer_reported_and_hidden_hosts(self):
         # the chat had the interview and the organisation's answers; the lead did not

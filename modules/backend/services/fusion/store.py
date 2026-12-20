@@ -1498,6 +1498,17 @@ def _payload_too_big(fp, log=None):
     return True
 
 
+def _cards_now(d) -> dict:
+    """The case's cards by status and what still waits (titles), for the chat: its history
+    holds old "N cards waiting" lines that later decisions made untrue."""
+    from collections import Counter
+    acts = [a for a in (d or {}).get("case_actions") or [] if isinstance(a, dict)]
+    if not acts:
+        return {}
+    return {"by_status": dict(Counter(a.get("status") for a in acts)),
+            "waiting": [str(a.get("title") or "")[:120] for a in acts if a.get("status") == "pending"][:10]}
+
+
 def _reported(case_id):
     """Facts from the case's incident notes (the customer's own account), and the
     model's descriptions of log attachments no reader recognised (kind
@@ -7763,6 +7774,7 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
                            manual_events=d.get("manual_timeline_events") or None,
                            reported=_reported(case_id),
                            checklist=d.get("disposition_checklist") or None,
+                           cards_now=_cards_now(d),
                            tool_case=case_id)      # the model may fetch explicit data itself
         log_case_event(case_id, "Chat · reply generated", "success", f"{len(ans or '')} chars")
         ans = (ans or "") + llm_sim._revert_mask(injection.note(injection.take_hits(case_id)), mask)
