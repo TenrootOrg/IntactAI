@@ -199,6 +199,32 @@ class SignIn(unittest.TestCase):
             with self.assertRaises(gv.GoogleSignInRefused):
                 gv.credential(_cfg(vertex_auth="default"))
 
+    def test_the_key_signs_in_only_at_googles_token_endpoint(self):
+        other = json.loads(SA)
+        other["token_uri"] = "https://evil.example/token"
+        with _Google() as g:
+            with self.assertRaises(gv.VertexConfigError):
+                gv.credential(_cfg(vertex_sa_json=json.dumps(other)))
+            self.assertEqual(g.signins, [])
+            missing = json.loads(SA)
+            missing.pop("token_uri", None)
+            self.assertEqual(gv.credential(_cfg(vertex_sa_json=json.dumps(missing))), "tok-1",
+                             "no token_uri: Google's")
+
+    def test_a_malformed_key_is_the_key_not_the_box(self):
+        # google-auth's MalformedError is a DefaultCredentialsError too.
+        with _Google() as g:
+            sa_mod = g.modules["google.oauth2.service_account"]
+
+            def malformed(info, scopes=None):
+                raise g.exc.DefaultCredentialsError("Service account info was not in the expected format, "
+                                                    "missing fields client_id.")
+            with mock.patch.object(sa_mod.Credentials, "from_service_account_info", staticmethod(malformed)):
+                with self.assertRaises(gv.VertexConfigError) as cm:
+                    gv.credential(_cfg())
+        self.assertIn("missing fields", str(cm.exception))
+        self.assertNotIn("default credentials", str(cm.exception).lower())
+
     def test_a_bad_key_file_says_what_to_fix(self):
         bad_pem = json.loads(SA)
         bad_pem["private_key"] = _PEM + "\nnot-it\n"
@@ -209,6 +235,30 @@ class SignIn(unittest.TestCase):
                 self.assertNotIn("not-it", str(cm.exception))
         with self.assertRaises(gv.VertexConfigError):
             _call(_cfg(model=""))
+
+
+class RefusedParameter(unittest.TestCase):
+    def test_max_tokens_becomes_max_completion_tokens_on_vertex_and_bedrock(self):
+        # A reasoning model (GPT-5 / o-series / gpt-oss) behind either cloud refuses max_tokens.
+        for provider in ("vertex", "bedrock-openai"):
+            calls, errors = [], [Exception("Unsupported parameter: 'max_tokens' is not supported with this "
+                                           "model. Use 'max_completion_tokens' instead.")]
+
+            class _C:
+                def create(self, **kw):
+                    calls.append(kw)
+                    if errors:
+                        raise errors.pop(0)
+                    return types.SimpleNamespace(
+                        choices=[types.SimpleNamespace(message=types.SimpleNamespace(content="OK"))],
+                        usage=types.SimpleNamespace(prompt_tokens=1, completion_tokens=1))
+            mod = types.ModuleType("openai")
+            mod.OpenAI = lambda **kw: types.SimpleNamespace(chat=types.SimpleNamespace(completions=_C()))
+            with mock.patch.dict(sys.modules, {"openai": mod}), mock.patch.object(_llm, "_record_llm_usage"):
+                self.assertEqual(_llm._call_openai_compatible(provider, "hi", "sys", "k", "m", 100,
+                                                              base_url="https://x/v1"), "OK")
+            self.assertEqual(len(calls), 2, provider)
+            self.assertEqual((calls[1].get("max_completion_tokens"), "max_tokens" in calls[1]), (100, False))
 
 
 class Limits(unittest.TestCase):

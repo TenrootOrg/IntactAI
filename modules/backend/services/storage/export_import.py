@@ -72,11 +72,15 @@ def _protect_frontend_config_credentials(config: Dict[str, Any]) -> Dict[str, An
         # so they are kept too.
         # So do Amazon Bedrock's region, access key id and sign-in mode ("default"
         # would sign with the box's own AWS role).
+        # The saved credentials belong to the saved provider: an import that names
+        # another one gets none, or the AWS secret, say, would go to api.openai.com
+        # as a Bearer key (the rule _stored_online_key applies to a Settings save).
+        same = str(agentic["online_llm"].get("provider") or "") == str(existing_llm.get("provider") or "")
         for k in ("api_key", "azure_client_secret", "azure_endpoint", "azure_tenant_id", "azure_client_id",
                   "bedrock_session_token", "bedrock_region", "bedrock_access_key_id", "bedrock_auth",
                   # and Vertex's key, project and sign-in mode
                   "vertex_sa_json", "vertex_project", "vertex_auth"):
-            agentic["online_llm"][k] = existing_llm.get(k, "")
+            agentic["online_llm"][k] = existing_llm.get(k, "") if same else ""
     # An export made before the rename (2026-10) carries agentic.jev: migrate it
     # first, so the key protection below covers it under its new name.
     from services.storage.config_store import _legacy_agentic

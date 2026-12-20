@@ -3672,7 +3672,11 @@ def _classify_llm_error(exc) -> str:
                             "no such model", "unknown model", "invalid model",
                             "model does not exist", "is not supported when using",
                             "model is not supported",
-                            "model identifier is invalid")) or re.search(r"model ['\"]?\S+['\"]? not found", s):
+                            "model identifier is invalid",
+                            # Bedrock, a model not enabled in the account (HTTP 403, so before the auth patterns)
+                            "have access to the model", "deploymentnotfound",
+                            # Bedrock, a bare model id where only an inference profile serves it
+                            "on-demand throughput")) or re.search(r"model ['\"]?\S+['\"]? not found", s):
         # Ollama names the model in between: 'model "~google/gemini-flash-latest"
         # not found' (HTTP 404) -- a model left over from OpenRouter read as a bad key.
         return "model_unsupported"

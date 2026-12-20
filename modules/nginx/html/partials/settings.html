@@ -1466,7 +1466,7 @@
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
                                            :placeholder="({'bedrock': 'e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'bedrock-openai': 'e.g. openai.gpt-oss-120b-1:0', 'vertex': 'e.g. google/gemini-2.5-flash'})[$store.settings.config.agentic.online_llm.provider]" autocomplete="off">
                                     <p class="text-[11px] text-gray-500 mt-1"
-                                       x-text="$store.settings.config.agentic.online_llm.provider === 'vertex' ? 'As shown in Vertex AI → Model Garden (publisher/model).' : 'As shown in the Bedrock console → Model catalog / Cross-region inference.'"></p>
+                                       x-text="$store.settings.config.agentic.online_llm.provider === 'vertex' ? 'As shown in Vertex AI → Model Garden (publisher/model).' : $store.settings.config.agentic.online_llm.provider === 'bedrock' ? 'Use the inference profile ID (us. / eu. / global.) from Bedrock → Cross-region inference: newer models cannot be called by their bare ID.' : 'A model whose Bedrock model card lists Chat Completions (e.g. gpt-oss, Qwen3, DeepSeek V3).'"></p>
                                 </div>
                                 <div x-show="!['azure-openai', 'bedrock', 'bedrock-openai', 'vertex'].includes($store.settings.config.agentic.online_llm.provider)">
                                     <label class="block text-xs text-gray-400 mb-1">Model</label>
@@ -1667,7 +1667,7 @@
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm" placeholder="sk-...">
                                     <!-- One OpenRouter key for Agentic and Timesketch (services/openrouter_key.py). -->
                                     <p x-show="$store.settings.config.agentic.online_llm.provider === 'bedrock-openai'" class="text-[11px] text-gray-500 mt-1">
-                                        An Amazon Bedrock API key (Bedrock console → API keys).
+                                        An Amazon Bedrock API key (Bedrock console → API keys). For Claude, use "Amazon Bedrock – Claude" with an IAM access key.
                                     </p>
                                     <p x-show="['openrouter', 'gemini'].includes($store.settings.config.agentic.online_llm.provider)" class="text-[11px] text-gray-500 mt-1">
                                         Shared with Settings → Timesketch.
@@ -1691,7 +1691,7 @@
                                     <input type="text" x-model="$store.settings.config.agentic.online_llm.azure_endpoint"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
                                            placeholder="https://my-resource.openai.azure.com/ or …services.ai.azure.com/" autocomplete="off">
-                                    <p class="text-[11px] text-gray-500 mt-1">Keys and Endpoint in the Azure portal, or the Foundry project endpoint. Foundry models (Llama, DeepSeek, Mistral ...) work too.</p>
+                                    <p class="text-[11px] text-gray-500 mt-1">Keys and Endpoint in the Azure portal, or the Foundry project endpoint. Models sold directly by Azure (e.g. DeepSeek, Grok) work too.</p>
                                 </div>
                                 <div>
                                     <label class="block text-xs text-gray-400 mb-1">Model behind the deployment</label>
@@ -1754,6 +1754,7 @@
                                 </div>
                                 <div x-show="$store.settings.config.agentic.online_llm.provider === 'bedrock'" class="col-span-2 text-[11px] text-gray-500 self-end pb-1.5">
                                     The IAM identity needs bedrock:InvokeModel on the model (and the inference profile).
+                                    With the instance role on EC2, set the instance metadata hop limit to 2, or the container cannot reach it.
                                 </div>
                             </div>
                             <template x-if="$store.settings.config.agentic.online_llm.provider === 'bedrock' && $store.settings.config.agentic.online_llm.bedrock_auth !== 'default'">

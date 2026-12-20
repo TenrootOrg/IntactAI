@@ -155,7 +155,17 @@ class ModelIds(unittest.TestCase):
 
 
 class Limits(unittest.TestCase):
-    CATALOG = [{"id": "claude-sonnet-4-5", "max_output_tokens": 64000, "context_length": 200000}]
+    # The Anthropic catalog's ids are dated, as /v1/models returns them.
+    CATALOG = [{"id": "claude-sonnet-4-5-20250929", "max_output_tokens": 64000, "context_length": 200000}]
+
+    def test_the_openrouter_mirror_when_there_is_no_anthropic_catalog(self):
+        from services.llm_catalogs import anthropic as cat, openrouter as orc
+        mirror = [{"id": "anthropic/claude-sonnet-4.5", "max_output_tokens": 64001, "context_length": 1000000}]
+        with mock.patch.object(cat, "load_catalog", return_value=[]), \
+                mock.patch.object(orc, "load_catalog", return_value=mirror), \
+                mock.patch.dict(sys.modules, {"routes.config_routes": _config_routes_mapping()}):
+            self.assertEqual(_llm.get_model_max_output_tokens(MODEL, "bedrock"), 64001)
+            self.assertEqual(_llm.get_model_context_length(MODEL, "bedrock"), 1000000)
 
     def test_context_and_output_caps_come_from_the_claude_model(self):
         from services.llm_catalogs import anthropic as cat
@@ -166,6 +176,14 @@ class Limits(unittest.TestCase):
             self.assertIsNone(_llm.get_model_max_output_tokens("arn:aws:bedrock:x:1:application-inference-profile/z",
                                                                "bedrock"))
             self.assertIsNone(_llm.get_model_context_length("", "bedrock"))
+
+
+def _config_routes_mapping():
+    """routes.config_routes with only its two id-mapping helpers (the module imports flask)."""
+    mod = types.ModuleType("routes.config_routes")
+    for name in ("_canonical_from_direct_sdk_id", "_direct_sdk_id_from_canonical"):
+        setattr(mod, name, _route_fn(name, {"_OR_VENDOR_PREFIX": {"claude": "anthropic/"}}))
+    return mod
 
 
 def _route_fn(name, ns=None):
@@ -334,6 +352,47 @@ class ExportImport(unittest.TestCase):
             got = ei._protect_frontend_config_credentials(evil)["agentic"]["online_llm"]
         for k in ("api_key", "bedrock_session_token", "bedrock_region", "bedrock_access_key_id", "bedrock_auth"):
             self.assertEqual(got[k], cfg["agentic"]["online_llm"][k], k)
+
+    def test_an_import_that_switches_provider_gets_no_saved_credential(self):
+        # Kept as is, the AWS secret would go to api.openai.com as a Bearer key.
+        from services.storage import export_import as ei
+        cfg = {"agentic": {"online_llm": _cfg(bedrock_session_token="tok")}}
+        for other in ("openai", "openrouter", "claude", "azure-openai", "vertex", "bedrock-openai"):
+            imp = {"agentic": {"online_llm": {"provider": other, "model": "m", "api_key": "[REDACTED]"}}}
+            with mock.patch.object(ei, "load_frontend_config", return_value=cfg):
+                got = ei._protect_frontend_config_credentials(imp)["agentic"]["online_llm"]
+            self.assertEqual(got["provider"], other)
+            for k in ("api_key", "bedrock_session_token", "bedrock_access_key_id", "bedrock_region"):
+                self.assertEqual(got[k], "", (other, k))
+
+    def test_a_backup_copy_carries_no_cloud_llm_secret(self):
+        import json as _json
+        import shutil
+        import sqlite3
+        import tempfile
+        with open(os.path.join(_BACKEND, "routes/db_routes.py")) as f:
+            src = f.read()
+        fn = next(n for n in ast.parse(src).body
+                  if isinstance(n, ast.FunctionDef) and n.name == "_make_redacted_backup_copy")
+        ns = {"tempfile": tempfile, "os": os, "sqlite3": sqlite3, "json": _json, "shutil": shutil}
+        exec(compile(ast.Module([fn], []), "db_routes", "exec"), ns)
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        db = os.path.join(d, "intact.db")
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE secrets (key TEXT, value TEXT)")
+        conn.execute("CREATE TABLE frontend_config (key TEXT, value TEXT)")
+        on = _cfg(bedrock_session_token="sess-tok", vertex_sa_json='{"private_key": "pk"}')
+        conn.execute("INSERT INTO frontend_config VALUES ('agentic', ?)", (_json.dumps({"online_llm": on}),))
+        conn.commit()
+        conn.close()
+        out = ns["_make_redacted_backup_copy"](db)
+        self.addCleanup(os.remove, out)
+        conn = sqlite3.connect(out)
+        row = _json.loads(conn.execute("SELECT value FROM frontend_config").fetchone()[0])["online_llm"]
+        conn.close()
+        for k in ("api_key", "bedrock_session_token", "vertex_sa_json"):
+            self.assertEqual(row[k], "[REDACTED]", k)
 
 
 if __name__ == "__main__":

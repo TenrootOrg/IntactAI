@@ -24,11 +24,15 @@ import re
 from typing import Optional
 
 PROVIDER = "bedrock"
-# Every other Bedrock model (gpt-oss, Llama, Mistral, DeepSeek, Qwen, ...) through
+# Bedrock models whose model card lists Chat Completions (gpt-oss, Qwen3, DeepSeek
+# V3.x ...; AWS's API-compatibility table: not Llama, not most Mistral) through
 # Bedrock's OpenAI-compatible Chat Completions on bedrock-runtime, signed in with a
 # Bedrock API key sent as the Bearer token (online_llm.api_key).
 # shortcut: Bedrock API key only, no SigV4 here (the OpenAI SDK cannot sign); add
 # an httpx auth hook if a customer cannot issue API keys.
+# shortcut: bedrock-runtime only, so models served only on bedrock-mantle
+# (https://bedrock-mantle.<region>.api.aws/v1) are out of reach; add it as a
+# choice when a customer needs one of them.
 OPENAI_PROVIDER = "bedrock-openai"
 DEFAULT_REGION = "us-east-1"
 
@@ -99,12 +103,14 @@ def client(cfg: dict, timeout: float):
     return anthropic.AnthropicBedrock(**kw)
 
 
-def claude_model(model_id) -> Optional[str]:
-    """The Claude model a Bedrock id names, undated, in the direct API's form:
-    us.anthropic.claude-sonnet-4-5-20250929-v1:0 -> claude-sonnet-4-5. None when
-    the id names no Claude model."""
+def claude_model(model_id, dated=False) -> Optional[str]:
+    """The Claude model a Bedrock id names, in the direct API's form:
+    us.anthropic.claude-sonnet-4-5-20250929-v1:0 -> claude-sonnet-4-5 (with
+    dated=True, claude-sonnet-4-5-20250929). None when the id names no Claude model."""
     m = _MODEL_RE.search(str(model_id or "").strip().lower())
-    return _DATE_RE.sub("", m.group(1)) if m else None
+    if not m:
+        return None
+    return m.group(1) if dated else _DATE_RE.sub("", m.group(1))
 
 
 def openai_base_url(cfg: dict) -> str:

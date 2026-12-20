@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Google Vertex AI as a Case Analysis / agentic model provider (any model on
-Vertex's OpenAI-compatible endpoint: Gemini, Model Garden open models, models
-the customer deployed themselves).
+"""Google Vertex AI as a Case Analysis / agentic model provider (the models on
+Vertex's OpenAI-compatible endpoint: Gemini and the Model Garden open models
+served as an API).
+
+shortcut: no self-deployed models -- they live at endpoints/<ENDPOINT_ID>, not
+endpoints/openapi; add a vertex_endpoint_id (digits, in same_resource and the
+fingerprint) when a customer needs one.
 
 Vertex speaks the OpenAI chat-completions format at
 https://<region>-aiplatform.googleapis.com/v1/projects/<p>/locations/<region>/endpoints/openapi
@@ -31,6 +35,8 @@ from typing import Optional
 PROVIDER = "vertex"
 DEFAULT_REGION = "us-central1"
 SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
+# The signed sign-in request goes to the key file's token_uri: pinned to Google's.
+TOKEN_URI = "https://oauth2.googleapis.com/token"
 RENEW_BEFORE_SECONDS = 300
 
 # Both go into the URL: only real shapes pass (project ids are 6-30 chars).
@@ -105,7 +111,11 @@ def _service_account(raw):
     if not isinstance(info, dict) or info.get("type") != "service_account" \
             or not info.get("private_key") or not info.get("client_email"):
         raise VertexConfigError("The service-account key is not a service-account JSON key file.")
-    return info
+    uri = str(info.get("token_uri") or TOKEN_URI).strip()
+    if uri != TOKEN_URI:
+        raise VertexConfigError(f"The key's token_uri must be {TOKEN_URI}.")
+    # google-auth refuses a key without it (MalformedError); Google's own files carry it
+    return dict(info, token_uri=TOKEN_URI)
 
 
 def credential(cfg: dict) -> str:
@@ -134,7 +144,12 @@ def credential(cfg: dict) -> str:
         creds.refresh(google.auth.transport.requests.Request())
     except VertexConfigError:
         raise
-    except google.auth.exceptions.DefaultCredentialsError:
+    except google.auth.exceptions.DefaultCredentialsError as e:
+        if mode == "key":
+            # MalformedError (a key file missing a field) is a DefaultCredentialsError too:
+            # it is the pasted key, not the box. Its text names fields, not key material.
+            raise VertexConfigError(f"The service-account key could not be used: "
+                                    f"{str(e).splitlines()[0][:200]}") from None
         raise GoogleSignInRefused("No Google default credentials on this box (no metadata server and no "
                                   "GOOGLE_APPLICATION_CREDENTIALS): use a service-account key.") from None
     except google.auth.exceptions.RefreshError as e:

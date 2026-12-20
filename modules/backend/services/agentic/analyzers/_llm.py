@@ -287,8 +287,9 @@ def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
             else:
                 kw.pop("extra_body", None)
         if completion_tokens:
-            # Reasoning models (GPT-5, o-series -- on OpenAI and on Azure) refuse
-            # max_tokens and take max_completion_tokens: same allowance, new name.
+            # Reasoning models (GPT-5, o-series -- on OpenAI and on Azure; the same
+            # models on Vertex or Bedrock) refuse max_tokens and take
+            # max_completion_tokens: same allowance, new name.
             kw["max_completion_tokens"] = kw.pop("max_tokens")
         return client.chat.completions.create(**kw)
 
@@ -306,7 +307,8 @@ def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
                 flags["with_temperature"] = False
             elif flags["with_reasoning"] and _rejects_reasoning(e):
                 flags["with_reasoning"] = False
-            elif not flags["completion_tokens"] and provider in ("openai", "azure-openai") \
+            elif not flags["completion_tokens"] and provider in ("openai", "azure-openai", "vertex",
+                                                                  "bedrock-openai") \
                     and _rejects_max_tokens(e):
                 flags["completion_tokens"] = True
             else:
@@ -524,9 +526,9 @@ def get_model_max_output_tokens(model_input: str, provider: str):
         # A deployment name says nothing; the model behind it does.
         model_input, provider = _azure_price_model() or "", "openai"
     elif provider == "bedrock":
-        # The Claude model named inside the Bedrock id has the direct API's limits.
-        from services import aws_bedrock
-        model_input, provider = aws_bedrock.claude_model(model_input) or "", "claude"
+        # The Claude model named inside the Bedrock id has the direct API's limits:
+        # dated first (the Anthropic catalog's ids), then undated (the OpenRouter mirror).
+        return _bedrock_lookup(get_model_max_output_tokens, model_input)
     elif provider == "vertex":
         from services import gcp_vertex
         model_input, provider = gcp_vertex.catalog_model(model_input)
@@ -594,6 +596,17 @@ def get_model_max_output_tokens(model_input: str, provider: str):
 
     return None
 
+def _bedrock_lookup(lookup, model_input):
+    """A catalog lookup for the Claude model a Bedrock id names, or None."""
+    from services import aws_bedrock
+    for mid in dict.fromkeys((aws_bedrock.claude_model(model_input, dated=True),
+                              aws_bedrock.claude_model(model_input))):
+        v = lookup(mid, "claude") if mid else None
+        if v:
+            return v
+    return None
+
+
 def _azure_price_model():
     """The model behind the saved Azure deployment (Settings -> AI), or None.
     Callers of the catalog lookups pass the configured `model`, which for Azure
@@ -617,8 +630,7 @@ def get_model_context_length(model_input: str, provider: str):
     if provider == "azure-openai":
         model_input, provider = _azure_price_model() or "", "openai"
     elif provider == "bedrock":
-        from services import aws_bedrock
-        model_input, provider = aws_bedrock.claude_model(model_input) or "", "claude"
+        return _bedrock_lookup(get_model_context_length, model_input)
     elif provider == "vertex":
         from services import gcp_vertex
         model_input, provider = gcp_vertex.catalog_model(model_input)
