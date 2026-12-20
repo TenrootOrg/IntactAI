@@ -169,9 +169,12 @@ class Answers(unittest.TestCase):
                   mock.patch.object(store, "view_graph", lambda cid, d=None, **k: self.st.g),
                   mock.patch.object(store, "log_case_event", lambda *a, **k: None),
                   mock.patch.object(store, "append_chat_exchange", lambda *a, **k: self.posted.append(k)),
-                  mock.patch.object(store, "_actor", lambda: "ana")):
+                  mock.patch.object(store, "_actor", lambda: "ana"),
+                  # no attack story unless a test sets one (its 3 rows share an account)
+                  mock.patch.object(store, "case_stories", lambda *a, **k: self.stories)):
             p.start()
             self.addCleanup(p.stop)
+        self.stories = {"stories": []}
 
     def apply(self, mode, items, meta=None):
         self.st.d["case_mode"] = mode
@@ -193,6 +196,18 @@ class Answers(unittest.TestCase):
         out = self.apply("incident_response", [{"finding_id": "f0", "status": "known"}])
         self.assertEqual(out["applied"], [])
         self.assertTrue(any("WS-12" in t and "clean" in t for t in out["cards"]), out["cards"])
+
+    def test_no_clean_card_for_a_host_with_an_attack_row_the_page_did_not_ask(self):
+        # KESTREL, 2026-12-20: the domain controller got "clean" while its replication-theft
+        # row (confirmed by autopilot, never asked) was a true positive
+        self.st.d["timeline_validations"] = [{"finding_id": "f2", "status": "true_positive"}]
+        out = self.apply("threat_hunting", [{"finding_id": "f1", "status": "known"}])
+        self.assertFalse(any("FS-02" in t and "clean" in t for t in out["cards"]), out["cards"])
+        # nor for a host in an attack story, verdict or not
+        self.st.d["timeline_validations"] = []
+        self.stories = {"stories": [{"steps": [{"hosts": ["WS-12"]}]}]}
+        out = self.apply("threat_hunting", [{"finding_id": "f0", "status": "known"}])
+        self.assertFalse(any("WS-12" in t and "clean" in t for t in out["cards"]), out["cards"])
 
     def test_an_account_answer_is_a_card_for_the_person(self):
         meta = {"questions": [{"id": "q3", "accounts": ["account:corp\\jdoe"], "question": "Is jdoe's activity theirs?"}],

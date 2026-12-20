@@ -3765,6 +3765,19 @@ def _apply_org_answers(case_id, meta, p, who) -> dict:
                                        if aid in assets.get(i["finding_id"], [])))[:300]
         card("set_host_status", {"host": aid, "status": "compromised"},
              f"{why_from}: nobody on their side did {what}", apply_now=ir)
+    # "Everything ASKED about this host was expected" is not "the host is clean": a row
+    # the page did not ask about may be the attack (KESTREL, 2026-12-20: the domain
+    # controller got a "clean" card while its replication-theft row was a confirmed true
+    # positive). No clean card for a host with a true-positive row or in an attack story.
+    _d = get_case(case_id) or d
+    _tp = render.analyst_verdict_map(_d.get("dispositions"), _d.get("timeline_validations"), g)
+    hosts_yes -= {a for f in g.findings if render.row_verdict(f, _tp) == "true_positive" for a in f.asset_ids or []}
+    try:
+        _in_story = {str(h).lower() for st_ in (case_stories(case_id, _d).get("stories") or [])
+                     for step in st_.get("steps") or [] for h in step.get("hosts") or []}
+        hosts_yes = {a for a in hosts_yes if render._host_label(g, a).lower() not in _in_story}
+    except Exception:                                    # noqa: BLE001 -- no stories: the verdicts decide
+        pass
     for aid in sorted(hosts_yes):
         if status.get(aid) != "clean":
             card("set_host_status", {"host": aid, "status": "clean"},
