@@ -61,6 +61,30 @@ class Wording(unittest.TestCase):
         self.assertIn("IT", itq.who_answers("Remote access tool", "", "WS-12"))
 
 
+class Details(unittest.TestCase):
+    def test_what_the_reader_recognises(self):
+        from services.fusion.schema import Entity, Finding, FusionGraph
+        g = FusionGraph(case_id="c1")
+        g.entities["asset:ws"] = Entity(id="asset:ws", type="asset", label="WS-12")
+        g.entities["proc:1"] = Entity(id="proc:1", type="process", label="mimikatz.exe",
+                                      attrs={"_assets": ["asset:ws"], "path": "C:\\Users\\jdoe\\Downloads\\mimikatz.exe",
+                                             "ev_cmdline": "mimikatz.exe privilege::debug sekurlsa::logonpasswords",
+                                             "ev_user": "CORP\\jdoe", "full_hash": "b" * 64})
+        g.entities["ioc:ip:198.51.100.9"] = Entity(id="ioc:ip:198.51.100.9", type="ioc", label="198.51.100.9",
+                                                   attrs={"ioc_kind": "ip"})
+        f = Finding(id="f1", title="SIGMA: T1003.001-Mimikatz Execution via PowerShell on WS-12 (+1 related)",
+                    severity="critical", confidence="high", summary="", ts="2026-03-04T09:05:00Z",
+                    asset_ids=["asset:ws"], entity_ids=["proc:1", "ioc:ip:198.51.100.9"], mitre=["T1003.001"])
+        g.findings.append(f)
+        fx = dict(itq.facts(g, f))
+        self.assertEqual(fx["program"], "mimikatz.exe")
+        self.assertIn("Downloads", fx["path"])
+        self.assertEqual((fx["account"], fx["hash"], fx["address"]), ("CORP\\jdoe", "b" * 64, "198.51.100.9"))
+        self.assertEqual(itq.detection_name(f.title), "Mimikatz Execution via PowerShell")
+        q = itq.plain_question(f.title, "CORP\\jdoe", "WS-12", "2026-03-04 09:05 UTC", "he", f.mitre, program="mimikatz.exe")
+        self.assertTrue(q.endswith("— התוכנה: mimikatz.exe?"), q)
+
+
 class Page(unittest.TestCase):
     Q = {"id": "q1", "text": "On 2026-03-04 09:05 UTC, did someone on your side run a script on WS-12?",
          "finding_ids": ["f1"], "answer_kind": "yes_no", "meaning": "PowerShell ran a hidden command.",
@@ -71,16 +95,24 @@ class Page(unittest.TestCase):
                                     "row": "42"}],
                        "fields": [["Command", "powershell -enc SQBFAFgA <script>"]]}}
 
-    def test_evidence_above_the_question_technical_folded(self):
-        page, rec = itq.export_html("c1", "Case", [dict(self.Q)])
-        body = page[page.index("<body>"):]
+    def test_evidence_above_the_question_details_in_the_open(self):
+        q = dict(self.Q, story=1, host="WS-12", when="2026-03-04 09:05 UTC", detection="Encoded PowerShell",
+                 techniques=["T1059.001"], facts=[["program", "powershell.exe"], ["command", "powershell -enc SQBFAFgA <script>"],
+                                                  ["hash", "a" * 64], ["address", "198.51.100.9"]])
+        page, rec = itq.export_html("c1", "Case", [q])
+        body = page[page.index("<main>"):]
         self.assertLess(body.index("What we saw:"), body.index("did someone on your side"))
         self.assertLess(body.index("Who can best answer:"), body.index("did someone on your side"))
-        tech = body[body.index("<details>"):body.index("</details>")]
-        for part in ("Technical details", "Triage WS-12", "flow F.CQ8", "Windows.EventLogs.Hayabusa", "row 42",
-                     "T1059.001"):
-            self.assertIn(part, tech)
-        self.assertIn("&lt;script&gt;", tech)                              # case data escaped
+        for part in ("Program", "powershell.exe", "Hash (SHA-256)", "a" * 64, "IP / domain", "198.51.100.9",
+                     "Detected as: Encoded PowerShell · T1059.001"):
+            self.assertIn(part, body)
+        self.assertIn("&lt;script&gt;", body)                               # case data escaped
+        # no Velociraptor internals on a page that goes to the organisation
+        for gone in ("Triage WS-12", "F.CQ8", "Windows.EventLogs.Hayabusa", "row 42", "<details>"):
+            self.assertNotIn(gone, body)
+        # an event heading in plain words, not "part of story 1"
+        self.assertIn("<h3>Suspicious event 1 — computers: WS-12 · 2026-03-04</h3>", body)
+        self.assertNotIn("part of story", body)
         self.assertEqual(rec["kinds"], {"q1": "yes_no"})
 
     def test_dark_page_with_logo_pictures_and_a_files_section(self):
@@ -101,7 +133,7 @@ class Page(unittest.TestCase):
 
     def test_hebrew_page_labels(self):
         page, _ = itq.export_html("c1", "Case", [dict(self.Q)], language="he")
-        for s in ("שאלות לארגון", "מה ראינו:", "למה זה חשוב:", "מי יכול/ה לענות הכי טוב:", "פרטים טכניים"):
+        for s in ("שאלות לארגון", "מה ראינו:", "למה זה חשוב:", "מי יכול/ה לענות הכי טוב:", "פעילות נוספת לבדיקה"):
             self.assertIn(s, page)
 
 
