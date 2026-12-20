@@ -466,7 +466,8 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
         # The details the reader recognises -- program, file, command, account, hash,
         # address -- in the open; values left-to-right even on the Hebrew page.
         fx = "".join(f'<div class="fx"><span class="fk">{e(FACT_LABELS.get(k, (k, k))[li])}</span> '
-                     f'<span class="fv ltr">{e(str(v))}</span></div>' for k, v in q.get("facts") or [])
+                     f'<span class="fv ltr">{e(str(v))}</span></div>' for k, v in q.get("facts") or []
+                     if k != "detected")          # the "Detected as" line below says it once
         det = " · ".join(x for x in (q.get("detection") or "", ", ".join(q.get("techniques") or [])) if x)
         # the evidence pictures linked to the question's rows (case_files.pictures_by_finding)
         pics = "".join(f'<img src="{e(p["src"])}" alt="{e(p["name"])}" title="{e(p["name"])}" onclick="this.classList.toggle(\'big\')">'
