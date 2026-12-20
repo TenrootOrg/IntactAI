@@ -330,6 +330,39 @@ def _record(case_id, out, started) -> None:
                       f"{len(out['applied'])} applied, {len(out['cards'])} card(s), {len(out['paused'])} pause(s)")
 
 
+# Collection cards one pass may add: each is a question to the analyst, not a queue.
+COLLECT_CARDS_MAX = 3
+
+
+def _collection_cards(case_id, d, stories, user) -> list:
+    """What Velociraptor can still fetch for the stories (data_gaps "system": a host's event
+    logs, its DNS lookups, the domain controller's Security log), each as a collect_artifact
+    card the analyst approves -- never run by autopilot. Asking the organisation for a log
+    Velociraptor can read was the wrong way round (QA, 2026-12-20). A collection proposed
+    before, whatever became of it (a No included), is not proposed again."""
+    from . import data_gaps
+    done = {_collect_key(a.get("args") or {}) for a in actions.list_actions(d) if a.get("action") == "collect_artifact"}
+    out = []
+    for x in data_gaps.gaps(case_id, d, stories=stories).get("system") or []:
+        how = x.get("how") or {}
+        if how.get("action") != "collect_artifact" or _collect_key(how["args"]) in done:
+            continue
+        if len(out) >= COLLECT_CARDS_MAX:
+            break
+        try:
+            a = actions.propose(case_id, "collect_artifact", how["args"], user=user, why=x.get("why") or "",
+                                origin=ORIGIN, thread=chat_thread(d))
+            out.append(_brief(a))
+        except Exception:                                # noqa: BLE001 -- no client, no permission: no card
+            continue
+    return out
+
+
+def _collect_key(args) -> tuple:
+    return (args.get("artifact"), tuple(sorted(args.get("hosts") or [])),
+            str((args.get("parameters") or {}).get("EvtxGlob") or ""))
+
+
 def _still_open(case_id, name, args):
     """args with what a person decided while this run was working left out, or None.
     The policy read the case at the start; computing the stories can take long enough
@@ -444,6 +477,10 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
                 out["evidence"] = _attach_evidence(case_id, st.get_case(case_id) or d, stories, acted)
             except Exception as e:                       # noqa: BLE001 -- evidence never fails the run
                 out["skipped"].append(f"evidence: {type(e).__name__}: {e}"[:300])
+        try:
+            out["cards"] += _collection_cards(case_id, st.get_case(case_id) or d, stories, user)
+        except Exception as e:                           # noqa: BLE001 -- a gap check never fails the run
+            out["skipped"].append(f"collections: {type(e).__name__}: {e}"[:300])
         out["questions"] = [q.get("text") for s in stories.get("stories") or []
                             for q in s.get("questions") or [] if q.get("text")][:QUESTIONS_KEPT]
         # The lead agent is many model calls: not on every automatic fuse -- when the

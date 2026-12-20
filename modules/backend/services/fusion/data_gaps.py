@@ -61,6 +61,8 @@ TEXT = {
                 "dc": "the domain controller {host} is a case host: its Security log shows who created or "
                       "changed the accounts, and their logons",
                 "deep": "no event-log sweep was collected on {host}: the story there rests on a quick triage",
+                "dns_local": "the story names external addresses: the computers' own DNS logs show which of "
+                             "them looked those names up",
                 "memory": "injection or command-and-control on {host} and the case has no memory image"},
         "step": "step \"{title}\" ({tactic}) on {hosts}",
         "request": "Please export the {src} for {start} to {end} UTC{scope}, as {fmt}.",
@@ -107,6 +109,7 @@ TEXT = {
                 "dc": "בקר התחום {host} הוא מחשב בתיק: לוג ה-Security שלו יראה מי יצר או שינה את החשבונות "
                       "ואת ההתחברויות שלהם",
                 "deep": "לא נאספו לוגי אירועים מ-{host}: הסיפור שם נשען על איסוף מהיר בלבד",
+                "dns_local": "הסיפור מזכיר כתובות חיצוניות: יומני ה-DNS של המחשבים עצמם יראו מי מהם פנה אליהן",
                 "memory": "הזרקה או שליטה ובקרה ב-{host} ואין בתיק תמונת זיכרון"},
         "step": "השלב \"{title}\" ({tactic}) ב-{hosts}",
         "request": "נא לייצא את {src} מ-{start} עד {end} (שעון UTC){scope}. פורמט: {fmt}.",
@@ -150,7 +153,8 @@ _REMOTE_WORDS = re.compile(r"(?i)\b(rdp|remote desktop|vpn|external remote|remot
                            r"terminal services)\b")
 _MAIL_WORDS = re.compile(r"(?i)\b(phish\w*|attachment|e-?mail|macro|mail)\b")
 _OFFICE_PROC = re.compile(r"(?i)\b(winword|excel|powerpnt|outlook|onenote|thunderbird|mspub)\.exe\b")
-_CLOUD_WORDS = re.compile(r"(?i)\b(cloud|bucket|blob|storage account|rclone|azcopy|s3)\b")
+_CLOUD_WORDS = re.compile(r"(?i)\b(bucket|blob|storage account|azcopy|s3|tenant|cloud account|cloudtrail|"
+                          r"entra|azure ad|sharepoint|onedrive for business)\b")
 _INJECT_WORDS = re.compile(r"(?i)\b(inject\w*|malfind|hollow\w*|reflective|shellcode|beacon\w*)\b")
 _EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$")
 _PREFIX = re.compile(r"^(?:ioc:)?(?:domain|ip|url|hash|email|sha256|md5|sha1):")
@@ -158,6 +162,10 @@ _INTERNAL_TLD = (".local", ".lan", ".internal", ".corp", ".home", ".localdomain"
 _EVTX = re.compile(r"(?i)hayabusa|evtx|eventlogs")              # an event-log sweep of some kind
 _SEC_LOG = re.compile(r"(?i)evtxhunter|^windows\.eventlogs\.evtx(/|$)")
 # account management, logon and Kerberos events: who made or changed an account, and its use
+# The computers' own DNS lookups (the DNS client log and Sysmon's DNS events), read by
+# Velociraptor: a request to the organisation for its DNS log is only for hosts it cannot reach.
+_DNS_GLOB = (r"%SystemRoot%\System32\Winevt\Logs\{Microsoft-Windows-DNS-Client%4Operational,"
+             r"Microsoft-Windows-Sysmon%4Operational}.evtx")
 _DC_IDS = "^(4720|4722|4723|4724|4725|4726|4728|4732|4738|4740|4756|4767|4781|4624|4625|4648|4768|4769|4771|4776)$"
 COLLECT_HOSTS_MAX = 10                                          # rawdata.COLLECT_HOSTS_MAX
 
@@ -277,8 +285,10 @@ def _needs(step, findings, ents, story_ev, hostnames) -> tuple:
     procs = " ".join(ents[e].label or "" for e in eids if e in ents and ents[e].type == "process")
     if _T(mitre, "T1566") or _MAIL_WORDS.search(words) or _OFFICE_PROC.search(procs + " " + words) or inds.get("email"):
         need.add(("mail", "mail"))
-    if _T(mitre, "T1537", "T1530", "T1526", "T1580") or "T1567.002" in mitre or "T1078.004" in mitre \
-            or _CLOUD_WORDS.search(words):
+    # The organisation's OWN cloud only (its accounts, storage, tenant). An upload to an outside
+    # storage service (T1567.002, rclone) is asked of the network logs above: the cloud audit
+    # log was requested for a case with no cloud in it at all (QA, 2026-12-20).
+    if _T(mitre, "T1537", "T1530", "T1526", "T1580") or "T1078.004" in mitre or _CLOUD_WORDS.search(words):
         need.add(("cloud", "cloud"))
     if tactic == "Impact" or _T(mitre, "T1486", "T1490", "T1485"):
         need.add(("backup", "impact"))
@@ -337,6 +347,16 @@ def build(stories, g, files, collected, run_types, language="en", index_error=No
         where = t["step"].format(title=s.get("title") or s.get("rule") or "?", tactic=s.get("tactic") or "?",
                                  hosts=", ".join(shosts) or "?")
         for src, reason in sorted(need):
+            reach = [h for h in shosts if h in hosts and hosts[h]["client"]]
+            if src == "dns" and reach:
+                # "things we can reach in Velociraptor we don't ask for" (QA, 2026-12-20)
+                add(sys_, ("dns", "Windows.EventLogs.EvtxHunter", ""), s, t["why"]["dns_local"], where, reach,
+                    inds={"domain": inds.get("domain") or set()})
+                if len(reach) == len(shosts):
+                    continue
+                shosts_ext = [h for h in shosts if h not in reach]
+                add(ext, src, s, t["why"][reason], where, shosts_ext, s.get("accounts") or [], inds)
+                continue
             dcs = [h for h in hosts if hosts[h]["dc"] and hosts[h]["client"]]
             if src == "idp" and dcs:
                 for dc in dcs:
@@ -386,8 +406,9 @@ def build(stories, g, files, collected, run_types, language="en", index_error=No
                            "why": _why(x)})
             continue
         got = {h: (collected or {}).get(keys.norm_host(h), set()) for h in hs}
-        pat = _SEC_LOG if kind == "dc" else _EVTX
-        done = [h for h in hs if any(pat.search(a) for a in got[h])]
+        # a DNS read is never "already collected": an earlier EvtxHunter read other logs
+        pat = {"dc": _SEC_LOG, "dns": None}.get(kind, _EVTX)
+        done = [h for h in hs if pat and any(pat.search(a) for a in got[h])]
         for h in done:
             have.append(t["have_art"].format(artifact=next(a for a in sorted(got[h]) if pat.search(a)), host=h))
         hs = [h for h in hs if h not in done][:COLLECT_HOSTS_MAX]
@@ -395,7 +416,14 @@ def build(stories, g, files, collected, run_types, language="en", index_error=No
             continue
         lo, hi = _window(x)
         params = {}
-        if kind == "dc":
+        if kind == "dns":
+            doms = sorted(x["inds"].get("domain") or ())
+            if not doms:
+                continue
+            params = {"EvtxGlob": _DNS_GLOB, "IocRegex": "(?i)(" + "|".join(re.escape(v) for v in doms[:20]) + ")"}
+            if lo:
+                params.update(DateAfter=_iso(lo), DateBefore=_iso(hi))
+        elif kind == "dc":
             params = {"EvtxGlob": r"%SystemRoot%\System32\Winevt\Logs\Security.evtx", "IdRegex": _DC_IDS}
             names = sorted({a.rsplit("\\", 1)[-1] for a in x["accounts"]})
             if names:

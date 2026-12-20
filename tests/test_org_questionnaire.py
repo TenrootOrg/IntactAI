@@ -143,10 +143,12 @@ class Page(unittest.TestCase):
         self.assertIn('<img class="logo" src="data:image/png;base64,LOGO"', page)
         self.assertIn('src="data:image/png;base64,AAAA" alt="&lt;shot&gt;"', page)   # escaped
         body = page[page.index("<main>"):]
-        self.assertLess(body.index("did someone on your side"), body.index("Files we ask you to send"))
-        self.assertLess(body.index("Files we ask you to send"), body.index("Please export the proxy log"))
-        self.assertIn("1 question(s) · 1 file(s) to send", page)
-        self.assertIn('name="q2-note" placeholder="Where did you send it? (or why not)"', page)
+        self.assertLess(body.index("did someone on your side"), body.index("What else would help us"))
+        self.assertLess(body.index("What else would help us"), body.index("Please export the proxy log"))
+        self.assertIn("1 question(s) · 1 other item(s) that would help", page)
+        # a plain list, nothing to fill in (QA, 2026-12-20)
+        self.assertIn('<ul class="wants"><li>Please export the proxy log', page)
+        self.assertNotIn('name="q2-note"', page)
         self.assertNotIn('name="q2" value="yes"', page)
         self.assertIn("TENROOT", itq.export_html("c1", "Case", [q])[0])        # no logo file: the name in text
 

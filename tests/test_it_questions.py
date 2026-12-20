@@ -145,7 +145,7 @@ class Languages(unittest.TestCase):
         self.assertNotIn('dir="rtl"', page)
         for s in ("Questions for the organisation", "Yes — we know about this / it was expected",
                   "No — nobody here did this", "Save answers",
-                  "question(s) · 0 file(s) to send · prepared", "Saved — send the downloaded file back."):
+                  "question(s) · 0 other item(s) that would help · prepared", "Saved — send the downloaded file back."):
             self.assertIn(s, page)
 
     def test_hebrew_is_rtl_translated_and_parses_back(self):

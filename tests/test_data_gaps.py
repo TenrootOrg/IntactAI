@@ -77,7 +77,13 @@ class ExfilTests(unittest.TestCase):
     def test_exfil_asks_network_logs_with_window_and_indicators(self):
         r = dg.build(stories(ACCOUNT, EXFIL, evidence=["shares dom7331.example"]), graph(), [], FULL, set())
         ext = by(r["external"])
-        self.assertTrue({"proxy", "dns", "firewall"} <= set(ext))
+        self.assertTrue({"proxy", "firewall"} <= set(ext))
+        # WS-12 has a Velociraptor client: its own DNS lookups are collected, not asked for (QA)
+        self.assertNotIn("dns", ext)
+        dns = next(x for x in r["system"] if x["id"].startswith("sys:dns:"))
+        self.assertEqual((dns["how"]["action"], dns["how"]["args"]["hosts"]), ("collect_artifact", ["WS-12"]))
+        self.assertIn("DNS-Client", dns["how"]["args"]["parameters"]["EvtxGlob"])
+        self.assertIn("dom7331", dns["how"]["args"]["parameters"]["IocRegex"])
         p = ext["proxy"]
         # the story runs from the account step to the exfil step: one window for the source
         self.assertEqual(p["window"], {"start": "2027-04-07T00:00:00Z", "end": "2027-05-15T03:00:00Z"})
@@ -87,9 +93,22 @@ class ExfilTests(unittest.TestCase):
                          "2027-05-15 03:00 UTC for traffic to 198.51.100.244 and dom7331.example, as "
                          + dg.TEXT["en"]["fmt"]["proxy"] + ".")
         self.assertEqual(ext["firewall"]["indicators"], ["198.51.100.244"])
-        self.assertEqual(ext["dns"]["indicators"], ["dom7331.example"])
+        # a host it cannot reach is still asked for
+        lab = dict(EXFIL, hosts=["LAB01"])
+        ext2 = by(dg.build(stories(lab, evidence=["shares dom7331.example"]), graph(), [], FULL, set())["external"])
+        self.assertEqual((ext2["dns"]["indicators"], ext2["dns"]["hosts"]), (["dom7331.example"], ["LAB01"]))
         self.assertIn("exfiltration", p["why"])
         self.assertIn("Data upload to rare domain", p["why"])
+
+    def test_an_upload_to_an_outside_service_does_not_ask_for_the_cloud_audit_log(self):
+        # QA, 2026-12-20: the cloud audit log was asked for a case with no cloud of its own
+        up = step("fx", "Exfiltration", "2027-05-29T10:00:00Z", "2027-05-29T10:00:00Z",
+                  title="Exfiltration to cloud storage via rclone")
+        g = graph()
+        g.findings[0].mitre = ["T1567.002"]
+        self.assertNotIn("cloud", by(dg.build(stories(up), g, [], FULL, set())["external"]))
+        g.findings[0].mitre = ["T1078.004"]                                         # the organisation's cloud account
+        self.assertIn("cloud", by(dg.build(stories(up), g, [], FULL, set())["external"]))
 
     def test_a_lead_from_years_before_does_not_stretch_a_story_request(self):
         # QA, 2026-12-20: a 2023 lead made a request read "2023-10-29 to 2027-06-06"

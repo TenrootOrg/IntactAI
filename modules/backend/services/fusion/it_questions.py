@@ -535,10 +535,11 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
     for q in questions:
         qid = e(q["id"])
         if q.get("answer_kind") == "file":
-            # A log to send: one line of what, one of why, a box for where it went.
-            files.append(f'<div class="q file" data-q="{qid}"><div class="qt"><b>{e(q["id"][1:])}.</b> {tx(_text(q))}</div>'
+            # A plain list of what else would help, nothing to fill in (QA, 2026-12-20: "just
+            # write in a list what else can help us, no place for something to fit").
+            files.append(f'<li>{tx(_text(q))}'
                          + (f'<div class="meta">{tx(str(q["why_it_matters"]))}</div>' if q.get("why_it_matters") else "")
-                         + f'<div class="a"><input class="note" name="{qid}-note" placeholder="{t["file_note"]}"></div></div>')
+                         + '</li>')
             continue
         extra = t["times"].format(n=q["count"]) if q.get("count", 1) > 1 else ""
         if q.get("answer_kind") != "file":
@@ -583,7 +584,8 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
     nq = sum(1 for q in questions if q.get("answer_kind") != "file")       # rows also holds the event headings
     page = _PAGE.format(title=e(f"{t['h1']} — {case_name}"), case=e(case_name), nq=nq, nf=len(files),
                         when=e(now[:10]), rows="\n".join(rows), meta=_json_in_html(meta), logo=logo_html,
-                        files=(f'<h2>{t["files_h"]}</h2><p class="lead2">{t["files_lead"]}</p>' + "\n".join(files))
+                        files=(f'<h2>{t["files_h"]}</h2><p class="lead2">{t["files_lead"]}</p><ul class="wants">'
+                               + "\n".join(files) + "</ul>")
                         if files else "", **t)
     # The ids this export may write: an import accepts nothing else (review 2026-12-02:
     # an edited file could otherwise set a verdict on any row of the case).
@@ -974,10 +976,10 @@ the bottom and send the saved file back.""",
            "yes": "Yes — we know about this / it was expected", "no": "No — nobody here did this",
            "dk": "Not sure", "note": "Comment (optional)", "answer": "Your answer",
            "saw": "What we saw:", "why": "Why it matters:", "who": "Who can best answer:",
-           "qs_h": "Questions", "files_h": "Files we ask you to send", "nf_lbl": "file(s) to send",
+           "qs_h": "Questions", "files_h": "What else would help us", "nf_lbl": "other item(s) that would help",
            "event_h": "Suspicious event {n}", "event_hosts": "computers", "other_h": "Other activity to check",
            "detected": "Detected as:",
-           "files_lead": "If you can, export these and send them back together with this page.",
+           "files_lead": "If you have any of these, send them along with this page. Nothing to fill in here.",
            "file_note": "Where did you send it? (or why not)",
            "tech": "Technical details", "t_rule": "Detection", "t_tech": "Technique", "t_host": "Computer",
            "t_time": "Time", "t_where": "Evidence",
@@ -994,10 +996,10 @@ the bottom and send the saved file back.""",
            "yes": "כן — אנחנו יודעים על זה / זה היה צפוי", "no": "לא — אף אחד אצלנו לא עשה זאת",
            "dk": "לא בטוח/ה", "note": "הערה (לא חובה)", "answer": "התשובה שלך",
            "saw": "מה ראינו:", "why": "למה זה חשוב:", "who": "מי יכול/ה לענות הכי טוב:",
-           "qs_h": "שאלות", "files_h": "קבצים שנבקש מכם", "nf_lbl": "קבצים לשליחה",
+           "qs_h": "שאלות", "files_h": "מה עוד יעזור לנו", "nf_lbl": "דברים נוספים שיעזרו",
            "event_h": "אירוע חשוד {n}", "event_hosts": "מחשבים", "other_h": "פעילות נוספת לבדיקה",
            "detected": "זוהה כ:",
-           "files_lead": "אם אפשר, ייצאו אותם ושלחו אותם בחזרה יחד עם הדף הזה.",
+           "files_lead": "אם יש לכם משהו מהרשימה, שלחו אותו יחד עם הדף הזה. אין כאן מה למלא.",
            "file_note": "לאן שלחתם? (או למה לא)",
            "tech": "פרטים טכניים", "t_rule": "זיהוי", "t_tech": "טכניקה", "t_host": "מחשב",
            "t_time": "זמן", "t_where": "ראיה",
@@ -1017,7 +1019,7 @@ html,body{{background:var(--bg);color:var(--tx);margin:0;font:15.5px/1.65 system
 .logo{{height:34px;width:auto;margin:0 0 22px;display:block}} .logo-txt{{display:block;font-weight:800;font-size:20px;color:var(--acc);margin:0 0 22px;letter-spacing:.06em}}
 h1{{font-size:30px;line-height:1.15;margin:0 0 10px;color:#fff}} .lead{{color:var(--muted);margin:0;font-size:14px}}
 main{{max-width:920px;margin:0 auto;padding:22px 20px 40px}}
-h2{{font-size:19px;margin:26px 0 8px;color:#fff;border-bottom:1px solid var(--bd);padding-bottom:6px}} .lead2{{color:var(--muted);margin:0 0 12px;font-size:14px}}
+h2{{font-size:19px;margin:26px 0 8px;color:#fff;border-bottom:1px solid var(--bd);padding-bottom:6px}} .lead2{{color:var(--muted);margin:0 0 12px;font-size:14px}} .wants{{margin:0;padding-inline-start:22px;line-height:1.6}} .wants li{{margin:0 0 12px}}
 .box{{border:1px solid var(--bd);border-radius:10px;padding:14px 16px;margin:0 0 18px;background:var(--panel)}}
 .q{{border:1px solid var(--bd);border-radius:10px;padding:14px 16px;margin:0 0 14px;background:var(--panel)}}
 .qt{{font-size:16px;margin:8px 0 4px;color:#fff}} .meta{{color:var(--muted);font-size:12.5px}}

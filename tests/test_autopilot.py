@@ -232,5 +232,35 @@ class Inbox(Base):
         self.assertEqual([(x["case_id"], x["count"]) for x in autopilot.inbox(rows)], [("c2", 1), ("c1", 2)])
 
 
+class CollectionCards(unittest.TestCase):
+    """What Velociraptor can still fetch becomes a card, never a request to the organisation
+    and never a collection autopilot runs itself (QA, 2026-12-20)."""
+    GAP = {"system": [{"id": "sys:dns", "why": "the computers' own DNS logs",
+                       "how": {"action": "collect_artifact", "args": {"artifact": "Windows.EventLogs.EvtxHunter",
+                                                                     "hosts": ["WS-12"], "parameters": {"EvtxGlob": "dns"}}}},
+                      {"id": "sys:memory", "how": {"action": "manual", "args": {}}}]}
+
+    def cards(self, existing=()):
+        proposed = []
+        d = {"case_actions": list(existing)}
+        with mock.patch("services.fusion.data_gaps.gaps", lambda *a, **k: self.GAP), \
+             mock.patch.object(actions, "propose", lambda cid, name, args, **k: proposed.append((name, args, k)) or
+                               {"id": "a1", "action": name, "status": "pending"}):
+            out = autopilot._collection_cards("c1", d, {}, "autopilot")
+        return out, proposed
+
+    def test_a_collection_is_proposed_as_a_card(self):
+        out, proposed = self.cards()
+        self.assertEqual([p[0] for p in proposed], ["collect_artifact"])           # the manual page is not a card
+        self.assertEqual(proposed[0][2]["origin"], autopilot.ORIGIN)
+        self.assertEqual([c["status"] for c in out], ["pending"])
+
+    def test_never_proposed_twice_and_a_no_is_respected(self):
+        args = self.GAP["system"][0]["how"]["args"]
+        for status in ("pending", "rejected", "applied"):
+            _, proposed = self.cards([{"action": "collect_artifact", "status": status, "args": dict(args)}])
+            self.assertEqual(proposed, [], status)
+
+
 if __name__ == "__main__":
     unittest.main()

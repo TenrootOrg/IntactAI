@@ -159,10 +159,11 @@ class Questionnaire(unittest.TestCase):
     GAP = {"language": "en", "external": [{"id": "ext:proxy", "request_text": "Please export the proxy log",
                                            "why": "the C2 step"}]}
 
-    def test_a_data_request_exports_as_a_written_answer(self):
+    def test_a_data_request_exports_as_a_list_item(self):
         qs = it_questions._numbered(data_gaps.as_org_questions(self.GAP))
         page, rec = it_questions.export_html("c1", "Case", qs)
-        self.assertIn('name="q1-note"', page)
+        self.assertIn("<li>Please export the proxy log", page)
+        self.assertNotIn('name="q1-note"', page)
         self.assertNotIn('name="q1" value="yes"', page)
         self.assertEqual((rec["finding_ids"], rec["kinds"]), ([], {"q1": "file"}))
         self.assertNotIn("Why it matters: Why", page)
