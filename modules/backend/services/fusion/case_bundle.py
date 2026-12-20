@@ -983,6 +983,11 @@ def import_case_bundle(zip_path, *, run_id=None, name=None, cancel=None, importe
             new_det = _drop_attribution(new_det)   # a bundle from a build that kept them
             new_det["name"] = disp
             new_det["member_run_ids"] = new_members
+            if not isinstance(new_det.get("masking"), dict):
+                # A new case masks by default (store.create_case); a bundle without the
+                # setting came in with masking OFF, and every model call on it -- chat,
+                # lead agent, report, questionnaire -- sent real names (2026-12-20).
+                new_det["masking"] = {"enabled": True, "ner": True, "patterns": []}
             # User names on the list are the SOURCE box's people; here the same
             # name can be someone else. Keep only names this box has, plus the
             # importer, who is the creator here (always kept on the list).

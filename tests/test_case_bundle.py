@@ -403,6 +403,18 @@ class TestWhatMustNotTravel(BundleTestBase):
         self.assertTrue(imported)
         self.assertIn("run(s)", imported[0]["detail"])
 
+    def test_a_bundle_without_a_masking_setting_imports_masked(self):
+        # a bundle with no "masking" came in unmasked: real names went to the model (2026-12-20)
+        case_id, _ = self.make_case()
+        self.ws.rows[case_id]["details"].pop("masking", None)
+        path, _ = self.export(case_id)
+        d = self.ws.rows[cb.import_case_bundle(path)["case_id"]]["details"]
+        self.assertTrue(d["masking"]["enabled"])
+        # an exported choice is kept as it was
+        self.ws.rows[case_id]["details"]["masking"] = {"enabled": False, "patterns": []}
+        path, _ = self.export(case_id)
+        self.assertFalse(self.ws.rows[cb.import_case_bundle(path)["case_id"]]["details"]["masking"]["enabled"])
+
     def test_default_and_system_flags_are_stripped(self):
         case_id, _ = self.make_case()
         self.ws.rows[case_id]["details"]["is_default"] = True
