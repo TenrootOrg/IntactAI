@@ -1428,9 +1428,11 @@
                                     <select x-model="$store.settings.config.agentic.online_llm.provider" @change="$store.settings.onProviderChange()" class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                         <option value="openrouter">OpenRouter (API)</option>
                                         <option value="openai">OpenAI (API)</option>
-                                        <option value="azure-openai">Azure OpenAI (API)</option>
+                                        <option value="azure-openai">Azure OpenAI / Foundry (API)</option>
                                         <option value="claude">Anthropic (API)</option>
-                                        <option value="bedrock">Amazon Bedrock (API)</option>
+                                        <option value="bedrock">Amazon Bedrock – Claude (API)</option>
+                                        <option value="bedrock-openai">Amazon Bedrock – other models (API)</option>
+                                        <option value="vertex">Google Vertex AI (API)</option>
                                         <option value="gemini">Google (API)</option>
                                         <option value="ollama-cloud">Ollama Cloud (API)</option>
                                         <!-- Every label is <vendor> (<how you pay>). The suffix is
@@ -1455,14 +1457,18 @@
                                 </div>
                                 <!-- Amazon Bedrock: a model or inference-profile id from the
                                      customer's AWS account (services/aws_bedrock.py). -->
-                                <div x-show="$store.settings.config.agentic.online_llm.provider === 'bedrock'">
-                                    <label class="block text-xs text-gray-400 mb-1">Model ID or inference profile</label>
+                                <!-- ... and the same free-text id for Bedrock's other models and
+                                     for Vertex AI (services/gcp_vertex.py): no catalog to fetch. -->
+                                <div x-show="['bedrock', 'bedrock-openai', 'vertex'].includes($store.settings.config.agentic.online_llm.provider)">
+                                    <label class="block text-xs text-gray-400 mb-1"
+                                           x-text="$store.settings.config.agentic.online_llm.provider === 'bedrock' ? 'Model ID or inference profile' : 'Model ID'"></label>
                                     <input type="text" x-model="$store.settings.config.agentic.online_llm.model"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
-                                           placeholder="e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0" autocomplete="off">
-                                    <p class="text-[11px] text-gray-500 mt-1">As shown in the Bedrock console → Model catalog / Cross-region inference.</p>
+                                           :placeholder="({'bedrock': 'e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'bedrock-openai': 'e.g. openai.gpt-oss-120b-1:0', 'vertex': 'e.g. google/gemini-2.5-flash'})[$store.settings.config.agentic.online_llm.provider]" autocomplete="off">
+                                    <p class="text-[11px] text-gray-500 mt-1"
+                                       x-text="$store.settings.config.agentic.online_llm.provider === 'vertex' ? 'As shown in Vertex AI → Model Garden (publisher/model).' : 'As shown in the Bedrock console → Model catalog / Cross-region inference.'"></p>
                                 </div>
-                                <div x-show="!['azure-openai', 'bedrock'].includes($store.settings.config.agentic.online_llm.provider)">
+                                <div x-show="!['azure-openai', 'bedrock', 'bedrock-openai', 'vertex'].includes($store.settings.config.agentic.online_llm.provider)">
                                     <label class="block text-xs text-gray-400 mb-1">Model</label>
                                     <!-- Unified per-provider combobox.
                                          Each provider has its own persisted
@@ -1500,7 +1506,7 @@
                                              },
                                              async query() {
                                                  const p = $store.settings.config.agentic.online_llm.provider;
-                                                 if (p === 'azure-openai' || p === 'bedrock') { this.results = []; this.total = 0; return; }  // no catalog: an id from the operator's own cloud
+                                                 if (['azure-openai', 'bedrock', 'bedrock-openai', 'vertex'].includes(p)) { this.results = []; this.total = 0; return; }  // no catalog: an id from the operator's own cloud
                                                  const q = $store.settings.config.agentic.online_llm.model || '';
                                                  // NOTE: never use a double quote anywhere in this block
                                                  // — it lives inside an x-data attribute and one would
@@ -1522,7 +1528,7 @@
                                              async loadSelected() {
                                                  const p = $store.settings.config.agentic.online_llm.provider;
                                                  const id = $store.settings.config.agentic.online_llm.model;
-                                                 if (!id || p === 'azure-openai' || p === 'bedrock') { this.selectedModel = null; return; }
+                                                 if (!id || ['azure-openai', 'bedrock', 'bedrock-openai', 'vertex'].includes(p)) { this.selectedModel = null; return; }
                                                  try {
                                                      const url = '/api/config/' + this.routeFor(p) + '/models?limit=10&q=' + encodeURIComponent(id);
                                                      const resp = await fetch(url);
@@ -1654,12 +1660,15 @@
                                         </div>
                                     </div>
                                 </div>
-                                <div x-show="!$store.settings.isSubscription() && $store.settings.config.agentic.online_llm.provider !== 'bedrock' && !($store.settings.config.agentic.online_llm.provider === 'azure-openai' && $store.settings.config.agentic.online_llm.azure_auth === 'entra')">
+                                <div x-show="!$store.settings.isSubscription() && !['bedrock', 'vertex'].includes($store.settings.config.agentic.online_llm.provider) && !($store.settings.config.agentic.online_llm.provider === 'azure-openai' && $store.settings.config.agentic.online_llm.azure_auth === 'entra')">
                                     <label class="block text-xs text-gray-400 mb-1">API Key</label>
                                     <input type="password" x-model="$store.settings.config.agentic.online_llm.api_key"
                                            @input="$store.settings.shareOpenrouterKey($event.target.value, 'agentic')"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm" placeholder="sk-...">
                                     <!-- One OpenRouter key for Agentic and Timesketch (services/openrouter_key.py). -->
+                                    <p x-show="$store.settings.config.agentic.online_llm.provider === 'bedrock-openai'" class="text-[11px] text-gray-500 mt-1">
+                                        An Amazon Bedrock API key (Bedrock console → API keys).
+                                    </p>
                                     <p x-show="['openrouter', 'gemini'].includes($store.settings.config.agentic.online_llm.provider)" class="text-[11px] text-gray-500 mt-1">
                                         Shared with Settings → Timesketch.
                                         <span x-show="$store.settings.config.agentic.online_llm.key_from_shared" class="text-yellow-600">Entered there — Save here to use it for Case Analysis.</span>
@@ -1681,8 +1690,8 @@
                                     <label class="block text-xs text-gray-400 mb-1">Azure OpenAI endpoint</label>
                                     <input type="text" x-model="$store.settings.config.agentic.online_llm.azure_endpoint"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
-                                           placeholder="https://my-resource.openai.azure.com/" autocomplete="off">
-                                    <p class="text-[11px] text-gray-500 mt-1">Keys and Endpoint in the Azure portal.</p>
+                                           placeholder="https://my-resource.openai.azure.com/ or …services.ai.azure.com/" autocomplete="off">
+                                    <p class="text-[11px] text-gray-500 mt-1">Keys and Endpoint in the Azure portal, or the Foundry project endpoint. Foundry models (Llama, DeepSeek, Mistral ...) work too.</p>
                                 </div>
                                 <div>
                                     <label class="block text-xs text-gray-400 mb-1">Model behind the deployment</label>
@@ -1728,14 +1737,14 @@
                                  (with a session token for temporary credentials), or the
                                  box's own AWS credentials (EC2 instance role, AWS_* env).
                                  The secret is stored in online_llm.api_key. -->
-                            <div x-show="$store.settings.config.agentic.online_llm.provider === 'bedrock'" class="grid grid-cols-4 gap-3 mt-3">
+                            <div x-show="['bedrock', 'bedrock-openai'].includes($store.settings.config.agentic.online_llm.provider)" class="grid grid-cols-4 gap-3 mt-3">
                                 <div>
                                     <label class="block text-xs text-gray-400 mb-1">AWS region</label>
                                     <input type="text" x-model="$store.settings.config.agentic.online_llm.bedrock_region"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
                                            placeholder="us-east-1" autocomplete="off">
                                 </div>
-                                <div>
+                                <div x-show="$store.settings.config.agentic.online_llm.provider === 'bedrock'">
                                     <label class="block text-xs text-gray-400 mb-1">Sign in with</label>
                                     <select x-model="$store.settings.config.agentic.online_llm.bedrock_auth"
                                             class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
@@ -1743,7 +1752,7 @@
                                         <option value="default">AWS default credentials (instance role)</option>
                                     </select>
                                 </div>
-                                <div class="col-span-2 text-[11px] text-gray-500 self-end pb-1.5">
+                                <div x-show="$store.settings.config.agentic.online_llm.provider === 'bedrock'" class="col-span-2 text-[11px] text-gray-500 self-end pb-1.5">
                                     The IAM identity needs bedrock:InvokeModel on the model (and the inference profile).
                                 </div>
                             </div>
@@ -1770,6 +1779,39 @@
                                         </div>
                                     </div>
                             </template>
+
+                            <!-- Google Vertex AI: project, region, and how to sign in -- a
+                                 service-account key (JSON, the "Vertex AI User" role), or the
+                                 box's own Google credentials (metadata server, ADC). -->
+                            <div x-show="$store.settings.config.agentic.online_llm.provider === 'vertex'" class="grid grid-cols-4 gap-3 mt-3">
+                                <div>
+                                    <label class="block text-xs text-gray-400 mb-1">Project ID</label>
+                                    <input type="text" x-model="$store.settings.config.agentic.online_llm.vertex_project"
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                           placeholder="my-gcp-project" autocomplete="off">
+                                </div>
+                                <div>
+                                    <label class="block text-xs text-gray-400 mb-1">Region</label>
+                                    <input type="text" x-model="$store.settings.config.agentic.online_llm.vertex_region"
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                           placeholder="us-central1 or global" autocomplete="off">
+                                </div>
+                                <div>
+                                    <label class="block text-xs text-gray-400 mb-1">Sign in with</label>
+                                    <select x-model="$store.settings.config.agentic.online_llm.vertex_auth"
+                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
+                                        <option value="key">Service-account key</option>
+                                        <option value="default">Google default credentials</option>
+                                    </select>
+                                </div>
+                                <div x-show="$store.settings.config.agentic.online_llm.vertex_auth !== 'default'">
+                                    <label class="block text-xs text-gray-400 mb-1">Service-account key (JSON)</label>
+                                    <input type="password" x-model="$store.settings.config.agentic.online_llm.vertex_sa_json"
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                           placeholder="paste the whole key file" autocomplete="new-password">
+                                    <p class="text-[11px] text-gray-500 mt-1">Needs the "Vertex AI User" role.</p>
+                                </div>
+                            </div>
 
                             <!-- Subscription (CLI) provider panel.
                                  The appliance does NOT install or sign in to codex —

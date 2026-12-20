@@ -169,6 +169,17 @@ def _keep_bedrock_token(on, stored):
     return on
 
 
+def _keep_vertex_key(on, stored):
+    """In place: a masked online_llm.vertex_sa_json (Google Vertex AI's
+    service-account key) becomes the stored one -- only while the project is the
+    saved one."""
+    if isinstance(on, dict) and str(on.get('vertex_sa_json') or '').startswith(_API_KEY_MASK_PREFIX):
+        from services import gcp_vertex
+        on['vertex_sa_json'] = ((stored or {}).get('vertex_sa_json', '')
+                                if gcp_vertex.same_resource(on, stored) else '')
+    return on
+
+
 def _keep_offline_key(off, stored):
     """The offline (self-hosted) server's key: a masked one is the saved key.
     A LiteLLM proxy needs one; the form had no field for it until 2026-12-14."""
@@ -202,6 +213,10 @@ def _stored_online_key(incoming, stored):
         # The AWS secret belongs to one access key id: an edited one gets none.
         from services import aws_bedrock
         if not aws_bedrock.same_resource(incoming, stored):
+            return ''
+    if provider == 'bedrock-openai':
+        from services import aws_bedrock
+        if not aws_bedrock.same_region(incoming, stored):
             return ''
     return stored.get('api_key', '')
 
@@ -681,6 +696,7 @@ def test_llm_connection():
     agentic['online_llm'] = _keep_azure_secret(dict(agentic.get('online_llm') or {}),
                                                (cfg.get('agentic') or {}).get('online_llm'))
     _keep_bedrock_token(agentic['online_llm'], (cfg.get('agentic') or {}).get('online_llm'))
+    _keep_vertex_key(agentic['online_llm'], (cfg.get('agentic') or {}).get('online_llm'))
     agentic['offline_llm'] = _keep_offline_key(dict(agentic.get('offline_llm') or {}),
                                                (cfg.get('agentic') or {}).get('offline_llm'))
 
@@ -714,6 +730,9 @@ def test_llm_connection():
         from services import aws_bedrock
         if isinstance(e, aws_bedrock.BedrockConfigError):
             friendly = str(e)        # what to set in Settings
+        from services import gcp_vertex
+        if isinstance(e, (gcp_vertex.VertexConfigError, gcp_vertex.GoogleSignInRefused)):
+            friendly = str(e)        # what to set, or Google's own reason
         return jsonify({
             "success": False, "stage": "prompt", "provider": provider, "mode": mode,
             "elapsed_ms": int((_time.time() - started) * 1000),
@@ -873,6 +892,10 @@ def get_config():
         if config.get('agentic', {}).get('online_llm', {}).get('bedrock_session_token'):
             config = json.loads(json.dumps(config))
             config['agentic']['online_llm']['bedrock_session_token'] = '••••••••'
+        # Google Vertex AI's service-account key: masked, never sent back.
+        if config.get('agentic', {}).get('online_llm', {}).get('vertex_sa_json'):
+            config = json.loads(json.dumps(config))
+            config['agentic']['online_llm']['vertex_sa_json'] = '••••••••'
         # The decision model on OpenRouter uses the box's one OpenRouter key: show it.
         _dmc = (config.get('agentic') or {}).get('decision_model')
         if isinstance(_dmc, dict) and not _dmc.get('api_key'):
@@ -926,6 +949,7 @@ def save_config():
                     on, (_load_config().get('agentic') or {}).get('online_llm'))
             _keep_azure_secret(on, (_load_config().get('agentic') or {}).get('online_llm'))
             _keep_bedrock_token(on, (_load_config().get('agentic') or {}).get('online_llm'))
+            _keep_vertex_key(on, (_load_config().get('agentic') or {}).get('online_llm'))
         _keep_offline_key((config.get('agentic') or {}).get('offline_llm'),
                           (_load_config().get('agentic') or {}).get('offline_llm'))
         # A Settings page cached from before the rename (2026-10) sends a `jev`

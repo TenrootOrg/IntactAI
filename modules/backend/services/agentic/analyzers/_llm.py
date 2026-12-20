@@ -160,7 +160,7 @@ OPENAI_COMPATIBLE_BASE_URLS = {
 
 # Token accounting is identical for all of them (prompt_tokens /
 # completion_tokens), including the offline OpenAI-compatible endpoint.
-_OPENAI_SHAPED = set(OPENAI_COMPATIBLE_BASE_URLS) | {'openai-compatible', 'azure-openai'}
+_OPENAI_SHAPED = set(OPENAI_COMPATIBLE_BASE_URLS) | {'openai-compatible', 'azure-openai', 'vertex', 'bedrock-openai'}
 
 # What a model call was for ("report", "chat", ...), for the AI-call ledger
 # (services/llm_usage.py). Set by call_llm for the call it makes; the recorder
@@ -255,8 +255,8 @@ def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
     # 'reasoning'") locally, which analyze() then swallowed into the deterministic
     # fallback -- a silent downgrade that looked exactly like the empty advisory
     # it was meant to fix. extra_body is the documented way through.
-    if reasoning_effort and provider == 'azure-openai':
-        # Azure speaks OpenAI's own parameter, not OpenRouter's extension.
+    if reasoning_effort and provider in ('azure-openai', 'vertex', 'bedrock-openai'):
+        # Azure, Vertex and Bedrock speak OpenAI's own parameter, not OpenRouter's extension.
         body["reasoning_effort"] = reasoning_effort
     elif reasoning_effort:
         body["extra_body"] = {"reasoning": {"effort": reasoning_effort}}
@@ -527,6 +527,9 @@ def get_model_max_output_tokens(model_input: str, provider: str):
         # The Claude model named inside the Bedrock id has the direct API's limits.
         from services import aws_bedrock
         model_input, provider = aws_bedrock.claude_model(model_input) or "", "claude"
+    elif provider == "vertex":
+        from services import gcp_vertex
+        model_input, provider = gcp_vertex.catalog_model(model_input)
     if not model_input:
         return None
     # Step 1: alias table
@@ -616,6 +619,9 @@ def get_model_context_length(model_input: str, provider: str):
     elif provider == "bedrock":
         from services import aws_bedrock
         model_input, provider = aws_bedrock.claude_model(model_input) or "", "claude"
+    elif provider == "vertex":
+        from services import gcp_vertex
+        model_input, provider = gcp_vertex.catalog_model(model_input)
     if not model_input:
         return None
     alias_entry = MODEL_ALIASES.get(model_input)
@@ -748,6 +754,9 @@ def _transport_configured(agentic_config) -> bool:
         if online.get('provider') == 'bedrock':
             from services import aws_bedrock
             return aws_bedrock.configured(online)
+        if online.get('provider') == 'vertex':
+            from services import gcp_vertex
+            return gcp_vertex.configured(online)
         return bool(online.get('api_key'))
     return bool((agentic_config.get('offline_llm') or {}).get('url'))
 
@@ -870,6 +879,25 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
             'Amazon Bedrock', 'bedrock', _br.client(provider_config, ONLINE_LLM_TIMEOUT_SECONDS),
             model, prompt, system_prompt, max_tokens, run_id,
             price_model=_br.claude_model(model) or model)
+
+    if provider in ('vertex', 'bedrock-openai'):
+        # OpenAI-compatible endpoints in the customer's own cloud: a Google access
+        # token (Vertex) or a Bedrock API key, and the cloud's own model id.
+        model = str(model_input or '').strip()
+        if provider == 'vertex':
+            from services import gcp_vertex as _gv
+            if not model:
+                raise _gv.VertexConfigError("Set the Vertex AI model ID (e.g. google/gemini-2.5-flash).")
+            base, cred = _gv.base_url(provider_config), _gv.credential(provider_config)
+        else:
+            from services import aws_bedrock as _br
+            if not model:
+                raise _br.BedrockConfigError("Set the Bedrock model ID (e.g. openai.gpt-oss-120b-1:0).")
+            if not api_key:
+                raise _br.BedrockConfigError("Set the Amazon Bedrock API key.")
+            base, cred = _br.openai_base_url(provider_config), api_key
+        return _call_openai_compatible(provider, prompt, system_prompt, cred, model, max_tokens,
+                                       base_url=base, run_id=run_id, reasoning_effort=reasoning_effort)
 
     # Handle custom model for OpenRouter
     if model_input == 'custom':

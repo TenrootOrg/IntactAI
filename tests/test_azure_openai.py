@@ -131,6 +131,10 @@ class Endpoint(unittest.TestCase):
             self.assertEqual(az.base_url(e), want, e)
         self.assertEqual(az.base_url("https://x.cognitiveservices.azure.com/"),
                          "https://x.cognitiveservices.azure.com/openai/v1/", "AI Foundry endpoint")
+        # Microsoft Foundry: the project and model-inference endpoints the portal shows.
+        for e in ("https://x.services.ai.azure.com/api/projects/proj1", "https://x.services.ai.azure.com/models",
+                  "https://x.services.ai.azure.com/", "https://x.services.ai.azure.com/openai/v1/"):
+            self.assertEqual(az.base_url(e), "https://x.services.ai.azure.com/openai/v1/", e)
 
     def test_not_an_endpoint(self):
         for e in ("", "   ", "https://bad host/", "https://x.openai.azure.com/?a=b",

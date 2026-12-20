@@ -256,6 +256,71 @@ class Configured(unittest.TestCase):
             RuntimeError("ValidationException: The provided model identifier is invalid.")), "model_unsupported")
 
 
+def _openai():
+    """An `openai` module recording OpenAI(**kw) and create(**kw)."""
+    rec = {"clients": [], "calls": []}
+
+    class _Completions:
+        def create(self, **kw):
+            rec["calls"].append(kw)
+            return types.SimpleNamespace(
+                choices=[types.SimpleNamespace(message=types.SimpleNamespace(content="OK"))],
+                usage=types.SimpleNamespace(prompt_tokens=10, completion_tokens=2))
+
+    class OpenAI:
+        def __init__(self, **kw):
+            rec["clients"].append(kw)
+            self.chat = types.SimpleNamespace(completions=_Completions())
+
+    mod = types.ModuleType("openai")
+    mod.OpenAI = OpenAI
+    return mod, rec
+
+
+class OtherModels(unittest.TestCase):
+    """bedrock-openai: every other Bedrock model on the OpenAI-compatible runtime path."""
+
+    def _cfg(self, **kw):
+        return dict({"provider": "bedrock-openai", "model": "openai.gpt-oss-120b-1:0",
+                     "bedrock_region": "us-west-2", "api_key": "bedrock-api-key"}, **kw)
+
+    def _call(self, cfg, reasoning=None):
+        mod, rec = _openai()
+        with mock.patch.dict(sys.modules, {"openai": mod}), mock.patch.object(_llm, "_record_llm_usage"):
+            out = _llm._call_llm_online("hi", "sys", cfg, 2048, run_id="r1", reasoning_effort=reasoning)
+        return out, rec
+
+    def test_api_key_region_and_model_are_sent(self):
+        out, rec = self._call(self._cfg(), reasoning="high")
+        self.assertEqual(out, "OK")
+        self.assertEqual((rec["clients"][0]["base_url"], rec["clients"][0]["api_key"]),
+                         ("https://bedrock-runtime.us-west-2.amazonaws.com/openai/v1", "bedrock-api-key"))
+        call = rec["calls"][0]
+        self.assertEqual(call["model"], "openai.gpt-oss-120b-1:0")
+        self.assertEqual(call["reasoning_effort"], "high", "OpenAI's own parameter, not OpenRouter's")
+        self.assertNotIn("extra_body", call)
+
+    def test_missing_settings_say_what_to_set(self):
+        for cfg in (self._cfg(model=""), self._cfg(api_key=""), self._cfg(bedrock_region="x.evil/")):
+            with self.assertRaises(br.BedrockConfigError, msg=cfg):
+                self._call(cfg)
+
+    def test_key_stays_with_its_region(self):
+        key = _route_fn("_stored_online_key")
+        stored = self._cfg()
+        self.assertEqual(key(self._cfg(api_key="••••"), stored), "bedrock-api-key")
+        self.assertEqual(key(self._cfg(api_key="••••", bedrock_region="eu-west-1"), stored), "")
+
+    def test_gates_and_route(self):
+        from services.fusion import llm_sim
+        cfg = {"agentic": {"llm_mode": "online", "ai_enabled": True, "online_llm": self._cfg()}}
+        self.assertTrue(_llm.is_llm_configured(cfg))
+        self.assertTrue(llm_sim._has_credential(self._cfg()))
+        a, b = {"online_llm": self._cfg()}, {"online_llm": self._cfg(bedrock_region="eu-west-1")}
+        self.assertNotEqual(llm_sim._reach_fingerprint(a), llm_sim._reach_fingerprint(b))
+        self.assertEqual(br.route_url(self._cfg()), "https://bedrock-runtime.us-west-2.amazonaws.com")
+
+
 class ExportImport(unittest.TestCase):
     def test_secrets_are_redacted_and_an_import_cannot_redirect_them(self):
         from services.storage import export_import as ei

@@ -243,6 +243,9 @@ def _has_credential(online) -> bool:
     if (online or {}).get("provider") == "bedrock":         # AWS keys, or the box's own role
         from services import aws_bedrock
         return aws_bedrock.configured(online)
+    if (online or {}).get("provider") == "vertex":           # a service-account key, or the box's own
+        from services import gcp_vertex
+        return gcp_vertex.configured(online)
     return bool((online or {}).get("api_key"))
 
 
@@ -632,6 +635,11 @@ def _reach_fingerprint(cfg) -> str:
     elif on.get("provider") == "bedrock":           # same: only for Bedrock
         parts += [str(on.get(k) or "") for k in ("bedrock_region", "bedrock_auth", "bedrock_access_key_id")]
         parts.append(digest(on.get("bedrock_session_token")))
+    elif on.get("provider") == "bedrock-openai":
+        parts.append(str(on.get("bedrock_region") or ""))
+    elif on.get("provider") == "vertex":
+        parts += [str(on.get(k) or "") for k in ("vertex_project", "vertex_region", "vertex_auth")]
+        parts.append(digest(on.get("vertex_sa_json")))
     return "|".join(parts)
 
 
@@ -733,9 +741,11 @@ def provider_route(timeout: float = _ROUTE_TIMEOUT) -> dict:
                 return ok                    # the proxy decides the route, not us
             prov = str((cfg.get("online_llm") or {}).get("provider") or "claude")
             from services.agentic.analyzers._llm import OPENAI_COMPATIBLE_BASE_URLS as _oai
-            from services import aws_bedrock, azure_openai
+            from services import aws_bedrock, azure_openai, gcp_vertex
             url = (azure_openai.route_url(cfg.get("online_llm")) if prov == azure_openai.PROVIDER
-                   else aws_bedrock.route_url(cfg.get("online_llm")) if prov == aws_bedrock.PROVIDER
+                   else aws_bedrock.route_url(cfg.get("online_llm"))
+                   if prov in (aws_bedrock.PROVIDER, aws_bedrock.OPENAI_PROVIDER)
+                   else gcp_vertex.route_url(cfg.get("online_llm")) if prov == gcp_vertex.PROVIDER
                    else _oai.get(prov) or _PROVIDER_HOSTS.get(prov))
             if not url:
                 return ok

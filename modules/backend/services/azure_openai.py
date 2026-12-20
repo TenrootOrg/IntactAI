@@ -60,8 +60,9 @@ class EntraRefused(RuntimeError):
 def base_url(endpoint: str) -> str:
     """The OpenAI-SDK base URL for an Azure OpenAI resource. Accepts what the
     portal shows (https://x.openai.azure.com/), the same with /openai or
-    /openai/v1, an AI Foundry *.cognitiveservices.azure.com endpoint, or a bare
-    host. Always ends in /openai/v1/."""
+    /openai/v1, an AI Foundry *.cognitiveservices.azure.com endpoint, a Microsoft
+    Foundry *.services.ai.azure.com project or models endpoint, or a bare host.
+    Always ends in /openai/v1/."""
     e = str(endpoint or "").strip()
     if not e:
         raise AzureConfigError("Set the Azure OpenAI endpoint (Keys and Endpoint in the Azure portal).")
@@ -75,6 +76,10 @@ def base_url(endpoint: str) -> str:
         if e.endswith(tail):
             e = e[: -len(tail)]
             break
+    # Microsoft Foundry shows a project endpoint (.../api/projects/<name>) or the
+    # model-inference one (.../models); the OpenAI v1 API of every model the
+    # resource deploys (GPT, Llama, DeepSeek, Mistral ...) is at the resource root.
+    e = re.sub(r"/(api/projects/[^/]+|models)$", "", e)
     return e + "/openai/v1/"
 
 

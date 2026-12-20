@@ -563,8 +563,21 @@ document.addEventListener('alpine:init', () => {
                     return;
                 }
             }
+            // Vertex AI: a project and (unless the box's own Google sign-in) the key file.
+            if (a.llm_mode !== 'offline' && on.provider === 'vertex') {
+                const missing = [];
+                if (!(on.vertex_project || '').trim()) missing.push('the project ID');
+                if (!(on.model || '').trim()) missing.push('the model ID');
+                if (on.vertex_auth !== 'default' && !(on.vertex_sa_json || '').trim()) missing.push('the service-account key');
+                if (missing.length && (on.vertex_project || on.vertex_sa_json || on.model)) {
+                    this.showMessage('AI model settings not saved: Google Vertex AI needs ' + missing.join(', '), 'error');
+                    return;
+                }
+            }
             const setUp = a.llm_mode === 'offline'
                 ? !!(a.offline_llm.url || '').trim()
+                : on.provider === 'vertex'
+                    ? !!((on.vertex_project || '').trim() && (on.vertex_auth === 'default' || on.vertex_sa_json))
                 : on.provider === 'bedrock'
                     ? (on.bedrock_auth === 'default' || !!((on.bedrock_access_key_id || '').trim() && on.api_key))
                 : on.provider === 'azure-openai'
@@ -2415,11 +2428,14 @@ document.addEventListener('alpine:init', () => {
 
             // Amazon Bedrock: a model / inference-profile id from the customer's AWS
             // account -- nothing to fetch. Default to access-key sign-in in us-east-1.
-            if (provider === 'bedrock') {
+            // Same for Bedrock's other models (OpenAI API) and Vertex AI.
+            if (['bedrock', 'bedrock-openai', 'vertex'].includes(provider)) {
                 const on = this.config.agentic.online_llm;
                 if (!on.bedrock_auth) on.bedrock_auth = 'keys';
                 if (!on.bedrock_region) on.bedrock_region = 'us-east-1';
-                on.model = this._savedOnline.provider === 'bedrock' ? (this._savedOnline.model || '') : '';
+                if (!on.vertex_auth) on.vertex_auth = 'key';
+                if (!on.vertex_region) on.vertex_region = 'us-central1';
+                on.model = this._savedOnline.provider === provider ? (this._savedOnline.model || '') : '';
                 return;
             }
 

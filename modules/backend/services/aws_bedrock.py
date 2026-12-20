@@ -24,6 +24,12 @@ import re
 from typing import Optional
 
 PROVIDER = "bedrock"
+# Every other Bedrock model (gpt-oss, Llama, Mistral, DeepSeek, Qwen, ...) through
+# Bedrock's OpenAI-compatible Chat Completions on bedrock-runtime, signed in with a
+# Bedrock API key sent as the Bearer token (online_llm.api_key).
+# shortcut: Bedrock API key only, no SigV4 here (the OpenAI SDK cannot sign); add
+# an httpx auth hook if a customer cannot issue API keys.
+OPENAI_PROVIDER = "bedrock-openai"
 DEFAULT_REGION = "us-east-1"
 
 # The SDK builds https://bedrock-runtime.<region>.amazonaws.com from this, and in
@@ -99,6 +105,22 @@ def claude_model(model_id) -> Optional[str]:
     the id names no Claude model."""
     m = _MODEL_RE.search(str(model_id or "").strip().lower())
     return _DATE_RE.sub("", m.group(1)) if m else None
+
+
+def openai_base_url(cfg: dict) -> str:
+    """The OpenAI-SDK base URL for bedrock-openai."""
+    return f"https://bedrock-runtime.{region(cfg)}.amazonaws.com/openai/v1"
+
+
+def same_region(a: dict, b: dict) -> bool:
+    """bedrock-openai: a Bedrock API key is restored for an unchanged region only."""
+    def where(cfg):
+        try:
+            return region(cfg)
+        except BedrockConfigError:
+            return None
+    wa = where(a)
+    return wa is not None and wa == where(b)
 
 
 def route_url(cfg: dict) -> Optional[str]:
