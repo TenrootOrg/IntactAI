@@ -169,7 +169,8 @@ class OrgQuestions(unittest.TestCase):
         qs = itq.org_questions("c1", d, c.g, pending_actions=acts, stories=sp)
         self.assertEqual([q["id"] for q in qs], [f"q{i}" for i in range(1, len(qs) + 1)])
         self.assertEqual([q["finding_ids"][0] for q in qs[:3]], atk)              # the story, first
-        self.assertTrue(all(q["source"] == "timeline" and "story" in q["why_it_matters"] for q in qs[:3]))
+        # one short sentence for any reader: "If nobody on your side did this, it is part of the attack."
+        self.assertTrue(all(q["source"] == "timeline" and "part of the attack" in q["why_it_matters"] for q in qs[:3]))
         # the proposal that would lower `other` is asked next, with why it matters
         self.assertEqual(qs[3]["finding_ids"], [other])
         self.assertIn("Our analysis suggests", qs[3]["why_it_matters"])
@@ -252,7 +253,10 @@ class Refine(unittest.TestCase):
         seen = {}
 
         def call(system, user):
-            seen["system"], seen["user"] = system, json.loads(user)
+            # one call per group of computers, in parallel: every question still reaches the model
+            seen["system"] = system
+            seen.setdefault("user", {"questions": []})["questions"] += json.loads(user)["questions"]
+            seen["calls"] = seen.get("calls", 0) + 1
             return reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
         return itq.refine_with_model(self.qs(), "he", call), seen
 
@@ -261,7 +265,8 @@ class Refine(unittest.TestCase):
             {"ids": ["q1", "q2"], "text": "האם CORP\\jdoe הריץ PowerShell והתקין שירות ב-WS-12 ב-2026-01-01 10:00?"},
             {"ids": ["q3"], "text": "האם CORP\\svc-bk הוא חשבון שירות של IT?"}])
         self.assertIn("Hebrew", seen["system"])
-        self.assertEqual([q["id"] for q in seen["user"]["questions"]], ["q1", "q2", "q3"])
+        self.assertEqual(sorted(q["id"] for q in seen["user"]["questions"]), ["q1", "q2", "q3"])
+        self.assertEqual(seen["calls"], 2)                  # WS-12's two, FS-02's one: two groups
         self.assertEqual(len(out), 2)
         self.assertEqual(out[0]["finding_ids"], ["f1", "f2"])
         self.assertEqual([q["id"] for q in out], ["q1", "q2"])

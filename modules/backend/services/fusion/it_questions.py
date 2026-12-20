@@ -213,14 +213,12 @@ def who_answers(title, user, host, lang="en", mitre=()) -> str:
 
 def plain_why(q, lang="en") -> str:
     i = _li(lang)
+    # One short sentence: the reader is a manager as often as IT (QA, 2026-12-20).
     if q.get("story"):
-        return ("It is one step of a chain of events that looks like an attack (story {n}). If nobody on "
-                "your side did it, it confirms the attack; if it was expected, we can rule it out.",
-                "זה שלב אחד בשרשרת אירועים שנראית כמו תקיפה (סיפור {n}). אם אף אחד אצלכם לא עשה זאת, זה מאשר "
-                "את התקיפה; אם זה היה צפוי, נוכל לשלול אותה.")[i].format(n=q["story"])
-    return ("It was rated {sev}. Your answer decides whether we treat it as attacker activity or close it.",
-            "זה דורג ברמת חומרה {sev}. התשובה שלכם תקבע אם נתייחס לזה כפעילות של תוקף או שנסגור את זה.")[i] \
-        .format(sev=q.get("severity") or "high")
+        return ("If nobody on your side did this, it is part of the attack.",
+                "אם אף אחד אצלכם לא עשה זאת — זה חלק מהתקיפה.")[i]
+    return ("Your answer decides whether we treat this as an attack.",
+            "התשובה שלכם תקבע אם נתייחס לזה כתקיפה.")[i]
 
 
 _TECH_KEYS = (("ev_cmdline", "Command"), ("cmdline", "Command"), ("command", "Command"), ("ev_user", "Account"),
@@ -338,7 +336,7 @@ def _json_in_html(obj) -> str:
 
 
 def export_html(case_id, case_name, questions, *, product_version="", exported_by="", total=None,
-                language="en") -> tuple:
+                language="en", logo="") -> tuple:
     """(html, export record). Everything is escaped: the page shows case data (command
     lines, user names) to someone outside the analyst team, in their own browser.
     language "he" is the same page right-to-left with its own words translated; the
@@ -354,9 +352,15 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
                  "question": _text(q)[:500], "kind": q.get("answer_kind") or "yes_no"} for q in questions],
             "answers": {}, "answered_by": "", "answered_at": ""}
     e = html.escape
-    rows = []
+    rows, files = [], []
     for q in questions:
         qid = e(q["id"])
+        if q.get("answer_kind") == "file":
+            # A log to send: one line of what, one of why, a box for where it went.
+            files.append(f'<div class="q file" data-q="{qid}"><div class="qt"><b>{e(q["id"][1:])}.</b> {e(_text(q))}</div>'
+                         + (f'<div class="meta">{e(str(q["why_it_matters"]))}</div>' if q.get("why_it_matters") else "")
+                         + f'<div class="a"><input class="note" name="{qid}-note" placeholder="{t["file_note"]}"></div></div>')
+            continue
         extra = (t["times"].format(n=q["count"]) if q.get("count", 1) > 1 else "") + \
                 (t["story"].format(n=q["story"]) if q.get("story") else "")
         if q.get("answer_kind") in ("text", "file"):
@@ -377,14 +381,22 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
         tech = "".join(_tech_html(x, t) for x in techs if isinstance(x, dict))
         if q.get("command") and not tech:
             tech = f'<pre>{e(q["command"])}</pre>'
+        # the evidence pictures linked to the question's rows (case_files.pictures_by_finding)
+        pics = "".join(f'<img src="{e(p["src"])}" alt="{e(p["name"])}" title="{e(p["name"])}" onclick="this.classList.toggle(\'big\')">'
+                       for p in (q.get("pictures") or [])[:3])
         rows.append(
             f'<div class="q" data-q="{qid}"><div class="evbox">{ev}'
+            + (f'<div class="pics">{pics}</div>' if pics else "")
             + (f'<details><summary>{t["tech"]}</summary>{tech}</details>' if tech else "")
             + f'</div><div class="qt"><b>{e(q["id"][1:])}.</b> {e(_text(q))}</div>'
-            f'<div class="meta">{e(extra.strip(" ·"))}</div><div class="a">{ans}</div></div>')
-    n = f"{len(questions)} of {total}" if total and total > len(questions) else str(len(questions))
-    page = _PAGE.format(title=e(f"{t['h1']} — {case_name}"), case=e(case_name), n=n,
-                        when=e(now[:10]), rows="\n".join(rows), meta=_json_in_html(meta), **t)
+            + (f'<div class="meta">{e(extra.strip(" ·"))}</div>' if extra.strip(" ·") else "")
+            + f'<div class="a">{ans}</div></div>')
+    logo_html = (f'<img class="logo" src="{e(logo)}" alt="Tenroot">' if logo
+                 else '<span class="logo-txt">TENROOT</span>')
+    page = _PAGE.format(title=e(f"{t['h1']} — {case_name}"), case=e(case_name), nq=len(rows), nf=len(files),
+                        when=e(now[:10]), rows="\n".join(rows), meta=_json_in_html(meta), logo=logo_html,
+                        files=(f'<h2>{t["files_h"]}</h2><p class="lead2">{t["files_lead"]}</p>' + "\n".join(files))
+                        if files else "", **t)
     # The ids this export may write: an import accepts nothing else (review 2026-12-02:
     # an edited file could otherwise set a verdict on any row of the case).
     return page, {"export_id": eid, "exported_at": now, "questions": len(questions), "by": exported_by,
@@ -645,6 +657,8 @@ _REFINE_SYSTEM = (
     "Never add a name, host, address, time or claim that is not in the questions it covers.")
 # How far apart the items of one combined question may be (their `when`, to the minute).
 MERGE_HOURS = 6
+# Model calls made at once to reword a questionnaire (questions grouped by computer).
+REFINE_BATCHES = 4
 # Tokens that carry a fact: anything with a digit (hosts, addresses, times), DOMAIN\user, user@domain.
 _FACTISH = re.compile(r"[A-Za-z0-9_.:\\@$-]*(?:\d|\\|@)[A-Za-z0-9_.:\\@$-]*")
 
@@ -682,16 +696,30 @@ def refine_with_model(questions, lang, call, unmask=None) -> list:
     if not qs:
         return qs
     by_id = {q["id"]: q for q in qs}
-    payload = {"questions": [{"id": q["id"], "text": _text(q), "host": q.get("host", ""), "user": q.get("user", ""),
-                              "when": q.get("when", ""), "saw": q.get("meaning", "")} for q in qs]}
-    try:
-        raw = call(_REFINE_SYSTEM.format(lang="Hebrew" if lang == "he" else "English"), json.dumps(payload,
-                                                                                                    ensure_ascii=False))
-    except Exception:                                    # noqa: BLE001 -- the questions stand without it
-        return qs
+    system = _REFINE_SYSTEM.format(lang="Hebrew" if lang == "he" else "English")
+
+    def _ask(batch):
+        payload = {"questions": [{"id": q["id"], "text": _text(q), "host": q.get("host", ""), "user": q.get("user", ""),
+                                  "when": q.get("when", ""), "saw": q.get("meaning", "")} for q in batch]}
+        try:
+            return _parse_llm_events(call(system, json.dumps(payload, ensure_ascii=False)))
+        except Exception:                                # noqa: BLE001 -- that batch stands as built
+            return []
+    # Items are combined only on the same computer and account, so the questions can go
+    # to the model in groups by computer, IN PARALLEL: 40 questions took 39 s in one call
+    # on KESTREL (2026-12-20), and the analyst waited on the download for all of it.
+    from concurrent.futures import ThreadPoolExecutor
+    groups = {}
+    for q in qs:
+        groups.setdefault(str(q.get("host") or "").lower(), []).append(q)
+    batches = [[] for _ in range(min(REFINE_BATCHES, len(groups)) or 1)]
+    for g in sorted(groups.values(), key=len, reverse=True):         # biggest first, onto the lightest batch
+        min(batches, key=len).extend(g)
+    with ThreadPoolExecutor(max_workers=len(batches)) as ex:
+        replies = [r for rs in ex.map(_ask, [b for b in batches if b]) for r in rs]
     names = {n.strip() for q in qs for k in ("host", "user") for n in str(q.get(k) or "").split(",")}
     used, merged = set(), {}
-    for r in _parse_llm_events(raw):
+    for r in replies:
         ids = [i for i in r.get("ids") or [] if isinstance(i, str) and i in by_id and i not in used]
         # the reply is parsed in the model's space; names go back per string, after it
         # (a DOMAIN\user put back into the raw JSON is an invalid escape: nothing parsed)
@@ -745,6 +773,9 @@ the bottom and send the saved file back.""",
            "yes": "Yes — we know about this / it was expected", "no": "No — nobody here did this",
            "dk": "Not sure", "note": "Comment (optional)", "answer": "Your answer",
            "saw": "What we saw:", "why": "Why it matters:", "who": "Who can best answer:",
+           "qs_h": "Questions", "files_h": "Files we ask you to send", "nf_lbl": "file(s) to send",
+           "files_lead": "If you can, export these and send them back together with this page.",
+           "file_note": "Where did you send it? (or why not)",
            "tech": "Technical details", "t_rule": "Detection", "t_tech": "Technique", "t_host": "Computer",
            "t_time": "Time", "t_where": "Evidence",
            "times": " · {n} times", "story": " · part of story {n}"},
@@ -759,6 +790,9 @@ the bottom and send the saved file back.""",
            "yes": "כן — אנחנו יודעים על זה / זה היה צפוי", "no": "לא — אף אחד אצלנו לא עשה זאת",
            "dk": "לא בטוח/ה", "note": "הערה (לא חובה)", "answer": "התשובה שלך",
            "saw": "מה ראינו:", "why": "למה זה חשוב:", "who": "מי יכול/ה לענות הכי טוב:",
+           "qs_h": "שאלות", "files_h": "קבצים שנבקש מכם", "nf_lbl": "קבצים לשליחה",
+           "files_lead": "אם אפשר, ייצאו אותם ושלחו אותם בחזרה יחד עם הדף הזה.",
+           "file_note": "לאן שלחתם? (או למה לא)",
            "tech": "פרטים טכניים", "t_rule": "זיהוי", "t_tech": "טכניקה", "t_host": "מחשב",
            "t_time": "זמן", "t_where": "ראיה",
            "times": " · {n} פעמים", "story": " · חלק מסיפור {n}"},
@@ -769,26 +803,41 @@ _PAGE = """<!doctype html>
 <html {html_attrs}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
 <style>
-body{{font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#1f2328;background:#fff}}
-h1{{font-size:22px;margin:0 0 4px}} .lead{{color:#57606a;margin:0 0 16px}}
-.box{{border:1px solid #d0d7de;border-radius:8px;padding:12px 14px;margin:0 0 16px;background:#f6f8fa}}
-.q{{border:1px solid #d0d7de;border-radius:8px;padding:12px 14px;margin:0 0 12px}}
-.qt{{font-size:15px;margin:0 0 4px}} .meta{{color:#57606a;font-size:12px}}
-pre{{background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;padding:8px;white-space:pre-wrap;word-break:break-all;font-size:12px}}
-.evbox{{background:#f6f8fa;border-radius:6px;padding:8px 10px;margin:0 0 8px;font-size:13px}} .ev{{margin:2px 0}}
-details{{margin-top:6px}} summary{{cursor:pointer;color:#57606a;font-size:12px}} .tech{{font-size:12px;color:#57606a;margin-top:4px}}
-.tl span:first-child{{font-weight:600}}
-.a{{display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-top:8px}}
-.a label{{cursor:pointer}} .note{{flex:1 1 220px;padding:5px 8px;border:1px solid #d0d7de;border-radius:6px}}
-button{{font:inherit;padding:10px 18px;border:0;border-radius:6px;background:#1f6feb;color:#fff;cursor:pointer}}
-input[type=text]{{padding:6px 8px;border:1px solid #d0d7de;border-radius:6px;min-width:260px}}{extra_css}
+/* the report's HTML export (engagement/pdf.py _SCREEN_CSS): the application's own dark theme */
+:root{{--bg:#0d1117;--panel:#161b22;--panel2:#1c232c;--bd:#2a323c;--tx:#e6edf3;--muted:#8b949e;--acc:#e0556e;--info:#58a6ff;color-scheme:dark}}
+html,body{{background:var(--bg);color:var(--tx);margin:0;font:15.5px/1.65 system-ui,"Segoe UI",Roboto,Arial,sans-serif}}
+.cover{{padding:36px max(20px,calc((100vw - 920px)/2 + 20px)) 26px;border-bottom:1px solid var(--bd);box-shadow:inset 0 -3px 0 var(--acc);
+  background:radial-gradient(700px 320px at 88% -10%,rgba(224,85,110,.22),transparent 62%),linear-gradient(180deg,#000 0%,var(--bg) 100%)}}
+.logo{{height:34px;width:auto;margin:0 0 22px;display:block}} .logo-txt{{display:block;font-weight:800;font-size:20px;color:var(--acc);margin:0 0 22px;letter-spacing:.06em}}
+h1{{font-size:30px;line-height:1.15;margin:0 0 10px;color:#fff}} .lead{{color:var(--muted);margin:0;font-size:14px}}
+main{{max-width:920px;margin:0 auto;padding:22px 20px 40px}}
+h2{{font-size:19px;margin:26px 0 8px;color:#fff;border-bottom:1px solid var(--bd);padding-bottom:6px}} .lead2{{color:var(--muted);margin:0 0 12px;font-size:14px}}
+.box{{border:1px solid var(--bd);border-radius:10px;padding:14px 16px;margin:0 0 18px;background:var(--panel)}}
+.q{{border:1px solid var(--bd);border-radius:10px;padding:14px 16px;margin:0 0 14px;background:var(--panel)}}
+.qt{{font-size:16px;margin:8px 0 4px;color:#fff}} .meta{{color:var(--muted);font-size:12.5px}}
+.evbox{{background:var(--panel2);border-radius:8px;padding:9px 12px;font-size:13.5px}} .ev{{margin:2px 0}} .ev b{{color:var(--acc)}}
+.pics{{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0 2px}} .pics img{{max-height:150px;max-width:260px;border:1px solid var(--bd);border-radius:6px;cursor:zoom-in}}
+.pics img.big{{max-height:none;max-width:100%;cursor:zoom-out}}
+details{{margin-top:6px}} summary{{cursor:pointer;color:var(--muted);font-size:12px}} .tech{{font-size:12px;color:var(--muted);margin-top:4px}}
+.tl span:first-child{{font-weight:600;color:var(--tx)}}
+pre{{background:#0b0f14;border:1px solid var(--bd);border-radius:6px;padding:8px;white-space:pre-wrap;word-break:break-all;font-size:12px;color:var(--tx)}}
+.a{{display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-top:10px}} .a label{{cursor:pointer}}
+input[type=radio]{{accent-color:var(--acc)}}
+.note,input[type=text]{{flex:1 1 220px;padding:7px 9px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx)}}
+input[type=text]{{min-width:260px}}
+button{{font:inherit;padding:11px 20px;border:0;border-radius:8px;background:var(--acc);color:#fff;cursor:pointer;font-weight:600}}
+#saved{{color:#3fb950;margin-inline-start:10px}}{extra_css}
 </style></head><body>
-<h1>{h1}</h1>
-<p class="lead">{case} · {n} {lead_q} · {lead_prep} {when}</p>
+<header class="cover">{logo}<h1>{h1}</h1>
+<p class="lead">{case} · {nq} {lead_q} · {nf} {nf_lbl} · {lead_prep} {when}</p></header>
+<main>
 <div class="box">{box}
 <p><label>{name} <input type="text" id="who" autocomplete="name"></label></p></div>
+<h2>{qs_h}</h2>
 {rows}
+{files}
 <p><button type="button" onclick="saveAnswers()">{save}</button> <span id="saved"></span></p>
+</main>
 <script type="application/json" id="intact-answers">{meta}</script>
 <script>
 // The page saves ITSELF: answers go into the JSON block above and the whole page is

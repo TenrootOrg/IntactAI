@@ -83,6 +83,22 @@ class Page(unittest.TestCase):
         self.assertIn("&lt;script&gt;", tech)                              # case data escaped
         self.assertEqual(rec["kinds"], {"q1": "yes_no"})
 
+    def test_dark_page_with_logo_pictures_and_a_files_section(self):
+        q = dict(self.Q, pictures=[{"name": "<shot>", "src": "data:image/png;base64,AAAA"}])
+        f = {"id": "q2", "text": "Please export the proxy log", "answer_kind": "file", "why_it_matters": "where data went",
+             "finding_ids": []}
+        page, _ = itq.export_html("c1", "Case", [q, f], logo="data:image/png;base64,LOGO")
+        self.assertIn("--bg:#0d1117", page)                                    # the report export's dark theme
+        self.assertIn('<img class="logo" src="data:image/png;base64,LOGO"', page)
+        self.assertIn('src="data:image/png;base64,AAAA" alt="&lt;shot&gt;"', page)   # escaped
+        body = page[page.index("<main>"):]
+        self.assertLess(body.index("did someone on your side"), body.index("Files we ask you to send"))
+        self.assertLess(body.index("Files we ask you to send"), body.index("Please export the proxy log"))
+        self.assertIn("1 question(s) · 1 file(s) to send", page)
+        self.assertIn('name="q2-note" placeholder="Where did you send it? (or why not)"', page)
+        self.assertNotIn('name="q2" value="yes"', page)
+        self.assertIn("TENROOT", itq.export_html("c1", "Case", [q])[0])        # no logo file: the name in text
+
     def test_hebrew_page_labels(self):
         page, _ = itq.export_html("c1", "Case", [dict(self.Q)], language="he")
         for s in ("שאלות לארגון", "מה ראינו:", "למה זה חשוב:", "מי יכול/ה לענות הכי טוב:", "פרטים טכניים"):

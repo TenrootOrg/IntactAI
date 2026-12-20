@@ -197,8 +197,10 @@ class LanguageAndApiTests(unittest.TestCase):
         self.assertIn("corp\\svc_new", ext["idp"]["request_text"])
         self.assertIn("## ראיות חסרות", r["markdown"])
         q = dg.as_org_questions(r)
-        # the page prints its own "why we ask", so the reason goes in bare; no rows attached
-        self.assertEqual(q[0]["why_it_matters"], r["external"][0]["why"])
+        # the page prints its own "why we ask", so the reason goes in bare -- the reason
+        # alone, no list of the steps behind it; no rows attached
+        self.assertEqual(q[0]["why_it_matters"], r["external"][0]["reason"])
+        self.assertNotIn("Data upload to rare domain", q[0]["why_it_matters"])
         self.assertEqual(q[0]["finding_ids"], [])
 
     def test_every_language_has_every_string(self):

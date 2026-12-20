@@ -95,6 +95,18 @@ class Links(Base):
         self.assertIn("supports: Excel macro executed on WS-12 and 2 more event(s)", md)
 
 
+class Pictures(Base):
+    def test_each_rows_pictures_embedded_capped(self):
+        for i in range(4):
+            case_files.add("c1", io.BytesIO(b"\x89PNG" + bytes([i])), f"s{i}.png", name=f"shot {i}",
+                           description="d", finding_ids=["f0", "f1"])
+        case_files.add("c1", io.BytesIO(b"log"), "a.txt", name="log", description="d", finding_ids=["f0"])
+        pics = case_files.pictures_by_finding("c1", self.d, {"f0"})
+        self.assertEqual(list(pics), ["f0"])                                    # only the rows asked about
+        self.assertEqual(len(pics["f0"]), 3)                                     # capped, pictures only
+        self.assertTrue(pics["f0"][0]["src"].startswith("data:image/png;base64,"))
+
+
 class AutopilotEvidence(Base):
     STORIES = {"stories": [{"n": 1, "steps": [
         {"finding_ids": ["f0", "f1"], "title": "Excel macro executed on WS-12", "hosts": ["WS-12"],

@@ -3671,19 +3671,37 @@ def it_questions_export(case_id, lang=None, refine=None) -> tuple:
     d = get_case(case_id) or {}
     g = view_graph(case_id, d)
     lang = intake.language(d, lang)
-    qs = itq.org_questions(case_id, d, g, stories=case_stories(case_id, d), lang=lang)
+    stories = case_stories(case_id, d)
+    qs = itq.org_questions(case_id, d, g, stories=stories, lang=lang)
     total = getattr(itq.org_questions, "total", len(qs))
     # ... and the evidence only the organisation holds (data_gaps.py): "please export ...".
     try:
         from . import data_gaps
-        ask = data_gaps.as_org_questions(data_gaps.gaps(case_id, d, g, language=lang))
+        ask = data_gaps.as_org_questions(data_gaps.gaps(case_id, d, g, language=lang, stories=stories))
         qs, total = itq._numbered(qs + ask), total + len(ask)
     except Exception as e:                       # noqa: BLE001 -- the questions page without them
         log_case_event(case_id, "Questions · data requests left out", "warning", f"{type(e).__name__}: {e}"[:200])
     from . import llm_sim
     if refine if refine is not None else bool(llm_sim._use_real() or llm_sim._llm_available()):
         qs = itq.refine_with_model(qs, lang, _masked_model_call(case_id, d, g))
-    page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=total, language=lang,
+    # The evidence pictures of each question's rows, embedded (the page fetches nothing).
+    try:
+        from . import case_files as _cfiles
+        pics = _cfiles.pictures_by_finding(case_id, d, {i for q in qs for i in q.get("finding_ids") or []})
+        for q in qs:
+            seen = []
+            for i in q.get("finding_ids") or []:
+                seen += [p for p in pics.get(i, []) if p not in seen]
+            if seen:
+                q["pictures"] = seen[:3]
+    except Exception as e:                       # noqa: BLE001 -- the questions without their pictures
+        log_case_event(case_id, "Questions · evidence pictures left out", "warning", f"{type(e).__name__}: {e}"[:200])
+    try:
+        from services.engagement.pdf import _logo_data_url    # the report's own logo (transparent)
+        logo = _logo_data_url()
+    except Exception:                            # noqa: BLE001 -- the page says TENROOT in text
+        logo = ""
+    page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=total, language=lang, logo=logo,
                                 product_version=case_bundle.display_version(), exported_by=_actor())
     _mutate_list_field(case_id, "it_question_exports", lambda cur: ([*(cur or []), rec])[-20:])
     log_case_event(case_id, f"Questions for the organisation · {len(qs)} question(s) exported "

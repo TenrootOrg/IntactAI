@@ -439,6 +439,9 @@ def _ext_gap(src, x, t, partial) -> dict:
         scope += t["hosts"].format(x=_join(hosts[:10], t))
     return {"id": f"ext:{src}", "source": src, "label": t["src"][src],
             "why": _why(x) + (f"; {partial}" if partial else ""),
+            # the reason alone, for a reader outside the security team (the questionnaire):
+            # the step list behind it read as a wall of rule names (QA, 2026-12-20)
+            "reason": "; ".join(list(x["why"])[:2]),
             "window": {"start": lo and _iso(lo), "end": hi and _iso(hi)},
             "hosts": hosts, "accounts": accounts, "indicators": inds, "format_hint": t["fmt"][src],
             "request_text": t["request"].format(src=t["src"][src], start=_fmt(lo) if lo else "?",
@@ -459,12 +462,14 @@ def _markdown(r, t) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def gaps(case_id, d=None, g=None, language="en") -> dict:
+def gaps(case_id, d=None, g=None, language="en", stories=None) -> dict:
     """What is missing for this case's stories, what the system can collect itself and what
-    to ask the organisation for."""
+    to ask the organisation for. `stories`: already computed by the caller (the
+    questionnaire), so they are not built twice."""
     st = _store()
     d = d if d is not None else (st.get_case(case_id) or {})
-    stories = st.case_stories(case_id, d, g)           # g=None: the store's cached stories
+    if stories is None:
+        stories = st.case_stories(case_id, d, g)       # g=None: the store's cached stories
     g = g if g is not None else st.view_graph(case_id, d)
     collected, err = _collected(case_id)
     return build(stories, g, _attached(d), collected, _run_types(case_id), language, err)
@@ -475,7 +480,7 @@ def as_org_questions(result) -> list:
     t = _lang(result.get("language"))
     # the page prints its own "Why we ask:", so the reason goes in bare; no row is
     # attached: a data request is answered with a file, never with a verdict
-    return [{"id": x["id"], "text": x["request_text"], "why_it_matters": x["why"],
+    return [{"id": x["id"], "text": x["request_text"], "why_it_matters": x.get("reason") or x["why"],
              "finding_ids": [], "host": "", "user": "", "answer_kind": "file"} for x in result.get("external") or []]
 
 

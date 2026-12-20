@@ -637,6 +637,30 @@ def resolve_pictures(md, case_id, d, mode) -> str:
     return _PIC.sub(_one, str(md or ""))
 
 
+def pictures_by_finding(case_id, d, finding_ids=None, per_row=3) -> dict:
+    """{finding id: [{name, src}]}: the evidence PICTURES linked to each row, embedded as
+    data: URLs like the report's (EMBED_CAP each) -- for a page that fetches nothing (the
+    questionnaire sent to the organisation). Only the rows asked about, at most per_row."""
+    import base64
+    want = set(finding_ids) if finding_ids is not None else None
+    out: dict = {}
+    for x in listing(d):
+        if x["data_type"] or x["kind"] != "image":
+            continue
+        rows = [ln["finding_id"] for ln in x.get("links") or [] if want is None or ln["finding_id"] in want]
+        rows = [r for r in rows if len(out.get(r, [])) < per_row]
+        if not rows:
+            continue
+        p, mime = path_of(case_id, x["id"]), picture_mime(x["file_name"])
+        if not p or not mime or os.path.getsize(p) > EMBED_CAP:
+            continue
+        with open(p, "rb") as fh:
+            pic = {"name": x["name"], "src": f"data:{mime};base64,{base64.b64encode(fh.read()).decode()}"}
+        for r in rows:
+            out.setdefault(r, []).append(pic)
+    return out
+
+
 def per_finding(d) -> dict:
     """{finding id: how many evidence items are linked to it} — for the Timeline."""
     out: dict = {}
