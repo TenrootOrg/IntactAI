@@ -3741,9 +3741,13 @@ function chatSendFiles(id, files){
   if(big.length){ toast('Over 100 MB: '+big.map(f=>f.name).join(', ')+' -- use External data → upload for those.'); }
   const ok=list.filter(f=>f.size<=100*1024*1024); if(!ok.length) return;
   const fd=new FormData(); ok.forEach(f=>fd.append('files',f,f.name));
-  const q=$('#q'); if(q && q.value.trim()){ fd.append('note',q.value.trim()); q.value=''; }
+  const q=$('#q'); const note=q && q.value.trim(); if(note){ fd.append('note',note); q.value=''; }
   if(_chatSel && _chatSel!==_chatMe) fd.append('thread',_chatSel);
-  toast('Adding '+ok.length+' file(s) to the case…');
+  // The files show in the chat at once, as a chat app does (QA: "I added the file and it
+  // showed nothing"); the server's own record replaces these two lines when it answers.
+  chatHist.push({role:'user',content:ok.map(f=>'📎 '+f.name).join('\n')+(note?'\n'+note:'')},
+                {role:'assistant',content:'_Reading '+ok.length+' file(s)…_'});
+  drawMsgs();
   fetch('/api/cases/'+id+'/chat/files',{method:'POST',body:fd})
     .then(r=>r.json().then(d=>{ if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d; }))
     .then(d=>{ const bad=(d.files||[]).filter(x=>x.status==='failed');
@@ -3859,7 +3863,7 @@ function drawMsgs(keepScroll){const m=$('#msgs'); if(!m)return;
       : (x.role==='user' && ro ? `<div class="chatwho"><span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span></div>` : '');
     // x.links: real links a local panel adds (mdToHtml has no link syntax); escaped here
     const links=(x.links||[]).map(l=>`<a href="${esc(l.href)}" target="_blank" rel="noopener"${/\/timeline\/questions/.test(l.href)?' onclick="return qDownload(event,this.href)"':''}>${esc(l.label)}</a>`).join(' · ');
-    return `<div class="msg ${x.role==='user'?'u':'a md'}" dir="auto">${who}${x.role==='user'?escape(x.content):mdToHtml(x.content)}${links?`<div style="margin-top:6px">${links}</div>`:''}</div>`
+    return `<div class="msg ${x.role==='user'?'u':'a md'}" dir="auto">${who}${x.role==='user'?escape(x.content).replace(/^📎 (.+)$/gm,'<span style="display:inline-block;padding:2px 8px;margin:2px 0;border:1px solid rgba(255,255,255,.25);border-radius:6px">📎 $1</span>'):mdToHtml(x.content)}${links?`<div style="margin-top:6px">${links}</div>`:''}</div>`
       + (x.role==='user'?'':_actCards(x.actions));}).join('');
   m.scrollTop=(keepScroll && !atEnd) ? top : m.scrollHeight;}
 

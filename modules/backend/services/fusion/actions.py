@@ -683,24 +683,11 @@ REPORT_CHANGE_ROWS = 10
 
 
 def suggest_report(case_id, why, *, user="system", thread=None):
-    """A "Regenerate the report" card after a big change (10+ verdicts, a host status, a
-    new attack story). Never applied by itself: a model-written report costs money and
-    replaces what the customer may already have read. One waiting card at a time (the
-    same pending card is not proposed twice)."""
-    try:
-        from . import llm_sim
-        use_llm = bool(llm_sim._use_real() or llm_sim._llm_available())
-    except Exception:                                    # noqa: BLE001
-        use_llm = False
-    d = _store().get_case(case_id) or {}
-    if any(x.get("action") == "regenerate_report" for x in list_actions(d, status=_PENDING)):
-        return None
-    try:
-        return propose(case_id, "regenerate_report", {"use_llm": use_llm}, user=user, thread=thread,
-                       why=f"The case changed a lot ({why}); the report no longer matches it.",
-                       origin="suggestion")
-    except ActionError:
-        return None
+    """No card any more: a "Regenerate the report" card after every big change (10+
+    verdicts, a host status, a new story, the organisation's answers) popped up more than
+    it helped (QA, 2026-12-20). The report is regenerated from the Report tab, or by
+    asking in the chat; the callers keep calling this so the rule lives in one place."""
+    return None
 
 
 def _state_now(name, d, args) -> dict:

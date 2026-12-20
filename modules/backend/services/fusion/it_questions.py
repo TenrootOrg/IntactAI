@@ -62,7 +62,7 @@ CATEGORIES = (
     ("credentials", r"mimikatz|lsass|credential|kerberos|ticket|dump|pass.the|replication|dcsync|ntds",
      ("T1003", "T1558", "T1550"), False, "it",
      ("On {when}, was a security test or a password tool run on {host}{acct}?",
-      "האם ב-{when} הורץ במחשב {host} מבחן אבטחה או כלי סיסמאות{acct}?"),
+      "ב-{when} הופעל במחשב {host}{acct} כלי שגונב סיסמאות. האם זה היה חלק ממבדק אבטחה שאתם יודעים עליו?"),
      ("Passwords or sign-in tickets were read from memory or from the domain. Almost nothing legitimate "
       "does this outside a planned security test; it lets an attacker sign in as other people.",
       "סיסמאות או כרטיסי הזדהות נקראו מהזיכרון או מהדומיין. כמעט שום דבר לגיטימי לא עושה זאת מחוץ "
@@ -70,32 +70,32 @@ CATEGORIES = (
     ("impact", r"ransom|encrypt|shadow cop|vssadmin|backup.*(delet|stop)|wiper",
      ("T1486", "T1490", "T1485"), False, "it",
      ("On {when}, did someone on your side encrypt files or delete backups on {host}{acct}?",
-      "האם ב-{when} מישהו אצלכם הצפין קבצים או מחק גיבויים במחשב {host}{acct}?"),
+      "האם מישהו אצלכם הצפין קבצים או מחק גיבויים במחשב {host}{acct}, ב-{when}?"),
      ("Files were encrypted or backup copies were deleted. This is what ransomware does just before "
       "asking for payment.", "קבצים הוצפנו או שעותקי גיבוי נמחקו. כך פועלת תוכנת כופר רגע לפני דרישת התשלום.")),
     ("injection", r"inject|hollow|reflective", ("T1055",), False, "it",
      ("Is there security or monitoring software on {host} that could explain this ({when}{acct_paren})?",
-      "האם יש במחשב {host} תוכנת אבטחה או ניטור שיכולה להסביר זאת ({when}{acct_paren})?"),
+      "האם מותקנת במחשב {host} תוכנת אבטחה או ניטור שיכולה להסביר את זה?"),
      ("One program wrote code into another running program. Some security software does this; it is "
       "also a common way for malicious code to hide.",
       "תוכנה אחת כתבה קוד לתוך תוכנה אחרת שרצה. חלק מתוכנות האבטחה עושות זאת; זו גם דרך נפוצה של קוד זדוני להסתתר.")),
     ("security_off", r"defender|antivirus|firewall|log(s)? (was |were )?clear|eventlog|audit.*(disabl|clear)|tamper",
      ("T1562", "T1070"), True, "it",
      ("On {when}, did someone on your side turn off protection or clear logs on {host}{acct}?",
-      "האם ב-{when} מישהו אצלכם כיבה הגנה או מחק יומנים במחשב {host}{acct}?"),
+      "האם מישהו אצלכם כיבה את האנטי-וירוס או מחק יומנים במחשב {host}{acct}, ב-{when}?"),
      ("Security protection or logs were turned off or cleared. IT sometimes does this while fixing a "
       "problem; attackers do it so they are not seen.",
       "הגנת אבטחה או יומנים כובו או נמחקו. צוות IT עושה זאת לפעמים בזמן תיקון תקלה; תוקפים עושים זאת כדי לא להיראות.")),
     ("hidden_script", r"encoded|base64|-enc\b|obfuscat|hidden window", (), True, "user",
      ("On {when}, did someone on your side run a script on the computer {host}{acct}?",
-      "האם ב-{when} מישהו אצלכם הריץ סקריפט במחשב {host}{acct}?"),
+      "האם מישהו אצלכם הריץ סקריפט במחשב {host}{acct}, ב-{when}?"),
      ("PowerShell ran a hidden (encoded) command. Admin scripts sometimes do this, but it is also a "
       "common way to run attacker code without showing what it does.",
       "PowerShell הריץ פקודה מוסתרת (מקודדת). סקריפטים של ניהול עושים זאת לפעמים, אבל זו גם דרך נפוצה "
       "להריץ קוד של תוקף בלי להראות מה הוא עושה.")),
     ("remote_access", r"remote access|remote monitoring|\brmm\b|remote (support|control)", ("T1219",), True, "it",
      ("Do you use the remote-access program seen on {host} ({when}{acct_paren})?",
-      "האם אתם משתמשים בתוכנת הגישה מרחוק שנראתה במחשב {host} ({when}{acct_paren})?"),
+      "האם אתם משתמשים בתוכנת השליטה מרחוק שנמצאה במחשב {host}{acct}?"),
      ("A remote-access program was used. IT uses such programs to support computers from afar; "
       "attackers install them to keep control of a computer.",
       "נעשה שימוש בתוכנת גישה מרחוק. צוות IT משתמש בתוכנות כאלה כדי לתמוך במחשבים מרחוק; "
@@ -103,7 +103,7 @@ CATEGORIES = (
     ("discovery", r"scanner|scan\b|discovery|enumerat|net (view|group|user)|\bnltest\b|adfind",
      ("T1046", "T1018", "T1135", "T1087", "T1482", "T1069"), True, "it",
      ("On {when}, did someone on your side scan or map the network from {host}{acct}?",
-      "האם ב-{when} מישהו אצלכם סרק או מיפה את הרשת מהמחשב {host}{acct}?"),
+      "האם מישהו אצלכם סרק את הרשת מהמחשב {host}{acct}, ב-{when}?"),
      ("The network or its accounts were mapped: a list of computers, shared folders or users was "
       "collected. IT does this to manage the network; an attacker does it to find the next target.",
       "הרשת או החשבונות שבה מופו: נאספה רשימה של מחשבים, תיקיות משותפות או משתמשים. צוות IT עושה זאת "
@@ -111,13 +111,13 @@ CATEGORIES = (
     ("remote_exec", r"psexec|\bwmi\b|wmic|winrm|remote (service|execution|command)|lateral|smbexec|dcom",
      ("T1021.002", "T1021.006", "T1569", "T1047"), True, "it",
      ("On {when}, did someone on your side run commands on {host} from another computer{acct}?",
-      "האם ב-{when} מישהו אצלכם הריץ פקודות במחשב {host} ממחשב אחר{acct}?"),
+      "האם מישהו אצלכם הפעיל פקודות על {host} ממחשב אחר{acct}, ב-{when}?"),
      ("A command was run on this computer from another computer. Management tools do this; attackers "
       "do it to move from one computer to the next.",
       "פקודה הורצה במחשב הזה ממחשב אחר. כלי ניהול עושים זאת; תוקפים עושים זאת כדי לעבור ממחשב למחשב.")),
     ("remote_logon", r"remote desktop|\brdp\b|logon|sign.in|interactive", ("T1021.001", "T1078"), True, "user",
      ("On {when}, did {who_acct} sign in to {host} remotely?",
-      "האם ב-{when} {who_acct} התחבר/ה מרחוק למחשב {host}?"),
+      "האם {who_acct} התחבר/ה מרחוק למחשב {host} ב-{when}?"),
      ("Someone signed in to this computer from another computer. That is normal for the people who "
       "work on it; a sign-in nobody expected is how an attacker moves around.",
       "מישהו התחבר למחשב הזה ממחשב אחר. זה רגיל עבור מי שעובד עליו; התחברות שאף אחד לא ציפה לה "
@@ -125,7 +125,7 @@ CATEGORIES = (
     ("autostart", r"scheduled task|schtasks|service|run key|autorun|startup|persistence",
      ("T1053", "T1543", "T1547"), True, "it",
      ("On {when}, did someone on your side set up a program to start automatically on {host}{acct}?",
-      "האם ב-{when} מישהו אצלכם הגדיר תוכנה שתופעל אוטומטית במחשב {host}{acct}?"),
+      "האם מישהו אצלכם התקין שירות או משימה מתוזמנת במחשב {host}{acct}, ב-{when}?"),
      ("Something was set to start automatically (a scheduled task or a service). Software installs and "
       "IT do this; attackers do it so their program comes back after a restart.",
       "משהו הוגדר לעלות אוטומטית (משימה מתוזמנת או שירות). התקנות תוכנה וצוות IT עושים זאת; תוקפים "
@@ -133,27 +133,27 @@ CATEGORIES = (
     ("account", r"account (creat|add|chang|enabl)|new user|user added|added to .*(group|admin)|password reset",
      ("T1136", "T1098"), True, "it",
      ("On {when}, did someone on your side create or change an account on {host}{acct}?",
-      "האם ב-{when} מישהו אצלכם יצר או שינה חשבון במחשב {host}{acct}?"),
+      "האם מישהו אצלכם יצר חשבון או שינה הרשאות במחשב {host}{acct}, ב-{when}?"),
      ("An account was created or given more rights. IT does this every day; an attacker does it to keep "
       "a way back in.", "נוצר חשבון או שנוספו לו הרשאות. צוות IT עושה זאת כל יום; תוקף עושה זאת כדי "
       "להשאיר לעצמו דרך חזרה.")),
     ("data_out", r"7z|7za|archive|\brar\b|zip|upload|exfil|transfer|cloud storage|file sharing|rclone",
      ("T1560", "T1567", "T1041", "T1048"), True, "user",
      ("On {when}, did someone on your side pack or send files from {host}{acct}?",
-      "האם ב-{when} מישהו אצלכם ארז או שלח קבצים מהמחשב {host}{acct}?"),
+      "האם מישהו אצלכם דחס או שלח קבצים מהמחשב {host}{acct}, ב-{when}?"),
      ("Files were packed or sent out. This can be a backup or a normal transfer; it can also be data "
       "being taken.", "קבצים נארזו או נשלחו החוצה. זה יכול להיות גיבוי או העברה רגילה; זה יכול גם להיות מידע שנלקח.")),
     ("script", r"powershell|script|cmd\.exe|wscript|cscript|mshta|rundll32|regsvr32",
      ("T1059", "T1218"), True, "user",
      ("On {when}, did someone on your side run a script or command on the computer {host}{acct}?",
-      "האם ב-{when} מישהו אצלכם הריץ סקריפט או פקודה במחשב {host}{acct}?"),
+      "האם מישהו אצלכם הריץ סקריפט או פקודה במחשב {host}{acct}, ב-{when}?"),
      ("A script or a built-in Windows program was used to run something. That is part of normal "
       "administration; the question is whether this one was expected, at this time, by this account.",
       "נעשה שימוש בסקריפט או בתוכנה מובנית של Windows כדי להריץ משהו. זה חלק מניהול רגיל; השאלה היא "
       "אם ההרצה הזו הייתה צפויה, בשעה הזו ובחשבון הזה.")),
 )
 _FALLBACK = ("On {when}, on the computer {host}{acct}: was this expected? ({what})",
-             "ב-{when}, במחשב {host}{acct}: האם זה היה צפוי? ({what})")
+             "במחשב {host}{acct} זוהה {what}, ב-{when}. האם זה היה צפוי?")
 _FALLBACK_MEANING = ("A security detection fired here. Your answer tells us whether it was normal work.",
                      "כאן הופעל זיהוי אבטחה. התשובה שלכם תגיד לנו אם זו הייתה עבודה רגילה.")
 _WHO = {"user": ("The person who uses the account {user}, or their manager",
@@ -188,15 +188,31 @@ def _li(lang):
 def plain_question(title, user, host, when, lang="en", mitre=(), program="") -> str:
     """The question in plain words, in the chosen language, naming the program when known."""
     c, i = category(title, mitre), _li(lang)
-    acct = (f" (account {user})" if i == 0 else f" (חשבון {user})") if user else ""
+    acct = (f" (account {user})" if i == 0 else f" עם החשבון {user}") if user else ""
+    when = human_when(when, lang)
     what = re.sub(r"^(SIGMA|YARA|Hayabusa|Chainsaw):\s*", "", (title or "").rsplit(" on ", 1)[0]).strip()
     who_acct = user or ("the user of this computer" if i == 0 else "המשתמש/ת במחשב הזה")
     tpl = c[5][i] if c else _FALLBACK[i]
     q = tpl.format(when=when, host=host, acct=acct, acct_paren=(", " + acct.strip(" ()") if user else ""),
                    who_acct=who_acct, what=what)
     if program and program.lower() not in q.lower():
-        q = q.rstrip("?") + (f" — program: {program}?" if i == 0 else f" — התוכנה: {program}?")
+        q = q.rstrip("?") + (f" — program: {program}?" if i == 0 else f" (התוכנה: {program})?")
     return q
+
+
+_HE_MONTHS = ("ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר",
+              "נובמבר", "דצמבר")
+
+
+def human_when(when, lang="en", with_time=True) -> str:
+    """"2027-04-28 01:55 UTC" as a person writes it: "28 באפריל 2027 בשעה 01:55" in Hebrew
+    (the page says once that times are UTC). English keeps the ISO form, which reads fine."""
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}))?", str(when or ""))
+    if lang != "he" or not m:
+        return str(when or "")
+    y, mo, d, hm = m.groups()
+    day = f"{int(d)} ב{_HE_MONTHS[int(mo) - 1]} {y}"
+    return f"{day} בשעה {hm}" if (hm and with_time) else day
 
 
 def meaning(title, lang="en", mitre=()) -> str:
@@ -233,7 +249,7 @@ _FACT_KEYS = (("program", ("proc_name", "original_name", "name", "source_name"))
               ("address", ("ev_tgtip", "domain")))
 FACT_LABELS = {"detected": ("Detected as", "זוהה כ"), "program": ("Program", "תוכנה"), "path": ("File", "קובץ"),
                "command": ("Command", "פקודה"), "account": ("Account", "חשבון"),
-               "hash": ("Hash (SHA-256)", "Hash (SHA-256)"), "address": ("IP / domain", "כתובת IP / דומיין")}
+               "hash": ("Hash (SHA-256)", "Hash (SHA-256)"), "service": ("Service / task", "שירות / משימה"), "address": ("IP / domain", "כתובת IP / דומיין")}
 _RULE_NOISE = re.compile(r"^(?:SIGMA|YARA|Hayabusa|Chainsaw|THOR|Sigma)\s*:\s*|^T\d{4}(?:\.\d{3})?\s*[-:]\s*", re.I)
 
 
@@ -273,7 +289,10 @@ def facts(graph, f, limit=8) -> list:
             add("hash", a["full_hash"])
         if e.type == "ioc" and a.get("ioc_kind") != "hash":
             add("address", e.label)
-    if not any(k == "program" for k, _ in out):
+        if e.type in ("service", "scheduled_task", "task"):      # "a service was installed": which one
+            add("service", e.label)
+            add("path", a.get("binary"))
+    if not any(k in ("program", "service") for k, _ in out):
         out.insert(0, ["detected", detection_name(f.title)])     # at least what it was detected as
     return out[:limit]
 
@@ -399,6 +418,22 @@ def _json_in_html(obj) -> str:
     return json.dumps(obj, ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
 
 
+# A run of left-to-right text (a host, an account, a date, an English name) inside Hebrew:
+# without isolation the browser reorders it with the words around it -- "UTC 02:40
+# 2027-04-07-האם ב" (QA, 2026-12-20). Starts and ends on a letter or digit, so the
+# punctuation around it stays with the Hebrew sentence.
+_LTR_RUN = re.compile(r"[A-Za-z0-9](?:[^\u0590-\u05FF\n()]*[A-Za-z0-9])?")
+
+
+def _bidi(text) -> str:
+    """Escaped text with every left-to-right run isolated in <bdi>."""
+    s, out, pos = str(text), [], 0
+    for m in _LTR_RUN.finditer(s):
+        out += [html.escape(s[pos:m.start()]), f"<bdi>{html.escape(m.group())}</bdi>"]
+        pos = m.end()
+    return "".join(out) + html.escape(s[pos:])
+
+
 def export_html(case_id, case_name, questions, *, product_version="", exported_by="", total=None,
                 language="en", logo="") -> tuple:
     """(html, export record). Everything is escaped: the page shows case data (command
@@ -418,6 +453,7 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
     e = html.escape
     rows, files = [], []
     li = 1 if language == "he" else 0
+    tx = _bidi if li else e               # text in sentences; attributes keep e()
     # One heading per suspicious event (the story the questions belong to), in plain words:
     # "part of story 1" meant nothing to the reader (QA, 2026-12-20).
     events = {}
@@ -440,8 +476,8 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
         qid = e(q["id"])
         if q.get("answer_kind") == "file":
             # A log to send: one line of what, one of why, a box for where it went.
-            files.append(f'<div class="q file" data-q="{qid}"><div class="qt"><b>{e(q["id"][1:])}.</b> {e(_text(q))}</div>'
-                         + (f'<div class="meta">{e(str(q["why_it_matters"]))}</div>' if q.get("why_it_matters") else "")
+            files.append(f'<div class="q file" data-q="{qid}"><div class="qt"><b>{e(q["id"][1:])}.</b> {tx(_text(q))}</div>'
+                         + (f'<div class="meta">{tx(str(q["why_it_matters"]))}</div>' if q.get("why_it_matters") else "")
                          + f'<div class="a"><input class="note" name="{qid}-note" placeholder="{t["file_note"]}"></div></div>')
             continue
         extra = t["times"].format(n=q["count"]) if q.get("count", 1) > 1 else ""
@@ -449,7 +485,7 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
             sid = q.get("story") or 0
             if sid not in shown:
                 shown.add(sid)
-                rows.append(f'<h3>{e(heading_for.get(sid) or t["other_h"])}</h3>')
+                rows.append(f'<h3>{tx(heading_for.get(sid) or t["other_h"])}</h3>')
         if q.get("answer_kind") in ("text", "file"):
             # One text box, saved as the note: the page's save script needs no second path.
             # A data request ("file") is answered by sending the export; the box says where.
@@ -461,7 +497,7 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
                    f'<input class="note" name="{qid}-note" placeholder="{t["note"]}">')
         # The evidence ABOVE the question: what we saw, why it matters, who can answer,
         # and the technical details folded away for whoever forwards it to a specialist.
-        ev = "".join(f'<div class="ev"><b>{lab}</b> {e(str(q[k]))}</div>' for k, lab in
+        ev = "".join(f'<div class="ev"><b>{lab}</b> {tx(str(q[k]))}</div>' for k, lab in
                      (("meaning", t["saw"]), ("why_it_matters", t["why"]), ("who", t["who"])) if q.get(k))
         # The details the reader recognises -- program, file, command, account, hash,
         # address -- in the open; values left-to-right even on the Hebrew page.
@@ -476,8 +512,8 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
             f'<div class="q" data-q="{qid}"><div class="evbox">{ev}'
             + (f'<div class="facts">{fx}</div>' if fx else "")
             + (f'<div class="pics">{pics}</div>' if pics else "")
-            + (f'<div class="det">{t["detected"]} {e(det)}</div>' if det else "")
-            + f'</div><div class="qt"><b>{e(q["id"][1:])}.</b> {e(_text(q))}</div>'
+            + (f'<div class="det">{t["detected"]} {tx(det)}</div>' if det else "")
+            + f'</div><div class="qt"><b>{e(q["id"][1:])}.</b> {tx(_text(q))}</div>'
             + (f'<div class="meta">{e(extra.strip(" ·"))}</div>' if extra.strip(" ·") else "")
             + f'<div class="a">{ans}</div></div>')
     logo_html = (f'<img class="logo" src="{e(logo)}" alt="Tenroot">' if logo
@@ -746,7 +782,11 @@ _REFINE_SYSTEM = (
     "two plain sentences on what happened (for a combined question, the whole event), built only from "
     "the items. Name the program, file, hash or address from `details` in the question where it helps "
     "the reader recognise it (\"did someone run mimikatz.exe on ...\"). Keep every host name, account name, address, time and command exactly as written. "
-    "Never add a name, host, address, time or claim that is not in the questions it covers.")
+    "Never add a name, host, address, time or claim that is not in the questions it covers. "
+    # QA, 2026-12-20: the Hebrew read like a word-for-word translation
+    "Write the way a person talks to a colleague, in natural everyday {lang} -- not a word-for-word "
+    "translation: use the plain {lang} word for a security term, and keep in English only the names of "
+    "programs, files, computers, accounts and addresses. Keep a date written as the input writes it.")
 # How far apart the items of one combined question may be (their `when`, to the minute).
 MERGE_HOURS = 6
 # Model calls made at once to reword a questionnaire (questions grouped by computer).
@@ -887,7 +927,8 @@ the bottom and send the saved file back.""",
            "box": """אנחנו בודקים פעילות במחשבים שלכם. חלק ממנה יכול להיות עבודה רגילה או תקיפה, ורק אנשים
 בארגון שלכם יכולים לדעת מה מהשניים. לכל פריט: <b>כן</b> אם אתם יודעים על זה או שזה היה צפוי, <b>לא</b>
 אם אף אחד אצלכם לא עשה זאת, <b>לא בטוח/ה</b> בכל מקרה אחר &mdash; "לא בטוח/ה" היא תשובה טובה. אפשר
-להתייעץ עם עמית שיודע יותר. בסיום לחצו על <b>שמירת התשובות</b> בתחתית הדף ושלחו בחזרה את הקובץ שנשמר.""",
+להתייעץ עם עמית שיודע יותר. בסיום לחצו על <b>שמירת התשובות</b> בתחתית הדף ושלחו בחזרה את הקובץ שנשמר.
+<br>כל השעות בדף הן לפי שעון UTC.""",
            "yes": "כן — אנחנו יודעים על זה / זה היה צפוי", "no": "לא — אף אחד אצלנו לא עשה זאת",
            "dk": "לא בטוח/ה", "note": "הערה (לא חובה)", "answer": "התשובה שלך",
            "saw": "מה ראינו:", "why": "למה זה חשוב:", "who": "מי יכול/ה לענות הכי טוב:",

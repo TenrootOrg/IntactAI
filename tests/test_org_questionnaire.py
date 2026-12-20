@@ -40,9 +40,8 @@ class Wording(unittest.TestCase):
                             "(account CORP\\jdoe)?")
         he = itq.plain_question("SIGMA: Suspicious Encoded PowerShell on WS-12", "CORP\\jdoe", "WS-12",
                                 "2026-03-04 09:05 UTC", "he")
-        self.assertTrue(he.startswith("האם ב-2026-03-04 09:05 UTC"), he)
-        self.assertIn("WS-12", he)
-        self.assertIn("חשבון CORP\\jdoe", he)
+        # as a person writes it: the question first, the date in words at the end (QA)
+        self.assertEqual(he, "האם מישהו אצלכם הריץ סקריפט במחשב WS-12 עם החשבון CORP\\jdoe, ב-4 במרץ 2026 בשעה 09:05?")
         self.assertIn("hidden (encoded) command", itq.meaning("Encoded PowerShell"))
         self.assertIn("PowerShell", itq.meaning("Encoded PowerShell", "he"))
 
@@ -82,7 +81,7 @@ class Details(unittest.TestCase):
         self.assertEqual((fx["account"], fx["hash"], fx["address"]), ("CORP\\jdoe", "b" * 64, "198.51.100.9"))
         self.assertEqual(itq.detection_name(f.title), "Mimikatz Execution via PowerShell")
         q = itq.plain_question(f.title, "CORP\\jdoe", "WS-12", "2026-03-04 09:05 UTC", "he", f.mitre, program="mimikatz.exe")
-        self.assertTrue(q.endswith("— התוכנה: mimikatz.exe?"), q)
+        self.assertTrue(q.endswith("(התוכנה: mimikatz.exe)?"), q)
 
 
 class Page(unittest.TestCase):
@@ -160,7 +159,7 @@ class Answers(unittest.TestCase):
         out = self.apply("incident_response", [{"finding_id": "f1", "status": "true_positive"}])
         self.assertEqual(store.host_statuses(self.st.d)[FS], "compromised")
         self.assertIn("Mark host FS-02 compromised", out["applied"])
-        self.assertTrue(any("Regenerate the report" in t for t in out["cards"]))
+        self.assertFalse(any("Regenerate the report" in t for t in out["cards"]))     # no such card any more (QA)
         self.assertEqual(len(self.posted[-1]["actions"]), len(out["applied"]) + len(out["cards"]))   # in the chat
 
     def test_no_in_a_hunt_is_a_card(self):
@@ -228,7 +227,7 @@ class Offer(unittest.TestCase):
         self.assertFalse(autopilot.offer_questions("c1"))                  # same stories: no repeat
         self.st.stories["stories"].append({"n": 2, "steps": [{"finding_ids": ["f9"]}]})
         self.assertTrue(autopilot.offer_questions("c1"))
-        self.assertTrue(any(a["action"] == "regenerate_report" for a in self.st.d.get("case_actions") or []))
+        self.assertFalse(any(a["action"] == "regenerate_report" for a in self.st.d.get("case_actions") or []))
         self.assertEqual(self.posted, [])                                   # a file to download, not a chat message
 
     def test_not_without_a_model(self):
@@ -236,6 +235,28 @@ class Offer(unittest.TestCase):
                 mock.patch("services.fusion.llm_sim._use_real", lambda: False):
             self.assertFalse(autopilot.offer_questions("c1"))
         self.assertEqual(self.posted, [])
+
+
+class HebrewPage(unittest.TestCase):
+    def test_english_runs_are_isolated_so_hebrew_keeps_its_order(self):
+        # QA, 2026-12-20: "UTC 02:40 2027-04-07-האם ב" -- the browser reordered the run
+        self.assertEqual(itq._bidi("האם u0574 התחבר ל-LT-013 (AWS CloudTrail) <b>?"),
+                         "האם <bdi>u0574</bdi> התחבר ל-<bdi>LT-013</bdi> (<bdi>AWS CloudTrail</bdi>) &lt;<bdi>b</bdi>&gt;?")
+        self.assertEqual(itq.human_when("2027-04-28 01:55 UTC", "he"), "28 באפריל 2027 בשעה 01:55")
+        self.assertEqual(itq.human_when("2027-04-28 01:55 UTC", "en"), "2027-04-28 01:55 UTC")
+
+
+class GraphOnlyCase(unittest.TestCase):
+    def test_a_graph_only_import_is_never_refused_into_nothing(self):
+        # the opening interview's file landing re-fused the anonymised clone: 33k findings -> 0
+        from unittest import mock
+        logged = []
+        with mock.patch.object(store, "get_case", lambda cid: {"graph_only": True}), \
+             mock.patch.object(store, "load_graph", lambda cid: "the graph"), \
+             mock.patch.object(store, "log_case_event", lambda cid, title, *a, **k: logged.append(title)), \
+             mock.patch.object(store, "_members_for_case", side_effect=AssertionError("must not rebuild")):
+            self.assertEqual(store._fuse_case_locked("c1", trigger="test"), "the graph")
+        self.assertEqual(logged, ["Refusion · skipped"])
 
 
 if __name__ == "__main__":

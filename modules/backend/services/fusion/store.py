@@ -2520,6 +2520,14 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
         else:
             log_case_event(case_id, msg, status, detail)
 
+    if d.get("graph_only"):
+        # Imported as a graph alone (case_bundle.py): there is nothing to rebuild it from,
+        # and a fuse would leave only the files added since. Keep the graph; new files
+        # stay case files and answers still apply to its rows.
+        _plog("Refusion · skipped", "info",
+              f"triggered by {trig} — this case was imported as a fused graph without its collected "
+              "data, so it cannot be re-fused; its findings are kept as they are")
+        return load_graph(case_id)
     _plog("Refusion · starting", "info",
           f"triggered by {trig} — preparing to re-fuse the case graph", pct=1)
     members = _members_for_case(case_id, d)

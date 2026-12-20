@@ -997,6 +997,11 @@ def import_case_bundle(zip_path, *, run_id=None, name=None, cancel=None, importe
                 new_det["allowed_users"] = kept
                 prog.log("Restricted case: kept " + (", ".join(kept) or "nobody but the Super-admin")
                          + (f"; not on this box: {', '.join(map(str, dropped))}" if dropped else ""))
+            if "graph.json" in listed and not new_members:
+                # A graph with no collected data behind it (an anonymised clone): a fuse
+                # rebuilds from member runs, so the first one -- the opening interview's
+                # file landing was enough -- replaced its findings with an empty graph.
+                new_det["graph_only"] = True
             new_det["imported"] = {
                 "at": _now_iso(),
                 "from_version": man.get("product_version"),

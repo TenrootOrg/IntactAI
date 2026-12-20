@@ -164,10 +164,8 @@ class Run(Base):
         self.assertIn(("many", ("f1", "f2", "f0"), "true_positive"), self.st.calls)
         self.assertIn(("host", FS, "compromised"), self.st.calls)
         acts = self.st.d["case_actions"]
-        # a host marked compromised changes the case enough to suggest a new report: a card
-        report = [a for a in acts if a["action"] == "regenerate_report"]
-        self.assertEqual([(a["status"], a["origin"]) for a in report], [("pending", "suggestion")])
-        acts = [a for a in acts if a["action"] != "regenerate_report"]
+        # no "Regenerate the report" card any more, even after a host is marked (QA)
+        self.assertFalse([a for a in acts if a["action"] == "regenerate_report"])
         self.assertEqual({(a["status"], a["origin"], a["decided_by"], a["proposed_by"]) for a in acts},
                          {("applied", "autopilot", "autopilot", "autopilot")})
         self.assertEqual(len(asked), 1)
