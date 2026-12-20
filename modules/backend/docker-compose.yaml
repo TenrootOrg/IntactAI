@@ -69,6 +69,15 @@ services:
       - ${INTACT_HOST_CODEX_PKG:-../../data/agentic_cli/host-pkg}:/host/codex-pkg:ro
       - ${INTACT_HOST_CODEX_NPM:-../../data/agentic_cli/host-pkg}:/host/node_modules:ro
       - ${INTACT_HOST_CODEX_HOME:-../../data/agentic_cli/host-home}:/host/codex:ro
+      # THE OPERATOR'S OWN Claude Code, read-only, on the same terms
+      # (services/agentic/claude_cli.py): ~/.local/share/claude holds every
+      # release as versions/<x.y.z> and never moves on an update; its
+      # ~/.local/bin/claude is an ABSOLUTE symlink into it, useless in here.
+      # The sign-in is a `claude setup-token` token that scripts/connect_claude.sh
+      # keeps in ./secrets/claude_oauth_token (0600, gitignored; the dir is
+      # tracked by its .gitkeep so this mount always has a source).
+      - ${INTACT_HOST_CLAUDE_PKG:-../../data/agentic_cli/host-pkg}:/host/claude-pkg:ro
+      - ./secrets:/host/backend-secrets:ro
       # Wave F "the flip": code (app.py, config.py, services/, routes/,
       # config/default_blueprints.yaml) and /app/logs used to be bind-mounted
       # here for live-reload during upgrades. As of this release the image is

@@ -1444,6 +1444,7 @@
                                              panel below still reports the codex-cli version, so the
                                              link to the binary survives where it is needed. -->
                                         <option value="codex-subscription">OpenAI (Subscription)</option>
+                                        <option value="claude-subscription">Anthropic (Subscription)</option>
                                     </select>
                                 </div>
                                 <!-- Azure OpenAI: the deployment name the operator created in
@@ -1459,16 +1460,18 @@
                                      customer's AWS account (services/aws_bedrock.py). -->
                                 <!-- ... and the same free-text id for Bedrock's other models and
                                      for Vertex AI (services/gcp_vertex.py): no catalog to fetch. -->
-                                <div x-show="['bedrock', 'bedrock-openai', 'vertex'].includes($store.settings.config.agentic.online_llm.provider)">
+                                <!-- Claude Code has no catalog command: an alias (sonnet, opus,
+                                     haiku) or a full model id, typed. -->
+                                <div x-show="['bedrock', 'bedrock-openai', 'vertex', 'claude-subscription'].includes($store.settings.config.agentic.online_llm.provider)">
                                     <label class="block text-xs text-gray-400 mb-1"
                                            x-text="$store.settings.config.agentic.online_llm.provider === 'bedrock' ? 'Model ID or inference profile' : 'Model ID'"></label>
                                     <input type="text" x-model="$store.settings.config.agentic.online_llm.model"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
-                                           :placeholder="({'bedrock': 'e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'bedrock-openai': 'e.g. openai.gpt-oss-120b-1:0', 'vertex': 'e.g. google/gemini-2.5-flash'})[$store.settings.config.agentic.online_llm.provider]" autocomplete="off">
+                                           :placeholder="({'bedrock': 'e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'bedrock-openai': 'e.g. openai.gpt-oss-120b-1:0', 'vertex': 'e.g. google/gemini-2.5-flash', 'claude-subscription': 'blank = your plan default, or sonnet / opus / haiku'})[$store.settings.config.agentic.online_llm.provider]" autocomplete="off">
                                     <p class="text-[11px] text-gray-500 mt-1"
-                                       x-text="$store.settings.config.agentic.online_llm.provider === 'vertex' ? 'As shown in Vertex AI → Model Garden (publisher/model).' : $store.settings.config.agentic.online_llm.provider === 'bedrock' ? 'Use the inference profile ID (us. / eu. / global.) from Bedrock → Cross-region inference: newer models cannot be called by their bare ID.' : 'A model whose Bedrock model card lists Chat Completions (e.g. gpt-oss, Qwen3, DeepSeek V3).'"></p>
+                                       x-text="$store.settings.config.agentic.online_llm.provider === 'claude-subscription' ? 'sonnet, opus and haiku always mean the latest of each; a full model id works too.' : $store.settings.config.agentic.online_llm.provider === 'vertex' ? 'As shown in Vertex AI → Model Garden (publisher/model).' : $store.settings.config.agentic.online_llm.provider === 'bedrock' ? 'Use the inference profile ID (us. / eu. / global.) from Bedrock → Cross-region inference: newer models cannot be called by their bare ID.' : 'A model whose Bedrock model card lists Chat Completions (e.g. gpt-oss, Qwen3, DeepSeek V3).'"></p>
                                 </div>
-                                <div x-show="!['azure-openai', 'bedrock', 'bedrock-openai', 'vertex'].includes($store.settings.config.agentic.online_llm.provider)">
+                                <div x-show="!['azure-openai', 'bedrock', 'bedrock-openai', 'vertex', 'claude-subscription'].includes($store.settings.config.agentic.online_llm.provider)">
                                     <label class="block text-xs text-gray-400 mb-1">Model</label>
                                     <!-- Unified per-provider combobox.
                                          Each provider has its own persisted
@@ -1506,7 +1509,7 @@
                                              },
                                              async query() {
                                                  const p = $store.settings.config.agentic.online_llm.provider;
-                                                 if (['azure-openai', 'bedrock', 'bedrock-openai', 'vertex'].includes(p)) { this.results = []; this.total = 0; return; }  // no catalog: an id from the operator's own cloud
+                                                 if (['azure-openai', 'bedrock', 'bedrock-openai', 'vertex', 'claude-subscription'].includes(p)) { this.results = []; this.total = 0; return; }  // no catalog: an id from the operator's own cloud
                                                  const q = $store.settings.config.agentic.online_llm.model || '';
                                                  // NOTE: never use a double quote anywhere in this block
                                                  // — it lives inside an x-data attribute and one would
@@ -1840,7 +1843,7 @@
                                 <div x-show="!$store.settings.cli.installed" x-transition
                                      class="bg-gray-900 border border-gray-700 rounded p-3">
                                     <div class="text-xs text-gray-300 mb-2">
-                                        Install the Codex CLI <span class="text-gray-400">on this host</span>,
+                                        Install the <span x-text="$store.settings.cliVendor().name"></span> CLI <span class="text-gray-400">on this host</span>,
                                         then sign in. The appliance will pick it up on its own.
                                     </div>
                                     <div class="flex items-start gap-2">
@@ -1859,7 +1862,7 @@
                                            class="text-xs text-blue-400 hover:text-blue-300 underline">Official installation guide</a>
                                         <span class="text-xs text-gray-500">
                                             Run these as the user who owns this appliance —
-                                            the credential is read from that user's <code class="text-gray-400">~/.codex</code>.
+                                            the CLI is read from that user's <code class="text-gray-400" x-text="$store.settings.cliVendor().home"></code>.
                                         </span>
                                     </div>
                                 </div>
@@ -1869,8 +1872,8 @@
                                      x-transition class="bg-gray-900 border border-yellow-800 rounded p-3">
                                     <div class="text-xs text-yellow-300 mb-2">
                                         <span x-text="$store.settings.cli.expired
-                                            ? 'Your codex sign-in has expired — the provider refused the last call. Sign in again on the host:'
-                                            : 'Codex is installed, but nobody is signed in. Run this on the host:'"></span>
+                                            ? 'Your ' + $store.settings.cliVendor().name + ' sign-in has expired — the provider refused the last call. Sign in again on the host:'
+                                            : $store.settings.cliVendor().name + ' is installed, but nobody is signed in. Run this on the host:'"></span>
                                     </div>
                                     <div class="flex items-start gap-2">
                                         <pre class="flex-1 bg-black/40 text-gray-300 rounded px-3 py-2 text-[11px]"
@@ -1905,7 +1908,7 @@
                                         </button>
                                         <span class="text-xs text-gray-500">
                                             Proves a live round-trip. Sign out with
-                                            <code class="text-gray-400">codex logout</code> on the host.
+                                            <code class="text-gray-400" x-text="$store.settings.cliVendor().logout"></code> on the host.
                                         </span>
                                     </div>
                                 </div>

@@ -612,15 +612,22 @@ class TestThePanelTellsThemTheRightCommand(_Base):
         # together.
         with open(self.STORE, encoding="utf-8") as fh:
             src = fh.read()
-        body = src[src.index("cliInstallCommands()"):]
-        body = body[:body.index("},")]
+        # The commands live per vendor in CLI_VENDORS (cliInstallCommands returns the
+        # entry of the selected provider).
+        table = src[src.index("CLI_VENDORS: {"):]
+        body = table[table.index("'codex-subscription': {"):table.index("'claude-subscription': {")]
         self.assertIn("chatgpt.com/codex/install.sh", body)
         self.assertIn("codex login --device-auth", body, "the appliance is not where the browser is")
         # a shell older than the install has no ~/.local/bin on its PATH: "codex:
         # command not found" while the panel says Found (QA, Win11 server)
         self.assertIn('export PATH="$HOME/.local/bin:$PATH"', body)
-        login = src[src.index("cliLoginCommand()"):][:200]
-        self.assertIn('export PATH="$HOME/.local/bin:$PATH" && codex login --device-auth', login)
+        self.assertIn('login: \'export PATH="$HOME/.local/bin:$PATH" && codex login --device-auth\'', body)
+        # Claude Code: the official installer, a setup-token, then the connect script
+        claude = table[table.index("'claude-subscription': {"):][:1200]
+        for part in ("claude.ai/install.sh", 'export PATH="$HOME/.local/bin:$PATH"', "claude setup-token",
+                     "./scripts/connect_claude.sh"):
+            self.assertIn(part, claude)
+        self.assertIn("return this.cliVendor().install", src[src.index("cliInstallCommands()"):][:120])
 
     def test_the_panel_offers_no_install_button(self):
         panel = os.path.join(ROOT, "modules/nginx/html/partials/settings.html")

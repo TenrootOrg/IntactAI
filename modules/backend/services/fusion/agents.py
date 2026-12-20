@@ -118,9 +118,8 @@ ROLES = {
                    ["logs", "search", "missing_data"]),
 }
 
-# Vendor CLIs that run their own agent over our MCP tools (agent_mcp.py). Claude Code
-# joins this set once it is a provider: its CLI takes the same server (--mcp-config).
-NATIVE_CLI = {"codex-subscription"}
+# Vendor CLIs that run their own agent over our MCP tools (agent_mcp.py).
+NATIVE_CLI = {"codex-subscription", "claude-subscription"}
 
 
 def sizing(case_id=None):
@@ -152,7 +151,7 @@ def sizing(case_id=None):
             out.update(helpers=min(out["helpers"], 2), steps=min(out["steps"], 4))
     except Exception:                                      # noqa: BLE001
         pass
-    out["native"] = native
+    out["native"], out["provider"] = native, provider or ""
     return out
 
 
@@ -348,7 +347,7 @@ def _focus_text(brief):
         f"values: {', '.join(f['values'])}" if f["values"] else "") if x)
 
 
-def _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars):
+def _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars, provider=""):
     """One helper as the vendor CLI's own agent over our tools (agent_mcp.py). Returns
     _helper's shape, or None when the CLI could not run it that way (the caller then
     runs our loop). Tool results reach the CLI without _real_llm, so the injection
@@ -372,7 +371,7 @@ def _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result
     ctx = contextvars.copy_context()                       # the bridge thread runs calls in THIS turn
     try:
         with agent_mcp.Bridge([(t, reg[t][1]) for t in allowed], lambda n, a: ctx.run(on_call, n, a)) as b:
-            tok = _sub.EXTRA_ARGS.set(tuple(b.cli_args()))
+            tok = _sub.EXTRA_ARGS.set(tuple(b.cli_args(provider or "codex-subscription")))
             try:
                 raw = llm_sim._real_llm(system, prompt, run_id=case_id, purpose=_PURPOSE)
             finally:
@@ -398,12 +397,13 @@ def _finish(brief, allowed, steps, fin, status, mask):
             "status": status, "masked": txt, "role": brief.get("role") or ""}
 
 
-def _helper(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars=None, native=False):
+def _helper(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars=None, native=False,
+            provider=""):
     """One helper's bounded loop. Returns {goal, tools, steps, result, status, masked, role}.
     `masked` is the result in the model's (pseudonym) space, for the merge prompt."""
     result_chars = int(result_chars or investigate._MAX_TOOL_RESULT_CHARS * 2)
     if native:
-        out = _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars)
+        out = _helper_native(case_id, brief, reg, mask, legend, max_steps, on_step, result_chars, provider)
         if out is not None:
             return out
     allowed = [t for t in brief["tools"] if t in reg]
@@ -460,7 +460,8 @@ def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset, size=
     def run(i, b):
         size_ = size or {}
         out = _helper(case_id, b, reg, mask, legend, max_steps, on_step(i),
-                      result_chars=size_.get("result_chars"), native=bool(size_.get("native")))
+                      result_chars=size_.get("result_chars"), native=bool(size_.get("native")),
+                      provider=size_.get("provider") or "")
 
         def _done(r):
             r["helpers"][i].update(status=out["status"], steps=len(out["steps"]))
@@ -571,7 +572,7 @@ def deep_investigate(case_id, question, *, user="system", thread=None, run_id=No
                                                question=str(question or "")[:500], helpers=r.get("helpers") or []))
     store.log_case_event(case_id, "Deep investigation · started", "info",
                          f"{len(question or '')} chars; up to {max_helpers} helper(s) x {max_steps} step(s)"
-                         + (", the subscription CLI's own agent per helper" if size["native"] else ""))
+                         + (f", the {size.get('provider')} CLI's own agent per helper" if size["native"] else ""))
 
     def fail(code):
         msg = llm_sim.llm_error_message(code)

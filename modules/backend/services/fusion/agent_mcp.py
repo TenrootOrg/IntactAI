@@ -75,11 +75,15 @@ class Bridge:
         self._srv.server_close()
         shutil.rmtree(self.dir, ignore_errors=True)
 
-    def cli_args(self):
-        """`codex exec` arguments: this server as the ONLY tool source. The CLI's own shell,
-        file, browser and web tools are off, so the model can read the case only through
-        the masked tools -- its sandbox could otherwise cat the database (unmasked)."""
+    def cli_args(self, provider="codex-subscription"):
+        """The vendor CLI's arguments: this server as the ONLY tool source. The CLI's own
+        shell, file, browser and web tools are off, so the model can read the case only
+        through the masked tools -- its sandbox could otherwise cat the database (unmasked)."""
         env = {"INTACT_MCP_SOCKET": self.path, "INTACT_MCP_TOKEN": self.token}
+        if provider == "claude-subscription":
+            # built-in tools are already off for every Claude call (claude_cli.BASE_ARGS)
+            from services.agentic import claude_cli
+            return claude_cli.mcp_args(sys.executable, os.path.abspath(__file__), env)
         args = ["-c", "mcp_servers.intact.command=" + json.dumps(sys.executable),
                 "-c", "mcp_servers.intact.args=" + json.dumps([os.path.abspath(__file__)]),
                 "-c", "mcp_servers.intact.env={" + ",".join(f"{k}={json.dumps(v)}" for k, v in env.items()) + "}",

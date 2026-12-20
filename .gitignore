@@ -114,6 +114,10 @@ modules/velociraptor/secrets/*
 # path reads the plaintext one to migrate the operator's existing password.
 modules/nginx/secrets/*
 !modules/nginx/secrets/.gitkeep
+# Backend: claude_oauth_token, the operator's Claude Code setup-token
+# (scripts/connect_claude.sh), read by the backend through a read-only mount.
+modules/backend/secrets/*
+!modules/backend/secrets/.gitkeep
 
 # Dashboard login audit trail (who signed in, from where, and what failed).
 # Operational data, not source — and it names real usernames and source IPs.

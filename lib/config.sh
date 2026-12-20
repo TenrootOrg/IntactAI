@@ -954,6 +954,37 @@ _stamp_host_codex_paths() {
     log_info "    pkg=${pkg}  (${pkg_note})"
 }
 
+# Point the backend at the operator's OWN Claude Code (services/agentic/claude_cli.py),
+# like codex above, with one root only: ~/.local/share/claude keeps every release as
+# versions/<x.y.z> and its path never changes on an update, so nothing here pins a
+# version. Created (as the operator) before Claude Code is installed, for the reason
+# ~/.codex is: a later install then lands inside a mount that is already there.
+# The token is not stamped: scripts/connect_claude.sh writes it to the backend's
+# secrets dir, which compose mounts as it is.
+_stamp_host_claude_paths() {
+    local backend_env="$1" user home pkg prev
+    local placeholder="${SCRIPT_DIR}/data/agentic_cli/host-pkg"
+    mkdir -p "$placeholder" "${SCRIPT_DIR}/modules/backend/secrets" 2>/dev/null || true
+    chmod 700 "${SCRIPT_DIR}/modules/backend/secrets" 2>/dev/null || true
+    user="${SUDO_USER:-}"
+    [[ -z "$user" ]] && user="$(stat -c '%U' "$SCRIPT_DIR" 2>/dev/null || true)"
+    home="$(getent passwd "$user" 2>/dev/null | cut -d: -f6)"
+    pkg=""
+    if [[ -n "$home" && -d "$home" && "$home" != "/" ]]; then
+        [[ -d "${home}/.local/share/claude" ]] || su - "$user" -c 'mkdir -p ~/.local/share/claude' >/dev/null 2>&1 || true
+        [[ -d "${home}/.local/share/claude" ]] && pkg="${home}/.local/share/claude"
+    fi
+    # Never downgrade: a dashboard upgrade runs this inside the backend container,
+    # where the operator's home does not exist (see _host_codex_home_via_docker).
+    if [[ -z "$pkg" ]]; then
+        prev="$(sed -n 's/^INTACT_HOST_CLAUDE_PKG=//p' "$backend_env" 2>/dev/null | tail -1)"
+        [[ -n "$prev" && "$prev" != "${SCRIPT_DIR}/data/agentic_cli/"* ]] && pkg="$prev"
+    fi
+    [[ -z "$pkg" ]] && pkg="$placeholder"
+    update_env_var "$backend_env" "INTACT_HOST_CLAUDE_PKG" "$pkg"
+    log_info "  claude (operator-installed): ${pkg}  (version-independent)"
+}
+
 # Record one installed version in the box's record (data/state/versions.yaml).
 # Usage: _pin_module_version backend intact-20260810
 # Install and upgrade call it after a module lands; it used to edit
@@ -1340,6 +1371,7 @@ update_env_files() {
         [[ -n "${INTACT_AIRGAP:-}" && "${UPDATE_ENV_ADD_ONLY:-0}" != 1 ]] \
             && update_env_var "$backend_env" "INTACT_AIRGAP" "$INTACT_AIRGAP"
         _stamp_host_codex_paths "$backend_env"
+        _stamp_host_claude_paths "$backend_env"
         # AWS (CloudTrail SIGMA rule-pack) + Azure (DFIR-O365RC) versions — consumed
         # by the AWS/Azure detection pipelines + the module upgraders.
         [[ -n "$cloudtrail_version" ]] && update_env_var "$backend_env" "CLOUDTRAIL_VERSION" "$cloudtrail_version"

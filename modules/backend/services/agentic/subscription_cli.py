@@ -74,7 +74,26 @@ PROVIDERS = {
         "default_model": "",
         "installer": "https://github.com/openai/codex/releases/latest/download/install.sh",
     },
+    # Claude Code: the operator's host install and a setup-token (claude_cli.py). The
+    # functions below hand it over at their top; the codex paths are unchanged.
+    "claude-subscription": {
+        # Keep in step with the provider <option> in partials/settings.html.
+        "label": "Anthropic (Subscription)",
+        "binary": "claude",
+        "secret_key": "claude_cli_token",   # unused: the token is the operator's file
+        "home_env": "HOME",
+        "auth_file": "claude_oauth_token",
+        "default_model": "",
+    },
 }
+_CLAUDE = "claude-subscription"
+
+
+def _claude():
+    """claude_cli, imported late: this module is also loaded on its own (outside the
+    services package) by tests that never reach the Claude paths."""
+    from services.agentic import claude_cli
+    return claude_cli
 
 
 # Extra `codex exec` arguments for the calls made in this context: a deep-investigation
@@ -425,6 +444,8 @@ def binary_path(provider) -> str:
     Falls back to the install target so a message that formats this path still
     names somewhere sensible when nothing is installed at all.
     """
+    if provider == _CLAUDE:
+        return _claude().binary_path()
     for exact in _marked_live(provider):
         if _usable(exact):
             return exact
@@ -435,6 +456,8 @@ def binary_path(provider) -> str:
 
 
 def is_installed(provider) -> bool:
+    if provider == _CLAUDE:
+        return _claude().is_installed()
     return any(_usable(c) for c in _candidate_paths(provider))
 
 
@@ -473,6 +496,8 @@ def has_credentials(provider) -> bool:
     would sign them out on upgrade for no reason. New boxes have only the host
     copy. Both work, neither is migrated, and nothing has to be re-done.
     """
+    if provider == _CLAUDE:
+        return _claude().has_credentials()
     return bool(get_secret(_spec(provider)["secret_key"])) or bool(_read_host_credential(provider))
 
 
@@ -738,6 +763,8 @@ def detect(provider) -> dict:
 
     Shape: {provider, installed, version, authenticated, auth_mode, detail}
     """
+    if provider == _CLAUDE:
+        return _claude().detect()
     spec = _spec(provider)
     out = {
         "provider": provider,
@@ -1104,6 +1131,13 @@ def _fail(provider, home, message, source_text):
 
 
 def run_prompt(provider, prompt, system_prompt=None, model=None, timeout=None) -> dict:
+    if provider == _CLAUDE:
+        return _claude().run_prompt(prompt, system_prompt=system_prompt, model=model, timeout=timeout,
+                                  extra_args=EXTRA_ARGS.get())
+    return _run_prompt_codex(provider, prompt, system_prompt, model, timeout)
+
+
+def _run_prompt_codex(provider, prompt, system_prompt=None, model=None, timeout=None) -> dict:
     """Send one prompt through the CLI. Returns {text, in_tokens, out_tokens}.
 
     Raises SubscriptionCLIError with a reason code the fusion layer already
@@ -1211,6 +1245,12 @@ def _text_from_jsonl(stdout):
 
 
 def list_models(provider) -> list:
+    if provider == _CLAUDE:
+        return _claude().list_models()
+    return _list_models_codex(provider)
+
+
+def _list_models_codex(provider) -> list:
     """Return the model catalog the CLI itself publishes for this account.
 
     `codex debug models` renders the catalog as JSON. This is the authoritative

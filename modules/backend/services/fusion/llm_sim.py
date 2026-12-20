@@ -710,6 +710,7 @@ _PROVIDER_HOSTS = {
     "openai": "https://api.openai.com",
     "gemini": "https://generativelanguage.googleapis.com",
     "codex-subscription": "https://chatgpt.com",
+    "claude-subscription": "https://api.anthropic.com",
 }
 _ROUTE_TIMEOUT = 4.0
 

@@ -2163,7 +2163,33 @@ document.addEventListener('alpine:init', () => {
         // Which leaves this panel with exactly one job: say whether the box can
         // see it, whether somebody is signed in, and whether it actually works.
         // Everything below is a read.
-        SUBSCRIPTION_PROVIDERS: ['codex-subscription'],
+        SUBSCRIPTION_PROVIDERS: ['codex-subscription', 'claude-subscription'],
+        // What differs per vendor CLI in the panel below. Claude Code follows the codex
+        // rule (installed and signed in on the host); its sign-in is a setup-token that
+        // scripts/connect_claude.sh stores for the backend (services/agentic/claude_cli.py).
+        CLI_VENDORS: {
+            'codex-subscription': {
+                name: 'Codex', home: '~/.codex', logout: 'codex logout',
+                docs: 'https://developers.openai.com/codex/cli/',
+                install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh\n' +
+                         'export PATH="$HOME/.local/bin:$PATH"\n' +
+                         'codex login --device-auth',
+                login: 'export PATH="$HOME/.local/bin:$PATH" && codex login --device-auth' },
+            'claude-subscription': {
+                name: 'Claude Code', home: '~/.local/share/claude',
+                logout: 'sudo ./scripts/connect_claude.sh --disconnect',
+                docs: 'https://code.claude.com/docs/en/setup',
+                // connect_claude.sh runs in the appliance directory: it stores the token
+                // and recreates the backend once, so it can see the CLI.
+                install: 'curl -fsSL https://claude.ai/install.sh | bash\n' +
+                         'export PATH="$HOME/.local/bin:$PATH"\n' +
+                         'claude setup-token\n' +
+                         'sudo ./scripts/connect_claude.sh   # in the appliance directory; paste the token',
+                login: 'claude setup-token && sudo ./scripts/connect_claude.sh' },
+        },
+        cliVendor() {
+            return this.CLI_VENDORS[this.config?.agentic?.online_llm?.provider] || this.CLI_VENDORS['codex-subscription'];
+        },
         cli: { installed: false, authenticated: false, expired: false, detail: '', label: '',
                version: null, path: null, source: null },
         cliBusy: false,
@@ -2221,13 +2247,9 @@ document.addEventListener('alpine:init', () => {
         // --device-auth always: plain `codex login` opens a browser sign-in that
         // calls back to localhost:1455 on the machine running it -- the appliance --
         // and the operator's browser is on another machine, so it never completes.
-        cliInstallCommands() {
-            return 'curl -fsSL https://chatgpt.com/codex/install.sh | sh\n' +
-                   'export PATH="$HOME/.local/bin:$PATH"\n' +
-                   'codex login --device-auth';
-        },
-        cliLoginCommand() { return 'export PATH="$HOME/.local/bin:$PATH" && codex login --device-auth'; },
-        cliDocsUrl() { return 'https://developers.openai.com/codex/cli/'; },
+        cliInstallCommands() { return this.cliVendor().install; },
+        cliLoginCommand() { return this.cliVendor().login; },
+        cliDocsUrl() { return this.cliVendor().docs; },
 
         async cliRefresh() {
             if (!this.isSubscription()) return;
@@ -2251,7 +2273,8 @@ document.addEventListener('alpine:init', () => {
                 // Signed in since the last poll → the catalog can finally be
                 // listed (the CLI only knows the account's models once it is
                 // authenticated). Fired on the TRANSITION, not on every poll.
-                if (this.cli.authenticated && !wasAuthed) {
+                // (codex only: Claude Code has no catalog command; its aliases always resolve)
+                if (this.cli.authenticated && !wasAuthed && provider === 'codex-subscription') {
                     fetch('/api/maintenance/refresh-codex-models', { method: 'POST' })
                         .then(() => window.dispatchEvent(new CustomEvent('llm-catalog-refreshed',
                               { detail: { provider } })))
@@ -2279,9 +2302,10 @@ document.addEventListener('alpine:init', () => {
             this.cliBusy = true;
             try {
                 await this.cliRefresh();
+                const n = this.cliVendor().name;
                 this.showMessage(this.cli.installed
-                    ? (this.cli.authenticated ? 'codex is ready' : 'codex found — not signed in')
-                    : 'codex still not visible to the appliance', 
+                    ? (this.cli.authenticated ? n + ' is ready' : n + ' found — not signed in')
+                    : n + ' still not visible to the appliance', 
                     this.cli.authenticated ? 'success' : 'info');
             } finally { this.cliBusy = false; }
         },
@@ -2323,7 +2347,7 @@ document.addEventListener('alpine:init', () => {
         async cliTest() {
             this.cliTesting = true;
             try {
-                await this._cliStartAction('/api/agentic/cli/test', 'Test Codex CLI');
+                await this._cliStartAction('/api/agentic/cli/test', 'Test ' + this.cliVendor().name + ' CLI');
             } finally {
                 this.cliTesting = false;
             }
