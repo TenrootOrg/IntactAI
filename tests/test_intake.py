@@ -172,14 +172,14 @@ class OrgQuestions(unittest.TestCase):
         self.assertTrue(all(q["source"] == "timeline" and "story" in q["why_it_matters"] for q in qs[:3]))
         # the proposal that would lower `other` is asked next, with why it matters
         self.assertEqual(qs[3]["finding_ids"], [other])
-        self.assertIn("proposes", qs[3]["why_it_matters"])
+        self.assertIn("Our analysis suggests", qs[3]["why_it_matters"])
         self.assertEqual(qs[4]["source"], "action")
         self.assertIn("pdq.exe", qs[4]["text"])
         sources = [q["source"] for q in qs]
         self.assertEqual(sources[-2:], ["identity", "identity"])
         ident = {q["user"]: q for q in qs if q["source"] == "identity"}
-        self.assertIn("service account IT created", ident["corp\\svc-backup"]["text"])
-        self.assertIn("belong to a person", ident["corp\\jdoe"]["text"])
+        self.assertIn("an account your IT created for a program or service", ident["corp\\svc-backup"]["text"])
+        self.assertIn("belong to someone in your organisation", ident["corp\\jdoe"]["text"])
         self.assertIn("H6", ident["corp\\jdoe"]["text"])
         self.assertNotIn("corp\\cleared", ident)                                    # already judged
         self.assertFalse(any(q.get("action_id") == "a2" for q in qs))
@@ -198,7 +198,8 @@ class OrgQuestions(unittest.TestCase):
         about = [q for q in qs if "intruder" in q["user"] and q["source"] != "timeline"]
         self.assertEqual(len(about), 1)                     # the proposal's question, not a second one
         self.assertEqual(about[0]["source"], "action")
-        self.assertIn("own people", about[0]["text"])
+        self.assertIn("done by its owner or by IT", about[0]["text"])     # Yes = expected
+        self.assertEqual(about[0]["accounts"], ["account:corp\\intruder"])  # an import can act on it
         # without the proposal, the story's account is asked about as an account
         qs = itq.org_questions("c1", {}, c.g, pending_actions=[], stories=sp)
         self.assertEqual([q["source"] for q in qs if "intruder" in q["user"] and q["source"] != "timeline"],
@@ -210,7 +211,7 @@ class OrgQuestions(unittest.TestCase):
                               "args": {"finding_id": other, "status": "known"}}]
         qs = itq.org_questions("c1", d, c.g)
         q = next(q for q in qs if other in q["finding_ids"])
-        self.assertNotIn("proposes", q["why_it_matters"])     # an applied card is no proposal
+        self.assertNotIn("Our analysis suggests", q["why_it_matters"])     # an applied card is no proposal
         self.assertEqual(len(itq.org_questions("c1", d, c.g, limit=2)), 2)
         self.assertGreater(itq.org_questions.total, 2)
 
@@ -239,9 +240,11 @@ class OrgQuestions(unittest.TestCase):
 class Refine(unittest.TestCase):
     def qs(self):
         return [{"id": "q1", "text": "Ask CORP\\jdoe whether they ran this PowerShell on WS-12 at 2026-01-01 10:00 UTC.",
-                 "host": "WS-12", "user": "CORP\\jdoe", "finding_ids": ["f1"], "answer_kind": "yes_no"},
+                 "host": "WS-12", "user": "CORP\\jdoe", "finding_ids": ["f1"], "answer_kind": "yes_no",
+                 "when": "2026-01-01 10:00 UTC"},
                 {"id": "q2", "text": "Was this service installed on WS-12 at 2026-01-01 10:05 UTC by IT (CORP\\jdoe)?",
-                 "host": "WS-12", "user": "CORP\\jdoe", "finding_ids": ["f2"], "answer_kind": "yes_no"},
+                 "host": "WS-12", "user": "CORP\\jdoe", "finding_ids": ["f2"], "answer_kind": "yes_no",
+                 "when": "2026-01-01 10:05 UTC"},
                 {"id": "q3", "text": "Is CORP\\svc-bk a service account IT created?", "host": "FS-02",
                  "user": "CORP\\svc-bk", "finding_ids": [], "answer_kind": "yes_no"}]
 
@@ -263,6 +266,18 @@ class Refine(unittest.TestCase):
         self.assertEqual(out[0]["finding_ids"], ["f1", "f2"])
         self.assertEqual([q["id"] for q in out], ["q1", "q2"])
         self.assertTrue(out[0]["text"].startswith("האם"))
+
+    def test_one_event_only_hours_apart_with_its_summary(self):
+        reply = [{"ids": ["q1", "q2"], "text": "Did CORP\\jdoe run PowerShell and install a service on WS-12?",
+                  "saw": "A script started and then installed a service on WS-12."}]
+        out, _ = self.run_model(reply)
+        self.assertEqual(out[0]["finding_ids"], ["f1", "f2"])
+        self.assertEqual(out[0]["meaning"], "A script started and then installed a service on WS-12.")
+        far = self.qs()
+        far[1]["when"] = "2026-01-03 10:05 UTC"                     # two days later: not one event
+        from services.fusion import it_questions as itq
+        out = itq.refine_with_model(far, "en", lambda s, u: json.dumps(reply))
+        self.assertEqual([q["finding_ids"] for q in out], [["f1"], ["f2"], []])
 
     def test_never_adds_a_host_account_or_time(self):
         out, _ = self.run_model([

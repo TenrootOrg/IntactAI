@@ -2740,8 +2740,8 @@ function tlBuild(){
         <option value="severity" ${f.order==='severity'?'selected':''}>order: severity</option>
       </select>
       <span class="grow"></span>
-      <a data-needs="write" class="dlbtn" href="/api/cases/${esc(window._tlCase)}/timeline/questions" title="A page of questions for IT about the open story steps, critical and high rows (at most 40). IT answers Yes / No or leaves one empty, saves the page and sends it back.">⇩ Questions for IT</a>
-      <button data-needs="write" class="ghost" onclick="$('#tlq-file').click()" title="Import a questions page IT answered: Yes becomes Known, No becomes True positive, empty changes nothing">⇧ Import IT answers</button>
+      <button data-needs="write" class="ghost" onclick="tlQuestionsLang(this)" title="A page of questions for the organisation (a manager, the CTO, IT) about the open story steps, critical and high rows (at most 40), each with what we saw and why it matters. They answer Yes / No / Not sure, save the page and send it back.">⇩ Questions for the organisation</button><span id="tlq-lang" style="display:none;margin-left:4px"><a class="dlbtn" href="/api/cases/${esc(window._tlCase)}/timeline/questions?lang=en">English</a> <a class="dlbtn" href="/api/cases/${esc(window._tlCase)}/timeline/questions?lang=he">עברית</a></span>
+      <button data-needs="write" class="ghost" onclick="$('#tlq-file').click()" title="Import a questions page the organisation answered: Yes becomes Known, No becomes True positive (and, in incident response, the host compromised), empty changes nothing">⇧ Import answers</button>
       <input id="tlq-file" type="file" accept=".html,text/html" style="display:none" onchange="tlImportAnswers(this)">
       <button data-needs="write" class="ghost" onclick="tlAddToggle()">+ Add event</button>
     </div>
@@ -3115,7 +3115,10 @@ function tlValidateMany(ids,status){
   tlPaint();
   _tlHold(ids.map(id=>({finding_id:id,status,title:t[id]||''})));
 }
-// IT's answers come back as the page we exported. First ask the server what it would
+// The language comes first: the page is generated only once one is picked.
+function tlQuestionsLang(btn){ const s=document.getElementById('tlq-lang'); if(s) s.style.display=s.style.display==='none'?'inline':'none'; }
+
+// The organisation's answers come back as the page we exported. First ask the server what it would
 // write (dry run), show that, then write it: ONE batch, one re-fuse, like the Timeline.
 async function tlImportAnswers(inp){
   const f=inp.files&&inp.files[0]; inp.value=''; if(!f) return;
@@ -3133,7 +3136,8 @@ async function tlImportAnswers(inp){
       +'\n\nThe case is re-fused once. No AI model is used.')) return;
     const r=await send(false);
     if(!r||r.error) throw new Error((r&&r.error)||'no reply');
-    toast(`${r.answered} IT answer(s) imported${by}.`+((r.result||{}).busy?' A fuse is already running; the Timeline catches up after it.':''), 5000);
+    toast(`${r.answered} answer(s) imported${by}.`+((r.applied||[]).length||(r.cards||[]).length?` ${(r.applied||[]).length} host change(s) applied, ${(r.cards||[]).length} card(s) in the chat.`:'')
+          +((r.result||{}).busy?' A fuse is already running; the Timeline catches up after it.':''), 6000);
     renderTimeline(cid);
   }catch(e){ toast('The answers could not be imported: '+((e&&e.message)||e)); }
 }
@@ -3540,7 +3544,7 @@ function _chatAdopt(d, first){
   _chatThreads=Array.isArray(d.threads)?d.threads:[{user:_chatMe,label:'My chat',messages:d.messages||[],can_write:true,can_clear:true}];
   if(!_chatSel || !_chatThread(_chatSel)) _chatSel=_chatMe;
   const t=_chatThread(_chatSel)||{messages:[]};
-  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts,actions:m.actions}));
+  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts,actions:m.actions,links:m.links}));
   reattachPendingTurn();
   _chatDrawTabs();
   drawMsgs(!first);
@@ -3568,7 +3572,7 @@ function chatSelect(key){
   if(key===_chatSel) return;
   _chatSel=key;
   const t=_chatThread(key)||{messages:[]};
-  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts,actions:m.actions}));
+  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts,actions:m.actions,links:m.links}));
   reattachPendingTurn();
   _chatDrawTabs(); drawMsgs();
 }
@@ -3729,7 +3733,7 @@ function chatPanel(id, kind){
     api('/api/cases/'+id+'/org_questions').then(d=>{
       const qs=(d.questions||[]).map((q,i)=>`${i+1}. ${q.text}`+(q.why_it_matters?`\n   _${q.why_it_matters}_`:'')).join('\n');
       const q0='/api/cases/'+encodeURIComponent(id)+'/timeline/questions?lang=';
-      _chatLocal((qs||'No open questions for the organisation.')+'\n\n---\nQuestionnaire to send (they fill it in and send it back; import it on the Timeline, or tell me the answers here):',
+      _chatLocal((qs||'No open questions for the organisation.')+'\n\n---\nChoose the language to create the questionnaire. Send it to whoever can answer (a manager, the CTO, IT); when it comes back, drop the answered file here (or upload it in External data), or tell me the answers:',
                  [{href:q0+'en',label:'Questionnaire (English)'},{href:q0+'he',label:'שאלון (עברית)'}]);
     }).catch(e=>toast(e.message));
   }

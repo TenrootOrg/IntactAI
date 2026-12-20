@@ -607,7 +607,15 @@ def propose(case_id, name, args, *, user="system", thread=None, why="", origin="
         acts.append(act)
         # Over the cap, rejected/undone cards go first: dropping an applied one loses its Undo.
         while len(acts) > ACTIONS_CAP:
-            old = next((i for i, x in enumerate(acts) if x.get("status") in (_REJECTED, _UNDONE)), 0)
+            # Rejected/undone first, then a waiting suggestion (a report card), then any
+            # waiting card; an applied one only when nothing else is left -- dropping it
+            # loses its Undo (it went first whenever no card had been rejected yet).
+            old = next((i for i, x in enumerate(acts) if x.get("status") in (_REJECTED, _UNDONE)), None)
+            if old is None:
+                old = next((i for i, x in enumerate(acts) if x.get("status") == _PENDING
+                            and x.get("origin") == "suggestion" and x is not act), None)
+            if old is None:
+                old = next((i for i, x in enumerate(acts) if x.get("status") == _PENDING and x is not act), 0)
             gone = acts.pop(old)
             # what the analyst refused autopilot must outlive the card, or the next run
             # applies it again (autopilot._touched; review 2026-12-20)
@@ -661,7 +669,38 @@ def decide(case_id, action_id, decision, *, user="system") -> dict:
     st.log_case_event(case_id, "Action · applied", "info", f"{a['title']} — by {user}")
     if a["action"] == "set_host_status" and a["args"].get("status") in COMPROMISED:
         a = dict(a, follow_ups=follow_up_hosts(case_id, a["args"]["host"]))
+    # A person's big change makes the report out of date (autopilot and the
+    # organisation's answers suggest it once for their whole batch instead).
+    if user != "autopilot" and (a["action"] == "set_host_status" or
+                                (a["action"] == "set_verdict_many"
+                                 and len(a["args"].get("finding_ids") or []) >= REPORT_CHANGE_ROWS)):
+        suggest_report(case_id, f"after: {a['title']}", user=user, thread=a.get("thread"))
     return a
+
+
+# A change this big leaves the report describing a different case.
+REPORT_CHANGE_ROWS = 10
+
+
+def suggest_report(case_id, why, *, user="system", thread=None):
+    """A "Regenerate the report" card after a big change (10+ verdicts, a host status, a
+    new attack story). Never applied by itself: a model-written report costs money and
+    replaces what the customer may already have read. One waiting card at a time (the
+    same pending card is not proposed twice)."""
+    try:
+        from . import llm_sim
+        use_llm = bool(llm_sim._use_real() or llm_sim._llm_available())
+    except Exception:                                    # noqa: BLE001
+        use_llm = False
+    d = _store().get_case(case_id) or {}
+    if any(x.get("action") == "regenerate_report" for x in list_actions(d, status=_PENDING)):
+        return None
+    try:
+        return propose(case_id, "regenerate_report", {"use_llm": use_llm}, user=user, thread=thread,
+                       why=f"The case changed a lot ({why}); the report no longer matches it.",
+                       origin="suggestion")
+    except ActionError:
+        return None
 
 
 def _state_now(name, d, args) -> dict:

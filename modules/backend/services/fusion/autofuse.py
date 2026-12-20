@@ -388,6 +388,14 @@ def _fire(case_id, reason="new data", attempt=0, busy=0) -> None:
                     autopilot.start(case_id)
             except Exception as e:             # noqa: BLE001 -- autopilot never fails the fuse
                 store.log_case_event(case_id, "Autopilot not started", "warning", f"{type(e).__name__}: {e}"[:200])
+            # The questions only the organisation can answer: offered once the case is
+            # analysed, and again for a new attack story (autopilot on or off).
+            try:
+                from . import autopilot as _ap
+                _ap.offer_questions(case_id)
+            except Exception as e:             # noqa: BLE001 -- an offer never fails the fuse
+                store.log_case_event(case_id, "Questions for the organisation not offered", "warning",
+                                     f"{type(e).__name__}: {e}"[:200])
         except store.FusionBusy:
             # Nothing was attempted, so this is not an incomplete fuse.
             store._merge_case_details(case_id, {"auto_fuse_incomplete": False})

@@ -219,6 +219,36 @@ try:
         check(f"questionnaire page ({lang})", r.status_code == 200 and ("dir=\"rtl\"" in page) == (lang == "he"),
               (r.status_code, page[:200]))
 
+    # the answered page comes back through the chat and through External data
+    import re as _re
+    page = c.get(f"/api/cases/{cid}/timeline/questions?lang=en&refine=0").get_data(as_text=True)
+    check("page titled for the organisation", "Questions for the organisation" in page, page[:300])
+    m = _re.search(r'(<script type="application/json" id="intact-answers">)(.*?)(</script>)', page, _re.S)
+    meta = json.loads(m.group(2))
+    meta["answers"] = {q["id"]: {"answer": "no", "note": "nobody here"} for q in meta["questions"][:1]}
+    meta["answered_by"], meta["answered_at"] = "Dana (CTO)", "2026-12-20T12:00:00Z"
+    answered = page[:m.start(2)] + json.dumps(meta).replace("<", "\\u003c") + page[m.end(2):]
+    r = c.post(f"/api/cases/{cid}/chat/files", data={"files": [(io.BytesIO(answered.encode()), "answers.html")]},
+               content_type="multipart/form-data")
+    f0 = (r.get_json() or {}).get("files") or [{}]
+    check("answered page dropped in the chat is imported", r.status_code == 200 and f0[0].get("kind") == "answers"
+          and f0[0].get("status") == "imported", r.get_data(as_text=True)[:400])
+    msgs = [m_ for t in c.get(f"/api/cases/{cid}/chat").get_json()["threads"] for m_ in t["messages"]]
+    check("the import is reported in the chat", any("Answers from" in (x.get("content") or "") for x in msgs), msgs[-2:])
+    from services.fusion import case_files as _cfiles
+    files = _cfiles.listing(store.get_case(cid) or {})
+    check("the answered page is kept as a case file",
+          any("Answers from the organisation" in str(x.get("name")) for x in files), str(files)[:300])
+    r = c.post(f"/api/cases/{cid}/files", data={"file": (io.BytesIO(answered.encode()), "answers.html"),
+                                               "name": "answers", "description": "from the CTO"},
+               content_type="multipart/form-data")
+    check("answered page uploaded in External data is imported", r.status_code in (200, 201), r.get_data(as_text=True)[:300])
+    other = page.replace(meta["export_id"], "0000000000000000")
+    r = c.post(f"/api/cases/{cid}/chat/files", data={"files": [(io.BytesIO(other.encode()), "x.html")]},
+               content_type="multipart/form-data")
+    check("a page this case never sent is refused", ((r.get_json() or {}).get("files") or [{}])[0].get("status") == "failed",
+          r.get_data(as_text=True)[:300])
+
     cp = c.get(f"/api/cases/{cid}/containment").get_json()
     check("containment plan answers with markdown", "markdown" in cp and isinstance(cp.get("hosts"), list), cp)
     md = c.get(f"/api/cases/{cid}/missing_data").get_json()

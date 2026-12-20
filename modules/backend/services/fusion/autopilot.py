@@ -16,6 +16,12 @@ case like any card and undoable from the same list.
   NOT AGAIN   a host or finding a person already decided, or an autopilot change the
               analyst undid or rejected (kept in details["autopilot_blocked"] once its
               card is gone).
+  NOT IT'S    a story made only of things IT also does (remote access, scans, scripts,
+              remote execution, autostarts, accounts) yields cards, not changes, and its
+              steps go to the questions for the organisation: the evidence alone cannot
+              tell an admin's afternoon from an attacker's. It applies only when a step
+              is something IT does not do (stolen credentials, injection, ransomware,
+              damage or data leaving: it_questions.CATEGORIES, story.DAMAGE_TACTICS).
   NOT ITS OWN a story that rests on autopilot's own changes (a host it marked, a finding
               it confirmed) yields cards, not changes: its verdicts raise the story
               engine's ratings, which would otherwise feed the next run, host by host.
@@ -107,6 +113,14 @@ def _own(d) -> tuple:
     return fids, hosts, n
 
 
+def _attacker_step(step) -> bool:
+    """A step IT does not do: its rule is about stolen credentials, injection or damage
+    (a non-dual-use CATEGORIES entry), or its tactic is damage or exfiltration."""
+    from . import it_questions, story as _story
+    c = it_questions.category(step.get("title") or step.get("rule") or "")
+    return bool(c and not c[3]) or step.get("tactic") in _story.DAMAGE_TACTICS
+
+
 def policy_actions(d, stories, *, host_ids=None, cap=MAX_AUTO) -> list:
     """[(action, args, why, auto)]: auto=True is applied, False is left as a card.
     `host_ids` {story host label: asset id} lets a host a person marked be recognised."""
@@ -131,11 +145,16 @@ def policy_actions(d, stories, *, host_ids=None, cap=MAX_AUTO) -> list:
             any(host_ids.get(h, h) in own_h for s in steps_all for h in s.get("hosts") or [])
         if self_fed:
             why += " (this story includes autopilot's own earlier changes, so it is yours to confirm)"
+        dual_only = not any(_attacker_step(x) for x in strong)
+        if dual_only:
+            why += (" (every step is something IT also does: it waits for you and for the "
+                    "organisation's answers)")
+        held = self_fed or dual_only
         ids = [f for s in strong for f in s.get("finding_ids") or []
                if f not in decided and f not in blocked_f and f not in done_f]
         ids = list(dict.fromkeys(ids))[:200]          # actions_timeline.MANY_CAP
         if ids:
-            auto = n_auto < cap and not self_fed
+            auto = n_auto < cap and not held
             out.append(("set_verdict_many", {"finding_ids": ids, "status": "true_positive",
                                              "notes": "autopilot: " + why[:400]},
                         f"{len(ids)} finding(s) in {len(strong)} step(s) rated {'/'.join(STRONG)}; {why}", auto))
@@ -150,7 +169,7 @@ def policy_actions(d, stories, *, host_ids=None, cap=MAX_AUTO) -> list:
             aid = host_ids.get(h, h)
             if n < 2 or aid in marked or h in blocked_h or aid in blocked_h or aid in done_h:
                 continue
-            auto = ir and n_auto < cap and not self_fed
+            auto = ir and n_auto < cap and not held
             out.append(("set_host_status", {"host": aid, "status": "compromised"},
                         f"{n} strong evidence-linked steps on {h}; {why}", auto))
             n_auto += auto
@@ -292,6 +311,7 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
     started = st._now_iso()
     try:
         stories = st.case_stories(case_id, d) or {}
+        big = {"rows": 0, "host": False}             # how much this run changed: a report card past it
         for name, args, why, auto in policy_actions(d, stories, host_ids=_host_ids(case_id, d)):
             args = _still_open(case_id, name, args)
             if args is None:
@@ -299,7 +319,10 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
             try:
                 a = actions.propose(case_id, name, args, user=user, why=why, origin=ORIGIN)
                 if auto:
-                    out["applied"].append(_brief(actions.decide(case_id, a["id"], "apply", user=user)))
+                    done = actions.decide(case_id, a["id"], "apply", user=user)
+                    big["rows"] += len((done.get("args") or {}).get("finding_ids") or [])
+                    big["host"] |= done.get("action") == "set_host_status"
+                    out["applied"].append(_brief(done))
                 else:
                     out["cards"].append(_brief(a))
             except Exception as e:                       # noqa: BLE001 -- one change, never the run
@@ -324,6 +347,10 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
                     out["cards"] += [_brief(p) for p in res.get("proposals") or [] if p.get("status") == "pending"]
                 except Exception as e:                   # noqa: BLE001
                     out["paused"].append(f"lead agent failed: {type(e).__name__}: {e}"[:300])
+        if big["host"] or big["rows"] >= actions.REPORT_CHANGE_ROWS:
+            rc = actions.suggest_report(case_id, "autopilot's changes", user=user, thread=ORIGIN)
+            if rc:
+                out["cards"].append(_brief(rc))
         out["summary"] = _summary(out)
         _record(case_id, out, started)
         _post(case_id, out)
@@ -356,6 +383,57 @@ def start(case_id, user=USER, force=False) -> threading.Thread:
     t = threading.Thread(target=_go, name=f"autopilot-{case_id}", daemon=True)
     t.start()
     return t
+
+
+# --- the questions for the organisation, offered after an analysis ------------------
+
+def _story_keys(stories) -> list:
+    """One key per attack story: its findings. A new key is a new story."""
+    return sorted({",".join(sorted({f for s in st.get("steps") or [] for f in s.get("finding_ids") or []}))[:400]
+                   for st in (stories or {}).get("stories") or []} - {""})
+
+
+def offer_questions(case_id) -> bool:
+    """After the first full analysis, and again when a new attack story appears: post in
+    the chat that the questions for the organisation are ready, with English / Hebrew
+    links -- the page is generated only when one is clicked (the language comes first).
+    Whether autopilot is on or not. Only with a model: the chat exists only then, and
+    offline the Timeline's button does the same. A new story also suggests a new report."""
+    from . import it_questions, llm_sim
+    st = _store()
+    d = st.get_case(case_id) or {}
+    if not d or d.get("is_default") or d.get("is_system"):
+        return False
+    if not (llm_sim._use_real() or llm_sim._llm_available()):
+        return False
+    stories = st.case_stories(case_id, d) or {}
+    keys = _story_keys(stories)
+    prev = d.get("org_questions_offer") if isinstance(d.get("org_questions_offer"), dict) else None
+    new = [k for k in keys if k not in set((prev or {}).get("stories") or [])]
+    if prev is not None and not new:
+        return False
+    qs = it_questions.org_questions(case_id, d, st.view_graph(case_id, d), stories=stories)
+    st._ws().mutate_run_details(case_id, lambda x: x.update(org_questions_offer={"stories": keys, "at": st._now_iso()}))
+    if not qs:
+        return False
+    n_dual = sum(1 for q in qs if q.get("dual_use"))
+    total = getattr(it_questions.org_questions, "total", len(qs))
+    head = "**The first analysis is done.**" if prev is None else "**A new attack story appeared.**"
+    text = (f"{head} {total} question(s) for the organisation are ready"
+            + (f", {n_dual} of them about things IT also does (remote access, scans, scripts)" if n_dual else "")
+            + ". Choose the language to create the questionnaire, send it to whoever in the organisation can "
+              "answer (a manager, the CTO, IT), and drop the answered file here when it comes back: the answers "
+              "go to the Timeline, Risk and Identities.")
+    base = f"/api/cases/{case_id}/timeline/questions?lang="
+    thread = d.get("created_by") or ORIGIN
+    st.append_chat_exchange(case_id, "Questions for the organisation", text, user=USER, thread=thread,
+                            links=[{"href": base + "en", "label": "Questionnaire in English"},
+                                   {"href": base + "he", "label": "שאלון בעברית"}])
+    st.log_case_event(case_id, "Questions for the organisation · ready", "info",
+                      f"{total} question(s); offered in the chat ({'first analysis' if prev is None else 'new story'})")
+    if prev is not None:
+        actions.suggest_report(case_id, "a new attack story", user=USER, thread=thread)
+    return True
 
 
 # --- what waits for the analyst ---------------------------------------------------

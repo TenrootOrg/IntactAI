@@ -866,6 +866,18 @@ def upload_case_file(case_id):
         if not f or not f.filename:
             return jsonify({"error": "no file"}), 400
         src, stream, file_name = None, f.stream, f.filename
+        # The organisation's answered questionnaire, uploaded here instead of in the chat:
+        # imported the same way (Timeline, Risk, people's cards, the page kept as a file).
+        if file_name.lower().endswith((".html", ".htm")):
+            import io
+            data = stream.read(5 * 1024 * 1024 + 1)
+            if len(data) <= 5 * 1024 * 1024 and b'id="intact-answers"' in data:
+                try:
+                    res = store.it_questions_import(case_id, data.decode("utf-8", "replace"), apply=True)
+                except ValueError as e:
+                    return jsonify({"error": str(e)}), 400
+                return _cf_reply(res.get("kept_file") or {"error": "answers imported; the page was not kept"})
+            stream = io.BytesIO(data + (stream.read() or b""))
     try:
         return _cf_reply(_case_files.add(case_id, stream, file_name, name=fm.get("name", ""),
                                          description=fm.get("description", ""), host=fm.get("host", ""),

@@ -230,7 +230,7 @@ class AutopilotRound3(unittest.TestCase):
         thread, body, ids = self.st.posted[-1]
         self.assertEqual(thread, "autopilot")
         self.assertIn("Lead says.", body)
-        self.assertEqual(len(ids), 2)
+        self.assertEqual(len(ids), 3)                 # 2 applied + the "regenerate the report" card
         self.run_ap(deep=deep)                       # nothing new applied, inside the interval
         self.assertEqual(len(asked), 1)
         self.run_ap(deep=deep, force=True)           # the analyst's Run

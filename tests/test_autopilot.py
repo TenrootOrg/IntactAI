@@ -28,8 +28,10 @@ from test_case_actions import FS, WS, FakeStore  # noqa: E402
 EV = "the same account jdoe on both hosts"
 
 
-def step(ids, host, word, why=""):
-    return {"finding_ids": ids, "hosts": [host], "belief_word": word, "title": f"Rule on {host}",
+def step(ids, host, word, why="", title="Credential dumping (LSASS) on {host}"):
+    # an attacker technique by default: these tests are about the policy's other rules;
+    # DualUse below is about steps IT also takes
+    return {"finding_ids": ids, "hosts": [host], "belief_word": word, "title": title.format(host=host),
             "linked_because": why}
 
 
@@ -128,6 +130,31 @@ class Policy(Base):
         self.assertEqual({auto for *_x, auto in self.policy(cap=0)}, {False})
 
 
+class DualUse(Base):
+    def test_a_chain_of_things_it_also_does_waits_for_people(self):
+        st = chain()
+        for x in st["stories"][0]["steps"]:
+            x["title"] = x["title"].replace("Credential dumping (LSASS)", "Remote access tool / encoded PowerShell")
+        acts = autopilot.policy_actions({"case_mode": "incident_response"}, st, host_ids=HOSTS)
+        self.assertTrue(acts)
+        self.assertEqual({auto for *_x, auto in acts}, {False})
+        self.assertIn("something IT also does", acts[0][2])
+
+    def test_one_attacker_step_is_enough(self):
+        st = chain()
+        for x in st["stories"][0]["steps"][1:]:
+            x["title"] = "Encoded PowerShell on FS-02"
+        acts = autopilot.policy_actions({"case_mode": "incident_response"}, st, host_ids=HOSTS)
+        self.assertIn(True, {auto for *_x, auto in acts})
+
+    def test_damage_counts_whatever_its_name(self):
+        st = chain()
+        for x in st["stories"][0]["steps"]:
+            x["title"], x["tactic"] = "Unusual archive on {}".format(x["hosts"][0]), "Exfiltration"
+        acts = autopilot.policy_actions({"case_mode": "incident_response"}, st, host_ids=HOSTS)
+        self.assertIn(True, {auto for *_x, auto in acts})
+
+
 class Run(Base):
     def test_applies_through_the_journal_as_autopilot_and_is_undoable(self):
         asked = []
@@ -137,6 +164,10 @@ class Run(Base):
         self.assertIn(("many", ("f1", "f2", "f0"), "true_positive"), self.st.calls)
         self.assertIn(("host", FS, "compromised"), self.st.calls)
         acts = self.st.d["case_actions"]
+        # a host marked compromised changes the case enough to suggest a new report: a card
+        report = [a for a in acts if a["action"] == "regenerate_report"]
+        self.assertEqual([(a["status"], a["origin"]) for a in report], [("pending", "suggestion")])
+        acts = [a for a in acts if a["action"] != "regenerate_report"]
         self.assertEqual({(a["status"], a["origin"], a["decided_by"], a["proposed_by"]) for a in acts},
                          {("applied", "autopilot", "autopilot", "autopilot")})
         self.assertEqual(len(asked), 1)
@@ -157,7 +188,7 @@ class Run(Base):
     def test_lead_agent_cards_and_budget_pause(self):
         deep = mock.Mock(return_value={"proposals": [{"id": "act:x", "title": "Collect X", "status": "pending"}]})
         out = autopilot.run("c1", deep=deep, budget_check=lambda cid: None)
-        self.assertEqual([c["id"] for c in out["cards"]], ["act:x"])
+        self.assertEqual([c["id"] for c in out["cards"] if c["action"] != "regenerate_report"], ["act:x"])
         deep.reset_mock()
         out = autopilot.run("c1", deep=deep, force=True,   # the Run button: past the pacing
                             budget_check=lambda cid: "AI budget nearly used ($9.00 of $10.00)")

@@ -3653,17 +3653,19 @@ def _with_evidence(case_id, report, d) -> str:
 
 
 def it_questions_export(case_id, lang=None, refine=None) -> tuple:
-    """(html, filename) of the questions page for IT (it_questions.py): the open story
-    steps, critical and high rows, what the assistant proposes that only the organisation
-    can confirm, and the unexplained accounts on compromised hosts. The export is noted
-    on the case, so an answered page can be traced back to it. `lang` "he" gives a
-    right-to-left Hebrew page; its questions are reworded by the model (masked, like the
-    chat) when one is set up -- without one they stay English inside the Hebrew page."""
+    """(html, filename) of the questions page for the organisation (it_questions.py): the
+    open story steps, critical and high rows (tools IT also uses first), what the assistant
+    proposes that only the organisation can confirm, and the unexplained accounts on
+    compromised hosts, each with what we saw, why it matters, who can answer and the
+    technical details. The export is noted on the case, so an answered page can be traced
+    back to it. `lang` "he" gives a right-to-left Hebrew page. With a model set up the
+    questions are reworded and one event's items combined into one question (masked, like
+    the chat); `refine` False keeps them as built."""
     from . import it_questions as itq, case_bundle, intake
     d = get_case(case_id) or {}
     g = view_graph(case_id, d)
     lang = intake.language(d, lang)
-    qs = itq.org_questions(case_id, d, g, stories=case_stories(case_id, d))
+    qs = itq.org_questions(case_id, d, g, stories=case_stories(case_id, d), lang=lang)
     total = getattr(itq.org_questions, "total", len(qs))
     # ... and the evidence only the organisation holds (data_gaps.py): "please export ...".
     try:
@@ -3672,15 +3674,112 @@ def it_questions_export(case_id, lang=None, refine=None) -> tuple:
         qs, total = itq._numbered(qs + ask), total + len(ask)
     except Exception as e:                       # noqa: BLE001 -- the questions page without them
         log_case_event(case_id, "Questions · data requests left out", "warning", f"{type(e).__name__}: {e}"[:200])
-    if refine if refine is not None else lang == "he":
+    from . import llm_sim
+    if refine if refine is not None else bool(llm_sim._use_real() or llm_sim._llm_available()):
         qs = itq.refine_with_model(qs, lang, _masked_model_call(case_id, d, g))
     page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=total, language=lang,
                                 product_version=case_bundle.display_version(), exported_by=_actor())
     _mutate_list_field(case_id, "it_question_exports", lambda cur: ([*(cur or []), rec])[-20:])
-    log_case_event(case_id, f"Timeline · {len(qs)} question(s) exported for IT", "info",
-                   f"export {rec['export_id']}")
+    log_case_event(case_id, f"Questions for the organisation · {len(qs)} question(s) exported "
+                   f"({'Hebrew' if lang == 'he' else 'English'})", "info", f"export {rec['export_id']}")
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", d.get("name") or case_id).strip("_")[:60] or "case"
-    return page, f"{name}-questions-for-IT.html"
+    return page, f"{name}-questions-for-the-organisation.html"
+
+
+def _apply_org_answers(case_id, meta, p, who) -> dict:
+    """What the organisation's answers mean for hosts and people, past the Timeline
+    verdicts (it_questions_import): each change is a journaled action (Undo) or a card.
+
+      a "No" on a host's question   incident response: the host is marked compromised;
+                                    a threat hunt: a card ("crying wolf" in a hunt)
+      every answer on a host "Yes"  a card to mark it clean -- never by itself
+      an account question           a card for the person's verdict -- never by itself
+      a big change                  a "Regenerate the report" card
+
+    The importer's chat gets one message listing it all, with the cards under it."""
+    from . import actions, case_mode
+    me = _actor() or "analyst"
+    d = get_case(case_id) or {}
+    g = view_graph(case_id, d)
+    assets = {f.id: list(f.asset_ids or []) for f in g.findings}
+    titles = {f.id: f.title for f in g.findings}
+    no = [i for i in p.get("items") or [] if i.get("status") == "true_positive"]
+    yes = [i for i in p.get("items") or [] if i.get("status") == "known"]
+    hosts_no = {a for i in no for a in assets.get(i["finding_id"], [])}
+    hosts_yes = {a for i in yes for a in assets.get(i["finding_id"], [])} - hosts_no
+    status = host_statuses(d)
+    ir = case_mode.of(d) == case_mode.IR
+    applied, cards, why_from = [], [], f"the organisation's answer ({who or 'unnamed'})"
+
+    def card(name, args, why, apply_now=False):
+        try:
+            a = actions.propose(case_id, name, args, user=me, why=why, origin="organisation")
+            if apply_now:
+                applied.append(actions.decide(case_id, a["id"], "apply", user=me))
+            else:
+                cards.append(a)
+        except actions.ActionError as e:
+            log_case_event(case_id, "Questions for the organisation · change not made", "warning", f"{name}: {e}"[:300])
+
+    for aid in sorted(hosts_no):
+        if status.get(aid) in actions.COMPROMISED:
+            continue
+        what = "; ".join(dict.fromkeys(titles.get(i["finding_id"], "") for i in no
+                                       if aid in assets.get(i["finding_id"], [])))[:300]
+        card("set_host_status", {"host": aid, "status": "compromised"},
+             f"{why_from}: nobody on their side did {what}", apply_now=ir)
+    for aid in sorted(hosts_yes):
+        if status.get(aid) != "clean":
+            card("set_host_status", {"host": aid, "status": "clean"},
+                 f"{why_from}: everything asked about this host was expected")
+    qs = {str(q.get("id")): q for q in meta.get("questions") or [] if isinstance(q, dict)}
+    for qid, a in (meta.get("answers") or {}).items():
+        q, ans = qs.get(str(qid)) or {}, str((a or {}).get("answer") if isinstance(a, dict) else a).lower()
+        accts = [x for x in q.get("accounts") or [] if isinstance(x, str) and x in g.entities]
+        if not accts or ans not in ("yes", "no"):
+            continue
+        for acc in accts[:5]:
+            card("set_identity_verdict", {"account": acc, "verdict": "not_compromised" if ans == "yes" else "compromised"},
+                 f"{why_from} to: {str(q.get('question') or '')[:200]}")
+    if len(p.get("items") or []) >= actions.REPORT_CHANGE_ROWS or hosts_no:
+        # suggested here, or already waiting (a host marked above suggests it too): listed either way
+        rc = actions.suggest_report(case_id, "the organisation's answers", user=me) or next(
+            (x for x in actions.list_actions(get_case(case_id) or {}, status="pending")
+             if x.get("action") == "regenerate_report"), None)
+        if rc and rc.get("id") not in {x.get("id") for x in cards}:
+            cards.append(rc)
+    lines = [f"**Answers from {who or 'the organisation'} imported** — "
+             f"{len(no)} confirmed as not theirs, {len(yes)} confirmed as expected."]
+    lines += [f"- Applied: {x['title']}" for x in applied]
+    lines += [f"- Waiting for you: {x['title']}" for x in cards]
+    try:
+        append_chat_exchange(case_id, "Answers from the organisation", "\n".join(lines), user=me,
+                             thread=me, actions=[x["id"] for x in applied + cards])
+    except Exception:                                    # noqa: BLE001 -- the journal still holds it
+        pass
+    log_case_event(case_id, "Questions for the organisation · answers applied", "info",
+                   f"{len(applied)} change(s) applied, {len(cards)} card(s) for the analyst")
+    return {"applied": [x["title"] for x in applied], "cards": [x["title"] for x in cards]}
+
+
+def _keep_answered_page(case_id, page, meta, who) -> dict:
+    """The returned page itself, kept as a case file: what the organisation said, as
+    they sent it."""
+    import io
+    from . import case_files
+    try:
+        res = case_files.add(case_id, io.BytesIO(str(page).encode("utf-8")),
+                             f"answers-{str(meta.get('export_id') or 'page')[:16]}.html",
+                             name="Answers from the organisation",
+                             description=f"The questionnaire as answered by {who or 'the organisation'}"
+                                         f" on {str(meta.get('answered_at') or '')[:10]}; imported into the case.")
+        if res.get("error"):
+            log_case_event(case_id, "Questions for the organisation · answered page not kept", "warning", res["error"][:200])
+        return res
+    except Exception as e:                               # noqa: BLE001 -- the answers are in either way
+        log_case_event(case_id, "Questions for the organisation · answered page not kept", "warning",
+                       f"{type(e).__name__}: {e}"[:200])
+        return {"error": f"{type(e).__name__}: {e}"[:200]}
 
 
 def _masked_model_call(case_id, d, g):
@@ -3725,11 +3824,13 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
            "answered_at": str(meta.get("answered_at") or "")[:30]}
     if apply and p["items"]:
         try:
-            res = validate_timeline_batch(case_id, p["items"], f"IT answer ({who or 'IT'}, {out['answered_at'][:10]})")
+            res = validate_timeline_batch(case_id, p["items"],
+                                          f"answer from the organisation ({who or 'unnamed'}, {out['answered_at'][:10]})")
         except FusionBusy:
             res = {"busy": True}           # the verdicts are saved; the fuse catches up after the running one
         notes = [f"{q}: {a.get('note')}" for q, a in meta["answers"].items() if isinstance(a, dict) and a.get("note")]
-        log_case_event(case_id, f"Timeline · {out['answered']} IT answer(s) imported from {who or 'IT'}", "info",
+        log_case_event(case_id, f"Timeline · {out['answered']} answer(s) from the organisation imported"
+                                f" ({who or 'unnamed'})", "info",
                        "; ".join(notes)[:2000] or f"{out['rows']} row(s) updated")
         out["result"] = {k: res.get(k) for k in ("busy", "warning") if res.get(k)}
     # Written answers (a text question, a comment by a Yes/No) are the organisation's
@@ -3738,6 +3839,9 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
     if apply and p.get("notes"):
         from . import intake
         intake.save_org_answers(case_id, p["notes"], who)
+    if apply:
+        out.update(_apply_org_answers(case_id, meta, p, who))
+        out["kept_file"] = _keep_answered_page(case_id, page, meta, who)
     return out
 
 
@@ -7638,20 +7742,23 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
     return ans
 
 
-def _exchange(question, answer, user, asked_at=None, actions=None) -> list:
+def _exchange(question, answer, user, asked_at=None, actions=None, links=None) -> list:
     reply = {"role": "assistant", "content": answer, "ts": _now_iso()}
     if actions:
         reply["actions"] = list(actions)     # the cards this answer proposed (fusion/actions.py)
+    if links:                                # [{href, label}]: real links the page draws (no link markdown)
+        reply["links"] = [{"href": str(x.get("href") or "")[:300], "label": str(x.get("label") or "")[:80]}
+                          for x in links if isinstance(x, dict) and str(x.get("href") or "").startswith("/api/")][:6]
     return [{"role": "user", "content": question, "author": user, "ts": asked_at or _now_iso()}, reply]
 
 
-def append_chat_exchange(case_id, question, answer, user="system", thread=None, actions=None):
+def append_chat_exchange(case_id, question, answer, user="system", thread=None, actions=None, links=None):
     """Persist a Q&A produced OUTSIDE llm_sim.chat (e.g. an agentic investigation)
     into the same capped thread, so it survives reloads like any chat turn and
     gives later chat turns the context. Same atomic append + cap as chat().
     `actions`: the ids of the cards it proposed (fusion/actions.py)."""
     _ws().mutate_run_details(case_id, lambda details: _append_to_thread(
-        details, str(thread or user), _exchange(question, answer, user, actions=actions)))
+        details, str(thread or user), _exchange(question, answer, user, actions=actions, links=links)))
 
 
 def get_chat(case_id) -> dict:

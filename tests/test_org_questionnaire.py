@@ -1,0 +1,194 @@
+"""Questions for the organisation (it_questions.py, store, chat_files, autopilot), 2026-12-20.
+
+Pinned here:
+  - plain words for anyone in the organisation, in English or Hebrew, per kind of
+    activity; what IT also does (remote access, scans, scripts) is marked dual-use,
+    stolen credentials are not;
+  - above each question: what we saw, why it matters, who can best answer, and the
+    technical details (where in Velociraptor) folded underneath;
+  - the answers: "No" marks the host compromised in incident response (a card in a
+    threat hunt), all "Yes" on a host is a "mark clean?" card, an account question a
+    card for the person's verdict, a big change a "regenerate the report" card, and one
+    chat message lists it all;
+  - an answered page dropped in the chat is imported, not stored as a plain file;
+  - after the first analysis the chat offers the questionnaire with a language choice,
+    once, and again for a new story.
+"""
+import io
+import json
+import os
+import sys
+import unittest
+from unittest import mock
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+for _p in (_HERE, os.path.join(_ROOT, "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion import actions, autopilot, chat_files, it_questions as itq, store  # noqa: E402
+from test_case_actions import FS, WS, FakeStore  # noqa: E402
+
+
+class Wording(unittest.TestCase):
+    def test_plain_words_by_kind_and_language(self):
+        q = itq.plain_question("SIGMA: Suspicious Encoded PowerShell on WS-12", "CORP\\jdoe", "WS-12",
+                               "2026-03-04 09:05 UTC")
+        self.assertEqual(q, "On 2026-03-04 09:05 UTC, did someone on your side run a script on the computer WS-12 "
+                            "(account CORP\\jdoe)?")
+        he = itq.plain_question("SIGMA: Suspicious Encoded PowerShell on WS-12", "CORP\\jdoe", "WS-12",
+                                "2026-03-04 09:05 UTC", "he")
+        self.assertTrue(he.startswith("האם ב-2026-03-04 09:05 UTC"), he)
+        self.assertIn("WS-12", he)
+        self.assertIn("חשבון CORP\\jdoe", he)
+        self.assertIn("hidden (encoded) command", itq.meaning("Encoded PowerShell"))
+        self.assertIn("PowerShell", itq.meaning("Encoded PowerShell", "he"))
+
+    def test_dual_use_is_what_it_also_does(self):
+        for t in ("Remote Access Tool - AnyDesk Execution", "PUA - Advanced IP Scanner Execution",
+                  "Encoded PowerShell", "PsExec service installed", "Scheduled task created"):
+            self.assertTrue(itq.dual_use(t), t)
+        for t in ("Mimikatz Execution via PowerShell", "LSASS memory dump", "Shadow copies deleted (vssadmin)"):
+            self.assertFalse(itq.dual_use(t), t)
+        self.assertFalse(itq.dual_use("Odd thing", ["T1003.001"]))      # by technique, whatever its name
+        self.assertTrue(itq.dual_use("Odd thing", ["T1219"]))
+
+    def test_who_can_answer(self):
+        self.assertIn("CORP\\jdoe", itq.who_answers("Encoded PowerShell", "CORP\\jdoe", "WS-12"))
+        self.assertIn("server", itq.who_answers("Scheduled task created", "", "SRV-005"))
+        self.assertIn("IT", itq.who_answers("Remote access tool", "", "WS-12"))
+
+
+class Page(unittest.TestCase):
+    Q = {"id": "q1", "text": "On 2026-03-04 09:05 UTC, did someone on your side run a script on WS-12?",
+         "finding_ids": ["f1"], "answer_kind": "yes_no", "meaning": "PowerShell ran a hidden command.",
+         "why_it_matters": "It is one step of a chain.", "who": "IT, or whoever manages this computer",
+         "technical": {"rule": "Encoded PowerShell", "techniques": ["T1059.001"], "host": "WS-12",
+                       "time": "2026-03-04 09:05 UTC",
+                       "sources": [{"run": "Triage WS-12", "flow": "F.CQ8", "artifact": "Windows.EventLogs.Hayabusa",
+                                    "row": "42"}],
+                       "fields": [["Command", "powershell -enc SQBFAFgA <script>"]]}}
+
+    def test_evidence_above_the_question_technical_folded(self):
+        page, rec = itq.export_html("c1", "Case", [dict(self.Q)])
+        body = page[page.index("<body>"):]
+        self.assertLess(body.index("What we saw:"), body.index("did someone on your side"))
+        self.assertLess(body.index("Who can best answer:"), body.index("did someone on your side"))
+        tech = body[body.index("<details>"):body.index("</details>")]
+        for part in ("Technical details", "Triage WS-12", "flow F.CQ8", "Windows.EventLogs.Hayabusa", "row 42",
+                     "T1059.001"):
+            self.assertIn(part, tech)
+        self.assertIn("&lt;script&gt;", tech)                              # case data escaped
+        self.assertEqual(rec["kinds"], {"q1": "yes_no"})
+
+    def test_hebrew_page_labels(self):
+        page, _ = itq.export_html("c1", "Case", [dict(self.Q)], language="he")
+        for s in ("שאלות לארגון", "מה ראינו:", "למה זה חשוב:", "מי יכול/ה לענות הכי טוב:", "פרטים טכניים"):
+            self.assertIn(s, page)
+
+
+class Answers(unittest.TestCase):
+    """store._apply_org_answers on a FakeStore case: hosts, people, report, chat."""
+    def setUp(self):
+        self.st = FakeStore()
+        self.posted = []
+        self.st.append_chat_exchange = lambda *a, **k: self.posted.append(k)
+        for p in (mock.patch.object(actions, "_store", return_value=self.st),
+                  mock.patch.object(store, "get_case", lambda cid, *a, **k: self.st.d),
+                  mock.patch.object(store, "view_graph", lambda cid, d=None, **k: self.st.g),
+                  mock.patch.object(store, "log_case_event", lambda *a, **k: None),
+                  mock.patch.object(store, "append_chat_exchange", lambda *a, **k: self.posted.append(k)),
+                  mock.patch.object(store, "_actor", lambda: "ana")):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def apply(self, mode, items, meta=None):
+        self.st.d["case_mode"] = mode
+        return store._apply_org_answers("c1", meta or {"questions": [], "answers": {}}, {"items": items}, "Dana")
+
+    def test_no_in_incident_response_marks_the_host(self):
+        out = self.apply("incident_response", [{"finding_id": "f1", "status": "true_positive"}])
+        self.assertEqual(store.host_statuses(self.st.d)[FS], "compromised")
+        self.assertIn("Mark host FS-02 compromised", out["applied"])
+        self.assertTrue(any("Regenerate the report" in t for t in out["cards"]))
+        self.assertEqual(len(self.posted[-1]["actions"]), len(out["applied"]) + len(out["cards"]))   # in the chat
+
+    def test_no_in_a_hunt_is_a_card(self):
+        out = self.apply("threat_hunting", [{"finding_id": "f1", "status": "true_positive"}])
+        self.assertNotIn(FS, self.st.d.get("host_status") or {})
+        self.assertIn("Mark host FS-02 compromised", out["cards"])
+
+    def test_all_yes_on_a_host_offers_clean_never_applies(self):
+        out = self.apply("incident_response", [{"finding_id": "f0", "status": "known"}])
+        self.assertEqual(out["applied"], [])
+        self.assertTrue(any("WS-12" in t and "clean" in t for t in out["cards"]), out["cards"])
+
+    def test_an_account_answer_is_a_card_for_the_person(self):
+        meta = {"questions": [{"id": "q3", "accounts": ["account:corp\\jdoe"], "question": "Is jdoe's activity theirs?"}],
+                "answers": {"q3": {"answer": "no"}}}
+        out = self.apply("incident_response", [], meta)
+        self.assertTrue(any("CORP\\jdoe" in t and "compromised" in t for t in out["cards"]), out["cards"])
+        self.assertEqual(self.st.d.get("identity_verdicts") or [], [])        # never by itself
+
+
+class ChatDrop(unittest.TestCase):
+    def test_an_answered_page_is_imported_not_stored(self):
+        page = itq.export_html("c1", "Case", [dict(Page.Q)])[0]
+        seen = []
+        with mock.patch.object(store, "it_questions_import",
+                               lambda cid, p, apply=True: seen.append(p) or {"answered": 1, "rows": 1,
+                                                                            "applied": ["x"], "cards": []}), \
+                mock.patch.object(chat_files.case_files, "add", side_effect=AssertionError("stored as a file")):
+            out = chat_files._one("c1", "answers.html", io.BytesIO(page.encode()), None, "ana", "")
+        self.assertEqual((out["kind"], out["status"]), ("answers", "imported"))
+        self.assertIn("1 change(s) applied", out["detail"])
+        self.assertEqual(len(seen), 1)
+
+    def test_another_html_file_keeps_its_first_bytes(self):
+        data = b"<html>" + b"x" * (70 * 1024) + b"</html>"
+        got = {}
+
+        def add(case_id, body, file_name, **k):
+            got["data"] = body.read()
+            return {"id": "cf1"}
+        with mock.patch.object(chat_files.case_files, "add", add):
+            chat_files._one("c1", "page.html", io.BytesIO(data), chat_files._Case("c1"), "ana", "")
+        self.assertEqual(got["data"], data)
+
+
+class Offer(unittest.TestCase):
+    def setUp(self):
+        from test_autopilot import Store, chain
+        self.st = Store()
+        self.st.stories = chain()
+        self.posted = []
+        self.st.append_chat_exchange = lambda cid, q, a, **k: self.posted.append((a, k))
+        for p in (mock.patch.object(autopilot, "_store", return_value=self.st),
+                  mock.patch.object(actions, "_store", return_value=self.st),
+                  mock.patch("services.fusion.llm_sim._llm_available", lambda: True),
+                  mock.patch.object(itq, "org_questions", lambda *a, **k: [{"id": "q1", "dual_use": True}])):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_offered_once_with_a_language_choice_then_for_a_new_story(self):
+        self.assertTrue(autopilot.offer_questions("c1"))
+        text, kw = self.posted[-1]
+        self.assertIn("The first analysis is done", text)
+        self.assertEqual([x["href"].rsplit("=", 1)[1] for x in kw["links"]], ["en", "he"])
+        self.assertFalse(autopilot.offer_questions("c1"))                  # same stories: no repeat
+        self.st.stories["stories"].append({"n": 2, "steps": [{"finding_ids": ["f9"]}]})
+        self.assertTrue(autopilot.offer_questions("c1"))
+        self.assertIn("A new attack story appeared", self.posted[-1][0])
+        self.assertTrue(any(a["action"] == "regenerate_report" for a in self.st.d.get("case_actions") or []))
+
+    def test_not_without_a_model(self):
+        with mock.patch("services.fusion.llm_sim._llm_available", lambda: False), \
+                mock.patch("services.fusion.llm_sim._use_real", lambda: False):
+            self.assertFalse(autopilot.offer_questions("c1"))
+        self.assertEqual(self.posted, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

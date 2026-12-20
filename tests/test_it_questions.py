@@ -55,7 +55,11 @@ class Select(unittest.TestCase):
         self.assertEqual(len(qs), 1)
         self.assertEqual(qs[0]["count"], 2)
         self.assertIn(a, qs[0]["finding_ids"])
-        self.assertTrue(qs[0]["question"].startswith("Ask the user of this computer whether they ran this PowerShell on H1"))
+        # plain words for anyone in the organisation, with what we saw above it
+        self.assertTrue(qs[0]["question"].startswith("On 2026-"), qs[0]["question"])
+        self.assertIn("run a script on the computer H1", qs[0]["question"])
+        self.assertIn("hidden (encoded) command", qs[0]["meaning"])
+        self.assertTrue(qs[0]["dual_use"])
 
     def test_capped(self):
         c = Case(60)
@@ -139,14 +143,16 @@ class Languages(unittest.TestCase):
         page, _ = itq.export_html("case_1", "Case", self.qs)
         self.assertIn('<html lang="en"><head>', page)
         self.assertNotIn('dir="rtl"', page)
-        for s in ("Questions for IT", "Yes, this was expected", "No, nobody here did this", "Save answers",
+        for s in ("Questions for the organisation", "Yes — we know about this / it was expected",
+                  "No — nobody here did this", "Save answers",
                   "question(s) · prepared", "Saved — send the downloaded file back."):
             self.assertIn(s, page)
 
     def test_hebrew_is_rtl_translated_and_parses_back(self):
         page, rec = itq.export_html("case_1", "Case <b>", self.qs, language="he")
         self.assertIn('<html lang="he" dir="rtl">', page)
-        for s in ("שאלות לצוות ה-IT", "כן, זה היה צפוי", "שמירת התשובות", "נשמר — שלחו בחזרה את הקובץ שהורד."):
+        for s in ("שאלות לארגון", "כן — אנחנו יודעים על זה / זה היה צפוי", "שמירת התשובות",
+                  "נשמר — שלחו בחזרה את הקובץ שהורד."):
             self.assertIn(s, page)
         for s in ("Save answers", "Yes, this was expected", "Your name:"):
             self.assertNotIn(s, page)

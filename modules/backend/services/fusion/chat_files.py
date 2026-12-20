@@ -18,6 +18,7 @@ must exist) still decides. One file failing is that file's result only.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -181,6 +182,25 @@ def classify(file_name, head_bytes) -> tuple:
     return "file", ""
 
 
+class _Chain:
+    """Bytes already read, then the rest of the stream: a page too big to be answers.
+    seek(0) only rewinds what was already read -- it is only ever asked before the
+    first read (_rewound)."""
+    def __init__(self, data, stream):
+        self._buf, self._s = io.BytesIO(data), stream
+
+    def seek(self, pos):
+        if pos != 0:
+            raise OSError("only seek(0)")
+        self._buf.seek(0)
+
+    def read(self, n=-1):
+        b = self._buf.read(n)
+        if n is None or n < 0:
+            return b + (self._s.read() or b"")
+        return b if len(b) == n else b + (self._s.read(n - len(b)) or b"")
+
+
 class _Rest:
     """A stream that cannot seek back: the head already read, then the rest."""
 
@@ -237,8 +257,35 @@ _WHAT = {"velociraptor": "Velociraptor offline collection", "notes": "incident n
          "file": "evidence file"}
 
 
+# An answered questionnaire (it_questions.py) is small and keeps its answers in a JSON
+# block near its END, past the head classify() reads: read a small page whole to see it.
+_ANSWERS_MAX = 5 * 1024 * 1024
+_ANSWERS_MARK = b'id="intact-answers"'
+
+
+def _answers(case_id, name, data) -> dict:
+    """Import the organisation's answered questionnaire: Timeline verdicts, host status,
+    people's cards, notes, the page kept as a case file (store.it_questions_import)."""
+    from . import store
+    try:
+        res = store.it_questions_import(case_id, data.decode("utf-8", "replace"), apply=True)
+    except ValueError as e:                             # another case's page, or not one we sent
+        return {"name": name, "kind": "answers", "status": "failed", "detail": str(e)}
+    return {"name": name, "kind": "answers", "status": "imported",
+            "detail": (f"the organisation's answers: {res.get('answered', 0)} answered, "
+                       f"{res.get('rows', 0)} Timeline row(s) updated, {len(res.get('applied') or [])} change(s) "
+                       f"applied, {len(res.get('cards') or [])} card(s) waiting for you")}
+
+
 def _one(case_id, name, stream, ctx, user, note) -> dict:
     head = stream.read(HEAD) or b""
+    if str(name or "").lower().endswith((".html", ".htm")):
+        data = head + (stream.read(_ANSWERS_MAX + 1 - len(head)) or b"")
+        if len(data) <= _ANSWERS_MAX and _ANSWERS_MARK in data:
+            return _answers(case_id, name, data)
+        # Not answers: on as any other file, from its FIRST byte (everything read so far
+        # goes back in front of the rest).
+        stream = io.BytesIO(data) if len(data) <= _ANSWERS_MAX else _Chain(data, stream)
     body, seekable = _rewound(head, stream)
     kind, data_type = classify(name, head)
     if kind in ("file", "velociraptor") and head[:4] == b"PK\x03\x04" and seekable:
