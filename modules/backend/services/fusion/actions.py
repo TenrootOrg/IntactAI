@@ -856,6 +856,13 @@ def chat_prompt() -> str:
                "request lines to send, exactly as returned. containment_plan says what to contain, in "
                "what order. stories is the attack chains: start there on a large case.\n"
                if "missing_data" in reads else "")
+            # One Ask button (2026-12-20): the chat decides when a question needs the lead agent.
+            + ("A BROAD QUESTION -- the whole case, how they got in, reconstruct or solve the attack, "
+               "everything about a host or person across the case, anything needing many lookups -- is "
+               "not yours to answer alone: hand it to the lead investigator and its helper agents with "
+               "{\"tool\":\"investigate\",\"args\":{\"question\":\"<the analyst's question>\"}} as your "
+               "FIRST reply (it takes minutes and several model calls; the analyst sees its progress). A "
+               "specific question a few lookups settle you answer yourself.\n")
             + "To collect more evidence: blueprints({}) lists what can be collected (and how many of its "
             "artifacts reach the case); propose run_collection for case hosts or run_hunt to search the "
             "fleet -- only when the analyst asks, or the question needs data the case does not have, "

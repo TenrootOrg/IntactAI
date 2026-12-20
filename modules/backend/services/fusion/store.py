@@ -7726,6 +7726,9 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
             ans = f"{ans}\n\n---\n" + _language.text(_lang, "offer", label=proposal["label"],
                                                        verdict=proposal["verdict"],
                                                        attribution=proposal["attribution"])
+    except llm_sim.ChatEscalate:
+        log_case_event(case_id, "Chat · handed to the lead investigator", "info", question[:200])
+        raise
     except llm_sim.LLMUnavailable as e:
         # The model couldn't be reached (missing/outdated key, no connection,
         # timeout). Tell the operator EXACTLY why — never a canned pseudo-answer.

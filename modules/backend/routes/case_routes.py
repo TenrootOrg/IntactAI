@@ -1317,6 +1317,15 @@ def org_questions(case_id):
         return jsonify({"error": "case not found"}), 404
     g = store.view_graph(case_id, det)
     qs = itq.org_questions(case_id, det, g, stories=store.case_stories(case_id, det))
+    if request.args.get("summary") in ("1", "true"):
+        # The toolbar's "Ask the organisation (N)": what is open, no wording, no model.
+        try:
+            from services.fusion import data_gaps
+            req = len(data_gaps.gaps(case_id, det, g).get("external") or [])
+        except Exception:                                   # noqa: BLE001 -- the questions still count
+            req = 0
+        nq = getattr(itq.org_questions, "total", len(qs))
+        return jsonify({"case_id": case_id, "questions": nq, "requests": req, "open": nq + req})
     lang = intake.language(det, request.args.get("lang"))
     if request.args.get("refine") in ("1", "true"):
         qs = itq.refine_with_model(qs, lang, store._masked_model_call(case_id, det, g))
@@ -2364,8 +2373,18 @@ def chat(case_id):
     key = (thread, me)
     with _LIVE_LOCK:
         _ASKING.setdefault(case_id, {})[key] = _time.monotonic()
+    from services.fusion import llm_sim as _llm_sim
     try:
         ans = store.chat_case(case_id, q, user=me, thread=thread)
+    except _llm_sim.ChatEscalate:
+        # The model judged it a broad question: the lead agent takes the analyst's own
+        # words (its answer and cards land in this thread); the page follows its progress.
+        from services.fusion import agents
+        rid = agents.new_run_id()
+        import threading as _th
+        _th.Thread(target=_deep_run, args=(case_id, rid, q, me, thread), daemon=True,
+                   name=f"deep-{case_id}").start()
+        return jsonify({"case_id": case_id, "thread": thread, "deep_run_id": rid}), 202
     finally:
         with _LIVE_LOCK:
             (_ASKING.get(case_id) or {}).pop(key, None)

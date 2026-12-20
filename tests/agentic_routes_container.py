@@ -249,6 +249,16 @@ try:
     check("a page this case never sent is refused", ((r.get_json() or {}).get("files") or [{}])[0].get("status") == "failed",
           r.get_data(as_text=True)[:300])
 
+    sm = c.get(f"/api/cases/{cid}/org_questions?summary=1").get_json()
+    check("Ask the organisation: one count", {"questions", "requests", "open"} <= set(sm), sm)
+    # one Ask: when the model hands the question to the lead agent, the chat answers 202 + a run
+    from services.fusion import llm_sim as _ls
+    with mock.patch.object(store, "chat_case", side_effect=_ls.ChatEscalate("how did they get in?")), \
+            mock.patch("routes.case_routes._deep_run", lambda *a, **k: None):
+        r = c.post(f"/api/cases/{cid}/chat", json={"question": "Solve this case: how did they get in?"})
+    check("a broad question becomes an investigation", r.status_code == 202 and
+          str((r.get_json() or {}).get("deep_run_id", "")).startswith("deep:"), r.get_data(as_text=True)[:300])
+
     cp = c.get(f"/api/cases/{cid}/containment").get_json()
     check("containment plan answers with markdown", "markdown" in cp and isinstance(cp.get("hosts"), list), cp)
     md = c.get(f"/api/cases/{cid}/missing_data").get_json()

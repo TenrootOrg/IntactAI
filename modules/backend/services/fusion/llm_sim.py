@@ -3729,6 +3729,15 @@ _FETCH_LABEL = {"search": "search", "list_findings": "findings list", "evidence"
                 "blueprints": "collection blueprints"}
 
 
+class ChatEscalate(Exception):
+    """The chat model handed the question to the lead agent (agents.deep_investigate):
+    one Ask button, and the model decides when a question needs the investigation.
+    `question` is the analyst's question, back in real values."""
+    def __init__(self, question):
+        super().__init__("investigate")
+        self.question = question
+
+
 def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_output_tokens=None):
     """The model asked for explicit data: run the tool (args back to real values,
     the result masked like everything else sent), hand it the result, repeat — at
@@ -3740,6 +3749,8 @@ def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_
         if not call:
             break                             # an answer (or an empty reply: checked below)
         args = _inv._revert_obj(call["args"], mask)
+        if call["tool"] == "investigate":     # a broad question: the lead agent and its helpers take it
+            raise ChatEscalate(str(args.get("question") or "") if isinstance(args, dict) else "")
         from . import actions as _act
         if call["tool"] in ("propose", "blueprints"):   # changes for the analyst to apply (fusion/actions.py)
             res = (_act.propose_from_chat(case_id, args) if call["tool"] == "propose"
@@ -3918,6 +3929,8 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
                         ans += "\n\n---\n_Looked up: " + " → ".join(looked) + "_"
                 return ans
             return _revert_mask(ans, mask)
+        except ChatEscalate:
+            raise                             # not a failure: the route starts the investigation
         except Exception as e:  # noqa: BLE001
             if require_llm:
                 # No silent deterministic fallback for the case chat: surface the

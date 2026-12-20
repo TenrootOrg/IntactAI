@@ -27,8 +27,10 @@ case like any card and undoable from the same list.
               engine's ratings, which would otherwise feed the next run, host by host.
   AT MOST     MAX_AUTO changes a run and MAX_AUTO_CASE on a case; then cards only.
 
-Every run is posted in the chat's "autopilot" thread with its cards, which any Operator
-on the case may apply, reject or undo.
+Every run is posted in ONE chat -- the chat of whoever switched autopilot on, or the
+case owner's (chat_thread) -- as "autopilot", beside the analyst's own questions; any
+Operator on the case may apply, reject or undo its cards. (It had its own "autopilot"
+tab until 2026-12-20: one chat to read is simpler; the old tab is folded in once.)
 
 details["autopilot"] = {"enabled": bool, "by", "at"}: absent = off (cases from before this
 feature); store.create_case sets it on. details["autopilot_runs"]: the last RUNS_KEPT runs.
@@ -344,6 +346,25 @@ def _still_open(case_id, name, args):
     return args
 
 
+def chat_thread(d) -> str:
+    """The chat autopilot writes in: whoever switched it on, else the case owner."""
+    a = (d or {}).get("autopilot") if isinstance((d or {}).get("autopilot"), dict) else {}
+    by = str(a.get("by") or "")
+    if by and by not in ("system", USER):
+        return by
+    return str((d or {}).get("created_by") or "") or ORIGIN
+
+
+def _fold_old_thread(details, target) -> None:
+    """The old "autopilot" tab's messages, moved into `target` once, in time order."""
+    th = details.get("chat_threads") if isinstance(details.get("chat_threads"), dict) else None
+    if not th or target == ORIGIN or ORIGIN not in th:
+        return
+    old = th.pop(ORIGIN) or []
+    th[target] = sorted(list(th.get(target) or []) + list(old), key=lambda m: str((m or {}).get("ts") or ""))
+    details["chat_threads"] = th
+
+
 def _post(case_id, out) -> None:
     """The run in the chat's autopilot thread, with its cards: what it changed is seen
     where the analyst works, with Apply / Undo under it."""
@@ -352,7 +373,10 @@ def _post(case_id, out) -> None:
         return
     body = out["summary"] + (f"\n\n---\n{out['answer']}" if out.get("answer") else "")
     try:
-        _store().append_chat_exchange(case_id, "Autopilot run", body, user=USER, thread=ORIGIN, actions=ids)
+        st = _store()
+        target = chat_thread(st.get_case(case_id) or {})
+        st._ws().mutate_run_details(case_id, lambda x: _fold_old_thread(x, target))
+        st.append_chat_exchange(case_id, "Autopilot run", body, user=USER, thread=target, actions=ids)
     except Exception as e:                               # noqa: BLE001 -- the journal still holds it
         print(f"[AUTOPILOT] {case_id}: chat post failed: {e}", flush=True)
 
@@ -441,7 +465,7 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
                 except Exception as e:                   # noqa: BLE001
                     out["paused"].append(f"lead agent failed: {type(e).__name__}: {e}"[:300])
         if big["host"] or big["rows"] >= actions.REPORT_CHANGE_ROWS:
-            rc = actions.suggest_report(case_id, "autopilot's changes", user=user, thread=ORIGIN)
+            rc = actions.suggest_report(case_id, "autopilot's changes", user=user, thread=chat_thread(d))
             if rc:
                 out["cards"].append(_brief(rc))
         out["summary"] = _summary(out)
@@ -463,7 +487,8 @@ def _lead_agent(case_id, user):
     from . import agents, llm_sim
     if not (llm_sim._use_real() or llm_sim._llm_available()):
         return None
-    return lambda q: agents.deep_investigate(case_id, q, user=user, thread=ORIGIN)
+    d = _store().get_case(case_id) or {}
+    return lambda q: agents.deep_investigate(case_id, q, user=user, thread=chat_thread(d))
 
 
 def start(case_id, user=USER, force=False) -> threading.Thread:
@@ -518,7 +543,7 @@ def offer_questions(case_id) -> bool:
               "answer (a manager, the CTO, IT), and drop the answered file here when it comes back: the answers "
               "go to the Timeline, Risk and Identities.")
     base = f"/api/cases/{case_id}/timeline/questions?lang="
-    thread = d.get("created_by") or ORIGIN
+    thread = chat_thread(d)
     st.append_chat_exchange(case_id, "Questions for the organisation", text, user=USER, thread=thread,
                             links=[{"href": base + "en", "label": "Questionnaire in English"},
                                    {"href": base + "he", "label": "שאלון בעברית"}])
