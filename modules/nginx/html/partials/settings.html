@@ -1467,7 +1467,15 @@
                                            x-text="$store.settings.config.agentic.online_llm.provider === 'bedrock' ? 'Model ID or inference profile' : 'Model ID'"></label>
                                     <input type="text" x-model="$store.settings.config.agentic.online_llm.model"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                           :list="$store.settings.config.agentic.online_llm.provider === 'claude-subscription' ? 'claude-sub-models' : null"
                                            :placeholder="({'bedrock': 'e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0', 'bedrock-openai': 'e.g. openai.gpt-oss-120b-1:0', 'vertex': 'e.g. google/gemini-2.5-flash', 'claude-subscription': 'blank = your plan default, or sonnet / opus / haiku'})[$store.settings.config.agentic.online_llm.provider]" autocomplete="off">
+                                    <!-- Claude Code's models: the aliases always resolve to the newest of
+                                         each on the plan, so this list never needs a refresh. -->
+                                    <datalist id="claude-sub-models">
+                                        <option value="sonnet">Claude Sonnet (newest)</option>
+                                        <option value="opus">Claude Opus (newest)</option>
+                                        <option value="haiku">Claude Haiku (newest)</option>
+                                    </datalist>
                                     <p class="text-[11px] text-gray-500 mt-1"
                                        x-text="$store.settings.config.agentic.online_llm.provider === 'claude-subscription' ? 'sonnet, opus and haiku always mean the latest of each; a full model id works too.' : $store.settings.config.agentic.online_llm.provider === 'vertex' ? 'As shown in Vertex AI → Model Garden (publisher/model).' : $store.settings.config.agentic.online_llm.provider === 'bedrock' ? 'Use the inference profile ID (us. / eu. / global.) from Bedrock → Cross-region inference: newer models cannot be called by their bare ID.' : 'A model whose Bedrock model card lists Chat Completions (e.g. gpt-oss, Qwen3, DeepSeek V3).'"></p>
                                 </div>
@@ -1862,7 +1870,7 @@
                                            class="text-xs text-blue-400 hover:text-blue-300 underline">Official installation guide</a>
                                         <span class="text-xs text-gray-500">
                                             Run these as the user who owns this appliance —
-                                            the CLI is read from that user's <code class="text-gray-400" x-text="$store.settings.cliVendor().home"></code>.
+                                            <span x-text="$store.settings.cliVendor().where"></span> <code class="text-gray-400" x-text="$store.settings.cliVendor().home"></code>.
                                         </span>
                                     </div>
                                 </div>

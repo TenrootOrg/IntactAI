@@ -627,7 +627,9 @@ class TestThePanelTellsThemTheRightCommand(_Base):
         for part in ("claude.ai/install.sh", 'export PATH="$HOME/.local/bin:$PATH"', "claude setup-token",
                      "./scripts/connect_claude.sh"):
             self.assertIn(part, claude)
-        self.assertIn("return this.cliVendor().install", src[src.index("cliInstallCommands()"):][:120])
+        # ... with {dir} filled in from the backend's INTACT_HOST_PATH (pastes as-is)
+        self.assertIn("this.cliVendor().install", src[src.index("cliInstallCommands()"):][:120])
+        self.assertIn("cd {dir} && sudo ./scripts/connect_claude.sh", claude)
 
     def test_the_panel_offers_no_install_button(self):
         panel = os.path.join(ROOT, "modules/nginx/html/partials/settings.html")

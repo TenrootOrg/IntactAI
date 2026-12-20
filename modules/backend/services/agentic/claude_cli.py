@@ -144,7 +144,9 @@ def run_prompt(prompt, system_prompt=None, model=None, timeout=None, extra_args=
 def detect() -> dict:
     """{provider, label, installed, version, authenticated, detail, path}. No model call."""
     out = {"provider": PROVIDER, "label": _sub().PROVIDERS[PROVIDER]["label"], "installed": False, "version": None,
-           "authenticated": False, "auth_mode": None, "detail": ""}
+           "authenticated": False, "auth_mode": None, "detail": "",
+           # the appliance directory on the host, so the panel's connect command pastes as-is
+           "host_path": os.environ.get("INTACT_HOST_PATH") or ""}
     if not is_installed():
         out["searched"] = [os.path.join(PKG_DIR, "versions", "*")]
         out["detail"] = ("Claude Code is not visible to the appliance. Install it on the host, run "

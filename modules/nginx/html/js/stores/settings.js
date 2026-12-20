@@ -2170,6 +2170,7 @@ document.addEventListener('alpine:init', () => {
         CLI_VENDORS: {
             'codex-subscription': {
                 name: 'Codex', home: '~/.codex', logout: 'codex logout',
+                where: "the credential is read from that user's",
                 docs: 'https://developers.openai.com/codex/cli/',
                 install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh\n' +
                          'export PATH="$HOME/.local/bin:$PATH"\n' +
@@ -2177,21 +2178,23 @@ document.addEventListener('alpine:init', () => {
                 login: 'export PATH="$HOME/.local/bin:$PATH" && codex login --device-auth' },
             'claude-subscription': {
                 name: 'Claude Code', home: '~/.local/share/claude',
+                where: "Claude Code is read from that user's",
                 logout: 'sudo ./scripts/connect_claude.sh --disconnect',
                 docs: 'https://code.claude.com/docs/en/setup',
-                // connect_claude.sh runs in the appliance directory: it stores the token
-                // and recreates the backend once, so it can see the CLI.
+                // connect_claude.sh runs in the appliance directory ({dir}: the backend's
+                // INTACT_HOST_PATH, from the status call): it stores the token and
+                // recreates the backend once, so it can see the CLI.
                 install: 'curl -fsSL https://claude.ai/install.sh | bash\n' +
                          'export PATH="$HOME/.local/bin:$PATH"\n' +
                          'claude setup-token\n' +
-                         'sudo ./scripts/connect_claude.sh   # in the appliance directory; paste the token',
-                login: 'claude setup-token && sudo ./scripts/connect_claude.sh' },
+                         'cd {dir} && sudo ./scripts/connect_claude.sh   # paste the token',
+                login: 'claude setup-token && cd {dir} && sudo ./scripts/connect_claude.sh' },
         },
         cliVendor() {
             return this.CLI_VENDORS[this.config?.agentic?.online_llm?.provider] || this.CLI_VENDORS['codex-subscription'];
         },
         cli: { installed: false, authenticated: false, expired: false, detail: '', label: '',
-               version: null, path: null, source: null },
+               version: null, path: null, source: null, host_path: '' },
         cliBusy: false,
         cliTesting: false,
         _cliTimer: null,
@@ -2247,8 +2250,9 @@ document.addEventListener('alpine:init', () => {
         // --device-auth always: plain `codex login` opens a browser sign-in that
         // calls back to localhost:1455 on the machine running it -- the appliance --
         // and the operator's browser is on another machine, so it never completes.
-        cliInstallCommands() { return this.cliVendor().install; },
-        cliLoginCommand() { return this.cliVendor().login; },
+        cliInstallCommands() { return this._cliDir(this.cliVendor().install); },
+        cliLoginCommand() { return this._cliDir(this.cliVendor().login); },
+        _cliDir(cmd) { return cmd.split('{dir}').join(this.cli.host_path || '<the appliance directory>'); },
         cliDocsUrl() { return this.cliVendor().docs; },
 
         async cliRefresh() {
@@ -2268,6 +2272,7 @@ document.addEventListener('alpine:init', () => {
                     detail: d.detail || '', label: d.label || '',
                     version: d.version || null, path: d.path || null,
                     source: d.credential_source || null,
+                    host_path: d.host_path || '',
                     expired: !!d.expired          // signed in, but the provider refused it
                 };
                 // Signed in since the last poll → the catalog can finally be
