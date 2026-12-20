@@ -776,9 +776,14 @@ def chat_prompt() -> str:
             "\"why\":\"<the evidence, one line>\"}}\n"
             f"Actions:\n{lines}\n"
             + (f"\nMORE LOOKUPS (same JSON form, read-only):{looks}\n" if looks else "")
+            # "START with raw_sources": in a real-model eval (2026-12-20) the model stopped at an
+            # empty attached-logs lookup and answered "cannot tell" with the netstat rows unread.
             + ("DATA THE CASE DOES NOT ANALYSE (detections are not always enough): raw_sources lists what "
                "was collected per host, mapped or raw-only; raw_query reads ONE source narrowly -- a host or "
-               "two, a time range, a value (an IP, a hash, a name) -- never a whole artifact; "
+               "two, a time range, a value (an IP, a hash, a name) -- never a whole artifact. START with "
+               "raw_sources when the question is about a host's connections, processes, files, logons or "
+               "event logs, or the analyst says raw data; an empty logs/search result is NOT 'no data' "
+               "until raw_sources was checked; "
                "timesketch_query searches the case's timeline the same way. If the data is not there, "
                "propose collect_artifact: one existing artifact with parameters on the hosts that matter.\n"
                if "raw_query" in reads else "")

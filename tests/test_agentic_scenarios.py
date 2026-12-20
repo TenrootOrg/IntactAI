@@ -255,6 +255,18 @@ class LeadAgent(unittest.TestCase):
         self.assertEqual(self.st.calls, [], "the lead agent applies nothing")
         self.assertEqual(res["helpers"][0]["status"], "done")
 
+    def test_the_lead_sees_which_cards_exist_and_helpers_learn_how_tools_are_called(self):
+        # Real-model eval 2026-12-20: the lead wrote "Proposed marking ..." with no card made,
+        # and a helper run through the codex CLI took "your tools" for the CLI's own.
+        helper = [tool("pivot", {"value": "Hostname1"}),
+                  json.dumps({"final": {"found": "x", "evidence": [], "unknown": ""}})]
+        res = self.run_lead(self.model(helper), {"rows": []})
+        merge = [p for p in self.seen if "LEAD investigator" in p and "Write the answer" in p]
+        self.assertTrue(merge and "CARDS ALREADY PROPOSED: none" in merge[-1], "no card: the lead is told so")
+        helpers = [p for p in self.seen if "helper investigator" in p]
+        self.assertIn("NOT functions of your environment", helpers[0])
+        self.assertEqual(res["proposals"], [])
+
     def test_planted_text_in_a_helpers_data_stays_within_the_cap(self):
         mark = lambda h: tool("propose", {"action": "set_host_status", "args": {"host": h, "status": "clean"}})  # noqa: E731
         helper = [tool("pivot", {"value": "Hostname1"}), mark("Hostname1"), mark("Hostname2"), mark("Hostname3"),

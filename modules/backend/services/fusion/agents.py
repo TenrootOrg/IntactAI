@@ -105,7 +105,11 @@ LEAD_PLAN_SYSTEM = (
 HELPER_SYSTEM = (
     "You are a helper investigator on a DFIR case with ONE narrow goal. Pull what you need "
     "with your tools and stop as soon as the goal is answered.\n" + _RULES + "\n\n"
-    "Your tools (no others exist for you):\n{tools}\n\n"
+    "Your tools (no others exist for you):\n{tools}\n"
+    # A model run through a vendor CLI (the codex subscription) took "your tools" for the
+    # CLI's own and reported none available (real-model eval, 2026-12-20).
+    "These tools are NOT functions of your environment: you call one by replying with its "
+    "JSON object, and its result comes back in the next message.\n\n"
     "Respond with EXACTLY ONE JSON object, nothing else:\n"
     '  to use a tool -> {{"tool":"<name>","args":{{...}}}}\n'
     '  when finished -> {{"final":{{"found":"<what the tools showed, FACT/INFERENCE>",'
@@ -223,7 +227,10 @@ def _helper(case_id, brief, reg, mask, legend, max_steps, on_step):
             if "final" in obj:
                 if not steps and not nudged:               # answered from memory: look first (investigate A1)
                     nudged = True
-                    convo.append("You have called no tool yet -- you have seen no evidence. Call a tool first.")
+                    first = allowed[0] if allowed else "search"
+                    convo.append("You have called no tool yet -- you have seen no evidence. Call one now by "
+                                 "replying with its JSON only, e.g. "
+                                 + json.dumps({"tool": first, "args": {}}) + " -- the tools above are available.")
                     continue
                 return finish(obj["final"], "done")
             tool, targs = obj.get("tool"), obj.get("args") if isinstance(obj.get("args"), dict) else {}
@@ -311,7 +318,15 @@ def _merge(case_id, convo, reg, mask, legend, hunt, tool_list, max_helpers, more
     sigs = "; ".join(f"{n} {s}" for n, s in actions.registry()[1].items())
     for _ in range(4):                                     # propose + answer + two repairs, at most
         system = LEAD_MERGE_SYSTEM.format(sigs=sigs, more=_MORE_ROUND.format(tools=tool_list) if more else _NO_MORE)
-        raw = llm_sim._real_llm(legend + system + hunt, convo, run_id=case_id, purpose=_PURPOSE) or ""
+        # The cards that exist NOW: the lead wrote "Proposed marking: ..." with none made
+        # (real-model eval, 2026-12-20). It may describe only these, or propose first.
+        made = [a.get("title") for a in actions.turn_proposals()]
+        with _MASK_LOCK:
+            cards = llm_sim._apply_mask("; ".join(made), mask) if (made and mask) else "; ".join(made)
+        note = (f"\n\nCARDS ALREADY PROPOSED (describe only these): {cards}" if made else
+                "\n\nCARDS ALREADY PROPOSED: none. To propose a change, reply with the propose JSON "
+                "first -- never write that something was proposed when no card exists.")
+        raw = llm_sim._real_llm(legend + system + hunt, convo + note, run_id=case_id, purpose=_PURPOSE) or ""
         obj = _json_reply(raw)
         if obj is None:
             return raw.strip(), None

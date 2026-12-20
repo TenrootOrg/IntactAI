@@ -3911,7 +3911,9 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
                                                 max_output_tokens=max_output_tokens)
                 ans = _revert_mask(ans, mask)
                 if fetched:
-                    ans += "\n\n---\n_Looked up: " + " → ".join(fetched) + "_"
+                    looked = [f for f in fetched if f != "proposal"]   # a proposal is a card, not a lookup
+                    if looked:
+                        ans += "\n\n---\n_Looked up: " + " → ".join(looked) + "_"
                 return ans
             return _revert_mask(ans, mask)
         except Exception as e:  # noqa: BLE001
