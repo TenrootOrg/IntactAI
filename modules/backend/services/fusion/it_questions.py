@@ -249,8 +249,52 @@ _FACT_KEYS = (("program", ("proc_name", "original_name", "name", "source_name"))
               ("address", ("ev_tgtip", "domain")))
 FACT_LABELS = {"detected": ("Detected as", "זוהה כ"), "program": ("Program", "תוכנה"), "path": ("File", "קובץ"),
                "command": ("Command", "פקודה"), "account": ("Account", "חשבון"),
-               "hash": ("Hash (SHA-256)", "Hash (SHA-256)"), "service": ("Service / task", "שירות / משימה"), "address": ("IP / domain", "כתובת IP / דומיין")}
-_RULE_NOISE = re.compile(r"^(?:SIGMA|YARA|Hayabusa|Chainsaw|THOR|Sigma)\s*:\s*|^T\d{4}(?:\.\d{3})?\s*[-:]\s*", re.I)
+               "hash": ("Hash (SHA-256)", "Hash (SHA-256)"), "service": ("Service / task", "שירות / משימה"), "does": ("What it does", "מה זה עושה"), "address": ("IP / domain", "כתובת IP / דומיין")}
+_RULE_NOISE = re.compile(r"^(?:SIGMA|YARA|Hayabusa|Chainsaw|THOR|Sigma)\s*:\s*|^T\d{4}(?:\.\d{3})?\s*[-:]\s*"
+                         r"|^[A-Za-z][\w ]{1,24}:\s*(?=T\d{4})", re.I)   # "PowerShell: T1059.001-..."
+
+# What a command does, in plain words, from what it contains: the reader saw "PowerShell
+# commands" and could not tell what they did (QA, 2026-12-20). Descriptions only -- the
+# finding's weight never comes from here -- in the order a reader needs them.
+_DOES = (
+    (r"-e(?:nc(?:odedcommand)?)?\s+[A-Za-z0-9+/=]{16,}|frombase64string", "hidden",
+     "runs code hidden in an encoded (Base64) string", "מריצה קוד שמוסתר בקידוד (Base64)"),
+    (r"invoke-webrequest|\biwr\b|downloadstring|downloadfile|net\.webclient|start-bitstransfer|\bcurl\b|\bwget\b",
+     "download", "downloads something from the internet", "מורידה משהו מהאינטרנט"),
+    (r"\biex\b|invoke-expression", "run", "runs the code it received", "מריצה את הקוד שקיבלה"),
+    (r"sekurlsa|mimikatz|lsass", "creds", "reads passwords from the computer's memory", "קוראת סיסמאות מהזיכרון של המחשב"),
+    (r"add-mppreference|set-mppreference\s+-disable|disablerealtimemonitoring", "av",
+     "turns off or bypasses the antivirus", "מכבה או עוקפת את האנטי-וירוס"),
+    (r"new-localuser|net\s+user\s+\S+.*\s/add", "user", "creates a user account", "יוצרת חשבון משתמש"),
+    (r"add-localgroupmember|net\s+(?:local)?group\s+.*\s/add", "admin", "adds an account to a group (such as administrators)",
+     "מוסיפה חשבון לקבוצה (למשל מנהלים)"),
+    (r"schtasks\s+/create|register-scheduledtask|new-service|sc(?:\.exe)?\s+create", "persist",
+     "sets something to run automatically", "מגדירה משהו שירוץ אוטומטית"),
+    (r"invoke-command\s+.*-computername|enter-pssession|new-pssession", "remote", "runs commands on another computer",
+     "מריצה פקודות על מחשב אחר"),
+    (r"get-ad(?:user|computer|group)|net\s+group\s|nltest|get-netdomain", "recon", "lists the users or computers in the network",
+     "מוציאה רשימה של המשתמשים או המחשבים ברשת"),
+    (r"compress-archive|\b7z(?:a|\.exe)?\s+a\b|\brar\s+a\b", "pack", "packs files into an archive", "אורזת קבצים לקובץ דחוס"),
+    (r"vssadmin\s+delete|wbadmin\s+delete|shadowcopy.*delete", "backup", "deletes backups", "מוחקת גיבויים"),
+    (r"wevtutil\s+cl|clear-eventlog", "logs", "erases the event logs", "מוחקת את יומני האירועים"),
+    (r"-w(?:indowstyle)?\s+hidden|-noni(?:nteractive)?\b", "quiet", "runs without a window the user would see",
+     "רצה בלי חלון שהמשתמש רואה"),
+)
+
+
+def does_in(text, lang) -> str:
+    """A what_it_does() line (English) in the page's language."""
+    if lang != "he":
+        return text
+    he = {x[2]: x[3] for x in _DOES}
+    return "; ".join(he.get(p, p) for p in str(text).split("; "))
+
+
+def what_it_does(command, lang="en") -> str:
+    """"downloads something from the internet; runs the code it received" -- or ""."""
+    low = str(command or "").lower()
+    i = 1 if lang == "he" else 0
+    return "; ".join(x[2 + i] for x in _DOES if re.search(x[0], low))
 
 
 def detection_name(title) -> str:
@@ -259,7 +303,10 @@ def detection_name(title) -> str:
     -> "Mimikatz Execution via PowerShell"."""
     t = str(title or "")
     for _ in range(3):                  # "(+N related)" and " on HOST" come in either order
-        t = re.sub(r"\s*\(\+\d+ related\)\s*$", "", story._TAIL.sub("", t)).strip()
+        # " on HOST" only: story._TAIL takes everything after the first " on ", and
+        # "Known tool on disk: pythonw.exe on WS-034" came out as "Known tool"
+        t = re.sub(r"\s*\(\+\d+ related\)\s*$", "", t).strip()
+        t = re.sub(r"\s+on\s+[^\s()]+(?:\s*\(logged as [^)]*\))?$", "", t).strip()
         t = _RULE_NOISE.sub("", t).strip()
     return t
 
@@ -268,7 +315,11 @@ def facts(graph, f, limit=8) -> list:
     """[[key, value]] the reader recognises (FACT_LABELS keys), most telling first."""
     out, seen = [], set()
 
+    cmds = []
+
     def add(key, v):
+        if key == "command" and v:
+            cmds.append(str(v))                 # whole, for what_it_does: the shown copy is cut
         v = secret_args.hide(re.sub(r"\s+", " ", str(v or "")).strip())[0][:220]
         if v and (key, v.lower()) not in seen and len(out) < limit:
             seen.add((key, v.lower()))
@@ -289,9 +340,18 @@ def facts(graph, f, limit=8) -> list:
             add("hash", a["full_hash"])
         if e.type == "ioc" and a.get("ioc_kind") != "hash":
             add("address", e.label)
+        if a.get("details") and not any(k == "command" for k, _ in out):
+            # a script block (or payload) is kept only in the event's raw details
+            from .mappers import details as _det
+            pd = _det.parse_details(a["details"])
+            add("command", pd.get("scriptblock") or pd.get("payload") or pd.get("cmdline"))
         if e.type in ("service", "scheduled_task", "task"):      # "a service was installed": which one
             add("service", e.label)
             add("path", a.get("binary"))
+    does = what_it_does(" ".join(cmds))
+    if does:
+        at = next((i + 1 for i, (k, _) in enumerate(out) if k == "command"), len(out))
+        out.insert(at, ["does", does])          # English here; the page says it in its language
     if not any(k in ("program", "service") for k, _ in out):
         out.insert(0, ["detected", detection_name(f.title)])     # at least what it was detected as
     return out[:limit]
@@ -502,7 +562,9 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
         # The details the reader recognises -- program, file, command, account, hash,
         # address -- in the open; values left-to-right even on the Hebrew page.
         fx = "".join(f'<div class="fx"><span class="fk">{e(FACT_LABELS.get(k, (k, k))[li])}</span> '
-                     f'<span class="fv ltr">{e(str(v))}</span></div>' for k, v in q.get("facts") or []
+                     + (f'<span class="fv">{tx(does_in(v, language))}</span></div>' if k == "does" else
+                        f'<span class="fv ltr">{e(str(v))}</span></div>')
+                     for k, v in q.get("facts") or []
                      if k != "detected")          # the "Detected as" line below says it once
         det = " · ".join(x for x in (q.get("detection") or "", ", ".join(q.get("techniques") or [])) if x)
         # the evidence pictures linked to the question's rows (case_files.pictures_by_finding)
@@ -781,7 +843,7 @@ _REFINE_SYSTEM = (
     "reader answers once. Never combine different computers or different accounts. `saw` is one or "
     "two plain sentences on what happened (for a combined question, the whole event), built only from "
     "the items. Name the program, file, hash or address from `details` in the question where it helps "
-    "the reader recognise it (\"did someone run mimikatz.exe on ...\"). Keep every host name, account name, address, time and command exactly as written. "
+    "the reader recognise it (\"did someone run mimikatz.exe on ...\"). When `details` hold a command and what it does, say in `saw` in a few plain words what the command did (\"downloaded a file from the internet and ran it\"), never more than `details` say. Keep every host name, account name, address, time and command exactly as written. "
     "Never add a name, host, address, time or claim that is not in the questions it covers. "
     # QA, 2026-12-20: the Hebrew read like a word-for-word translation
     "Write the way a person talks to a colleague, in natural everyday {lang} -- not a word-for-word "
