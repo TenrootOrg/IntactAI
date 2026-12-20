@@ -512,11 +512,12 @@ def _story_keys(stories) -> list:
 
 
 def offer_questions(case_id) -> bool:
-    """After the first full analysis, and again when a new attack story appears: post in
-    the chat that the questions for the organisation are ready, with English / Hebrew
-    links -- the page is generated only when one is clicked (the language comes first).
-    Whether autopilot is on or not. Only with a model: the chat exists only then, and
-    offline the Timeline's button does the same. A new story also suggests a new report."""
+    """After the first full analysis, and again when a new attack story appears: note in
+    the case Log that the questions for the organisation are ready (the chat toolbar's
+    "Ask the organisation (N)" button downloads them), and for a new story suggest a new
+    report. Nothing in the chat: it used to post a message with links, and the questionnaire
+    is a file to download, not a story in the chat (QA, 2026-12-20). Only with a model,
+    like the rest of the chat; offline the Timeline's button does the same."""
     from . import it_questions, llm_sim
     st = _store()
     d = st.get_case(case_id) or {}
@@ -534,21 +535,10 @@ def offer_questions(case_id) -> bool:
     st._ws().mutate_run_details(case_id, lambda x: x.update(org_questions_offer={"stories": keys, "at": st._now_iso()}))
     if not qs:
         return False
-    n_dual = sum(1 for q in qs if q.get("dual_use"))
-    total = getattr(it_questions.org_questions, "total", len(qs))
-    head = "**The first analysis is done.**" if prev is None else "**A new attack story appeared.**"
-    text = (f"{head} {total} question(s) for the organisation are ready"
-            + (f", {n_dual} of them about things IT also does (remote access, scans, scripts)" if n_dual else "")
-            + ". Choose the language to create the questionnaire, send it to whoever in the organisation can "
-              "answer (a manager, the CTO, IT), and drop the answered file here when it comes back: the answers "
-              "go to the Timeline, Risk and Identities.")
-    base = f"/api/cases/{case_id}/timeline/questions?lang="
-    thread = chat_thread(d)
-    st.append_chat_exchange(case_id, "Questions for the organisation", text, user=USER, thread=thread,
-                            links=[{"href": base + "en", "label": "Questionnaire in English"},
-                                   {"href": base + "he", "label": "שאלון בעברית"}])
     st.log_case_event(case_id, "Questions for the organisation · ready", "info",
-                      f"{total} question(s); offered in the chat ({'first analysis' if prev is None else 'new story'})")
+                      f"{len(qs)} question(s) ({'first analysis' if prev is None else 'new attack story'}): "
+                      "Ask the organisation in the chat downloads them")
+    thread = chat_thread(d)
     if prev is not None:
         actions.suggest_report(case_id, "a new attack story", user=USER, thread=thread)
     return True

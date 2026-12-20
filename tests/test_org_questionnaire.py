@@ -220,16 +220,16 @@ class Offer(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def test_offered_once_with_a_language_choice_then_for_a_new_story(self):
+    def test_noted_in_the_log_once_then_for_a_new_story_never_in_the_chat(self):
+        logged = []
+        self.st.log_case_event = lambda cid, title, *a, **k: logged.append(title)
         self.assertTrue(autopilot.offer_questions("c1"))
-        text, kw = self.posted[-1]
-        self.assertIn("The first analysis is done", text)
-        self.assertEqual([x["href"].rsplit("=", 1)[1] for x in kw["links"]], ["en", "he"])
+        self.assertIn("Questions for the organisation · ready", logged)
         self.assertFalse(autopilot.offer_questions("c1"))                  # same stories: no repeat
         self.st.stories["stories"].append({"n": 2, "steps": [{"finding_ids": ["f9"]}]})
         self.assertTrue(autopilot.offer_questions("c1"))
-        self.assertIn("A new attack story appeared", self.posted[-1][0])
         self.assertTrue(any(a["action"] == "regenerate_report" for a in self.st.d.get("case_actions") or []))
+        self.assertEqual(self.posted, [])                                   # a file to download, not a chat message
 
     def test_not_without_a_model(self):
         with mock.patch("services.fusion.llm_sim._llm_available", lambda: False), \

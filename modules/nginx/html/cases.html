@@ -3551,7 +3551,7 @@ function renderChat(id){
   $('#tabc').innerHTML=`<div id="chatwrap">
     <div class="chathead"><div class="chattools">
       <button class="ghost" data-needs="write" id="apbtn" onclick="apToggle('${id}')" title="Autopilot works the case by itself: it applies only what the attack stories back (true positives, hosts in incident response), journaled with Undo, and asks you where a confirmation is needed">Autopilot: …</button><span class="apbadge" id="apwait"></span>
-      <button class="ghost" id="orgbtn" onclick="chatPanel('${id}','org')" title="What we need from the organisation: questions only they can answer and the logs to send, in one questionnaire (English or Hebrew)">Ask the organisation</button>
+      <button class="ghost" id="orgbtn" onclick="orgLang()" title="Download the questionnaire for the organisation: the questions only they can answer and the logs to send, in one file (English or Hebrew)">Ask the organisation</button><span id="orglang" style="display:none;margin-left:4px;font-size:12px"><a class="dlbtn" href="/api/cases/${esc(id)}/timeline/questions?lang=en" onclick="orgLang();return qDownload(event,this.href)">English</a> <a class="dlbtn" href="/api/cases/${esc(id)}/timeline/questions?lang=he" onclick="orgLang();return qDownload(event,this.href)">עברית</a></span>
     </div><div class="chattabs" id="chattabs"></div><button data-needs="write" class="ghost chatfs" id="chatclear" onclick="clearChat('${id}')" title="Clear this conversation">Clear</button><button class="ghost chatfs" id="chatfsbtn" onclick="toggleChatFull()" title="Full screen (Esc to exit)">⛶ Full screen</button></div>
     <div id="chatro" class="chatro" style="display:none"></div>
     <div class="chat"><div class="msgs" id="msgs"></div><div id="chatasking" class="chatasking"></div>
@@ -3779,19 +3779,11 @@ function _chatLocal(md, links){ chatHist.push({role:'assistant',content:md,links
 function chatPanel(id, kind){
   if(kind==='containment'){
     api('/api/cases/'+id+'/containment').then(d=>_chatLocal(d.markdown||'Nothing to contain yet.')).catch(e=>toast(e.message));
-  } else {
-    // One short summary, not the long list: the questionnaire holds the questions (what we
-    // saw, why it matters, who can answer) and the logs to send, together.
-    api('/api/cases/'+id+'/org_questions?summary=1').then(d=>{
-      _orgCount(d);
-      if(!d.open){ _chatLocal('Nothing to ask the organisation right now.'); return; }
-      const q0='/api/cases/'+encodeURIComponent(id)+'/timeline/questions?lang=';
-      _chatLocal(`We need **${d.questions} answer(s)** and **${d.requests} log export(s)** from the organisation. `
-                 +'Download the questionnaire, send it to whoever can answer (a manager, the CTO, IT), and drop the answered file here when it comes back.',
-                 [{href:q0+'en',label:'Questionnaire (English)'},{href:q0+'he',label:'שאלון (עברית)'}]);
-    }).catch(e=>toast(e.message));
   }
 }
+// "Ask the organisation": the file, and only the file -- pick the language, it downloads.
+// It used to post a summary in the chat; the chat is not where a download belongs (QA).
+function orgLang(){ const s=$('#orglang'); if(s) s.style.display=s.style.display==='none'?'inline':'none'; }
 
 // --- the opening interview (services/fusion/intake.py) ------------------------------
 function intakeLoad(id){
