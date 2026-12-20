@@ -91,6 +91,18 @@ class ExfilTests(unittest.TestCase):
         self.assertIn("exfiltration", p["why"])
         self.assertIn("Data upload to rare domain", p["why"])
 
+    def test_a_lead_from_years_before_does_not_stretch_a_story_request(self):
+        # QA, 2026-12-20: a 2023 lead made a request read "2023-10-29 to 2027-06-06"
+        old = step("fx", "Exfiltration", "2023-10-29T21:04:00Z", "2023-10-29T21:04:00Z", hosts=("WS-34",))
+        st = stories(ACCOUNT, EXFIL, evidence=["shares dom7331.example"])
+        st["leads"] = [old]
+        p = by(dg.build(st, graph(), [], FULL, set())["external"])["proxy"]
+        self.assertEqual(p["window"], {"start": "2027-04-07T00:00:00Z", "end": "2027-05-15T03:00:00Z"})
+        self.assertNotIn("WS-34", p["hosts"])
+        # with no story needing the log, a lead still asks for it, in its own window
+        alone = by(dg.build({"stories": [], "leads": [old]}, graph(), [], FULL, set())["external"])
+        self.assertEqual(alone["proxy"]["window"]["start"], "2023-10-29T00:00:00Z")
+
     def test_internal_names_are_not_indicators(self):
         s = step("fx", "Command & Control", "2027-05-15T01:30:00Z", "2027-05-15T01:30:00Z",
                  rare=["domain:corp.local", "ip:10.0.0.5", "ws-12.corp.example"])

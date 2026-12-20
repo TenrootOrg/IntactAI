@@ -308,7 +308,15 @@ def build(stories, g, files, collected, run_types, language="en", index_error=No
 
     def add(bucket, key, step, reason, where, hs=(), accounts=(), inds=None):
         lo, hi = keys.to_utc_dt(step.get("start")), keys.to_utc_dt(step.get("end") or step.get("start"))
-        x = bucket.setdefault(key, {"why": {}, "hosts": set(), "accounts": set(), "inds": {}, "lo": lo, "hi": hi})
+        x = bucket.setdefault(key, {"why": {}, "hosts": set(), "accounts": set(), "inds": {}, "lo": None, "hi": None,
+                                    "story": False})
+        if step.get("_story") and not x["story"]:
+            # The window follows the attack stories: a lead outside them (a 2023 tool on
+            # disk) stretched a request to "2023-10-29 to 2027-06-06" (QA, 2026-12-20).
+            # Leads (after the stories in the loop below) shape only a log no story needs.
+            x.update(story=True, lo=None, hi=None)
+        if x["story"] and not step.get("_story"):
+            return                             # nor do its hosts belong in a story's request
         ws = x["why"].setdefault(reason, [])       # one reason, every step that raises it
         if where not in ws:
             ws.append(where)
@@ -319,7 +327,8 @@ def build(stories, g, files, collected, run_types, language="en", index_error=No
         x["lo"] = min(filter(None, (x["lo"], lo)), default=None)
         x["hi"] = max(filter(None, (x["hi"], hi)), default=None)
 
-    steps = [(s, st.get("evidence") or []) for st in stories.get("stories") or [] for s in st.get("steps") or []]
+    steps = [({**s, "_story": True}, st.get("evidence") or []) for st in stories.get("stories") or []
+             for s in st.get("steps") or []]
     steps += [(s, []) for s in stories.get("leads") or [] if s.get("severity") in ("high", "critical")]
     for s, ev in steps:
         shosts = [h for h in s.get("hosts") or [] if not h.startswith("+")]
