@@ -240,6 +240,9 @@ def _has_credential(online) -> bool:
     if (online or {}).get("provider") == "azure-openai":
         from services import azure_openai
         return azure_openai.configured(online)
+    if (online or {}).get("provider") == "bedrock":         # AWS keys, or the box's own role
+        from services import aws_bedrock
+        return aws_bedrock.configured(online)
     return bool((online or {}).get("api_key"))
 
 
@@ -626,6 +629,9 @@ def _reach_fingerprint(cfg) -> str:
         parts += [str(on.get(k) or "") for k in ("azure_endpoint", "azure_auth",
                                                  "azure_tenant_id", "azure_client_id")]
         parts.append(digest(on.get("azure_client_secret")))
+    elif on.get("provider") == "bedrock":           # same: only for Bedrock
+        parts += [str(on.get(k) or "") for k in ("bedrock_region", "bedrock_auth", "bedrock_access_key_id")]
+        parts.append(digest(on.get("bedrock_session_token")))
     return "|".join(parts)
 
 
@@ -727,8 +733,9 @@ def provider_route(timeout: float = _ROUTE_TIMEOUT) -> dict:
                 return ok                    # the proxy decides the route, not us
             prov = str((cfg.get("online_llm") or {}).get("provider") or "claude")
             from services.agentic.analyzers._llm import OPENAI_COMPATIBLE_BASE_URLS as _oai
-            from services import azure_openai
+            from services import aws_bedrock, azure_openai
             url = (azure_openai.route_url(cfg.get("online_llm")) if prov == azure_openai.PROVIDER
+                   else aws_bedrock.route_url(cfg.get("online_llm")) if prov == aws_bedrock.PROVIDER
                    else _oai.get(prov) or _PROVIDER_HOSTS.get(prov))
             if not url:
                 return ok
@@ -3654,12 +3661,16 @@ def _classify_llm_error(exc) -> str:
     if any(t in s for t in ("not a valid model", "model_not_found", "model not found",
                             "no such model", "unknown model", "invalid model",
                             "model does not exist", "is not supported when using",
-                            "model is not supported")) or re.search(r"model ['\"]?\S+['\"]? not found", s):
+                            "model is not supported",
+                            "model identifier is invalid")) or re.search(r"model ['\"]?\S+['\"]? not found", s):
         # Ollama names the model in between: 'model "~google/gemini-flash-latest"
         # not found' (HTTP 404) -- a model left over from OpenRouter read as a bad key.
         return "model_unsupported"
     if any(t in s for t in ("401", "403", "unauthor", "user not found", "invalid api",
-                            "authentication", "invalid_api_key", "no api key", "api key")):
+                            "authentication", "invalid_api_key", "no api key", "api key",
+                            # Amazon Bedrock: no AWS credentials on the box, or rejected/expired ones
+                            "could not resolve credentials", "unable to locate credentials",
+                            "security token", "expiredtoken")):
         return "invalid_key"
     if any(t in s for t in ("timed out", "timeout", "read timed out")):
         return "timeout"

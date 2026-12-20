@@ -28,7 +28,7 @@ def _redact_frontend_config_secrets(config: Dict[str, Any]) -> Dict[str, Any]:
         if cloud.get("azure", {}).get("client_secret"):
             cloud["azure"]["client_secret"] = "[REDACTED]"
     agentic = redacted.get("agentic")
-    for k in ("api_key", "azure_client_secret"):
+    for k in ("api_key", "azure_client_secret", "bedrock_session_token"):
         if isinstance(agentic, dict) and agentic.get("online_llm", {}).get(k):
             agentic["online_llm"][k] = "[REDACTED]"
     for blk in ("decision_model", "jev"):                 # the decision model's own key
@@ -70,7 +70,10 @@ def _protect_frontend_config_credentials(config: Dict[str, Any]) -> Dict[str, An
         existing_llm = existing_agentic.get("online_llm", {}) if isinstance(existing_agentic.get("online_llm"), dict) else {}
         # Azure's endpoint, tenant and client id decide where the key/secret go,
         # so they are kept too.
-        for k in ("api_key", "azure_client_secret", "azure_endpoint", "azure_tenant_id", "azure_client_id"):
+        # So do Amazon Bedrock's region, access key id and sign-in mode ("default"
+        # would sign with the box's own AWS role).
+        for k in ("api_key", "azure_client_secret", "azure_endpoint", "azure_tenant_id", "azure_client_id",
+                  "bedrock_session_token", "bedrock_region", "bedrock_access_key_id", "bedrock_auth"):
             agentic["online_llm"][k] = existing_llm.get(k, "")
     # An export made before the rename (2026-10) carries agentic.jev: migrate it
     # first, so the key protection below covers it under its new name.

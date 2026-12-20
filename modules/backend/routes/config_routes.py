@@ -158,6 +158,17 @@ def _keep_azure_secret(on, stored):
     return on
 
 
+def _keep_bedrock_token(on, stored):
+    """In place: a masked online_llm.bedrock_session_token (temporary AWS
+    credentials for Amazon Bedrock) becomes the stored one -- only while the
+    region and access key id it belongs to are the saved ones."""
+    if isinstance(on, dict) and str(on.get('bedrock_session_token') or '').startswith(_API_KEY_MASK_PREFIX):
+        from services import aws_bedrock
+        on['bedrock_session_token'] = ((stored or {}).get('bedrock_session_token', '')
+                                       if aws_bedrock.same_resource(on, stored) else '')
+    return on
+
+
 def _keep_offline_key(off, stored):
     """The offline (self-hosted) server's key: a masked one is the saved key.
     A LiteLLM proxy needs one; the form had no field for it until 2026-12-14."""
@@ -186,6 +197,11 @@ def _stored_online_key(incoming, stored):
         # The key belongs to one Azure resource: an edited endpoint gets none.
         from services import azure_openai
         if not azure_openai.same_resource(incoming, stored):
+            return ''
+    if provider == 'bedrock':
+        # The AWS secret belongs to one access key id: an edited one gets none.
+        from services import aws_bedrock
+        if not aws_bedrock.same_resource(incoming, stored):
             return ''
     return stored.get('api_key', '')
 
@@ -664,6 +680,7 @@ def test_llm_connection():
         agentic['online_llm'] = on
     agentic['online_llm'] = _keep_azure_secret(dict(agentic.get('online_llm') or {}),
                                                (cfg.get('agentic') or {}).get('online_llm'))
+    _keep_bedrock_token(agentic['online_llm'], (cfg.get('agentic') or {}).get('online_llm'))
     agentic['offline_llm'] = _keep_offline_key(dict(agentic.get('offline_llm') or {}),
                                                (cfg.get('agentic') or {}).get('offline_llm'))
 
@@ -694,6 +711,9 @@ def test_llm_connection():
         from services import azure_openai
         if isinstance(e, (azure_openai.AzureConfigError, azure_openai.EntraRefused)):
             friendly = str(e)        # what to set, or Microsoft's AADSTS reason: more exact
+        from services import aws_bedrock
+        if isinstance(e, aws_bedrock.BedrockConfigError):
+            friendly = str(e)        # what to set in Settings
         return jsonify({
             "success": False, "stage": "prompt", "provider": provider, "mode": mode,
             "elapsed_ms": int((_time.time() - started) * 1000),
@@ -849,6 +869,10 @@ def get_config():
             sec = config['agentic']['online_llm']['azure_client_secret']
             config['agentic']['online_llm']['azure_client_secret'] = \
                 '••••••••' + sec[-4:] if len(sec) > 8 else '••••••••'
+        # Amazon Bedrock's session token: masked, never sent back.
+        if config.get('agentic', {}).get('online_llm', {}).get('bedrock_session_token'):
+            config = json.loads(json.dumps(config))
+            config['agentic']['online_llm']['bedrock_session_token'] = '••••••••'
         # The decision model on OpenRouter uses the box's one OpenRouter key: show it.
         _dmc = (config.get('agentic') or {}).get('decision_model')
         if isinstance(_dmc, dict) and not _dmc.get('api_key'):
@@ -901,6 +925,7 @@ def save_config():
                 on['api_key'] = _stored_online_key(
                     on, (_load_config().get('agentic') or {}).get('online_llm'))
             _keep_azure_secret(on, (_load_config().get('agentic') or {}).get('online_llm'))
+            _keep_bedrock_token(on, (_load_config().get('agentic') or {}).get('online_llm'))
         _keep_offline_key((config.get('agentic') or {}).get('offline_llm'),
                           (_load_config().get('agentic') or {}).get('offline_llm'))
         # A Settings page cached from before the rename (2026-10) sends a `jev`

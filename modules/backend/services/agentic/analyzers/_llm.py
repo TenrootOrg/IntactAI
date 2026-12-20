@@ -388,7 +388,7 @@ def _record_llm_usage(run_id, provider, model, response):
     out_tokens = 0
     exact = None
     try:
-        if provider == 'claude':
+        if provider in ('claude', 'bedrock'):
             usage = getattr(response, 'usage', None)
             if usage is not None:
                 in_tokens = int(getattr(usage, 'input_tokens', 0) or 0)
@@ -523,6 +523,10 @@ def get_model_max_output_tokens(model_input: str, provider: str):
     if provider == "azure-openai":
         # A deployment name says nothing; the model behind it does.
         model_input, provider = _azure_price_model() or "", "openai"
+    elif provider == "bedrock":
+        # The Claude model named inside the Bedrock id has the direct API's limits.
+        from services import aws_bedrock
+        model_input, provider = aws_bedrock.claude_model(model_input) or "", "claude"
     if not model_input:
         return None
     # Step 1: alias table
@@ -609,6 +613,9 @@ def get_model_context_length(model_input: str, provider: str):
     """
     if provider == "azure-openai":
         model_input, provider = _azure_price_model() or "", "openai"
+    elif provider == "bedrock":
+        from services import aws_bedrock
+        model_input, provider = aws_bedrock.claude_model(model_input) or "", "claude"
     if not model_input:
         return None
     alias_entry = MODEL_ALIASES.get(model_input)
@@ -738,6 +745,9 @@ def _transport_configured(agentic_config) -> bool:
         if online.get('provider') == 'azure-openai':
             from services import azure_openai
             return azure_openai.configured(online)
+        if online.get('provider') == 'bedrock':
+            from services import aws_bedrock
+            return aws_bedrock.configured(online)
         return bool(online.get('api_key'))
     return bool((agentic_config.get('offline_llm') or {}).get('url'))
 
@@ -848,6 +858,19 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
             run_id=run_id, reasoning_effort=reasoning_effort,
             price_model=_az.price_model(provider_config))
 
+    if provider == 'bedrock':
+        # Claude in the customer's own AWS account: AWS keys or the box's role, and a
+        # Bedrock model / inference-profile id -- neither the alias table nor the
+        # api_key gate below applies.
+        from services import aws_bedrock as _br
+        model = str(model_input or '').strip()
+        if not model:
+            raise _br.BedrockConfigError("Set the Bedrock model ID or inference-profile ID.")
+        return _anthropic_messages(
+            'Amazon Bedrock', 'bedrock', _br.client(provider_config, ONLINE_LLM_TIMEOUT_SECONDS),
+            model, prompt, system_prompt, max_tokens, run_id,
+            price_model=_br.claude_model(model) or model)
+
     # Handle custom model for OpenRouter
     if model_input == 'custom':
         model = provider_config.get('custom_model', '')
@@ -874,23 +897,8 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
     if provider == 'claude':
         import anthropic
         client = anthropic.Anthropic(api_key=api_key, timeout=ONLINE_LLM_TIMEOUT_SECONDS)
-        response = _wrap_decode_errors('Claude', lambda: client.messages.create(
-            model=model,
-            max_tokens=max_tokens,
-            system=system_prompt,
-            messages=[{"role": "user", "content": prompt}]
-        ))
-        _record_llm_usage(run_id, 'claude', model, response)
-        # The first TEXT block: a reasoning reply that ran out of tokens holds only a
-        # thinking block, and content[0].text raised AttributeError on it.
-        try:
-            text = next((b.text for b in response.content if getattr(b, "type", "") == "text"), "")
-        except (AttributeError, TypeError) as e:
-            raise _no_answer('Claude', response) from e
-        if getattr(response, "stop_reason", None) == "refusal":     # cut off, not finished
-            raise ModelRefused(f"Claude refused to answer: the model's safety filter stopped "
-                               f"the reply after {len(text):,} characters")
-        return text
+        return _anthropic_messages('Claude', 'claude', client, model, prompt, system_prompt,
+                                   max_tokens, run_id)
     elif provider in OPENAI_COMPATIBLE_BASE_URLS:
         return _call_openai_compatible(
             provider, prompt, system_prompt, api_key, model, max_tokens,
@@ -958,6 +966,29 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
         return result.get('text') or ""
     else:
         raise ValueError(f"Unsupported online provider: {provider}")
+
+
+def _anthropic_messages(label, provider, client, model, prompt, system_prompt, max_tokens,
+                        run_id, price_model=None):
+    """One Messages API call, for the direct Anthropic API and Amazon Bedrock alike."""
+    response = _wrap_decode_errors(label, lambda: client.messages.create(
+        model=model,
+        max_tokens=max_tokens,
+        system=system_prompt,
+        messages=[{"role": "user", "content": prompt}]
+    ))
+    # Bedrock's model is an AWS id; its cost is the Claude model's inside it.
+    _record_llm_usage(run_id, provider, price_model or model, response)
+    # The first TEXT block: a reasoning reply that ran out of tokens holds only a
+    # thinking block, and content[0].text raised AttributeError on it.
+    try:
+        text = next((b.text for b in response.content if getattr(b, "type", "") == "text"), "")
+    except (AttributeError, TypeError) as e:
+        raise _no_answer(label, response) from e
+    if getattr(response, "stop_reason", None) == "refusal":     # cut off, not finished
+        raise ModelRefused(f"Claude refused to answer: the model's safety filter stopped "
+                           f"the reply after {len(text):,} characters")
+    return text
 
 
 def _call_llm_offline(prompt, system_prompt, provider_config, context_size, timeout, run_id=None,

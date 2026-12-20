@@ -1430,6 +1430,7 @@
                                         <option value="openai">OpenAI (API)</option>
                                         <option value="azure-openai">Azure OpenAI (API)</option>
                                         <option value="claude">Anthropic (API)</option>
+                                        <option value="bedrock">Amazon Bedrock (API)</option>
                                         <option value="gemini">Google (API)</option>
                                         <option value="ollama-cloud">Ollama Cloud (API)</option>
                                         <!-- Every label is <vendor> (<how you pay>). The suffix is
@@ -1452,7 +1453,16 @@
                                            placeholder="e.g. gpt-4-1-prod" autocomplete="off">
                                     <p class="text-[11px] text-gray-500 mt-1">As named in Azure AI Foundry → Deployments.</p>
                                 </div>
-                                <div x-show="$store.settings.config.agentic.online_llm.provider !== 'azure-openai'">
+                                <!-- Amazon Bedrock: a model or inference-profile id from the
+                                     customer's AWS account (services/aws_bedrock.py). -->
+                                <div x-show="$store.settings.config.agentic.online_llm.provider === 'bedrock'">
+                                    <label class="block text-xs text-gray-400 mb-1">Model ID or inference profile</label>
+                                    <input type="text" x-model="$store.settings.config.agentic.online_llm.model"
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                           placeholder="e.g. us.anthropic.claude-sonnet-4-5-20250929-v1:0" autocomplete="off">
+                                    <p class="text-[11px] text-gray-500 mt-1">As shown in the Bedrock console → Model catalog / Cross-region inference.</p>
+                                </div>
+                                <div x-show="!['azure-openai', 'bedrock'].includes($store.settings.config.agentic.online_llm.provider)">
                                     <label class="block text-xs text-gray-400 mb-1">Model</label>
                                     <!-- Unified per-provider combobox.
                                          Each provider has its own persisted
@@ -1490,7 +1500,7 @@
                                              },
                                              async query() {
                                                  const p = $store.settings.config.agentic.online_llm.provider;
-                                                 if (p === 'azure-openai') { this.results = []; this.total = 0; return; }  // no catalog: a deployment name
+                                                 if (p === 'azure-openai' || p === 'bedrock') { this.results = []; this.total = 0; return; }  // no catalog: an id from the operator's own cloud
                                                  const q = $store.settings.config.agentic.online_llm.model || '';
                                                  // NOTE: never use a double quote anywhere in this block
                                                  // — it lives inside an x-data attribute and one would
@@ -1512,7 +1522,7 @@
                                              async loadSelected() {
                                                  const p = $store.settings.config.agentic.online_llm.provider;
                                                  const id = $store.settings.config.agentic.online_llm.model;
-                                                 if (!id || p === 'azure-openai') { this.selectedModel = null; return; }
+                                                 if (!id || p === 'azure-openai' || p === 'bedrock') { this.selectedModel = null; return; }
                                                  try {
                                                      const url = '/api/config/' + this.routeFor(p) + '/models?limit=10&q=' + encodeURIComponent(id);
                                                      const resp = await fetch(url);
@@ -1644,7 +1654,7 @@
                                         </div>
                                     </div>
                                 </div>
-                                <div x-show="!$store.settings.isSubscription() && !($store.settings.config.agentic.online_llm.provider === 'azure-openai' && $store.settings.config.agentic.online_llm.azure_auth === 'entra')">
+                                <div x-show="!$store.settings.isSubscription() && $store.settings.config.agentic.online_llm.provider !== 'bedrock' && !($store.settings.config.agentic.online_llm.provider === 'azure-openai' && $store.settings.config.agentic.online_llm.azure_auth === 'entra')">
                                     <label class="block text-xs text-gray-400 mb-1">API Key</label>
                                     <input type="password" x-model="$store.settings.config.agentic.online_llm.api_key"
                                            @input="$store.settings.shareOpenrouterKey($event.target.value, 'agentic')"
@@ -1710,6 +1720,53 @@
                                                    class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
                                                    autocomplete="new-password">
                                             <p class="text-[11px] text-gray-500 mt-1">The app needs the "Cognitive Services OpenAI User" role on the resource.</p>
+                                        </div>
+                                    </div>
+                            </template>
+
+                            <!-- Amazon Bedrock: region and how to sign in -- an IAM access key
+                                 (with a session token for temporary credentials), or the
+                                 box's own AWS credentials (EC2 instance role, AWS_* env).
+                                 The secret is stored in online_llm.api_key. -->
+                            <div x-show="$store.settings.config.agentic.online_llm.provider === 'bedrock'" class="grid grid-cols-4 gap-3 mt-3">
+                                <div>
+                                    <label class="block text-xs text-gray-400 mb-1">AWS region</label>
+                                    <input type="text" x-model="$store.settings.config.agentic.online_llm.bedrock_region"
+                                           class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                           placeholder="us-east-1" autocomplete="off">
+                                </div>
+                                <div>
+                                    <label class="block text-xs text-gray-400 mb-1">Sign in with</label>
+                                    <select x-model="$store.settings.config.agentic.online_llm.bedrock_auth"
+                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
+                                        <option value="keys">Access key</option>
+                                        <option value="default">AWS default credentials (instance role)</option>
+                                    </select>
+                                </div>
+                                <div class="col-span-2 text-[11px] text-gray-500 self-end pb-1.5">
+                                    The IAM identity needs bedrock:InvokeModel on the model (and the inference profile).
+                                </div>
+                            </div>
+                            <template x-if="$store.settings.config.agentic.online_llm.provider === 'bedrock' && $store.settings.config.agentic.online_llm.bedrock_auth !== 'default'">
+                                    <div class="grid grid-cols-3 gap-3 mt-3">
+                                        <div>
+                                            <label class="block text-xs text-gray-400 mb-1">Access key ID</label>
+                                            <input type="text" x-model="$store.settings.config.agentic.online_llm.bedrock_access_key_id"
+                                                   class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                                   placeholder="AKIA..." autocomplete="off">
+                                        </div>
+                                        <div>
+                                            <label class="block text-xs text-gray-400 mb-1">Secret access key</label>
+                                            <input type="password" x-model="$store.settings.config.agentic.online_llm.api_key"
+                                                   class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                                   autocomplete="new-password">
+                                        </div>
+                                        <div>
+                                            <label class="block text-xs text-gray-400 mb-1">Session token (optional)</label>
+                                            <input type="password" x-model="$store.settings.config.agentic.online_llm.bedrock_session_token"
+                                                   class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
+                                                   autocomplete="new-password">
+                                            <p class="text-[11px] text-gray-500 mt-1">Only for temporary (ASIA...) keys. They expire, and AI calls then fail until new ones are saved.</p>
                                         </div>
                                     </div>
                             </template>

@@ -552,8 +552,21 @@ document.addEventListener('alpine:init', () => {
                     return;
                 }
             }
+            // Same for Amazon Bedrock with an access key: the key id and the secret go together.
+            if (a.llm_mode !== 'offline' && on.provider === 'bedrock') {
+                const missing = [];
+                if (!(on.model || '').trim()) missing.push('the model ID');
+                if (on.bedrock_auth !== 'default' && !!(on.bedrock_access_key_id || '').trim() !== !!(on.api_key || '').trim())
+                    missing.push((on.api_key || '').trim() ? 'the access key ID' : 'the secret access key');
+                if (missing.length) {
+                    this.showMessage('AI model settings not saved: Amazon Bedrock needs ' + missing.join(', '), 'error');
+                    return;
+                }
+            }
             const setUp = a.llm_mode === 'offline'
                 ? !!(a.offline_llm.url || '').trim()
+                : on.provider === 'bedrock'
+                    ? (on.bedrock_auth === 'default' || !!((on.bedrock_access_key_id || '').trim() && on.api_key))
                 : on.provider === 'azure-openai'
                     ? !!((on.azure_endpoint || '').trim() && (on.azure_auth === 'entra'
                         ? (on.azure_tenant_id && on.azure_client_id && on.azure_client_secret)
@@ -2397,6 +2410,16 @@ document.addEventListener('alpine:init', () => {
                 if (!on.azure_auth) on.azure_auth = 'key';
                 // Another provider's model id is not a deployment name: show the saved one or nothing.
                 on.model = this._savedOnline.provider === 'azure-openai' ? (this._savedOnline.model || '') : '';
+                return;
+            }
+
+            // Amazon Bedrock: a model / inference-profile id from the customer's AWS
+            // account -- nothing to fetch. Default to access-key sign-in in us-east-1.
+            if (provider === 'bedrock') {
+                const on = this.config.agentic.online_llm;
+                if (!on.bedrock_auth) on.bedrock_auth = 'keys';
+                if (!on.bedrock_region) on.bedrock_region = 'us-east-1';
+                on.model = this._savedOnline.provider === 'bedrock' ? (this._savedOnline.model || '') : '';
                 return;
             }
 

@@ -68,7 +68,8 @@ def _make_redacted_backup_copy(src_path: str) -> str:
                     value['azure']['client_secret'] = '[REDACTED]'
                     changed = True
             elif key == 'agentic' and isinstance(value, dict):
-                for fld in ('api_key', 'azure_client_secret'):    # Azure OpenAI's Entra ID secret too
+                # Azure OpenAI's Entra ID secret and Amazon Bedrock's session token too
+                for fld in ('api_key', 'azure_client_secret', 'bedrock_session_token'):
                     if value.get('online_llm', {}).get(fld):
                         value['online_llm'][fld] = '[REDACTED]'
                         changed = True
