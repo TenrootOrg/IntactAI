@@ -34,8 +34,12 @@ let _chatThreads = [], _chatMe = '', _chatSel = null, _chatVer = '', _askThread 
 const EARLIER_CHAT = '__earlier__';
 for (const f of ['esc', 'jsa', '_hhmm', '_fullTime', 'whoAt', '_hereSet', 'reattachPendingTurn',
                  '_chatThread', '_chatAdopt', '_chatDrawTabs', 'chatSelect', 'chatCopyQ', 'drawMsgs',
-                 'caseVersionChange', 'conflictMsg', '_genByOther', 'genStatusHtml'])
+                 'caseVersionChange', 'conflictMsg', '_genByOther', 'genStatusHtml',
+                 '_actCards', '_actCard', '_actState', '_actCanWrite'])
   eval(grab(f));
+// the chat's action cards (case_actions_cards.js tests them)
+let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
+const loadActs = () => Promise.resolve();
 
 const payload = (over) => Object.assign({
   me: 'otto', version: 'v1', here: ['olga'],

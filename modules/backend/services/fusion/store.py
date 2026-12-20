@@ -3612,6 +3612,7 @@ def view_graph(case_id, d=None, *, scoped=True) -> FusionGraph:
     g.identity_verdicts = list(d.get("identity_verdicts") or [])   # analyst: compromised or not
     g.manual_events = _visible_manual_events(d)                       # analyst-added Timeline events
     g.host_status = _host_status_labels(g, d)                         # analyst's containment per host
+    g.host_status_ids = host_statuses(d)        # by asset id: risk and the stories weigh it (actions.py)
     g.case_status = case_info(d)["case_status"]                    # Open / Contained / Closed
     return g
 
@@ -3712,7 +3713,7 @@ def case_stories(case_id, d=None, g=None) -> dict:
         mt = None
     key = (mt, _cm.of(d), _json.dumps([d.get(k) for k in (
         "identity_verdicts", "dispositions", "timeline_validations", "excluded_hosts",
-        "scopes", "active_scope", "decision_model")], sort_keys=True, default=str))
+        "scopes", "active_scope", "decision_model", "host_status")], sort_keys=True, default=str))
     hit = _STORY_CACHE.get(case_id)
     if g is None and mt is not None and hit and hit[0] == key:
         return hit[1]
@@ -3825,6 +3826,7 @@ def _filter_graph_by_window(g, window) -> FusionGraph:
     gv.identity_verdicts = getattr(g, "identity_verdicts", None)
     gv.manual_events = getattr(g, "manual_events", None)
     gv.host_status = getattr(g, "host_status", None)
+    gv.host_status_ids = getattr(g, "host_status_ids", None)
     gv.case_status = getattr(g, "case_status", None)
     findings = [f for f in g.findings if finding_in_window(f, window)]
     from .correlate import date_state_in_window
@@ -3942,6 +3944,7 @@ def _filter_graph_by_hosts(g, excluded_labels) -> FusionGraph:
     gv.identity_verdicts = getattr(g, "identity_verdicts", None)
     gv.manual_events = getattr(g, "manual_events", None)
     gv.host_status = getattr(g, "host_status", None)
+    gv.host_status_ids = getattr(g, "host_status_ids", None)
     gv.case_status = getattr(g, "case_status", None)
     keep = set()
     for e in g.entities.values():
@@ -4784,8 +4787,9 @@ def host_statuses(d) -> dict:
 
 def set_host_status(case_id, asset_id, status) -> dict:
     """The analyst's status for one host: compromised / isolated / reimaged /
-    clean, or "" to clear. A label only — no re-fuse, risk unchanged, and
-    nothing is done to the machine."""
+    clean, or "" to clear. No re-fuse and nothing is done to the machine; risk and
+    the stories read it at view time (render._analyst_host_status, story.build_steps):
+    compromised/isolated makes the host critical and its steps attacker activity."""
     d = get_case(case_id)
     if not d:
         return {"error": "case not found"}
@@ -4800,6 +4804,7 @@ def set_host_status(case_id, asset_id, status) -> dict:
     else:
         cur.pop(asset_id, None)
     _merge_case_details(case_id, {"host_status": cur})
+    _report_behind(case_id)          # risk and the stories read it: the report is behind now
     log_case_event(case_id, "Host status", "info", f"{asset_id}: {status or 'cleared'}")
     return {"asset_id": asset_id, "status": status}
 
@@ -7455,6 +7460,8 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
     thread = str(thread or user)
     if thread == EARLIER_CHAT:
         raise ValueError("the earlier chat is read-only — ask in your own chat")
+    from . import actions as _actions
+    _actions.begin_turn(user, thread)        # the changes this turn proposes (fusion/actions.py)
     asked_at = _now_iso()
     d = get_case(case_id)
     g = view_graph(case_id, d)
@@ -7492,7 +7499,9 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
                                 attribution=pending["attribution"],
                                 reason=pending.get("reason", ""),
                                 scope=pending.get("scope", "case"))
+                _actions.applied_elsewhere(case_id, pending["target"], user)   # its card too
             except FusionBusy:
+                _actions.applied_elsewhere(case_id, pending["target"], user)
                 # The disposition is saved before the fuse. Owed explicitly: an
                 # environment verdict hits the busy lock in the baseline's _record=False
                 # fuse, which does not mark it owed, and "queued" would be untrue.
@@ -7551,9 +7560,16 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
             log_case_event(case_id, "Chat · disposition proposed", "info",
                            f"{proposal.get('label')} → {proposal.get('verdict')} "
                            f"({proposal.get('attribution')}) — awaiting confirmation")
+            # The same offer as a card (fusion/actions.py): Apply there, or type confirm.
+            try:
+                _actions.add_to_turn(_actions.propose(
+                    case_id, "set_disposition", {**proposal, "offer_user": user}, user=user, thread=thread,
+                    why=proposal.get("reason") or "", origin="chat"))
+            except Exception as e:                    # noqa: BLE001 -- the typed offer still works
+                log_case_event(case_id, "Chat · card not made", "warning", f"{type(e).__name__}: {e}"[:200])
             ans = (f"{ans}\n\n---\n_Did you mean to mark_ **{proposal['label']}** "
                    f"_as {proposal['verdict']} ({proposal['attribution']})? "
-                   f"Reply_ **confirm** _to apply it. Anything else — including_ "
+                   f"Apply it on the card below, or reply_ **confirm**_. Anything else — including_ "
                    f"_'yes' — leaves the finding exactly as it is._")
     except llm_sim.LLMUnavailable as e:
         # The model couldn't be reached (missing/outdated key, no connection,
@@ -7571,14 +7587,17 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
             target = next((s for s in _scopes(details) if s["id"] == turn_scope), None)
             if target is None:
                 return                   # that scope was deleted meanwhile
-        _append_to_thread(target, thread, _exchange(question, ans, user, asked_at))
+        _append_to_thread(target, thread, _exchange(question, ans, user, asked_at,
+                                                    actions=[a["id"] for a in _actions.turn_proposals()]))
     _ws().mutate_run_details(case_id, _append_msgs)
     return ans
 
 
-def _exchange(question, answer, user, asked_at=None) -> list:
-    return [{"role": "user", "content": question, "author": user, "ts": asked_at or _now_iso()},
-            {"role": "assistant", "content": answer, "ts": _now_iso()}]
+def _exchange(question, answer, user, asked_at=None, actions=None) -> list:
+    reply = {"role": "assistant", "content": answer, "ts": _now_iso()}
+    if actions:
+        reply["actions"] = list(actions)     # the cards this answer proposed (fusion/actions.py)
+    return [{"role": "user", "content": question, "author": user, "ts": asked_at or _now_iso()}, reply]
 
 
 def append_chat_exchange(case_id, question, answer, user="system", thread=None):

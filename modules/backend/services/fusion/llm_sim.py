@@ -3722,7 +3722,8 @@ def _chat_tool_call(ans):
 
 
 _FETCH_LABEL = {"search": "search", "list_findings": "findings list", "evidence": "raw evidence",
-                "pivot": "pivot", "clusters": "phases", "logs": "attached logs"}
+                "pivot": "pivot", "clusters": "phases", "logs": "attached logs", "propose": "proposal",
+                "blueprints": "collection blueprints"}
 
 
 def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_output_tokens=None):
@@ -3736,7 +3737,12 @@ def _chat_fetch_loop(case_id, system, user, ans, *, mask=None, run_id=None, max_
         if not call:
             break                             # an answer (or an empty reply: checked below)
         args = _inv._revert_obj(call["args"], mask)
-        res = _inv._safe_tool(case_id, call["tool"], args)
+        if call["tool"] in ("propose", "blueprints"):   # changes for the analyst to apply (fusion/actions.py)
+            from . import actions as _act
+            res = (_act.propose_from_chat(case_id, args) if call["tool"] == "propose"
+                   else _act.list_blueprints())
+        else:
+            res = _inv._safe_tool(case_id, call["tool"], args)
         _inv._enrich_mask_from_result(mask, res)
         res_txt = json.dumps(_with_decoded(res), default=str)[:_inv._MAX_TOOL_RESULT_CHARS * 2]
         if mask:
@@ -3879,7 +3885,8 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
                 system = ("## OPERATOR CONTEXT (from interactive validation) — treat as "
                           f"ground truth:\n{master_prompt.strip()}\n\n---\n\n") + system
             if tool_case:
-                system = system + CHAT_TOOLS_PROMPT.replace("{n}", str(MAX_CHAT_FETCHES))
+                from . import actions as _act
+                system = system + CHAT_TOOLS_PROMPT.replace("{n}", str(MAX_CHAT_FETCHES)) + _act.chat_prompt()
             if mask:                                  # anonymize the LLM input too
                 _build_mask_mapping(graph, mask)
                 _log_mask_audit(run_id, mask, user)

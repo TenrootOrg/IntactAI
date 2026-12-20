@@ -174,6 +174,10 @@ POLICY = {
     "case.chat": OPERATOR,
     "case.chat_clear": OPERATOR,
     "case.disposition": OPERATOR,
+    # Case actions (services/fusion/actions.py): the chat proposes, an Operator applies.
+    "case.case_actions": READONLY,
+    "case.decide_case_action": OPERATOR,
+    "case.undo_case_action": OPERATOR,
     # Destroying a case or its activity log: an Operator may (decided
     # 2026-11-25: Operator = Admin minus the Settings page and users). The
     # audit log still records who did it.

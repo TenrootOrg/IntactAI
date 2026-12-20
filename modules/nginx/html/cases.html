@@ -131,6 +131,12 @@
   .msg.u{background:var(--acc);color:#fff;margin-left:auto} .msg.a{background:var(--panel2);border:1px solid var(--bd)}
   /* The answer is markdown rendered to HTML: pre-wrap made every newline BETWEEN the
      rendered elements a blank line -- the gaping answer of 2026-10-21. */
+  .actcard{margin:6px 0 8px;padding:9px 12px;border:1px solid var(--bd);border-radius:8px;background:var(--panel);max-width:88%;font-size:13px}
+  .actcard .ah{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:5px} .actcard .ab{margin-left:auto;font-size:11px;font-weight:500;padding:1px 7px;border-radius:5px;background:rgba(219,109,40,.18);color:var(--high)}
+  .actcard table{width:100%;border-collapse:collapse} .actcard td{padding:2px 0;vertical-align:top} .actcard td.ak{color:var(--muted);width:34%}
+  .actcard .aw{color:var(--muted);font-size:12px;margin-top:5px} .actcard .abtn{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap} .actcard .abtn button{font-size:12px;padding:5px 12px}
+  .actcard .ast{font-size:12px;color:var(--muted)} .actcard .ast.ok{color:var(--ok)} .actcard .aerr{color:var(--crit);font-size:12px;margin-top:5px}
+  .actall{font-size:12px;color:var(--muted);margin:-2px 0 8px;max-width:88%}
   .msg.a p{margin:4px 0} .msg.a h1,.msg.a h2,.msg.a h3,.msg.a h4{margin:12px 0 4px} .msg.a ul{margin:4px 0;padding-left:22px}
   .chatbar{display:flex;gap:8px;margin-top:8px}
   /* Chat autocomplete: the rest of a host/user name drawn in grey over the
@@ -3522,10 +3528,11 @@ function _chatAdopt(d, first){
   _chatThreads=Array.isArray(d.threads)?d.threads:[{user:_chatMe,label:'My chat',messages:d.messages||[],can_write:true,can_clear:true}];
   if(!_chatSel || !_chatThread(_chatSel)) _chatSel=_chatMe;
   const t=_chatThread(_chatSel)||{messages:[]};
-  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts}));
+  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts,actions:m.actions}));
   reattachPendingTurn();
   _chatDrawTabs();
   drawMsgs(!first);
+  if(chatHist.some(m=>(m.actions||[]).length)) loadActs(_chatCase);
 }
 function _chatDrawTabs(){
   const box=$('#chattabs'); if(!box) return;
@@ -3549,7 +3556,7 @@ function chatSelect(key){
   if(key===_chatSel) return;
   _chatSel=key;
   const t=_chatThread(key)||{messages:[]};
-  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts}));
+  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts,actions:m.actions}));
   reattachPendingTurn();
   _chatDrawTabs(); drawMsgs();
 }
@@ -3635,8 +3642,95 @@ function drawMsgs(keepScroll){const m=$('#msgs'); if(!m)return;
     const who=x.role==='user' && (x.author||x.ts) && _chatSel!==EARLIER_CHAT
       ? `<div class="chatwho">${esc(x.author||'')}${x.author&&x.ts?' · ':''}${x.ts?esc(_hhmm(x.ts)):''}${ro?` · <span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span>`:''}</div>`
       : (x.role==='user' && ro ? `<div class="chatwho"><span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span></div>` : '');
-    return `<div class="msg ${x.role==='user'?'u':'a md'}">${who}${x.role==='user'?escape(x.content):mdToHtml(x.content)}</div>`;}).join('');
+    return `<div class="msg ${x.role==='user'?'u':'a md'}">${who}${x.role==='user'?escape(x.content):mdToHtml(x.content)}</div>`
+      + (x.role==='user'?'':_actCards(x.actions));}).join('');
   m.scrollTop=(keepScroll && !atEnd) ? top : m.scrollHeight;}
+
+// --- Case actions (services/fusion/actions.py) ---------------------------------
+// The chat proposes a change -- a host status, a verdict, a person, a Timeline
+// event, a collection or a hunt -- and draws it as a card under its answer.
+// Nothing changes until the analyst clicks Apply; an applied change has Undo
+// (a collection or hunt cannot be un-run). Every card is the server's record:
+// GET .../actions, redrawn after each decision.
+let _acts={}, _actsCase=null, _actFollow={}, _actBusy={};
+function loadActs(id){
+  if(!id) return Promise.resolve();
+  return api('/api/cases/'+id+'/actions').then(d=>{
+    if(_chatCase!==id) return;
+    _actsCase=id; _acts={}; ((d&&d.actions)||[]).forEach(a=>{ _acts[a.id]=a; });
+    drawMsgs(true);
+  }).catch(()=>{});
+}
+function _actCanWrite(){ const t=_chatThread(_chatSel)||{}; return !!t.can_write; }
+function _actState(a){
+  const by=a.decided_by?` by ${esc(a.decided_by)}`:'';
+  if(_actBusy[a.id]) return '<span class="ast">Working…</span>';
+  if(a.status==='applied') return `<span class="ast ok">Applied${by}${a.applied_by_typing?' (typed confirm)':''}</span>`
+    + (/^run_/.test(a.action)?'':` <button class="ghost" data-needs="write" onclick="actUndo('${jsa(a.id)}')">Undo</button>`);
+  if(a.status==='rejected') return `<span class="ast">Rejected${by}, nothing changed</span>`;
+  if(a.status==='undone') return `<span class="ast">Undone by ${esc(a.undone_by||'')}</span>`;
+  if(a.status==='applying'||a.status==='undoing') return '<span class="ast">Working…</span>';
+  if(!_actCanWrite()) return '<span class="ast">Waiting for the analyst</span>';
+  return `<button data-needs="write" onclick="actDecide('${jsa(a.id)}','apply')">Apply</button>`
+       + `<button class="ghost" data-needs="write" onclick="actDecide('${jsa(a.id)}','reject')">Reject</button>`;
+}
+function _actCard(a){
+  const kind=/^run_/.test(a.action)?(a.action==='run_hunt'?'Hunt':'Collect'):'Change';
+  const rows=(a.preview||[]).map(r=>`<tr><td class="ak">${esc(r.label)}</td><td>${r.before?esc(r.before)+' → ':''}${esc(r.after)}</td></tr>`).join('');
+  const fu=_actFollow[a.id]||[];
+  const follow=fu.length?`<div class="aw">Logged on to from this host after its first finding, not marked: <b>${fu.map(h=>esc(h.label)).join(', ')}</b>
+     <span class="elink" data-needs="write" onclick="actAskAbout('${jsa(a.id)}')">Ask about them</span></div>`:'';
+  return `<div class="actcard" id="act-${esc(a.id)}"><div class="ah">${esc(a.title)}<span class="ab">${kind}</span></div>
+    <table>${rows}</table>${a.why?`<div class="aw">Why: ${esc(a.why)}</div>`:''}${follow}
+    ${a.error&&a.status==='pending'?`<div class="aerr">Not applied: ${esc(a.error)}</div>`:''}
+    <div class="abtn">${_actState(a)}</div></div>`;
+}
+function _actCards(ids){
+  const list=(ids||[]).map(i=>_acts[i]).filter(Boolean);
+  if(!list.length) return '';
+  const open=list.filter(a=>a.status==='pending'&&!_actBusy[a.id]);
+  return list.map(_actCard).join('') + (open.length>1&&_actCanWrite()
+    ? `<div class="actall"><span class="elink" data-needs="write" onclick="actApplyAll('${jsa(open[0].id)}')">Apply all (${open.length})</span></div>`:'');
+}
+function _actPost(aid, path, body){
+  const id=_chatCase;
+  _actBusy[aid]=true; drawMsgs(true);
+  return fetch('/api/cases/'+id+'/actions/'+encodeURIComponent(aid)+'/'+path,{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})})
+    .then(r=>r.json().then(d=>{ if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d; }))
+    .then(d=>{ const a=d.action; if(a){ _acts[a.id]=a; if(a.follow_ups) _actFollow[a.id]=a.follow_ups; } return a; })
+    .finally(()=>{ delete _actBusy[aid]; if(_chatCase===id) drawMsgs(true); });
+}
+function actDecide(aid, decision){
+  return _actPost(aid,'decide',{decision}).then(a=>{
+    if(!a) return;
+    toast(decision==='apply'
+      ? (/^run_/.test(a.action)?'Started. Its results are attached to this case and re-analysed when they land.'
+                               :'Applied. The case is re-analysed with it; Undo puts it back.')
+      : 'Rejected. Nothing was changed.');
+  }).catch(e=>{ toast('Not applied: '+e.message); loadActs(_chatCase); });
+}
+function actUndo(aid){
+  if(!confirm('Undo this change?')) return;
+  return _actPost(aid,'undo').then(()=>toast('Undone.')).catch(e=>{ toast('Not undone: '+e.message); loadActs(_chatCase); });
+}
+// The open cards of the answer that holds `aid` (ids stay out of the onclick attribute).
+async function actApplyAll(aid0){
+  const msg=chatHist.find(m=>(m.actions||[]).includes(aid0));
+  const ids=((msg&&msg.actions)||[]).filter(i=>_acts[i]&&_acts[i].status==='pending');
+  for(const aid of ids){                        // one at a time: each re-analyses the case
+    try{ await _actPost(aid,'decide',{decision:'apply'}); }
+    catch(e){ toast('Stopped: '+e.message); loadActs(_chatCase); return; }
+  }
+  toast('Applied '+ids.length+' changes.');
+}
+// A compromised host's next hop, as a question for the chat (typed in, not sent).
+function actAskAbout(aid){
+  const a=_acts[aid]||{}, host=(a.args&&a.args.host_label)||'', hosts=(_actFollow[aid]||[]).map(h=>h.label);
+  const q=$('#q'); if(!q) return;
+  q.value=`${host} is compromised. What happened on ${hosts.join(', ')} after it was reached from ${host}? Should any of them be marked compromised?`;
+  q.focus();
+}
 // A chat turn is a 10s+ round-trip to a model, so this must show that it is
 // working and, above all, must never fail silently: the previous version had no
 // .catch(), so a 502/504 (or any non-JSON body — api() does r.json()) left the
@@ -3752,18 +3846,19 @@ function ask(id){
   // Look the button up at the END, not here. The tab may have been re-rendered
   // while the model was thinking, in which case the reference captured now is a
   // detached node -- re-enabling THAT left the visible button dead forever.
-  const done=(content)=>{
+  const done=(content, acts)=>{
     // Another case's chat (or another tab of this one) is on screen: leave it
     // alone. The server saved this pair under its own case and thread.
     const here=_chatCase===id && (!_chatSel || _chatSel===thread);
+    const actions=(acts||[]).map(a=>{ _acts[a.id]=a; return a.id; });   // the cards this answer proposed
     if(here){
       const i=chatHist.findIndex(m=>m.pending);
-      if(i>=0) chatHist.splice(i,1,{role:'assistant',content});
+      if(i>=0) chatHist.splice(i,1,{role:'assistant',content,actions});
       else {
         // No placeholder: the history was reloaded under us. Re-pair the answer
         // with its question rather than orphaning it.
         if(_pendingQ) chatHist.push({role:'user',content:_pendingQ});
-        chatHist.push({role:'assistant',content});
+        chatHist.push({role:'assistant',content,actions});
       }
     }
     _asking=false; _pendingQ=null; _askCase=null; _askThread=null;
@@ -3780,8 +3875,8 @@ function ask(id){
   // benign") come back HTTP 200 but are not persisted — adopting the server's
   // list then erased the question and its answer and put the PREVIOUS saved
   // exchange on screen, which read as the chat rewriting the question.
-  const doneSynced=(content)=>{
-    done(content);
+  const doneSynced=(content, acts)=>{
+    done(content, acts);
     loadAiCost(id);                        // the answer's cost, in the header
     api('/api/cases/'+id+'/chat').then(d=>{
       const th=((d&&d.threads)||[]).find(t=>t.user===thread);
@@ -3802,7 +3897,7 @@ function ask(id){
      }
      if(!d){ done('⚠️ The server replied with something that is not JSON — '+
                   body.slice(0,200)); return; }
-     doneSynced(d.answer||'(the model returned an empty answer)');
+     doneSynced(d.answer||'(the model returned an empty answer)', d.actions);
    })
    .catch(e=>done('⚠️ Could not reach the server: '+(e&&e.message||e)+
                   '. The question was not answered — try again.'));

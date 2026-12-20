@@ -48,7 +48,7 @@ assert(/width:100%;background:var\(--crit\)/.test(_aiCostChip({ ai_cost_usd: 7, 
 assert(/onclick="setTab\('config'\)"/.test(_aiCostChip({ ai_cost_usd: 1 }, true)) && /Click for the breakdown/.test(_aiCostChip({ ai_cost_usd: 1 }, true)));
 assert(!/onclick/.test(_aiCostChip({ ai_cost_usd: 1 })), 'not a link on the Case Management card');
 // it is refreshed after a chat answer and while a report is being written
-assert(/done\(content\);\s*loadAiCost\(id\);/.test(html), 'after a chat answer');
+assert(/done\(content(, acts)?\);\s*loadAiCost\(id\);/.test(html), 'after a chat answer');   // acts: its cards
 assert(/if\(info\.report_generating && curInfo && curInfo\.case_id===id\) loadAiCost\(id\);/.test(html), 'while a report is written');
 assert(/<div id="case-meta">\$\{caseMetaHtml\(info,true[,)]/.test(html), 'the header passes link=true');
 console.log('ok');

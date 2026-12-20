@@ -4034,6 +4034,7 @@ def risk_table(graph, *, window=None, min_severity="informational") -> list:
             "why": "; ".join(reasons[:3]) or "no findings in window",
             "next_action": "",
         })
+    _analyst_host_status(graph, rows)
     # risk_score encodes the tier band; raw intensity breaks display-integer ties
     # so 'who is #1 of the hosts showing 100' is always answered.
     rows.sort(key=lambda r: (-r["risk_score"], -r["risk_intensity"],
@@ -4054,6 +4055,27 @@ def risk_table(graph, *, window=None, min_severity="informational") -> list:
         else:
             r["next_action"] = "Low priority"
     return rows
+
+
+def _analyst_host_status(graph, rows) -> None:
+    """In place: the analyst's word on a host outranks its detections. Marked
+    compromised or isolated, a host is critical (80 + a fifth of its own score, so
+    two such hosts keep their order) whatever its findings say -- a host the analyst
+    knows is breached with one quiet detection sat at "medium" under hosts of routine
+    noise. Reimaged/clean takes the mark away, nothing more: its findings still count
+    (a rule may lower, never hide). The computed values stay on the row."""
+    hs = getattr(graph, "host_status_ids", None) or {}
+    for r in rows:
+        st = hs.get(r.get("client_id"))
+        if not st:
+            continue
+        r["analyst_status"] = st
+        if st in ("compromised", "isolated"):
+            r["computed_severity"], r["computed_score"] = r["severity"], r["risk_score"]
+            r["severity"] = "critical"
+            r["risk_score"] = max(r["risk_score"], 80 + min(19, r["risk_score"] // 5))
+            r["reasons"] = [f"Analyst: marked {st}"] + list(r.get("reasons") or [])
+            r["why"] = "; ".join(r["reasons"][:3])
 
 
 def risk_table_md(graph, *, window=None, min_severity="informational") -> str:

@@ -2161,7 +2161,10 @@ def chat(case_id):
     finally:
         with _LIVE_LOCK:
             (_ASKING.get(case_id) or {}).pop(key, None)
-    return jsonify({"case_id": case_id, "answer": ans, "thread": thread})
+    from services.fusion import actions
+    # The cards this answer proposed (services/fusion/actions.py): applied only on the analyst's Apply.
+    return jsonify({"case_id": case_id, "answer": ans, "thread": thread,
+                    "actions": actions.turn_proposals()})
 
 
 def _chat_payload(case_id, det):
@@ -2231,6 +2234,71 @@ def metrics(case_id):
         return jsonify({"error": "case not found"}), 404
     return jsonify({"case_id": case_id, "token_ab": d.get("token_ab") or {},
                     "llm_enabled": _llm_enabled()})
+
+
+@case_bp.route("/api/cases/<case_id>/actions", methods=["GET"])
+def case_actions(case_id):
+    """The case's actions: what the chat proposed (pending), and what was applied,
+    rejected or undone, newest last. ?status=pending&thread=<user> narrow it."""
+    from services.fusion import actions
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    acts = actions.list_actions(det, status=request.args.get("status") or None,
+                                thread=request.args.get("thread") or None)
+    return jsonify({"case_id": case_id, "actions": acts, "total": len(acts)})
+
+
+def _action_rights(det, act):
+    """Your own chat's actions; the case owner and Admins may decide a colleague's."""
+    me, may_ask, may_take_over = _chat_rights(det)
+    return may_ask and ((act or {}).get("for_user") == me or may_take_over), me
+
+
+@case_bp.route("/api/cases/<case_id>/actions/<action_id>/decide", methods=["POST"])
+def decide_case_action(case_id, action_id):
+    """{decision: apply|reject}: the analyst's answer to a proposed action."""
+    from services.fusion import actions
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    act = actions.get_action(det, action_id)
+    if not act:
+        return jsonify({"error": "no such action"}), 404
+    ok, me = _action_rights(det, act)
+    if not ok:
+        return jsonify({"error": "only the analyst it was proposed to, the case owner or an Admin can decide it"}), 403
+    store.TRIAGE_FUSE_IN_BACKGROUND.on = True     # a verdict answers once saved; re-fuse after
+    try:
+        res = actions.decide(case_id, action_id, (request.get_json(silent=True) or {}).get("decision"), user=me)
+    except actions.ActionError as e:
+        return jsonify({"error": str(e)}), 409
+    finally:
+        store.TRIAGE_FUSE_IN_BACKGROUND.on = False
+    return jsonify({"case_id": case_id, "action": res})
+
+
+@case_bp.route("/api/cases/<case_id>/actions/<action_id>/undo", methods=["POST"])
+def undo_case_action(case_id, action_id):
+    """Put back what an applied action changed."""
+    from services.fusion import actions
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    act = actions.get_action(det, action_id)
+    if not act:
+        return jsonify({"error": "no such action"}), 404
+    ok, me = _action_rights(det, act)
+    if not ok:
+        return jsonify({"error": "only the analyst who applied it, the case owner or an Admin can undo it"}), 403
+    store.TRIAGE_FUSE_IN_BACKGROUND.on = True
+    try:
+        res = actions.undo(case_id, action_id, user=me)
+    except actions.ActionError as e:
+        return jsonify({"error": str(e)}), 409
+    finally:
+        store.TRIAGE_FUSE_IN_BACKGROUND.on = False
+    return jsonify({"case_id": case_id, "action": res})
 
 
 @case_bp.route("/api/cases/<case_id>/disposition", methods=["POST"])

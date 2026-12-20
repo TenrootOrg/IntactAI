@@ -33,8 +33,13 @@ class Saved(unittest.TestCase):
              mock.patch.object(store, "log_case_event"), \
              mock.patch.object(store, "fuse_case") as fuse:
             res = store.set_host_status("c1", asset, status)
-        fuse.assert_not_called()                                   # a label: no re-fuse
-        return res, (merge.call_args.args[1] if merge.called else None)
+        fuse.assert_not_called()                                   # no re-fuse
+        writes = [c.args[1] for c in merge.call_args_list]
+        status = next((w for w in writes if "host_status" in w), None)
+        if status is not None:
+            # risk and the stories read the status (fusion/actions.py): the report is behind
+            self.assertIn({"report_dirty": True}, writes)
+        return res, status
 
     def test_set_and_clear(self):
         _, patch = self.run_it(A, "Isolated")

@@ -196,6 +196,10 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
             continue
         users = {_user(a) for a in r.get("accounts") or []} - {""}
         (comp if r.get("verdict") == "compromised" else cleared).update(set(r.get("accounts") or []) | users)
+    # A host the analyst marked compromised (or isolated) is evidence like a compromised
+    # person: its steps weigh more and link to each other (store.view_graph sets it).
+    comp |= {h for h, s in (getattr(graph, "host_status_ids", None) or {}).items()
+             if s in ("compromised", "isolated")}
     allf = render._case_findings(graph)
     norm = render._title_normaliser(graph)
     bg = render.background(graph, allf)
@@ -379,7 +383,8 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                 r["host_days"] = max(r["host_days"], nd)
             else:
                 r["cadence_days"] = max(r["cadence_days"], len(days_of[(host, rule, None)]))
-        comp_hit = bool(ents & comp) and not routine
+        on_comp = (ents | set(host.split(","))) & comp
+        comp_hit = bool(on_comp) and not routine
         if comp_hit:
             b += COMPROMISED_BONUS
         # The decision model answers {"label", "p"}: p is ITS label's confidence, so a
@@ -402,7 +407,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                       "t": _hour(start)[2], "t_end": _hour(fs[-1].ts)[2],
                       "hours": {_hour(f.ts)[0] for f in fs} - {None},
                       "tactic": render._phase(worst), "users": sorted(users - {""}),
-                      "links": set(rare_here) | (ents & comp if comp_hit else set()), "people": users & people,
+                      "links": set(rare_here) | (on_comp if comp_hit else set()), "people": users & people,
                       "odd": sorted(odd),
                       "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or comp_hit,
                       "confirmed": confirmed, "spread": spread, "attack": attack,
@@ -921,8 +926,8 @@ def for_case(graph, *, mode, estimates=None, identity_verdicts=None, disposition
     builds it more than once); store.case_stories caches across requests."""
     import json as _json
     key = (len(render._case_findings(graph)), mode,
-           _json.dumps([identity_verdicts, dispositions, validations, sorted((estimates or {}).items())],
-                       sort_keys=True, default=str))
+           _json.dumps([identity_verdicts, dispositions, validations, sorted((estimates or {}).items()),
+                        getattr(graph, "host_status_ids", None)], sort_keys=True, default=str))
     c = getattr(graph, "_story_cache", None)
     if c and c[0] == key:
         return c[1]

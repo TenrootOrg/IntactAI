@@ -71,8 +71,11 @@ eval('async ' + grab('_followRefusion'));
 eval('async ' + grab('_refusionOutlived'));
 for (const f of ['doRefusion', 'regenReport', 'stopReportGenPoll', 'pollReportGen',
                  'renderChat', 'reattachPendingTurn', 'ask', 'drawMsgs',
-                 '_chatThread', '_chatAdopt', '_chatDrawTabs', '_chatStartPoll'])
+                 '_chatThread', '_chatAdopt', '_chatDrawTabs', '_chatStartPoll',
+                 '_actCards', '_actCard', '_actState', '_actCanWrite', 'loadActs'])
   eval((f === 'doRefusion' ? 'async ' : '') + grab(f));
+// the chat's action cards (case_actions_cards.js tests them)
+let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
 
 (async () => {
   let fail = 0;
