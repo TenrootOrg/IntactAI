@@ -32,9 +32,9 @@ COMPROMISED = ("compromised", "isolated")
 _PENDING, _APPLIED, _REJECTED, _UNDONE = "pending", "applied", "rejected", "undone"
 # What cannot be put back (each one's revert says why): the card offers no Undo for them.
 NO_UNDO = frozenset({"run_collection", "run_hunt", "collect_artifact", "refusion", "rescan_llm",
-                     "regenerate_report", "mark_seen", "delete_scope"})
+                     "regenerate_report", "mark_seen", "delete_scope", "containment_collect_memory"})
 # Collections and hunts: their card says so (the UI's badge).
-COLLECTS = frozenset({"run_collection", "run_hunt", "collect_artifact"})
+COLLECTS = frozenset({"run_collection", "run_hunt", "collect_artifact", "containment_collect_memory"})
 
 
 class ActionError(ValueError):
@@ -493,7 +493,7 @@ SIGNATURES = {
 # Each area module (actions_case, actions_timeline, actions_identity, rawdata) exports
 # ACTIONS / SIGNATURES (same contract as above) and READ_TOOLS {name: (fn(case_id,
 # args) -> dict, description)}. Merged lazily: they import this module's helpers.
-_AREA_MODULES = ("actions_case", "actions_timeline", "actions_identity", "rawdata")
+_AREA_MODULES = ("actions_case", "actions_timeline", "actions_identity", "rawdata", "containment", "data_gaps")
 _REG = {}
 
 
@@ -608,7 +608,14 @@ def propose(case_id, name, args, *, user="system", thread=None, why="", origin="
         # Over the cap, rejected/undone cards go first: dropping an applied one loses its Undo.
         while len(acts) > ACTIONS_CAP:
             old = next((i for i, x in enumerate(acts) if x.get("status") in (_REJECTED, _UNDONE)), 0)
-            acts.pop(old)
+            gone = acts.pop(old)
+            # what the analyst refused autopilot must outlive the card, or the next run
+            # applies it again (autopilot._touched; review 2026-12-20)
+            if gone.get("origin") == "autopilot" and gone.get("status") in (_REJECTED, _UNDONE):
+                ga = gone.get("args") or {}
+                bl = details.setdefault("autopilot_blocked", {"findings": [], "hosts": []})
+                bl["findings"] = list(dict.fromkeys(bl.get("findings", []) + list(ga.get("finding_ids") or [])))[-5000:]
+                bl["hosts"] = list(dict.fromkeys(bl.get("hosts", []) + [h for h in (ga.get("host"),) if h]))[-2000:]
         details["case_actions"] = acts
     st._ws().mutate_run_details(case_id, _m)
     st.log_case_event(case_id, "Action · proposed", "info", f"{act['title']} ({act['origin']}) — awaiting the analyst")
@@ -684,6 +691,12 @@ def _changed_since(name, d, args):
     if name == "set_verdict":
         now = _tl_status(d, args["finding_id"])
         return now if now != args["status"] else None
+    if name == "set_verdict_many":
+        # changed rows are skipped by the undo itself (actions_timeline._revert_many);
+        # refuse only when none is left to put back
+        moved = [f for f in args.get("finding_ids") or [] if _tl_status(d, f) != args["status"]]
+        return f"{len(moved)} of {len(args.get('finding_ids') or [])} re-decided" \
+            if moved and len(moved) == len(args.get("finding_ids") or []) else None
     if name == "set_identity_verdict":
         prev = _store()._identity_verdict_for(d.get("identity_verdicts") or [], args["accounts"])
         now = (prev or {}).get("verdict", "") if isinstance(prev, dict) else (prev or "")
@@ -731,8 +744,18 @@ MAX_PROPOSALS_PER_TURN = 3
 _TURN = contextvars.ContextVar("case_action_turn", default=None)
 
 
-def begin_turn(user, thread) -> None:
-    _TURN.set({"user": user, "thread": thread, "proposed": []})
+# The lead agent covers a whole case in one answer: a likely chain is one card per host
+# plus its verdicts, which 3 cut to two cards on a six-host chain (KESTREL, 2026-12-20).
+MAX_LEAD_PROPOSALS = 8
+
+
+def begin_turn(user, thread, cap=None) -> None:
+    _TURN.set({"user": user, "thread": thread, "proposed": [], "cap": int(cap or MAX_PROPOSALS_PER_TURN)})
+
+
+def turn_cap() -> int:
+    t = _TURN.get()
+    return (t or {}).get("cap") or MAX_PROPOSALS_PER_TURN
 
 
 def turn_proposals() -> list:
@@ -746,8 +769,9 @@ def propose_from_chat(case_id, args) -> dict:
     t = _TURN.get()
     if not t:
         return {"error": "changes can only be proposed in the case chat"}
-    if len(t["proposed"]) >= MAX_PROPOSALS_PER_TURN:
-        return {"error": f"at most {MAX_PROPOSALS_PER_TURN} proposals per answer"}
+    cap = t.get("cap") or MAX_PROPOSALS_PER_TURN
+    if len(t["proposed"]) >= cap:
+        return {"error": f"at most {cap} proposals per answer"}
     a = args if isinstance(args, dict) else {}
     sigs = registry()[1]
     if str(a.get("action") or "") not in sigs:   # set_disposition is the verdict detector's, not the model's
@@ -787,6 +811,12 @@ def chat_prompt() -> str:
                "timesketch_query searches the case's timeline the same way. If the data is not there, "
                "propose collect_artifact: one existing artifact with parameters on the hosts that matter.\n"
                if "raw_query" in reads else "")
+            + ("MISSING PIECES: missing_data lists the evidence the case lacks -- what the system can "
+               "collect itself (propose those as collect_artifact) and what only the organisation holds "
+               "(mail, firewall, proxy, VPN, identity provider, cloud audit...): give the analyst those "
+               "request lines to send, exactly as returned. containment_plan says what to contain, in "
+               "what order. stories is the attack chains: start there on a large case.\n"
+               if "missing_data" in reads else "")
             + "To collect more evidence: blueprints({}) lists what can be collected (and how many of its "
             "artifacts reach the case); propose run_collection for case hosts or run_hunt to search the "
             "fleet -- only when the analyst asks, or the question needs data the case does not have, "

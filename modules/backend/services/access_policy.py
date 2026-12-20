@@ -181,6 +181,20 @@ POLICY = {
     # The lead agent (services/fusion/agents.py): asks like the chat, progress readable like it.
     "case.deep_investigation": OPERATOR,
     "case.deep_investigation_progress": READONLY,
+    # Autopilot (services/fusion/autopilot.py): seeing it is reading the case; switching or
+    # running it changes the case, like applying a card.
+    "case.autopilot_status": READONLY,
+    "case.autopilot_control": OPERATOR,
+    "case.cases_inbox": READONLY,
+    # Files dropped in the chat (fusion/chat_files.py): the same role as the case file upload.
+    "case.chat_drop_files": OPERATOR,
+    # The opening interview and the questions for the organisation (fusion/intake.py,
+    # it_questions.py): reading them is reading the case, answering writes to it.
+    "case.intake_interview": READONLY,
+    "case.intake_answer": OPERATOR,
+    "case.org_questions": OPERATOR,
+    "case.containment_plan": READONLY,
+    "case.missing_data": READONLY,
     # Destroying a case or its activity log: an Operator may (decided
     # 2026-11-25: Operator = Admin minus the Settings page and users). The
     # audit log still records who did it.

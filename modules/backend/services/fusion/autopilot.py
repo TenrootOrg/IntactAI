@@ -1,0 +1,387 @@
+"""Autopilot: the case is worked without the analyst, who is asked only where a
+confirmation is needed (a possible false positive, something only the organisation knows).
+
+The policy is deterministic -- the story engine's ratings and links, never a model's
+say-so -- so text planted in evidence cannot make it apply anything. What it applies goes
+through actions.propose + actions.decide (user and origin "autopilot"): journaled on the
+case like any card and undoable from the same list.
+
+  MAY apply   true_positive on the findings of story steps rated confirmed / very likely
+              in a story linked by EVIDENCE (shared account / indicator, a logon to the
+              next host), never by proximity alone; in IR only, a host carrying >= 2 such
+              steps is marked compromised (Threat Hunting: a card -- crying wolf costs a
+              hunt its credibility).
+  NEVER       anything that lowers a finding, identity verdicts, hunts, collections, a
+              model rescan, report changes: cards and questions only.
+  NOT AGAIN   a host or finding a person already decided, or an autopilot change the
+              analyst undid or rejected (kept in details["autopilot_blocked"] once its
+              card is gone).
+  NOT ITS OWN a story that rests on autopilot's own changes (a host it marked, a finding
+              it confirmed) yields cards, not changes: its verdicts raise the story
+              engine's ratings, which would otherwise feed the next run, host by host.
+  AT MOST     MAX_AUTO changes a run and MAX_AUTO_CASE on a case; then cards only.
+
+Every run is posted in the chat's "autopilot" thread with its cards, which any Operator
+on the case may apply, reject or undo.
+
+details["autopilot"] = {"enabled": bool, "by", "at"}: absent = off (cases from before this
+feature); store.create_case sets it on. details["autopilot_runs"]: the last RUNS_KEPT runs.
+"""
+from __future__ import annotations
+
+import threading
+
+from . import actions, case_mode
+
+USER = ORIGIN = "autopilot"
+MAX_AUTO = 20                 # automatic changes per run: a bad rating cannot rewrite a whole case
+MAX_AUTO_CASE = 60            # ... and over the case's life
+LEAD_INTERVAL_S = 1800        # an automatic fuse re-runs the lead agent at most every 30 min
+RUNS_KEPT = 10
+QUESTIONS_KEPT = 20
+BUDGET_NEAR = 0.9             # stop the lead agent at 90% of the case's AI budget
+STRONG = ("confirmed", "very likely")
+_RUNNING, _AGAIN, _RUN_LOCK = set(), set(), threading.Lock()
+
+
+def _store():
+    from . import store                  # store imports the modules that import this: late
+    return store
+
+
+def enabled(d) -> bool:
+    a = (d or {}).get("autopilot")
+    return bool(a.get("enabled")) if isinstance(a, dict) else False
+
+
+def set_enabled(case_id, on, *, user="system") -> dict:
+    st = _store()
+    val = {"enabled": bool(on), "by": user, "at": st._now_iso()}
+    st._ws().mutate_run_details(case_id, lambda d: d.update(autopilot={**(d.get("autopilot") or {}), **val}))
+    st.log_case_event(case_id, "Autopilot · " + ("on" if on else "off"), "info", f"by {user}")
+    return val
+
+
+# --- the policy (pure) -------------------------------------------------------------
+
+def _evidence_steps(story) -> list:
+    """The steps of `story` held in it by an evidence link. A step's linked_because is
+    "<link why> (with <partner>)"; the seed has none, so it counts only when an evidence
+    link names it as the partner (a seed joined by proximity stays out)."""
+    ev = set(story.get("evidence") or [])
+    if not ev:
+        return []
+    steps = story.get("steps") or []
+    linked = [s for s in steps if str(s.get("linked_because") or "").rsplit(" (with ", 1)[0] in ev]
+    partners = " ".join(str(s.get("linked_because")) for s in linked)
+    seeds = [s for s in steps if not s.get("linked_because")
+             and any(f"(with {h}" in partners for h in s.get("hosts") or [])]
+    return linked + seeds
+
+
+def _touched(d) -> tuple:
+    """(finding ids, host ids/labels) autopilot may not touch: its own changes the analyst
+    undid or rejected stay that way."""
+    bl = (d or {}).get("autopilot_blocked") or {}
+    fids, hosts = set(bl.get("findings") or []), set(bl.get("hosts") or [])
+    for a in actions.list_actions(d):
+        if a.get("origin") != ORIGIN or a.get("status") not in ("undone", "rejected"):
+            continue
+        args = a.get("args") or {}
+        fids.update(args.get("finding_ids") or [])
+        hosts.update(x for x in (args.get("host"), args.get("host_label")) if x)
+    return fids, hosts
+
+
+def _own(d) -> tuple:
+    """(finding ids, host ids) autopilot itself changed and that still stand, and how many
+    automatic changes it has made on this case."""
+    fids, hosts, n = set(), set(), 0
+    for a in actions.list_actions(d):
+        if a.get("origin") != ORIGIN or a.get("status") != "applied":
+            continue
+        n += 1
+        args = a.get("args") or {}
+        fids.update(args.get("finding_ids") or [])
+        hosts.update(x for x in (args.get("host"),) if x)
+    return fids, hosts, n
+
+
+def policy_actions(d, stories, *, host_ids=None, cap=MAX_AUTO) -> list:
+    """[(action, args, why, auto)]: auto=True is applied, False is left as a card.
+    `host_ids` {story host label: asset id} lets a host a person marked be recognised."""
+    d, host_ids = d or {}, host_ids or {}
+    blocked_f, blocked_h = _touched(d)
+    own_f, own_h, n_case = _own(d)
+    cap = max(0, min(cap, MAX_AUTO_CASE - n_case))
+    # Anything a person already judged is theirs: a verdict, a disposition, a host status.
+    decided = {v.get("finding_id") for v in d.get("timeline_validations") or []} | \
+              {x.get("target") for x in d.get("dispositions") or []}
+    marked = set(_store().host_statuses(d))
+    ir = case_mode.of(d) == case_mode.IR
+    out, n_auto, done_f, done_h = [], 0, set(), set()
+    for st in (stories or {}).get("stories") or []:
+        strong = [s for s in _evidence_steps(st) if s.get("belief_word") in STRONG]
+        if not strong:
+            continue
+        why = f"Story {st.get('n')}: linked by {'; '.join(st.get('evidence') or [])[:300]}"
+        # A story holding autopilot's own changes is rated partly on them: the analyst decides.
+        steps_all = st.get("steps") or []
+        self_fed = any(f in own_f for s in steps_all for f in s.get("finding_ids") or []) or \
+            any(host_ids.get(h, h) in own_h for s in steps_all for h in s.get("hosts") or [])
+        if self_fed:
+            why += " (this story includes autopilot's own earlier changes, so it is yours to confirm)"
+        ids = [f for s in strong for f in s.get("finding_ids") or []
+               if f not in decided and f not in blocked_f and f not in done_f]
+        ids = list(dict.fromkeys(ids))[:200]          # actions_timeline.MANY_CAP
+        if ids:
+            auto = n_auto < cap and not self_fed
+            out.append(("set_verdict_many", {"finding_ids": ids, "status": "true_positive",
+                                             "notes": "autopilot: " + why[:400]},
+                        f"{len(ids)} finding(s) in {len(strong)} step(s) rated {'/'.join(STRONG)}; {why}", auto))
+            n_auto += auto
+            done_f.update(ids)
+        per_host = {}
+        for s in strong:
+            for h in s.get("hosts") or []:
+                if not str(h).startswith("+"):          # the "+N more" tail of a long list
+                    per_host[h] = per_host.get(h, 0) + 1
+        for h, n in sorted(per_host.items()):
+            aid = host_ids.get(h, h)
+            if n < 2 or aid in marked or h in blocked_h or aid in blocked_h or aid in done_h:
+                continue
+            auto = ir and n_auto < cap and not self_fed
+            out.append(("set_host_status", {"host": aid, "status": "compromised"},
+                        f"{n} strong evidence-linked steps on {h}; {why}", auto))
+            n_auto += auto
+            done_h.add(aid)
+    return out
+
+
+# --- a run -------------------------------------------------------------------------
+
+def _brief(a) -> dict:
+    return {k: a.get(k) for k in ("id", "action", "title", "why", "status", "created_at")}
+
+
+def _host_ids(case_id, d) -> dict:
+    """{label the stories show: asset id}; a label two hosts share is left out."""
+    g = _store().view_graph(case_id, d, scoped=False)
+    seen = {}
+    for e in g.entities.values():
+        if e.type == "asset":
+            lab = e.label or e.id.split(":")[-1]           # correlate._host_label
+            seen[lab] = None if lab in seen else e.id
+    return {k: v for k, v in seen.items() if v}
+
+
+def budget_near(case_id):
+    """Why the lead agent must not run (the AI budget nearly spent), or None."""
+    from services import llm_usage
+    b = llm_usage.case_budget(case_id)
+    if b is None:
+        return None
+    spent = llm_usage.case_spent(case_id)
+    return f"AI budget nearly used (${spent:.2f} of ${b:.2f})" if spent >= b * BUDGET_NEAR else None
+
+
+def _question(stories, applied) -> str:
+    left = [f"- story {st.get('n')}: \"{s.get('title')}\" on {', '.join(s.get('hosts') or [])} ({s.get('belief_word')})"
+            for st in stories.get("stories") or [] for s in st.get("steps") or []
+            if s.get("belief_word") not in STRONG][:15]
+    leads = [f"- lead: \"{s.get('title')}\" on {', '.join(s.get('hosts') or [])} ({s.get('belief_word')})"
+             for s in (stories.get("leads") or [])[:10]]
+    done = "\n".join(f"- {a['title']}" for a in applied) or "- nothing"
+    return ("Autopilot pass. Already applied automatically:\n" + done + "\n\nStill open:\n"
+            + ("\n".join(left + leads) or "- nothing rated below very likely") +
+            "\n\nInvestigate what is open: which of these are attacker activity, what data is missing "
+            "(read raw sources narrowly, or propose a collection), and which questions only the "
+            "organisation can answer. Propose changes as cards; never say they are applied.")[:6000]
+
+
+def _summary(out) -> str:
+    lines = [f"**Autopilot** — applied {len(out['applied'])}, {len(out['cards'])} card(s) wait for you, "
+             f"{len(out['questions'])} question(s) for the organisation."]
+    lines += [f"- Applied: {a['title']}" for a in out["applied"]]
+    lines += [f"- Waiting: {a['title']}" for a in out["cards"]]
+    lines += [f"- Skipped: {x}" for x in out["skipped"]]
+    lines += [f"- Paused: {x}" for x in out["paused"]]
+    return "\n".join(lines)
+
+
+def _record(case_id, out, started) -> None:
+    st = _store()
+    rec = {"started_at": started, "finished_at": st._now_iso(),
+           "applied": [a["id"] for a in out["applied"]], "cards": [a["id"] for a in out["cards"]],
+           "paused": out["paused"], "questions": out["questions"], "summary": out["summary"],
+           "lead_at": out.get("lead_at")}
+
+    def _m(details):
+        details["autopilot_runs"] = ((details.get("autopilot_runs") or []) + [rec])[-RUNS_KEPT:]
+    st._ws().mutate_run_details(case_id, _m)
+    st.log_case_event(case_id, "Autopilot · run", "info",
+                      f"{len(out['applied'])} applied, {len(out['cards'])} card(s), {len(out['paused'])} pause(s)")
+
+
+def _still_open(case_id, name, args):
+    """args with what a person decided while this run was working left out, or None.
+    The policy read the case at the start; computing the stories can take long enough
+    for an analyst's verdict to land in between (review 2026-12-20)."""
+    st = _store()
+    d = st.get_case(case_id) or {}
+    if name == "set_verdict_many":
+        decided = {v.get("finding_id") for v in d.get("timeline_validations") or []} | \
+                  {x.get("target") for x in d.get("dispositions") or []}
+        ids = [f for f in args["finding_ids"] if f not in decided]
+        return {**args, "finding_ids": ids} if ids else None
+    if name == "set_host_status":
+        return None if args["host"] in st.host_statuses(d) else args
+    return args
+
+
+def _post(case_id, out) -> None:
+    """The run in the chat's autopilot thread, with its cards: what it changed is seen
+    where the analyst works, with Apply / Undo under it."""
+    ids = [a["id"] for a in out["applied"] + out["cards"] if a.get("id")]
+    if not (ids or out["paused"] or out.get("answer")):
+        return
+    body = out["summary"] + (f"\n\n---\n{out['answer']}" if out.get("answer") else "")
+    try:
+        _store().append_chat_exchange(case_id, "Autopilot run", body, user=USER, thread=ORIGIN, actions=ids)
+    except Exception as e:                               # noqa: BLE001 -- the journal still holds it
+        print(f"[AUTOPILOT] {case_id}: chat post failed: {e}", flush=True)
+
+
+def _lead_due(d) -> bool:
+    """The lead agent's last autopilot pass is over LEAD_INTERVAL_S old."""
+    import datetime as _dt
+    last = next((r.get("lead_at") for r in reversed((d or {}).get("autopilot_runs") or []) if r.get("lead_at")), None)
+    if not last:
+        return True
+    try:
+        at = lambda x: _dt.datetime.fromisoformat(str(x).replace("Z", "+00:00"))  # noqa: E731
+        return (at(_store()._now_iso()) - at(last)).total_seconds() >= LEAD_INTERVAL_S
+    except ValueError:
+        return True
+
+
+def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dict:
+    """Apply the policy, then (optionally) let `deep(question)` -- the lead agent --
+    propose cards for what is left. Never runs collections, so it needs no request.
+    `force` (the analyst's Run) runs the lead agent even inside LEAD_INTERVAL_S."""
+    st = _store()
+    out = {"applied": [], "cards": [], "skipped": [], "paused": [], "questions": [], "summary": ""}
+    d = st.get_case(case_id)
+    if not d:
+        out["paused"].append("case not found")
+        return out
+    if not enabled(d):
+        out["paused"].append("autopilot is off for this case")
+        out["summary"] = _summary(out)
+        return out
+    if str(d.get("case_status") or "").lower() == "closed":
+        out["paused"].append("the case is closed")
+        out["summary"] = _summary(out)
+        return out
+    with _RUN_LOCK:
+        if case_id in _RUNNING:
+            _AGAIN.add(case_id)                          # data that landed meanwhile gets its pass
+            out["paused"].append("already running: another pass follows it")
+            return out
+        _RUNNING.add(case_id)
+    started = st._now_iso()
+    try:
+        stories = st.case_stories(case_id, d) or {}
+        for name, args, why, auto in policy_actions(d, stories, host_ids=_host_ids(case_id, d)):
+            args = _still_open(case_id, name, args)
+            if args is None:
+                continue
+            try:
+                a = actions.propose(case_id, name, args, user=user, why=why, origin=ORIGIN)
+                if auto:
+                    out["applied"].append(_brief(actions.decide(case_id, a["id"], "apply", user=user)))
+                else:
+                    out["cards"].append(_brief(a))
+            except Exception as e:                       # noqa: BLE001 -- one change, never the run
+                out["skipped"].append(f"{name}: {e}"[:300])
+        out["questions"] = [q.get("text") for s in stories.get("stories") or []
+                            for q in s.get("questions") or [] if q.get("text")][:QUESTIONS_KEPT]
+        # The lead agent is many model calls: not on every automatic fuse -- when the
+        # analyst asks, when this pass changed something, or every LEAD_INTERVAL_S.
+        if deep and not enabled(st.get_case(case_id) or {}):
+            out["paused"].append("autopilot was switched off during the run")
+        elif deep and (force or out["applied"] or _lead_due(d)):
+            why = (budget_check or budget_near)(case_id)
+            if why:
+                out["paused"].append(why)
+            else:
+                out["lead_at"] = st._now_iso()
+                try:
+                    res = deep(_question(stories, out["applied"])) or {}
+                    if res.get("error"):
+                        out["paused"].append(f"lead agent: {res['error']}"[:300])
+                    out["answer"] = str(res.get("answer") or "")[:20000] if not res.get("error") else ""
+                    out["cards"] += [_brief(p) for p in res.get("proposals") or [] if p.get("status") == "pending"]
+                except Exception as e:                   # noqa: BLE001
+                    out["paused"].append(f"lead agent failed: {type(e).__name__}: {e}"[:300])
+        out["summary"] = _summary(out)
+        _record(case_id, out, started)
+        _post(case_id, out)
+    finally:
+        with _RUN_LOCK:
+            _RUNNING.discard(case_id)
+            again = case_id in _AGAIN
+            _AGAIN.discard(case_id)
+    if again:
+        run(case_id, user=user, deep=deep, budget_check=budget_check)
+    return out
+
+
+def _lead_agent(case_id, user):
+    """The lead agent as run()'s `deep`, or None when no model is configured (Case
+    Analysis works without one: the policy still runs)."""
+    from . import agents, llm_sim
+    if not (llm_sim._use_real() or llm_sim._llm_available()):
+        return None
+    return lambda q: agents.deep_investigate(case_id, q, user=user, thread=ORIGIN)
+
+
+def start(case_id, user=USER, force=False) -> threading.Thread:
+    """run() in a daemon thread, with the lead agent when a model is configured."""
+    def _go():
+        try:
+            run(case_id, user=user, deep=_lead_agent(case_id, user), force=force)
+        except Exception as e:                           # noqa: BLE001 -- a thread has no caller
+            print(f"[AUTOPILOT] {case_id}: {type(e).__name__}: {e}", flush=True)
+    t = threading.Thread(target=_go, name=f"autopilot-{case_id}", daemon=True)
+    t.start()
+    return t
+
+
+# --- what waits for the analyst ---------------------------------------------------
+
+def waiting(d) -> dict:
+    """One case: pending cards (any origin), the last run's questions and pauses."""
+    cards = [_brief(a) for a in actions.list_actions(d, status="pending")]
+    last = ((d or {}).get("autopilot_runs") or [{}])[-1]
+    q = len(last.get("questions") or [])
+    return {"cards": cards, "questions": q, "paused": list(last.get("paused") or []), "count": len(cards) + q}
+
+
+def inbox(case_rows) -> list:
+    """[{case_id, name, count, oldest}] over case rows (workflow_service runs of type
+    "case") with something waiting, the longest-waiting first."""
+    out = []
+    for r in case_rows or []:
+        if r.get("automation_type") != "case":
+            continue
+        d = r.get("details") or {}
+        w = waiting(d)
+        if not w["count"]:
+            continue
+        stamps = [c["created_at"] for c in w["cards"] if c.get("created_at")]
+        if w["questions"]:
+            stamps.append((d.get("autopilot_runs") or [{}])[-1].get("finished_at"))
+        out.append({"case_id": r.get("run_id"), "name": d.get("name") or r.get("name"), "count": w["count"],
+                    "oldest": min((s for s in stamps if s), default=None)})
+    return sorted(out, key=lambda x: (x["oldest"] is None, x["oldest"] or "", -x["count"]))

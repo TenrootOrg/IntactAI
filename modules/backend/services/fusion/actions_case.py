@@ -536,7 +536,51 @@ def case_log(case_id, args) -> dict:
         for e in log[-n:] if isinstance(e, dict)]}
 
 
+def stories(case_id, args) -> dict:
+    """The attacker stories (story.py) as the Analysis tab shows them, compact: on a case of
+    tens of thousands of findings these chains are where an investigation starts -- a
+    search for a word cannot find what links the steps (a shared account, a new host)."""
+    st = _a._store()
+    d = st.get_case(case_id)
+    if not d:
+        raise ActionError("case not found")
+    sp = st.case_stories(case_id, d) or {}
+    n = max(1, min(int(args.get("max_steps") or 12), 25))
+
+    def step(x):
+        return {k: x.get(k) for k in ("start", "hosts", "title", "severity", "tactic", "belief_word",
+                                      "accounts", "rare", "new", "odd_hours_for", "linked_because",
+                                      "confirmed_by_you")} | {"finding_ids": (x.get("finding_ids") or [])[:5]}
+    out = [{"story": s.get("n"), "strength": s.get("strength"), "confidence": s.get("confidence"),
+            "hosts": s.get("hosts"), "tactics": s.get("tactics"), "start": s.get("start"), "end": s.get("end"),
+            "evidence": (s.get("evidence") or [])[:8], "weakest": s.get("weakest"),
+            "stands_out": (s.get("stands_out") or [])[:5], "questions": (s.get("questions") or [])[:5],
+            "steps": [step(x) for x in (s.get("steps") or [])[:n]], "steps_total": len(s.get("steps") or [])}
+           for s in (sp.get("stories") or [])[:3]]
+    return {"mode": sp.get("mode"), "stories": out,
+            "leads": [step(x) for x in (sp.get("leads") or [])[:10]], "leads_total": sp.get("leads_total"),
+            "set_aside_as_routine": len(sp.get("routine_rules") or [])}
+
+
+def risk(case_id, args) -> dict:
+    """The Risk tab's host ranking with the reasons that drive each score, top N."""
+    from . import render
+    st = _a._store()
+    d = st.get_case(case_id)
+    if not d:
+        raise ActionError("case not found")
+    rows = render.risk_table(st.view_graph(case_id, d), window=st.view_window(d),
+                             min_severity=d.get("min_severity") or "informational")
+    n = max(1, min(int(args.get("limit") or 15), 50))
+    return {"hosts": [{k: r.get(k) for k in ("host", "risk_score", "severity", "finding_count", "by_severity",
+                                              "reasons", "analyst_status")} for r in rows[:n]],
+            "total_hosts": len(rows)}
+
+
 READ_TOOLS = {
+    "stories": (stories, '{"max_steps":12} -> the attacker stories: the most believable chains of steps '
+                         '(host, rule, time, accounts, why linked) and the strongest leads -- START HERE on a big case'),
+    "risk": (risk, '{"limit":15} -> hosts ranked by risk, with the reasons behind each score'),
     "case_info": (case_info, '{} -> name, status, owner, mode, window, severity floor, hosts hidden, counts'),
     "report_history": (report_history, '{} -> the reports kept for the case (id, created, scope), newest first, max 20'),
     "ai_cost": (ai_cost, '{} -> what the case\'s AI calls cost so far, and its budget'),

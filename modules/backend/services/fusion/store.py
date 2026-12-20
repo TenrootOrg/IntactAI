@@ -809,6 +809,11 @@ def create_case(name, *, time_window=None, initial_access=None,
                      # values. The UI checkbox defaults to match this.
                      "masking": {"enabled": True, "ner": True, "patterns": []},
                      "fusion_graph": {}, "report_md": "", "chat_messages": [],
+                     # Autopilot ON for a new investigation case (fusion/autopilot.py): it
+                     # applies only what the story engine backs, journaled and undoable.
+                     # A case made before the feature has no flag and stays off.
+                     **({} if (is_default or is_system) else
+                        {"autopilot": {"enabled": True, "by": created_by or "system", "at": _now_iso()}}),
                      # Kept on a restricted case's list whatever it is set to
                      # (services/case_access.set_access).
                      **({"created_by": created_by} if created_by else {})})
@@ -3647,21 +3652,54 @@ def _with_evidence(case_id, report, d) -> str:
         return report
 
 
-def it_questions_export(case_id) -> tuple:
+def it_questions_export(case_id, lang=None, refine=None) -> tuple:
     """(html, filename) of the questions page for IT (it_questions.py): the open story
-    steps, critical and high rows of the case as it is shown now. The export is noted
-    on the case, so an answered page can be traced back to it."""
-    from . import it_questions as itq, case_bundle
+    steps, critical and high rows, what the assistant proposes that only the organisation
+    can confirm, and the unexplained accounts on compromised hosts. The export is noted
+    on the case, so an answered page can be traced back to it. `lang` "he" gives a
+    right-to-left Hebrew page; its questions are reworded by the model (masked, like the
+    chat) when one is set up -- without one they stay English inside the Hebrew page."""
+    from . import it_questions as itq, case_bundle, intake
     d = get_case(case_id) or {}
     g = view_graph(case_id, d)
-    qs = itq.select(g, d, stories=case_stories(case_id, d))
-    page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=itq.select.total,
+    lang = intake.language(d, lang)
+    qs = itq.org_questions(case_id, d, g, stories=case_stories(case_id, d))
+    total = getattr(itq.org_questions, "total", len(qs))
+    # ... and the evidence only the organisation holds (data_gaps.py): "please export ...".
+    try:
+        from . import data_gaps
+        ask = data_gaps.as_org_questions(data_gaps.gaps(case_id, d, g, language=lang))
+        qs, total = itq._numbered(qs + ask), total + len(ask)
+    except Exception as e:                       # noqa: BLE001 -- the questions page without them
+        log_case_event(case_id, "Questions · data requests left out", "warning", f"{type(e).__name__}: {e}"[:200])
+    if refine if refine is not None else lang == "he":
+        qs = itq.refine_with_model(qs, lang, _masked_model_call(case_id, d, g))
+    page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=total, language=lang,
                                 product_version=case_bundle.display_version(), exported_by=_actor())
     _mutate_list_field(case_id, "it_question_exports", lambda cur: ([*(cur or []), rec])[-20:])
     log_case_event(case_id, f"Timeline · {len(qs)} question(s) exported for IT", "info",
                    f"export {rec['export_id']}")
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", d.get("name") or case_id).strip("_")[:60] or "case"
     return page, f"{name}-questions-for-IT.html"
+
+
+def _masked_model_call(case_id, d, g):
+    """call(system, user) -> text through the case's model, masked like the chat: real
+    names never leave unmasked (masking on by default). Raises when no model answers;
+    the callers keep their input then."""
+    from . import investigate, llm_sim
+    mask = investigate._mask_for_case(d, g, case_id)
+
+    # Generated prose carries names in plain words ("Ask pbeesly whether..."): masked
+    # strictly, like the chat's own text (review 2026-12-20). The reply comes back in
+    # the model's space; the caller parses it first and unmasks each string (call.unmask).
+    def call(system, user):
+        if not mask:
+            return llm_sim._real_llm(system, user, run_id=case_id, purpose="questions")
+        return llm_sim._real_llm(llm_sim._MASK_IDENTITY_LEGEND + system, llm_sim._mask_human(user, mask),
+                                 run_id=case_id, purpose="questions")
+    call.unmask = (lambda t: llm_sim._revert_mask(t, mask)) if mask else (lambda t: t)
+    return call
 
 
 def it_questions_import(case_id, page, *, apply=True) -> dict:
@@ -3679,7 +3717,8 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
     if rec is None:
         raise ValueError("this questions page was not exported from this case")
     current = {f.id: f.watermark() for f in view_graph(case_id, d).findings}
-    p = itq.plan(meta, d, case_id, allowed=set(rec.get("finding_ids") or []), current=current)
+    p = itq.plan(meta, d, case_id, allowed=set(rec.get("finding_ids") or []), current=current,
+                 kinds=rec.get("kinds"))
     who = str(meta.get("answered_by") or "")[:80]
     out = {"answered": p["answered"], "unanswered": p["unknown"], "rows": len(p["items"]),
            "kept_yours": len(p["skipped"]), "changed_since": len(p["changed"]), "answered_by": who,
@@ -3693,6 +3732,12 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
         log_case_event(case_id, f"Timeline · {out['answered']} IT answer(s) imported from {who or 'IT'}", "info",
                        "; ".join(notes)[:2000] or f"{out['rows']} row(s) updated")
         out["result"] = {k: res.get(k) for k in ("busy", "warning") if res.get(k)}
+    # Written answers (a text question, a comment by a Yes/No) are the organisation's
+    # account: kept as reported notes the chat, report and lead agent read (intake.py).
+    out["notes"] = len(p.get("notes") or [])
+    if apply and p.get("notes"):
+        from . import intake
+        intake.save_org_answers(case_id, p["notes"], who)
     return out
 
 
@@ -6867,7 +6912,8 @@ def validate_timeline(case_id, finding_id, status, notes="") -> dict:
     return {"finding_id": finding_id, "status": status}
 
 
-def validate_timeline_many(case_id, finding_ids, status, notes="", *, fuse=True, quiet=False) -> dict:
+def validate_timeline_many(case_id, finding_ids, status, notes="", *, fuse=True, quiet=False,
+                           ack=True, by=None) -> dict:
     """One verdict on several rows at once — a cross-host group's header. Each row
     still gets its OWN record with its OWN watermark (a verdict belongs to one
     host's activity), but the change is one write and at most ONE re-fuse: the
@@ -6920,7 +6966,7 @@ def validate_timeline_many(case_id, finding_ids, status, notes="", *, fuse=True,
             kept += [{"finding_id": i, "status": status, "notes": notes,
                       "watermark": wms.get(i), **who} for i in ids]
         return kept
-    who = _attrib()
+    who = _attrib(by)
 
     _mutate_list_field(case_id, "timeline_validations", _mutate)
     # Logged once SAVED (2026-10-21): written before the write, a failed save still
@@ -6933,8 +6979,10 @@ def validate_timeline_many(case_id, finding_ids, status, notes="", *, fuse=True,
 
     def _apply():
         # A verdict is a review: whatever the group shows as NEW for these rows is seen.
+        # (Not autopilot's: nobody has looked at them yet.)
         try:
-            ack_rows(case_id, ids, wms)
+            if ack:
+                ack_rows(case_id, ids, wms)
         except Exception as e:                                    # noqa: BLE001
             print(f"[FUSION] review mark skipped for {case_id}: {e}", flush=True)
 
@@ -7460,8 +7508,10 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
     thread = str(thread or user)
     if thread == EARLIER_CHAT:
         raise ValueError("the earlier chat is read-only — ask in your own chat")
-    from . import actions as _actions
+    from . import actions as _actions, language as _language
     _actions.begin_turn(user, thread)        # the changes this turn proposes (fusion/actions.py)
+    # The fixed replies below never reach a model: they follow the language the analyst typed.
+    _lang = _language.detect(question)
     asked_at = _now_iso()
     d = get_case(case_id)
     g = view_graph(case_id, d)
@@ -7507,18 +7557,14 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
                 # fuse, which does not mark it owed, and "queued" would be untrue.
                 with _FUSE_LOCKS_GUARD:
                     _FUSE_OWED.add(case_id)
-                return (f"Marked **{pending['label']}** as {pending['verdict']} "
-                        f"({pending['attribution']}) — saved. A fuse is already running, "
-                        f"so the re-fuse that applies it is queued to run when that one "
-                        f"finishes.")
-            return (f"Marked **{pending['label']}** as {pending['verdict']} "
-                    f"({pending['attribution']}). It is suppressed from active findings "
-                    f"and no longer drives host risk; the case was re-fused. "
-                    f"Say 'environment' to suppress it fleet-wide.")
+                return _language.text(_lang, "marked_busy", label=pending["label"], verdict=pending["verdict"],
+                                      attribution=pending["attribution"])
+            return _language.text(_lang, "marked", label=pending["label"], verdict=pending["verdict"],
+                                  attribution=pending["attribution"])
         if llm_sim.is_negative(question):
             log_case_event(case_id, "Chat · disposition declined", "info",
                            str(pending.get("label"))[:80])
-            return (f"Kept **{pending['label']}** as-is — nothing was changed.")
+            return _language.text(_lang, "kept", label=pending["label"])
         # anything else: the offer simply lapses, the question is answered normally
 
     from . import injection, decision_model as dm
@@ -7567,10 +7613,9 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
                     why=proposal.get("reason") or "", origin="chat"))
             except Exception as e:                    # noqa: BLE001 -- the typed offer still works
                 log_case_event(case_id, "Chat · card not made", "warning", f"{type(e).__name__}: {e}"[:200])
-            ans = (f"{ans}\n\n---\n_Did you mean to mark_ **{proposal['label']}** "
-                   f"_as {proposal['verdict']} ({proposal['attribution']})? "
-                   f"Apply it on the card below, or reply_ **confirm**_. Anything else — including_ "
-                   f"_'yes' — leaves the finding exactly as it is._")
+            ans = f"{ans}\n\n---\n" + _language.text(_lang, "offer", label=proposal["label"],
+                                                       verdict=proposal["verdict"],
+                                                       attribution=proposal["attribution"])
     except llm_sim.LLMUnavailable as e:
         # The model couldn't be reached (missing/outdated key, no connection,
         # timeout). Tell the operator EXACTLY why — never a canned pseudo-answer.

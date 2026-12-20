@@ -119,6 +119,10 @@
   .chatasking{font-size:12px;color:var(--muted);font-style:italic;margin:4px 2px}
   .whoat{font-size:11px;color:var(--muted);white-space:nowrap}
   .chatfs{font-size:11px;padding:3px 9px}
+  .chattools{display:flex;gap:6px;align-items:center;margin-right:auto;flex-wrap:wrap} .chattools button{font-size:11px;padding:3px 9px}
+  .apbadge{font-size:11px;color:var(--high);margin-left:2px} .chatdrop{outline:2px dashed var(--acc);outline-offset:-4px}
+  .intake{border:1px solid var(--acc);border-radius:8px;padding:10px 12px;margin:6px 0 10px;background:var(--panel)}
+  .intake textarea{width:100%;min-height:44px;margin:3px 0 8px;font-size:13px} .intake .iq{font-size:13px;margin-top:4px}
   /* full-screen chat — native Fullscreen API (Esc exits) + CSS fallback.
      chatwrap becomes a flex column filling the screen: header takes its height,
      .chat flexes to fill the rest, .msgs scrolls, .chatbar stays pinned. */
@@ -3493,15 +3497,22 @@ function renderChat(id){
   if(_chatCase!==id) _chatSel=null;                 // another case: start on My chat
   _chatCase=id;
   $('#tabc').innerHTML=`<div id="chatwrap">
-    <div class="chathead"><div class="chattabs" id="chattabs"></div><button data-needs="write" class="ghost chatfs" id="chatclear" onclick="clearChat('${id}')" title="Clear this conversation">Clear</button><button class="ghost chatfs" id="chatfsbtn" onclick="toggleChatFull()" title="Full screen (Esc to exit)">⛶ Full screen</button></div>
+    <div class="chathead"><div class="chattools">
+      <button class="ghost" data-needs="write" id="apbtn" onclick="apToggle('${id}')" title="Autopilot works the case by itself: it applies only what the attack stories back (true positives, hosts in incident response), journaled with Undo, and asks you where a confirmation is needed">Autopilot: …</button><span class="apbadge" id="apwait"></span>
+      <button class="ghost" onclick="chatPanel('${id}','containment')" title="What to contain, in what order and why: hosts, accounts, indicators">Containment</button>
+      <button class="ghost" onclick="chatPanel('${id}','missing')" title="Evidence that is missing: what the system can collect itself, and what to ask the organisation for">What's missing</button>
+      <button class="ghost" onclick="chatPanel('${id}','questions')" title="What only the organisation can answer, and the questionnaire to send them (English or Hebrew)">Questions</button>
+    </div><div class="chattabs" id="chattabs"></div><button data-needs="write" class="ghost chatfs" id="chatclear" onclick="clearChat('${id}')" title="Clear this conversation">Clear</button><button class="ghost chatfs" id="chatfsbtn" onclick="toggleChatFull()" title="Full screen (Esc to exit)">⛶ Full screen</button></div>
     <div id="chatro" class="chatro" style="display:none"></div>
     <div class="chat"><div class="msgs" id="msgs"></div><div id="chatasking" class="chatasking"></div>
-    <div class="chatbar" data-needs="write"><div class="qwrap"><input id="q" autocomplete="off" placeholder="ask anything about this case — risk, attack path, a host/account/IP, what to do next…"/><div id="qghost" aria-hidden="true"></div></div>
+    <div id="intakebox"></div>
+    <div class="chatbar" data-needs="write"><button class="ghost" id="attachbtn" title="Attach files: collections, log exports, notes, e-mails, screenshots -- each goes where it belongs" onclick="document.getElementById('chatfiles').click()">📎</button><input type="file" id="chatfiles" multiple style="display:none" onchange="chatSendFiles('${id}',this.files)"><div class="qwrap"><input id="q" dir="auto" autocomplete="off" placeholder="ask anything about this case — risk, attack path, a host/account/IP, what to do next…"/><div id="qghost" aria-hidden="true"></div></div>
     <button id="askbtn" onclick="ask('${id}')">Ask</button>
     <button id="deepbtn" class="ghost" data-needs="write" onclick="deepAsk('${id}')" title="The lead agent plans the investigation, sends helper agents to dig into the case and its raw data (one host, a time window, an IP or value), merges what they find and proposes changes as cards. Slower: several model calls.">Deep investigation</button>
     ${SHOW_INVESTIGATE ? `<button id="invbtn" class="ghost" onclick="investigateAsk('${id}')" title="Agentic deep-dive: the model looks up the RAW evidence to answer, grounding every claim (slower — a few model calls)">🔬 Investigate</button>` : ''}</div></div></div>`;
   $('#q').addEventListener('keydown',e=>{if(e.key==='Enter')ask(id);});
   _acInit(id);
+  _chatDropInit(id); apLoad(id); intakeLoad(id);
   // load the persisted conversation so it survives a page refresh
   $('#msgs').innerHTML='<i style="color:var(--muted)">loading…</i>';
   // A slow GET for the previous case must not land on the one now open.
@@ -3659,6 +3670,106 @@ function deepAsk(id){
     })
     .catch(e=>end('⚠️ The investigation did not start: '+e.message));
 }
+// --- files dropped in the chat (services/fusion/chat_files.py) ---------------------
+// Each file goes where it belongs (collection imported, log parsed as external data,
+// notes kept as the customer's account, anything else a case file); the server keeps the
+// drop and its summary in the chat. Files over 100 MB: the External data upload.
+function _chatDropInit(id){
+  const w=document.getElementById('chatwrap'); if(!w||w._drop) return; w._drop=1;
+  w.addEventListener('dragover',e=>{ e.preventDefault(); w.classList.add('chatdrop'); });
+  w.addEventListener('dragleave',e=>{ if(e.target===w) w.classList.remove('chatdrop'); });
+  w.addEventListener('drop',e=>{ e.preventDefault(); w.classList.remove('chatdrop');
+    if(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) chatSendFiles(id, e.dataTransfer.files); });
+}
+function chatSendFiles(id, files){
+  const list=[...(files||[])]; if(!list.length) return;
+  const big=list.filter(f=>f.size>100*1024*1024);
+  if(big.length){ toast('Over 100 MB: '+big.map(f=>f.name).join(', ')+' -- use External data → upload for those.'); }
+  const ok=list.filter(f=>f.size<=100*1024*1024); if(!ok.length) return;
+  const fd=new FormData(); ok.forEach(f=>fd.append('files',f,f.name));
+  const q=$('#q'); if(q && q.value.trim()){ fd.append('note',q.value.trim()); q.value=''; }
+  if(_chatSel && _chatSel!==_chatMe) fd.append('thread',_chatSel);
+  toast('Adding '+ok.length+' file(s) to the case…');
+  fetch('/api/cases/'+id+'/chat/files',{method:'POST',body:fd})
+    .then(r=>r.json().then(d=>{ if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d; }))
+    .then(d=>{ const bad=(d.files||[]).filter(x=>x.status==='failed');
+      toast(bad.length?bad.length+' file(s) not added -- see the chat':'Files added to the case.');
+      api('/api/cases/'+id+'/chat').then(x=>{ if(_chatCase===id) _chatAdopt(x,false); }); })
+    .catch(e=>toast('Files not added: '+e.message))
+    .finally(()=>{ const i=document.getElementById('chatfiles'); if(i) i.value=''; });
+}
+
+// --- autopilot (services/fusion/autopilot.py) ---------------------------------------
+let _apOn=null;
+function apLoad(id){
+  api('/api/cases/'+id+'/autopilot').then(d=>{
+    if(_chatCase!==id||!d||d.error) return;
+    _apOn=!!d.enabled;
+    const b=$('#apbtn'); if(b) b.textContent='Autopilot: '+(_apOn?'on':'off');
+    const w=$('#apwait'); if(w) w.textContent=d.count?(d.count+' waiting for you'):'';
+  }).catch(()=>{});
+}
+function apToggle(id){
+  const on=!_apOn;
+  if(on && !confirm('Turn autopilot on? It applies only what the attack stories back (journaled, with Undo) and asks you where a confirmation is needed.')) return;
+  fetch('/api/cases/'+id+'/autopilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(on?{enabled:true,run:true}:{enabled:false})})
+    .then(r=>r.json().then(d=>{ if(!r.ok&&r.status!==202) throw new Error(d.error||('HTTP '+r.status)); return d; }))
+    .then(()=>{ toast(on?'Autopilot on: it is working the case now.':'Autopilot off.'); apLoad(id); })
+    .catch(e=>toast('Autopilot not changed: '+e.message));
+}
+
+// --- deterministic panels: containment, missing data, questions for the organisation --
+function _chatLocal(md, links){ chatHist.push({role:'assistant',content:md,links:links||[]}); drawMsgs(); }
+function chatPanel(id, kind){
+  if(kind==='containment'){
+    api('/api/cases/'+id+'/containment').then(d=>_chatLocal(d.markdown||'Nothing to contain yet.')).catch(e=>toast(e.message));
+  } else if(kind==='missing'){
+    api('/api/cases/'+id+'/missing_data').then(d=>_chatLocal(d.markdown||'Nothing is missing that the case can tell.')).catch(e=>toast(e.message));
+  } else {
+    api('/api/cases/'+id+'/org_questions').then(d=>{
+      const qs=(d.questions||[]).map((q,i)=>`${i+1}. ${q.text}`+(q.why_it_matters?`\n   _${q.why_it_matters}_`:'')).join('\n');
+      const q0='/api/cases/'+encodeURIComponent(id)+'/timeline/questions?lang=';
+      _chatLocal((qs||'No open questions for the organisation.')+'\n\n---\nQuestionnaire to send (they fill it in and send it back; import it on the Timeline, or tell me the answers here):',
+                 [{href:q0+'en',label:'Questionnaire (English)'},{href:q0+'he',label:'שאלון (עברית)'}]);
+    }).catch(e=>toast(e.message));
+  }
+}
+
+// --- the opening interview (services/fusion/intake.py) ------------------------------
+function intakeLoad(id){
+  const box=$('#intakebox'); if(box) box.innerHTML='';
+  api('/api/cases/'+id+'/intake').then(d=>{
+    if(_chatCase!==id||!d||d.error||!d.pending) return;
+    const rtl=d.language==='he';
+    const qs=(d.questions||[]).map(q=>`<div class="iq">${esc(q.text)}</div><textarea dir="auto" data-q="${esc(q.id)}"></textarea>`).join('');
+    const b=$('#intakebox'); if(!b) return;
+    b.innerHTML=`<div class="intake" dir="${rtl?'rtl':'ltr'}"><div class="md">${mdToHtml(d.intro||'')}</div>${qs}
+      <div style="display:flex;gap:8px"><button data-needs="write" onclick="intakeSave('${jsa(id)}')">${rtl?'שמירה והתחלת חקירה':'Save and start the investigation'}</button>
+      <button class="ghost" data-needs="write" onclick="intakeSkip('${jsa(id)}')">${rtl?'דילוג':'Skip'}</button></div></div>`;
+  }).catch(()=>{});
+}
+function intakeSave(id){
+  const answers={}; document.querySelectorAll('#intakebox textarea').forEach(t=>{ if(t.value.trim()) answers[t.dataset.q]=t.value.trim(); });
+  if(!Object.keys(answers).length){ toast('Answer at least one question, or Skip.'); return; }
+  const he=!!document.querySelector('#intakebox .intake[dir="rtl"]');
+  fetch('/api/cases/'+id+'/intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({answers})})
+    .then(r=>r.json().then(d=>{ if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d; }))
+    .then(()=>{ $('#intakebox').innerHTML=''; toast('Saved. The investigation starts now.');
+      // Autopilot on: its run applies what the stories back AND runs the lead agent (its
+      // cards in the autopilot thread). Off: the lead agent in this chat. Never both: two
+      // lead agents doubled the cost and the cards (review 2026-12-20).
+      if(_apOn){ fetch('/api/cases/'+id+'/autopilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run:true})})
+                   .then(()=>{ apLoad(id); toast('Autopilot is investigating: its results come in the autopilot chat.'); }).catch(()=>{}); return; }
+      const q=$('#q'); if(q){ q.value=he?'חקור את התיק מקצה לקצה לפי מה שסיפרתי: מה קרה, אילו מחשבים וחשבונות מעורבים, ומה צריך לשאול את הארגון.'
+                                    :'Investigate this case end to end from what I told you: what happened, which hosts and accounts are involved, and what we must ask the organisation.';
+                         deepAsk(id); } })
+    .catch(e=>toast('Not saved: '+e.message));
+}
+function intakeSkip(id){
+  fetch('/api/cases/'+id+'/intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({skip:true})})
+    .then(()=>{ const b=$('#intakebox'); if(b) b.innerHTML=''; }).catch(()=>{});
+}
+
 function clearChat(id){
   const t=_chatThread(_chatSel)||{}, mine=_chatSel===_chatMe;
   if(!confirm(mine?'Clear your conversation?':`Clear ${t.label||_chatSel}'s conversation? It is gone for everyone.`))return;
@@ -3696,7 +3807,9 @@ function drawMsgs(keepScroll){const m=$('#msgs'); if(!m)return;
     const who=x.role==='user' && (x.author||x.ts) && _chatSel!==EARLIER_CHAT
       ? `<div class="chatwho">${esc(x.author||'')}${x.author&&x.ts?' · ':''}${x.ts?esc(_hhmm(x.ts)):''}${ro?` · <span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span>`:''}</div>`
       : (x.role==='user' && ro ? `<div class="chatwho"><span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span></div>` : '');
-    return `<div class="msg ${x.role==='user'?'u':'a md'}">${who}${x.role==='user'?escape(x.content):mdToHtml(x.content)}</div>`
+    // x.links: real links a local panel adds (mdToHtml has no link syntax); escaped here
+    const links=(x.links||[]).map(l=>`<a href="${esc(l.href)}" target="_blank" rel="noopener">${esc(l.label)}</a>`).join(' · ');
+    return `<div class="msg ${x.role==='user'?'u':'a md'}" dir="auto">${who}${x.role==='user'?escape(x.content):mdToHtml(x.content)}${links?`<div style="margin-top:6px">${links}</div>`:''}</div>`
       + (x.role==='user'?'':_actCards(x.actions));}).join('');
   m.scrollTop=(keepScroll && !atEnd) ? top : m.scrollHeight;}
 
@@ -3734,7 +3847,7 @@ function _actCard(a){
   const fu=_actFollow[a.id]||[];
   const follow=fu.length?`<div class="aw">Logged on to from this host after its first finding, not marked: <b>${fu.map(h=>esc(h.label)).join(', ')}</b>
      <span class="elink" data-needs="write" onclick="actAskAbout('${jsa(a.id)}')">Ask about them</span></div>`:'';
-  return `<div class="actcard" id="act-${esc(a.id)}"><div class="ah">${esc(a.title)}<span class="ab">${kind}</span></div>
+  return `<div class="actcard" id="act-${esc(a.id)}" dir="auto"><div class="ah">${esc(a.title)}<span class="ab">${kind}</span></div>
     <table>${rows}</table>${a.why?`<div class="aw">Why: ${esc(a.why)}</div>`:''}${follow}
     ${a.error&&a.status==='pending'?`<div class="aerr">Not applied: ${esc(a.error)}</div>`:''}
     <div class="abtn">${_actState(a)}</div></div>`;

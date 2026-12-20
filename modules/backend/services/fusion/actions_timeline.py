@@ -81,17 +81,26 @@ def _prep_many(case_id, d, g, a):
 
 
 def _apply_many(case_id, a):
-    return _a._store().validate_timeline_many(case_id, a["finding_ids"], a["status"], a.get("notes") or "")
+    # Autopilot's verdicts (notes "autopilot: ...") are not a person's review: they leave
+    # the NEW badges for the analyst and are signed "autopilot" (review 2026-12-20).
+    auto = str(a.get("notes") or "").startswith("autopilot:")
+    return _a._store().validate_timeline_many(case_id, a["finding_ids"], a["status"], a.get("notes") or "",
+                                             ack=not auto, by="autopilot" if auto else None)
 
 
 def _revert_many(case_id, a, undo):
     before = (undo or {}).get("before") or {}
     if not before:
         raise ActionError("the earlier verdicts were not recorded: set them on the Timeline")
+    # A row someone re-decided after Apply keeps that verdict: Undo puts back only the
+    # rows still at what this card set (review 2026-12-20: a later FP went back to pending).
+    st = _a._store()
+    d = st.get_case(case_id) or {}
+    items = [{"finding_id": f, "status": s} for f, s in before.items() if _a._tl_status(d, f) == a["status"]]
+    if not items:
+        raise ActionError("every one of those rows was re-decided since: change them on the Timeline")
     # The batch: one re-fuse for every previous verdict, not one per group.
-    return _a._store().validate_timeline_batch(
-        case_id, [{"finding_id": f, "status": s} for f, s in before.items()],
-        "undone from the chat's action list")
+    return st.validate_timeline_batch(case_id, items, "undone from the chat's action list")
 
 
 # --- "Mark seen" -------------------------------------------------------------------

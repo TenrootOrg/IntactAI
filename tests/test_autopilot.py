@@ -1,0 +1,207 @@
+"""Autopilot (services/fusion/autopilot.py): what the case may change by itself.
+
+Pinned here:
+  - only evidence-linked confirmed / very likely story steps get true_positive; a chain
+    held by proximity alone gets nothing;
+  - a host with >= 2 such steps is marked compromised in IR, only a card in Threat Hunting;
+  - a host or finding a person decided, or an autopilot change the analyst undid, is left alone;
+  - at most N automatic changes per run;
+  - run() applies through actions.propose + decide as "autopilot" (journaled, undoable),
+    with no Flask request, asks the lead agent about the rest, pauses on the AI budget,
+    and records the run on the case; waiting()/inbox() show what waits for the analyst.
+"""
+import os
+import sys
+import unittest
+from unittest import mock
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.path.dirname(_HERE)
+for _p in (_HERE, os.path.join(_ROOT, "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion import actions, autopilot  # noqa: E402
+from test_case_actions import FS, WS, FakeStore  # noqa: E402
+
+EV = "the same account jdoe on both hosts"
+
+
+def step(ids, host, word, why=""):
+    return {"finding_ids": ids, "hosts": [host], "belief_word": word, "title": f"Rule on {host}",
+            "linked_because": why}
+
+
+def chain(word="very likely", evidence=True):
+    """WS-12 seed -> FS-02 -> FS-02, linked by a shared account (or by proximity only)."""
+    link = EV if evidence else "same host within 3 days"
+    return {"stories": [{"n": 1, "evidence": [EV] if evidence else [],
+                         "steps": [step(["f0"], "WS-12", word),
+                                   step(["f1"], "FS-02", word, f"{link} (with WS-12 at 2026-01-01 10:00)"),
+                                   step(["f2"], "FS-02", word, f"{link} (with FS-02 at 2026-01-01 11:00)")],
+                         "questions": [{"kind": "finding", "text": "Is Rule 1 expected?"}]}],
+            "leads": []}
+
+
+HOSTS = {"WS-12": WS, "FS-02": FS}
+
+
+class Store(FakeStore):
+    def __init__(self):
+        super().__init__()
+        self.d["autopilot"] = {"enabled": True}
+        self.stories = chain()
+
+    def validate_timeline_many(self, cid, ids, status, notes="", **kw):
+        self.calls.append(("many", tuple(ids), status))
+        self.d["timeline_validations"] = [v for v in self.d.get("timeline_validations") or []
+                                          if v["finding_id"] not in ids] + \
+                                         [{"finding_id": f, "status": status} for f in ids]
+        return {"finding_ids": list(ids), "status": status}
+
+    def validate_timeline_batch(self, cid, items, notes=""):
+        drop = {i["finding_id"] for i in items}
+        self.d["timeline_validations"] = [v for v in self.d.get("timeline_validations") or []
+                                          if v["finding_id"] not in drop]
+        return {}
+
+    def case_stories(self, cid, d=None):
+        return self.stories
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.st = Store()
+        for mod in (actions, autopilot):
+            p = mock.patch.object(mod, "_store", return_value=self.st)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def policy(self, stories=None, **kw):
+        return autopilot.policy_actions(self.st.d, stories or chain(), host_ids=HOSTS, **kw)
+
+
+class Policy(Base):
+    def test_evidence_linked_very_likely_chain_gets_verdicts_and_ir_host(self):
+        out = self.policy()
+        self.assertEqual([(a, auto) for a, _x, _w, auto in out],
+                         [("set_verdict_many", True), ("set_host_status", True)])
+        self.assertEqual(out[0][1]["finding_ids"], ["f1", "f2", "f0"])   # the seed is named by a link
+        self.assertEqual(out[1][1], {"host": FS, "status": "compromised"})   # WS-12 has one step only
+
+    def test_threat_hunting_host_is_a_card(self):
+        self.st.d["case_mode"] = "threat_hunting"
+        out = self.policy()
+        self.assertEqual([(a, auto) for a, _x, _w, auto in out],
+                         [("set_verdict_many", True), ("set_host_status", False)])
+
+    def test_proximity_only_or_weak_chain_gets_nothing(self):
+        self.assertEqual(self.policy(chain(evidence=False)), [])
+        self.assertEqual(self.policy(chain(word="likely")), [])
+
+    def test_seed_joined_by_proximity_stays_out(self):
+        s = chain()
+        s["stories"][0]["steps"][1]["linked_because"] = "same host within 3 days (with WS-12 at 2026-01-01 10:00)"
+        self.assertEqual(self.policy(s)[0][1]["finding_ids"], ["f2"])
+
+    def test_already_marked_host_and_decided_finding_skipped(self):
+        self.st.d["host_status"] = {FS: "clean"}
+        self.st.d["timeline_validations"] = [{"finding_id": "f1", "status": "false_positive"}]
+        out = self.policy()
+        self.assertEqual([a for a, *_ in out], ["set_verdict_many"])
+        self.assertEqual(out[0][1]["finding_ids"], ["f2", "f0"])
+
+    def test_analyst_undone_autopilot_change_not_reapplied(self):
+        self.st.d["case_actions"] = [
+            {"id": "a1", "origin": "autopilot", "status": "undone", "action": "set_verdict_many",
+             "args": {"finding_ids": ["f1", "f2"]}},
+            {"id": "a2", "origin": "autopilot", "status": "undone", "action": "set_host_status",
+             "args": {"host": FS, "host_label": "FS-02", "status": "compromised"}}]
+        out = self.policy()
+        self.assertEqual([(a, x["finding_ids"]) for a, x, *_ in out], [("set_verdict_many", ["f0"])])
+
+    def test_cap(self):
+        # over the cap a change is left as a card for the analyst, never dropped silently
+        self.assertEqual([(a, auto) for a, _args, _why, auto in self.policy(cap=1)],
+                         [("set_verdict_many", True), ("set_host_status", False)])
+        self.assertEqual({auto for *_x, auto in self.policy(cap=0)}, {False})
+
+
+class Run(Base):
+    def test_applies_through_the_journal_as_autopilot_and_is_undoable(self):
+        asked = []
+        out = autopilot.run("c1", deep=lambda q: asked.append(q) or {"proposals": []},
+                            budget_check=lambda cid: None)
+        self.assertEqual(len(out["applied"]), 2)
+        self.assertIn(("many", ("f1", "f2", "f0"), "true_positive"), self.st.calls)
+        self.assertIn(("host", FS, "compromised"), self.st.calls)
+        acts = self.st.d["case_actions"]
+        self.assertEqual({(a["status"], a["origin"], a["decided_by"], a["proposed_by"]) for a in acts},
+                         {("applied", "autopilot", "autopilot", "autopilot")})
+        self.assertEqual(len(asked), 1)
+        self.assertIn("Already applied automatically", asked[0])
+        runs = self.st.d["autopilot_runs"]
+        self.assertEqual((len(runs), runs[-1]["questions"]), (1, ["Is Rule 1 expected?"]))
+        # the analyst undoes the verdicts: the next run leaves them alone
+        actions.undo("c1", acts[0]["id"], user="ana")
+        again = autopilot.run("c1")
+        self.assertEqual(again["applied"], [])
+
+    def test_outside_a_request_context(self):
+        # flask unimportable: neither autopilot nor actions.decide on these actions reaches for
+        # a request (only collections do, through actions._call_view)
+        with mock.patch.dict(sys.modules, {"flask": None}):
+            self.assertEqual(len(autopilot.run("c1")["applied"]), 2)
+
+    def test_lead_agent_cards_and_budget_pause(self):
+        deep = mock.Mock(return_value={"proposals": [{"id": "act:x", "title": "Collect X", "status": "pending"}]})
+        out = autopilot.run("c1", deep=deep, budget_check=lambda cid: None)
+        self.assertEqual([c["id"] for c in out["cards"]], ["act:x"])
+        deep.reset_mock()
+        out = autopilot.run("c1", deep=deep, force=True,   # the Run button: past the pacing
+                            budget_check=lambda cid: "AI budget nearly used ($9.00 of $10.00)")
+        deep.assert_not_called()
+        self.assertEqual(out["paused"], ["AI budget nearly used ($9.00 of $10.00)"])
+
+    def test_off_does_nothing(self):
+        self.st.d["autopilot"] = {"enabled": False}
+        out = autopilot.run("c1")
+        self.assertEqual((out["applied"], self.st.calls), ([], []))
+        self.assertIn("autopilot is off for this case", out["paused"])
+        del self.st.d["autopilot"]                      # a case from before the feature: off
+        self.assertFalse(autopilot.enabled(self.st.d))
+
+    def test_threat_hunting_leaves_the_host_as_a_card(self):
+        self.st.d["case_mode"] = "threat_hunting"
+        out = autopilot.run("c1")
+        self.assertEqual([a["action"] for a in out["applied"]], ["set_verdict_many"])
+        self.assertEqual([a["action"] for a in out["cards"]], ["set_host_status"])
+        self.assertNotIn(("host", FS, "compromised"), self.st.calls)
+
+    def test_budget_near(self):
+        from services import llm_usage
+        with mock.patch.object(llm_usage, "case_budget", return_value=10.0), \
+                mock.patch.object(llm_usage, "case_spent", return_value=9.5):
+            self.assertIn("$9.50 of $10.00", autopilot.budget_near("c1"))
+        with mock.patch.object(llm_usage, "case_budget", return_value=None):
+            self.assertIsNone(autopilot.budget_near("c1"))
+
+
+class Inbox(Base):
+    def test_waiting_and_inbox(self):
+        self.st.d["case_mode"] = "threat_hunting"
+        autopilot.run("c1")
+        w = autopilot.waiting(self.st.d)
+        self.assertEqual((len(w["cards"]), w["questions"], w["count"]), (1, 1, 2))
+        rows = [{"run_id": "c1", "automation_type": "case", "details": self.st.d},
+                {"run_id": "c2", "automation_type": "case",
+                 "details": {"name": "older", "case_actions": [
+                     {"id": "a", "status": "pending", "created_at": "2026-01-01T00:00:00Z"}]}},
+                {"run_id": "c3", "automation_type": "case", "details": {"name": "quiet"}},
+                {"run_id": "r9", "automation_type": "velociraptor_collection", "details": self.st.d}]
+        self.assertEqual([(x["case_id"], x["count"]) for x in autopilot.inbox(rows)], [("c2", 1), ("c1", 2)])
+
+
+if __name__ == "__main__":
+    unittest.main()

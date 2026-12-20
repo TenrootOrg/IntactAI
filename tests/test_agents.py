@@ -300,7 +300,7 @@ class TestProgress(Base):
         rec = agents.get_progress(self.ws.details, ids[-1])
         self.assertEqual(rec["status"], "done")
         self.assertEqual(rec["answer"], "answer")
-        self.assertEqual(rec["helpers"], [{"goal": "g", "status": "done", "steps": 1}])
+        self.assertEqual(rec["helpers"], [{"goal": "g", "role": "", "status": "done", "steps": 1}])
         self.assertTrue(rec["started_at"] and rec["updated_at"])
         self.assertIsNone(agents.get_progress(self.ws.details, ids[0]))
 

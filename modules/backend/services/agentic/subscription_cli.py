@@ -32,6 +32,7 @@ Three deliberate design choices:
 
 import glob
 import hashlib
+import contextvars
 import json
 import os
 import re
@@ -75,6 +76,11 @@ PROVIDERS = {
     },
 }
 
+
+# Extra `codex exec` arguments for the calls made in this context: a deep-investigation
+# helper sets its case-tool MCP server here (fusion/agent_mcp.py) around one call, so the
+# CLI runs its own agent loop over the case tools while every other call stays plain.
+EXTRA_ARGS = contextvars.ContextVar("intact_cli_extra_args", default=())
 
 _INSTALL_TIMEOUT = 300
 _LOGIN_URL_TIMEOUT = 60
@@ -1123,7 +1129,7 @@ def run_prompt(provider, prompt, system_prompt=None, model=None, timeout=None) -
     # is what we want (report prompts reach hundreds of KB and would risk ARG_MAX
     # on the command line). Passing "-" would be taken as a literal prompt.
     args = ["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only",
-            "-o", out_file]
+            "-o", out_file] + list(EXTRA_ARGS.get())
     if model:
         args += ["-m", str(model)]
 

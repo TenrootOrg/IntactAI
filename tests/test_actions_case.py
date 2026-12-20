@@ -345,6 +345,29 @@ class ReadTools(Base):
         self.assertLessEqual(len(log["entries"][0]["detail"]), 302)
         self.assertEqual(len(ac.READ_TOOLS["case_log"][0](CID, {"n": "x"})["entries"]), 20)
 
+    def test_stories_and_risk_are_compact(self):
+        step = {"start": "t", "hosts": ["WS-12"], "title": "Rule", "severity": "high", "tactic": "Execution",
+                "belief_word": "likely", "accounts": ["corp\\jdoe"], "rare": [], "new": [], "odd_hours_for": [],
+                "linked_because": "shares corp\\jdoe", "confirmed_by_you": False,
+                "finding_ids": [f"f{i}" for i in range(30)], "zoom": {"huge": "x" * 5000}}
+        sp = {"mode": "threat_hunting", "leads": [step] * 40, "leads_total": 40, "routine_rules": [{}] * 7,
+              "stories": [{"n": i, "strength": "likely", "hosts": ["WS-12"], "steps": [step] * 30,
+                           "evidence": ["e"] * 20} for i in range(1, 6)]}
+        self.st.case_stories = lambda cid, d: sp
+        out = ac.READ_TOOLS["stories"][0](CID, {})
+        self.assertEqual(len(out["stories"]), 3, "the three strongest chains")
+        self.assertEqual((len(out["stories"][0]["steps"]), out["stories"][0]["steps_total"]), (12, 30))
+        self.assertEqual(len(out["stories"][0]["steps"][0]["finding_ids"]), 5)
+        self.assertNotIn("zoom", out["stories"][0]["steps"][0], "page-only fields stay out")
+        self.assertEqual((len(out["leads"]), out["set_aside_as_routine"]), (10, 7))
+        rows = [{"host": f"H{i}", "risk_score": 100 - i, "severity": "high", "finding_count": 1, "by_severity": {},
+                 "reasons": ["r"], "analyst_status": None, "modules": ["x"]} for i in range(60)]
+        with mock.patch("services.fusion.render.risk_table", return_value=rows):
+            self.st.view_window = lambda d: None
+            r = ac.READ_TOOLS["risk"][0](CID, {"limit": 999})
+        self.assertEqual((len(r["hosts"]), r["total_hosts"]), (50, 60))
+        self.assertNotIn("modules", r["hosts"][0])
+
     def test_report_history_and_cost(self):
         self.st.d["report_history"] = [{"id": f"{i:012x}", "at": f"2026-12-{i + 1:02d}T00:00:00Z", "kind": "ai"}
                                        for i in range(25)]

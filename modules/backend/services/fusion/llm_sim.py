@@ -3881,7 +3881,8 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
             payload = _with_decoded(payload)
             turns = "".join(f"{m.get('role')}: {m.get('content')}\n" for m in (history or []))
             user = f"{json.dumps(payload)}\n\n{turns}Q: {question}"
-            system = CHAT_SYSTEM_PROMPT
+            from . import language as _language
+            system = CHAT_SYSTEM_PROMPT + _language.instruction()   # the model answers in the analyst's language
             if master_prompt:
                 # The case's Steering, as the report applies it: chat answering about
                 # "the backup host noise" the analyst told the report to ignore read

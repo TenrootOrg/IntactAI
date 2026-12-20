@@ -126,5 +126,65 @@ class Page(unittest.TestCase):
         subprocess.run([node, "-e", "new Function(process.argv[1])", js], check=True)
 
 
+class Languages(unittest.TestCase):
+    """2026-12-20: the same page in Hebrew (right-to-left, its own words translated, the
+    case data as it is), and written answers that import as notes, never as verdicts."""
+
+    def setUp(self):
+        self.c = Case(2)
+        self.f = self.c.hit("Encoded PowerShell", "asset:h1", T0)
+        self.qs = itq.select(self.c.g, {})
+
+    def test_english_is_the_page_it_was(self):
+        page, _ = itq.export_html("case_1", "Case", self.qs)
+        self.assertIn('<html lang="en"><head>', page)
+        self.assertNotIn('dir="rtl"', page)
+        for s in ("Questions for IT", "Yes, this was expected", "No, nobody here did this", "Save answers",
+                  "question(s) · prepared", "Saved — send the downloaded file back."):
+            self.assertIn(s, page)
+
+    def test_hebrew_is_rtl_translated_and_parses_back(self):
+        page, rec = itq.export_html("case_1", "Case <b>", self.qs, language="he")
+        self.assertIn('<html lang="he" dir="rtl">', page)
+        for s in ("שאלות לצוות ה-IT", "כן, זה היה צפוי", "שמירת התשובות", "נשמר — שלחו בחזרה את הקובץ שהורד."):
+            self.assertIn(s, page)
+        for s in ("Save answers", "Yes, this was expected", "Your name:"):
+            self.assertNotIn(s, page)
+        self.assertIn(self.qs[0]["question"], page)          # case data is left as it is
+        self.assertNotIn("Case <b>", page)                   # and still escaped
+        self.assertIn("direction:ltr", page)                 # command lines read left to right
+        p = itq.plan(itq.parse(answered(page, {self.qs[0]["id"]: {"answer": "no"}})), {}, "case_1",
+                     allowed=set(rec["finding_ids"]))
+        self.assertEqual(p["items"], [{"finding_id": self.f, "status": "true_positive", "title": self.qs[0]["title"]}])
+        node = shutil.which("node")
+        if node:
+            js = re.findall(r"<script>(.*?)</script>", page, re.S)[0]
+            subprocess.run([node, "-e", "new Function(process.argv[1])", js], check=True)
+
+    def test_free_text_answers_import_as_notes_not_verdicts(self):
+        qs = [dict(self.qs[0], answer_kind="text", question="Who runs PowerShell jobs on H1?")]
+        page, rec = itq.export_html("case_1", "Case", qs)
+        self.assertNotIn('type="radio"', page)               # a text box, no Yes / No
+        self.assertIn('placeholder="Your answer"', page)
+        meta = itq.parse(answered(page, {qs[0]["id"]: {"answer": "yes", "note": "Moshe, the IT admin"}}))
+        p = itq.plan(meta, {}, "case_1", allowed=set(rec["finding_ids"]))
+        self.assertEqual(p["items"], [])                     # a forged "yes" on a text question is no verdict
+        self.assertEqual(p["notes"], [{"question_id": qs[0]["id"], "question": "Who runs PowerShell jobs on H1?",
+                                       "finding_ids": [self.f], "answer": "", "note": "Moshe, the IT admin"}])
+        self.assertEqual((p["answered"], p["unknown"]), (1, 0))
+        p = itq.plan(itq.parse(answered(page, {qs[0]["id"]: {"answer": "", "note": ""}})), {}, "case_1",
+                     allowed=set(rec["finding_ids"]))
+        self.assertEqual((p["notes"], p["answered"]), ([], 0))
+
+    def test_a_comment_beside_yes_no_is_a_note_and_the_verdict_stands(self):
+        page, rec = itq.export_html("case_1", "Case", self.qs)
+        meta = itq.parse(answered(page, {self.qs[0]["id"]: {"answer": "yes", "note": "patch night"}}))
+        meta["questions"][0]["finding_ids"].append("f-not-exported")
+        p = itq.plan(meta, {}, "case_1", allowed=set(rec["finding_ids"]))
+        self.assertEqual([i["status"] for i in p["items"]], ["known"])
+        self.assertEqual(p["notes"][0]["note"], "patch night")
+        self.assertEqual(p["notes"][0]["finding_ids"], [self.f])     # the file cannot name other rows here either
+
+
 if __name__ == "__main__":
     unittest.main()

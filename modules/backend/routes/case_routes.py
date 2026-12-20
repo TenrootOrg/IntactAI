@@ -1217,6 +1217,145 @@ def deep_investigation_progress(case_id, run_id):
             else (jsonify({"case_id": case_id, "run_id": run_id, "status": "starting"}), 200))
 
 
+@case_bp.route("/api/cases/<case_id>/chat/files", methods=["POST"])
+def chat_drop_files(case_id):
+    """multipart: files (repeated), note (optional: the message that came with them).
+    Each file goes where it belongs -- a collection imported, a log export parsed as
+    external data, notes kept as the customer's account, anything else a case file
+    (services/fusion/chat_files.py, every case_files.add check applies)."""
+    from services.fusion import chat_files as _chat_files
+    if not store.get_case(case_id):
+        return jsonify({"error": "case not found"}), 404
+    files = [f for f in request.files.getlist("files") if f and f.filename]
+    if not files:
+        return jsonify({"error": "no files"}), 400
+    me, may_ask, may_take_over = _chat_rights(store.get_case(case_id) or {})
+    thread = str(request.form.get("thread") or me)
+    # the chat route's own rule: your thread, or a colleague's for the owner / an Admin
+    if thread == store.EARLIER_CHAT or not may_ask or (thread != me and not may_take_over):
+        return jsonify({"error": "add files in your own chat"}), 403
+    note = request.form.get("note", "")
+    res = _chat_files.intake(case_id, files, user=me, note=note)
+    # Kept in the asker's chat like a turn: the drop and what was done with each file.
+    try:
+        names = ", ".join(f.filename for f in files[:10]) + (f" +{len(files) - 10}" if len(files) > 10 else "")
+        store.append_chat_exchange(case_id, f"📎 {names}" + (f"\n\n{note}" if note else ""),
+                                   res.get("summary") or "", user=me, thread=thread)
+    except Exception:                                       # noqa: BLE001 -- the files are in either way
+        pass
+    return jsonify(res)
+
+
+@case_bp.route("/api/cases/<case_id>/containment", methods=["GET"])
+def containment_plan(case_id):
+    """What to contain, in what order and why, per host, account and indicator
+    (services/fusion/containment.py; deterministic, no model)."""
+    from services.fusion import containment
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    return jsonify({"case_id": case_id, **containment.plan(case_id, det)})
+
+
+@case_bp.route("/api/cases/<case_id>/missing_data", methods=["GET"])
+def missing_data(case_id):
+    """What evidence is missing: what the system can collect itself, and what to ask the
+    organisation for, with exact windows and indicators (services/fusion/data_gaps.py)."""
+    from services.fusion import data_gaps
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    lang = "he" if request.args.get("lang") == "he" else "en"
+    return jsonify({"case_id": case_id, **data_gaps.gaps(case_id, det, language=lang)})
+
+
+@case_bp.route("/api/cases/<case_id>/intake", methods=["GET"])
+def intake_interview(case_id):
+    """The opening interview for the case (services/fusion/intake.py): what happened /
+    why hunt now, by case type, in English or Hebrew (?lang=he|en)."""
+    from services.fusion import intake
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    return jsonify({"case_id": case_id, **intake.interview(det, request.args.get("lang")),
+                    "pending": intake.is_pending(det), "state": det.get("intake")})
+
+
+@case_bp.route("/api/cases/<case_id>/intake", methods=["POST"])
+def intake_answer(case_id):
+    """{answers: {id: text} | "free text"} or {skip: true}. The answers become the case's
+    reported context (incident notes), read by the chat, the report and the lead agent."""
+    from services.fusion import intake
+    if not store.get_case(case_id):
+        return jsonify({"error": "case not found"}), 404
+    b = request.get_json(silent=True) or {}
+    res = intake.skip(case_id, _caller_name()) if b.get("skip") else \
+        intake.save_answers(case_id, b.get("answers"), _caller_name())
+    flask_g.case_logged = True
+    return jsonify({"case_id": case_id, **(res or {})}), (400 if (res or {}).get("error") else 200)
+
+
+@case_bp.route("/api/cases/<case_id>/org_questions", methods=["GET"])
+def org_questions(case_id):
+    """What only the organisation can answer, most decisive first (it_questions.py).
+    ?lang=he and ?refine=1 reword them through the case's masked model."""
+    from services.fusion import intake, it_questions as itq
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    g = store.view_graph(case_id, det)
+    qs = itq.org_questions(case_id, det, g, stories=store.case_stories(case_id, det))
+    lang = intake.language(det, request.args.get("lang"))
+    if request.args.get("refine") in ("1", "true"):
+        qs = itq.refine_with_model(qs, lang, store._masked_model_call(case_id, det, g))
+    return jsonify({"case_id": case_id, "language": lang, "questions": qs,
+                    "total": getattr(itq.org_questions, "total", len(qs))})
+
+
+@case_bp.route("/api/cases/<case_id>/autopilot", methods=["GET"])
+def autopilot_status(case_id):
+    """Autopilot (services/fusion/autopilot.py): on/off, its runs, and what waits for a person."""
+    from services.fusion import autopilot
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    return jsonify({"case_id": case_id, "enabled": autopilot.enabled(det),
+                    "runs": det.get("autopilot_runs") or [], **autopilot.waiting(det)})
+
+
+@case_bp.route("/api/cases/<case_id>/autopilot", methods=["POST"])
+def autopilot_control(case_id):
+    """{enabled: bool} switches it; {run: true} starts a run now (202)."""
+    from services.fusion import autopilot
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    b = request.get_json(silent=True) or {}
+    if "enabled" in b:
+        if not isinstance(b["enabled"], bool):
+            return jsonify({"error": "enabled must be true or false"}), 400
+        autopilot.set_enabled(case_id, b["enabled"], user=_caller_name())
+    if b.get("run"):
+        if not autopilot.enabled(store.get_case(case_id) or {}):
+            return jsonify({"error": "autopilot is off for this case"}), 409
+        autopilot.start(case_id, force=True)   # the analyst asked: the lead agent runs now
+        return jsonify({"case_id": case_id, "status": "started"}), 202
+    return jsonify({"case_id": case_id, "enabled": autopilot.enabled(store.get_case(case_id) or {})})
+
+
+@case_bp.route("/api/cases/inbox", methods=["GET"])
+def cases_inbox():
+    """What waits for a person across the cases the caller may see: cards, questions,
+    autopilot pauses -- longest waiting first."""
+    from services import case_access, workflow_service as ws
+    from services.fusion import autopilot
+    hidden = case_access.hidden_case_ids(case_access.caller_row(session))
+    # SQLite only, no orphan sweep (that one writes) and no Elasticsearch: cases live here
+    rows = [r for r in (ws.load_workflows() or [])
+            if r.get("automation_type") == "case" and (r.get("run_id") or r.get("id")) not in hidden]
+    return jsonify({"cases": autopilot.inbox(rows)})
+
+
 @case_bp.route("/api/cases/<case_id>/findings/<finding_id>/evidence", methods=["GET"])
 def finding_evidence(case_id, finding_id):
     """Drill from a finding to the RAW rows its evidence locators point at — the
@@ -1775,7 +1914,9 @@ def timeline_questions_export(case_id):
     """The questions page for IT: one self-contained HTML (it_questions.py)."""
     if not store.get_case(case_id):
         return jsonify({"error": "case not found"}), 404
-    page, name = store.it_questions_export(case_id)
+    refine = request.args.get("refine")
+    page, name = store.it_questions_export(case_id, lang=request.args.get("lang"),
+                                           refine=None if refine is None else refine in ("1", "true"))
     return Response(page, mimetype="text/html",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -2305,9 +2446,12 @@ def case_actions(case_id):
 
 
 def _action_rights(det, act):
-    """Your own chat's actions; the case owner and Admins may decide a colleague's."""
+    """Your own chat's actions; the case owner and Admins may decide a colleague's.
+    Autopilot's are nobody's own: any Operator on the case decides and undoes them,
+    or its changes could be seen and undone only by the owner (review 2026-12-20)."""
     me, may_ask, may_take_over = _chat_rights(det)
-    return may_ask and ((act or {}).get("for_user") == me or may_take_over), me
+    mine = (act or {}).get("for_user") in (me, "autopilot") or (act or {}).get("origin") == "autopilot"
+    return may_ask and (mine or may_take_over), me
 
 
 @case_bp.route("/api/cases/<case_id>/actions/<action_id>/decide", methods=["POST"])

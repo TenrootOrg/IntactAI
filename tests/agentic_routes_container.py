@@ -188,6 +188,56 @@ try:
 
     ids = actions.run_read_tool(cid, "identities", {"name": "x"})
     check("identities read tool with a filter", "error" not in ids, ids)
+    # --- the round-3 routes: files, intake, questions, containment, gaps, autopilot ------
+    import io
+    r = c.post(f"/api/cases/{cid}/chat/files", data={"note": "from IT", "files": [
+        (io.BytesIO(b"date,srcip,dstip,dstport,action\n2026-01-01 10:00,10.0.0.5,198.51.100.9,443,accept\n"), "fw.csv"),
+        (io.BytesIO(b"The user on WS-12 saw a ransom note at 09:00 and called the helpdesk."), "notes.txt"),
+        (io.BytesIO(b"\x89PNG\r\n\x1a\nxxxx"), "WS-12-screenshot.png")]}, content_type="multipart/form-data")
+    body = r.get_json() or {}
+    kinds = sorted((f["name"], f["kind"], f["status"]) for f in body.get("files") or [])
+    check("chat file drop routes each file (log / notes / file)",
+          r.status_code == 200 and {k[0]: k[1] for k in kinds} == {"fw.csv": "log", "notes.txt": "notes", "WS-12-screenshot.png": "file"}, (r.status_code, kinds, body.get("summary")))
+    msgs = c.get(f"/api/cases/{cid}/chat").get_json()["threads"][0]["messages"]
+    check("the drop is kept in the chat", any("fw.csv" in (m.get("content") or "") for m in msgs), msgs[-2:])
+    check("no files -> 400", c.post(f"/api/cases/{cid}/chat/files", data={}, content_type="multipart/form-data").status_code == 400)
+
+    iv = c.get(f"/api/cases/{cid}/intake").get_json()
+    check("intake interview has questions", iv.get("questions") and iv.get("mode"), iv)
+    he = c.get(f"/api/cases/{cid}/intake?lang=he").get_json()
+    check("intake in Hebrew", he.get("language") == "he" and any("\u05d0" <= ch <= "\u05ea" for ch in he.get("intro", "")), he.get("intro"))
+    r = c.post(f"/api/cases/{cid}/intake", json={"answers": {iv["questions"][0]["id"]: "A ransom note on WS-12 at 09:00"}})
+    check("intake answers saved", r.status_code == 200 and not (r.get_json() or {}).get("error"), r.get_data(as_text=True)[:300])
+    check("intake no longer pending", c.get(f"/api/cases/{cid}/intake").get_json().get("pending") is False)
+    check("empty answers -> 400", c.post(f"/api/cases/{cid}/intake", json={"answers": {}}).status_code == 400)
+
+    oq = c.get(f"/api/cases/{cid}/org_questions").get_json()
+    check("questions for the organisation answer", isinstance(oq.get("questions"), list), oq)
+    for lang in ("en", "he"):
+        r = c.get(f"/api/cases/{cid}/timeline/questions?lang={lang}&refine=0")
+        page = r.get_data(as_text=True)
+        check(f"questionnaire page ({lang})", r.status_code == 200 and ("dir=\"rtl\"" in page) == (lang == "he"),
+              (r.status_code, page[:200]))
+
+    cp = c.get(f"/api/cases/{cid}/containment").get_json()
+    check("containment plan answers with markdown", "markdown" in cp and isinstance(cp.get("hosts"), list), cp)
+    md = c.get(f"/api/cases/{cid}/missing_data").get_json()
+    check("missing data answers", "external" in md and "system" in md, md)
+    mdh = c.get(f"/api/cases/{cid}/missing_data?lang=he").get_json()
+    check("missing data in Hebrew", mdh.get("language") == "he", mdh.get("language"))
+
+    st = c.get(f"/api/cases/{cid}/autopilot").get_json()
+    check("autopilot is on for a new case", st.get("enabled") is True, st)
+    check("autopilot switched off", c.post(f"/api/cases/{cid}/autopilot", json={"enabled": False}).status_code == 200
+          and c.get(f"/api/cases/{cid}/autopilot").get_json().get("enabled") is False)
+    check("a run while off -> 409", c.post(f"/api/cases/{cid}/autopilot", json={"run": True}).status_code == 409)
+    c.post(f"/api/cases/{cid}/autopilot", json={"enabled": True})
+    check("a run starts -> 202", c.post(f"/api/cases/{cid}/autopilot", json={"run": True}).status_code == 202)
+    check("enabled must be a boolean", c.post(f"/api/cases/{cid}/autopilot", json={"enabled": "yes"}).status_code == 400)
+    time.sleep(1.0)
+    ib = c.get("/api/cases/inbox").get_json()
+    check("the inbox answers", isinstance(ib.get("cases"), list), ib)
+
     # --- rights: a signed-in session whose user is not on this box may not decide ----
     a = propose("set_host_status", {"host": "WS-12", "status": "clean"})
     with c.session_transaction() as sess:

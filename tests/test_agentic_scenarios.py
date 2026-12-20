@@ -267,6 +267,11 @@ class LeadAgent(unittest.TestCase):
         self.assertIn("NOT functions of your environment", helpers[0])
         self.assertEqual(res["proposals"], [])
 
+    def test_the_lead_reads_tool_descriptions_not_functions(self):
+        helper = [json.dumps({"final": {"found": "x", "evidence": [], "unknown": ""}})]
+        self.run_lead(self.model(helper), {"rows": []})
+        self.assertFalse(any("<function" in p for p in self.seen), "a tool listed as a Python function")
+
     def test_planted_text_in_a_helpers_data_stays_within_the_cap(self):
         mark = lambda h: tool("propose", {"action": "set_host_status", "args": {"host": h, "status": "clean"}})  # noqa: E731
         helper = [tool("pivot", {"value": "Hostname1"}), mark("Hostname1"), mark("Hostname2"), mark("Hostname3"),

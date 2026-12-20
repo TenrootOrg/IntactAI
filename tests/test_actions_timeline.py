@@ -80,7 +80,7 @@ class FakeStore:
         self.d["timeline_validations"] = keep + [{"finding_id": f, "status": s}
                                                  for f, s in items.items() if s != "pending"]
 
-    def validate_timeline_many(self, cid, ids, status, notes=""):
+    def validate_timeline_many(self, cid, ids, status, notes="", **kw):
         self.calls.append(("many", tuple(ids), status))
         self._set_verdicts({f: status for f in ids})
         return {"finding_ids": ids, "status": status}

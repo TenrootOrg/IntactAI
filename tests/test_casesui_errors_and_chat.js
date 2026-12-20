@@ -64,6 +64,8 @@ const EARLIER_CHAT = '__earlier__', esc = s => String(s), jsa = s => String(s), 
 const _hereSet = () => {}, _caseChangedTick = () => false;   // the version tick: case_chat_threads.js
 const SHOW_INVESTIGATE = false;
 const _acInit = () => {};   // the chat autocomplete: tests/case_chat_autocomplete.js
+// the chat's file drop, autopilot switch and opening interview: tests/chat_tools_ui.js
+const _chatDropInit = () => {}, apLoad = () => {}, intakeLoad = () => {};
 const loadAiCost = () => {};   // the header's AI spend: tests/case_ai_cost.js
 
 for (const f of ['_logRows', '_logMark']) eval('async ' + grab(f));
