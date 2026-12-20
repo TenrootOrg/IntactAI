@@ -45,6 +45,8 @@ class Select(unittest.TestCase):
         self.assertIn(crit, ids[3:5])
         self.assertNotIn(low, ids)
         self.assertNotIn("BG Service Path on H1", [q["title"] for q in qs])   # medium background
+        # each row question names the account behind it, so a "No" can propose it compromised
+        self.assertEqual(qs[0]["accounts"], ["account:corp\\intruder"])
 
     def test_decided_rows_are_not_asked_and_repeats_are_one_question(self):
         c = Case(3)

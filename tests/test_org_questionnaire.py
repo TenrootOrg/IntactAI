@@ -209,6 +209,15 @@ class Answers(unittest.TestCase):
         out = self.apply("threat_hunting", [{"finding_id": "f0", "status": "known"}])
         self.assertFalse(any("WS-12" in t and "clean" in t for t in out["cards"]), out["cards"])
 
+    def test_expected_does_not_clear_an_account_the_attack_used(self):
+        # KESTREL, 2026-12-20: row questions now carry their accounts; a "Yes" on a routine row
+        # must not propose "not compromised" for an account a true-positive row uses
+        self.st.d["timeline_validations"] = [{"finding_id": "f2", "status": "true_positive"}]
+        meta = {"questions": [{"id": "q1", "accounts": ["account:corp\\jdoe"], "question": "Expected?"}],
+                "answers": {"q1": {"answer": "yes"}}}
+        out = self.apply("threat_hunting", [], meta)
+        self.assertFalse(any("jdoe" in t for t in out["cards"]), out["cards"])
+
     def test_an_account_answer_is_a_card_for_the_person(self):
         meta = {"questions": [{"id": "q3", "accounts": ["account:corp\\jdoe"], "question": "Is jdoe's activity theirs?"}],
                 "answers": {"q3": {"answer": "no"}}}

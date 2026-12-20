@@ -161,6 +161,18 @@ class Lifecycle(Base):
         self.assertEqual(a["id"], b["id"])
         self.assertEqual(len(actions.list_actions(self.st.d, status="pending")), 1)
 
+    def test_autopilot_repeating_the_organisations_card_is_one_card(self):
+        # KESTREL, 2026-12-20: "Mark host LT-013 compromised" twice, from the answers and autopilot
+        a = actions.propose("c1", "set_host_status", {"host": "WS-12", "status": "compromised"},
+                            user="ana", origin="organisation")
+        b = actions.propose("c1", "set_host_status", {"host": "WS-12", "status": "compromised"},
+                            user="autopilot", origin="autopilot")
+        self.assertEqual(a["id"], b["id"])
+        # two analysts still keep their own
+        c = actions.propose("c1", "set_host_status", {"host": "FS-02", "status": "compromised"}, user="ana")
+        d = actions.propose("c1", "set_host_status", {"host": "FS-02", "status": "compromised"}, user="olga")
+        self.assertNotEqual(c["id"], d["id"])
+
     def test_a_failed_apply_goes_back_to_pending_with_the_reason(self):
         a = self.propose("set_verdict", {"finding_id": "f1", "status": "false_positive"})
         with mock.patch.object(self.st, "validate_timeline", side_effect=RuntimeError("db locked")):

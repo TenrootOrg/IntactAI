@@ -3778,6 +3778,15 @@ def _apply_org_answers(case_id, meta, p, who) -> dict:
         hosts_yes = {a for a in hosts_yes if render._host_label(g, a).lower() not in _in_story}
     except Exception:                                    # noqa: BLE001 -- no stories: the verdicts decide
         pass
+    _attack_accts = {e for f in g.findings if render.row_verdict(f, _tp) == "true_positive"
+                     for e in (f.entity_ids or []) if e.startswith("account:")}
+    try:
+        _story_accts = {str(a).lower() for st_ in (case_stories(case_id, _d).get("stories") or [])
+                        for step in st_.get("steps") or [] for a in step.get("accounts") or []}
+        _attack_accts |= {e for e, ent in g.entities.items() if e.startswith("account:")
+                          and str(ent.label or "").lower() in _story_accts}
+    except Exception:                                    # noqa: BLE001
+        pass
     for aid in sorted(hosts_yes):
         if status.get(aid) != "clean":
             card("set_host_status", {"host": aid, "status": "clean"},
@@ -3786,6 +3795,10 @@ def _apply_org_answers(case_id, meta, p, who) -> dict:
     for qid, a in (meta.get("answers") or {}).items():
         q, ans = qs.get(str(qid)) or {}, str((a or {}).get("answer") if isinstance(a, dict) else a).lower()
         accts = [x for x in q.get("accounts") or [] if isinstance(x, str) and x in g.entities]
+        if ans == "yes":
+            # like the hosts above: expected here is not "never compromised" for an account
+            # an attack row or story uses elsewhere
+            accts = [x for x in accts if x not in _attack_accts]
         if not accts or ans not in ("yes", "no"):
             continue
         for acc in accts[:5]:

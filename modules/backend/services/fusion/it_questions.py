@@ -250,6 +250,9 @@ _FACT_KEYS = (("program", ("proc_name", "original_name", "name", "source_name"))
 FACT_LABELS = {"detected": ("Detected as", "זוהה כ"), "program": ("Program", "תוכנה"), "path": ("File", "קובץ"),
                "command": ("Command", "פקודה"), "account": ("Account", "חשבון"),
                "hash": ("Hash (SHA-256)", "Hash (SHA-256)"), "service": ("Service / task", "שירות / משימה"), "does": ("What it does", "מה זה עושה"), "address": ("IP / domain", "כתובת IP / דומיין")}
+# The machine's own accounts: never "a person whose account was taken".
+_SYSTEM_ACCOUNT = re.compile(r"(?i)^(?:account:)?(?:system|local ?service|network ?service|anonymous logon|"
+                             r"dwm-\d+|umfd-\d+|font driver host.*|window manager.*)$|\$$")
 _RULE_NOISE = re.compile(r"^(?:SIGMA|YARA|Hayabusa|Chainsaw|THOR|Sigma)\s*:\s*|^T\d{4}(?:\.\d{3})?\s*[-:]\s*"
                          r"|^[A-Za-z][\w ]{1,24}:\s*(?=T\d{4})", re.I)   # "PowerShell: T1059.001-..."
 
@@ -466,6 +469,11 @@ def select(graph, d, *, stories=None, limit=MAX_QUESTIONS, lang="en") -> list:
                     "question": plain_question(first.title, user, host, _when(first.ts), lang, first.mitre,
                                                program=program_of(fx)),
                     "detection": detection_name(first.title), "techniques": list(first.mitre or [])[:3],
+                    # the people behind the rows: a "No" proposes them compromised (store.
+                    # _apply_org_answers). Only people questions carried them, so an answered
+                    # page never named an account on KESTREL (evaluation, 2026-12-20).
+                    "accounts": sorted({e for f in fs for e in (f.entity_ids or []) if e.startswith("account:")
+                                        and not _SYSTEM_ACCOUNT.search(e.rsplit("\\", 1)[-1])})[:5],
                     "command": cmd, "dual_use": g["dual"],
                     "meaning": meaning(first.title, lang, first.mitre),
                     "who": who_answers(first.title, user, host, lang, first.mitre),
@@ -955,6 +963,7 @@ def refine_with_model(questions, lang, call, unmask=None) -> list:
         head.update(text=text, question=text,
                     finding_ids=[f for i in ids for f in by_id[i].get("finding_ids") or []],
                     watermarks={k: v for i in ids for k, v in (by_id[i].get("watermarks") or {}).items()},
+                    accounts=sorted({a for i in ids for a in by_id[i].get("accounts") or []})[:5],
                     why_it_matters=" ".join(dict.fromkeys(str(by_id[i].get("why_it_matters") or "") for i in ids)).strip(),
                     count=sum(by_id[i].get("count", 1) for i in ids))
         merged[ids[0]] = head

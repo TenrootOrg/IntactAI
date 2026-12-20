@@ -576,6 +576,10 @@ def _mutate_action(case_id, action_id, fn):
     return out["a"]
 
 
+# Proposers that are not a person: their card is the same card as anyone's identical one.
+_AUTO_ORIGINS = frozenset({"autopilot", "organisation", "suggestion"})
+
+
 def propose(case_id, name, args, *, user="system", thread=None, why="", origin="chat") -> dict:
     """Validate `args` against the case and store a pending action. Raises ActionError."""
     acts = registry()[0]
@@ -597,9 +601,13 @@ def propose(case_id, name, args, *, user="system", thread=None, why="", origin="
 
     def _m(details):
         acts = [a for a in (details.get("case_actions") or []) if isinstance(a, dict)]
-        # the same change still waiting is one card, not two
+        # the same change still waiting is one card, not two. Two analysts keep their own
+        # cards; an automatic proposer (autopilot, the organisation's answers) joins any
+        # waiting one -- KESTREL showed "Mark host LT-013 compromised" twice (2026-12-20)
         same = next((a for a in acts if a.get("status") == _PENDING and a.get("action") == name
-                     and a.get("args") == stored and a.get("for_user") == user), None)
+                     and a.get("args") == stored
+                     and (a.get("for_user") == user or origin in _AUTO_ORIGINS
+                          or a.get("origin") in _AUTO_ORIGINS)), None)
         if same:
             act.clear()
             act.update(same)
