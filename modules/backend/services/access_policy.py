@@ -186,6 +186,8 @@ POLICY = {
     "case.autopilot_status": READONLY,
     "case.autopilot_control": OPERATOR,
     "case.cases_inbox": READONLY,
+    # The Overview tab (store.case_overview): reading the case.
+    "case.case_overview": READONLY,
     # Files dropped in the chat (fusion/chat_files.py): the same role as the case file upload.
     "case.chat_drop_files": OPERATOR,
     # The opening interview and the questions for the organisation (fusion/intake.py,

@@ -55,7 +55,9 @@ class Questionnaire(unittest.TestCase):
         self.assertGreater(len(self.model.calls), 2)
         self.assertIn("Hebrew", self.model.calls[-1][0])
         self.assertIn("Prior answer", str(self.model.calls[-1][1]["context"]))
-        self.assertEqual([r for _, rows in self.model.calls[:-1] for r in rows], json.loads(q._json(self.rows)))
+        # the groups run in parallel (D16): every row is sent exactly once, in any order
+        self.assertEqual(sorted(map(json.dumps, (r for _, rows in self.model.calls[:-1] for r in rows))),
+                         sorted(map(json.dumps, json.loads(q._json(self.rows)))))
 
     def test_fail_closed(self):
         with patch.object(investigate, "_mask_for_case", return_value=None):
@@ -126,3 +128,100 @@ class Questionnaire(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Rounds(unittest.TestCase):
+    """D16 (2026-12-21): 296 questions buried the ones that decide the case; IT will not know
+    everything. One round of the highest-risk questions, fleet repeats as one table, the
+    analyst's own questions off the page, activity confirmations as Yes / No / Not sure."""
+
+    def confirm(self, system, raw):
+        if "reusable user-confirmation" in system:
+            return json.dumps([dict(question="Was this expected?", why="Check", who="IT", refs=[n])
+                               for n, _, _ in json.loads(raw)])
+        return "[]"
+
+    def test_the_same_activity_on_many_computers_is_one_question_with_a_table(self):
+        events = [NS(id=f"s{i}", title="PowerShell run deploy.ps1", severity="medium", asset_ids=[f"asset:ws-{i}"],
+                     entity_ids=["account:sccm-svc"], ts=f"2026-11-0{i+1}T01:00:00Z") for i in range(6)]
+        events.append(NS(id="x", title="PowerShell run other.ps1", severity="high", asset_ids=["asset:srv-1"],
+                         entity_ids=["account:it-admin"], ts="2026-11-02T22:00:00Z"))
+        g = NS(findings=events)
+        rows, refs = q._records({}, g, {}, [], [], [], [])
+        self.confirm.__func__.unmask = str
+        qs = q._generate(rows, refs, g, "en", self.confirm)
+        fleet = [x for x in qs if x["answer_kind"] == "fleet"]
+        self.assertEqual(len(fleet), 1)
+        self.assertEqual(len(fleet[0]["table"]), 6)
+        self.assertEqual(sorted(fleet[0]["finding_ids"]), [f"s{i}" for i in range(6)])
+        single = [x for x in qs if x["answer_kind"] == "yes_no"]
+        self.assertEqual([x["finding_ids"] for x in single], [["x"]])      # one computer: its own question
+        page, rec = itq.export_html("case", "Sample", itq._numbered(qs), round_no=1)
+        self.assertIn("Yes, this is ours", page)
+        self.assertIn('table class="fleet"', page)
+        self.assertIn("Round 1", page)
+        meta = itq.parse(page)
+        fid = next(x["id"] for x in meta["questions"] if x["kind"] == "fleet")
+        meta["answers"] = {fid: {"answer": "yes", "note": ""}}
+        p = itq.plan(meta, {}, "case", allowed=set(rec["finding_ids"]), kinds=rec["kinds"])
+        self.assertEqual(sorted(i["finding_id"] for i in p["items"]), [f"s{i}" for i in range(6)])
+        self.assertEqual({i["status"] for i in p["items"]}, {"known"})     # "Yes, ours" closes them all
+        meta["answers"] = {fid: {"answer": "no", "note": ""}}
+        p = itq.plan(meta, {}, "case", allowed=set(rec["finding_ids"]), kinds=rec["kinds"])
+        self.assertEqual(p["items"], [])                                    # "Not all": a note, no verdict
+        self.assertEqual(len(p["notes"]), 1)
+
+    def test_a_round_asks_the_highest_risk_first_and_never_the_analysts_questions(self):
+        from services.fusion import render
+        found = [NS(id=f"f{i}", title=f"Event {i}", severity="high" if i == 7 else "low", asset_ids=[f"asset:h{i}"],
+                    ts="2026-01-01T00:00:00Z", kind="single", ids=lambda i=i: [f"f{i}"], parts=[],
+                    watermark=lambda: "1|t", aliases=[]) for i in range(20)]
+        g = NS(findings=found, entities={})
+        qs = [dict(question=f"Q{i}?", finding_ids=[f"f{i}"], answer_kind="yes_no", who="IT") for i in range(20)]
+        qs.append(dict(question="What evidence supported the verdict?", finding_ids=[], answer_kind="text",
+                       who="Incident-response lead"))
+        qs.append(dict(question="Routine on many?", finding_ids=["f3"], answer_kind="fleet", who="IT"))
+        stories = {"stories": [{"steps": [{"finding_ids": ["f5"], "hosts": ["h5"], "accounts": []}]}]}
+        d = {"timeline_validations": [{"finding_id": "f2", "status": "known"}]}
+        with patch.object(render, "_host_label", lambda g_, a: a.split(":")[-1]), \
+                patch.object(render, "risk_table", return_value=[]), \
+                patch.object(store, "host_statuses", return_value={}), \
+                patch.object(store, "view_window", return_value=None):
+            rp = q.plan_round("c1", d, g, qs, stories)
+        asked = [x["question"] for x in rp["questions"]]
+        self.assertEqual(len(asked), q.ROUND_SIZE)
+        self.assertEqual(asked[:2], ["Q5?", "Q7?"])           # the attack story, then the high severity
+        self.assertNotIn("Q2?", asked)                         # already decided: never asked again
+        self.assertNotIn("Routine on many?", asked)           # fleet routine comes last
+        self.assertEqual(rp["for_analyst"], ["What evidence supported the verdict?"])
+        self.assertEqual((rp["later"], rp["round"]), (20 - 1 + 1 - q.ROUND_SIZE, 1))
+
+
+class Replies(unittest.TestCase):
+    def test_a_reply_by_mail_or_chat_becomes_cards_only_for_its_own_words(self):
+        from services.fusion import actions
+        d = {"it_question_exports": [{"round": 1, "asked": [
+            {"id": "q1", "question": "Did you run deploy.ps1 on WS-1?", "finding_ids": ["a"], "kind": "yes_no"},
+            {"id": "q2", "question": "Was the RDP to SRV-1 yours?", "finding_ids": ["b"], "kind": "yes_no"},
+            {"id": "q3", "question": "SCCM on 6 computers: yours?", "finding_ids": ["c", "d"], "kind": "fleet"},
+            {"id": "q4", "question": "Who owns svc-x?", "finding_ids": [], "kind": "text"}]}]}
+        reply = "Hi, deploy.ps1 was our nightly job. Nobody here used RDP that night. Not sure about SCCM."
+
+        def model(system, raw):
+            return json.dumps([{"id": "q1", "answer": "yes", "quote": "deploy.ps1 was our nightly job"},
+                               {"id": "q2", "answer": "no", "quote": "Nobody here used RDP that night"},
+                               {"id": "q3", "answer": "no", "quote": "Not sure about SCCM"},
+                               {"id": "q2", "answer": "yes", "quote": "we approved the RDP session"}])  # invented
+        model.unmask = str
+        made = []
+        with patch.object(store, "get_case", return_value=d), patch.object(store, "view_graph", return_value=None), \
+                patch.object(store, "_masked_model_call", return_value=model), \
+                patch.object(store, "log_case_event", lambda *a, **k: None), \
+                patch.object(llm_sim, "_llm_available", return_value=True), \
+                patch.object(actions, "propose", lambda cid, name, args, **k: made.append((args, k)) or {"title": "t"}):
+            out = q.match_answers("c1", reply, user="ana")
+        self.assertEqual(out["matched"], 2)
+        self.assertEqual([(a["finding_ids"], a["status"]) for a, _ in made],
+                         [(["a"], "known"), (["b"], "true_positive")])      # the invented quote made no card
+        self.assertEqual({k["origin"] for _, k in made}, {"organisation"})
+        self.assertEqual(out["unknown"], ["SCCM on 6 computers: yours?"])  # a fleet "no" is never a verdict

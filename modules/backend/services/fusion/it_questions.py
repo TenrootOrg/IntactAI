@@ -503,7 +503,7 @@ def _bidi(text) -> str:
 
 
 def export_html(case_id, case_name, questions, *, product_version="", exported_by="", total=None,
-                language="en", logo="") -> tuple:
+                language="en", logo="", round_no=None, later=0) -> tuple:
     """(html, export record). Everything is escaped: the page shows case data (command
     lines, user names) to someone outside the analyst team, in their own browser.
     language "he" is the same page right-to-left with its own words translated; the
@@ -559,6 +559,13 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
             # One text box, saved as the note: the page's save script needs no second path.
             # A data request ("file") is answered by sending the export; the box says where.
             ans = f'<input class="note" name="{qid}-note" placeholder="{t["answer"]}">'
+        elif q.get("answer_kind") == "fleet":
+            # one question over many computers: "Yes, ours" closes them all; the note names the
+            # times they do not recognise (D16)
+            ans = (f'<label><input type="radio" name="{qid}" value="yes"> {t["fleet_yes"]}</label>'
+                   f'<label><input type="radio" name="{qid}" value="no"> {t["fleet_no"]}</label>'
+                   f'<label><input type="radio" name="{qid}" value=""> {t["dk"]}</label>'
+                   f'<input class="note" name="{qid}-note" placeholder="{t["fleet_note"]}">')
         else:
             ans = (f'<label><input type="radio" name="{qid}" value="yes"> {t["yes"]}</label>'
                    f'<label><input type="radio" name="{qid}" value="no"> {t["no"]}</label>'
@@ -579,6 +586,14 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
         # the evidence pictures linked to the question's rows (case_files.pictures_by_finding)
         pics = "".join(f'<img src="{e(p["src"])}" alt="{e(p["name"])}" title="{e(p["name"])}" onclick="this.classList.toggle(\'big\')">'
                        for p in (q.get("pictures") or [])[:3])
+        if q.get("table"):
+            # the computers of a grouped question: each with its first and last time, and how often
+            cells = "".join(f'<tr><td>{e(str(r[0]))}</td><td>{e(str(r[1]))}</td><td>{e(str(r[2]))}</td>'
+                            f'<td>{e(str(r[3]))}</td></tr>' for r in q["table"][:60])
+            ev += (f'<details open><summary>{t["fleet_tbl"]} ({len(q["table"])})</summary><div dir="ltr" '
+                   f'style="max-height:220px;overflow:auto"><table class="fleet"><tr><th>{t["fleet_cols"][0]}</th>'
+                   f'<th>{t["fleet_cols"][1]}</th><th>{t["fleet_cols"][2]}</th><th>{t["fleet_cols"][3]}</th></tr>'
+                   f'{cells}</table></div></details>')
         stamps = q.get("times") or []
         if len(stamps) > 1:
             label = ("Show recorded times" if not li else "הצגת זמני הפעילות")
@@ -595,7 +610,10 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
     logo_html = (f'<img class="logo" src="{e(logo)}" alt="Tenroot">' if logo
                  else '<span class="logo-txt">TENROOT</span>')
     nq = sum(1 for q in questions if q.get("answer_kind") != "file")       # rows also holds the event headings
+    round_line = (f'<p class="lead">{e(t["round"].format(n=round_no) + (t["round_later"].format(n=later) if later else ""))}</p>'
+                  if round_no else "")
     page = _PAGE.format(title=e(f"{t['h1']} — {case_name}"), case=e(case_name), nq=nq, nf=len(files),
+                        round_line=round_line,
                         when=e(now[:10]), rows="\n".join(rows), meta=_json_in_html(meta), logo=logo_html,
                         files=(f'<h2>{t["files_h"]}</h2><p class="lead2">{t["files_lead"]}</p><ul class="wants">'
                                + "\n".join(files) + "</ul>")
@@ -679,9 +697,14 @@ def plan(meta, d, case_id, *, allowed, current=None, kinds=None) -> dict:
         kind = (kinds or {}).get(str(qid)) or q.get("kind")
         written = kind in ("text", "file")
         st = None if written else _ANS.get(raw)
-        if note or (st and not ids):
+        if kind == "fleet" and st != "known":
+            # one question over many computers: "Yes, ours" closes the routine on every row;
+            # a "No" names no row by itself -- the note says which times they do not recognise
+            st = None
+        if note or (st and not ids) or (kind == "fleet" and raw == "no"):
             notes.append({"question_id": str(qid)[:20], "question": str(q.get("question") or q.get("title") or "")[:500],
-                          "finding_ids": ids, "answer": raw if st else "", "note": note})
+                          "finding_ids": ids, "answer": raw if (st or kind == "fleet") else "",
+                          "note": note or ("not all of it is ours" if kind == "fleet" and raw == "no" else "")})
         if written:
             answered += bool(note)
             continue
@@ -988,7 +1011,10 @@ or it was expected, <b>No</b> if nobody on your side did it, <b>Not sure</b> oth
 a fine answer. Ask a colleague if they would know better. When you are done, press <b>Save answers</b> at
 the bottom and send the saved file back.""",
            "yes": "Yes — we know about this / it was expected", "no": "No — nobody here did this",
-           "dk": "Not sure", "note": "Comment (optional)", "answer": "Your answer",
+           "dk": "Not sure", "note": "Not sure? Who would know? (optional)", "answer": "Your answer",
+           "fleet_yes": "Yes, this is ours", "fleet_no": "Not all of it", "fleet_note": "Which computers or times do you not recognise? (optional)",
+           "fleet_tbl": "Computers", "fleet_cols": ("Computer", "First", "Last", "Times"),
+           "round": "Round {n} · the most important first", "round_later": " · {n} more in the next round",
            "saw": "What we saw:", "why": "Why it matters:", "who": "Who can best answer:",
            "qs_h": "Questions", "files_h": "What else would help us", "nf_lbl": "other item(s) that would help",
            "event_h": "Suspicious event {n}", "event_hosts": "computers", "other_h": "Other activity to check",
@@ -1008,7 +1034,10 @@ the bottom and send the saved file back.""",
 להתייעץ עם עמית שיודע יותר. בסיום לחצו על <b>שמירת התשובות</b> בתחתית הדף ושלחו בחזרה את הקובץ שנשמר.
 <br>כל השעות בדף הן לפי שעון UTC.""",
            "yes": "כן — אנחנו יודעים על זה / זה היה צפוי", "no": "לא — אף אחד אצלנו לא עשה זאת",
-           "dk": "לא בטוח/ה", "note": "הערה (לא חובה)", "answer": "התשובה שלך",
+           "dk": "לא בטוח/ה", "note": "לא בטוחים? מי יודע? (לא חובה)", "answer": "התשובה שלך",
+           "fleet_yes": "כן, זה שלנו", "fleet_no": "לא הכול", "fleet_note": "אילו מחשבים או זמנים אינכם מזהים? (לא חובה)",
+           "fleet_tbl": "מחשבים", "fleet_cols": ("מחשב", "ראשון", "אחרון", "פעמים"),
+           "round": "סבב {n} · החשובות ביותר קודם", "round_later": " · עוד {n} בסבב הבא",
            "saw": "מה ראינו:", "why": "למה זה חשוב:", "who": "מי יכול/ה לענות הכי טוב:",
            "qs_h": "שאלות", "files_h": "מה עוד יעזור לנו", "nf_lbl": "דברים נוספים שיעזרו",
            "event_h": "אירוע חשוד {n}", "event_hosts": "מחשבים", "other_h": "פעילות נוספת לבדיקה",
@@ -1033,7 +1062,7 @@ html,body{{background:var(--bg);color:var(--tx);margin:0;font:15.5px/1.65 system
 .logo{{height:34px;width:auto;margin:0 0 22px;display:block}} .logo-txt{{display:block;font-weight:800;font-size:20px;color:var(--acc);margin:0 0 22px;letter-spacing:.06em}}
 h1{{font-size:30px;line-height:1.15;margin:0 0 10px;color:#fff}} .lead{{color:var(--muted);margin:0;font-size:14px}}
 main{{max-width:920px;margin:0 auto;padding:22px 20px 40px}}
-h2{{font-size:19px;margin:26px 0 8px;color:#fff;border-bottom:1px solid var(--bd);padding-bottom:6px}} .lead2{{color:var(--muted);margin:0 0 12px;font-size:14px}} .wants{{margin:0;padding-inline-start:22px;line-height:1.6}} .wants li{{margin:0 0 12px}}
+h2{{font-size:19px;margin:26px 0 8px;color:#fff;border-bottom:1px solid var(--bd);padding-bottom:6px}} .lead2{{color:var(--muted);margin:0 0 12px;font-size:14px}} table.fleet{{border-collapse:collapse;font-size:12.5px;width:100%}} table.fleet td,table.fleet th{{border-bottom:1px solid var(--bd);padding:3px 8px;text-align:start}} .wants{{margin:0;padding-inline-start:22px;line-height:1.6}} .wants li{{margin:0 0 12px}}
 .box{{border:1px solid var(--bd);border-radius:10px;padding:14px 16px;margin:0 0 18px;background:var(--panel)}}
 .q{{border:1px solid var(--bd);border-radius:10px;padding:14px 16px;margin:0 0 14px;background:var(--panel)}}
 .qt{{font-size:16px;margin:8px 0 4px;color:#fff}} .meta{{color:var(--muted);font-size:12.5px}}
@@ -1063,7 +1092,7 @@ button{{font:inherit;padding:11px 20px;border:0;border-radius:8px;background:var
 #saved{{color:#3fb950;margin-inline-start:10px}}{extra_css}
 </style></head><body>
 <header class="cover">{logo}<h1>{h1}</h1>
-<p class="lead">{case} · {nq} {lead_q} · {nf} {nf_lbl} · {lead_prep} {when}</p></header>
+<p class="lead">{case} · {nq} {lead_q} · {nf} {nf_lbl} · {lead_prep} {when}</p>{round_line}</header>
 <main>
 <div class="box">{box}
 <p><label>{name} <input type="text" id="who" autocomplete="name"></label></p></div>

@@ -676,7 +676,19 @@ def org_questions(case_id, args) -> dict:
                      "answered_at": x.get("answered_at") or x.get("imported_at")} for x in ex[-5:]]}
 
 
+def org_reply(case_id, args) -> dict:
+    """The organisation's reply pasted in the chat, matched to the open round: cards, never changes."""
+    from . import questionnaire
+    res = questionnaire.match_answers(case_id, str((args or {}).get("text") or "")[:12000],
+                                      user=((_a._TURN.get() or {}).get("user") or "analyst"))
+    return {"matched": res["matched"], "cards": [_cut(c.get("title"), 200) for c in res["cards"]],
+            "not_known": [_cut(q, 200) for q in res["unknown"]][:10]}
+
+
 READ_TOOLS = {
+    "org_reply": (org_reply, '{"text":"<the reply>"} -> when the analyst pastes the organisation\'s reply (an e-mail '
+                             'or message answering the questions sent to them): matches it to the open questions '
+                             'and puts each answer on a card (Yes = known, No = true positive) for the analyst'),
     "case_actions": (case_actions, '{"status":"pending|applied|rejected|undone"} -> the case\'s cards (optional '
                                    'filter): action, title, status, who proposed and decided -- check it before '
                                    'proposing a change the analyst already rejected'),

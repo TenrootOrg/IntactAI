@@ -381,9 +381,18 @@
   .pilotDialog label.choice{cursor:pointer;font-size:14px;color:var(--tx);padding:10px;border-radius:6px;border:1px solid var(--bd)}
   .pilotDialog label.choice:has(:checked){border-color:var(--info);background:#142940}
   .pilotDialog .step,.interview .step{color:#91bfec;font-size:12px}
+  /* Overview tab (renderOverview) */
+  .ov{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;padding:6px 0}
+  .ovnext{grid-column:1/-1;background:var(--panel);border:1px solid var(--bd);border-left:3px solid #e0556e;border-radius:10px;padding:12px 16px}
+  .ovnext span{color:#94a3b8;font-size:12px;text-transform:uppercase;letter-spacing:.04em;margin-right:8px}
+  .ovbox{background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:12px 16px;min-width:0;overflow-wrap:anywhere}
+  .ovbox h4{margin:0 0 8px;font-size:13px;color:#94caff;font-weight:600}
+  .ovbox p,.ovbox ul{margin:4px 0;font-size:13.5px} .ovbox ul{padding-inline-start:18px}
+  .ovmuted{color:#8b949e} .ovact{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
+  .ovfind{max-height:260px;overflow:auto;font-size:13px}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-<script src="js/pilot.js?v=7"></script>
+<script src="js/pilot.js?v=8"></script>
 <script src="js/active-case.js?v=23"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
 <script src="js/access.js?v=4"></script>
@@ -487,7 +496,7 @@ const api=(p,o)=>{
   }
   return e.p.then(d=>d===undefined?d:JSON.parse(JSON.stringify(d)));
 };
-let sel=null, tab='report';
+let sel=null, tab='overview';   // a case opens on where it stands (renderOverview)
 const VIEW=new URLSearchParams(location.search).get('view')||'';
 // In manage mode a row click switches the active case (no fusion panel here);
 // otherwise it opens the case's fusion view.
@@ -951,6 +960,7 @@ function render(info,md,g){
              fuses itself on import there is nothing you must set before starting.
              Purely presentational: setTab/drawTab dispatch on data-tab, never on
              position, so this list can be reordered freely. -->
+        <div class="tab ${tab==='overview'?'on':''}" data-tab="overview" onclick="setTab('overview')">Overview</div>
         <div class="tab ${tab==='report'?'on':''}" data-tab="report" onclick="setTab('report')">Analysis</div>
         <div class="tab ${tab==='chat'?'on':''}" data-tab="chat" onclick="setTab('chat')">Chat</div>
         <div class="tab ${tab==='timeline'?'on':''}" data-tab="timeline" onclick="setTab('timeline')">Timeline</div>
@@ -1024,7 +1034,8 @@ function drawTab(md){
   if(window._logTimer && tab!=='log'){clearInterval(window._logTimer);window._logTimer=null;} // stop following when leaving Log
   const _t=tab;
   try{
-    if(tab==='timeline') renderTimeline(info.case_id);
+    if(tab==='overview') renderOverview(info);
+    else if(tab==='timeline') renderTimeline(info.case_id);
     else if(tab==='chat') renderChat(info.case_id);
     else if(tab==='identities') renderIdentities(info.case_id);
     else if(tab==='risk') renderRisk(info);
@@ -3294,6 +3305,35 @@ function renderIdentities(id){
     if(d.error && !(d.identities)){ $('#tabc').innerHTML=`<p style="color:#f85149">could not load identities: ${esc(String(d.error))}</p>`; return; }
     _idRender(id);
   }).catch(_=>{ if(tabIsStill('identities')) $('#tabc').innerHTML='<p style="color:#f85149">could not load identities</p>'; });
+}
+// --- Overview: where the case stands, what waits on whom, the next step -------------------
+// The spine the analyst used to rebuild from the chat, the Log and six tabs (store.case_overview).
+function renderOverview(info){
+  const id=info.case_id;
+  $('#tabc').innerHTML='<div class="md">loading overview…</div>';
+  api('/api/cases/'+encodeURIComponent(id)+'/overview').then(o=>{
+    if(!tabIsStill('overview')||!curInfo||curInfo.case_id!==id) return;
+    const sc=o.scope||{}, w=o.waiting_for_you||{}, org=o.organisation, top=(o.stories||[])[0];
+    const story=top?`<b>${esc(top.strength||top.confidence||'Story')}</b>: ${esc((top.tactics||[]).join(' → ')||'linked steps')} on ${esc((top.hosts||[]).join(', '))}`
+      +(top.accounts?.length?` · accounts ${esc(top.accounts.join(', '))}`:'')+` · ${top.steps} step(s), ${esc(String(top.start||'').slice(0,10))} – ${esc(String(top.end||'').slice(0,10))}`
+      +((o.stories||[]).length>1?` <span class="ovmuted">+${o.stories.length-1} more</span>`:''):'No attack story yet: '+o.findings+' finding(s) reviewed.';
+    const box=(t,body,act)=>`<section class="ovbox"><h4>${t}</h4>${body}${act?`<div class="ovact">${act}</div>`:''}</section>`;
+    $('#tabc').innerHTML=`<div class="ov">
+      <div class="ovnext"><span>Next step</span> <b dir="auto">${esc(o.next_step||'')}</b></div>
+      ${box('What the evidence says so far',`<p dir="auto">${story}</p>`,`<button class="ghost" onclick="setTab('report')">Open the analysis</button>`)}
+      ${box('Scope',`<p><b>${sc.compromised||0}</b> compromised · <b>${sc.clean||0}</b> clean · <b>${sc.not_reviewed||0}</b> not reviewed · of ${sc.hosts||0} hosts</p>`
+        +(sc.compromised_hosts?.length?`<p class="ovmuted">${esc(sc.compromised_hosts.join(', '))}</p>`:'')
+        +(sc.accounts_compromised?.length?`<p>Accounts compromised: ${esc(sc.accounts_compromised.join(', '))}</p>`:''),
+        `<button class="ghost" onclick="setTab('risk')">Hosts</button> <button class="ghost" onclick="setTab('identities')">Identities</button>`)}
+      ${box('Waiting for you',w.count?`<p><b>${w.count}</b> card(s) to decide</p><ul>${(w.cards||[]).map(c=>`<li dir="auto">${esc(c)}</li>`).join('')}</ul>`:'<p class="ovmuted">Nothing to decide.</p>',
+        w.count?`<button onclick="typeof Pilot!=='undefined'?Pilot.review():setTab('chat')">Review</button>`:'')}
+      ${box('Waiting for the organisation',org?`<p>Round <b>${esc(String(org.round||1))}</b> · ${esc(String(org.questions||0))} question(s) sent ${esc(String(org.sent||'').slice(0,16).replace('T',' '))}${org.later?` · ${esc(String(org.later))} more in the next round`:''}</p>`
+        +(org.for_analyst?.length?`<details><summary>Open points for you (${org.for_analyst.length})</summary><ul>${org.for_analyst.map(q=>`<li dir="auto">${esc(q)}</li>`).join('')}</ul></details>`:'')
+        :'<p class="ovmuted">No questions sent yet.</p>',`<button class="ghost" onclick="typeof Pilot!=='undefined'?Pilot.review():setTab('chat')">Questions for the organisation</button>`)}
+      ${box('Running',(o.running||[]).length||o.autopilot?.running?`<ul>${o.autopilot?.running?'<li>Autopilot is working the case</li>':''}${(o.running||[]).map(r=>`<li>${esc(r.name)} · ${esc(r.status)}</li>`).join('')}</ul>`:`<p class="ovmuted">Nothing running. Autopilot is ${o.autopilot?.enabled?'on':'off'}.</p>`)}
+      ${o.findings_text?box('Latest AI findings · '+esc(String(o.findings_text.at||'').slice(0,16).replace('T',' ')),`<div class="md ovfind" dir="auto">${mdToHtml(o.findings_text.text)}</div>`):''}
+    </div>`;
+  }).catch(e=>{ if(tabIsStill('overview')) $('#tabc').innerHTML='<div class="empty">Overview unavailable: '+esc(e.message||e)+'</div>'; });
 }
 function renderRisk(info){
   const id=info.case_id;

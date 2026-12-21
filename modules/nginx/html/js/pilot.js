@@ -30,7 +30,6 @@ const Pilot = (()=>{
     if(!here(id)||draft(id).sending) return;
     const d=draft(id);
     for(const f of files){
-      if(f.size>100*1024*1024){toast('Use External data for files over 100 MB.');continue;}
       d.files.push({file:f,url:picture(f)?URL.createObjectURL(f):null});
     }
     $('#chatfiles').value='';
@@ -52,7 +51,8 @@ const Pilot = (()=>{
           item.append(img);
         }
         const label=document.createElement('span');
-        label.textContent=file.name;
+        const big=file.size>100*1024*1024, pct=d.files[i].pct;
+        label.textContent=file.name+(big?(pct!=null?` · sending ${pct}%`:` · ${file.size>=1073741824?(file.size/1073741824).toFixed(1)+' GB':Math.round(file.size/1048576)+' MB'}, sent in parts`):'');
         const rm=document.createElement('button');
         rm.type='button';rm.className='ghost';rm.textContent='×';
         rm.setAttribute('aria-label','Remove '+file.name);rm.disabled=d.sending;
@@ -85,18 +85,46 @@ const Pilot = (()=>{
     const d=draft(id);
     if(!d.files.length) return false;
     if(d.sending||!_actCanWrite()) return true;
-    const fd=new FormData();
+    // Over 100 MB a file goes the External data way: in chunks (js/upload.js, purpose
+    // case_file), then by its upload id -- the server reads it like any chat file (2026-12-21).
+    const BIG=100*1024*1024;
     d.note=$('#q').value;
-    fd.append('note',d.note);
-    for(const item of d.files) fd.append('files',item.file,item.file.name);
-    if($('#reviewImage')?.checked && vision) fd.append('vision',vision);
+    const small=d.files.filter(x=>x.file.size<=BIG), big=d.files.filter(x=>x.file.size>BIG);
+    const look=$('#reviewImage')?.checked && vision;      // read before the draft redraws
     d.sending=true;paint(id);
-    request(path(id)+'/chat/files',{method:'POST',body:fd}).then(async res=>{
+    const chunked=item=>new Promise((ok,fail)=>{
+      new TusUploader({purpose:'case_file',metadata:{data_type:''},
+        onProgress:p=>{item.pct=Math.round(p.percentage||0);paint(id);},
+        onSuccess:up=>ok(String(up&&up.url||'').split('/').pop()),
+        onError:e=>fail(e instanceof Error?e:Error(String(e)))}).upload(item.file);
+    });
+    (async()=>{
       const failed=[];
-      d.files.forEach((item,i)=>{
-        if(!res.files?.[i]||res.files[i].status==='failed') failed.push(item);
-        else if(item.url) URL.revokeObjectURL(item.url);
-      });
+      if(small.length){
+        const fd=new FormData();
+        fd.append('note',d.note);
+        for(const item of small) fd.append('files',item.file,item.file.name);
+        if(look) fd.append('vision',vision);
+        try{
+          const res=await request(path(id)+'/chat/files',{method:'POST',body:fd});
+          small.forEach((item,i)=>{
+            if(!res.files?.[i]||res.files[i].status==='failed') failed.push(item);
+            else if(item.url) URL.revokeObjectURL(item.url);
+          });
+        }catch(e){ failed.push(...small); if(here(id)) toast('Upload not confirmed. Check Evidence before retrying. '+e.message); }
+      }
+      for(const item of big){
+        try{
+          if(here(id)) toast('Sending '+item.file.name+' in parts — keep this page open until it is uploaded.',5000);
+          const uid=await chunked(item);
+          const fd=new FormData();
+          fd.append('upload_id',uid); fd.append('file_name',item.file.name);
+          if(!small.length && item===big[0]) fd.append('note',d.note);
+          const res=await request(path(id)+'/chat/files',{method:'POST',body:fd});
+          if(!res.files?.[0]||res.files[0].status==='failed') failed.push(item);
+        }catch(e){ failed.push(item); if(here(id)) toast('Not sent: '+item.file.name+' — '+e.message); }
+        delete item.pct;
+      }
       d.files=failed;
       if(!failed.length) d.note='';
       if(!here(id)) return;
@@ -106,8 +134,7 @@ const Pilot = (()=>{
         const chat=await request(path(id)+'/chat');
         if(here(id)){_chatAdopt(chat,false);refresh(id);}
       }catch{toast('Files received. Chat will refresh shortly.');}
-    }).catch(e=>{if(here(id)) toast('Upload not confirmed. Check Evidence before retrying. '+e.message);})
-    .finally(()=>{d.sending=false;paint(id);});
+    })().finally(()=>{d.sending=false;paint(id);});
     return true;
   }
   async function capture(){

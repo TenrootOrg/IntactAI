@@ -276,6 +276,31 @@ try:
     check("offline: a No is a true-positive verdict", r0.status_code == 200
           and all(vs0.get(f) == "true_positive" for f in q0["finding_ids"]), (r0.status_code, r0.get_data(as_text=True)[:300]))
 
+    # the Overview tab: where the case stands, in one read (2026-12-21)
+    ov = c.get(f"/api/cases/{cid}/overview")
+    ovj = ov.get_json() or {}
+    check("overview answers", ov.status_code == 200 and ovj.get("next_step") and "scope" in ovj
+          and "waiting_for_you" in ovj, (ov.status_code, str(ovj)[:300]))
+
+    # a file over 100 MB comes to the chat in chunks first, then by upload_id, and is read like any
+    # chat file (here an e-mail: notes); the finished upload is moved in, not left behind
+    import os as _os
+    from services.fusion import case_files as _cf
+    _os.makedirs(_cf.UPLOADS_DIR, exist_ok=True)
+    uid = "0123456789abcdef0123"
+    body_ = b"From: dana@corp.example\nTo: ir@vendor.example\nSubject: answers\n\nThe RDP session was ours.\n"
+    with open(_os.path.join(_cf.UPLOADS_DIR, uid), "wb") as fh:
+        fh.write(body_)
+    with open(_os.path.join(_cf.UPLOADS_DIR, uid + ".info"), "w") as fh:
+        json.dump({"Size": len(body_), "MetaData": {"purpose": "case_file", "filename": "reply.eml"}}, fh)
+    rb = c.post(f"/api/cases/{cid}/chat/files", data={"upload_id": uid, "file_name": "reply.eml"},
+                content_type="multipart/form-data")
+    fb = ((rb.get_json() or {}).get("files") or [{}])[0]
+    check("a big chat file by upload id is read like any chat file", rb.status_code == 200
+          and fb.get("kind") == "notes" and fb.get("status") != "failed", rb.get_data(as_text=True)[:300])
+    check("the finished upload is moved in, not left behind", not _os.path.exists(_os.path.join(_cf.UPLOADS_DIR, uid))
+          and not _os.path.exists(_os.path.join(_cf.UPLOADS_DIR, uid + ".info")))
+
     # a case with nothing to ask gets no empty page (QA: "0 question(s)" sent on Default)
     empty = c.post("/api/cases", json={"name": "nothing to ask"}).get_json()
     eid = empty.get("case_id") or empty.get("id")

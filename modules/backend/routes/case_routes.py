@@ -1239,6 +1239,17 @@ def chat_drop_files(case_id):
     if not store.get_case(case_id):
         return jsonify({"error": "case not found"}), 404
     files = [f for f in request.files.getlist("files") if f and f.filename]
+    # A file over 100 MB comes the External data way -- in chunks first (tus, purpose
+    # "case_file") -- then here by upload_id, and is read like any other chat file: notes,
+    # a log or a tool's export, a collection, or evidence (2026-12-21).
+    upload_id = (request.form.get("upload_id") or "").strip()
+    big = None
+    if upload_id:
+        from services.fusion import case_files as _cf
+        big = _cf.finished_upload(upload_id)
+        if not big:
+            return jsonify({"error": "that upload is not complete on the server -- send the file again"}), 400
+        files.append((request.form.get("file_name") or "file", open(big, "rb"), big))
     if not files:
         return jsonify({"error": "no files"}), 400
     me, may_ask, may_take_over = _chat_rights(store.get_case(case_id) or {})
@@ -1247,7 +1258,17 @@ def chat_drop_files(case_id):
     if thread == store.EARLIER_CHAT or not may_ask or (thread != me and not may_take_over):
         return jsonify({"error": "add files in your own chat"}), 403
     note = request.form.get("note", "")
-    res = _chat_files.intake(case_id, files, user=me, note=note)
+    try:
+        res = _chat_files.intake(case_id, files, user=me, note=note)
+    finally:
+        if big:
+            import os
+            files[-1][1].close()
+            for p in (big, big + ".info"):        # moved in on success; a refused one is not kept
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
     from services.fusion import case_files, image_review
     pictures = [x for x in res["files"] if x.get("file_id") and x.get("kind") == "file"
                 and case_files.picture_mime(x.get("name"))]
@@ -1256,7 +1277,7 @@ def chat_drop_files(case_id):
         image_review.describe(case_id, pictures, note, provider, res)
     # Kept in the asker's chat like a turn: the drop and what was done with each file.
     try:
-        names = ", ".join(f.filename for f in files[:10]) + (f" +{len(files) - 10}" if len(files) > 10 else "")
+        names = ", ".join(getattr(f, "filename", None) or f[0] for f in files[:10]) + (f" +{len(files) - 10}" if len(files) > 10 else "")
         store.append_chat_exchange(case_id, f"📎 {names}" + (f"\n\n{note}" if note else ""),
                                    res.get("summary") or "", user=me, thread=thread,
                                    links=[{"label": "View picture", "href": f"/api/cases/{case_id}/files/{x['file_id']}?inline=1"}
@@ -1342,6 +1363,13 @@ def org_questions(case_id):
         qs = itq.refine_with_model(qs, lang, store._masked_model_call(case_id, det, g))
     return jsonify({"case_id": case_id, "language": lang, "questions": qs,
                     "total": getattr(itq.org_questions, "total", len(qs))})
+
+
+@case_bp.route("/api/cases/<case_id>/overview", methods=["GET"])
+def case_overview(case_id):
+    """Where the case stands (store.case_overview): the Overview tab."""
+    res = store.case_overview(case_id)
+    return jsonify(res), (404 if res.get("error") else 200)
 
 
 @case_bp.route("/api/cases/<case_id>/autopilot", methods=["GET"])

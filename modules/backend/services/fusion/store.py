@@ -3689,7 +3689,24 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
     # configured (CLAUDE.md), and an offline box got "Configure an AI model" (review 2026-12-21).
     ai = bool(llm_sim._llm_available())
     qs = questionnaire.generate(case_id, d, g, lang, progress) if ai else _rule_questions(case_id, d, g, lang)
-    total = getattr(itq.org_questions, "total", len(qs)) if not ai else len(qs)
+    # One ROUND: the ~12 answers that change the case most, ranked; the rest in the next round,
+    # re-ranked once these come back (D16 -- IT will not know everything; 296 questions buried
+    # the ones that mattered). Questions for our own analyst go to Review, not to the page.
+    rp = questionnaire.plan_round(case_id, d, g, qs, case_stories(case_id, d))
+    if ai and not rp["requests"]:
+        # the AI review reads the data gaps but writes questions: the "please export ..." list
+        # the organisation can act on comes from data_gaps, as on the rule-built page (D12)
+        try:
+            from . import data_gaps
+            rp["requests"] = data_gaps.as_org_questions(data_gaps.gaps(
+                case_id, d, g, language=lang, stories=case_stories(case_id, d)))[:questionnaire.ROUND_REQUESTS]
+        except Exception as e:                   # noqa: BLE001 -- the round without them
+            log_case_event(case_id, "Questions · data requests left out", "warning", f"{type(e).__name__}: {e}"[:200])
+    if not rp["questions"] and not rp["requests"]:
+        raise ValueError("nothing to ask the organisation in this case yet: no open questions and "
+                         "no logs to request")
+    qs = itq._numbered(rp["questions"] + rp["requests"])
+    total = len(qs) + rp["later"]
     # The evidence pictures of each question's rows, embedded (the page fetches nothing).
     try:
         from . import case_files as _cfiles
@@ -3708,17 +3725,83 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
     except Exception:                            # noqa: BLE001 -- the page says TENROOT in text
         logo = ""
     page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=total, language=lang, logo=logo,
-                                product_version=case_bundle.display_version(), exported_by=author or _actor())
+                                product_version=case_bundle.display_version(), exported_by=author or _actor(),
+                                round_no=rp["round"], later=rp["later"])
+    rec.update(round=rp["round"], later=rp["later"], for_analyst=rp["for_analyst"],
+               # what was asked, for matching an answer that arrives by e-mail or in the chat
+               asked=[{"id": q["id"], "question": str(q.get("question") or q.get("text") or "")[:500],
+                       "finding_ids": q.get("finding_ids") or [], "kind": q.get("answer_kind") or "yes_no"}
+                      for q in qs])
     # Authoritative metadata for written answers. Returned HTML is editable. (A rule-built
     # page keeps its own record: Yes / No answers are verdicts there, as they always were.)
     if ai:
-        rec["ai_questions"] = [{"id": q["id"], "question": q["question"],
-                                "finding_ids": q["finding_ids"], "kind": "text", "source": q.get("source")} for q in qs]
+        rec["ai_questions"] = [{"id": q["id"], "question": q.get("question") or q.get("text"), "title": q.get("title") or "",
+                                "finding_ids": q.get("finding_ids") or [], "watermarks": q.get("watermarks") or {},
+                                "kind": q.get("answer_kind") or "text", "source": q.get("source")} for q in qs]
     _mutate_list_field(case_id, "it_question_exports", lambda cur: ([*(cur or []), rec])[-20:])
     log_case_event(case_id, f"Questions for the organisation · {len(qs)} question(s) exported "
                    f"({'Hebrew' if lang == 'he' else 'English'})", "info", f"export {rec['export_id']}")
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", d.get("name") or case_id).strip("_")[:60] or "case"
     return page, f"{name}-questions-for-the-organisation.html"
+
+
+def case_overview(case_id) -> dict:
+    """Where the case stands, in one read (the Overview tab): what the evidence says so far,
+    the scope, what waits for the analyst, what waits for the organisation, what is running,
+    the lead agent's latest findings and the next step. Built from what the case holds; no
+    model call. The spine the analyst rebuilt from the chat, the Log and six tabs (2026-12-21)."""
+    from collections import Counter
+    from . import autopilot, render
+    d = get_case(case_id) or {}
+    if not d:
+        return {"error": "case not found"}
+    g = view_graph(case_id, d)
+    sp = case_stories(case_id, d) or {}
+    stories = [{"n": st.get("n"), "strength": st.get("strength"), "confidence": st.get("confidence"),
+                "hosts": [h for h in (st.get("hosts") or []) if not str(h).startswith("+")][:8],
+                "accounts": sorted({a for x in st.get("steps") or [] for a in x.get("accounts") or []})[:6],
+                "tactics": (st.get("tactics") or [])[:6], "start": st.get("start"), "end": st.get("end"),
+                "steps": len(st.get("steps") or [])} for st in (sp.get("stories") or [])[:3]]
+    hosts = {e.id: e for e in g.entities.values() if e.type == "asset"}
+    status = host_statuses(d)
+    by_status = Counter(status.get(a) for a in hosts if status.get(a))
+    named = lambda s: sorted(render._host_label(g, a) for a in hosts if status.get(a) == s)[:12]   # noqa: E731
+    accts = sorted({str(a).rsplit(":", 1)[-1] for r in d.get("identity_verdicts") or []
+                    if r.get("verdict") == "compromised" for a in r.get("accounts") or []})
+    pending = [a for a in d.get("case_actions") or [] if isinstance(a, dict) and a.get("status") == "pending"]
+    exports = [x for x in d.get("it_question_exports") or [] if isinstance(x, dict)]
+    last = exports[-1] if exports else None
+    runs = []
+    for rid in list(_members_for_case(case_id, d))[-40:]:
+        r = _ws().get_automation_run(rid, with_logs=False) or {}
+        if r.get("status") in ("running", "pending", "queued"):
+            runs.append({"name": str(r.get("name") or rid)[:120], "status": r.get("status")})
+    ap = d.get("autopilot_runs") or []
+    found = next((r for r in reversed(ap) if str(r.get("answer") or "").strip()), None)
+    # the next step: the first thing that waits on someone
+    if pending:
+        nxt = f"Decide the {len(pending)} waiting card(s) in Review."
+    elif last and not last.get("answered") and last.get("later"):
+        nxt = (f"Waiting for the organisation's answers to round {last.get('round') or 1}; "
+               "drop the reply (the page or an e-mail) in the chat when it comes.")
+    elif stories and any(render._host_label(g, a) in (stories[0]["hosts"] or []) and not status.get(a) for a in hosts):
+        nxt = "Send the organisation this round's questions (Ask the organisation) to settle the open story."
+    elif not d.get("report_md"):
+        nxt = "Generate the report."
+    else:
+        nxt = "Nothing waits on you; autopilot keeps working the case as data lands."
+    return {"case_id": case_id, "name": d.get("name"), "mode": d.get("case_mode"), "status": d.get("case_status") or "open",
+            "stories": stories, "findings": len(g.findings),
+            "scope": {"hosts": len(hosts), "compromised": by_status.get("compromised", 0) + by_status.get("isolated", 0),
+                      "clean": by_status.get("clean", 0), "not_reviewed": len(hosts) - sum(by_status.values()),
+                      "compromised_hosts": named("compromised") + named("isolated"), "accounts_compromised": accts},
+            "waiting_for_you": {"count": len(pending), "cards": [str(a.get("title") or "")[:140] for a in pending[:6]]},
+            "organisation": ({"round": last.get("round"), "sent": last.get("exported_at"), "by": last.get("by"),
+                              "questions": last.get("questions"), "later": last.get("later"),
+                              "for_analyst": (last.get("for_analyst") or [])[:8]} if last else None),
+            "running": runs, "autopilot": {"enabled": autopilot.enabled(d), "running": autopilot.running(case_id)},
+            "findings_text": ({"at": found.get("finished_at"), "text": str(found.get("answer"))[:1500]} if found else None),
+            "next_step": nxt}
 
 
 def _rule_questions(case_id, d, g, lang) -> list:

@@ -277,7 +277,7 @@ def _answers(case_id, name, data) -> dict:
                        f"applied, {len(res.get('cards') or [])} card(s) waiting for you")}
 
 
-def _one(case_id, name, stream, ctx, user, note) -> dict:
+def _one(case_id, name, stream, ctx, user, note, src_path=None) -> dict:
     head = stream.read(HEAD) or b""
     if str(name or "").lower().endswith((".html", ".htm")):
         data = head + (stream.read(_ANSWERS_MAX + 1 - len(head)) or b"")
@@ -312,7 +312,7 @@ def _one(case_id, name, stream, ctx, user, note) -> dict:
     link = ctx.links(f"{note if picture else ''}\n{name}\n{(_text(head) or '')[:20000]}") if kind == "file" else {}
     res = case_files.add(case_id, body, name, name=title,
                          description=desc[:1000], source="other", source_other="Case chat",
-                         data_type=data_type, **link)
+                         data_type=data_type, src_path=src_path, **link)
     out = {"name": name, "kind": kind}
     if kind != "file":
         out["data_type"] = data_type
@@ -344,17 +344,40 @@ def intake(case_id, files, *, user="system", note="") -> dict:
     (file_name, binary stream) pairs, or Flask FileStorage objects."""
     ctx, results = _Case(case_id), []
     for i, f in enumerate(files or []):
-        name, stream = (f.filename, f.stream) if hasattr(f, "filename") else f
+        # (name, stream) or, for a file over 100 MB sent in chunks first, (name, stream, the
+        # finished upload's path): moved into the case rather than copied
+        name, stream = (f.filename, f.stream) if hasattr(f, "filename") else f[:2]
+        src = None if hasattr(f, "filename") or len(f) < 3 else f[2]
         name = str(name or "file")
         if i >= MAX_FILES:
             results.append({"name": name, "kind": "file", "status": "failed",
                             "detail": f"at most {MAX_FILES} files per message -- send the rest in another one"})
             continue
         try:
-            results.append(_one(case_id, name, stream, ctx, user, note))
+            results.append(_one(case_id, name, stream, ctx, user, note, src_path=src))
         except Exception as e:                             # noqa: BLE001 -- one file never fails the others
             results.append({"name": name, "kind": "file", "status": "failed", "detail": f"could not add it: {e}"})
+    _match_replies(case_id, results, user)
     return {"files": results, "summary": _summary(results)}
+
+
+def _match_replies(case_id, results, user) -> None:
+    """An e-mail or notes dropped in the chat may be the organisation's reply: matched to the
+    open round's questions in the background (questionnaire.match_answers), as cards in Review."""
+    from . import case_files, questionnaire
+    for r in results:
+        if r.get("kind") != "notes" or r.get("status") == "failed" or not r.get("file_id"):
+            continue
+        try:
+            path = case_files.path_of(case_id, r["file_id"])
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read(40000)
+        except Exception:                                # noqa: BLE001 -- kept as notes either way
+            continue
+        import threading
+        threading.Thread(target=questionnaire.match_answers, args=(case_id, text), kwargs={"user": user},
+                         daemon=True, name="match-reply").start()
+        r["detail"] += "; matched to the open questions in the background (answers become cards in Review)"
 
 
 def _summary(results) -> str:

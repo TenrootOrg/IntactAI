@@ -31,7 +31,7 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
 (async()=>{
   await tick();
   assert.ok($('#chatwrap'));
-  assert.equal(w.document.querySelectorAll('.tab').length,9);
+  assert.equal(w.document.querySelectorAll('.tab').length,10);       // + Overview (2026-12-21)
   assert.ok($('#msgs').textContent.includes('Tell me what happened'));
   assert.equal($('#chattabs'),null);
   const file=new w.File(['example'],'screenshot.png',{type:'image/png'});
@@ -53,6 +53,18 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   assert.equal(sent[0][1].body.get('note'),'Monday maintenance on WS-07');
   assert.equal(sent[0][1].body.get('vision'),'codex-subscription');
   assert.equal($('#draftFiles img'),null);
+  // over 100 MB: sent in parts (the External data uploader), then by its upload id (2026-12-21)
+  w.TusUploader=class{constructor(o){this.o=o;} upload(){this.o.onProgress({percentage:40});this.o.onSuccess({url:'/files/0123456789abcdef0123'});}};
+  const bigf=new w.File(['x'],'export.json');
+  Object.defineProperty(bigf,'size',{value:300*1024*1024});
+  w.p.stage('a',[bigf]);
+  assert.ok($('#draftFiles').textContent.includes('300 MB'));
+  assert.ok(w.p.send('a'));
+  await tick(); await tick();
+  const bigSent=calls.filter(([url,o])=>url.endsWith('/chat/files') && o.body.get('upload_id'));
+  assert.equal(bigSent.length,1);
+  assert.equal(bigSent[0][1].body.get('upload_id'),'0123456789abcdef0123');
+  assert.equal(bigSent[0][1].body.get('file_name'),'export.json');
   w.document.documentElement.classList.add('embed');
   await w.p.review();
   const close=$('dialog header button[aria-label="Close"]');

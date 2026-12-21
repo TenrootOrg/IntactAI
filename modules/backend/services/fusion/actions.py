@@ -581,7 +581,7 @@ def _mutate_action(case_id, action_id, fn):
 # question -- the evidence masking finds names in identifier positions only, and a bare name
 # in a sentence went out in clear (review 2026-12-20).
 PROSE_READS = frozenset({"report", "case_actions", "case_files", "case_log", "autopilot", "org_questions",
-                         "report_history", "case_info"})
+                         "report_history", "case_info", "org_reply"})
 
 # Proposers that are not a person: their card is the same card as anyone's identical one.
 _AUTO_ORIGINS = frozenset({"autopilot", "organisation", "suggestion"})
@@ -865,6 +865,10 @@ def chat_prompt() -> str:
                "{\"tool\":\"investigate\",\"args\":{\"question\":\"<the analyst's question>\"}} as your "
                "FIRST reply (it takes minutes and several model calls; the analyst sees its progress). A "
                "specific question a few lookups settle you answer yourself.\n")
+            + ("THE ORGANISATION'S REPLY: when the analyst pastes an e-mail or message that answers the "
+               "questions sent to the organisation, call org_reply({\"text\":\"<the reply>\"}) first -- it "
+               "turns each answer into a card -- then say which questions it answered.\n"
+               if "org_reply" in reads else "")
             + "To collect more evidence: blueprints({}) lists what can be collected (and how many of its "
             "artifacts reach the case); propose run_collection for case hosts or run_hunt to search the "
             "fleet -- only when the analyst asks, or the question needs data the case does not have, "
