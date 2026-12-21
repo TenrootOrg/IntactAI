@@ -72,6 +72,22 @@ class ReconBurst(unittest.TestCase):
         self.assertNotIn("enumeration", titles(g).lower())
 
 
+class StagedCredFile(unittest.TestCase):
+    def test_a_shadow_copy_outside_etc_is_flagged(self):
+        g = fuse({"Linux.Sys.Crontab/CronScripts": [
+            {"OSPath": "/var/tmp/.sys/s.txt", "Content": "root:*:20767:0:99999:7:::\ndaemon:*:20767:0:99999:7:::\nbin:*:20767:0:99999:7:::",
+             "Hostname": "lnx-01", "ClientId": "C.aaa"}]})
+        self.assertIn("credential file (shadow/passwd) copied to a staging path", titles(g).lower())
+
+    def test_the_real_etc_shadow_and_a_normal_script_do_not_fire(self):
+        g = fuse({"Linux.Sys.Crontab/CronScripts": [
+            {"OSPath": "/etc/shadow", "Content": "root:*:20767:0:99999:7:::\ndaemon:*:20767:0:99999:7:::\nbin:*:20767:0:99999:7:::",
+             "Hostname": "lnx-01", "ClientId": "C.aaa"},
+            {"OSPath": "/etc/cron.daily/backup", "Content": "#!/bin/sh\ntar -czf /var/backups/etc.tgz /etc",
+             "Hostname": "lnx-01", "ClientId": "C.aaa"}]})
+        self.assertNotIn("credential file", titles(g).lower())
+
+
 class RootKey(unittest.TestCase):
     def test_a_root_key_with_a_non_standard_comment_is_a_lead(self):
         g = fuse({"Linux.Ssh.AuthorizedKeys": [{"OSPath": "/root/.ssh/authorized_keys", "comment": "mail",

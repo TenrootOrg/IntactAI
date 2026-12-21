@@ -1560,6 +1560,19 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             ents.append(_ent(iid, "ioc", tok, asset, run_id, loc, anomaly=20,
                                              ioc_kind=k, first=ts, artifact=artifact))
                             rels.append(Relationship(eid, iid, "connected", sources=[MODULE], ts=ts))
+                    # a credential file (shadow/passwd format) copied OUT of /etc into a script or
+                    # temp path is credential-theft staging (raw test, 2026-12-21: /etc/shadow was
+                    # copied to /var/tmp/.sys/s.txt). The real /etc/shadow is not collected here, so
+                    # this only fires on a staged copy. T1003.008.
+                    cp = str(cpath or "")
+                    if (not cp.startswith("/etc/") and content
+                            and len(re.findall(r"(?m)^[A-Za-z_][\w.-]*:[^:\n]*:\d+:\d*:\d*:", content)) >= 3):
+                        seid = keys.event_key(asset, "cred_file_staged", cp)
+                        ents.append(_ent(seid, "event", f"credential file staged: {cp[:50]}", asset, run_id, loc,
+                                         anomaly=65, first=ts, artifact=artifact,
+                                         flags=["detection", "credential_access", "linux"],
+                                         title="Credential file (shadow/passwd) copied to a staging path",
+                                         mitre=["T1003.008"], path=cp))
 
                 elif ab == "linux.sys.bashhistory":
                     line = str(F.get(r, "Line", "Command", default="") or "")
