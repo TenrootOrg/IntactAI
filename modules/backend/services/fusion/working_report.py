@@ -225,19 +225,21 @@ def _where_text(facts) -> str:
 
 
 def _story_md(facts) -> str:
+    """Blank lines around every list: the PDF's markdown runs a list straight after a line of
+    text into one paragraph (seen in the first offline PDF, 2026-12-21)."""
     lines = []
     for s in facts["stories"]:
         span = s["start"] if s["start"] == s["end"] else f"{s['start']} – {s['end']}"
-        lines.append(f"**Story {s['n']} · {s['strength']} · {span}**")
-        lines.append(f"- How it started: {s['initial_access']}.")
+        lines += [f"**Story {s['n']} · {s['strength']} · {span}**", "",
+                  f"How it started: {s['initial_access'].replace(' -- ', ' — ')}.", ""]
         for i, x in enumerate(s["steps"], 1):
             who = f" · {', '.join(x['accounts'])}" if x["accounts"] else ""
             lines.append(f"{i}. **{x['day']} · {', '.join(x['hosts'])}{who} · {x['sure']}** — {x['what']}.")
-        if s["more_steps"]:
-            lines.append(f"- … and {s['more_steps']} more step(s) (see the Analysis).")
-        if s["stages"]:
-            lines.append(f"- In short, the attacker {', '.join(s['stages'])}.")
         lines.append("")
+        if s["more_steps"]:
+            lines += [f"… and {s['more_steps']} more step(s) (see the Analysis).", ""]
+        if s["stages"]:
+            lines += [f"_In short, the attacker {', '.join(s['stages'])}._", ""]
     return "\n".join(lines) or "No attack story yet."
 
 

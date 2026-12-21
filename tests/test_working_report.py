@@ -62,7 +62,7 @@ class Build(unittest.TestCase):
                   "## 4. What we still need to know", "## 5. Computers and accounts", "## 6. Ruled out", "## 7. Our next steps"):
             self.assertIn(h, md)
         self.assertIn("Very likely an intrusion on 2 computer(s) using 2 account(s)", md)
-        self.assertIn("How it started: OPEN -- first seen on LT-018 (7 Apr 2027)", md)
+        self.assertIn("How it started: OPEN — first seen on LT-018 (7 Apr 2027)", md)
         self.assertIn("LT-018 · u0574 · LIKELY", md)
         # the same upload twice on WS-035 is one step with both dates, as sure as the surer one
         self.assertIn("29 May 2027, 1 Jun 2027 · WS-035 · u0575 · LIKELY", md)
