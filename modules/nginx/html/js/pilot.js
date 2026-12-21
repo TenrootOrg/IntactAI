@@ -201,7 +201,7 @@ const Pilot = (()=>{
         }).join('');
       }
       box.innerHTML=`<div class="row"><b>Questions for the organisation</b>
-        <p>AI reviews the case for missing information. Large cases use multiple requests from your AI quota and may take several minutes. Answers are saved as notes.</p>
+        <p>AI identifies missing information and asks who performed or approved specific activity. Large cases use multiple requests from your AI quota and may take several minutes. Answers are saved as notes.</p>
         <button id="pilotAnswer" data-needs="write">Generate & answer here</button>
         <details><summary>Share or import</summary>
         <button class="ghost" id="pilotImport" data-needs="write">Import answers</button>
@@ -309,6 +309,7 @@ const Pilot = (()=>{
         <span class="step">Question ${k+1} of ${qs.length} · ${esc(q.who||'Organisation')}</span>
         <div class="prompt" dir="auto">${esc(q.question||q.title)}</div>
         <p dir="auto">${esc([q.host,q.when].filter(Boolean).join(' · '))}</p>
+        ${q.times?.length>1?`<details><summary>Show recorded times (${q.times.length})</summary><div dir="ltr" style="max-height:180px;overflow:auto">${esc(q.times.join(' · '))}</div></details>`:''}
         ${q.why_it_matters?`<details><summary>Why this matters</summary>${esc(q.why_it_matters)}</details>`:''}
         ${q.kind==='yes_no'?['yes','no','unknown'].map((a,i)=>`<label class="choice">
           <input name="org${k}" type="radio" value="${a}">${['Yes','No','I don’t know'][i]}

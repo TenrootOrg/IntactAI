@@ -226,8 +226,13 @@ try:
     def questionnaire(case, lang):
         answer = json.dumps([dict(question="Who approved the work?", why="Determine ownership",
                                   who="IT", refs=[1])])
+        def scripted(system, raw, **kw):
+            if "reusable user-confirmation" in system:
+                return json.dumps([dict(question="Who approved this activity?", why="Confirm ownership",
+                                        who="IT", refs=[n]) for n, _, _ in json.loads(raw)])
+            return answer
         with mock.patch.object(llm_sim, "_llm_available", return_value=True), mock.patch.object(
-                llm_sim, "_real_llm", return_value=answer):
+                llm_sim, "_real_llm", side_effect=scripted):
             url = f"/api/cases/{case}/timeline/questions"
             start = c.post(url + f"?lang={lang}&background=1")
             check("questionnaire starts without holding the connection", start.status_code == 202)

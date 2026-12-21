@@ -68,6 +68,47 @@ class Questionnaire(unittest.TestCase):
             q._generate(self.rows, self.refs, self.g, "en", unittest.mock.Mock(
                 side_effect=llm_sim.LLMUnavailable("rate_limited")))
 
+    def test_confirmation_coverage_keeps_sessions_people_and_all_times(self):
+        events = [NS(id=str(i), title="AnyDesk session", severity="high", asset_ids=["asset:ws-1"],
+                     entity_ids=["account:alex" if i < 2 else "account:riley"],
+                     ts=f"2026-11-01T10:{i:02d}:00Z") for i in range(17)]
+        events.append(NS(id="ps", title="PowerShell run report.ps1", severity="high",
+                         asset_ids=["asset:ws-1"], entity_ids=["account:alex"], ts="2026-11-01T12:00:00Z"))
+        g = NS(findings=events)
+        rows, refs = q._records({}, g, {}, [], [], [], [])
+        def answer(system, raw):
+            if "reusable user-confirmation" in system:
+                return json.dumps([dict(question="Did you perform this activity?", why="Check ownership",
+                                        who="Account holder", refs=[n]) for n, _, _ in json.loads(raw)])
+            return "[]"
+        answer.unmask = str
+        qs = q._generate(rows, refs, g, "en", answer)
+        self.assertEqual(len(qs), 4)
+        self.assertEqual(qs[0]["finding_ids"], ["0"])
+        self.assertEqual(qs[1]["finding_ids"], ["1"])
+        self.assertIn("alex", qs[0]["question"])
+        self.assertIn("AnyDesk", qs[0]["question"])
+        self.assertIn("report.ps1", qs[-1]["question"])
+        self.assertIn("riley", qs[2]["question"])
+        self.assertEqual(len(qs[2]["times"]), 15)
+        page, _ = itq.export_html("case", "Sample", qs)
+        self.assertIn("Show recorded times", page)
+        self.assertIn("2026-11-01T10:07:00Z", itq.parse(page)["questions"][2]["times"])
+        d = {"it_question_exports": [{"ai_questions": [{"finding_ids": ["0"], "confirmed_response": True}]}]}
+        rows, refs = q._records(d, g, {}, [], [], [], [])
+        self.assertEqual(len(q._generate(rows, refs, g, "en", answer)), 3)
+
+    def test_no_question_ceiling_or_shortlist_loss(self):
+        def answer(system, raw):
+            if "portion of a larger" in system:
+                return json.dumps([dict(question="Confirm "+chr(65+i)+"?", why="Resolve this lead", who="IT",
+                                        refs=[json.loads(raw)[0][0]]) for i in range(19)])
+            return "[]"
+        answer.unmask = str
+        with patch.object(q, "_LIMIT", 105):
+            qs = q._generate(self.rows, self.refs, self.g, "en", answer)
+        self.assertGreater(len(qs), 19)
+
     def test_cache_tracks_answers_and_case(self):
         with patch.object(llm_sim, "_llm_available", return_value=True), \
                 patch.object(store, "_masked_model_call", return_value=self.model), \

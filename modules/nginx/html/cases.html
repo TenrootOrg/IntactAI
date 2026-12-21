@@ -383,7 +383,7 @@
   .pilotDialog .step,.interview .step{color:#91bfec;font-size:12px}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-<script src="js/pilot.js?v=5"></script>
+<script src="js/pilot.js?v=6"></script>
 <script src="js/active-case.js?v=23"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
 <script src="js/access.js?v=4"></script>
@@ -3179,7 +3179,7 @@ function tlValidateMany(ids,status){
 }
 // A long review runs outside the request. Reopen Chat to resume a download.
 const questionnaireDownloads=new Map();
-function questionnaireKey(id){return 'intact:questionnaire:'+id;}
+function questionnaireKey(id){return 'intact:questionnaire:v2:'+id;}
 async function questionnaireResponse(href,tell,resume,remember){
   const link=new URL(href,location.href);
   link.searchParams.set('background','1');

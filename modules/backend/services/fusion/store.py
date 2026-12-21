@@ -3706,7 +3706,7 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
                                 product_version=case_bundle.display_version(), exported_by=author or _actor())
     # Authoritative metadata for written answers. Returned HTML is editable.
     rec["ai_questions"] = [{"id": q["id"], "question": q["question"],
-                            "finding_ids": q["finding_ids"], "kind": "text"} for q in qs]
+                            "finding_ids": q["finding_ids"], "kind": "text", "source": q.get("source")} for q in qs]
     _mutate_list_field(case_id, "it_question_exports", lambda cur: ([*(cur or []), rec])[-20:])
     log_case_event(case_id, f"Questions for the organisation · {len(qs)} question(s) exported "
                    f"({'Hebrew' if lang == 'he' else 'English'})", "info", f"export {rec['export_id']}")
@@ -3912,6 +3912,20 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
         saved = intake.save_org_answers(case_id, p["notes"], who)
         if isinstance(saved, dict) and saved.get("error"):
             raise ValueError(saved["error"])
+        # A written confirmation stops duplicate interview prompts only. It is
+        # not an analyst verdict. Explicit uncertainty remains an open lead.
+        answered = {n["question_id"] for n in p["notes"] if n["note"].strip()
+                    and not re.search(r"(?i)unknown|unsure|not sure|don.t know|uncertain|cannot confirm|לא יודע|לא בטוח|לא ידוע|^\?+$",
+                                      n["note"].strip())}
+        if answered and rec.get("ai_questions"):
+            def remember(exports):
+                for entry in exports:
+                    if entry.get("export_id") == rec["export_id"]:
+                        for q in entry.get("ai_questions") or []:
+                            if q.get("source") == "ai_confirmation" and q["id"] in answered:
+                                q["confirmed_response"] = True
+                return exports
+            _mutate_list_field(case_id, "it_question_exports", remember)
     if apply:
         out.update(_apply_org_answers(case_id, meta, p, who))
         out["kept_file"] = _keep_answered_page(case_id, page, meta, who)

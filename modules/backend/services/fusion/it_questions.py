@@ -514,7 +514,7 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
     meta = {"kind": KIND, "version": 1, "case_id": case_id, "export_id": eid, "exported_at": now,
             "product_version": product_version, "questions": [
                 {**{k: q.get(k, d) for k, d in (("id", ""), ("finding_ids", []), ("watermarks", {}), ("title", ""),
-                                                 ("host", ""), ("when", ""), ("source", ""), ("accounts", []), ("who", ""), ("why_it_matters", ""))},
+                                                 ("host", ""), ("when", ""), ("times", []), ("source", ""), ("accounts", []), ("who", ""), ("why_it_matters", ""))},
                  # what an import needs to file a written answer as a note (plan())
                  "question": _text(q)[:500], "kind": q.get("answer_kind") or "yes_no"} for q in questions],
             "answers": {}, "answered_by": "", "answered_at": ""}
@@ -579,6 +579,11 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
         # the evidence pictures linked to the question's rows (case_files.pictures_by_finding)
         pics = "".join(f'<img src="{e(p["src"])}" alt="{e(p["name"])}" title="{e(p["name"])}" onclick="this.classList.toggle(\'big\')">'
                        for p in (q.get("pictures") or [])[:3])
+        stamps = q.get("times") or []
+        if len(stamps) > 1:
+            label = ("Show recorded times" if not li else "הצגת זמני הפעילות")
+            ev += (f'<details><summary>{label} ({len(stamps)})</summary>'
+                   f'<div dir="ltr" style="max-height:180px;overflow:auto">{e(" · ".join(stamps))}</div></details>')
         rows.append(
             f'<div class="q" data-q="{qid}"><div class="evbox">{ev}'
             + (f'<div class="facts">{fx}</div>' if fx else "")
