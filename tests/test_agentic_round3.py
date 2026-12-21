@@ -224,14 +224,16 @@ class AutopilotRound3(unittest.TestCase):
         many = [c for c in self.st.calls if c[0] == "many"]
         self.assertEqual(many, [("many", ("f2", "f0"), "true_positive")])
 
-    def test_each_run_is_posted_with_its_cards_and_the_lead_is_paced(self):
+    def test_each_run_is_recorded_with_the_leads_findings_and_the_lead_is_paced(self):
+        # Runs stay in the case journal, not in the shared chat (2026-12-21); the lead's written
+        # findings are kept on the run, where the Review dialog shows them.
         asked = []
         deep = lambda q: asked.append(q) or {"answer": "Lead says.", "proposals": []}  # noqa: E731
         self.run_ap(deep=deep)
-        thread, body, ids = self.st.posted[-1]
-        self.assertEqual(thread, "autopilot")
-        self.assertIn("Lead says.", body)
-        self.assertEqual(len(ids), 2)                 # the 2 applied; no "regenerate the report" card (QA)
+        self.assertEqual(self.st.posted, [])                       # nothing posted in the chat
+        run = self.st.d["autopilot_runs"][-1]
+        self.assertEqual(run["answer"], "Lead says.")
+        self.assertEqual(len(run["applied"]), 2)       # the 2 applied; no "regenerate the report" card (QA)
         self.run_ap(deep=deep)                       # nothing new applied, inside the interval
         self.assertEqual(len(asked), 1)
         self.run_ap(deep=deep, force=True)           # the analyst's Run

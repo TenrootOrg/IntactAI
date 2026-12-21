@@ -341,7 +341,10 @@ def _record(case_id, out, started) -> None:
     rec = {"started_at": started, "finished_at": st._now_iso(),
            "applied": [a["id"] for a in out["applied"]], "cards": [a["id"] for a in out["cards"]],
            "paused": out["paused"], "questions": out["questions"], "summary": out["summary"],
-           "lead_at": out.get("lead_at")}
+           "lead_at": out.get("lead_at"),
+           # the lead agent's written findings: no longer posted in the chat, and the Log
+           # holding them is hidden in the simple view -- nobody saw them (review 2026-12-21)
+           "answer": str(out.get("answer") or "")[:8000]}
 
     def _m(details):
         details["autopilot_runs"] = ((details.get("autopilot_runs") or []) + [rec])[-RUNS_KEPT:]

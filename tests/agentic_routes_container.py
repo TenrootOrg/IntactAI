@@ -250,6 +250,32 @@ try:
         check(f"questionnaire page ({lang})", r.status_code == 200 and ("dir=\"rtl\"" in page) == (lang == "he"),
               (r.status_code, page[:200]))
 
+    # no model configured: the rule-built questionnaire, never a model call, and a "No" is a
+    # verdict again -- an offline box got "Configure an AI model" (review 2026-12-21)
+    with mock.patch.object(llm_sim, "_llm_available", return_value=False), mock.patch.object(
+            llm_sim, "_real_llm", side_effect=AssertionError("no model call without a model")):
+        url = f"/api/cases/{cid}/timeline/questions"
+        job = c.post(url + "?lang=en&background=1").get_json()["job"]
+        for _ in range(100):
+            off = c.get(url + "?job=" + job)
+            if off.status_code != 202:
+                break
+            time.sleep(0.05)
+    off_page = off.get_data(as_text=True)
+    check("questionnaire without a model", off.status_code == 200 and 'value="yes"' in off_page,
+          (off.status_code, off_page[:200]))
+    import re as _re0
+    mo = _re0.search(r'(<script type="application/json" id="intact-answers">)(.*?)(</script>)', off_page, _re0.S)
+    meta0 = json.loads(mo.group(2))
+    q0 = next(q for q in meta0["questions"] if q.get("kind") == "yes_no" and q.get("finding_ids"))
+    meta0["answers"] = {q0["id"]: {"answer": "no", "note": ""}}
+    meta0["answered_by"], meta0["answered_at"] = "Dana (CTO)", "2026-12-21T09:00:00Z"
+    ans0 = off_page[:mo.start(2)] + json.dumps(meta0).replace("<", "\\u003c") + off_page[mo.end(2):]
+    r0 = c.post(f"/api/cases/{cid}/timeline/questions/import", data=ans0.encode())
+    vs0 = {v.get("finding_id"): v.get("status") for v in (store.get_case(cid) or {}).get("timeline_validations") or []}
+    check("offline: a No is a true-positive verdict", r0.status_code == 200
+          and all(vs0.get(f) == "true_positive" for f in q0["finding_ids"]), (r0.status_code, r0.get_data(as_text=True)[:300]))
+
     # a case with nothing to ask gets no empty page (QA: "0 question(s)" sent on Default)
     empty = c.post("/api/cases", json={"name": "nothing to ask"}).get_json()
     eid = empty.get("case_id") or empty.get("id")

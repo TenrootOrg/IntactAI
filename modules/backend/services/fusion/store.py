@@ -3683,8 +3683,13 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
     d = get_case(case_id) or {}
     g = view_graph(case_id, d)
     lang = intake.language(d, lang)
-    qs = questionnaire.generate(case_id, d, g, lang, progress)
-    total = len(qs)
+    from . import llm_sim
+    # With a model the questions come from the AI review of the whole case; without one the
+    # questionnaire is built by rules, as before it -- Case Analysis must work with no model
+    # configured (CLAUDE.md), and an offline box got "Configure an AI model" (review 2026-12-21).
+    ai = bool(llm_sim._llm_available())
+    qs = questionnaire.generate(case_id, d, g, lang, progress) if ai else _rule_questions(case_id, d, g, lang)
+    total = getattr(itq.org_questions, "total", len(qs)) if not ai else len(qs)
     # The evidence pictures of each question's rows, embedded (the page fetches nothing).
     try:
         from . import case_files as _cfiles
@@ -3704,14 +3709,36 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
         logo = ""
     page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=total, language=lang, logo=logo,
                                 product_version=case_bundle.display_version(), exported_by=author or _actor())
-    # Authoritative metadata for written answers. Returned HTML is editable.
-    rec["ai_questions"] = [{"id": q["id"], "question": q["question"],
-                            "finding_ids": q["finding_ids"], "kind": "text", "source": q.get("source")} for q in qs]
+    # Authoritative metadata for written answers. Returned HTML is editable. (A rule-built
+    # page keeps its own record: Yes / No answers are verdicts there, as they always were.)
+    if ai:
+        rec["ai_questions"] = [{"id": q["id"], "question": q["question"],
+                                "finding_ids": q["finding_ids"], "kind": "text", "source": q.get("source")} for q in qs]
     _mutate_list_field(case_id, "it_question_exports", lambda cur: ([*(cur or []), rec])[-20:])
     log_case_event(case_id, f"Questions for the organisation · {len(qs)} question(s) exported "
                    f"({'Hebrew' if lang == 'he' else 'English'})", "info", f"export {rec['export_id']}")
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", d.get("name") or case_id).strip("_")[:60] or "case"
     return page, f"{name}-questions-for-the-organisation.html"
+
+
+def _rule_questions(case_id, d, g, lang) -> list:
+    """The questionnaire with no model: the open story steps, critical and high rows, the
+    proposals only the organisation can confirm and the unexplained accounts (it_questions),
+    then the evidence only the organisation holds (data_gaps)."""
+    from . import it_questions as itq
+    stories = case_stories(case_id, d)
+    qs = itq.org_questions(case_id, d, g, stories=stories, lang=lang)
+    try:
+        from . import data_gaps
+        qs = itq._numbered(qs + data_gaps.as_org_questions(
+            data_gaps.gaps(case_id, d, g, language=lang, stories=stories)))
+    except Exception as e:                       # noqa: BLE001 -- the questions page without them
+        log_case_event(case_id, "Questions · data requests left out", "warning", f"{type(e).__name__}: {e}"[:200])
+    if not qs:
+        # An empty page was sent to the organisation ("0 question(s)", QA 2026-12-20).
+        raise ValueError("nothing to ask the organisation in this case yet: no open questions and "
+                         "no logs to request")
+    return qs
 
 
 def _apply_org_answers(case_id, meta, p, who) -> dict:

@@ -146,7 +146,7 @@ const Pilot = (()=>{
       const card=d.cards?.[0], q=d.runs?.at(-1)?.questions?.[0];
       const prompt=card?.title||q||'';
       const html=`${prompt?`<div dir="auto">${esc(prompt)}</div>`:''}
-        <button class="quiet" onclick="Pilot.review()">${card?'Review decision & questionnaire':'AI questionnaire'}</button>`;
+        <button class="quiet" onclick="Pilot.review()">${card?'Review decision & questionnaire':'Questionnaire'}</button>`;
       if(box.dataset.content!==html||!box.childNodes.length){box.innerHTML=html;box.dataset.content=html;}
     }
     try{
@@ -188,6 +188,8 @@ const Pilot = (()=>{
 
       if(!here(id)||!el.open) return;
       const last=d.runs?.at(-1), cards=list.actions.filter(a=>a.status==='pending');
+      // the lead agent's written findings of the latest run that has them (autopilot no longer posts in the chat)
+      const findings=(d.runs||[]).slice().reverse().find(r=>(r.answer||'').trim());
       const collect=a=>['hunt','collect'].includes(a.kind)||/^run_/.test(a.action);
       function group(label,rows){
         return `<h2>${label} · ${rows.length}</h2>`+rows.map(a=>{
@@ -201,12 +203,13 @@ const Pilot = (()=>{
         }).join('');
       }
       box.innerHTML=`<div class="row"><b>Questions for the organisation</b>
-        <p>AI identifies missing information and asks who performed or approved specific activity. Large cases use multiple requests from your AI quota and may take several minutes. Answers are saved as notes.</p>
+        <p>With an AI model, it reviews the whole case and asks who performed or approved specific activity (large cases take several minutes and several AI requests); answers are saved as notes. Without a model the questions are built from the Timeline, and Yes / No answers update it.</p>
         <button id="pilotAnswer" data-needs="write">Generate & answer here</button>
         <details><summary>Share or import</summary>
         <button class="ghost" id="pilotImport" data-needs="write">Import answers</button>
         <input hidden type="file" accept=".html,.htm" id="pilotFile">
         ${['en','he'].map((l,i)=>`<a class="dlbtn" href="${path(id)}/timeline/questions?lang=${l}" onclick="return qDownload(event,this.href)">${i?'עברית':'Export English'}</a>`).join('')}</details></div>
+        ${findings?`<details open><summary>Latest AI findings · ${esc(findings.finished_at||'')}</summary><article dir="auto" class="md">${typeof mdToHtml==='function'?mdToHtml(findings.answer):esc(findings.answer)}</article></details>`:''}
         ${group('Decisions',cards.filter(a=>!collect(a)))}
         ${group('Evidence requests',cards.filter(collect))}
         <details><summary>Open leads (${last?.questions?.length||0})</summary>${(last?.questions||[]).map(q=>`<article>${esc(q)}</article>`).join('')||'None recorded'}</details>
