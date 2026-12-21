@@ -1610,13 +1610,33 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                 elif ab == "linux.sys.services":
                     name = F.get(r, "Name", "Id", "OSPath", default=artifact)
                     execs = str(F.get(r, "ExecStart", "Exec", "Fragment", default="") or "")
-                    sev = _linux_susp(execs) or _linux_susp(str(name))
+                    # A service that REACHES OUT to an external address is a beacon (persistence
+                    # T1543.002 + C2 T1071); a benign health/updater service curling an internal
+                    # or vendor endpoint is not -- same rule as cron (benign-host test 2026-12-21),
+                    # so bare curl/wget in ExecStart no longer flags. A reverse shell or in-temp
+                    # exec in the ExecStart still trips the strong-body set.
+                    ext = []   # from ExecStart only: a service NAME like "nginx-health.service" classifies as a domain
+                    for tok in set(re.findall(r"[A-Za-z0-9][A-Za-z0-9.\-]{3,}", execs[:4000])):
+                        k = keys.classify_indicator(tok)
+                        if k:
+                            ext.append((k, tok))
+                    c2 = bool(ext) and bool(_NETCALL.search(execs))
+                    sev = c2 or _linux_susp_content(execs) or _linux_susp_content(str(name))
                     eid = keys.event_key(asset, f"svc:{name}", f"{name}")
                     ents.append(_ent(eid, "event", f"systemd service: {str(name)[:45]}", asset, run_id,
-                                     loc, anomaly=55 if sev else 3, first=ts, artifact=artifact,
-                                     flags=(["detection", "persistence", "linux"] if sev else ["linux"]),
-                                     title="Suspicious systemd service" if sev else None,
+                                     loc, anomaly=65 if c2 else 55 if sev else 3, first=ts, artifact=artifact,
+                                     flags=(["detection", "persistence", "linux"] + (["c2"] if c2 else [])
+                                            if sev else ["linux"]),
+                                     title=("systemd service beaconing to an external address" if c2
+                                            else "Suspicious systemd service" if sev else None),
+                                     mitre=(["T1543.002"] + (["T1071"] if c2 else [])) if sev else None,
                                      service=str(name), exec=execs[:200] if execs else None))
+                    if c2:
+                        for k, tok in ext[:5]:
+                            iid = keys.ioc_id(k, tok)
+                            ents.append(_ent(iid, "ioc", tok, asset, run_id, loc, anomaly=20,
+                                             ioc_kind=k, first=ts, artifact=artifact))
+                            rels.append(Relationship(eid, iid, "connected", sources=[MODULE], ts=ts))
 
                 elif ab == "linux.users.rootusers":
                     uname = F.get(r, "User", "Name", default=None)
