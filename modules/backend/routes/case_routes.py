@@ -1944,6 +1944,63 @@ def manual_identity_link(case_id):
     return (jsonify(res), 400) if res.get("error") else jsonify({"case_id": case_id, **res})
 
 
+# The application runs a single backend process, as for case presence.
+# Only completed exports survive as downloadable results for a short time.
+_QUESTION_JOBS = {}
+_QUESTION_LOCK = threading.Lock()
+
+
+def _question_job(case_id, d):
+    import secrets
+    from services.fusion import intake
+    me = _caller_name()
+    lang = intake.language(d, request.args.get("lang"))
+    scope = store._active_scope_id(d)
+    key = (case_id, me, scope, lang)
+    now = _time.monotonic()
+    with _QUESTION_LOCK:
+        for k, old in list(_QUESTION_JOBS.items()):
+            if now - old.get("finished", now) > 1800:
+                del _QUESTION_JOBS[k]
+        if request.method == "GET":
+            job = _QUESTION_JOBS.get(request.args.get("job"))
+            if not job or job["key"][:3] != key[:3]:
+                return jsonify(error="Questionnaire expired or case scope changed. Generate it again."), 404
+            if job.get("error"):
+                return jsonify(error=job["error"]), 409
+            if job.get("result"):
+                page, name = job["result"]
+                return Response(page, mimetype="text/html", headers={"Cache-Control": "no-store",
+                                "Content-Disposition": f'attachment; filename="{name}"'})
+        else:
+            job = next((v for v in _QUESTION_JOBS.values()
+                        if v["key"] == key and "finished" not in v), None)
+            if not job:
+                if len(_QUESTION_JOBS) >= 24:
+                    done = [k for k, v in _QUESTION_JOBS.items() if "finished" in v]
+                    if not done:
+                        return jsonify(error="All questionnaire workers are busy. Try later."), 429
+                    del _QUESTION_JOBS[done[0]]
+                job = dict(key=key, id=secrets.token_hex(16), start=now, stage="Reading case data")
+                _QUESTION_JOBS[job["id"]] = job
+
+                def run():
+                    def progress(stage):
+                        with _QUESTION_LOCK:
+                            job["stage"] = stage
+                    try:
+                        result = store.it_questions_export(case_id, lang=lang, progress=progress, author=me)
+                        update = {"result": result}
+                    except ValueError as exc:
+                        update = {"error": str(exc)}
+                    except Exception:
+                        update = {"error": "Questionnaire generation failed. Check the case log."}
+                    with _QUESTION_LOCK:
+                        job.update(update, finished=_time.monotonic())
+                threading.Thread(target=run, daemon=True, name="case-questionnaire").start()
+        return jsonify(job=job["id"], stage=job["stage"], seconds=int(now-job["start"])), 202, {"Cache-Control": "no-store"}
+
+
 @case_bp.route("/api/cases/<case_id>/timeline/questions", methods=["GET", "POST"])
 def timeline_questions_export(case_id):
     """The questions page for IT: one self-contained HTML (it_questions.py)."""
@@ -1952,6 +2009,8 @@ def timeline_questions_export(case_id):
         return jsonify({"error": "case not found"}), 404
     if not _chat_rights(d)[1]:
         return jsonify({"error": "An operator must request the AI questionnaire."}), 403
+    if request.args.get("job") or (request.method == "POST" and request.args.get("background") == "1"):
+        return _question_job(case_id, d)
     if request.method != "POST":
         return jsonify({"error": "Refresh Intact and generate the AI questionnaire from Chat."}), 405
     try:

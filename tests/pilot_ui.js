@@ -59,7 +59,7 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   $('[data-do=apply]').click();
   assert.ok(!calls.some(([url])=>url.includes('decide')));
   $('#pilotAnswer').click();await tick();
-  assert.ok(calls.some(([url,opt])=>url.endsWith('/timeline/questions')&&opt.method==='POST'));
+  assert.ok(calls.some(([url,opt])=>url.includes('/timeline/questions?background=1')&&opt.method==='POST'));
   $('#pilotPreview').click();
   assert.ok(!calls.some(([url])=>url.includes('/import')));
   $('input[value=unknown]').click(); $('#pilotPreview').click(); await tick();
@@ -68,6 +68,25 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   assert.ok(calls.at(-1)[0].endsWith('?dry=1'));
   accept=true;$('#pilotPreview').click();await tick();
   assert.ok(calls.some(([url,opt])=>url.endsWith('/import')&&opt.body.includes('"answer":"yes"')));
+  await w.p.review();
+  const prev=w.fetch, wait=w.setTimeout;
+  let saved=0;
+  w.HTMLAnchorElement.prototype.click=function(){saved++;};
+  w.setTimeout=(fn,ms)=>wait(fn,ms===3000?35:ms);
+  w.fetch=async (url,opt)=>{
+    if(!url.includes('/timeline/questions')) return prev(url,opt);
+    if(opt.method==='POST') return {ok:true,status:202,json:async()=>({job:'test',stage:'Reviewing group 2',seconds:45})};
+    assert.ok(url.includes('job=test'));
+    return {ok:true,status:200,headers:{get:()=>null},blob:async()=>new Blob(['<script id="intact-answers">'])};
+  };
+  w.qDownload(null,$('dialog a.dlbtn').href);
+  await tick();
+  assert.ok($('dialog footer').textContent.includes('Reviewing group 2'));
+  await new Promise(r=>setTimeout(r,60));
+  assert.equal(saved,1);
+  assert.ok($('#pilotExport button').textContent.includes('Download'));
+  $('#pilotExport button').click();
+  assert.equal(saved,2);
   w.swap();
   w.p.stage('a',[file]);
   assert.equal($('#draftFiles img'),null);

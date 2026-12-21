@@ -11,6 +11,7 @@ const Pilot = (()=>{
   };
   function open(id){
     if(modal?.open && modal.dataset.case!==id) modal.close();
+    resumeQuestionnaire(id);
     active=id; vision='';
     const q=$('#q');
     q.value=draft(id).note;
@@ -238,6 +239,8 @@ const Pilot = (()=>{
           show();
         }
       }
+      el.dataset.questionnaire='1';
+      showQuestionnaire(id);
       $('#pilotAnswer').onclick=()=>answers(id);
       $('#pilotImport').onclick=()=>$('#pilotFile').click();
       $('#pilotFile').onchange=async e=>{
@@ -288,7 +291,7 @@ const Pilot = (()=>{
     try{
       // The export records allowed findings and watermarks. Read only its JSON.
       box.textContent='Reviewing the case and previous answers for missing information…';
-      const r=await fetch(path(id)+'/timeline/questions',{method:'POST'});
+      const r=await questionnaireResponse(path(id)+'/timeline/questions',msg=>{box.textContent=msg;});
       if(!r.ok) throw Error((await r.json()).error);
       const text=await r.text(), open='<script type="application/json" id="intact-answers">';
       const i=text.indexOf(open)+open.length, j=text.indexOf('</script>',i);

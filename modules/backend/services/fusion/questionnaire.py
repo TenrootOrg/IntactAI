@@ -113,7 +113,7 @@ def _valid(item, allowed):
     return isinstance(ids, list) and 1 <= len(ids) <= 5 and all(type(i) is int and i in allowed for i in ids)
 
 
-def _generate(rows, refs, g, lang, call):
+def _generate(rows, refs, g, lang, call, progress=None):
     batches, size = [[]], 0
     for row in rows:
         n = len(_json(row)) + 1
@@ -127,7 +127,9 @@ def _generate(rows, refs, g, lang, call):
     data, allowed = rows, set(refs)
     if len(batches) > 1:
         data, allowed = [], set()
-        for batch in batches:
+        for index, batch in enumerate(batches, 1):
+            if progress:
+                progress(f"Reviewing evidence group {index} of {len(batches)}")
             scope = {x[0] for x in batch}
             facts = [x for x in _ask(call, _SCAN, batch) if _valid(x, scope)
                      and isinstance(x.get("fact"), str) and x["fact"].strip()][:15]
@@ -145,6 +147,8 @@ def _generate(rows, refs, g, lang, call):
             originals.append(r)
             allowed.add(r[0])
         data = {"observations": data, "context": originals[::-1]}
+    if progress:
+        progress("Comparing sources and writing questions")
     result = _ask(call, _FINAL % ("Hebrew" if lang == "he" else "English"), data)
     if not result:
         raise ValueError("The AI found no further questions for the organisation.")
@@ -175,7 +179,7 @@ def _generate(rows, refs, g, lang, call):
         raise ValueError("The AI did not cite valid case sources. Please retry.")
     return itq._numbered(questions)
 
-def generate(case_id, d, g, lang):
+def generate(case_id, d, g, lang, progress=None):
     from . import case_files, data_gaps, llm_sim, store
     if not llm_sim._llm_available():
         raise ValueError("Configure an AI model to generate the questionnaire.")
@@ -204,7 +208,7 @@ def generate(case_id, d, g, lang):
         _busy.add(key)
     try:
         call = store._masked_model_call(case_id, d, g)
-        qs = _generate(rows, refs, g, lang, call)
+        qs = _generate(rows, refs, g, lang, call, progress)
         with _lock:
             if len(_cache) >= 12:
                 del _cache[next(iter(_cache))]

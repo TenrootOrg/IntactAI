@@ -228,7 +228,16 @@ try:
                                   who="IT", refs=[1])])
         with mock.patch.object(llm_sim, "_llm_available", return_value=True), mock.patch.object(
                 llm_sim, "_real_llm", return_value=answer):
-            return c.post(f"/api/cases/{case}/timeline/questions?lang={lang}")
+            url = f"/api/cases/{case}/timeline/questions"
+            start = c.post(url + f"?lang={lang}&background=1")
+            check("questionnaire starts without holding the connection", start.status_code == 202)
+            job = start.get_json()["job"]
+            for _ in range(100):
+                result = c.get(url + "?job=" + job)
+                if result.status_code != 202:
+                    return result
+                time.sleep(0.05)
+            raise AssertionError("questionnaire stuck")
 
     for lang in ("en", "he"):
         r = questionnaire(cid, lang)

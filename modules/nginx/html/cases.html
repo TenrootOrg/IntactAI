@@ -381,7 +381,7 @@
   .pilotDialog .step,.interview .step{color:#91bfec;font-size:12px}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-<script src="js/pilot.js?v=3"></script>
+<script src="js/pilot.js?v=4"></script>
 <script src="js/active-case.js?v=23"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
 <script src="js/access.js?v=4"></script>
@@ -3175,31 +3175,81 @@ function tlValidateMany(ids,status){
   tlPaint();
   _tlHold(ids.map(id=>({finding_id:id,status,title:t[id]||''})));
 }
-// The questionnaire takes a while to make (the model rewords it: ~20 s on a big case):
-// say so, then download it -- a plain link showed nothing until the file arrived.
-let _qBusy=false;
-function qDownload(ev, href){
-  if(ev) ev.preventDefault();
-  if(_qBusy){ toast('The questionnaire is still being prepared…'); return false; }
-  const target=$('#pilotExport'), foot=ev?.target?.closest('dialog')?.querySelector('footer');
-  const tell=message=>{if(target) target.textContent=message;if(foot) foot.textContent=message;};
-  _qBusy=true; tell('AI is reviewing the case for unanswered questions. You can keep working.');
+// A long review runs outside the request. Reopen Chat to resume a download.
+const questionnaireDownloads=new Map();
+function questionnaireKey(id){return 'intact:questionnaire:'+id;}
+async function questionnaireResponse(href,tell,resume,remember){
   const link=new URL(href,location.href);
-  fetch(link.href,{method:'POST'}).then(r=>{ if(!r.ok) return r.json().catch(()=>({})).then(d=>{ throw new Error(d.error||('HTTP '+r.status)); });
-      const cd=r.headers.get('Content-Disposition')||'', m=/filename="([^"]+)"/.exec(cd);
-      return r.blob().then(b=>({b, name:(m&&m[1])||'questions-for-the-organisation.html'})); })
-    .then(({b,name})=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=name;
-      document.body.appendChild(a); a.click(); a.remove(); const firstUrl=a.href; setTimeout(()=>URL.revokeObjectURL(firstUrl), 4000);
-      tell('Questionnaire ready. If the download did not start, save it here. Return the completed file through Review.');
-      for(const box of [target,foot]){
-        if(!box) continue;
-        const again=document.createElement('button');
-        again.className='quiet'; again.textContent='Save '+name;
-        again.onclick=()=>{const url=URL.createObjectURL(b);a.href=url;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);};
-        box.append(again);
-      } })
-    .catch(e=>tell('Questionnaire unavailable. '+e.message))
-    .finally(()=>{ _qBusy=false; });
+  link.searchParams.set('background','1');
+  let job=resume;
+  for(;;){
+    if(job) link.searchParams.set('job',job);
+    const r=await fetch(link.pathname+link.search,{method:job?'GET':'POST',cache:'no-store'});
+    if(!r.ok){
+      const d=await r.json().catch(()=>({}));
+      if([404,409,403].includes(r.status)) remember?.('');
+      throw Error(d.error||('HTTP '+r.status));
+    }
+    if(r.status!==202) return r;
+    const d=await r.json();
+    if(!d.job) throw Error('Missing questionnaire task.');
+    job=d.job;
+    remember?.(job);
+    tell(d.stage+' · '+Math.floor(d.seconds/60)+'m '+d.seconds%60+'s elapsed. You can close this dialog.');
+    await new Promise(resolve=>setTimeout(resolve,3000));
+  }
+}
+function showQuestionnaire(id){
+  const state=questionnaireDownloads.get(id);
+  if(!state || id!==sel || tab!=='chat') return;
+  const el=$('dialog.pilotDialog[open][data-questionnaire]');
+  const footer=el?.dataset.case===id?el.querySelector('footer'):null;
+  for(const box of [$('#pilotExport'),footer]){
+    if(!box) continue;
+    box.textContent=state.message+' ';
+    if(state.save){
+      const again=document.createElement('button');
+      again.className='quiet'; again.textContent='Download questionnaire';
+      again.onclick=state.save;
+      box.append(again);
+    }
+  }
+}
+function resumeQuestionnaire(id){
+  if(questionnaireDownloads.has(id)){showQuestionnaire(id);return;}
+  let saved;
+  try{saved=JSON.parse(sessionStorage.getItem(questionnaireKey(id)));}catch{}
+  if(saved?.job && ['en','he'].includes(saved.lang))
+    qDownload(null,'/api/cases/'+encodeURIComponent(id)+'/timeline/questions?lang='+saved.lang,saved.job);
+}
+function qDownload(ev, href, resume){
+  ev?.preventDefault();
+  const id=sel, lang=new URL(href,location.href).searchParams.get('lang')||'en';
+  if(questionnaireDownloads.get(id)?.busy){showQuestionnaire(id);return false;}
+  const state={busy:true};
+  questionnaireDownloads.set(id,state);
+  const tell=message=>{state.message=message;showQuestionnaire(id);};
+  const remember=job=>{
+    try{
+      if(job) sessionStorage.setItem(questionnaireKey(id),JSON.stringify({job,lang}));
+      else sessionStorage.removeItem(questionnaireKey(id));
+    }catch{}
+  };
+  tell('Starting AI review…');
+  questionnaireResponse(href,tell,resume,remember).then(async r=>{
+    const cd=r.headers.get('Content-Disposition')||'', m=/filename="([^"]+)"/.exec(cd);
+    const blob=await r.blob();
+    if(!blob.size || !(await blob.text()).includes('id="intact-answers"')) throw Error('No questionnaire file was returned.');
+    state.save=()=>{
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(blob);a.download=m?.[1]||'organisation-questions.html';
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    };
+    tell('Questionnaire ready.');
+    if(!resume && id===sel && tab==='chat') state.save();
+  }).catch(e=>tell('Questionnaire unavailable. '+e.message))
+    .finally(()=>{state.busy=false;});
   return false;
 }
 

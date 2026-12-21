@@ -3677,13 +3677,13 @@ def _with_evidence(case_id, report, d) -> str:
         return report
 
 
-def it_questions_export(case_id, lang=None, refine=None) -> tuple:
+def it_questions_export(case_id, lang=None, refine=None, *, progress=None, author=None) -> tuple:
     # Generate from the current case. Legacy refine flags cannot select a template export.
     from . import it_questions as itq, case_bundle, intake, questionnaire
     d = get_case(case_id) or {}
     g = view_graph(case_id, d)
     lang = intake.language(d, lang)
-    qs = questionnaire.generate(case_id, d, g, lang)
+    qs = questionnaire.generate(case_id, d, g, lang, progress)
     total = len(qs)
     # The evidence pictures of each question's rows, embedded (the page fetches nothing).
     try:
@@ -3703,7 +3703,7 @@ def it_questions_export(case_id, lang=None, refine=None) -> tuple:
     except Exception:                            # noqa: BLE001 -- the page says TENROOT in text
         logo = ""
     page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=total, language=lang, logo=logo,
-                                product_version=case_bundle.display_version(), exported_by=_actor())
+                                product_version=case_bundle.display_version(), exported_by=author or _actor())
     # Authoritative metadata for written answers. Returned HTML is editable.
     rec["ai_questions"] = [{"id": q["id"], "question": q["question"],
                             "finding_ids": q["finding_ids"], "kind": "text"} for q in qs]
