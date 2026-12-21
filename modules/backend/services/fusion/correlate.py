@@ -336,6 +336,7 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
     _guarded(_errs, "_cross_host_findings", lambda: _cross_host_findings(g))
     _guarded(_errs, "_identity_cross_host_findings", lambda: _identity_cross_host_findings(g))
     _guarded(_errs, "_derive_findings", lambda: _derive_findings(g, baseline=baseline, window=window, errs=_errs))
+    _guarded(_errs, "_domain_controller_findings", lambda: _domain_controller_findings(g))
     _guarded(_errs, "_coordinated_activity", lambda: _coordinated_activity(g, window=window, baseline=baseline))
     _guarded(_errs, "_lone_medium_detections", lambda: _lone_medium_detections(g, baseline=baseline, window=window))
     _guarded(_errs, "_staging_archive_findings", lambda: _staging_archive_findings(g, window=window))
@@ -589,6 +590,31 @@ def _lowered_rows(g: FusionGraph) -> None:
             ts=times[0] if times else None, kind="derived", occ_count=n,
             occ_latest=times[-1] if times else None,
             lowered_by={"rule": rule, "from": w.get("from"), "reason": w.get("reason") or ""}))
+
+
+def _domain_controller_findings(g: FusionGraph) -> None:
+    """Surface the domain-controller role as a finding, not only in the report. A DC is
+    identified from DC-only event ids (render.host_roles: Kerberos ticket, directory
+    replication and directory-object events a member server never logs), so this cannot
+    fire on an ordinary host. Which host is the DC is central to triage -- krbtgt, DCSync
+    and replication all land here -- but the fused graph did not carry it, only the report
+    did (APT29 NEWYORK / Szechuan CITADEL-DC01, 2026-12-21). Low, not a threat claim."""
+    from . import render  # lazy: render imports correlate at module load time
+    for aid, r in (render.host_roles(g) or {}).items():
+        a = g.entities.get(aid)
+        if a is None:
+            continue
+        host = _host_label(g, aid)
+        times = sorted(e.first_seen for e in g.entities.values() if e.first_seen and aid in _assets_of(e))
+        g.add_finding(Finding(
+            id=_fid("dc_role", aid),
+            title=f"{host} identified as a domain controller",
+            severity="low", confidence="high",
+            summary=(f"{host} is a domain controller, established from its own events: "
+                     f"{', '.join(r.get('because') or [])}. Credential theft, DCSync or ticket "
+                     f"forging on a domain controller compromises the whole domain."),
+            entity_ids=[aid], asset_ids=[aid], ts=times[0] if times else None,
+            sources=sorted(a.sources) or ["fusion"], kind="derived"))
 
 
 # Code Integrity naming a driver it refused, or loaded although revoked. 2026-12-16, a
@@ -973,7 +999,8 @@ def _findings_floor(g: FusionGraph, min_severity, dispositions, below: dict) -> 
     keep, dropped = [], 0
     for f in g.findings:
         if sev.at_least(f.severity, min_severity) or getattr(f, "lowered_by", None) \
-                or set(f.ids() + _part_ids(f)) & judged:
+                or set(f.ids() + _part_ids(f)) & judged \
+                or "identified as a domain controller" in (f.title or ""):  # host-role context: always shown, like lowered rows
             keep.append(f)
         else:
             dropped += 1
