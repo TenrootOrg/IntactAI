@@ -83,6 +83,13 @@ class Build(unittest.TestCase):
         self.assertIn("| 1 | ", md)
         self.assertIn("Encoded PowerShell", md)
         self.assertIn("| not decided |", md)
+        self.assertIn("| Step | When | Computer | Detection | Decided |", md)   # no detail anywhere: no empty columns
+        st = {"n": 1, "strength": "likely", "start": "1 Apr", "end": "1 Apr", "hosts": ["H"], "accounts": [],
+              "initial_access": "OPEN", "steps": [], "more_steps": 0, "stages": [],
+              "evidence": [{"step": 1, "time": "t", "host": "H", "detection": "D", "detail": "Command line: x", "source": "",
+                            "decided": "not decided"}]}
+        self.assertIn("| Step | When | Computer | Detection | What it shows | Decided |\n|---|---|---|---|---|---|\n"
+                      "| 1 | t | H | D | Command line: x | not decided |", wr._story_md({"stories": [st]}))
         self.assertIn("**Not established yet**", md)
         self.assertIn("How the attacker got in: first seen on LT-018, 7 Apr 2027.", md)
         self.assertIn("Whether adm-u0134, u0574 were misused", md)

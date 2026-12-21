@@ -325,10 +325,13 @@ def _story_md(facts) -> str:
         if s["stages"] and not s.get("text"):
             lines += [f"_In short, the attacker {', '.join(s['stages'])}._", ""]
         if s.get("evidence"):
-            lines += ["**What each step rests on**", "", "| Step | When | Computer | Detection | What it shows | Evidence | Decided |",
-                      "|---|---|---|---|---|---|---|"]
-            lines += [f"| {e['step']} | {esc(e['time'])} | {esc(e['host'])} | {esc(e['detection'])} | {esc(e['detail']) or '—'} | "
-                      f"{esc(e['source']) or '—'} | {esc(e['decided'])} |" for e in s["evidence"]]
+            # a column only when some row has it: a copy without collected rows (an anonymised
+            # clone) has no detail or location, and a column of dashes reads as broken
+            cols = [("Step", "step"), ("When", "time"), ("Computer", "host"), ("Detection", "detection")]
+            cols += [(h, k) for h, k in (("What it shows", "detail"), ("Evidence", "source")) if any(e[k] for e in s["evidence"])]
+            cols.append(("Decided", "decided"))
+            lines += ["**What each step rests on**", "", "| " + " | ".join(h for h, _ in cols) + " |", "|" + "---|" * len(cols)]
+            lines += ["| " + " | ".join(esc(e[k]) or "—" for _, k in cols) + " |" for e in s["evidence"]]
             lines.append("")
         if s.get("unknown"):
             lines += ["**Not established yet**", ""] + [f"- {u}" for u in s["unknown"]] + [""]
