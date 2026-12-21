@@ -871,30 +871,46 @@ def routine_status(sp, d, g) -> dict:
     return {r: out.get(r, "open") for r in rules}
 
 
+def attack_rule(rule) -> bool:
+    """An attack technique IT does not do (stealing credentials, injection, destroying backups):
+    the non-dual-use CATEGORIES, the same test autopilot uses for an attacker step."""
+    c = category(rule)
+    return bool(c and not c[3])
+
+
 def routine_questions(sp, d, g, *, asked=(), lang="en", limit=ROUTINE_PER_ROUND) -> list:
-    """The routine rules nobody confirmed and no earlier round asked, worst first, as one
-    Yes / No question each with its computers, dates and count (answer_kind "fleet"; "rule"
-    is how the import finds the rows)."""
+    """The routine rules nobody confirmed and no earlier round asked, as one Yes / No question
+    each with its computers, dates and count (answer_kind "fleet"; "rule" is how the import
+    finds the rows). Attack techniques first, then the worst: a known admin at its usual hours
+    on a rule already routine there forms no story, so an attacker who blends in is in these
+    rules if anywhere -- on KESTREL Mimikatz on 54 computers, credential copying on 15 (D18)."""
     status = routine_status(sp, d, g)
     out = []
-    for r in (sp or {}).get("routine_rules") or []:
+    rules = (sp or {}).get("routine_rules") or []
+    for r in sorted(rules, key=lambda r: not attack_rule(r["rule"])):
         if r["rule"] in asked or status.get(r["rule"]) == "confirmed":
             continue
         name = detection_name(r["rule"])
         more = int(r.get("hosts") or 0) - len(r.get("host_labels") or [])
         hosts = ", ".join(r.get("host_labels") or []) + (f" +{more}" if more > 0 else "")
+        attack = attack_rule(r["rule"])
         if lang == "he":
-            text = f"בדיקת שגרה · {name} · {r['hosts']} מחשבים — האם זו פעילות צפויה אצלכם (תוכנה, סקריפט או תזמון שלכם)?"
+            text = (f"בדיקת שגרה · {name} · {r['hosts']} מחשבים — " +
+                    ("זו טכניקת תקיפה. האם זה כלי אבטחה, בדיקה או תוכנה שלכם?" if attack else
+                     "האם זו פעילות צפויה אצלכם (תוכנה, סקריפט או תזמון שלכם)?"))
             why = "סומן כשגרה: " + "; ".join(r.get("why") or []) + ". כן — נשאר בצד; כל תשובה אחרת — נבדוק כפעילות תוקף אפשרית."
         else:
-            text = (f"Routine check · {name} · {r['hosts']} computer(s) — is this expected in your environment "
-                    "(your software, scripts or schedules)?")
-            why = ("Set aside as routine: " + "; ".join(r.get("why") or []) + ". A Yes keeps it set aside; any other "
-                   "answer means we look at it as possible attack activity.")
+            text = (f"Routine check · {name} · {r['hosts']} computer(s) — " +
+                    ("this is an attack technique. Is it a security tool, a test or software of yours?" if attack else
+                     "is this expected in your environment (your software, scripts or schedules)?"))
+            why = (("An attack technique, set aside only because it fires widely: " if attack else "Set aside as routine: ")
+                   + "; ".join(r.get("why") or []) + ". A Yes keeps it set aside; any other answer means we look at it "
+                   "as possible attack activity.")
         out.append(dict(question=text, text=text, title=text, why_it_matters=why, who="IT / system owners",
                         table=[[hosts, _when(r.get("first")), _when(r.get("last")), int(r.get("rows") or 0)]],
                         host=f"{r['hosts']} computers", user="", finding_ids=[], answer_kind="fleet",
                         source="routine", rule=r["rule"], last=r.get("last") or "", count=int(r.get("rows") or 0), detection=r["rule"],
+                        attack_technique=attack,
                         severity=r.get("severity")))
         if len(out) >= limit:
             break

@@ -59,11 +59,22 @@ class Questions(unittest.TestCase):
         q = qs[0]
         self.assertEqual(q["answer_kind"], "fleet")
         self.assertEqual(q["finding_ids"], [])                      # the page names no rows
-        self.assertIn("Routine check · Delete Volume Shadow Copies · 2 computer(s) — is this expected", q["question"])
-        self.assertIn("fleet background", q["why_it_matters"])
+        self.assertIn("Routine check · Delete Volume Shadow Copies · 2 computer(s) — this is an attack technique", q["question"])
+        self.assertTrue(q["attack_technique"])
+        self.assertIn("An attack technique, set aside only because it fires widely: fleet background", q["why_it_matters"])
+        self.assertIn("is this expected in your environment", qs[1]["question"])          # 32-bit LOLBINs: not one
         self.assertEqual(q["table"][0][0], "WS-001, WS-002")
         self.assertEqual(q["table"][0][3], 3)
         self.assertEqual(q["last"], "2027-01-02T04:00:00Z")
+
+    def test_attack_techniques_first_whatever_their_size(self):
+        """An attacker who blends in is in these rules if anywhere (D18): asked before a bigger
+        routine rule IT also runs."""
+        s = sp()
+        s["routine_rules"] = [dict(s["routine_rules"][1], rule="SIGMA: Script Interpreter Execution", rows=9000),
+                              dict(s["routine_rules"][1], rule="SIGMA: T1059.001-Mimikatz Execution via PowerShell", rows=4)]
+        self.assertEqual([q["rule"] for q in itq.routine_questions(s, {}, graph())],
+                         ["SIGMA: T1059.001-Mimikatz Execution via PowerShell", "SIGMA: Script Interpreter Execution"])
 
     def test_none_asked_twice_none_confirmed_and_a_limit(self):
         self.assertEqual([q["rule"] for q in itq.routine_questions(sp(), {}, graph(), asked={VSS: "no"})], [LOL])
@@ -108,10 +119,12 @@ class InTheReport(unittest.TestCase):
                 mock.patch("services.fusion.data_gaps.gaps", lambda *a, **k: {"external": []}):
             md = wr.build("c1", d, graph(), sp())["md"]
         self.assertIn("**Set aside as routine: 2 rule(s), 5 detections — 0 confirmed by the organisation**", md)
-        self.assertIn("| Delete Volume Shadow Copies | high | 2 | 3 |", md)
+        self.assertIn("| Delete Volume Shadow Copies — **attack technique** | high | 2 | 3 |", md)
         self.assertIn("| NOT theirs: look at it |", md)
         self.assertIn("| asked (round 2), no answer yet |", md)
-        self.assertIn("| 2 rule(s) set aside as routine, not confirmed by the organisation |", md)
+        self.assertIn("| 1 attack technique(s) set aside as routine: Delete Volume Shadow Copies (2 computers) |", md)
+        self.assertIn("| 1 other rule(s) set aside as routine, not confirmed by the organisation |", md)
+        self.assertLess(md.index("1 attack technique(s) set aside"), md.index("1 other rule(s) set aside"))
 
 
 if __name__ == "__main__":

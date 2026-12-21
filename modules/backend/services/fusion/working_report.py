@@ -201,11 +201,23 @@ def build(case_id, d, g, stories, call=None) -> dict:
     except Exception:                                    # noqa: BLE001 -- the report without them
         pass
     unconfirmed = [r for r in outside["routine"] if r["org"] not in ("confirmed expected",)]
+    att = outside.get("routine_attack_open") or []
+    if att:
+        # an attacker who blends in (a known admin, its usual hours, a rule already routine there)
+        # forms no story: these are where it would be (D18)
+        open_pts.append({"point": f"{len(att)} attack technique(s) set aside as routine: "
+                                  + ", ".join(f"{r['rule']} ({r['hosts']} computers)" for r in att[:4])
+                                  + (f" and {len(att) - 4} more" if len(att) > 4 else ""),
+                         "why": "set aside only because they fire widely; an attacker who blends in would be here",
+                         "how": "the routine checks in the questions for the organisation (asked first)",
+                         "status": f"{sum(1 for r in att if r['org'].startswith('asked'))} asked" if any(
+                             r['org'].startswith('asked') for r in att) else "not asked"})
     if outside["routine_total"]:
-        n_open = outside["routine_total"] - sum(1 for r in outside["routine"] if r["org"] == "confirmed expected")
-        n_asked = sum(1 for r in unconfirmed if r["org"].startswith("asked"))
-        if n_open:
-            open_pts.append({"point": f"{n_open} rule(s) set aside as routine, not confirmed by the organisation",
+        n_open = outside["routine_total"] - sum(1 for r in outside["routine"] if r["org"] == "confirmed expected") - len(att)
+        n_asked = sum(1 for r in unconfirmed if r["org"].startswith("asked") and not r["attack"])
+        if n_open > 0:
+            open_pts.append({"point": f"{n_open} other rule(s) set aside as routine, not confirmed by the organisation" if att else
+                                      f"{n_open} rule(s) set aside as routine, not confirmed by the organisation",
                              "why": "set aside as background; if it is not theirs it may be attack activity",
                              "how": "the routine checks in the questions for the organisation",
                              "status": f"{n_asked} asked" if n_asked else "not asked"})
@@ -308,13 +320,14 @@ def _outside(stories, more_stories, rstat=None, r_answers=None, r_asked=None) ->
         return "not asked yet"
     routine = [{"rule": itq.detection_name(r["rule"]), "hosts": int(r.get("hosts") or 0), "rows": int(r.get("rows") or 0),
                 "span": f"{_day(r.get('first'))} – {_day(r.get('last'))}", "severity": r.get("severity") or "",
-                "why": "; ".join(r.get("why") or []), "org": org(r["rule"])} for r in rr]
-    # the ones that need the organisation first: not confirmed, then the worst
-    routine.sort(key=lambda r: r["org"].startswith("confirmed"))
+                "why": "; ".join(r.get("why") or []), "org": org(r["rule"]), "attack": itq.attack_rule(r["rule"])} for r in rr]
+    # the ones that need the organisation first: not confirmed, attack techniques first, then the worst
+    routine.sort(key=lambda r: (r["org"].startswith("confirmed"), not r["attack"]))
     return {"leads": leads, "leads_total": int(sp.get("leads_total") or len(sp.get("leads") or [])),
             "more_stories": max(more_stories, 0), "routine": routine[:ROUTINE_SHOWN], "routine_total": len(rr),
             "routine_rules": len(rr), "routine_rows": sum(int(r.get("rows") or 0) for r in rr),
-            "routine_confirmed": sum(1 for r in routine if r["org"].startswith("confirmed"))}
+            "routine_confirmed": sum(1 for r in routine if r["org"].startswith("confirmed")),
+            "routine_attack_open": [r for r in routine if r["attack"] and not r["org"].startswith("confirmed")]}
 
 
 def _where_text(facts) -> str:
@@ -390,8 +403,8 @@ def _story_md(facts) -> str:
                       "weigh less. Set aside is not settled: each is the organisation's to confirm._", "",
                       "| Rule | Severity | Computers | Detections | First – last | Why set aside | The organisation |",
                       "|---|---|---|---|---|---|---|"]
-            lines += [f"| {esc(r['rule'])} | {r['severity']} | {r['hosts']} | {r['rows']:,} | {r['span']} | {esc(r['why'])} | "
-                      f"{esc(r['org'])} |" for r in o.get("routine") or []]
+            lines += [f"| {esc(r['rule'])}{' — **attack technique**' if r['attack'] else ''} | {r['severity']} | {r['hosts']} | "
+                      f"{r['rows']:,} | {r['span']} | {esc(r['why'])} | {esc(r['org'])} |" for r in o.get("routine") or []]
             if o["routine_rules"] > len(o.get("routine") or []):
                 lines.append(f"\n_… and {o['routine_rules'] - len(o['routine'])} more on the Analysis._")
             lines.append("")
