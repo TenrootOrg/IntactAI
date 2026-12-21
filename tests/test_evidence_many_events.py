@@ -126,6 +126,18 @@ class AutopilotEvidence(Base):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_picture_links_only_exact_primary_event(self):
+        import io
+        self.st.get_evidence_rows = lambda *a, **k: [
+            {"run_id": "run1", "artifact": "Windows.EventLogs.Hayabusa", "row_index": 0,
+             "row": {"Computer": "WS-12"}}]
+        with mock.patch("services.fusion.evidence_image.render_png", return_value=io.BytesIO(b"PNG")):
+            self.assertEqual(autopilot._attach_evidence("c1", self.d, self.STORIES, {"f0", "f1"}), 1)
+            self.assertEqual(autopilot._attach_evidence("c1", self.d, self.STORIES, {"f0", "f1"}), 0)
+        files = case_files.listing(self.d)
+        self.assertEqual(len(files), 2)
+        self.assertIn(["f0"], [[ln["finding_id"] for ln in f["links"]] for f in files])
+
     def test_one_file_per_step_linked_to_its_rows_never_twice(self):
         n = autopilot._attach_evidence("c1", self.d, self.STORIES, {"f0", "f1"})
         self.assertEqual(n, 1)                                            # f2's step was not acted on

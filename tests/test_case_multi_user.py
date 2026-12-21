@@ -183,22 +183,21 @@ class ChatThreads(Fixture):
         self.assertNotIn("author", th["olga"][1], "the answer is the model's")
         self.assertEqual(store.get_case(self.case).get("chat_messages"), [], "the old list is not written")
 
-    def test_the_model_sees_only_the_thread_asked_in(self):
+    def test_the_model_sees_shared_context(self):
         self.ask(self.olga, "first olga question")
         self.ask(self.otto, "otto's question")
         seen = []
         with mock.patch.object(llm_sim, "chat", side_effect=lambda g, q, history=None, **k:
                                seen.append([m["content"] for m in history]) or "ok"):
             self.ask(self.olga, "second olga question")
-        self.assertEqual(seen, [["first olga question", "the answer"]])
+        self.assertEqual(seen, [["first olga question", "the answer", "otto's question", "the answer"]])
 
     def test_the_earlier_chat_is_read_only_and_kept(self):
         store._merge_case_details(self.case, {"chat_messages": [{"role": "user", "content": "old q"},
                                                                 {"role": "assistant", "content": "old a"}]})
         out = _body(self.get_chat(self.otto))
-        early = next(t for t in out["threads"] if t["user"] == store.EARLIER_CHAT)
-        self.assertEqual((early["label"], early["can_write"]), ("Earlier chat", False))
-        self.assertEqual([m["content"] for m in early["messages"]], ["old q", "old a"])
+        self.assertEqual(len(out["threads"]), 1)
+        self.assertEqual([m["content"] for m in out["messages"]], ["old q", "old a"])
         self.assertEqual(_status(self.ask(self.otto, "x", thread=store.EARLIER_CHAT)), 400)
         self.assertRaises(ValueError, store.chat_case, self.case, "x", user="otto", thread=store.EARLIER_CHAT)
         self.ask(self.otto, "new")
@@ -213,22 +212,20 @@ class ChatThreads(Fixture):
         self.assertEqual(store.get_case(self.case)["chat_messages"], [])
         self.assertEqual(len(store.get_chat(self.case)["otto"]), 2, "otto's own thread untouched")
 
-    def test_the_payload_lists_my_chat_first_then_colleagues_then_earlier(self):
+    def test_one_case_conversation_and_permissions(self):
         store._merge_case_details(self.case, {"chat_messages": [{"role": "user", "content": "old"}]})
         self.ask(self.otto, "o")
         self.ask(self.adam, "a")
-        out = _body(self.get_chat(self.olga))
-        self.assertEqual([t["user"] for t in out["threads"]], ["olga", "adam", "otto", store.EARLIER_CHAT])
-        self.assertEqual(out["threads"][0]["label"], "My chat")
-        self.assertEqual(out["me"], "olga")
-        self.assertEqual(out["messages"], [], "the old shape: my own conversation")
-        # olga created the case: she may continue a colleague's thread
-        self.assertTrue(all(t["can_write"] for t in out["threads"][:3]))
-        out = _body(self.get_chat(self.otto))
-        self.assertEqual([(t["user"], t["can_write"]) for t in out["threads"]],
-                         [("otto", True), ("adam", False), (store.EARLIER_CHAT, False)])
-        out = _body(self.get_chat(self.rita))
-        self.assertFalse(any(t["can_write"] or t["can_clear"] for t in out["threads"]), "Read-only reads")
+        store.append_chat_exchange(self.case, "Autopilot run", "technical data", user="autopilot", thread="otto")
+        store.append_chat_exchange(self.case, "internal", "noise", user="system")
+        for user, allowed in [(self.olga, True), (self.otto, True), (self.rita, False)]:
+            out = _body(self.get_chat(user))
+            t, = out["threads"]
+            self.assertEqual(t["messages"], out["messages"])
+            self.assertEqual(t["can_write"], allowed)
+            self.assertFalse(t["can_clear"])
+            self.assertEqual([m["content"] for m in t["messages"]], ["old", "o", "the answer", "a", "the answer"])
+            self.assertEqual([m.get("author") for m in t["messages"] if m.get("author")], ["otto", "adam"])
 
     def test_who_may_continue_a_colleagues_thread(self):
         self.ask(self.otto, "otto asks")

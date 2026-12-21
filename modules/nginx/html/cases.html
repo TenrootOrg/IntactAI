@@ -350,13 +350,20 @@
   .info{cursor:help;color:var(--info);border:1px solid var(--bd);border-radius:50%;width:15px;height:15px;
         display:inline-flex;align-items:center;justify-content:center;font-size:10px}
 
-  .guided .tabs .tab:not([data-tab="chat"]):not([data-tab="report"]):not([data-tab="evidence"]),
-  .guided #scopebar {display:none}
-  .guided .tabs [data-tab="chat"]{order:-1}
-  #pilotBar{background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:12px 16px;margin:10px 0;gap:12px}
-  #pilotBar>div{flex:1 1 265px;min-width:0}
-  #pilotNote{color:#adbbc9;font-size:12px;overflow-wrap:anywhere}
-  #pilotBar button{font-size:13px}
+  #draftFiles:not(:empty){padding:10px;background:var(--panel);border:1px solid var(--bd);border-radius:10px;max-height:40%;overflow:auto}
+  .draftItem{position:relative;width:130px;border-radius:8px;background:var(--panel2);padding:5px}
+  .draftItem img{width:100%;height:78px;object-fit:contain}
+  .draftItem span{display:block;font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-right:22px}
+  .draftItem button{position:absolute;right:2px;top:2px;padding:1px 7px}
+  .sentImage{max-width:min(350px,100%);max-height:210px;object-fit:contain;display:block;margin-top:8px}
+  .caseWelcome{max-width:650px;margin:30px auto;padding:16px;font-size:15px;line-height:1.65}
+  .caseWelcome strong{font-size:21px}
+  .caseWelcome p{color:#bdcada}
+  #caseQuestions:not(:empty){padding:8px 12px;background:var(--panel);border-radius:8px;max-height:35%;overflow:auto}
+  #caseQuestions button{margin:4px 6px 4px 0}
+  #caseQuestions .quiet,.pilotDialog .quiet{color:#afc7df;background:transparent;border:0;font-weight:400}
+  .chathead{flex-wrap:wrap}
+  #chatwrap .chat{height:max(345px,calc(100vh - 265px))}
   .pilotDialog{width:min(760px,94vw);max-height:88vh;padding:0;background:var(--panel);color:var(--tx);border:1px solid var(--bd);border-radius:12px}
   .pilotDialog::backdrop{background:#000a}
   .pilotDialog header{justify-content:space-between;font-size:16px;background:var(--panel2)}
@@ -367,38 +374,14 @@
   .pilotDialog summary,.intake summary{cursor:pointer;color:var(--info);margin:12px 0}
   .pilotDialog .row,.pilotDialog input{margin-top:8px}
   #pilotFocus{display:none}
-  .guided #pilotFocus:not(:empty){display:block;max-width:760px;margin:10px auto 18px;border:1px solid var(--bd);border-radius:12px;background:var(--panel);padding:18px 22px;overflow-wrap:anywhere}
-  .guided #pilotFocus strong{font-size:18px;display:block;margin:6px 0}
-  #pilotFocus small{color:#94caff}
-  #pilotFocus p{color:#bac7d5;margin:6px 0 14px}
-  .guided .outwrap:has(#pilotFocus:not(:empty)) #pilotReview,.guided .outwrap:has(#pilotFocus:not(:empty)) #pilotRun,
-  .guided .outwrap:has(.interview) #pilotFocus,.guided .chathead:not(:has(.chattab:nth-child(2))){display:none}
-  .guided .tabs{flex-wrap:wrap}
-  .guided .chat:has(#pilotFocus:not(:empty)){height:max(335px,calc(100vh - 310px))}
-  .guided #pilotFocus{max-height:75%;overflow:auto}
-  .guided .chat:has(.interview){height:auto}
-  .guided #pilotMode{border:0;background:transparent;color:#afbdd1}
-  .guided .outwrap:has(.interview) #pilotBar>div{display:none}
-  .guided .outwrap:has(.interview) #pilotBar{border:0;background:none;justify-content:flex-end;padding:0;margin:0}
-  .guided .actcard,.guided .actall{display:none}
-  .guided #chatclear,.guided #chatfsbtn,.guided .chattools,.guided .chattabs:not(:has(>:nth-child(2))),
-  .guided #statbar,.guided #pilotRun:not(.retry),.guided .chat:has(.interview) .chatbar,.guided .chat:has(.interview) .msgs,
-  .guided .outwrap:has(.interview) #pilotReview,.guided .outwrap:has(.interview) #pilotRun{display:none}
-  .guided .chathead{flex-wrap:wrap}
-  .guided .chat:has(.interview){height:auto}
-  .interview{max-width:660px;margin:clamp(8px,3vh,36px) auto;padding:18px}
-  .interview .iq,.pilotDialog .prompt{font-size:19px;line-height:1.45;font-weight:600;margin:12px 0}
-  .interview textarea{min-height:110px;background:var(--panel);margin:8px 0 12px}
-  .interview .row,.pilotDialog .row{gap:10px}
-  .quiet{color:#adc2d9;background:none;border:0;font-weight:400;padding:6px}
+  .pilotDialog .prompt{font-size:19px;line-height:1.45;font-weight:600;margin:12px 0}
   .pilotDialog input[type=radio]{width:auto;margin:0 10px}
   .pilotDialog label.choice{cursor:pointer;font-size:14px;color:var(--tx);padding:10px;border-radius:6px;border:1px solid var(--bd)}
   .pilotDialog label.choice:has(:checked){border-color:var(--info);background:#142940}
   .pilotDialog .step,.interview .step{color:#91bfec;font-size:12px}
-  .guided .chat{height:max(420px,calc(100vh - 350px))}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-<script src="js/pilot.js?v=1"></script>
+<script src="js/pilot.js?v=2"></script>
 <script src="js/active-case.js?v=23"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
 <script src="js/access.js?v=4"></script>
@@ -454,7 +437,6 @@
       <button data-needs="write" class="ghost" style="font-size:11px;padding:4px 10px" onclick="document.getElementById('case-import-file').click()" title="Import a case exported from another Intact appliance — watch it on the Workflows page">⬆ Import</button>
     </div>
     <input id="case-import-file" type="file" accept=".zip" style="display:none" onchange="importWorkspace(event)"/>
-    <button class="ghost" onclick="Pilot.inbox()">Cases needing attention</button>
     <div id="caselist"></div>
   </div>
   <div class="main" id="main">
@@ -503,7 +485,7 @@ const api=(p,o)=>{
   }
   return e.p.then(d=>d===undefined?d:JSON.parse(JSON.stringify(d)));
 };
-let sel=null, tab=Pilot.simple?'chat':'report';
+let sel=null, tab='report';
 const VIEW=new URLSearchParams(location.search).get('view')||'';
 // In manage mode a row click switches the active case (no fusion panel here);
 // otherwise it opens the case's fusion view.
@@ -957,13 +939,7 @@ function render(info,md,g){
           <div id="aibudget-warn"></div></div>
       </div>
       <div id="statbar" style="margin:6px 0 14px">${statSpans(g)}</div>
-      <div class="row" id="pilotBar">
-        <div><strong id="pilotState" role="status">Checking investigation…</strong><div id="pilotNote"></div></div>
-        <button id="pilotReview" onclick="Pilot.review()">Review</button>
-        <button hidden id="pilotRun" data-needs="write" class="ghost" onclick="Pilot.start()">Run now</button>
-        <button id="pilotMode" class="ghost" onclick="Pilot.mode(!Pilot.simple)">Advanced view</button>
-      </div>
-      <div id="pilotExport" role="status"></div><div id="scopebar">${scopeBarHtml(info)}</div>
+      <div id="scopebar">${scopeBarHtml(info)}</div>
       <div class="tabs">
         <!-- Tab ORDER is the investigative order, not the order these were built.
              Analysis + Chat lead: the narrative and the way you interrogate it.
@@ -974,7 +950,7 @@ function render(info,md,g){
              Purely presentational: setTab/drawTab dispatch on data-tab, never on
              position, so this list can be reordered freely. -->
         <div class="tab ${tab==='report'?'on':''}" data-tab="report" onclick="setTab('report')">Analysis</div>
-        <div class="tab ${tab==='chat'?'on':''}" data-tab="chat" onclick="setTab('chat')">Investigation</div>
+        <div class="tab ${tab==='chat'?'on':''}" data-tab="chat" onclick="setTab('chat')">Chat</div>
         <div class="tab ${tab==='timeline'?'on':''}" data-tab="timeline" onclick="setTab('timeline')">Timeline</div>
         <div class="tab ${tab==='identities'?'on':''}" data-tab="identities" onclick="setTab('identities')">Identities</div>
         <div class="tab ${tab==='risk'?'on':''}" data-tab="risk" onclick="setTab('risk')">Risk</div>
@@ -985,7 +961,6 @@ function render(info,md,g){
       </div>
       <div id="tabc"></div>
     </div>`;
-  Pilot.mount(info.case_id);
   drawTab(md);
 }
 
@@ -1006,7 +981,6 @@ function render(info,md,g){
 // the Risk tab (is_stale). Nothing polls.
 
 function setTab(t){
-  if(Pilot.simple && !['report','chat','evidence'].includes(t)) Pilot.mode(false);
   if(tab==='timeline' && t!=='timeline' && typeof _tlFlush==='function') _tlFlush();   // send held verdicts
   tab=t;
   // Move the active underline to the clicked tab (the tab bar isn't re-rendered,
@@ -1597,7 +1571,8 @@ const EV_VELO='velociraptor';
 function _evSrc(k, other){ return (k==='other'||!EV_SOURCES.some(([x])=>x===k)) && other ? other : (EV_SOURCES.find(([x])=>x===k)||[,'Other'])[1]; }
 function _evFields(pre, v, withFile, linked){
   const o=(k,l,cur)=>`<option value="${k}" ${cur===k?'selected':''}>${l}</option>`;
-  return `${withFile?`<label>File <span style="color:var(--muted);font-weight:400">— or paste a picture (Ctrl+V)</span></label><input type="file" id="${pre}-file" onchange="window._evPasted=null;const n=document.getElementById('${pre}-pasted');if(n)n.textContent=''"/><div id="${pre}-pasted" style="font-size:11px;color:#3fb950"></div>`:''}
+  return `${withFile?`<label>File <span style="color:var(--muted);font-weight:400">— or paste a picture (Ctrl+V)</span>
+</label><input type="file" id="${pre}-file" onchange="window._evPasted=null;const n=document.getElementById('${pre}-pasted');if(n)n.textContent=''"/><div id="${pre}-pasted" style="font-size:11px;color:#3fb950"></div>`:''}
     <label>Name ${linked&&withFile?'<span style="color:var(--muted);font-weight:400">— optional; made from the event if empty</span>':'<span style="color:var(--crit)">*</span> <span style="color:var(--muted);font-weight:400">— what it is; the report uses it</span>'}</label>
     <input id="${pre}-name" maxlength="200" value="${esc(v.name||'')}" placeholder="${linked&&withFile?'e.g. “Mimikatz Execution via PowerShell — screenshot”':'e.g. AnyDesk silent-install prompt on the desktop'}"/>
     <label>Description ${linked?'<span style="color:var(--muted);font-weight:400">— optional</span>':'<span style="color:var(--crit)">*</span>'}</label>
@@ -2015,7 +1990,7 @@ function renderReport(info){
     ${md.trim()?`<details class="expmenu"><summary class="dlbtn" title="Download this report">⬇ Export</summary>
       <div class="expitems" onclick="this.parentElement.open=false">${dl('/report/download/pdf','PDF')}${dl('/report/download/html','HTML')}${dl('/report/download','Markdown')}</div></details>`
       :'<button class="dlbtn" disabled title="No report yet">⬇ Export</button>'}
-    <label style="font-size:12px;white-space:nowrap" title="On: the report gets an Evidence section with every item and its pictures (also in the PDF and HTML). The AI is never given the evidence. Regenerate the report after changing it."><input type="checkbox" style="width:auto" ${info.include_evidence?'checked':''} onchange="evToggleInclude('${esc(id)}',this.checked)"/> Include evidence in the report</label>
+    <label style="font-size:12px;white-space:nowrap" title="On: the report gets an Evidence section with every item and its pictures (also in the PDF and HTML). The report does not send attached pictures to AI. Chat image review is optional. Regenerate the report after changing it."><input type="checkbox" style="width:auto" ${info.include_evidence?'checked':''} onchange="evToggleInclude('${esc(id)}',this.checked)"/> Include evidence in the report</label>
     <span style="color:var(--muted);font-size:11px;margin-left:auto">auto-generated on first scan · regenerate to apply Timeline changes</span>
   </div>${reportHistoryHtml(info, viewing)}<div id="zoomcards">${viewing?'':(_zoomHtml.id===id?_zoomHtml.html:'')}</div>${(_reportKind(md)||_reportModeBadge(md))?`<div style="margin:0 0 6px;display:flex;gap:6px">${_reportModeBadge(md)}${_reportKindBadge(_reportKind(md))}</div>`:''}<div class="md">${md.trim()?mdToHtml(mdBody):`<div class="empty">No report yet. ${_caseHasData(info)?'Click <b>Regenerate report</b> to write one.':'Collect from hosts, or add data on the External data tab: the report is written once it is fused.'}</div>`}</div>`;
   clampEvidence($('#tabc'));
@@ -3085,7 +3060,8 @@ function openFindingDetail(fid){
       ${f.summary?`<p style="font-size:13px;margin:6px 0">${esc(f.summary)}</p>`:''}
       ${(f.mitre&&f.mitre.length)?`<div style="font-size:11px;color:var(--muted)">MITRE: ${f.mitre.map(esc).join(', ')}</div>`:''}
       ${(f.sources&&f.sources.length)?`<div style="font-size:11px;color:var(--muted)">source: ${f.sources.map(esc).join(', ')}</div>`:''}
-      <div style="margin-top:10px"><label class="dlbtn" style="font-size:12px;cursor:pointer" title="Pick a screenshot, e-mail or log — or paste a picture with Ctrl+V — it is attached to this event and its host straight away, named from the event">📎 Attach evidence<input type="file" multiple style="display:none" onchange="evAttachFiles('${esc(f.id||fid)}',this.files);this.value=''"/></label><span style="color:var(--muted);font-size:11px;margin-left:8px">or paste a picture (Ctrl+V)</span>${_evLinkPicker(f.id||fid)}<div id="ev-attach"></div></div>
+      <div style="margin-top:10px"><label class="dlbtn" style="font-size:12px;cursor:pointer" title="Pick a screenshot, e-mail or log — or paste a picture with Ctrl+V — it is attached to this event and its host straight away, named from the event">📎 Attach evidence<input type="file" multiple style="display:none" onchange="evAttachFiles('${esc(f.id||fid)}',this.files);this.value=''"/></label><span style="color:var(--muted);font-size:11px;margin-left:8px">or paste a picture (Ctrl+V)</span>
+      ${navigator.mediaDevices?.getDisplayMedia?`<button class="ghost" data-needs="write" onclick="Pilot.capture()" title="Choose your Velociraptor tab and preview one still image">Capture tab</button>`:''}${_evLinkPicker(f.id||fid)}<div id="ev-attach"></div></div>
       <h4 style="margin:14px 0 4px;text-transform:none">Occurrences${more}</h4>
       ${occHtml}`;
   }).catch(_=>{dr.innerHTML='<div style="color:#f85149">could not load detail</div>';});
@@ -3107,7 +3083,7 @@ function evPasteConfirm(fid, pic){
   if(window._evPasteUrl) URL.revokeObjectURL(window._evPasteUrl);
   window._evPasteUrl=URL.createObjectURL(pic); window._evPasteFile=pic;
   box.innerHTML=`<div id="ev-paste" style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;margin-top:8px;display:flex;gap:10px;align-items:flex-start">
-      <img src="${window._evPasteUrl}" alt="pasted picture" style="max-width:120px;max-height:90px;border:1px solid var(--bd);border-radius:4px"/>
+      <img src="${window._evPasteUrl}" alt="pasted picture" style="max-width:min(60%,520px);max-height:350px;border:1px solid var(--bd);border-radius:4px"/>
       <div style="flex:1"><div style="font-size:12px;margin-bottom:4px">Attach this pasted picture to the event?</div>
         <label style="font-size:11px">File name</label><input id="ev-paste-name" value="${esc(pic.name)}" maxlength="200" style="width:100%"/>
         <div class="row" style="gap:6px;margin-top:6px"><button onclick="evPasteAttach('${esc(fid)}')">Attach</button><button class="ghost" onclick="evPasteCancel()">Cancel</button></div></div></div>`;
@@ -3591,20 +3567,20 @@ function renderChat(id){
   if(_chatCase!==id) _chatSel=null;                 // another case: start on My chat
   _chatCase=id;
   $('#tabc').innerHTML=`<div id="chatwrap">
-    <div class="chathead"><div class="chattools">
-      <button class="ghost" data-needs="write" disabled id="apbtn" onclick="apToggle('${id}')" title="Autopilot works the case by itself: it applies only what the attack stories back (true positives, hosts in incident response), journaled with Undo, and asks you where a confirmation is needed">Autopilot: …</button><span class="apbadge" id="apwait"></span>
-      <button class="ghost" id="orgbtn" onclick="orgLang()" title="Download the questionnaire for the organisation: the questions only they can answer and the logs to send, in one file (English or Hebrew)">Ask the organisation</button><span id="orglang" style="display:none;margin-left:4px;font-size:12px"><a class="dlbtn" href="/api/cases/${esc(id)}/timeline/questions?refine=0&lang=en" onclick="orgLang();return qDownload(event,this.href)">English</a> <a class="dlbtn" href="/api/cases/${esc(id)}/timeline/questions?refine=0&lang=he" onclick="orgLang();return qDownload(event,this.href)">עברית</a></span>
-    </div><div class="chattabs" id="chattabs"></div><button data-needs="write" class="ghost chatfs" id="chatclear" onclick="clearChat('${id}')" title="Clear this conversation">Clear</button><button class="ghost chatfs" id="chatfsbtn" onclick="toggleChatFull()" title="Full screen (Esc to exit)">⛶ Full screen</button></div>
-    <div id="chatro" class="chatro" style="display:none"></div>
-    <div class="chat"><div id="pilotFocus"></div><div class="msgs" id="msgs"></div><div id="chatasking" class="chatasking"></div>
-    <div id="intakebox"></div>
+    <div class="chathead">
+      <span style="margin-right:auto;color:var(--muted)">Shared with everyone on this case</span>
+      <button class="ghost chatfs" id="chatfsbtn" onclick="toggleChatFull()">⛶ Full screen</button>
+    </div>
+    <div class="chat"><div class="msgs" id="msgs"></div><div id="chatasking" class="chatasking"></div>
+    <div id="caseQuestions"></div><div id="pilotExport" role="status"></div>
+    <div id="draftFiles" data-needs="write"></div>
     <div class="chatbar" data-needs="write"><button class="ghost" id="attachbtn" title="Attach files: collections, log exports, notes, e-mails, screenshots -- each goes where it belongs. You can also drop them here or paste them with Ctrl+V." onclick="document.getElementById('chatfiles').click()">📎</button><input type="file" id="chatfiles" multiple style="display:none" onchange="chatSendFiles('${id}',this.files)"><div class="qwrap"><input id="q" dir="auto" autocomplete="off" placeholder="ask anything about this case — risk, attack path, a host/account/IP, what to do next…"/><div id="qghost" aria-hidden="true"></div></div>
-    <button id="askbtn" onclick="ask('${id}')">Ask</button>
+    <button id="askbtn" onclick="ask('${id}')">Send</button>
 
     ${SHOW_INVESTIGATE ? `<button id="invbtn" class="ghost" onclick="investigateAsk('${id}')" title="Agentic deep-dive: the model looks up the RAW evidence to answer, grounding every claim (slower — a few model calls)">🔬 Investigate</button>` : ''}</div></div></div>`;
   $('#q').addEventListener('keydown',e=>{if(e.key==='Enter')ask(id);});
   _acInit(id);
-  _chatDropInit(id); apLoad(id); intakeLoad(id);
+  _chatDropInit(id); Pilot.open(id);
   // load the persisted conversation so it survives a page refresh
   $('#msgs').innerHTML='<i style="color:var(--muted)">loading…</i>';
   // A slow GET for the previous case must not land on the one now open.
@@ -3629,8 +3605,9 @@ function _chatAdopt(d, first){
   _hereSet(d.here);
   if(d.unchanged) return;
   _chatVer=d.version||''; _chatMe=d.me||_chatMe;
-  _chatThreads=Array.isArray(d.threads)?d.threads:[{user:_chatMe,label:'My chat',messages:d.messages||[],can_write:true,can_clear:true}];
-  if(!_chatSel || !_chatThread(_chatSel)) _chatSel=_chatMe;
+  _chatThreads=Array.isArray(d.threads)?d.threads:[{user:_chatMe,label:'Case chat',messages:d.messages||[],can_write:true,can_clear:true}];
+  _chatSel=_chatMe;
+  if(typeof Pilot!=='undefined') Pilot.capability(_chatCase,d.vision);
   const t=_chatThread(_chatSel)||{messages:[]};
   chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts,actions:m.actions,links:m.links}));
   reattachPendingTurn();
@@ -3639,36 +3616,19 @@ function _chatAdopt(d, first){
   if(chatHist.some(m=>(m.actions||[]).length)) loadActs(_chatCase);
 }
 function _chatDrawTabs(){
-  const box=$('#chattabs'); if(!box) return;
-  box.innerHTML=_chatThreads.filter(t=>t.user===_chatMe||t.user===_chatSel||(t.messages||[]).length||t.asking)
-    .map(t=>`<span class="chattab ${t.user===_chatSel?'on':''}" onclick="chatSelect('${jsa(t.user)}')" title="${t.user===_chatMe?'Your conversation with the case':t.user===EARLIER_CHAT?'The conversation from before chat was per analyst — read-only':esc(t.user)+'\'s conversation'+(t.can_write?' — you can continue it (case owner / Admin)':' — read-only')}">${esc(t.label||t.user)}${t.asking?' …':''}</span>`).join('');
-  const t=_chatThread(_chatSel)||{};
-  const ro=$('#chatro'), mine=_chatSel===_chatMe;
-  if(ro){ ro.style.display=mine?'none':'';
-    ro.innerHTML=mine?'':(t.can_write?`You are continuing <b>${esc(t.label||t.user)}</b>'s conversation — your questions are saved under your name, and the AI reads this conversation only.`
-      :'<b>read-only</b> — ask in <span class="elink" onclick="chatSelect(\''+jsa(_chatMe)+'\')">My chat</span>.'); }
-  const q=$('#q'), b=$('#askbtn'), c=$('#chatclear');
-  // Disabled, not cleared: whatever the analyst typed is still there on their own tab.
-  if(q){ q.disabled=!t.can_write; q.placeholder=t.can_write?'ask anything about this case — risk, attack path, a host/account/IP, what to do next…':'read-only — switch to My chat to ask'; }
+  const t=_chatThread(_chatMe)||{};
+  const q=$('#q'), b=$('#askbtn');
+  if(q){
+    q.disabled=!t.can_write;
+    if(!$('#draftFiles')?.childElementCount)
+    q.placeholder=t.can_write?(chatHist.length?'Ask a question or add context…':'Describe the case in your own words…'):'Read-only case';
+  }
   if(b && !(_asking && _askCase===_chatCase)) b.disabled=!t.can_write;
-  if(c) c.style.display=t.can_clear&&(t.messages||[]).length?'':'none';
   const ak=$('#chatasking');
-  if(ak){ const who=(t.asking_by||[]).filter(u=>u!==_chatMe);
-    ak.textContent=who.length?who.join(', ')+(who.length>1?' are':' is')+' asking…':''; }
-}
-function chatSelect(key){
-  if(key===_chatSel) return;
-  _chatSel=key;
-  const t=_chatThread(key)||{messages:[]};
-  chatHist=(t.messages||[]).map(m=>({role:m.role,content:m.content,author:m.author,ts:m.ts,actions:m.actions,links:m.links}));
-  reattachPendingTurn();
-  _chatDrawTabs(); drawMsgs();
-}
-// A question from a read-only tab, into My chat's input -- not sent.
-function chatCopyQ(i){
-  const m=chatHist[i]; if(!m) return;
-  chatSelect(_chatMe);
-  const q=$('#q'); if(q){ q.value=m.content||''; q.focus(); }
+  if(ak){
+    const who=(t.asking_by||[]).filter(u=>u!==_chatMe);
+    ak.textContent=who.length?who.join(', ')+(who.length>1?' are':' is')+' asking…':'';
+  }
 }
 // Live: while the chat is on screen, ask every ~4 s whether any thread moved.
 // The server answers {unchanged} for the version we hold, so an idle poll draws nothing.
@@ -3687,7 +3647,9 @@ function _chatStartPoll(id){
 // model calls), so this is a separate button from plain Ask.
 function investigateAsk(id){
   if(_asking){ if(_askCase!==id) toast('Still answering a question in another case. Ask again once it is done.'); return; }
+  if(typeof Pilot!=='undefined' && Pilot.send(id)) return;
   const q=$('#q').value.trim(); if(!q)return; $('#q').value='';
+  if(typeof Pilot!=='undefined') Pilot.clearNote(id);
   _asking=true; _askCase=_chatCase=id;
   const b=$('#invbtn'); if(b){b.disabled=true; b.textContent='🔬 Investigating…';}
   chatHist.push({role:'user',content:q});
@@ -3727,7 +3689,7 @@ function _deepProgressMd(p){
 function deepAsk(id){
   if(_asking){ toast('Still answering a question. Ask again once it is done.'); return; }
   const t0=_chatThread(_chatSel);
-  if(t0 && !t0.can_write){ toast('This conversation is read-only. Ask in My chat.'); return; }
+  if(t0 && !t0.can_write){ toast('This case is read-only.'); return; }
   const q=$('#q').value.trim(); if(!q){ toast('Type the question for the investigation first.'); return; }
   $('#q').value='';
   const thread=_chatSel||_chatMe||null;
@@ -3747,7 +3709,7 @@ function deepAsk(id){
 function _deepEnd(id, msg){
   if(_deepPoll){ clearInterval(_deepPoll); _deepPoll=null; }
   _asking=false; _pendingQ=null; _askCase=null; _askThread=null;
-  const b=$('#askbtn'); if(b){b.disabled=false; b.textContent='Ask';}
+  const b=$('#askbtn'); if(b){b.disabled=false; b.textContent='Send';}
   if(msg){ const i=chatHist.findIndex(m=>m.pending); if(i>=0) chatHist.splice(i,1,{role:'assistant',content:msg}); drawMsgs(); return; }
   loadAiCost(id);
   api('/api/cases/'+id+'/chat').then(d=>{ if(_chatCase===id) _chatAdopt(d,false); }).catch(()=>{});
@@ -3777,74 +3739,14 @@ function _chatDropInit(id){
   w.addEventListener('drop',e=>{ e.preventDefault(); w.classList.remove('chatdrop');
     if(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) chatSendFiles(id, e.dataTransfer.files); });
 }
-function chatSendFiles(id, files){
-  const list=[...(files||[])]; if(!list.length) return;
-  const big=list.filter(f=>f.size>100*1024*1024);
-  if(big.length){ toast('Over 100 MB: '+big.map(f=>f.name).join(', ')+' -- use External data → upload for those.'); }
-  const ok=list.filter(f=>f.size<=100*1024*1024); if(!ok.length) return;
-  const fd=new FormData(); ok.forEach(f=>fd.append('files',f,f.name));
-  const q=$('#q'); const note=q && q.value.trim(); if(note){ fd.append('note',note); q.value=''; }
-  if(_chatSel && _chatSel!==_chatMe) fd.append('thread',_chatSel);
-  // The files show in the chat at once, as a chat app does (QA: "I added the file and it
-  // showed nothing"); the server's own record replaces these two lines when it answers.
-  chatHist.push({role:'user',content:ok.map(f=>'📎 '+f.name).join('\n')+(note?'\n'+note:'')},
-                {role:'assistant',content:'_Reading '+ok.length+' file(s)…_'});
-  drawMsgs();
-  fetch('/api/cases/'+id+'/chat/files',{method:'POST',body:fd})
-    .then(r=>r.json().then(d=>{ if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d; }))
-    .then(d=>{ const bad=(d.files||[]).filter(x=>x.status==='failed');
-      toast(bad.length?bad.length+' file(s) not added -- see the chat':'Files added to the case.');
-      api('/api/cases/'+id+'/chat').then(x=>{ if(_chatCase===id) _chatAdopt(x,false); }); })
-    .catch(e=>toast('Files not added: '+e.message))
-    .finally(()=>{ const i=document.getElementById('chatfiles'); if(i) i.value=''; });
-}
-
-// --- autopilot (services/fusion/autopilot.py) ---------------------------------------
-let _apOn=null;
-let _orgOpen=null;
-function _orgCount(d){ const b=$('#orgbtn'); if(d) _orgOpen=d.open||0; if(b&&d) b.textContent='Ask the organisation'+(d.open?` (${d.open})`:''); }
-function apLoad(id){
-  _orgOpen=null;
-  const org=$('#orgbtn');
-  if(org){org.disabled=true;org.textContent='Checking questions…';}
-  api('/api/cases/'+id+'/org_questions?summary=1').then(d=>{ if(_chatCase===id && sel===id && org===$('#orgbtn')){
-    org.disabled=false; _orgCount(d); Pilot.organisation(id,d);
-  }}).catch(()=>{ if(org){org.disabled=false;org.textContent='Ask the organisation';} });
-  Pilot.refresh(id);
-}
-function apToggle(id){ if(sel===id) Pilot.start(true); }
-
-// --- deterministic panels: containment, missing data, questions for the organisation --
+function chatSendFiles(id,files){ Pilot.stage(id,files); }
 function _chatLocal(md, links){ chatHist.push({role:'assistant',content:md,links:links||[]}); drawMsgs(); }
 function chatPanel(id, kind){
   if(kind==='containment'){
     api('/api/cases/'+id+'/containment').then(d=>_chatLocal(d.markdown||'Nothing to contain yet.')).catch(e=>toast(e.message));
   }
 }
-// "Ask the organisation": the file, and only the file -- pick the language, it downloads.
-// It used to post a summary in the chat; the chat is not where a download belongs (QA).
-function orgLang(){ if(_orgOpen===0){ toast('Nothing to ask the organisation in this case yet.'); return; } const s=$('#orglang'); if(s) s.style.display=s.style.display==='none'?'inline':'none'; }
-
-// --- the opening interview (services/fusion/intake.py) ------------------------------
-function intakeLoad(id){
-  const box=$('#intakebox'); if(box) box.innerHTML='';
-  api('/api/cases/'+id+'/intake').then(d=>{
-    if(_chatCase!==id||!d||d.error||!d.pending) return;
-    if(sel===id && box===document.querySelector('#intakebox')) Pilot.interview(id,d,box);
-  }).catch(()=>{});
-}
-function intakeSave(id){ return Pilot.intake(id,false); }
-function intakeSkip(id){ return Pilot.intake(id,true); }
-
-function clearChat(id){
-  const t=_chatThread(_chatSel)||{}, mine=_chatSel===_chatMe;
-  if(!confirm(mine?'Clear your conversation?':`Clear ${t.label||_chatSel}'s conversation? It is gone for everyone.`))return;
-  fetch('/api/cases/'+id+'/chat',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({thread:_chatSel})})
-    .then(r=>r.json().then(d=>{ if(!r.ok) throw new Error(d.error||('HTTP '+r.status));
-      chatHist=[]; t.messages=[]; drawMsgs(); _chatDrawTabs(); toast('Conversation cleared.'); }))
-    .catch(e=>toast('Not cleared: '+e.message));
-}
-function toggleChatFull(){
+ function toggleChatFull(){
   const w=document.getElementById('chatwrap'); if(!w)return;
   const inFs=document.fullscreenElement===w || w.classList.contains('chat-max');
   if(inFs){ // exit
@@ -3874,10 +3776,14 @@ function drawMsgs(keepScroll){const m=$('#msgs'); if(!m)return;
       ? `<div class="chatwho">${esc(x.author||'')}${x.author&&x.ts?' · ':''}${x.ts?esc(_hhmm(x.ts)):''}${ro?` · <span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span>`:''}</div>`
       : (x.role==='user' && ro ? `<div class="chatwho"><span class="elink" style="color:inherit;text-decoration:underline" onclick="chatCopyQ(${i})">Copy question to my chat</span></div>` : '');
     // x.links: real links a local panel adds (mdToHtml has no link syntax); escaped here
-    const links=(x.links||[]).map(l=>`<a href="${esc(l.href)}" target="_blank" rel="noopener"${/\/timeline\/questions/.test(l.href)?' onclick="return qDownload(event,this.href)"':''}>${esc(l.label)}</a>`).join(' · ');
+    const links=(x.links||[]).map(l=>l.label==='View picture' && String(l.href).startsWith('/api/cases/'+_chatCase+'/files/') && /\/files\/[a-f0-9]{12}\?inline=1$/.test(l.href)
+      ? `<a target="_blank" rel="noopener" href="${esc(l.href)}"><img class="sentImage" loading="lazy" alt="View picture" src="${esc(l.href)}"></a>`
+      : `<a href="${esc(l.href)}" target="_blank" rel="noopener"${/\/timeline\/questions/.test(l.href)?' onclick="return qDownload(event,this.href)"':''}>${esc(l.label)}</a>`).join(' · ');
     return `<div class="msg ${x.role==='user'?'u':'a md'}" dir="auto">${who}${x.role==='user'?escape(x.content).replace(/^📎 (.+)$/gm,'<span style="display:inline-block;padding:2px 8px;margin:2px 0;border:1px solid rgba(255,255,255,.25);border-radius:6px">📎 $1</span>'):mdToHtml(x.content)}${links?`<div style="margin-top:6px">${links}</div>`:''}</div>`
       + (x.role==='user'?'':_actCards(x.actions));}).join('');
-  if(typeof Pilot!=='undefined') Pilot.focus();
+  if(!chatHist.length) m.innerHTML=`<div class="caseWelcome"><strong>Tell me what happened.</strong>
+    <p>Describe the case in your own words. Share what you noticed, when it started, who or what may be involved, and anything you’ve already done.</p>
+    <p>Include whatever you know. You can attach files or paste screenshots here. I’ll ask for more detail when needed.</p></div>`;
   m.scrollTop=(keepScroll && !atEnd) ? top : m.scrollHeight;}
 
 // --- Case actions (services/fusion/actions.py) ---------------------------------
@@ -3889,7 +3795,7 @@ function drawMsgs(keepScroll){const m=$('#msgs'); if(!m)return;
 let _acts={}, _actsCase=null, _actFollow={}, _actBusy={};
 function loadActs(id){
   if(!id) return Promise.resolve();
-  return api('/api/cases/'+id+'/actions').then(d=>{
+  return api('/api/cases/'+id+'/actions?review=1').then(d=>{
     if(_chatCase!==id) return;
     _actsCase=id; _acts={}; ((d&&d.actions)||[]).forEach(a=>{ _acts[a.id]=a; });
     drawMsgs(true);
@@ -3899,12 +3805,13 @@ function _actCanWrite(){ const t=_chatThread(_chatSel)||{}; return !!t.can_write
 function _actState(a){
   const by=a.decided_by?` by ${esc(a.decided_by)}`:'';
   if(_actBusy[a.id]) return '<span class="ast">Working…</span>';
+  if(a.status==='applied'&&a.can_decide===false) return `<span class="ast ok">Applied${by}</span>`;
   if(a.status==='applied') return `<span class="ast ok">Applied${by}${a.applied_by_typing?' (typed confirm)':''}</span>`
     + (a.undoable===false||/^run_/.test(a.action)?'':` <button class="ghost" data-needs="write" onclick="actUndo('${jsa(a.id)}')">Undo</button>`);
   if(a.status==='rejected') return `<span class="ast">Rejected${by}, nothing changed</span>`;
   if(a.status==='undone') return `<span class="ast">Undone by ${esc(a.undone_by||'')}</span>`;
   if(a.status==='applying'||a.status==='undoing') return '<span class="ast">Working…</span>';
-  if(!_actCanWrite()) return '<span class="ast">Waiting for the analyst</span>';
+  if(a.can_decide===false||!_actCanWrite()) return '<span class="ast">Waiting for the analyst</span>';
   return `<button data-needs="write" onclick="actDecide('${jsa(a.id)}','apply')">Apply</button>`
        + `<button class="ghost" data-needs="write" onclick="actDecide('${jsa(a.id)}','reject')">Reject</button>`;
 }
@@ -3923,7 +3830,7 @@ function _actCards(ids){
   const list=(ids||[]).map(i=>_acts[i]).filter(Boolean);
   if(!list.length) return '';
   // A collection or hunt is approved on its own card, never in a batch: Apply all is for changes.
-  const open=list.filter(a=>a.status==='pending'&&!_actBusy[a.id]&&a.kind!=='collect'&&a.kind!=='hunt'&&!/^run_/.test(a.action));
+  const open=list.filter(a=>a.status==='pending'&&a.can_decide!==false&&!_actBusy[a.id]&&a.kind!=='collect'&&a.kind!=='hunt'&&!/^run_/.test(a.action));
   return list.map(_actCard).join('') + (open.length>1&&_actCanWrite()
     ? `<div class="actall"><span class="elink" data-needs="write" onclick="actApplyAll('${jsa(open[0].id)}')">Apply all (${open.length})</span></div>`:'');
 }
@@ -4071,8 +3978,10 @@ function ask(id){
   // turn is not B's), and a click that silently did nothing read as broken.
   if(_asking){ if(_askCase!==id) toast('Still answering a question in another case. Ask again once it is done.'); return; }
   const t0=_chatThread(_chatSel);
-  if(t0 && !t0.can_write){ toast('This conversation is read-only. Ask in My chat.'); return; }
+  if(t0 && !t0.can_write){ toast('This case is read-only.'); return; }
+  if(typeof Pilot!=='undefined' && Pilot.send(id)) return;
   const q=$('#q').value.trim(); if(!q)return; $('#q').value='';
+  if(typeof Pilot!=='undefined') Pilot.clearNote(id);
   // The input typed into is this case's chat, so chatHist is this case's too.
   _asking=true; _pendingQ=q; _askCase=_chatCase=id;
   const thread=_chatSel||_chatMe||null; _askThread=thread;
@@ -4098,7 +4007,7 @@ function ask(id){
       }
     }
     _asking=false; _pendingQ=null; _askCase=null; _askThread=null;
-    const b=$('#askbtn'); if(b){b.disabled=false; b.textContent='Ask';}
+    const b=$('#askbtn'); if(b){b.disabled=false; b.textContent='Send';}
     if(here) drawMsgs();
     if(_chatCase===id) _chatDrawTabs();
   };

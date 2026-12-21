@@ -6,6 +6,8 @@ const dom=new JSDOM(html,{url:'https://example.test/cases.html?view=analysis',pr
 const w=dom.window, $=s=>w.document.querySelector(s), tick=()=>new Promise(r=>setTimeout(r,15));
 w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
 w.HTMLDialogElement.prototype.close=function(){this.open=false;};
+w.URL.createObjectURL=()=>'blob:local';
+w.URL.revokeObjectURL=()=>{};
 const state={case_id:'a',enabled:true,paused:['Usage limit'],runs:[],cards:[{}],questions:0};
 const actions=[{id:'one',title:'<img src=x>',status:'pending',can_decide:true,kind:'collect'},
                {id:'two',title:'Private decision',status:'pending',can_decide:false}];
@@ -16,7 +18,8 @@ w.ActiveCase={get:()=>'a'};
 w.fetch=async (url,opt={})=>{
   calls.push([url,opt]);
   const data=url.endsWith('/autopilot')?state:url.endsWith('/actions?review=1')?{actions}:
-    url.endsWith('/chat')?{me:'analyst',messages:[]}:url.endsWith('/intake')?{pending:true,questions:[{id:'noticed',text:'What happened?'},{id:'scope',text:'Where?'}]}:
+    url.endsWith('/chat/files')?{files:[{status:'added'}]}:
+    url.endsWith('/chat')?{me:'analyst',messages:[],vision:'codex-subscription'}:url.endsWith('/intake')?{pending:true,questions:[{id:'noticed',text:'What happened?'},{id:'scope',text:'Where?'}]}:
     url.includes('org_questions')?{open:1,questions:1,requests:0}:url.includes('/import')?{answered:1,rows:2,kept_yours:0,changed_since:0}:{};
   return {ok:true,json:async()=>data,text:async()=>'<script type="application/json" id="intact-answers">'+
     JSON.stringify({questions:[{id:'q',question:'Expected?',kind:'yes_no',finding_ids:['f']}]})+'</script>'};
@@ -24,22 +27,32 @@ w.fetch=async (url,opt={})=>{
 const script=html.split('<script>\n').at(-1).split('</script>')[0];
 new Function(script);
 w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async function init(){')[0]+
-  "\nwindow.p=Pilot;window.swap=()=>{sel='b'};sel='a';render({case_id:'a',name:'Sample',counts:{}},'',{});");
+  "\nwindow.p=Pilot;window.swap=()=>{sel='b'};sel='a';tab='chat';render({case_id:'a',name:'Sample',counts:{}},'',{});");
 (async()=>{
   await tick();
   assert.ok($('#chatwrap'));
-  assert.equal(w.document.querySelectorAll('.page:not([hidden])').length,1);
-  $('#iq0').value='Synthetic incident';
-  $('#pilotNext').click();
-  assert.ok($('#iq0').parentElement.hidden);
-  $('#pilotBack').click();
-  assert.equal($('#iq0').value,'Synthetic incident');
-  $('#iq0').value='';
-  assert.equal($('#pilotState').textContent,'AI paused');
-  assert.equal($('#pilotRun').textContent,'Retry AI');
-  w.p.mode(false);
-  assert.ok(!w.document.body.classList.contains('guided'));
-  w.p.mode(true);
+  assert.equal(w.document.querySelectorAll('.tab').length,9);
+  assert.ok($('#msgs').textContent.includes('Tell me what happened'));
+  assert.equal($('#chattabs'),null);
+  const file=new w.File(['example'],'screenshot.png',{type:'image/png'});
+  w.p.stage('a',[file]);
+  assert.equal($('#draftFiles img').alt,'screenshot.png');
+  assert.equal($('#reviewImage').checked,false);
+  $('#draftFiles button').click();
+  assert.equal($('#draftFiles img'),null);
+  w.p.stage('a',[file]);
+  assert.ok(!calls.some(([url])=>url.endsWith('/chat/files')));
+  $('#q').value='Monday maintenance on WS-07';
+  $('#reviewImage').checked=true;
+  w.p.capability('a','codex-subscription');
+  assert.equal($('#reviewImage').checked,true);
+  assert.ok(w.p.send('a'));
+  await tick();
+  const sent=calls.filter(([url])=>url.endsWith('/chat/files'));
+  assert.equal(sent.length,1);
+  assert.equal(sent[0][1].body.get('note'),'Monday maintenance on WS-07');
+  assert.equal(sent[0][1].body.get('vision'),'codex-subscription');
+  assert.equal($('#draftFiles img'),null);
   await w.p.review();
   assert.equal($('dialog img'),null);
   assert.equal(w.document.querySelectorAll('[data-do=apply]').length,1);
@@ -54,9 +67,8 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   assert.ok(calls.at(-1)[0].endsWith('?dry=1'));
   accept=true;$('#pilotPreview').click();await tick();
   assert.ok(calls.some(([url,opt])=>url.endsWith('/import')&&opt.body.includes('"answer":"yes"')));
-  await w.p.intake('a',true);
-  assert.equal(calls.filter(([url,o])=>url.endsWith('/autopilot')&&o.method==='POST').length,1);
-  w.swap();await w.p.start();
-  assert.equal(calls.filter(([url,o])=>url.endsWith('/autopilot')&&o.method==='POST').length,1);
+  w.swap();
+  w.p.stage('a',[file]);
+  assert.equal($('#draftFiles img'),null);
   console.log('Guided investigation UI passed');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>w.close());

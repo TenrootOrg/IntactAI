@@ -27,10 +27,8 @@ case like any card and undoable from the same list.
               engine's ratings, which would otherwise feed the next run, host by host.
   AT MOST     MAX_AUTO changes a run and MAX_AUTO_CASE on a case; then cards only.
 
-Every run is posted in ONE chat -- the chat of whoever switched autopilot on, or the
-case owner's (chat_thread) -- as "autopilot", beside the analyst's own questions; any
-Operator on the case may apply, reject or undo its cards. (It had its own "autopilot"
-tab until 2026-12-20: one chat to read is simpler; the old tab is folded in once.)
+Run summaries stay in the case journal. Only open questions and actionable
+proposals surface in the shared case chat. No artificial analyst turns are posted.
 
 details["autopilot"] = {"enabled": bool, "by", "at"}: absent = off (cases from before this
 feature); store.create_case sets it on. details["autopilot_runs"]: the last RUNS_KEPT runs.
@@ -183,7 +181,7 @@ def policy_actions(d, stories, *, host_ids=None, cap=MAX_AUTO) -> list:
 
 # --- a run -------------------------------------------------------------------------
 
-def _evidence_text(case_id, g, story_n, step, findings) -> str:
+def _evidence_text(case_id, g, story_n, step, findings, pictures=None) -> str:
     """What one evidence file says: the step, then per finding where its evidence is
     (Velociraptor run, flow, artifact, row), its key fields and its first raw rows.
     Passwords typed on command lines are hidden; every value is cut."""
@@ -210,6 +208,11 @@ def _evidence_text(case_id, g, story_n, step, findings) -> str:
             rows = st.get_evidence_rows(case_id, f.id, max_rows=_EV_ROWS) or []
         except Exception:                                # noqa: BLE001 -- the kept fields above still stand
             rows = []
+        if pictures is not None and not pictures and rows:
+            from .evidence_image import source_record
+            record = source_record(f, t, rows)
+            if record:
+                pictures.append(record)
         for r in rows[:_EV_ROWS]:
             no_rows = False
             txt = secret_args.hide(json.dumps(r.get("row"), default=str, ensure_ascii=False))[0]
@@ -242,8 +245,10 @@ def _attach_evidence(case_id, d, stories, acted) -> int:
                 continue
             title = str(step.get("title") or "step").rsplit(" on ", 1)[0][:120]
             hosts = ", ".join(step.get("hosts") or [])[:60]
+            pictures = []
+            text = _evidence_text(case_id, g, sty.get("n"), step, [by_id[i] for i in ids], pictures)
             res = case_files.add(
-                case_id, io.BytesIO(_evidence_text(case_id, g, sty.get("n"), step, [by_id[i] for i in ids]).encode()),
+                case_id, io.BytesIO(text.encode()),
                 "evidence-" + (_re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-")[:60] or "step") + ".txt",
                 name=f"Evidence: {title}" + (f" on {hosts}" if hosts else ""),
                 description=(f"Attached by autopilot for attack story {sty.get('n')}: where the evidence is "
@@ -252,6 +257,21 @@ def _attach_evidence(case_id, d, stories, acted) -> int:
             if res.get("error"):
                 st.log_case_event(case_id, "Autopilot · evidence not attached", "warning", f"{title}: {res['error']}"[:300])
                 continue
+            # Only link the visual excerpt to its exact source finding.
+            if pictures:
+                try:
+                    from .evidence_image import render_png
+                    pic = pictures[0]
+                    saved = case_files.add(
+                        case_id, render_png(pic), "record-" + res["id"] + ".png",
+                        name="Rendered record · " + title,
+                        description=(f"Derived from run {pic['run']}, {pic['artifact']} row {pic['row']}. "
+                                     f"Companion evidence {res['id']}. Selected fields only."),
+                        finding_ids=[pic["id"]], source="other", source_other="Intact", added_by=USER)
+                    if saved.get("error"):
+                        raise ValueError(saved["error"])
+                except Exception as exc:
+                    st.log_case_event(case_id, "Evidence image unavailable", "warning", str(exc)[:200])
             new.append(key)
             if len(new) >= EVIDENCE_PER_RUN:
                 break
@@ -309,7 +329,7 @@ def _summary(out) -> str:
              f"{len(out['questions'])} question(s) for the organisation."]
     lines += [f"- Applied: {a['title']}" for a in out["applied"]]
     if out.get("evidence"):
-        lines.append(f"- Evidence attached to {out['evidence']} event(s) on the Timeline (📎), one file per story step")
+        lines.append(f"- Evidence attached to {out['evidence']} event(s) on the Timeline (📎), linked by story step")
     lines += [f"- Waiting: {a['title']}" for a in out["cards"]]
     lines += [f"- Skipped: {x}" for x in out["skipped"]]
     lines += [f"- Paused: {x}" for x in out["paused"]]
@@ -396,22 +416,6 @@ def _fold_old_thread(details, target) -> None:
     old = th.pop(ORIGIN) or []
     th[target] = sorted(list(th.get(target) or []) + list(old), key=lambda m: str((m or {}).get("ts") or ""))
     details["chat_threads"] = th
-
-
-def _post(case_id, out) -> None:
-    """The run in the chat's autopilot thread, with its cards: what it changed is seen
-    where the analyst works, with Apply / Undo under it."""
-    ids = [a["id"] for a in out["applied"] + out["cards"] if a.get("id")]
-    if not (ids or out["paused"] or out.get("answer")):
-        return
-    body = out["summary"] + (f"\n\n---\n{out['answer']}" if out.get("answer") else "")
-    try:
-        st = _store()
-        target = chat_thread(st.get_case(case_id) or {})
-        st._ws().mutate_run_details(case_id, lambda x: _fold_old_thread(x, target))
-        st.append_chat_exchange(case_id, "Autopilot run", body, user=USER, thread=target, actions=ids)
-    except Exception as e:                               # noqa: BLE001 -- the journal still holds it
-        print(f"[AUTOPILOT] {case_id}: chat post failed: {e}", flush=True)
 
 
 def _lead_due(d) -> bool:
@@ -512,7 +516,10 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
                 out["cards"].append(_brief(rc))
         out["summary"] = _summary(out)
         _record(case_id, out, started)
-        _post(case_id, out)
+        # The chat reads pending cards and questions directly. Background work
+        # must not displace user conversations or fill the model context.
+        if out.get("answer"):
+            st.log_case_event(case_id, "Investigation findings", "info", out["answer"][:20000])
     finally:
         with _RUN_LOCK:
             _RUNNING.discard(case_id)

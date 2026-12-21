@@ -7679,6 +7679,34 @@ def chat_threads(d) -> dict:
     return out
 
 
+def shared_chat(d):
+    # Merge at read time. Keep each original author, scope, and storage bucket intact.
+    # Sort whole exchanges, so two concurrent replies never swap their questions.
+    turns = []
+    for key, messages in chat_threads(d).items():
+        auto = key in ("system", "autopilot")
+        turn = None
+        for m in messages:
+            if not isinstance(m, dict):
+                continue
+            if m.get("role") == "user":
+                author = m.get("author") or key
+                if author in ("system", "autopilot") or (auto and not m.get("author")):
+                    turn = None
+                    continue
+                turn = [dict(m)]
+                if key != EARLIER_CHAT:
+                    turn[0].setdefault("author", author)
+                turns.append(turn)
+            elif m.get("role") == "assistant":
+                if turn is not None:
+                    turn.append(dict(m))
+                elif not auto and not turns and key == EARLIER_CHAT:
+                    turns.append([dict(m)])
+    turns.sort(key=lambda pair: str(pair[0].get("ts") or ""))
+    return [entry for pair in turns for entry in pair]
+
+
 def _append_to_thread(target, thread, msgs) -> None:
     """Add an exchange to one thread of `target` (the case row or a scope entry), capped."""
     threads = dict(target.get("chat_threads") or {}) if isinstance(target.get("chat_threads"), dict) else {}
@@ -7695,7 +7723,7 @@ def _append_to_thread(target, thread, msgs) -> None:
 def chat_case(case_id, question, *, user="system", thread=None) -> str:
     """One chat turn. `user` typed it; `thread` is the tab it was asked in (the
     user's own unless the case owner / an Admin continues a colleague's — the
-    route decides who may). The model's history is THAT thread only."""
+    route decides who may). The model sees the shared case conversation."""
     thread = str(thread or user)
     if thread == EARLIER_CHAT:
         raise ValueError("the earlier chat is read-only — ask in your own chat")
@@ -7771,7 +7799,7 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
     # enabled, leaking real hostnames/usernames/IPs to the LLM.
     mask = _case_mask(case_id, d)
     try:
-        ans = llm_sim.chat(g, question, history=chat_threads(d).get(thread) or [],
+        ans = llm_sim.chat(g, question, history=shared_chat(d)[-_CHAT_HISTORY_CAP:],
                            window=view_window(d),
                            min_severity=d.get("min_severity", "informational"),
                            run_id=case_id, dispositions=d.get("dispositions") or None,

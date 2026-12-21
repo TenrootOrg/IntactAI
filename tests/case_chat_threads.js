@@ -33,7 +33,7 @@ let chatHist = [], _pendingQ = null, _asking = false, _askCase = null, _chatCase
 let _chatThreads = [], _chatMe = '', _chatSel = null, _chatVer = '', _askThread = null, _chatPoll = null;
 const EARLIER_CHAT = '__earlier__';
 for (const f of ['esc', 'jsa', '_hhmm', '_fullTime', 'whoAt', '_hereSet', 'reattachPendingTurn',
-                 '_chatThread', '_chatAdopt', '_chatDrawTabs', 'chatSelect', 'chatCopyQ', 'drawMsgs',
+                 '_chatThread', '_chatAdopt', '_chatDrawTabs', 'drawMsgs',
                  'caseVersionChange', 'conflictMsg', '_genByOther', 'genStatusHtml',
                  '_actCards', '_actCard', '_actState', '_actCanWrite'])
   eval(grab(f));
@@ -42,14 +42,10 @@ let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
 const loadActs = () => Promise.resolve();
 
 const payload = (over) => Object.assign({
-  me: 'otto', version: 'v1', here: ['olga'],
-  threads: [
-    {user:'otto', label:'My chat', messages:[{role:'user', content:'my q', author:'otto', ts:'2026-11-29T10:05:00'},
-                                            {role:'assistant', content:'my a'}], asking:false, asking_by:[], can_write:true, can_clear:true},
-    {user:'olga', label:'olga', messages:[{role:'user', content:'olga q', author:'olga', ts:'2026-11-29T10:06:00'},
-                                          {role:'assistant', content:'olga a'}], asking:true, asking_by:['olga'], can_write:false, can_clear:false},
-    {user:EARLIER_CHAT, label:'Earlier chat', messages:[{role:'user', content:'old q'}], asking:false, asking_by:[], can_write:false, can_clear:false}]},
-  over || {});
+  me:'otto',version:'v1',here:['olga'],threads:[
+    {user:'otto',label:'Case chat',messages:[{role:'user',content:'my q',author:'otto',ts:'2026-11-29T10:05:00'},
+      {role:'assistant',content:'my a'},{role:'user',content:'olga q',author:'olga',ts:'2026-11-29T10:06:00'},
+      {role:'assistant',content:'olga a'}],asking:true,asking_by:['olga'],can_write:true,can_clear:false}]},over||{});
 
 let fail = 0;
 const check = (label, got, want) => {
@@ -59,47 +55,25 @@ const check = (label, got, want) => {
 };
 
 _chatAdopt(payload(), true);
-check('My chat is on screen first', [_chatSel, chatHist.map(m => m.content)], ['otto', ['my q', 'my a']]);
-const tabs = $('#chattabs').innerHTML;
-check('a tab per analyst, then the earlier chat', ['My chat', 'olga …', 'Earlier chat'].map(t => tabs.indexOf(t) >= 0), [true, true, true]);
-check('My chat is writable', [$('#q').disabled, $('#chatro').style.display], [false, 'none']);
-check('who else has the case open', $('#case-here').textContent, 'Also here: olga');
-check('my question shows who and when', /otto · \d\d:\d\d/.test($('#msgs').innerHTML), true);
-
-$('#q').value = 'half typed';
-chatSelect('olga');
-check("a colleague's tab is read-only", [$('#q').disabled, /read-only/.test($('#chatro').innerHTML)], [true, true]);
-check('…and keeps what I typed', $('#q').value, 'half typed');
-check('"X is asking…" under their thread', $('#chatasking').textContent, 'olga is asking…');
-check('each of their questions can be copied', /Copy question to my chat/.test($('#msgs').innerHTML), true);
-
-chatCopyQ(0);
-check('copy puts the question in My chat, not sent', [_chatSel, $('#q').value, $('#q').focused, toasts.length], ['otto', 'olga q', true, 0]);
-
-// the live poll: an unchanged reply draws nothing; a changed one keeps the input
-const before = $('#msgs').innerHTML;
-$('#q').value = 'typing again'; $('#q').focused = false;
-_chatAdopt({unchanged: true, version: 'v1', here: []}, false);
-check('an unchanged poll redraws nothing', [$('#msgs').innerHTML === before, $('#case-here').textContent], [true, '']);
-const p2 = payload({version: 'v2'});
-p2.threads[0].messages.push({role:'user', content:'otto again', author:'otto', ts:'2026-11-29T10:09:00'});
-_chatAdopt(p2, false);
-check('a changed poll redraws the thread', chatHist.map(m => m.content), ['my q', 'my a', 'otto again']);
-check('…never clearing or focusing the input', [$('#q').value, $('#q').focused], ['typing again', false]);
-
-// the owner / an Admin may continue a colleague's thread
-const p3 = payload({version: 'v3'}); p3.threads[1].can_write = true;
-_chatAdopt(p3, false); chatSelect('olga');
-check("the owner can write in a colleague's tab", [$('#q').disabled, /continuing/.test($('#chatro').innerHTML)], [false, true]);
-chatSelect(EARLIER_CHAT);
-check('the earlier chat is read-only for everyone', $('#q').disabled, true);
-
-// an in-flight turn is put back only in the tab it was asked in
-_asking = true; _askCase = 'c1'; _pendingQ = 'pending q'; _askThread = 'otto';
-chatSelect('olga');
-check('a pending turn does not appear in another tab', chatHist.some(m => m.pending), false);
-chatSelect('otto');
-check('…and is back in its own', chatHist.filter(m => m.pending).length, 1);
+check('all authors appear together',chatHist.map(m=>m.content),['my q','my a','olga q','olga a']);
+check('authorship visible',/olga/.test($('#msgs').innerHTML),true);
+check('no thread selectors',html.includes('id="chattabs"'),false);
+check('a colleague asking is visible',/olga/.test($('#chatasking').textContent),true);
+$('#q').value='typing again';
+const before=$('#msgs').innerHTML;
+_chatAdopt({unchanged:true,here:[]},false);
+check('unchanged history preserves messages',$('#msgs').innerHTML,before);
+const updated=payload({version:'v2'});
+updated.threads[0].messages.push({role:'assistant',content:'new answer'});
+_chatAdopt(updated,false);
+check('colleague reply appears',chatHist.at(-1).content,'new answer');
+check('draft survives poll',$('#q').value,'typing again');
+updated.threads[0].can_write=false;
+_chatAdopt(updated,false);
+check('read-only cannot send',$('#askbtn').disabled,true);
+_asking=true;_askCase='c1';_pendingQ='pending q';_askThread='otto';
+_chatAdopt(payload(),false);
+check('one pending turn after refresh',chatHist.filter(m=>m.pending).length,1);
 
 check('an unreadable time falls back to its own text', _hhmm('nonsense'), '');
 check('whoAt is empty for an old record', whoAt(null, null), '');

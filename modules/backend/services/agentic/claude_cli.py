@@ -173,6 +173,13 @@ def run_prompt(prompt, system_prompt=None, model=None, timeout=None, extra_args=
     if model:
         args += ["--model", str(model)]
     args += list(extra_args or ())
+    picture = sub.IMAGE_INPUT.get()
+    if picture:
+        import base64
+        args += ["--input-format", "stream-json"]
+        blocks = [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                   "data": base64.b64encode(picture[1]).decode("ascii")}}, {"type": "text", "text": prompt}]
+        prompt = json.dumps({"type": "user", "message": {"role": "user", "content": blocks}}) + "\n"
     r = _run(args, int(timeout or ONLINE_LLM_TIMEOUT_SECONDS), stdin_data=prompt)
     out = (r.stdout or "").strip()
     try:

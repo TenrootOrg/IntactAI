@@ -1248,11 +1248,19 @@ def chat_drop_files(case_id):
         return jsonify({"error": "add files in your own chat"}), 403
     note = request.form.get("note", "")
     res = _chat_files.intake(case_id, files, user=me, note=note)
+    from services.fusion import case_files, image_review
+    pictures = [x for x in res["files"] if x.get("file_id") and x.get("kind") == "file"
+                and case_files.picture_mime(x.get("name"))]
+    provider = request.form.get("vision", "")
+    if provider and pictures:
+        image_review.describe(case_id, pictures, note, provider, res)
     # Kept in the asker's chat like a turn: the drop and what was done with each file.
     try:
         names = ", ".join(f.filename for f in files[:10]) + (f" +{len(files) - 10}" if len(files) > 10 else "")
         store.append_chat_exchange(case_id, f"📎 {names}" + (f"\n\n{note}" if note else ""),
-                                   res.get("summary") or "", user=me, thread=thread)
+                                   res.get("summary") or "", user=me, thread=thread,
+                                   links=[{"label": "View picture", "href": f"/api/cases/{case_id}/files/{x['file_id']}?inline=1"}
+                                          for x in pictures])
     except Exception:                                       # noqa: BLE001 -- the files are in either way
         pass
     return jsonify(res)
@@ -2410,27 +2418,23 @@ def chat(case_id):
 
 
 def _chat_payload(case_id, det):
-    """Every thread of the case, read-only except where the caller may write."""
+    """One case conversation with the caller’s current permissions."""
     import hashlib
     import json as _json
     me, may_ask, may_take_over = _chat_rights(det)
-    threads, asking = store.get_chat(case_id), _asking_now(case_id)
-    early = store.EARLIER_CHAT
-    others = sorted((set(threads) | set(asking)) - {me, early}, key=str.lower)
-    order = [me] + others + ([early] if early in threads else [])
-    out = [{"user": t,
-            "label": "My chat" if t == me else ("Earlier chat" if t == early else t),
-            "messages": threads.get(t) or [],
-            "asking": bool(asking.get(t)), "asking_by": asking.get(t) or [],
-            "can_write": t != early and may_ask and (t == me or may_take_over),
-            "can_clear": may_ask and (t == me or may_take_over)}
-           for t in order]
+    from services.fusion import image_review
+    vision = image_review.provider(det) if may_ask else ""
+    messages = store.shared_chat(det)
+    asking = sorted({name for names in _asking_now(case_id).values() for name in names})
+    # The single legacy response slot uses the caller's write target. The messages
+    # and the list of participants are identical for every reader of the case.
+    out = [{"user": me, "label": "Case chat", "messages": messages,
+            "asking": bool(asking), "asking_by": asking, "can_write": may_ask, "can_clear": False}]
     # The page redraws only when this changes (it polls every few seconds).
     version = hashlib.sha256(_json.dumps(out, sort_keys=True, default=str).encode()).hexdigest()[:16]
-    return {"case_id": case_id, "threads": out, "me": me, "version": version,
+    return {"case_id": case_id, "threads": out, "me": me, "version": version, "vision": vision,
             "here": _seen(case_id, me),
-            # the shape before chat was per user: the caller's own conversation
-            "messages": threads.get(me) or []}
+            "messages": messages}
 
 
 @case_bp.route("/api/cases/<case_id>/chat", methods=["GET"])
@@ -2441,14 +2445,6 @@ def chat_history(case_id):
     det = store.get_case(case_id)
     if not det:
         return jsonify({"error": "case not found"}), 404
-    # One chat: a case with the old "autopilot" tab gets it folded into the chat autopilot
-    # now writes in, the first time the chat is opened (not at autopilot's next run).
-    if "autopilot" in (det.get("chat_threads") or {}):
-        from services.fusion import autopilot as _ap
-        target = _ap.chat_thread(det)
-        if target != "autopilot":
-            store._ws().mutate_run_details(case_id, lambda x: _ap._fold_old_thread(x, target))
-            det = store.get_case(case_id) or det
     out = _chat_payload(case_id, det)
     if request.args.get("since") and request.args.get("since") == out["version"]:
         return jsonify({"case_id": case_id, "unchanged": True, "version": out["version"],

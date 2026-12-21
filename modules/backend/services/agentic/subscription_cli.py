@@ -99,6 +99,8 @@ def _claude():
 # Extra `codex exec` arguments for the calls made in this context: a deep-investigation
 # helper sets its case-tool MCP server here (fusion/agent_mcp.py) around one call, so the
 # CLI runs its own agent loop over the case tools while every other call stays plain.
+# Only populated during an explicit, single-provider image review.
+IMAGE_INPUT = contextvars.ContextVar("intact_image_input", default=None)
 EXTRA_ARGS = contextvars.ContextVar("intact_cli_extra_args", default=())
 
 _INSTALL_TIMEOUT = 300
@@ -1131,6 +1133,9 @@ def _fail(provider, home, message, source_text):
 
 
 def run_prompt(provider, prompt, system_prompt=None, model=None, timeout=None) -> dict:
+    picture = IMAGE_INPUT.get()
+    if picture and (picture[0] != provider or EXTRA_ARGS.get()):
+        raise SubscriptionCLIError("Image provider changed or tools requested")
     if provider == _CLAUDE:
         return _claude().run_prompt(prompt, system_prompt=system_prompt, model=model, timeout=timeout,
                                   extra_args=EXTRA_ARGS.get())
@@ -1168,7 +1173,17 @@ def _run_prompt_codex(provider, prompt, system_prompt=None, model=None, timeout=
         args += ["-m", str(model)]
 
     try:
-        r = _run(provider, args, home, timeout, stdin_data=full)
+        image = IMAGE_INPUT.get()
+        if image:
+            import tempfile
+            with tempfile.TemporaryDirectory(prefix="case-picture-") as tmp:
+                filename = os.path.join(tmp, "picture.png")
+                with open(filename, "wb") as stream:
+                    stream.write(image[1])
+                args += ["--ephemeral", "--disable", "shell_tool", "--image", filename, "-"]
+                r = _run(provider, args, home, timeout, stdin_data=full)
+        else:
+            r = _run(provider, args, home, timeout, stdin_data=full)
         combined = _plain((r.stdout or "") + "\n" + (r.stderr or "")).strip()
         text = ""
         if os.path.isfile(out_file):

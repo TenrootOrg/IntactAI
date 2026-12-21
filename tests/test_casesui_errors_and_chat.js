@@ -65,6 +65,7 @@ const _hereSet = () => {}, _caseChangedTick = () => false;   // the version tick
 const SHOW_INVESTIGATE = false;
 const _acInit = () => {};   // the chat autocomplete: tests/case_chat_autocomplete.js
 // the chat's file drop, autopilot switch and opening interview: tests/chat_tools_ui.js
+const Pilot={open(){},capability(){},send(){return false;},clearNote(){}};
 const _chatDropInit = () => {}, apLoad = () => {}, intakeLoad = () => {};
 const loadAiCost = () => {};   // the header's AI spend: tests/case_ai_cost.js
 

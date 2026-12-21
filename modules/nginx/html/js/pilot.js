@@ -1,9 +1,173 @@
-// Guided investigation. The case remains authoritative, including after a tab switch.
-const Pilot = (() => {
-  let simple=true, status=null, timer, serial=0, modal, saving=false;
-  try { simple=localStorage.getItem('intact.advanced')!=='1'; } catch {}
+// Draft files stay in memory until the analyst sends this message.
+const Pilot = (()=>{
+  let modal, serial=0, timer, orgSummary, vision='', active='';
+  const drafts=new Map();
   const path=id=>'/api/cases/'+encodeURIComponent(id);
-  const here=id=>sel===id && curInfo?.case_id===id;
+  const here=id=>sel===id && curInfo?.case_id===id && tab==='chat' && _chatCase===id;
+  const picture=f=>/\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(f.name);
+  const draft=id=>{
+    if(!drafts.has(id)) drafts.set(id,{files:[],note:'',sending:false});
+    return drafts.get(id);
+  };
+  function open(id){
+    if(modal?.open && modal.dataset.case!==id) modal.close();
+    active=id; vision=''; orgSummary=null;
+    const q=$('#q');
+    q.value=draft(id).note;
+    q.addEventListener('input',()=>{draft(id).note=q.value;});
+    paint(id);
+    refresh(id);
+  }
+  function capability(id,name){
+    if(!here(id)||active!==id) return;
+    const next=['codex-subscription','claude-subscription'].includes(name)?name:'';
+    if(vision===next) return;
+    vision=next;
+    paint(id);
+  }
+  function stage(id,files){
+    if(!here(id)||draft(id).sending) return;
+    const d=draft(id);
+    for(const f of files){
+      if(f.size>100*1024*1024){toast('Use External data for files over 100 MB.');continue;}
+      d.files.push({file:f,url:picture(f)?URL.createObjectURL(f):null});
+    }
+    $('#chatfiles').value='';
+    paint(id); $('#q').focus();
+  }
+  function paint(id){
+    if(!here(id)||!$('#draftFiles')) return;
+    const d=draft(id), box=$('#draftFiles');
+    box.replaceChildren();
+    if(d.files.length){
+      const row=document.createElement('div');
+      row.className='row';
+      d.files.forEach(({file,url},i)=>{
+        const item=document.createElement('div');
+        item.className='draftItem';
+        if(url){
+          const img=new Image();
+          img.src=url; img.alt=file.name;
+          item.append(img);
+        }
+        const label=document.createElement('span');
+        label.textContent=file.name;
+        const rm=document.createElement('button');
+        rm.type='button';rm.className='ghost';rm.textContent='×';
+        rm.setAttribute('aria-label','Remove '+file.name);rm.disabled=d.sending;
+        rm.onclick=()=>{if(url) URL.revokeObjectURL(url);d.files.splice(i,1);paint(id);};
+        item.append(label,rm);row.append(item);
+      });
+      box.append(row);
+      const pics=d.files.filter(x=>x.url);
+      if(pics.length){
+        const hint=document.createElement('label');
+        if(vision && pics.length===1 && /\.(png|jpe?g|webp)$/i.test(pics[0].file.name)){
+          const check=document.createElement('input');
+          check.id='reviewImage';check.type='checkbox';check.style.width='auto';check.disabled=d.sending;
+          hint.append(check,` Send a copy of this image and message to ${vision.startsWith('claude')?'Claude':'Codex'} for visual analysis. Visible details will be shared.`);
+        }else{
+          hint.textContent=curInfo.masking?.enabled?'Image stays local. Text masking cannot redact pictures.':
+            'Image stays local. Visual review needs one PNG, JPEG or WebP and a configured subscription.';
+        }
+        box.append(hint);
+      }
+    }
+    const q=$('#q'), send=$('#askbtn');
+    q.readOnly=d.sending;
+    if(d.files.length) q.placeholder='What does this show? Include the host or event if known…';
+    else q.placeholder=chatHist.length?'Ask a question or add context…':'Describe the case in your own words…';
+    if(!_asking) send.textContent=d.sending?'Sending…':'Send';
+  }
+  function send(id){
+    if(!here(id)) return true;
+    const d=draft(id);
+    if(!d.files.length) return false;
+    if(d.sending||!_actCanWrite()) return true;
+    const fd=new FormData();
+    d.note=$('#q').value;
+    fd.append('note',d.note);
+    for(const item of d.files) fd.append('files',item.file,item.file.name);
+    if($('#reviewImage')?.checked && vision) fd.append('vision',vision);
+    d.sending=true;paint(id);
+    request(path(id)+'/chat/files',{method:'POST',body:fd}).then(async res=>{
+      const failed=[];
+      d.files.forEach((item,i)=>{
+        if(!res.files?.[i]||res.files[i].status==='failed') failed.push(item);
+        else if(item.url) URL.revokeObjectURL(item.url);
+      });
+      d.files=failed;
+      if(!failed.length) d.note='';
+      if(!here(id)) return;
+      $('#q').value=d.note;
+      if(failed.length) toast('Unsent files remain in the draft.');
+      try{
+        const chat=await request(path(id)+'/chat');
+        if(here(id)){_chatAdopt(chat,false);orgSummary=null;refresh(id);}
+      }catch{toast('Files received. Chat will refresh shortly.');}
+    }).catch(e=>{if(here(id)) toast('Upload not confirmed. Check Evidence before retrying. '+e.message);})
+    .finally(()=>{d.sending=false;paint(id);});
+    return true;
+  }
+  async function capture(){
+    const id=sel, fid=window._fdFid, target=$('#ev-attach');
+    if(!fid||!target) return;
+    let stream,video;
+    try{
+      stream=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'browser'},audio:false,
+        selfBrowserSurface:'exclude',surfaceSwitching:'exclude',monitorTypeSurfaces:'exclude'});
+      const track=stream.getVideoTracks()[0];
+      if(track.getSettings().displaySurface!=='browser') throw Error('Choose a browser tab only.');
+      video=document.createElement('video');
+      video.muted=true;video.srcObject=stream;
+      await video.play();
+      const canvas=document.createElement('canvas');
+      canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+      if(!canvas.width||!canvas.height||track.readyState!=='live') throw Error('No frame available.');
+      canvas.getContext('2d').drawImage(video,0,0);
+      stream.getTracks().forEach(t=>t.stop());
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      if(!blob) throw Error('No image available.');
+      if(sel===id && window._fdFid===fid && target===$('#ev-attach')){
+        evPasteConfirm(fid,new File([blob],'tab-capture-'+Date.now()+'.png',{type:'image/png'}));
+      }
+    }catch(e){if(e.name!=='NotAllowedError') toast('Could not capture. Choose a tab or paste a screenshot.');}
+    finally{stream?.getTracks().forEach(t=>t.stop());if(video) video.srcObject=null;}
+  }
+  async function refresh(id){
+    if(!here(id)) return;
+    const seq=++serial;
+    clearTimeout(timer);
+    const box=$('#caseQuestions');
+    if(!box) return;
+    function draw(d){
+      if(!here(id)||serial!==seq||!box.isConnected) return;
+      const card=d.cards?.[0], q=d.runs?.at(-1)?.questions?.[0];
+      const prompt=card?.title||q||(orgSummary?.open?'Can you help confirm activity in this case?':'');
+      if(!prompt){box.replaceChildren();return;}
+      const html=`<div dir="auto">${esc(prompt)}</div>
+        ${card?'<button onclick="Pilot.review()">Review decision</button>':''}
+        ${orgSummary?.open?'<button data-needs="write" class="ghost" onclick="Pilot.answers(sel)">Answer questions</button>':''}
+        <button class="quiet" onclick="Pilot.review()">${card?'More options':'Questionnaire'}</button>`;
+      if(box.dataset.content!==html||!box.childNodes.length){box.innerHTML=html;box.dataset.content=html;}
+    }
+    try{
+      const d=await request(path(id)+'/autopilot');
+      draw(d);
+      if(!orgSummary || orgSummary.at!==d.runs?.at(-1)?.finished_at){
+        const data=await request(path(id)+'/org_questions?summary=1');
+        if(seq===serial&&here(id)){orgSummary={...data,at:d.runs?.at(-1)?.finished_at};draw(d);}
+      }
+    }catch{if(here(id)&&serial===seq) box.textContent='Unable to check pending questions. Retrying shortly.';}
+    finally{
+      if(seq===serial&&here(id)) timer=setTimeout(function poll(){
+        if(!here(id)) return;
+        if(document.hidden||frameHidden()) timer=setTimeout(poll,15000);
+        else refresh(id);
+      },20000);
+    }
+  }
+
   async function request(url, options){
     const r=await fetch(url,options);
     const d=await r.json();
@@ -11,119 +175,6 @@ const Pilot = (() => {
     return d;
   }
   const post=(url,data)=>request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-  function mode(value){
-    simple=value;
-    document.body.classList.toggle('guided',simple);
-    if($('#pilotMode')) $('#pilotMode').textContent=simple?'Advanced view':'Simple view';
-    try { localStorage.setItem('intact.advanced',simple?'0':'1'); } catch {}
-    focus();
-    if(simple && !['chat','report','evidence'].includes(tab)) setTab('chat');
-  }
-  let orgSummary=null;
-  function organisation(id,d){
-    if(!here(id)) return;
-    orgSummary=d;
-    focus();
-  }
-  function focus(){
-    const box=$('#pilotFocus');
-    if(!box) return;
-    if(!simple || !status || !here(status.case_id) || chatHist.length || $('#intakebox .interview')){
-      box.replaceChildren();return;
-    }
-    const card=status.cards?.[0], questions=status.runs?.at(-1)?.questions||[];
-    const pending=status.cards?.length||0;
-    const org=orgSummary?.open||0;
-    const paused=status.paused?.length;
-    const title=card?.title||questions[0]||(org?'What can your organisation confirm?':
-      paused?'AI analysis is paused':status.running?'Reviewing the evidence':_caseHasData(curInfo)?'What would you like to investigate?':'What happened?');
-    const reason=card?.why||(questions.length?'Check the organisation’s answers or review the evidence before deciding.':
-      org?'Answer what you know, or send a questionnaire to your team.':paused?'Review existing findings while AI is unavailable.':
-      'Ask a question below or attach a file to add context.');
-    const label=pending?'Review decision':questions.length||org?'Review questions':'Review case';
-    const html=`<small>${pending?`Decision 1 of ${pending}`:questions.length?`Lead 1 of ${questions.length}`:'Investigation'}</small>
-      <strong dir="auto">${esc(title)}</strong><p dir="auto">${esc(reason)}</p>
-      <button onclick="Pilot.review()">${label}</button>
-      ${org?`<button class="quiet" data-needs="write" onclick="Pilot.answers(sel)">Answer questions</button>`:''}${paused&&status.enabled&&!status.running&&!status.closed?
-      '<button class="quiet" data-needs="write" onclick="Pilot.start()">Retry AI</button>':''}`;
-    if(box.innerHTML!==html) box.innerHTML=html;
-  }
-  function mount(id){
-    orgSummary=null;
-    if(modal?.open && modal.dataset.case!==id) modal.close();
-    status=null;
-    mode(simple);
-    if(tab!=='chat') refresh(id);
-  }
-  function paint(d){
-    const last=d.runs?.at(-1), n=d.cards?.length||0, q=d.questions||0;
-    const paused=d.paused?.length>0;
-    const label=d.closed?'Case closed':d.running?'Investigating':!d.enabled?'Autopilot off':
-      d.paused?.some(x=>/AI budget/i.test(x))?'Case budget limit':paused?'AI paused':n?'Decisions needed':q?'Questions to review':last?'Pass complete':'Waiting for analysis';
-    const time=last?.finished_at ? new Date(last.finished_at).toLocaleString() : '';
-    const key='intact.lastPass.'+d.case_id;
-    let changes='';
-    try {
-      const box=$('#pilotState');
-      if(!box.dataset.visit) box.dataset.visit=sessionStorage.getItem(key)||'first';
-      const since=box.dataset.visit;
-      if(time && since!=='first' && since<last.finished_at){
-        const runs=d.runs.filter(r=>r.finished_at>since);
-        changes=` · Since last visit: ${runs.length} passes, ${runs.reduce((n,r)=>n+r.applied.length,0)} automatic changes`;
-      }
-      if(time) sessionStorage.setItem(key,last.finished_at);
-    } catch {}
-    $('#pilotState').textContent=label;
-    $('#pilotState').style.color=paused||n?'#f4bf63':'#85c8ff';
-    $('#pilotNote').textContent=(paused?d.paused.join(' · '):time?`Last pass ${time} · ${last.applied.length} automatic changes`:
-      n?'Review the proposed changes before they take effect.':q?'Check the open leads.':'Add evidence or describe what happened to start.')+changes;
-    $('#pilotReview').textContent=n?`Review ${n} decision${n===1?'':'s'}`:q?'Review questions':'Review case';
-    $('#pilotRun').classList.toggle('retry',paused);
-    $('#pilotRun').hidden=d.closed||!d.enabled||d.running;
-    $('#pilotRun').textContent=paused?'Retry AI':'Run now';
-    $('#pilotRun').disabled=saving;
-    _apOn=!!d.enabled;
-    if($('#apbtn')) { $('#apbtn').disabled=saving||d.closed; $('#apbtn').textContent='Autopilot: '+(_apOn?'on':'off'); }
-    focus();
-    if($('#apwait')) $('#apwait').textContent='';
-  }
-  async function refresh(id){
-    const seq=++serial;
-    clearTimeout(timer);
-    try{
-      const d=await request(path(id)+'/autopilot');
-      if(seq!==serial||!here(id)) return;
-      status=d;
-      paint(d);
-    }catch{
-      if(seq===serial&&here(id)){
-        status=null;
-        $('#pilotState').textContent='Status unavailable';
-        $('#pilotNote').textContent='Checking again shortly.';
-        $('#pilotRun').hidden=true;
-        if($('#apbtn')) $('#apbtn').disabled=true;
-      }
-    }finally{
-      if(seq===serial && here(id)) timer=setTimeout(function poll(){
-        if(!here(id)) return;
-        if(document.hidden||frameHidden()) timer=setTimeout(poll,12000);
-        else refresh(id);
-      },status?.running?4000:20000);
-    }
-  }
-  async function start(toggle=false){
-    const id=sel;
-    if(saving||!here(id)||status?.case_id!==id) return;
-    const on=toggle?!status.enabled:status.enabled;
-    if(toggle && on && !confirm('Enable automatic evidence-backed changes? They are logged and can be undone. Collections and report edits still need approval.')) return;
-    saving=true;
-    paint(status);
-    try {
-      await post(path(id)+'/autopilot',toggle?{enabled:on,run:on}:{run:true});
-      if(here(id)) toast(on?'Investigation requested. Follow progress here.':'Autopilot off.');
-    } catch(e){ if(here(id)) toast('Request failed. '+e.message); }
-    finally { saving=false; if(here(id)) refresh(id); }
-  }
   function dialog(title){
     modal?.remove();
     const el=document.createElement('dialog');
@@ -164,19 +215,15 @@ const Pilot = (() => {
         ${group('Decisions',cards.filter(a=>!collect(a)))}
         ${group('Evidence requests',cards.filter(collect))}
         <details><summary>Open leads (${last?.questions?.length||0})</summary>${(last?.questions||[]).map(q=>`<article>${esc(q)}</article>`).join('')||'None recorded'}</details>
-        <h2>Report review</h2>
-        <p>${window._md?.trim()?'Report available':'No report yet'} · ${cards.length} pending decisions · ${org?org.open:'Unknown'} organisation item${org?.open===1?"":"s"}.
-        ${d.running?'Investigation in progress.':''} ${esc((d.paused||[]).join(' '))} Review unresolved evidence before export.</p>
-        <button id="pilotReport">Open report</button>
         <details><summary>Recent automatic changes</summary>${group('Reversible changes',list.actions.filter(a=>a.origin==='autopilot'&&a.status==='applied'&&a.undoable!==false&&!collect(a)).slice(-20).reverse())}</details>
-        <details><summary>Investigation history</summary>${(d.runs||[]).slice().reverse().map(r=>`<article>${esc(r.finished_at)}<div style="white-space:pre-wrap">${esc(r.summary)}</div></article>`).join('')}</details>`;
-      if(simple){
+        `;
+      {
         // Present just one decision. Defer never calls the decision endpoint.
         const items=Array.from(box.querySelectorAll('article')).filter(a=>a.querySelector('[data-do="apply"]'));
         if(items.length){
           const lane=document.createElement('div');
           const more=document.createElement('details');
-          more.innerHTML='<summary>Other questions, report and history</summary>';
+          more.innerHTML='<summary>Other questions and previous changes</summary>';
           while(box.firstChild) more.append(box.firstChild);
           box.append(lane,more);
           let index=0;
@@ -197,7 +244,6 @@ const Pilot = (() => {
           show();
         }
       }
-      $('#pilotReport').onclick=()=>{el.close();setTab('report');};
       if(org && !org.open) $('#pilotAnswer').hidden=true;
       $('#pilotAnswer').onclick=()=>answers(id);
       $('#pilotImport').onclick=()=>$('#pilotFile').click();
@@ -218,7 +264,7 @@ const Pilot = (() => {
           if(!here(id)) return;
           if(result.action?.status==='pending') throw Error(result.action.error||'Still pending');
           if(tab==='chat'&&_chatCase===id&&result.action){ _acts[a.id]=result.action; drawMsgs(true); }
-          refresh(id);
+          orgSummary=null;refresh(id);
           if(el.open){const pos=box.scrollTop; await review(); modal.querySelector('section').scrollTop=pos;}
         }catch(err){el.querySelector('footer').textContent=err.message;row.querySelectorAll('button').forEach(b=>b.disabled=false);}
       };
@@ -239,7 +285,7 @@ const Pilot = (() => {
       if(!here(id)||!el.open||!confirm(note.textContent+'\nSave these answers to this case?')) return;
       const result=await request(url,{method:'POST',body:page});
       el.close();
-      if(here(id)){toast(`Saved answers · ${result.rows} timeline updates`);refresh(id);if(tab==='chat') apLoad(id);}
+      if(here(id)){toast(`Saved answers · ${result.rows} timeline updates`);orgSummary=null;refresh(id);}
     }catch(e){note.textContent=e.message;}
     finally{delete el.dataset.busy;}
   }
@@ -304,75 +350,6 @@ const Pilot = (() => {
       };
     }catch(e){box.textContent=e.message;}
   }
-  async function intake(id,skip){
-    const area=$('#intakebox');
-    if(!area||area.dataset.busy||!here(id)) return;
-    const answers={};
-    area.querySelectorAll('textarea').forEach(t=>{if(t.value.trim()) answers[t.dataset.q]=t.value.trim();});
-    if(!skip&&!Object.keys(answers).length){toast('Add context or continue without notes.');return;}
-    if(skip&&Object.keys(answers).length&&!confirm('Discard these intake notes?')) return;
-    const he=!!area.querySelector('[dir="rtl"]');
-    area.dataset.busy='1';
-    let saved=false;
-    try{
-      const d=await request(path(id)+'/autopilot');
-      if(!here(id)||!area.isConnected) return;
-      if(d.closed) throw Error('Case closed');
-      await post(path(id)+'/intake',skip?{skip:true}:{answers});
-      saved=true;
-      area.innerHTML='';focus();
-      if(!here(id)||!area.isConnected) return;
-      if(d.enabled){
-        if(!d.running) await post(path(id)+'/autopilot',{run:true});
-        if(here(id)){toast(d.running?'Investigation already running.':'Investigation requested. Follow progress here.');refresh(id);}
-      }else if(!skip){
-        const q=$('#q');
-        if(!q||q.value.trim()||_asking){toast('Context saved. Ask for an investigation in chat when ready.');return;}
-        q.value=he?'חקור את התיק לפי המידע שסיפקתי.':'Investigate this case using my notes. Identify affected hosts, accounts and questions for the organisation.';
-        deepAsk(id);
-      }else toast('Autopilot is off. Add evidence or ask a question to begin.');
-    }catch(e){if(here(id)) toast((saved?'Intake saved. Could not start. ':'Intake not confirmed. ')+e.message);}
-    finally{delete area.dataset.busy;}
-  }
-  async function inbox(){
-    const el=dialog('Cases needing attention'),box=el.querySelector('section');
-    try{
-      const d=await request('/api/cases/inbox');
-      box.innerHTML=d.cases.map((c,i)=>`<article class="row"><strong>${esc(c.name||c.case_id)}</strong>
-        ${Number(c.count)} review items ${c.paused?' · paused':''}
-        <button class="ghost" data-i="${i}">Set active case</button></article>`).join('')||'No pending decisions, leads or pauses.';
-      box.onclick=e=>{if(e.target.hasAttribute('data-i')){el.close();rowClick(d.cases[e.target.dataset.i].case_id);}};
-    }catch(e){box.textContent=e.message;}
-  }
-  function interview(id,d,area){
-    const he=d.language==='he', qs=d.questions||[];
-    if(!qs.length) return;
-    let step=0;
-    area.innerHTML=`<section class="interview" data-needs="write" dir="${he?'rtl':'ltr'}">
-      <div class="step" aria-live="polite"></div>
-      ${qs.map((q,k)=>`<div class="page"><label class="iq" style="color:inherit" for="iq${k}">${esc(q.text)}</label>
-        <textarea dir="auto" id="iq${k}" data-q="${esc(q.id)}" placeholder="${he?'כתבו רק מה שידוע לכם':'Share what you know. A short answer is fine.'}"></textarea></div>`).join('')}
-      <div class="row"><button class="quiet" id="pilotBack">${he?'חזרה':'Back'}</button>
-        <button id="pilotNext"></button><button class="quiet" id="pilotBegin"></button></div></section>`;
-    const pages=Array.from(area.querySelectorAll('.page'));
-    const fields=Array.from(area.querySelectorAll('textarea'));
-    const back=$('#pilotBack'), next=$('#pilotNext'), begin=$('#pilotBegin');
-    const finish=()=>intake(id,!fields.some(t=>t.value.trim()));
-    function draw(){
-      const end=step===qs.length-1;
-      pages.forEach((page,k)=>page.hidden=k!==step);
-      area.querySelector('.step').textContent=he?`שאלה ${step+1} מתוך ${qs.length} · לא חובה`:`Question ${step+1} of ${qs.length} · Optional`;
-      back.hidden=step===0;
-      next.textContent=end?(he?'התחלת חקירה':'Start investigation'):fields[step].value.trim()?(he?'הבא':'Next'):(he?'דילוג':'Skip question');
-      begin.hidden=end;
-      begin.textContent=he?'התחלה עם המידע הקיים':'Start with what I have';
-    }
-    next.onclick=()=>{if(step===qs.length-1) return finish();step++;draw();fields[step].focus();};
-    back.onclick=()=>{if(step) step--;draw();fields[step].focus();};
-    begin.onclick=finish;
-    focus();
-    area.oninput=draw;
-    draw();
-  }
-  return {answers,focus,organisation,interview,mode,mount,refresh,start,review,intake,inbox,get simple(){return simple;}};
+  function clearNote(id){draft(id).note='';}
+  return {open,stage,send,refresh,answers,review,capture,capability,clearNote};
 })();

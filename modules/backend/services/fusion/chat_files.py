@@ -304,8 +304,13 @@ def _one(case_id, name, stream, ctx, user, note) -> dict:
     desc = f"{label[:1].upper()}{label[1:]}, dropped into the case chat{by}" \
            + (f" (type {'detected from its fields' if data_type not in ('auto', '') else 'read from its rows'})"
               if kind == "log" else "") + (f". Message: {note.strip()}" if note and note.strip() else "")
-    link = ctx.links(f"{name}\n{(_text(head) or '')[:20000]}") if kind == "file" else {}
-    res = case_files.add(case_id, body, name, name=os.path.splitext(os.path.basename(str(name)))[0] or "file",
+    picture = kind == "file" and case_files.picture_mime(name)
+    title = os.path.splitext(os.path.basename(str(name)))[0] or "file"
+    if picture and note.strip():
+        title = " ".join(note.strip().splitlines()[0].split())[:100]
+        desc = f"Submitted{by}: {note.strip()}"
+    link = ctx.links(f"{note if picture else ''}\n{name}\n{(_text(head) or '')[:20000]}") if kind == "file" else {}
+    res = case_files.add(case_id, body, name, name=title,
                          description=desc[:1000], source="other", source_other="Case chat",
                          data_type=data_type, **link)
     out = {"name": name, "kind": kind}
