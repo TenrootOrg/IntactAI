@@ -313,6 +313,17 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                 for e in set(f.entity_ids or []) | who(f):
                     days_of[(h, r, e)].add(d)
 
+    # Who runs each rule: an attacker-only rule (stealing credentials, injection, destroying
+    # backups) that a security scanner runs on most hosts is fleet background for the
+    # scanner's account -- not when another account runs it, or on a host it never ran on.
+    rule_user_groups = Counter((r, u) for (_h, r, _d, _fp), fv in groups.items()
+                               for u in set().union(*(who(f) for f, _ in fv)))
+    from . import it_questions as _itq                       # it imports this module: late
+
+    def attacker_only(rule):
+        c = _itq.category(rule)
+        return bool(c and not c[3])
+
     def periodic(host, rule, fp):
         # Only with a fingerprint that comes back with it (the admin of the patch nights):
         # by recurrence alone, "Malicious Service Installations" back on a lab client
@@ -378,11 +389,18 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
         # the analyst marked compromised keeps the routine of their usual hours: making all
         # of it suspect turned months of an admin's daytime work into three "stories" --
         # the intruder is in what is NOT usual for them (simulation, 2026-12-02).
-        routine = ((((rule in fleet_bg or host_days[(host, rule)] >= HOST_ROUTINE_DAYS) and not rare_here and not new)
+        # An intruder who blends in -- a known admin, its usual hours, a rule the fleet runs --
+        # formed no story: on the blend-in scenario 4 of its 5 steps were "routine" (D18,
+        # 2026-12-21). An attacker-only rule is not routine where it is new to the host (only
+        # the fleet makes it background there) or run by an account that never ran it before.
+        habit = host_days[(host, rule)] >= HOST_ROUTINE_DAYS
+        blends_in = attacker_only(rule) and ((rule in fleet_bg and not habit) or (
+            bool(users) and all(rule_user_groups[(rule, u)] <= 1 for u in users)))
+        routine = ((((rule in fleet_bg or habit) and not rare_here and not new)
                     or periodic(host, rule, {e for e in ents if e.split(":", 1)[0] in ("account", "ioc", "user")
                                              and not _HEX.fullmatch(e.rsplit(":", 1)[-1])
                                              and (e.startswith("ioc:") or _user(e))}))
-                   and sev_ != "critical" and not confirmed and not odd)
+                   and sev_ != "critical" and not confirmed and not odd and not blends_in)
         if routine:
             b *= ROUTINE_FACTOR
             # Why, per rule, for the report's "set aside" list: a reader must be able to

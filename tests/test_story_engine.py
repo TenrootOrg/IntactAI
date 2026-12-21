@@ -521,6 +521,44 @@ class RealDomainLinks(unittest.TestCase):
         self.assertEqual(rules, {"Burst — Shadow Copies Creation"})
 
 
+class BlendsIn(unittest.TestCase):
+    """An intruder who blends in (D18, 2026-12-21): a security scanner runs the credential-theft
+    rule every week on most hosts under its own account, and the intruder runs the same rule,
+    under a known admin, on a host the scanner never touches. The scanner's runs stay routine;
+    the intruder's is not -- it was set aside with them, and no story formed."""
+    def build(self):
+        c = Case(20)
+        scan, adm = "account:sec-scan", "account:it-admin"
+        for d in range(0, 120, 7):
+            for h in c.hosts[:14]:
+                c.hit("Mimikatz Execution via PowerShell", h, T0 + timedelta(days=d, hours=10), ents=[scan])
+        for d in range(0, 120, 3):                                 # the admin's daily work, so it is no rare account
+            c.hit("RDP Logon by Admin Account", c.hosts[d % 5], T0 + timedelta(days=d, hours=11), "medium", ents=[adm])
+        for d in range(0, 90, 10):                                 # the target is no new host either
+            c.hit("Defender Signature Update", c.hosts[17], T0 + timedelta(days=d, hours=9), "medium")
+        own = c.hit("Mimikatz Execution via PowerShell", c.hosts[17], T0 + timedelta(days=100, hours=10, minutes=40), ents=[adm])
+        return c, own
+
+    def test_the_scanners_runs_stay_routine_the_intruders_does_not(self):
+        c, own = self.build()
+        steps = story.build_steps(c.g)[0]
+        mine = next(s for s in steps if own in s["ids"])
+        self.assertFalse(mine["routine"])
+        scanner = [s for s in steps if s["rule"].startswith("Mimikatz") and own not in s["ids"]]
+        self.assertTrue(scanner and all(s["routine"] for s in scanner))
+
+    def test_a_dual_use_rule_on_a_new_host_stays_routine(self):
+        c = Case(20)
+        for d in range(0, 120, 7):
+            for h in c.hosts[:14]:
+                c.hit("Use of Base64 Commands", h, T0 + timedelta(days=d, hours=10), ents=["account:sccm-svc"])
+        for d in range(0, 90, 10):                                 # no new host: only the rule is new there
+            c.hit("Defender Signature Update", c.hosts[17], T0 + timedelta(days=d, hours=9), "medium")
+        late = c.hit("Use of Base64 Commands", c.hosts[17], T0 + timedelta(days=100, hours=10), ents=["account:sccm-svc"])
+        steps = story.build_steps(c.g)[0]
+        self.assertTrue(next(s for s in steps if late in s["ids"])["routine"])     # IT does this too
+
+
 class AttackTechniques(unittest.TestCase):
     """2026-12-03: by severity alone a credential-dumping detection weighed 0.52."""
 
