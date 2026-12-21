@@ -391,8 +391,9 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
             nd = host_days[(host, rule)]
             r = routine_rules.setdefault(rule, {"rows": 0, "hosts": set(), "first": None, "last": None,
                                                 "severity": "informational", "fleet": None,
-                                                "host_days": 0, "cadence_days": 0})
+                                                "host_days": 0, "cadence_days": 0, "ids": []})
             r["rows"] += len(fs)
+            r["ids"].extend(f.id for f in fs)
             r["hosts"].update(h for h in host.split(",") if h)
             r["first"] = min(filter(None, (r["first"], start)), default=None)
             r["last"] = max(filter(None, (r["last"], fs[-1].ts)), default=None)
@@ -945,9 +946,9 @@ def _routine_out(graph, rr) -> list:
             why.append(f"a schedule: comes back on {r['cadence_days']} days with the same account or indicator")
         rows.append({"rule": rule, "rows": r["rows"], "hosts": len(r["hosts"]),
                      "host_labels": sorted(render._host_label(graph, a) for a in r["hosts"])[:5],
-                     # the computers where it was set aside: a Yes from the organisation closes the
-                     # rule's rows there, never a row the engine kept on another host (it_questions)
-                     "host_ids": sorted(r["hosts"]),
+                     # the rows it set aside, exactly: a Yes from the organisation closes these and
+                     # never a row of the same rule the engine kept (rare there, new, odd hours)
+                     "host_ids": sorted(r["hosts"]), "finding_ids": list(r.get("ids") or []),
                      "first": r["first"], "last": r["last"], "severity": r["severity"], "why": why})
     rows.sort(key=lambda x: (-render.sev.rank(x["severity"]), -x["rows"], x["rule"]))
     return rows

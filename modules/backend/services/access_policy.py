@@ -177,6 +177,8 @@ POLICY = {
     # Case actions (services/fusion/actions.py): the chat proposes, an Operator applies.
     "case.case_actions": READONLY,
     "case.decide_case_action": OPERATOR,
+    # what a card rests on (rows, pictures, what speaks against it): reading the case
+    "case.case_action_evidence": READONLY,
     "case.undo_case_action": OPERATOR,
     # The lead agent (services/fusion/agents.py): asks like the chat, progress readable like it.
     "case.deep_investigation": OPERATOR,

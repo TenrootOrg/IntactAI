@@ -39,15 +39,17 @@ def graph():
 
 
 def sp():
-    rule = lambda r, rows, hosts, last: {"rule": r, "rows": rows, "hosts": hosts, "host_labels": ["WS-001", "WS-002"][:hosts],  # noqa: E731
-                                        "host_ids": ["asset:a", "asset:b"],
+    rule = lambda r, rows, hosts, last, ids: {"rule": r, "rows": rows, "hosts": hosts, "host_labels": ["WS-001", "WS-002"][:hosts],  # noqa: E731
+                                             "host_ids": ["asset:a", "asset:b"], "finding_ids": ids,
                                         "first": "2027-01-01T04:00:00Z", "last": last, "severity": "high",
                                         "why": ["fleet background: on 37 of 70 hosts"]}
     return {"stories": [{"n": 1, "strength": "very likely", "hosts": ["SRV-005"], "tactics": [], "start": "2027-05-15T01:35:00Z",
                          "end": "2027-05-15T01:35:00Z", "steps": [{"finding_ids": ["l2"], "hosts": ["SRV-005"], "title": LOL,
                                                                    "start": "2027-05-15T01:35:00Z", "belief_word": "very likely",
                                                                    "tactic": "", "accounts": []}]}],
-            "routine_rules": [rule(VSS, 3, 2, "2027-01-02T04:00:00Z"), rule(LOL, 2, 2, "2027-05-15T01:35:00Z")]}
+            # l3 is the same rule on SRV-005 that the engine kept (not set aside)
+            "routine_rules": [rule(VSS, 3, 2, "2027-01-02T04:00:00Z", ["v1", "v2", "v3"]),
+                              rule(LOL, 2, 2, "2027-05-15T01:35:00Z", ["l1", "l2"])]}
 
 
 class Questions(unittest.TestCase):
@@ -86,7 +88,7 @@ class Import(unittest.TestCase):
         items, answers = store.routine_items("c1", {}, self.rec, {"answers": {"q13": {"answer": "yes"}, "q14": {"answer": "yes"}}})
         self.assertEqual(answers, {VSS: "yes", LOL: "yes"})
         got = {i["finding_id"] for i in items}
-        self.assertEqual(got, {"v1", "v2", "l1"})                  # v3 came later; l2 is an attack step; l3 kept on SRV-005
+        self.assertEqual(got, {"v1", "v2", "l1"})                  # v3 came later; l2 is an attack step; l3 was never set aside
         self.assertTrue(all(i["status"] == "known" for i in items))
 
     def test_decided_rows_keep_their_verdict_and_a_no_changes_no_row(self):

@@ -276,6 +276,42 @@ try:
     check("offline: a No is a true-positive verdict", r0.status_code == 200
           and all(vs0.get(f) == "true_positive" for f in q0["finding_ids"]), (r0.status_code, r0.get_data(as_text=True)[:300]))
 
+    # a verdict card sent to the organisation (2026-12-21): its evidence answers, it is first in
+    # the next round, and their Yes decides the card -- signed as theirs, its evidence filed
+    fid = q0["finding_ids"][0]
+    with app.test_request_context():
+        card = actions.propose(cid, "set_verdict_many", {"finding_ids": [fid], "status": "false_positive",
+                                                         "notes": "autopilot: test"}, user="autopilot", origin="autopilot")
+    ev = c.get(f"/api/cases/{cid}/actions/{card['id']}/evidence")
+    check("a card's evidence answers", ev.status_code == 200 and {"rows", "pictures", "against"} <= set(ev.get_json() or {}),
+          ev.get_data(as_text=True)[:300])
+    rk = decide(card["id"], "ask")
+    check("a card goes to the organisation", rk.status_code == 200 and rk.get_json()["action"]["status"] == "asked",
+          rk.get_data(as_text=True)[:300])
+    with mock.patch.object(llm_sim, "_llm_available", return_value=False):
+        job = c.post(url + "?lang=en&background=1").get_json()["job"]
+        for _ in range(100):
+            off1 = c.get(url + "?job=" + job)
+            if off1.status_code != 202:
+                break
+            time.sleep(0.05)
+    p1 = off1.get_data(as_text=True)
+    mo1 = _re0.search(r'(<script type="application/json" id="intact-answers">)(.*?)(</script>)', p1, _re0.S)
+    meta1 = json.loads(mo1.group(2))
+    first = (meta1.get("questions") or [{}])[0]
+    check("the validation is the round's first question", first.get("finding_ids") == [fid], str(first)[:300])
+    meta1["answers"] = {first["id"]: {"answer": "yes", "note": ""}}
+    meta1["answered_by"], meta1["answered_at"] = "Dana (CTO)", "2026-12-21T10:00:00Z"
+    r1 = c.post(f"/api/cases/{cid}/timeline/questions/import",
+                data=(p1[:mo1.start(2)] + json.dumps(meta1).replace("<", "\\u003c") + p1[mo1.end(2):]).encode())
+    done = actions.get_action(store.get_case(cid) or {}, card["id"]) or {}
+    check("their Yes decides the card, signed as theirs", r1.status_code == 200 and done.get("status") == "applied"
+          and done["args"]["status"] == "known" and done.get("decided_by") == "organisation (Dana (CTO))"
+          and done["args"]["notes"].startswith("answer from the organisation"), (r1.get_data(as_text=True)[:200], str(done)[:300]))
+    filed = [f for f in (store.get_case(cid) or {}).get("case_files") or []
+             if "Decided: expected activity, by organisation (Dana (CTO)). The evidence" in str(f.get("description"))]
+    check("its evidence is filed with the decision", len(filed) == 1, [f.get("description") for f in (store.get_case(cid) or {}).get("case_files") or []][-3:])
+
     # the Overview tab was removed again (2026-12-21): its route is gone
     check("no overview route", c.get(f"/api/cases/{cid}/overview").status_code == 404)
 

@@ -30,6 +30,10 @@ FOLLOW_UP_MAX = 5                 # hosts proposed for a check after one is mark
 COMPROMISED = ("compromised", "isolated")
 
 _PENDING, _APPLIED, _REJECTED, _UNDONE = "pending", "applied", "rejected", "undone"
+# Sent to the organisation to validate: the next questions round asks it, and their answer
+# decides the card (store.it_questions_import) -- no second review (2026-12-21).
+_ASKED = "asked"
+VERDICTS = ("true_positive", "false_positive", "known")
 # What cannot be put back (each one's revert says why): the card offers no Undo for them.
 NO_UNDO = frozenset({"run_collection", "run_hunt", "collect_artifact", "refusion", "rescan_llm",
                      "regenerate_report", "mark_seen", "delete_scope", "containment_collect_memory"})
@@ -600,7 +604,7 @@ def propose(case_id, name, args, *, user="system", thread=None, why="", origin="
     stored, title, rows, undo = acts[name][0](case_id, d, g, dict(args or {}))
     act = {"id": _new_id(case_id, name), "action": name, "args": stored, "title": title,
            "preview": [{"label": a, "before": b, "after": c} for a, b, c in rows],
-           "why": str(why or "").strip()[:600], "status": _PENDING, "origin": origin,
+           "why": _plain_why(g, why)[:600], "status": _PENDING, "origin": origin,
            "proposed_by": "model" if origin in ("chat", "follow_up") else user,
            "for_user": user, "thread": str(thread or user), "created_at": st._now_iso(),
            "undo": undo, "undoable": name not in NO_UNDO,
@@ -645,15 +649,45 @@ def propose(case_id, name, args, *, user="system", thread=None, why="", origin="
     return act
 
 
-def decide(case_id, action_id, decision, *, user="system") -> dict:
-    """Apply or reject a pending action, once. Returns the action (with `result`,
-    and `follow_ups` for a host marked compromised)."""
-    if decision not in ("apply", "reject"):
-        raise ActionError("decision must be apply or reject")
+def _plain_why(g, why) -> str:
+    """A card's reason as a person reads it: the detection's name for a finding id and a plain
+    time for an ISO stamp ("f_plant0001 ... at 2027-04-07T01:12:00Z" on the lead agent's
+    "Mark LT-018 compromised", 2026-12-21)."""
+    import re
+    from . import it_questions
+    text = str(why or "").strip()
+    by_id = {f.id: f for f in g.findings}
+    text = re.sub(r"[A-Za-z0-9_:.\-]{6,}", lambda m: (f"“{it_questions.detection_name(by_id[m[0]].title)}”"
+                                                     if m[0] in by_id else m[0]), text)
+    return re.sub(r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?\b", lambda m: it_questions._when(m[0]), text)
+
+
+def decide(case_id, action_id, decision, *, user="system", verdict=None) -> dict:
+    """Apply or reject a pending action, once; or "ask": send a verdict card to the organisation.
+    `verdict` (a verdict card) applies the person's own call instead of the proposed one:
+    autopilot proposes "attack", the analyst may find it a false positive or expected activity.
+    Returns the action (with `result`, and `follow_ups` for a host marked compromised)."""
+    if decision not in ("apply", "reject", "ask"):
+        raise ActionError("decision must be apply, reject or ask")
     st = _store()
+    cur = get_action(st.get_case(case_id) or {}, action_id) or {}
+    if decision == "ask" or verdict:
+        if cur.get("action") not in ("set_verdict_many", "set_verdict"):
+            raise ActionError("only a verdict can be sent to the organisation or changed")
+    if decision == "ask":
+        def _ask(a):
+            if a.get("status") != _PENDING:
+                raise ActionError(f"this action is already {a.get('status')}")
+            return {**a, "status": _ASKED, "asked_by": user, "asked_at": st._now_iso()}
+        with _LOCK:
+            a = _mutate_action(case_id, action_id, _ask)
+        st.log_case_event(case_id, "Action · sent to the organisation to validate", "info", f"{a['title']} — by {user}")
+        return a
+    if decision == "apply" and cur.get("action") in ("set_verdict_many", "set_verdict"):
+        _decided_verdict(case_id, action_id, cur, verdict or (cur.get("args") or {}).get("status"), user)
 
     def _claim(a):
-        if a.get("status") != _PENDING:
+        if a.get("status") not in (_PENDING, _ASKED):
             raise ActionError(f"this action is already {a.get('status')}")
         a["status"] = "applying" if decision == "apply" else _REJECTED
         a["decided_by"], a["decided_at"] = user, st._now_iso()
@@ -682,6 +716,12 @@ def decide(case_id, action_id, decision, *, user="system") -> dict:
     a = _mutate_action(case_id, action_id, lambda x: {**x, "status": _APPLIED, "undo": undo, "error": None,
                                                       "result": _short(res)})
     st.log_case_event(case_id, "Action · applied", "info", f"{a['title']} — by {user}")
+    if a["action"] in ("set_verdict_many", "set_verdict"):
+        try:                                             # the decided evidence into Evidence
+            from . import decision_evidence
+            decision_evidence.file(case_id, a, user)
+        except Exception as e:                           # noqa: BLE001 -- the verdict stands without it
+            st.log_case_event(case_id, "Evidence not filed", "warning", f"{a['title']}: {type(e).__name__}: {e}"[:300])
     if a["action"] == "set_host_status" and a["args"].get("status") in COMPROMISED:
         a = dict(a, follow_ups=follow_up_hosts(case_id, a["args"]["host"]))
     # A person's big change makes the report out of date (autopilot and the
@@ -691,6 +731,30 @@ def decide(case_id, action_id, decision, *, user="system") -> dict:
                                  and len(a["args"].get("finding_ids") or []) >= REPORT_CHANGE_ROWS)):
         suggest_report(case_id, f"after: {a['title']}", user=user, thread=a.get("thread"))
     return a
+
+
+def _decided_verdict(case_id, action_id, cur, verdict, user) -> None:
+    """Before a verdict card is applied: the verdict chosen (re-prepared when it differs from the
+    proposal, so the preview and Undo match what is applied), and the notes signed by who
+    decided -- autopilot's "autopilot: ..." signs the row as autopilot's, and a person who
+    applied it would have read "confirmed by autopilot" (2026-12-21)."""
+    if verdict not in VERDICTS + ("pending",):
+        raise ActionError(f"verdict must be one of: {', '.join(VERDICTS)}")
+    st = _store()
+    args = dict(cur.get("args") or {}, status=verdict)
+    notes = str(args.get("notes") or "")
+    if user != "autopilot" and notes.startswith("autopilot:"):
+        args["notes"] = ((notes.replace("autopilot:", f"answer from the organisation ({user.split('(', 1)[-1].rstrip(')')}):", 1)
+                          if user.startswith("organisation") else
+                          notes.replace("autopilot:", f"proposed by autopilot, decided by {user}:", 1)))[:500]
+    if args == cur.get("args"):
+        return
+    d = st.get_case(case_id) or {}
+    stored, title, rows, undo = registry()[0][cur["action"]][0](case_id, d, st.view_graph(case_id, d, scoped=False), args)
+    _mutate_action(case_id, action_id, lambda x: {
+        **x, "args": stored, "title": title, "undo": undo,
+        "preview": [{"label": a, "before": b, "after": c} for a, b, c in rows],
+        "proposed_status": (cur.get("args") or {}).get("status")} if x.get("status") in (_PENDING, _ASKED) else x)
 
 
 # A change this big leaves the report describing a different case.

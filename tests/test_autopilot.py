@@ -52,7 +52,8 @@ HOSTS = {"WS-12": WS, "FS-02": FS}
 class Store(FakeStore):
     def __init__(self):
         super().__init__()
-        self.d["autopilot"] = {"enabled": True}
+        # these tests are about applying by itself: "Apply automatically" (Review is the default)
+        self.d["autopilot"] = {"enabled": True, "decisions": "auto"}
         self.stories = chain()
 
     def validate_timeline_many(self, cid, ids, status, notes="", **kw):
@@ -271,6 +272,55 @@ class FirstPass(Base):
         self.assertFalse(autopilot.first_pass("c4", {"graph_counts": {"entities": 5}, "is_default": True}))
         self._wait()
         self.after.assert_not_called()
+
+
+class Review(Base):
+    """"Review each one" (the default, 2026-12-21): autopilot prepares one card per step and
+    changes nothing; a person picks the verdict, or sends it to the organisation."""
+    def setUp(self):
+        super().setUp()
+        self.st.d["autopilot"] = {"enabled": True}            # no choice made: review
+
+    def test_default_is_review_one_card_per_step_nothing_applied(self):
+        self.assertEqual(autopilot.decisions(self.st.d), autopilot.REVIEW)
+        out = autopilot.run("c1")
+        self.assertEqual(out["applied"], [])
+        verdicts = [a for a in actions.list_actions(self.st.d) if a["action"] == "set_verdict_many"]
+        self.assertEqual([a["args"]["finding_ids"] for a in verdicts], [["f0"], ["f1"], ["f2"]])
+        self.assertTrue(all(a["status"] == "pending" for a in actions.list_actions(self.st.d)))
+        self.assertIn("Story 1, step 2 of 3: Credential dumping (LSASS) on FS-02", verdicts[1]["why"])
+
+    def test_a_person_picks_the_verdict_and_signs_it(self):
+        autopilot.run("c1")
+        a = next(a for a in actions.list_actions(self.st.d) if a["args"].get("finding_ids") == ["f1"])
+        done = actions.decide("c1", a["id"], "apply", user="ana", verdict="false_positive")
+        self.assertEqual((done["status"], done["args"]["status"], done["proposed_status"]),
+                         ("applied", "false_positive", "true_positive"))
+        self.assertTrue(done["args"]["notes"].startswith("proposed by autopilot, decided by ana:"))
+        self.assertIn(("many", ("f1",), "false_positive"), self.st.calls)
+        self.assertEqual(autopilot._own(self.st.d)[2], 0)    # a person's decision is not autopilot's own
+        with self.assertRaises(actions.ActionError):
+            actions.decide("c1", a["id"], "apply", user="ana", verdict="maybe")
+
+    def test_ask_the_organisation_holds_the_card_and_its_rows(self):
+        autopilot.run("c1")
+        a = next(a for a in actions.list_actions(self.st.d) if a["args"].get("finding_ids") == ["f0"])
+        asked = actions.decide("c1", a["id"], "ask", user="ana")
+        self.assertEqual(asked["status"], "asked")
+        self.assertIn("f0", autopilot._touched(self.st.d)[0])     # not proposed again meanwhile
+        host = next(x for x in actions.list_actions(self.st.d) if x["action"] == "set_host_status")
+        with self.assertRaises(actions.ActionError):
+            actions.decide("c1", host["id"], "ask", user="ana")    # only a verdict goes to them
+        # their answer decides it, signed as theirs
+        done = actions.decide("c1", a["id"], "apply", user="organisation (Dana)", verdict="known")
+        self.assertEqual((done["status"], done["args"]["status"]), ("applied", "known"))
+        self.assertTrue(done["args"]["notes"].startswith("answer from the organisation (Dana):"))
+
+    def test_switch_to_automatic(self):
+        autopilot.set_decisions("c1", "auto", user="ana")
+        self.assertEqual(autopilot.decisions(self.st.d), autopilot.AUTO)
+        with self.assertRaises(ValueError):
+            autopilot.set_decisions("c1", "sometimes")
 
 
 class Inbox(Base):

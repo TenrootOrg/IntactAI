@@ -836,16 +836,23 @@ ROUTINE_PER_ROUND = 8
 
 
 def routine_rows(g, rules) -> dict:
-    """{rule: [finding]} for the rules set aside as routine (the story engine's own rule key).
-    `rules` maps a rule to the hosts it was set aside on (story's host_ids): only rows there --
-    on another host the engine kept the rule (rare, new, odd hours), and a Yes about the routine
-    must not close those. A set (no hosts known) takes every row of the rule."""
+    """{rule: [finding]} for the rules set aside as routine. `rules` maps a rule to the rows the
+    story engine set aside (its finding_ids): only those -- the same rule's rows it kept (rare
+    there, new, odd hours) are not routine, and a Yes about the routine must not close them.
+    A rule with no ids (a set, or an older payload) takes every row of its rule name."""
+    ids = rules if isinstance(rules, dict) else {}
+    if ids and all(ids.get(r) for r in rules):
+        want = {i: r for r, xs in ids.items() for i in xs}
+        out = {}
+        for f in g.findings:
+            if f.id in want:
+                out.setdefault(want[f.id], []).append(f)
+        return out
     norm = render._title_normaliser(g)
-    hosts = rules if isinstance(rules, dict) else {}
     out = {}
     for f in g.findings:
         r = story.rule_name(norm, f)
-        if r in rules and (not hosts.get(r) or set(f.asset_ids or ()) & set(hosts[r])):
+        if r in rules:
             out.setdefault(r, []).append(f)
     return out
 
@@ -853,7 +860,7 @@ def routine_rows(g, rules) -> dict:
 def routine_status(sp, d, g) -> dict:
     """{rule: "confirmed" | "partly" | "open"}: confirmed when every row of the rule is decided
     expected (known) -- by the organisation's Yes or by the analyst."""
-    rules = {r["rule"]: r.get("host_ids") or [] for r in (sp or {}).get("routine_rules") or []}
+    rules = {r["rule"]: r.get("finding_ids") or [] for r in (sp or {}).get("routine_rules") or []}
     if not rules:
         return {}
     verdicts = render.analyst_verdict_map(d.get("dispositions"), d.get("timeline_validations"), g)

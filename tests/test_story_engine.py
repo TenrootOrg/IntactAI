@@ -166,7 +166,7 @@ class Stories(unittest.TestCase):
         # The narrator is told which step the analyst confirmed, to start from it.
         steps = story.payload(c.g, res)["stories"][0]["steps"]
         self.assertEqual([s["confirmed_by_you"] for s in steps if fid in s["finding_ids"]], [True])
-        self.assertIn("you confirmed it", "\n".join(sr_step_lines(steps)))
+        self.assertIn("confirmed by an analyst", "\n".join(sr_step_lines(steps)))   # who, not "you" (2026-12-21)
 
     def test_not_compromised_keeps_the_chain_linked(self):
         # An insider uses their real account: clearing the person lowers suspicion,

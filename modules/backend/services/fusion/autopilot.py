@@ -69,6 +69,29 @@ def enabled(d) -> bool:
     return not (d.get("is_default") or d.get("is_system"))
 
 
+REVIEW, AUTO = "review", "auto"
+
+
+def decisions(d) -> str:
+    """"review" (the default): autopilot prepares each decision with its evidence and pictures
+    and nothing changes until a person chooses; "auto": it applies what it is sure of, as before.
+    "If it finds enough evidence it takes pictures and lets me review it ... a flag, the
+    default is to review it, the other option is to do all automatically" (2026-12-21)."""
+    a = (d or {}).get("autopilot")
+    return AUTO if isinstance(a, dict) and a.get("decisions") == AUTO else REVIEW
+
+
+def set_decisions(case_id, mode, *, user="system") -> dict:
+    if mode not in (REVIEW, AUTO):
+        raise ValueError("decisions must be review or auto")
+    st = _store()
+    val = {"decisions": mode, "decisions_by": user, "decisions_at": st._now_iso()}
+    st._ws().mutate_run_details(case_id, lambda d: d.update(autopilot={**(d.get("autopilot") or {}), **val}))
+    st.log_case_event(case_id, "Autopilot · decisions " + ("reviewed by a person" if mode == REVIEW else "applied automatically"),
+                      "info", f"by {user}")
+    return val
+
+
 def set_enabled(case_id, on, *, user="system") -> dict:
     st = _store()
     val = {"enabled": bool(on), "by": user, "at": st._now_iso()}
@@ -100,6 +123,10 @@ def _touched(d) -> tuple:
     bl = (d or {}).get("autopilot_blocked") or {}
     fids, hosts = set(bl.get("findings") or []), set(bl.get("hosts") or [])
     for a in actions.list_actions(d):
+        # a card sent to the organisation waits for their answer: not proposed again meanwhile
+        if a.get("status") == actions._ASKED:
+            fids.update((a.get("args") or {}).get("finding_ids") or [])
+            continue
         if a.get("origin") != ORIGIN or a.get("status") not in ("undone", "rejected"):
             continue
         args = a.get("args") or {}
@@ -113,7 +140,8 @@ def _own(d) -> tuple:
     automatic changes it has made on this case."""
     fids, hosts, n = set(), set(), 0
     for a in actions.list_actions(d):
-        if a.get("origin") != ORIGIN or a.get("status") != "applied":
+        # a card of autopilot's that a PERSON applied is that person's decision, not its own
+        if a.get("origin") != ORIGIN or a.get("status") != "applied" or a.get("decided_by") not in (USER, None):
             continue
         n += 1
         args = a.get("args") or {}
@@ -130,9 +158,20 @@ def _attacker_step(step) -> bool:
     return bool(c and not c[3]) or step.get("tactic") in _story.DAMAGE_TACTICS
 
 
-def policy_actions(d, stories, *, host_ids=None, cap=MAX_AUTO) -> list:
+def _step_why(st, k, n, s) -> str:
+    """One step's case in plain words: which step, what, where, when, how sure, and what ties it."""
+    from . import it_questions
+    hosts = ", ".join(h for h in s.get("hosts") or [] if not str(h).startswith("+")) or "an unknown host"
+    tie = str(s.get("linked_because") or "").strip() or "it starts the story"
+    return (f"Story {st.get('n')}, step {k} of {n}: {s.get('title') or 'a detection'} on {hosts}, "
+            f"{it_questions._when(s.get('start'))}. Rated {s.get('belief_word') or '?'}; tied to the story by: {tie}.")
+
+
+def policy_actions(d, stories, *, host_ids=None, cap=MAX_AUTO, review=False) -> list:
     """[(action, args, why, auto)]: auto=True is applied, False is left as a card.
-    `host_ids` {story host label: asset id} lets a host a person marked be recognised."""
+    `host_ids` {story host label: asset id} lets a host a person marked be recognised.
+    `review`: nothing is applied, and the verdicts are one card per step -- a person decides
+    each step (attack, false positive, expected, or ask the organisation), not a whole story."""
     d, host_ids = d or {}, host_ids or {}
     blocked_f, blocked_h = _touched(d)
     own_f, own_h, n_case = _own(d)
@@ -162,6 +201,19 @@ def policy_actions(d, stories, *, host_ids=None, cap=MAX_AUTO) -> list:
         ids = [f for s in strong for f in s.get("finding_ids") or []
                if f not in decided and f not in blocked_f and f not in done_f]
         ids = list(dict.fromkeys(ids))[:200]          # actions_timeline.MANY_CAP
+        if ids and review:
+            steps_all_n = len(steps_all)
+            for s in [x for x in steps_all if any(x is y for y in strong)]:     # in the story's order
+                sids = [f for f in dict.fromkeys(s.get("finding_ids") or [])
+                        if f not in decided and f not in blocked_f and f not in done_f][:200]
+                if not sids:
+                    continue
+                k = next((i for i, x in enumerate(steps_all, 1) if x is s), 0)
+                sw = _step_why(st, k, steps_all_n, s)
+                out.append(("set_verdict_many", {"finding_ids": sids, "status": "true_positive",
+                                                 "notes": "autopilot: " + sw[:400]}, sw, False))
+                done_f.update(sids)
+            ids = []
         if ids:
             auto = n_auto < cap and not held
             out.append(("set_verdict_many", {"finding_ids": ids, "status": "true_positive",
@@ -178,7 +230,7 @@ def policy_actions(d, stories, *, host_ids=None, cap=MAX_AUTO) -> list:
             aid = host_ids.get(h, h)
             if n < 2 or aid in marked or h in blocked_h or aid in blocked_h or aid in done_h:
                 continue
-            auto = ir and n_auto < cap and not held
+            auto = ir and n_auto < cap and not held and not review
             out.append(("set_host_status", {"host": aid, "status": "compromised"},
                         f"{n} strong evidence-linked steps on {h}; {why}", auto))
             n_auto += auto
@@ -196,7 +248,8 @@ def _evidence_text(case_id, g, story_n, step, findings, pictures=None) -> str:
     from . import it_questions, secret_args
     st = _store()
     lines = [f"Evidence -- {step.get('title') or 'story step'}",
-             f"Attack story {story_n} · step rated {step.get('belief_word') or '?'}"
+             (f"Attack story {story_n} · step rated {step.get('belief_word') or '?'}" if story_n else
+              "Outside the attack stories")
              + (f" · {step['tactic']}" if step.get("tactic") else ""),
              "Hosts: " + (", ".join(step.get("hosts") or []) or "-"),
              "Accounts: " + (", ".join(step.get("accounts") or []) or "-"),
@@ -232,10 +285,13 @@ def _evidence_text(case_id, g, story_n, step, findings, pictures=None) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _attach_evidence(case_id, d, stories, acted) -> int:
-    """One evidence file per story step autopilot acted on (applied or carded), linked
-    to every Timeline row of the step -- one file for the event, not one per row. A step
-    is attached once (details["autopilot_evidence"]); at most EVIDENCE_PER_RUN a run."""
+def _attach_evidence(case_id, d, stories, acted, *, decision="", by=None) -> int:
+    """One evidence file per story step decided (by autopilot or a person), linked to every
+    Timeline row of the step -- one file for the event, not one per row -- with a rendered
+    picture of its source record when the raw rows are on the box. A step is attached once
+    (details["autopilot_evidence"]); at most EVIDENCE_PER_RUN at a time. `decision` says what
+    was decided and by whom ("attack (true positive), by ana"); rows of the decision that are
+    in no story step get one file together (a lead, a row the lead agent named)."""
     import io
     import re as _re
     from . import case_files
@@ -244,7 +300,16 @@ def _attach_evidence(case_id, d, stories, acted) -> int:
     g = st.view_graph(case_id, d)
     by_id = {f.id: f for f in g.findings}
     new = []
-    for sty in (stories or {}).get("stories") or []:
+    in_steps = {i for sty in (stories or {}).get("stories") or [] for s in sty.get("steps") or [] for i in s.get("finding_ids") or []}
+    loose = sorted(i for i in acted if i in by_id and i not in in_steps)
+    groups = list((stories or {}).get("stories") or [])
+    if loose and decision:
+        f0 = by_id[loose[0]]
+        from . import render
+        hosts = sorted({render._host_label(g, a) for i in loose for a in by_id[i].asset_ids or []})
+        groups.append({"n": None, "steps": [{"finding_ids": loose, "title": f0.title, "start": f0.ts,
+                                              "hosts": hosts[:5], "belief_word": ""}]})
+    for sty in groups:
         for step in sty.get("steps") or []:
             ids = [i for i in step.get("finding_ids") or [] if i in acted and i in by_id]
             key = ",".join(sorted(ids))[:300]
@@ -258,9 +323,11 @@ def _attach_evidence(case_id, d, stories, acted) -> int:
                 case_id, io.BytesIO(text.encode()),
                 "evidence-" + (_re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-")[:60] or "step") + ".txt",
                 name=f"Evidence: {title}" + (f" on {hosts}" if hosts else ""),
-                description=(f"Attached by autopilot for attack story {sty.get('n')}: where the evidence is "
-                             f"(Velociraptor run, flow, artifact, row), its key fields and raw rows."),
-                source="other", source_other="Autopilot", finding_ids=ids, added_by=USER)
+                description=((f"Decided: {decision}. The evidence" if decision else "Attached by autopilot")
+                             + (f" for attack story {sty.get('n')}" if sty.get("n") else " for rows outside the attack stories")
+                             + ": where it is (Velociraptor run, flow, artifact, row), its key fields and raw rows."),
+                source="other", source_other="Autopilot" if not by or by == USER else "Analyst",
+                finding_ids=ids, added_by=by or USER)
             if res.get("error"):
                 st.log_case_event(case_id, "Autopilot · evidence not attached", "warning", f"{title}: {res['error']}"[:300])
                 continue
@@ -274,7 +341,7 @@ def _attach_evidence(case_id, d, stories, acted) -> int:
                         name="Rendered record · " + title,
                         description=(f"Derived from run {pic['run']}, {pic['artifact']} row {pic['row']}. "
                                      f"Companion evidence {res['id']}. Selected fields only."),
-                        finding_ids=[pic["id"]], source="other", source_other="Intact", added_by=USER)
+                        finding_ids=[pic["id"]], source="other", source_other="Intact", added_by=by or USER)
                     if saved.get("error"):
                         raise ValueError(saved["error"])
                 except Exception as exc:
@@ -469,12 +536,13 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
     try:
         stories = st.case_stories(case_id, d) or {}
         big = {"rows": 0, "host": False}             # how much this run changed: a report card past it
-        acted = set()                                 # the findings autopilot acted on: their evidence
-        for name, args, why, auto in policy_actions(d, stories, host_ids=_host_ids(case_id, d)):
+        # the evidence goes into Evidence when a card is DECIDED (actions.decide ->
+        # decision_evidence.file), by autopilot here or by a person in review
+        for name, args, why, auto in policy_actions(d, stories, host_ids=_host_ids(case_id, d),
+                                                    review=decisions(d) == REVIEW):
             args = _still_open(case_id, name, args)
             if args is None:
                 continue
-            acted.update(args.get("finding_ids") or [])
             try:
                 a = actions.propose(case_id, name, args, user=user, why=why, origin=ORIGIN)
                 if auto:
@@ -486,11 +554,6 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
                     out["cards"].append(_brief(a))
             except Exception as e:                       # noqa: BLE001 -- one change, never the run
                 out["skipped"].append(f"{name}: {e}"[:300])
-        if acted:
-            try:
-                out["evidence"] = _attach_evidence(case_id, st.get_case(case_id) or d, stories, acted)
-            except Exception as e:                       # noqa: BLE001 -- evidence never fails the run
-                out["skipped"].append(f"evidence: {type(e).__name__}: {e}"[:300])
         try:
             out["cards"] += _collection_cards(case_id, st.get_case(case_id) or d, stories, user)
         except Exception as e:                           # noqa: BLE001 -- a gap check never fails the run

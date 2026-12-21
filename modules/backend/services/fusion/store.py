@@ -3753,10 +3753,16 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
     except Exception as e:                       # noqa: BLE001 -- the round without them
         routine = []
         log_case_event(case_id, "Questions · routine checks left out", "warning", f"{type(e).__name__}: {e}"[:200])
-    if not rp["questions"] and not rp["requests"] and not routine:
+    # What the analyst sent to the organisation to validate goes first: a person asked for it.
+    try:
+        validations = _validation_questions(case_id, d, g, lang)
+    except Exception as e:                       # noqa: BLE001 -- the round without them
+        validations = []
+        log_case_event(case_id, "Questions · validations left out", "warning", f"{type(e).__name__}: {e}"[:200])
+    if not rp["questions"] and not rp["requests"] and not routine and not validations:
         raise ValueError("nothing to ask the organisation in this case yet: no open questions and "
                          "no logs to request")
-    qs = itq._numbered(rp["questions"] + rp["requests"] + routine)
+    qs = itq._numbered(validations + rp["questions"] + rp["requests"] + routine)
     total = len(qs) + rp["later"]
     # The evidence pictures of each question's rows, embedded (the page fetches nothing).
     try:
@@ -3781,6 +3787,8 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
     rec.update(round=rp["round"], later=rp["later"], for_analyst=rp["for_analyst"],
                # the routine checks: the import turns a Yes into the rule's rows (routine_items)
                routine=[{"id": q["id"], "rule": q["rule"], "last": q.get("last") or ""} for q in qs if q.get("source") == "routine"],
+               # the cards sent to validate: the import decides each card with their answer
+               validations=[{"id": q["id"], "action_id": q["action_id"]} for q in qs if q.get("source") == "validation"],
                # what was asked, for matching an answer that arrives by e-mail or in the chat
                asked=[{"id": q["id"], "question": str(q.get("question") or q.get("text") or "")[:500],
                        "finding_ids": q.get("finding_ids") or [], "kind": q.get("answer_kind") or "yes_no"}
@@ -3796,6 +3804,32 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
                    f"({'Hebrew' if lang == 'he' else 'English'})", "info", f"export {rec['export_id']}")
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", d.get("name") or case_id).strip("_")[:60] or "case"
     return page, f"{name}-questions-for-the-organisation.html"
+
+
+def _validation_questions(case_id, d, g, lang) -> list:
+    """The verdict cards the analyst sent to the organisation ("Ask the organisation"): one Yes /
+    No question each on its rows, with the pictures of their source records. Yes (expected,
+    theirs) or No (not theirs: attack) decides the card on import, with no second review."""
+    from . import actions, decision_evidence, it_questions as itq
+    by_id = {f.id: f for f in g.findings}
+    out = []
+    for a in actions.list_actions(d, status=actions._ASKED):
+        ids = [i for i in (a.get("args") or {}).get("finding_ids") or [] if i in by_id]
+        if not ids:
+            continue
+        f = by_id[ids[0]]
+        t = itq.technical(g, f)
+        text = itq.plain_question(f.title, "", t.get("host") or "", t.get("time") or "", lang, f.mitre)
+        try:
+            pics = [{"name": p["caption"], "src": p["src"]} for p in decision_evidence.context(case_id, d, a)["pictures"]]
+        except Exception:                        # noqa: BLE001 -- the question without its pictures
+            pics = []
+        out.append(dict(question=text, text=text, title=f.title, finding_ids=ids, count=len(ids),
+                        watermarks={i: by_id[i].watermark() for i in ids}, answer_kind="yes_no",
+                        source="validation", action_id=a["id"], host=t.get("host") or "", when=t.get("time") or "",
+                        severity=f.severity, pictures=pics,
+                        why_it_matters="Our analyst asked for your confirmation before deciding this one."))
+    return out
 
 
 def _rule_questions(case_id, d, g, lang) -> list:
@@ -3984,6 +4018,18 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
                  kinds=rec.get("kinds"))
     r_items, r_answers = routine_items(case_id, d, rec, meta)
     p["items"] += r_items
+    # a card sent to validate is decided through the card (its Undo, its evidence), not row by row
+    validated = []
+    for v in rec.get("validations") or []:
+        a = (meta.get("answers") or {}).get(v.get("id"))
+        verdict = itq._ANS.get(str((a.get("answer") if isinstance(a, dict) else a) or "").strip().lower())
+        if verdict:
+            validated.append((v["action_id"], verdict))
+    if validated:
+        from . import actions as _acts
+        card_ids = {i for aid, _ in validated
+                    for i in ((_acts.get_action(d, aid) or {}).get("args") or {}).get("finding_ids") or []}
+        p["items"] = [i for i in p["items"] if i.get("finding_id") not in card_ids]
     who = str(meta.get("answered_by") or "")[:80]
     out = {"answered": p["answered"], "unanswered": p["unknown"], "rows": len(p["items"]),
            "kept_yours": len(p["skipped"]), "changed_since": len(p["changed"]), "answered_by": who,
@@ -4032,6 +4078,14 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
                                 q["confirmed_response"] = True
                 return exports
             _mutate_list_field(case_id, "it_question_exports", remember)
+    out["validated"] = len(validated)
+    if apply and validated:
+        from . import actions as _acts
+        for aid, verdict in validated:
+            try:
+                _acts.decide(case_id, aid, "apply", user=f"organisation ({who or 'unnamed'})", verdict=verdict)
+            except _acts.ActionError as e:          # decided meanwhile by the analyst: theirs stands
+                log_case_event(case_id, "Validation answer not applied", "info", f"{aid}: {e}"[:300])
     if apply and r_answers:
         def keep(exports):                           # a rule answered is not asked again
             for entry in exports:
@@ -4075,8 +4129,8 @@ def routine_items(case_id, d, rec, meta) -> tuple:
     in_story = {i for st in sp.get("stories") or [] for x in st.get("steps") or [] for i in x.get("finding_ids") or []}
     verdicts = render.analyst_verdict_map(d.get("dispositions"), d.get("timeline_validations"), g)
     items = []
-    hosts = {r["rule"]: r.get("host_ids") or [] for r in sp.get("routine_rules") or [] if r["rule"] in yes}
-    for rule, fs in itq.routine_rows(g, {r: hosts.get(r) or [] for r in yes}).items():
+    set_aside = {r["rule"]: r.get("finding_ids") or [] for r in sp.get("routine_rules") or [] if r["rule"] in yes}
+    for rule, fs in itq.routine_rows(g, {r: set_aside.get(r) or [] for r in yes}).items():
         last = str(yes[rule].get("last") or "").rstrip("Z")
         for f in fs:
             if f.id in in_story or render.row_verdict(f, verdicts) is not None:
@@ -4113,9 +4167,25 @@ def case_stories(case_id, d=None, g=None) -> dict:
                           identity_verdicts=d.get("identity_verdicts") or None,
                           dispositions=d.get("dispositions") or None,
                           validations=d.get("timeline_validations") or None)
+    _confirmed_by(res, d)
     if mt is not None:
         _STORY_CACHE[case_id] = (key, res)
     return res
+
+
+def _confirmed_by(sp, d) -> None:
+    """Each confirmed step says WHO confirmed it: the lead agent read "confirmed_by_you" on a
+    row autopilot had marked and told the analyst they had confirmed it (2026-12-21)."""
+    by = {}
+    for v in d.get("timeline_validations") or []:
+        if isinstance(v, dict) and v.get("status") == "true_positive" and v.get("finding_id"):
+            note = str(v.get("notes") or v.get("reason") or "")
+            by[v["finding_id"]] = ("the organisation" if note.startswith("answer from the organisation")
+                                   else str(v.get("by") or "an analyst"))
+    for st in list(sp.get("stories") or []) + [{"steps": sp.get("leads") or []}]:
+        for x in st.get("steps") or []:
+            if x.get("confirmed_by_you"):
+                x["confirmed_by"] = ", ".join(sorted({by[i] for i in x.get("finding_ids") or [] if i in by})) or "an analyst"
 
 
 def _finding_estimates(case_id, d, g) -> dict:

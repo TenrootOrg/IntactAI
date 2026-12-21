@@ -48,7 +48,7 @@ STORY_PROMPTS = {
         "a chain of steps the evidence links together, in time order, each with its time, "
         "host(s), how likely it is attacker activity (belief_word) and why it is linked to "
         "the step before (linked_because). When the analyst confirmed steps "
-        "(confirmed_by_you), start from them: what was confirmed, and what the evidence ties "
+        "(confirmed_by names who: an analyst, the organisation or autopilot), start from them: what was confirmed, and what the evidence ties "
         "to it. Then what stands out (stands_out: what is "
         "new to the case, the hours it ran in, how it spread). Then, in this order: how they got in (the "
         "earliest step, or say the way in is not in this evidence); what they did, step by "
@@ -166,7 +166,7 @@ def _step_line(s) -> str:
     line = (f"- **{_when(s.get('start'))}** · {', '.join(s.get('hosts') or ['?'])} — "
             f"{s.get('title')} · _{s.get('belief_word')}_")
     if s.get("confirmed_by_you"):
-        line += " · **you confirmed it**"
+        line += f" · **confirmed by {s.get('confirmed_by') or 'an analyst'}**"
     if s.get("accounts"):
         line += f" · accounts: {', '.join(s['accounts'])}"
     if s.get("linked_because"):
@@ -426,7 +426,7 @@ def _hosts_short(st, n=8) -> dict:
 def _story_json(st) -> dict:
     """What one story call sees: this story only, never the case."""
     keep = ("start", "end", "hosts", "host_count", "title", "severity", "tactic", "belief_word",
-            "accounts", "rare", "new", "push", "odd_hours_for", "confirmed_by_you", "linked_because")
+            "accounts", "rare", "new", "push", "odd_hours_for", "confirmed_by", "linked_because")
     return {"strength": st.get("strength"), **_hosts_short(st), "tactics": st.get("tactics"),
             "start": st.get("start"), "end": st.get("end"),
             "confirmed_by_analyst": bool(st.get("anchored")),

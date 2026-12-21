@@ -381,9 +381,17 @@
   .pilotDialog label.choice{cursor:pointer;font-size:14px;color:var(--tx);padding:10px;border-radius:6px;border:1px solid var(--bd)}
   .pilotDialog label.choice:has(:checked){border-color:var(--info);background:#142940}
   .pilotDialog .step,.interview .step{color:#91bfec;font-size:12px}
+  /* what a decision rests on (pilot.js evidence) */
+  .pilotDialog .proposed{color:#91bfec;font-size:13px;margin:4px 0}
+  .pilotDialog .evpics{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin:8px 0}
+  .pilotDialog .evpics figure{margin:0} .pilotDialog .evpics img{max-width:100%;border:1px solid var(--bd);border-radius:6px}
+  .pilotDialog .evpics figcaption,.pilotDialog .evsrc{color:#8b949e;font-size:11px}
+  .pilotDialog .evrows{font-size:13px;margin:6px 0;padding-inline-start:18px}
+  .pilotDialog .against{border-left:3px solid var(--med);padding:4px 10px;margin:8px 0;font-size:13px}
+  .pilotDialog .against ul{margin:4px 0;padding-inline-start:18px}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-<script src="js/pilot.js?v=10"></script>
+<script src="js/pilot.js?v=11"></script>
 <script src="js/active-case.js?v=23"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
 <script src="js/access.js?v=4"></script>
@@ -1356,6 +1364,8 @@ function renderConfig(info){
         <label>Master-prompt <span class="info" title="Plain-language 'what to remove / what to focus on'. Applied to the report on Save. Use ⤵ to draft it from your Chat.">i</span> ${info.master_prompt_by?`<span style="font-weight:400">changed ${whoAt(info.master_prompt_by, info.master_prompt_at, 'Changed')}</span>`:''}</label>
         <textarea id="cf-mp" placeholder="e.g. ignore the backup host noise; focus on lateral movement" style="min-height:120px">${esc(info.master_prompt||'')}</textarea>
         <button data-needs="write" class="ghost" style="font-size:11px;align-self:flex-start" onclick="synthFromChat('${info.case_id}')">⤵ Draft from chat</button>
+        <label style="margin-top:14px">Autopilot decisions <span class="info" title="Review each one: when autopilot finds enough evidence it prepares the decision with pictures of the records, and nothing changes until you choose attack, false positive, expected, or ask the organisation. Apply automatically: it applies what it is sure of and files the evidence; you can undo each change.">i</span></label>
+        <select id="cf-apdec" data-needs="write" onchange="event.stopPropagation();setApDecisions('${info.case_id}',this.value)">${opt('review','Review each one (recommended)',info.autopilot_decisions||'review')}${opt('auto','Apply automatically',info.autopilot_decisions||'review')}</select>
       </div>
     </div>
     </fieldset>
@@ -3228,6 +3238,14 @@ function rulesNote(info){
   return info.rules_behind==='frozen'
     ? `<div class="agnote">Built with older detection rules: some titles or ratings may be out of date. This copy holds no collected data, so it cannot be rebuilt.</div>`
     : `<div class="agnote">Built with older detection rules: some titles or ratings may be out of date. <b>Configuration</b> → <b>Refusion</b> rebuilds it with today's rules.</div>`;
+}
+// Saved at once (POST /autopilot), not with the Configuration's Save / Refusion: it changes how
+// autopilot's next decisions are taken, not the analysis.
+function setApDecisions(id,v){
+  api('/api/cases/'+encodeURIComponent(id)+'/autopilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decisions:v})})
+    .then(r=>{ if(r&&r.error) throw Error(r.error); if(curInfo&&curInfo.case_id===id) curInfo.autopilot_decisions=v;
+      toast(v==='auto'?'Autopilot applies what it is sure of; each change can be undone.':'Autopilot prepares each decision for your review.'); })
+    .catch(e=>toast('Not saved: '+(e.message||e)));
 }
 function renderRisk(info){
   const id=info.case_id;

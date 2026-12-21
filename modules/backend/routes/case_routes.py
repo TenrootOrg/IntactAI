@@ -621,6 +621,11 @@ def _llm_enabled() -> bool:
         return False
 
 
+def _autopilot_decisions(d):
+    from services.fusion import autopilot
+    return autopilot.decisions(d)
+
+
 @case_bp.route("/api/cases/<case_id>", methods=["GET"])
 def get_case(case_id):
     d = store.get_case(case_id)
@@ -643,6 +648,7 @@ def get_case(case_id):
                     # and by whom, who else has the case open (the page polls this)
                     **_live_fields(case_id, d),
                     "time_window": d.get("time_window"),
+                    "autopilot_decisions": _autopilot_decisions(d),
                     # The window every tab actually narrows to: the selected scope's,
                     # or — for a case whose window the operator never chose — the
                     # detected-activity span, so a one-minute attack reads as a
@@ -1380,7 +1386,7 @@ def autopilot_status(case_id):
     det = store.get_case(case_id)
     if not det:
         return jsonify({"error": "case not found"}), 404
-    return jsonify({"case_id": case_id, "enabled": autopilot.enabled(det),
+    return jsonify({"case_id": case_id, "enabled": autopilot.enabled(det), "decisions": autopilot.decisions(det),
                     "running": autopilot.running(case_id), "closed": det.get("case_status") == "closed",
                     "runs": det.get("autopilot_runs") or [], **autopilot.waiting(det)})
 
@@ -1399,12 +1405,17 @@ def autopilot_control(case_id):
         if not isinstance(b["enabled"], bool):
             return jsonify({"error": "enabled must be true or false"}), 400
         autopilot.set_enabled(case_id, b["enabled"], user=_caller_name())
+    if "decisions" in b:
+        if b["decisions"] not in (autopilot.REVIEW, autopilot.AUTO):
+            return jsonify({"error": "decisions must be review or auto"}), 400
+        autopilot.set_decisions(case_id, b["decisions"], user=_caller_name())
     if b.get("run"):
         if not autopilot.enabled(store.get_case(case_id) or {}):
             return jsonify({"error": "autopilot is off for this case"}), 409
         autopilot.start(case_id, force=True)   # the analyst asked: the lead agent runs now
         return jsonify({"case_id": case_id, "status": "started"}), 202
-    return jsonify({"case_id": case_id, "enabled": autopilot.enabled(store.get_case(case_id) or {})})
+    det = store.get_case(case_id) or {}
+    return jsonify({"case_id": case_id, "enabled": autopilot.enabled(det), "decisions": autopilot.decisions(det)})
 
 
 @case_bp.route("/api/cases/inbox", methods=["GET"])
@@ -2622,13 +2633,28 @@ def decide_case_action(case_id, action_id):
     if not ok:
         return jsonify({"error": "only the analyst it was proposed to, the case owner or an Admin can decide it"}), 403
     store.TRIAGE_FUSE_IN_BACKGROUND.on = True     # a verdict answers once saved; re-fuse after
+    b = request.get_json(silent=True) or {}
     try:
-        res = actions.decide(case_id, action_id, (request.get_json(silent=True) or {}).get("decision"), user=me)
+        res = actions.decide(case_id, action_id, b.get("decision"), user=me, verdict=b.get("verdict") or None)
     except actions.ActionError as e:
         return jsonify({"error": str(e)}), 409
     finally:
         store.TRIAGE_FUSE_IN_BACKGROUND.on = False
     return jsonify({"case_id": case_id, "action": res})
+
+
+@case_bp.route("/api/cases/<case_id>/actions/<action_id>/evidence", methods=["GET"])
+def case_action_evidence(case_id, action_id):
+    """What a card rests on, before it is decided: its rows in words, pictures of their source
+    records, and what speaks against it (decision_evidence.context)."""
+    from services.fusion import actions, decision_evidence
+    det = store.get_case(case_id)
+    if not det:
+        return jsonify({"error": "case not found"}), 404
+    act = actions.get_action(det, action_id)
+    if not act:
+        return jsonify({"error": "no such action"}), 404
+    return jsonify({"case_id": case_id, "action_id": action_id, **decision_evidence.context(case_id, det, act)})
 
 
 @case_bp.route("/api/cases/<case_id>/actions/<action_id>/undo", methods=["POST"])

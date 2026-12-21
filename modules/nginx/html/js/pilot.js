@@ -225,16 +225,46 @@ const Pilot = (()=>{
       // the lead agent's written findings of the latest run that has them (autopilot no longer posts in the chat)
       const findings=(d.runs||[]).slice().reverse().find(r=>(r.answer||'').trim());
       const collect=a=>['hunt','collect'].includes(a.kind)||/^run_/.test(a.action);
+      // A verdict card: the person's own call, or the organisation's (2026-12-21). Autopilot
+      // proposes; the analyst picks attack, false positive or expected, or sends it to them.
+      const verdict=a=>['set_verdict_many','set_verdict'].includes(a.action);
+      const WORD={true_positive:'attack (true positive)',false_positive:'false positive',known:'expected activity'};
+      function buttons(a,i){
+        if(!a.can_decide) return 'Awaiting an authorised analyst';
+        if(a.status==='applied') return `<button class="ghost" data-index="${i}" data-do="undo">Undo</button>`;
+        if(verdict(a)) return `<button data-index="${i}" data-do="apply" data-verdict="true_positive">Attack</button>
+            <button class="ghost" data-index="${i}" data-do="apply" data-verdict="false_positive">False positive</button>
+            <button class="ghost" data-index="${i}" data-do="apply" data-verdict="known">Expected activity</button>
+            ${a.status==='asked'?'':`<button class="ghost" data-index="${i}" data-do="ask">Ask the organisation</button>`}`;
+        return `<button data-index="${i}" data-do="apply">${collect(a)?'Approve and start':'Apply change'}</button>
+            <button class="ghost" data-index="${i}" data-do="reject">Reject</button>`;
+      }
       function group(label,rows){
         return `<h2>${label} · ${rows.length}</h2>`+rows.map(a=>{
           const i=list.actions.indexOf(a);
-          return `<article><strong>${esc(a.title)}</strong>
-            <p>${esc(a.why)}</p>${(a.preview||[]).map(r=>`<div>${esc(r.label)} · ${r.before?esc(r.before)+' → ':''}${esc(r.after)}</div>`).join('')}
-            <div class="row">${!a.can_decide?'Awaiting an authorised analyst':a.status==='applied'?
-            `<button class="ghost" data-index="${i}" data-do="undo">Undo</button>`:
-            `<button data-index="${i}" data-do="apply">${collect(a)?'Approve and start':'Apply change'}</button>
-            <button class="ghost" data-index="${i}" data-do="reject">Reject</button>`}</div></article>`;
+          const proposed=verdict(a)&&a.status!=='applied'&&WORD[a.args?.status]?`<p class="proposed">${a.origin==='autopilot'?'Autopilot':'Proposed'}: <b>${esc(WORD[a.args.status])}</b></p>`:'';
+          return `<article class="${a.status==='asked'?'asked':''}"><strong>${esc(a.title)}</strong>${proposed}
+            <p>${esc(a.why)}</p>${a.status==='asked'?`<p class="proposed">Sent to the organisation${a.asked_at?' · '+esc(String(a.asked_at).slice(0,16).replace('T',' ')):''}: their answer decides it.</p>`:''}
+            ${a.status!=='applied'?`<div class="ev" data-ev="${esc(a.id)}"></div>`:''}
+            ${(a.preview||[]).map(r=>`<div>${esc(r.label)} · ${r.before?esc(r.before)+' → ':''}${esc(r.after)}</div>`).join('')}
+            <div class="row">${buttons(a,i)}</div></article>`;
         }).join('');
+      }
+      // What the card rests on, loaded when it is shown: rows in words, pictures of their
+      // source records, and what speaks against it (decision_evidence.context).
+      async function evidence(article){
+        const slot=article.querySelector('.ev');
+        if(!slot||slot.dataset.loaded) return;
+        slot.dataset.loaded='1'; slot.textContent='Loading the evidence…';
+        try{
+          const c=await request(path(id)+'/actions/'+encodeURIComponent(slot.dataset.ev)+'/evidence');
+          if(!here(id)) return;
+          slot.innerHTML=(c.pictures?.length?`<div class="evpics">${c.pictures.map(p=>`<figure><img src="${esc(p.src)}" alt="${esc(p.caption)}"><figcaption>${esc(p.caption)}</figcaption></figure>`).join('')}</div>`:'')
+            +(c.rows?.length?`<ul class="evrows">${c.rows.map(r=>`<li><b>${esc(r.detection)}</b> · ${esc(r.time)} · ${esc(r.host)} · <i>${esc(r.decided)}</i>`
+              +(r.fields?.length?`<div>${r.fields.map(([k,v])=>esc(k)+': '+esc(v)).join(' · ')}</div>`:'')
+              +(r.source?`<div class="evsrc">${esc(r.source)}</div>`:'')+`</li>`).join('')}${c.more_rows?`<li>… and ${c.more_rows} more row(s)</li>`:''}</ul>`:'')
+            +(c.against?.length?`<div class="against"><b>Against it</b><ul>${c.against.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'');
+        }catch(err){slot.textContent='Evidence unavailable: '+err.message;}
       }
       box.innerHTML=`<div class="row"><b>Questions for the organisation</b>
         <p>With an AI model, it reviews the whole case and asks who performed or approved specific activity (large cases take several minutes and several AI requests); answers are saved as notes. Without a model the questions are built from the Timeline, and Yes / No answers update it.</p>
@@ -245,24 +275,27 @@ const Pilot = (()=>{
         ${['en','he'].map((l,i)=>`<a class="dlbtn" href="${path(id)}/timeline/questions?lang=${l}" onclick="return qDownload(event,this.href)">${i?'עברית':'Export English'}</a>`).join('')}</details></div>
         ${findings?`<details open><summary>Latest AI findings · ${esc(findings.finished_at||'')}</summary><article dir="auto" class="md">${typeof mdToHtml==='function'?mdToHtml(findings.answer):esc(findings.answer)}</article></details>`:''}
         ${group('Decisions',cards.filter(a=>!collect(a)))}
+        ${(()=>{const asked=list.actions.filter(a=>a.status==='asked');return asked.length?`<details><summary>Waiting for the organisation (${asked.length})</summary>${group('Sent to the organisation',asked)}</details>`:'';})()}
         ${group('Evidence requests',cards.filter(collect))}
         <details><summary>Open leads (${last?.questions?.length||0})</summary>${(last?.questions||[]).map(q=>`<article>${esc(q)}</article>`).join('')||'None recorded'}</details>
         <details><summary>Recent automatic changes</summary>${group('Reversible changes',list.actions.filter(a=>a.origin==='autopilot'&&a.status==='applied'&&a.undoable!==false&&!collect(a)).slice(-20).reverse())}</details>
         `;
       {
         // Present just one decision. Defer never calls the decision endpoint.
-        const items=Array.from(box.querySelectorAll('article')).filter(a=>a.querySelector('[data-do="apply"]'));
+        const items=Array.from(box.querySelectorAll('article')).filter(a=>a.querySelector('[data-do="apply"]')&&!a.classList.contains('asked'));
         if(items.length){
           const lane=document.createElement('div');
           const more=document.createElement('details');
           more.innerHTML='<summary>Other questions and previous changes</summary>';
           const controls=box.firstElementChild; while(controls.nextSibling) more.append(controls.nextSibling);
-          box.append(lane,more);
+          // the decision first, the questionnaire under it: its text sat above the card (2026-12-21)
+          box.prepend(lane); box.append(more);
           let index=0;
           function show(){
             const item=items[index];
             lane.innerHTML=`<div class="step">Decision ${index+1} of ${items.length}</div>`;
             lane.appendChild(item);
+            evidence(item);
             if(items.length>1&&!item.querySelector('.defer')){
               const later=document.createElement('button');
               later.className='quiet defer';
@@ -288,12 +321,12 @@ const Pilot = (()=>{
       box.onclick=async e=>{
         const btn=e.target.closest('[data-do]');
         if(!btn||!here(id)) return;
-        const a=list.actions[Number(btn.dataset.index)], decision=btn.dataset.do;
+        const a=list.actions[Number(btn.dataset.index)], decision=btn.dataset.do, chosen=btn.dataset.verdict;
         if((decision==='undo'||(decision==='apply'&&collect(a)))&&!confirm(btn.textContent+' — '+a.title+'?')) return;
         const row=btn.closest('article');
         row.querySelectorAll('button').forEach(b=>b.disabled=true);
         try{
-          const result=await post(path(id)+'/actions/'+encodeURIComponent(a.id)+(decision==='undo'?'/undo':'/decide'),{decision});
+          const result=await post(path(id)+'/actions/'+encodeURIComponent(a.id)+(decision==='undo'?'/undo':'/decide'),chosen?{decision,verdict:chosen}:{decision});
           if(!here(id)) return;
           if(result.action?.status==='pending') throw Error(result.action.error||'Still pending');
           if(tab==='chat'&&_chatCase===id&&result.action){ _acts[a.id]=result.action; drawMsgs(true); }
