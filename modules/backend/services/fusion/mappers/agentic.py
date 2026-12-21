@@ -33,10 +33,16 @@ _EV_DETAILS_CAP = 2000
 # Hands-on enumeration commands in a user's shell history. A CLUSTER of these (>=3 distinct) is
 # a recon burst -- an admin's own history is package/service/log commands, not this set (raw
 # test, 2026-12-21: the deploy account ran id/uname/cat passwd/ps/ss/sudo-probe).
-_RECON = re.compile(r"(?i)^\s*(?:sudo\s+-[ln]\b|id\b|whoami\b|uname\b|hostname\b|w\b|last(?:log)?\b"
-                    r"|getent\s+passwd|cat\s+/etc/(?:passwd|shadow|sudoers)|ps\s+(?:aux|-ef|-aux)"
-                    r"|ss\s+-|netstat\b|arp\b|ip\s+a\b|ifconfig\b|find\s+/.*-perm|crontab\s+-l"
-                    r"|ls\s+-la?\s+/root|cat\s+/root/)")
+# Recon in shell history. STRONG = situational-awareness an attacker needs on a new host but
+# an admin rarely batches (who am I / what can I sudo / who else is here / find SUIDs). WEAK =
+# daily admin tools (uname, netstat, ps). A benign-host test (2026-12-21: an SRE troubleshooting
+# nginx) runs 5 WEAK commands and no STRONG ones, so the burst fires on 2+ STRONG, not on count
+# alone. The 8-step attack host ran `id` + `sudo -n` -> 2 strong -> still caught.
+_RECON_STRONG = re.compile(r"(?i)^\s*(?:sudo\s+-[lnv]\b|id\b|whoami\b|getent\s+passwd"
+                           r"|cat\s+/etc/(?:shadow|sudoers)|find\s+/.*-perm|crontab\s+-l"
+                           r"|ls\s+-la?\s+/root|cat\s+/root/)")
+_RECON_WEAK = re.compile(r"(?i)^\s*(?:uname\b|hostname\b|w\b|last(?:log)?\b|cat\s+/etc/passwd"
+                         r"|ps\s+(?:aux|-ef|-aux)|ss\s+-|netstat\b|arp\b|ip\s+a\b|ifconfig\b)")
 # A cron/script beacon REACHES OUT: an external address alone is not enough (a backup command
 # names "etc.tgz", which looks like a domain). Require a network-fetch verb (2026-12-21).
 _NETCALL = re.compile(r"(?i)https?://|ftp://|/dev/tcp/|\bcurl\b|\bwget\b|\bnc\b|\bncat\b|\bsocat\b"
@@ -1595,8 +1601,11 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     hp = str(F.get(r, "OSPath", default="") or "")
                     m = re.search(r"/(?:home/([^/]+)|(root))/", hp)
                     huser = (m.group(1) or m.group(2)) if m else None
-                    if huser and _RECON.match(line):
-                        recon_cmds.setdefault((asset, huser), set()).add(line.strip()[:60])
+                    if huser and (_RECON_STRONG.match(line) or _RECON_WEAK.match(line)):
+                        recon_cmds.setdefault((asset, huser), {"all": set(), "strong": set()})
+                        recon_cmds[(asset, huser)]["all"].add(line.strip()[:60])
+                        if _RECON_STRONG.match(line):
+                            recon_cmds[(asset, huser)]["strong"].add(line.strip()[:60])
 
                 elif ab == "linux.sys.services":
                     name = F.get(r, "Name", "Id", "OSPath", default=artifact)
@@ -2665,15 +2674,16 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
 
     # ---- recon burst: a user whose history clusters enumeration commands (T1082/T1087) ----
     for (asset, huser), cmds in recon_cmds.items():
-        if len(cmds) < 3:
+        allc, strong = cmds["all"], cmds["strong"]
+        if len(strong) < 2:                               # admin daily tools alone never fire
             continue
         aeid, _d, _u = _account_eid(asset, None, huser)
         eid = keys.event_key(asset, "recon_burst", huser)
-        ents.append(_ent(eid, "event", f"recon by {huser}: {', '.join(sorted(cmds))[:70]}", asset,
+        ents.append(_ent(eid, "event", f"recon by {huser}: {', '.join(sorted(allc))[:70]}", asset,
                          run_id, f"Linux.Sys.BashHistory/{huser}", anomaly=50, first=None,
                          artifact="Linux.Sys.BashHistory", flags=["detection", "discovery", "linux"],
                          title=f"Host enumeration in {huser} shell history",
-                         mitre=["T1082", "T1087"], user=huser, commands=sorted(cmds)[:12]))
+                         mitre=["T1082", "T1087"], user=huser, commands=sorted(allc)[:12]))
         if aeid:
             rels.append(Relationship(aeid, eid, "event_about", sources=[MODULE]))
 

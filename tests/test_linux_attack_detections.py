@@ -62,13 +62,20 @@ class CronBeacon(unittest.TestCase):
 
 class ReconBurst(unittest.TestCase):
     def test_an_enumeration_cluster_in_one_history_is_flagged(self):
+        # a real attacker: 3 strong situational-awareness commands (id, sudo -n, whoami) + weak ones
         g = fuse({"Linux.Sys.BashHistory": [{"OSPath": "/home/deploy/.bash_history", "Line": c, "Hostname": "lnx-01", "ClientId": "C.aaa"}
-                                            for c in ("id", "uname -a", "cat /etc/passwd", "ps aux", "ss -tanp")]})
+                                            for c in ("whoami", "id", "sudo -n true", "cat /etc/passwd", "uname -a", "ps aux")]})
         self.assertIn("enumeration in deploy shell history", titles(g).lower())
 
     def test_normal_admin_history_is_not(self):
         g = fuse({"Linux.Sys.BashHistory": [{"OSPath": "/home/opsadmin/.bash_history", "Line": c, "Hostname": "lnx-01", "ClientId": "C.aaa"}
                                             for c in ("sudo apt-get update", "sudo systemctl restart app", "tail -n 200 /var/log/syslog", "df -h")]})
+        self.assertNotIn("enumeration", titles(g).lower())
+
+    def test_a_busy_sre_troubleshooting_is_not(self):
+        # daily admin tools (no strong signals) must not fire, however many -- benign-host test 2026-12-21
+        g = fuse({"Linux.Sys.BashHistory": [{"OSPath": "/home/sre/.bash_history", "Line": c, "Hostname": "lnx-01", "ClientId": "C.aaa"}
+                                            for c in ("uname -a", "netstat -tlnp", "ss -s", "cat /etc/passwd", "ps aux", "hostname")]})
         self.assertNotIn("enumeration", titles(g).lower())
 
 
