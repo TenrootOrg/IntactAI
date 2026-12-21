@@ -514,7 +514,7 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
     meta = {"kind": KIND, "version": 1, "case_id": case_id, "export_id": eid, "exported_at": now,
             "product_version": product_version, "questions": [
                 {**{k: q.get(k, d) for k, d in (("id", ""), ("finding_ids", []), ("watermarks", {}), ("title", ""),
-                                                 ("host", ""), ("when", ""), ("source", ""), ("accounts", []))},
+                                                 ("host", ""), ("when", ""), ("source", ""), ("accounts", []), ("who", ""), ("why_it_matters", ""))},
                  # what an import needs to file a written answer as a note (plan())
                  "question": _text(q)[:500], "kind": q.get("answer_kind") or "yes_no"} for q in questions],
             "answers": {}, "answered_by": "", "answered_at": ""}
@@ -1047,6 +1047,14 @@ input[type=radio]{{accent-color:var(--acc)}}
 .note,input[type=text]{{flex:1 1 220px;padding:7px 9px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--tx)}}
 input[type=text]{{min-width:260px}}
 button{{font:inherit;padding:11px 20px;border:0;border-radius:8px;background:var(--acc);color:#fff;cursor:pointer;font-weight:600}}
+#paging:not([hidden]),#steps:not([hidden]){{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:14px 0}}
+#paging progress{{flex:1;accent-color:var(--acc)}}
+#paging button,#prev{{background:transparent;color:var(--info);padding:6px}}
+#steps{{justify-content:flex-end}}
+.q .qt{{font-size:18px;font-weight:600;line-height:1.45}}
+.q .a label{{border:1px solid var(--bd);border-radius:9px;padding:9px;cursor:pointer}}
+.q .a label:has(:checked){{border-color:var(--info)}}
+@media print{{#steps,#paging{{display:none!important}} .q,h3{{display:block!important}}}}
 #saved{{color:#3fb950;margin-inline-start:10px}}{extra_css}
 </style></head><body>
 <header class="cover">{logo}<h1>{h1}</h1>
@@ -1055,7 +1063,10 @@ button{{font:inherit;padding:11px 20px;border:0;border-radius:8px;background:var
 <div class="box">{box}
 <p><label>{name} <input type="text" id="who" autocomplete="name"></label></p></div>
 <h2>{qs_h}</h2>
+<div id="paging" hidden><span id="position" role="status"></span>
+<progress id="progress"></progress><button type="button" id="allRows"></button></div>
 {rows}
+<div id="steps" hidden><button type="button" id="prev"></button> <button type="button" id="next"></button></div>
 {files}
 <p><button type="button" onclick="saveAnswers()">{save}</button> <span id="saved"></span></p>
 </main>
@@ -1072,6 +1083,40 @@ button{{font:inherit;padding:11px 20px;border:0;border-radius:8px;background:var
     var n=document.querySelector('input[name="'+q+'-note"]'); if(n) n.value=a.note||'';
   }});
 }})();
+
+// Keep the exported content intact. Navigation only changes which rows are visible.
+(function(){{
+  const rows=Array.from(document.querySelectorAll('.q[data-q]'));
+  if(rows.length<2) return;
+  const get=id=>document.getElementById(id), he=document.documentElement.lang==='he';
+  const headings=Array.from(document.querySelectorAll('main h3'));
+  let index=0, all=false;
+  const answered=row=>!!row.querySelector('input[type=radio]:checked')||!!row.querySelector('.note')?.value.trim();
+  function render(){{
+    const count=rows.filter(answered).length;
+    rows.forEach((row,i)=>row.hidden=!all&&i!==index);
+    let heading=rows[index].previousElementSibling;
+    while(heading&&heading.tagName!=='H3') heading=heading.previousElementSibling;
+    headings.forEach(h=>h.hidden=!all&&h!==heading);
+    get('position').textContent=(all?'':(he?'שאלה ':'Question ')+(index+1)+' / '+rows.length+' · ')+
+      count+(he?' נבדקו':' reviewed');
+    get('progress').max=rows.length;
+    get('progress').value=count;
+    get('allRows').textContent=all?(he?'שאלה אחת':'One at a time'):(he?'כל השאלות':'View all');
+    get('steps').hidden=all;
+    get('prev').hidden=index===0;
+    get('prev').textContent=he?'חזרה':'Back';
+    get('next').textContent=index===rows.length-1?(he?'סקירת תשובות':'Review answers'):
+        answered(rows[index])?(he?'הבא':'Next'):(he?'דילוג':'Skip question');
+  }}
+  function move(){{render();get('paging').scrollIntoView({{block:'start'}});}}
+  get('paging').hidden=false;
+  get('prev').onclick=()=>{{index=Math.max(0,index-1);move();}};
+  get('next').onclick=()=>{{if(index===rows.length-1) all=true;else index++;move();}};
+  get('allRows').onclick=()=>{{all=!all;move();}};
+  document.addEventListener('input',render);
+  render();
+}})();
 function saveAnswers(){{
   var el=document.getElementById('intact-answers'), m=JSON.parse(el.textContent), out={{}};
   m.questions.forEach(function(q){{
@@ -1084,7 +1129,10 @@ function saveAnswers(){{
   m.answers=out; m.answered_by=document.getElementById('who').value.trim(); m.answered_at=new Date().toISOString();
   document.getElementById('who').setAttribute('value',m.answered_by);
   el.textContent=JSON.stringify(m).replace(/</g,'\\\\u003c').replace(/>/g,'\\\\u003e');
-  var blob=new Blob(['<!doctype html>\\n'+document.documentElement.outerHTML],{{type:'text/html'}});
+  const copy=document.documentElement.cloneNode(true);
+  copy.querySelectorAll('.q,main h3').forEach(x=>x.hidden=false);
+  copy.querySelectorAll('#paging,#steps').forEach(x=>x.hidden=true);
+  var blob=new Blob(['<!doctype html>\\n'+copy.outerHTML],{{type:'text/html'}});
   var a=document.createElement('a'); a.href=URL.createObjectURL(blob);
   a.download=(document.title.replace(/[^A-Za-z0-9._-]+/g,'_')||'answers')+'-answered.html';
   document.body.appendChild(a); a.click(); a.remove();

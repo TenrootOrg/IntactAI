@@ -193,6 +193,26 @@ class Run(Base):
         deep.assert_not_called()
         self.assertEqual(out["paused"], ["AI budget nearly used ($9.00 of $10.00)"])
 
+    def test_forced_pass_without_provider_and_retry(self):
+        first = autopilot.run("c1", force=True)
+        self.assertTrue(first["applied"])
+        self.assertIn("No AI provider", first["paused"][0])
+        self.assertEqual(autopilot.run("c1")["paused"], first["paused"])
+        def retry(question):
+            self.assertTrue(autopilot.running("c1"))
+            return {"answer": "Reviewed"}
+        resumed = autopilot.run("c1", force=True, deep=retry, budget_check=lambda _: None)
+        self.assertFalse(autopilot.running("c1"))
+        self.assertEqual(resumed["answer"], "Reviewed")
+        self.assertFalse(resumed["paused"])
+        self.assertFalse(resumed["applied"])
+
+    def test_pause_alone_is_visible_in_inbox(self):
+        row = {"id": "p", "automation_type": "case",
+               "details": {"autopilot_runs": [{"paused": ["limit"], "finished_at": "2026-12-21"}]}}
+        item, = autopilot.inbox([row])
+        self.assertEqual((item["case_id"], item["count"], item["paused"]), ("p", 0, True))
+
     def test_off_does_nothing(self):
         self.st.d["autopilot"] = {"enabled": False}
         out = autopilot.run("c1")

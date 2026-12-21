@@ -485,7 +485,9 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
                             for q in s.get("questions") or [] if q.get("text")][:QUESTIONS_KEPT]
         # The lead agent is many model calls: not on every automatic fuse -- when the
         # analyst asks, when this pass changed something, or every LEAD_INTERVAL_S.
-        if deep and not enabled(st.get_case(case_id) or {}):
+        if deep is None and force:
+            out["paused"].append("No AI provider available. Evidence rules still ran.")
+        elif deep and not enabled(st.get_case(case_id) or {}):
             out["paused"].append("autopilot was switched off during the run")
         elif deep and (force or out["applied"] or _lead_due(d)):
             why = (budget_check or budget_near)(case_id)
@@ -501,6 +503,9 @@ def run(case_id, *, user=USER, deep=None, budget_check=None, force=False) -> dic
                     out["cards"] += [_brief(p) for p in res.get("proposals") or [] if p.get("status") == "pending"]
                 except Exception as e:                   # noqa: BLE001
                     out["paused"].append(f"lead agent failed: {type(e).__name__}: {e}"[:300])
+        elif not force:
+            # A rules-only pass keeps the last AI pause visible until the next attempt.
+            out["paused"].extend((d.get("autopilot_runs") or [{}])[-1].get("paused") or [])
         if big["host"] or big["rows"] >= actions.REPORT_CHANGE_ROWS:
             rc = actions.suggest_report(case_id, "autopilot's changes", user=user, thread=chat_thread(d))
             if rc:
@@ -583,6 +588,11 @@ def offer_questions(case_id) -> bool:
 
 # --- what waits for the analyst ---------------------------------------------------
 
+def running(case_id):
+    with _RUN_LOCK:
+        return case_id in _RUNNING
+
+
 def waiting(d) -> dict:
     """One case: pending cards (any origin), the last run's questions and pauses."""
     cards = [_brief(a) for a in actions.list_actions(d, status="pending")]
@@ -600,11 +610,11 @@ def inbox(case_rows) -> list:
             continue
         d = r.get("details") or {}
         w = waiting(d)
-        if not w["count"]:
+        if not w["count"] and not w["paused"]:
             continue
         stamps = [c["created_at"] for c in w["cards"] if c.get("created_at")]
-        if w["questions"]:
+        if w["questions"] or w["paused"]:
             stamps.append((d.get("autopilot_runs") or [{}])[-1].get("finished_at"))
-        out.append({"case_id": r.get("run_id"), "name": d.get("name") or r.get("name"), "count": w["count"],
+        out.append({"case_id": r.get("run_id") or r.get("id"), "paused": bool(w["paused"]), "name": d.get("name") or r.get("name"), "count": w["count"],
                     "oldest": min((s for s in stamps if s), default=None)})
     return sorted(out, key=lambda x: (x["oldest"] is None, x["oldest"] or "", -x["count"]))

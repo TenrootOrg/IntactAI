@@ -3898,6 +3898,17 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
     out = {"answered": p["answered"], "unanswered": p["unknown"], "rows": len(p["items"]),
            "kept_yours": len(p["skipped"]), "changed_since": len(p["changed"]), "answered_by": who,
            "answered_at": str(meta.get("answered_at") or "")[:30]}
+    if not apply:
+        # Preview the host rule in _apply_org_answers before requesting confirmation.
+        from . import actions, case_mode
+        negative = {i["finding_id"] for i in p["items"] if i["status"] == "true_positive"}
+        out["true_positive_rows"] = len(negative)
+        out["compromised_hosts"] = []
+        if negative and case_mode.of(d) == case_mode.IR:
+            status = host_statuses(d)
+            out["compromised_hosts"] = sorted({a for f in view_graph(case_id, d).findings
+                                                if f.id in negative for a in f.asset_ids or []
+                                                if status.get(a) not in actions.COMPROMISED})
     if apply and p["items"]:
         try:
             res = validate_timeline_batch(case_id, p["items"],

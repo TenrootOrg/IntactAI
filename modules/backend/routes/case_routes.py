@@ -1344,6 +1344,7 @@ def autopilot_status(case_id):
     if not det:
         return jsonify({"error": "case not found"}), 404
     return jsonify({"case_id": case_id, "enabled": autopilot.enabled(det),
+                    "running": autopilot.running(case_id), "closed": det.get("case_status") == "closed",
                     "runs": det.get("autopilot_runs") or [], **autopilot.waiting(det)})
 
 
@@ -1355,6 +1356,8 @@ def autopilot_control(case_id):
     if not det:
         return jsonify({"error": "case not found"}), 404
     b = request.get_json(silent=True) or {}
+    if b.get("run") and str(det.get("case_status") or "").lower() == "closed":
+        return jsonify({"error": "Reopen this case before investigating."}), 409
     if "enabled" in b:
         if not isinstance(b["enabled"], bool):
             return jsonify({"error": "enabled must be true or false"}), 400
@@ -2493,6 +2496,10 @@ def case_actions(case_id):
         return jsonify({"error": "case not found"}), 404
     acts = actions.list_actions(det, status=request.args.get("status") or None,
                                 thread=request.args.get("thread") or None)
+    if request.args.get("review") == "1":
+        me, may_ask, take_over = _chat_rights(det)
+        acts = [dict(a, can_decide=bool(may_ask and (take_over or a.get("origin") == "autopilot"
+                                                    or a.get("for_user") in (me, "autopilot")))) for a in acts]
     return jsonify({"case_id": case_id, "actions": acts, "total": len(acts)})
 
 

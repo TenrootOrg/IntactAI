@@ -349,8 +349,56 @@
   .ldetail{color:var(--muted);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
   .info{cursor:help;color:var(--info);border:1px solid var(--bd);border-radius:50%;width:15px;height:15px;
         display:inline-flex;align-items:center;justify-content:center;font-size:10px}
+
+  .guided .tabs .tab:not([data-tab="chat"]):not([data-tab="report"]):not([data-tab="evidence"]),
+  .guided #scopebar {display:none}
+  .guided .tabs [data-tab="chat"]{order:-1}
+  #pilotBar{background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:12px 16px;margin:10px 0;gap:12px}
+  #pilotBar>div{flex:1 1 265px;min-width:0}
+  #pilotNote{color:#adbbc9;font-size:12px;overflow-wrap:anywhere}
+  #pilotBar button{font-size:13px}
+  .pilotDialog{width:min(760px,94vw);max-height:88vh;padding:0;background:var(--panel);color:var(--tx);border:1px solid var(--bd);border-radius:12px}
+  .pilotDialog::backdrop{background:#000a}
+  .pilotDialog header{justify-content:space-between;font-size:16px;background:var(--panel2)}
+  .pilotDialog section{max-height:64vh;overflow:auto;padding:18px;overflow-wrap:anywhere}
+  .pilotDialog article{border:1px solid var(--bd);border-radius:8px;padding:12px;margin:10px 0;background:var(--bg)}
+  .pilotDialog p{color:#b9c6d4;margin:6px 0}
+  .pilotDialog footer:not(:empty){padding:12px;color:#f4bf63}
+  .pilotDialog summary,.intake summary{cursor:pointer;color:var(--info);margin:12px 0}
+  .pilotDialog .row,.pilotDialog input{margin-top:8px}
+  #pilotFocus{display:none}
+  .guided #pilotFocus:not(:empty){display:block;max-width:760px;margin:10px auto 18px;border:1px solid var(--bd);border-radius:12px;background:var(--panel);padding:18px 22px;overflow-wrap:anywhere}
+  .guided #pilotFocus strong{font-size:18px;display:block;margin:6px 0}
+  #pilotFocus small{color:#94caff}
+  #pilotFocus p{color:#bac7d5;margin:6px 0 14px}
+  .guided .outwrap:has(#pilotFocus:not(:empty)) #pilotReview,.guided .outwrap:has(#pilotFocus:not(:empty)) #pilotRun,
+  .guided .outwrap:has(.interview) #pilotFocus,.guided .chathead:not(:has(.chattab:nth-child(2))){display:none}
+  .guided .tabs{flex-wrap:wrap}
+  .guided .chat:has(#pilotFocus:not(:empty)){height:max(335px,calc(100vh - 310px))}
+  .guided #pilotFocus{max-height:75%;overflow:auto}
+  .guided .chat:has(.interview){height:auto}
+  .guided #pilotMode{border:0;background:transparent;color:#afbdd1}
+  .guided .outwrap:has(.interview) #pilotBar>div{display:none}
+  .guided .outwrap:has(.interview) #pilotBar{border:0;background:none;justify-content:flex-end;padding:0;margin:0}
+  .guided .actcard,.guided .actall{display:none}
+  .guided #chatclear,.guided #chatfsbtn,.guided .chattools,.guided .chattabs:not(:has(>:nth-child(2))),
+  .guided #statbar,.guided #pilotRun:not(.retry),.guided .chat:has(.interview) .chatbar,.guided .chat:has(.interview) .msgs,
+  .guided .outwrap:has(.interview) #pilotReview,.guided .outwrap:has(.interview) #pilotRun{display:none}
+  .guided .chathead{flex-wrap:wrap}
+  .guided .chat:has(.interview){height:auto}
+  .interview{max-width:660px;margin:clamp(8px,3vh,36px) auto;padding:18px}
+  .interview .iq,.pilotDialog .prompt{font-size:19px;line-height:1.45;font-weight:600;margin:12px 0}
+  .interview textarea{min-height:110px;background:var(--panel);margin:8px 0 12px}
+  .interview .row,.pilotDialog .row{gap:10px}
+  .quiet{color:#adc2d9;background:none;border:0;font-weight:400;padding:6px}
+  .pilotDialog input[type=radio]{width:auto;margin:0 10px}
+  .pilotDialog label.choice{cursor:pointer;font-size:14px;color:var(--tx);padding:10px;border-radius:6px;border:1px solid var(--bd)}
+  .pilotDialog label.choice:has(:checked){border-color:var(--info);background:#142940}
+  .pilotDialog .step,.interview .step{color:#91bfec;font-size:12px}
+  .guided .chat{height:max(420px,calc(100vh - 350px))}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
+<script src="js/pilot.js?v=1"></script>
 <script src="js/active-case.js?v=23"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
 <script src="js/access.js?v=4"></script>
@@ -406,6 +454,7 @@
       <button data-needs="write" class="ghost" style="font-size:11px;padding:4px 10px" onclick="document.getElementById('case-import-file').click()" title="Import a case exported from another Intact appliance — watch it on the Workflows page">⬆ Import</button>
     </div>
     <input id="case-import-file" type="file" accept=".zip" style="display:none" onchange="importWorkspace(event)"/>
+    <button class="ghost" onclick="Pilot.inbox()">Cases needing attention</button>
     <div id="caselist"></div>
   </div>
   <div class="main" id="main">
@@ -454,7 +503,7 @@ const api=(p,o)=>{
   }
   return e.p.then(d=>d===undefined?d:JSON.parse(JSON.stringify(d)));
 };
-let sel=null, tab='report';
+let sel=null, tab=Pilot.simple?'chat':'report';
 const VIEW=new URLSearchParams(location.search).get('view')||'';
 // In manage mode a row click switches the active case (no fusion panel here);
 // otherwise it opens the case's fusion view.
@@ -908,7 +957,13 @@ function render(info,md,g){
           <div id="aibudget-warn"></div></div>
       </div>
       <div id="statbar" style="margin:6px 0 14px">${statSpans(g)}</div>
-      <div id="scopebar">${scopeBarHtml(info)}</div>
+      <div class="row" id="pilotBar">
+        <div><strong id="pilotState" role="status">Checking investigation…</strong><div id="pilotNote"></div></div>
+        <button id="pilotReview" onclick="Pilot.review()">Review</button>
+        <button hidden id="pilotRun" data-needs="write" class="ghost" onclick="Pilot.start()">Run now</button>
+        <button id="pilotMode" class="ghost" onclick="Pilot.mode(!Pilot.simple)">Advanced view</button>
+      </div>
+      <div id="pilotExport" role="status"></div><div id="scopebar">${scopeBarHtml(info)}</div>
       <div class="tabs">
         <!-- Tab ORDER is the investigative order, not the order these were built.
              Analysis + Chat lead: the narrative and the way you interrogate it.
@@ -919,7 +974,7 @@ function render(info,md,g){
              Purely presentational: setTab/drawTab dispatch on data-tab, never on
              position, so this list can be reordered freely. -->
         <div class="tab ${tab==='report'?'on':''}" data-tab="report" onclick="setTab('report')">Analysis</div>
-        <div class="tab ${tab==='chat'?'on':''}" data-tab="chat" onclick="setTab('chat')">Chat</div>
+        <div class="tab ${tab==='chat'?'on':''}" data-tab="chat" onclick="setTab('chat')">Investigation</div>
         <div class="tab ${tab==='timeline'?'on':''}" data-tab="timeline" onclick="setTab('timeline')">Timeline</div>
         <div class="tab ${tab==='identities'?'on':''}" data-tab="identities" onclick="setTab('identities')">Identities</div>
         <div class="tab ${tab==='risk'?'on':''}" data-tab="risk" onclick="setTab('risk')">Risk</div>
@@ -930,6 +985,7 @@ function render(info,md,g){
       </div>
       <div id="tabc"></div>
     </div>`;
+  Pilot.mount(info.case_id);
   drawTab(md);
 }
 
@@ -950,6 +1006,7 @@ function render(info,md,g){
 // the Risk tab (is_stale). Nothing polls.
 
 function setTab(t){
+  if(Pilot.simple && !['report','chat','evidence'].includes(t)) Pilot.mode(false);
   if(tab==='timeline' && t!=='timeline' && typeof _tlFlush==='function') _tlFlush();   // send held verdicts
   tab=t;
   // Move the active underline to the clicked tab (the tab bar isn't re-rendered,
@@ -3148,14 +3205,25 @@ let _qBusy=false;
 function qDownload(ev, href){
   if(ev) ev.preventDefault();
   if(_qBusy){ toast('The questionnaire is still being prepared…'); return false; }
-  _qBusy=true; toast('Preparing the questionnaire… (about 20 seconds on a big case)', 25000);
-  fetch(href).then(r=>{ if(!r.ok) return r.json().catch(()=>({})).then(d=>{ throw new Error(d.error||('HTTP '+r.status)); });
+  const target=$('#pilotExport'), foot=ev?.target?.closest('dialog')?.querySelector('footer');
+  const tell=message=>{if(target) target.textContent=message;if(foot) foot.textContent=message;};
+  _qBusy=true; tell('Preparing questionnaire… You can keep working.');
+  const link=new URL(href,location.href);
+  if(!link.searchParams.has('refine')) link.searchParams.set('refine','0');
+  fetch(link.href).then(r=>{ if(!r.ok) return r.json().catch(()=>({})).then(d=>{ throw new Error(d.error||('HTTP '+r.status)); });
       const cd=r.headers.get('Content-Disposition')||'', m=/filename="([^"]+)"/.exec(cd);
       return r.blob().then(b=>({b, name:(m&&m[1])||'questions-for-the-organisation.html'})); })
     .then(({b,name})=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=name;
-      document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
-      toast('Questionnaire downloaded — send it to whoever can answer, then drop the answered file in the chat.', 6000); })
-    .catch(e=>toast('The questionnaire was not made: '+e.message))
+      document.body.appendChild(a); a.click(); a.remove(); const firstUrl=a.href; setTimeout(()=>URL.revokeObjectURL(firstUrl), 4000);
+      tell('Questionnaire ready. If the download did not start, save it here. Return the completed file through Review.');
+      for(const box of [target,foot]){
+        if(!box) continue;
+        const again=document.createElement('button');
+        again.className='quiet'; again.textContent='Save '+name;
+        again.onclick=()=>{const url=URL.createObjectURL(b);a.href=url;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);};
+        box.append(again);
+      } })
+    .catch(e=>tell('Questionnaire unavailable. '+e.message))
     .finally(()=>{ _qBusy=false; });
   return false;
 }
@@ -3524,11 +3592,11 @@ function renderChat(id){
   _chatCase=id;
   $('#tabc').innerHTML=`<div id="chatwrap">
     <div class="chathead"><div class="chattools">
-      <button class="ghost" data-needs="write" id="apbtn" onclick="apToggle('${id}')" title="Autopilot works the case by itself: it applies only what the attack stories back (true positives, hosts in incident response), journaled with Undo, and asks you where a confirmation is needed">Autopilot: …</button><span class="apbadge" id="apwait"></span>
-      <button class="ghost" id="orgbtn" onclick="orgLang()" title="Download the questionnaire for the organisation: the questions only they can answer and the logs to send, in one file (English or Hebrew)">Ask the organisation</button><span id="orglang" style="display:none;margin-left:4px;font-size:12px"><a class="dlbtn" href="/api/cases/${esc(id)}/timeline/questions?lang=en" onclick="orgLang();return qDownload(event,this.href)">English</a> <a class="dlbtn" href="/api/cases/${esc(id)}/timeline/questions?lang=he" onclick="orgLang();return qDownload(event,this.href)">עברית</a></span>
+      <button class="ghost" data-needs="write" disabled id="apbtn" onclick="apToggle('${id}')" title="Autopilot works the case by itself: it applies only what the attack stories back (true positives, hosts in incident response), journaled with Undo, and asks you where a confirmation is needed">Autopilot: …</button><span class="apbadge" id="apwait"></span>
+      <button class="ghost" id="orgbtn" onclick="orgLang()" title="Download the questionnaire for the organisation: the questions only they can answer and the logs to send, in one file (English or Hebrew)">Ask the organisation</button><span id="orglang" style="display:none;margin-left:4px;font-size:12px"><a class="dlbtn" href="/api/cases/${esc(id)}/timeline/questions?refine=0&lang=en" onclick="orgLang();return qDownload(event,this.href)">English</a> <a class="dlbtn" href="/api/cases/${esc(id)}/timeline/questions?refine=0&lang=he" onclick="orgLang();return qDownload(event,this.href)">עברית</a></span>
     </div><div class="chattabs" id="chattabs"></div><button data-needs="write" class="ghost chatfs" id="chatclear" onclick="clearChat('${id}')" title="Clear this conversation">Clear</button><button class="ghost chatfs" id="chatfsbtn" onclick="toggleChatFull()" title="Full screen (Esc to exit)">⛶ Full screen</button></div>
     <div id="chatro" class="chatro" style="display:none"></div>
-    <div class="chat"><div class="msgs" id="msgs"></div><div id="chatasking" class="chatasking"></div>
+    <div class="chat"><div id="pilotFocus"></div><div class="msgs" id="msgs"></div><div id="chatasking" class="chatasking"></div>
     <div id="intakebox"></div>
     <div class="chatbar" data-needs="write"><button class="ghost" id="attachbtn" title="Attach files: collections, log exports, notes, e-mails, screenshots -- each goes where it belongs. You can also drop them here or paste them with Ctrl+V." onclick="document.getElementById('chatfiles').click()">📎</button><input type="file" id="chatfiles" multiple style="display:none" onchange="chatSendFiles('${id}',this.files)"><div class="qwrap"><input id="q" dir="auto" autocomplete="off" placeholder="ask anything about this case — risk, attack path, a host/account/IP, what to do next…"/><div id="qghost" aria-hidden="true"></div></div>
     <button id="askbtn" onclick="ask('${id}')">Ask</button>
@@ -3736,22 +3804,15 @@ let _apOn=null;
 let _orgOpen=null;
 function _orgCount(d){ const b=$('#orgbtn'); if(d) _orgOpen=d.open||0; if(b&&d) b.textContent='Ask the organisation'+(d.open?` (${d.open})`:''); }
 function apLoad(id){
-  api('/api/cases/'+id+'/org_questions?summary=1').then(d=>{ if(_chatCase===id) _orgCount(d); }).catch(()=>{});
-  api('/api/cases/'+id+'/autopilot').then(d=>{
-    if(_chatCase!==id||!d||d.error) return;
-    _apOn=!!d.enabled;
-    const b=$('#apbtn'); if(b) b.textContent='Autopilot: '+(_apOn?'on':'off');
-    const w=$('#apwait'); if(w) w.textContent=d.count?(d.count+' waiting for you'):'';
-  }).catch(()=>{});
+  _orgOpen=null;
+  const org=$('#orgbtn');
+  if(org){org.disabled=true;org.textContent='Checking questions…';}
+  api('/api/cases/'+id+'/org_questions?summary=1').then(d=>{ if(_chatCase===id && sel===id && org===$('#orgbtn')){
+    org.disabled=false; _orgCount(d); Pilot.organisation(id,d);
+  }}).catch(()=>{ if(org){org.disabled=false;org.textContent='Ask the organisation';} });
+  Pilot.refresh(id);
 }
-function apToggle(id){
-  const on=!_apOn;
-  if(on && !confirm('Turn autopilot on? It applies only what the attack stories back (journaled, with Undo) and asks you where a confirmation is needed.')) return;
-  fetch('/api/cases/'+id+'/autopilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(on?{enabled:true,run:true}:{enabled:false})})
-    .then(r=>r.json().then(d=>{ if(!r.ok&&r.status!==202) throw new Error(d.error||('HTTP '+r.status)); return d; }))
-    .then(()=>{ toast(on?'Autopilot on: it is working the case now.':'Autopilot off.'); apLoad(id); })
-    .catch(e=>toast('Autopilot not changed: '+e.message));
-}
+function apToggle(id){ if(sel===id) Pilot.start(true); }
 
 // --- deterministic panels: containment, missing data, questions for the organisation --
 function _chatLocal(md, links){ chatHist.push({role:'assistant',content:md,links:links||[]}); drawMsgs(); }
@@ -3769,35 +3830,11 @@ function intakeLoad(id){
   const box=$('#intakebox'); if(box) box.innerHTML='';
   api('/api/cases/'+id+'/intake').then(d=>{
     if(_chatCase!==id||!d||d.error||!d.pending) return;
-    const rtl=d.language==='he';
-    const qs=(d.questions||[]).map(q=>`<div class="iq">${esc(q.text)}</div><textarea dir="auto" data-q="${esc(q.id)}"></textarea>`).join('');
-    const b=$('#intakebox'); if(!b) return;
-    b.innerHTML=`<div class="intake" dir="${rtl?'rtl':'ltr'}"><div class="md">${mdToHtml(d.intro||'')}</div>${qs}
-      <div style="display:flex;gap:8px"><button data-needs="write" onclick="intakeSave('${jsa(id)}')">${rtl?'שמירה והתחלת חקירה':'Save and start the investigation'}</button>
-      <button class="ghost" data-needs="write" onclick="intakeSkip('${jsa(id)}')">${rtl?'דילוג':'Skip'}</button></div></div>`;
+    if(sel===id && box===document.querySelector('#intakebox')) Pilot.interview(id,d,box);
   }).catch(()=>{});
 }
-function intakeSave(id){
-  const answers={}; document.querySelectorAll('#intakebox textarea').forEach(t=>{ if(t.value.trim()) answers[t.dataset.q]=t.value.trim(); });
-  if(!Object.keys(answers).length){ toast('Answer at least one question, or Skip.'); return; }
-  const he=!!document.querySelector('#intakebox .intake[dir="rtl"]');
-  fetch('/api/cases/'+id+'/intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({answers})})
-    .then(r=>r.json().then(d=>{ if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d; }))
-    .then(()=>{ $('#intakebox').innerHTML=''; toast('Saved. The investigation starts now.');
-      // Autopilot on: its run applies what the stories back AND runs the lead agent (its
-      // cards in the autopilot thread). Off: the lead agent in this chat. Never both: two
-      // lead agents doubled the cost and the cards (review 2026-12-20).
-      if(_apOn){ fetch('/api/cases/'+id+'/autopilot',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({run:true})})
-                   .then(()=>{ apLoad(id); toast('Autopilot is investigating: its results come in the autopilot chat.'); }).catch(()=>{}); return; }
-      const q=$('#q'); if(q){ q.value=he?'חקור את התיק מקצה לקצה לפי מה שסיפרתי: מה קרה, אילו מחשבים וחשבונות מעורבים, ומה צריך לשאול את הארגון.'
-                                    :'Investigate this case end to end from what I told you: what happened, which hosts and accounts are involved, and what we must ask the organisation.';
-                         deepAsk(id); } })
-    .catch(e=>toast('Not saved: '+e.message));
-}
-function intakeSkip(id){
-  fetch('/api/cases/'+id+'/intake',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({skip:true})})
-    .then(()=>{ const b=$('#intakebox'); if(b) b.innerHTML=''; }).catch(()=>{});
-}
+function intakeSave(id){ return Pilot.intake(id,false); }
+function intakeSkip(id){ return Pilot.intake(id,true); }
 
 function clearChat(id){
   const t=_chatThread(_chatSel)||{}, mine=_chatSel===_chatMe;
@@ -3840,6 +3877,7 @@ function drawMsgs(keepScroll){const m=$('#msgs'); if(!m)return;
     const links=(x.links||[]).map(l=>`<a href="${esc(l.href)}" target="_blank" rel="noopener"${/\/timeline\/questions/.test(l.href)?' onclick="return qDownload(event,this.href)"':''}>${esc(l.label)}</a>`).join(' · ');
     return `<div class="msg ${x.role==='user'?'u':'a md'}" dir="auto">${who}${x.role==='user'?escape(x.content).replace(/^📎 (.+)$/gm,'<span style="display:inline-block;padding:2px 8px;margin:2px 0;border:1px solid rgba(255,255,255,.25);border-radius:6px">📎 $1</span>'):mdToHtml(x.content)}${links?`<div style="margin-top:6px">${links}</div>`:''}</div>`
       + (x.role==='user'?'':_actCards(x.actions));}).join('');
+  if(typeof Pilot!=='undefined') Pilot.focus();
   m.scrollTop=(keepScroll && !atEnd) ? top : m.scrollHeight;}
 
 // --- Case actions (services/fusion/actions.py) ---------------------------------
@@ -3896,7 +3934,7 @@ function _actPost(aid, path, body){
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})})
     .then(r=>r.json().then(d=>{ if(!r.ok) throw new Error(d.error||('HTTP '+r.status)); return d; }))
     .then(d=>{ const a=d.action; if(a){ _acts[a.id]=a; if(a.follow_ups) _actFollow[a.id]=a.follow_ups; } return a; })
-    .finally(()=>{ delete _actBusy[aid]; if(_chatCase===id) drawMsgs(true); });
+    .finally(()=>{ delete _actBusy[aid]; if(_chatCase===id){ drawMsgs(true); if(typeof Pilot!=='undefined' && sel===id) Pilot.refresh(id); } });
 }
 function actDecide(aid, decision){
   return _actPost(aid,'decide',{decision}).then(a=>{
