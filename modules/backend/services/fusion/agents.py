@@ -248,7 +248,11 @@ LEAD_MERGE_SYSTEM = (
     "for the organisation.\n"
     "When the CASE PICTURE lists stories, the answer accounts for EVERY one of them -- each "
     "confirmed, narrowed or rejected, with why -- and names every host and account you hold to be "
-    "involved; a story the helpers did not reach is listed as not yet checked, never left out.\n"
+    "involved; a story the helpers did not reach is listed as not yet checked, never left out. "
+    "A story marked only_dual_use_and_nothing_new_from_outside -- every step something IT also "
+    "does, nothing from outside new to the case -- is not an attack on the detections alone: it "
+    "is a question for the organisation (who ran it, was it planned), unless a helper found "
+    "evidence it is not theirs; do not put its hosts or accounts among the attack ones.\n"
     "{more}")
 
 # The same helper when a vendor CLI runs the loop (agent_mcp.py): the tools are real MCP
@@ -506,9 +510,23 @@ def _case_picture(case_id, d) -> str:
     whatever their rank, and attack-technique rules set aside as routine. The lead had none of
     it and found the stories only through tools: on KESTREL (33,453 rows) it reported 4 of the
     7 hosts the stories already held (head-to-head, 2026-12-21)."""
-    from . import it_questions
+    from . import autopilot, it_questions
     g = store.view_graph(case_id, d)
     sp = store.case_stories(case_id, d, g) or {}
+    outside = {str(e.label or "").lower() for e in g.entities.values() if e.type == "ioc"}
+
+    def judged(st):
+        """What the lead weighs before calling a story an attack: how many of its steps only an
+        attacker does, and what from OUTSIDE it brings that the case never saw. On midsize the
+        lead took an IT patch night (PsExec to 3 servers by one admin, nothing else) as attack;
+        the real attacks whose every step IT also does -- a web shell, AnyDesk abuse, a mailbox
+        takeover -- each brought a new domain, address or remote-access id (2026-12-21)."""
+        steps = st.get("steps") or []
+        new_out = sorted({v for x in steps for v in (x.get("new") or []) + (x.get("rare") or [])
+                          if str(v).lower() in outside})
+        attacker = sum(1 for x in steps if autopilot._attacker_step(x))
+        return {"attacker_only_steps": attacker, "new_outside_indicators": new_out[:8],
+                "only_dual_use_and_nothing_new_from_outside": bool(steps) and not attacker and not new_out}
     stories = [{"story": s.get("n"), "strength": s.get("strength"), "start": s.get("start"), "end": s.get("end"),
                 "hosts": [h for h in s.get("hosts") or [] if not str(h).startswith("+")][:20],
                 "accounts": sorted({a for x in s.get("steps") or [] for a in x.get("accounts") or []})[:12],
@@ -520,7 +538,8 @@ def _case_picture(case_id, d) -> str:
                            "accounts": (x.get("accounts") or [])[:3], "rated": x.get("belief_word"),
                            "linked_because": str(x.get("linked_because") or "")[:80],
                            "ids": (x.get("finding_ids") or [])[:3]} for x in (s.get("steps") or [])[:PICTURE_STEPS]],
-                "more_steps": max(len(s.get("steps") or []) - PICTURE_STEPS, 0)} for s in sp.get("stories") or []]
+                "more_steps": max(len(s.get("steps") or []) - PICTURE_STEPS, 0), **judged(s)}
+               for s in sp.get("stories") or []]
     leads = [{"title": x.get("title"), "hosts": (x.get("hosts") or [])[:4], "start": x.get("start"),
               "rated": x.get("belief_word")} for x in (sp.get("leads") or [])[:10]]
     taken = {i for s in sp.get("stories") or [] for x in s.get("steps") or [] for i in x.get("finding_ids") or []}

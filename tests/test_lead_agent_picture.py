@@ -101,6 +101,23 @@ class Picture(Base):
         self.assertEqual(obj["attack_technique_rules_set_aside_as_routine"][0]["rule"], MIMI)
         self.assertIn("CASE PICTURE", agents._context_text("c1", {}))
 
+    def test_a_story_of_only_what_it_also_does_with_nothing_new_from_outside_is_marked(self):
+        """The patch night (PsExec to 3 servers by one admin) is a question for the organisation;
+        a web shell or AnyDesk abuse, every step dual-use too, brings a new outside indicator."""
+        g = graph()
+        g.upsert(schema.Entity(id="ioc:anydesk-id-1", type="ioc", label="anydesk-id-1"))
+        sp = {"stories": [
+            {"n": 1, "hosts": ["WS-001"], "steps": [{"title": "PsExec Service Installed on 3 hosts", "new": ["it-admin"], "rare": []},
+                                                     {"title": "Remote Service Created on 3 hosts", "new": [], "rare": []}]},
+            {"n": 2, "hosts": ["WS-023"], "steps": [{"title": "AnyDesk Remote Session Started", "new": ["anydesk-id-1"], "rare": []}]},
+            {"n": 3, "hosts": ["WS-002"], "steps": [{"title": "Mimikatz Credential Dump", "new": [], "rare": []}]}],
+              "leads": [], "routine_rules": []}
+        with mock.patch.object(store, "view_graph", lambda *a, **k: g), mock.patch.object(store, "case_stories", lambda *a, **k: sp):
+            st = json.loads(agents._case_picture("c1", {}).split("\n", 1)[1])["stories"]
+        self.assertEqual([x["only_dual_use_and_nothing_new_from_outside"] for x in st], [True, False, False])
+        self.assertEqual((st[1]["new_outside_indicators"], st[2]["attacker_only_steps"]), (["anydesk-id-1"], 1))
+        self.assertIn("only_dual_use_and_nothing_new_from_outside", agents.LEAD_MERGE_SYSTEM)
+
     def test_the_prompts_plan_and_answer_every_story(self):
         self.assertIn("give EVERY story", agents.LEAD_PLAN_SYSTEM)
         self.assertIn("a rule new on a host, or run by an account that never ran it, is not", agents.LEAD_PLAN_SYSTEM)
