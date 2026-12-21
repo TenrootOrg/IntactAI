@@ -7798,8 +7798,10 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
     # so without this it bypassed masking entirely even when the case had it
     # enabled, leaking real hostnames/usernames/IPs to the LLM.
     mask = _case_mask(case_id, d)
+    failed = False
     try:
-        ans = llm_sim.chat(g, question, history=shared_chat(d)[-_CHAT_HISTORY_CAP:],
+        history = [m for m in shared_chat(d) if not m.get("failed")]
+        ans = llm_sim.chat(g, question, history=history[-_CHAT_HISTORY_CAP:],
                            window=view_window(d),
                            min_severity=d.get("min_severity", "informational"),
                            run_id=case_id, dispositions=d.get("dispositions") or None,
@@ -7842,9 +7844,10 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
     except llm_sim.LLMUnavailable as e:
         # The model couldn't be reached (missing/outdated key, no connection,
         # timeout). Tell the operator EXACTLY why — never a canned pseudo-answer.
-        # Not persisted to chat history, so a retry after the fix starts clean.
+        # Keep both messages visible after reload, outside future model context.
         log_case_event(case_id, "Chat · LLM unavailable", "error", e.reason)
-        return llm_sim.llm_error_message(e.reason)
+        failed = True
+        ans = llm_sim.llm_error_message(e.reason)
     except Exception as e:
         log_case_event(case_id, "Chat", "error", f"LLM failed: {e}")
         raise
@@ -7855,8 +7858,12 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
             target = next((s for s in _scopes(details) if s["id"] == turn_scope), None)
             if target is None:
                 return                   # that scope was deleted meanwhile
-        _append_to_thread(target, thread, _exchange(question, ans, user, asked_at,
-                                                    actions=[a["id"] for a in _actions.turn_proposals()]))
+        actions = [] if failed else [a["id"] for a in _actions.turn_proposals()]
+        pair = _exchange(question, ans, user, asked_at, actions=actions)
+        if failed:
+            for message in pair:
+                message["failed"] = True
+        _append_to_thread(target, thread, pair)
     _ws().mutate_run_details(case_id, _append_msgs)
     return ans
 

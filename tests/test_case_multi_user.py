@@ -171,6 +171,18 @@ class Fixture(unittest.TestCase):
 
 
 class ChatThreads(Fixture):
+    def test_rate_limit_survives_reopening_shared_chat_without_polluting_retry(self):
+        with mock.patch.object(llm_sim, "chat", side_effect=llm_sim.LLMUnavailable("rate_limited")):
+            self.ask(self.olga, "opening question")
+        for uid in (self.olga, self.otto):
+            messages = self.get_chat(uid)["messages"]
+            self.assertEqual([m["content"] for m in messages],
+                             ["opening question", llm_sim.llm_error_message("rate_limited")])
+        with mock.patch.object(llm_sim, "chat", return_value="answered") as retry:
+            self.ask(self.olga, "opening question")
+            self.assertEqual(retry.call_args.kwargs["history"], [])
+        self.assertEqual(len(self.get_chat(self.olga)["messages"]), 4)
+
     def test_each_user_asks_in_their_own_thread_with_author_and_time(self):
         self.assertEqual(_status(self.ask(self.olga, "who is srv?")), 200)
         self.assertEqual(_status(self.ask(self.otto, "and dc01?")), 200)
