@@ -868,6 +868,17 @@ _LINUX_SUSP = ("curl", "wget", "bash -i", "/dev/tcp", "base64", " nc ", "ncat", 
                "python -c", "python3 -c", "perl -e", "chmod +x", "history -c", "/var/tmp/")
 
 
+_LINUX_SUSP_CONTENT = ("bash -i", "/dev/tcp", "|sh\n", "| sh\n", "|bash", "| bash", "history -c",
+                       "ld_preload", "nc -e", "ncat -e", "mkfifo", "/tmp/", "/var/tmp/", "/dev/shm")
+
+
+def _linux_susp_content(text):
+    """Strong attacker patterns in a SCRIPT BODY only -- reverse shells, in-temp execution, a
+    history wipe. NOT the broad curl/wget/base64 set, which legit scripts use constantly."""
+    t = str(text or "").lower()
+    return any(k in t for k in _LINUX_SUSP_CONTENT)
+
+
 def _linux_susp(text):
     """True if a Linux command/script line looks attacker-ish (download-and-run,
     reverse shell, in-temp execution, env-var hijack, history wipe). Used to grade
@@ -1533,7 +1544,12 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     content = str(F.get(r, "Content", default="") or "")   # CronScripts source: the body
                     cu = F.get(r, "User", default=None)
                     cpath = F.get(r, "Path", "OSPath", default=None)
-                    sev = _linux_susp(cmd) or _linux_susp(content)
+                    # Grade suspicion on the cron LINE, not the script body: "curl"/"wget"/
+                    # "base64" are everywhere in legit scripts (a monitoring cron curling an
+                    # internal metrics endpoint is not an attack, benign-host test 2026-12-21).
+                    # A genuine beacon is caught by the external-address check below; a reverse
+                    # shell or in-temp exec in the body still trips the strong-keyword set.
+                    sev = _linux_susp(cmd) or _linux_susp_content(content)
                     # a cron-run script in a world-writable/temp dir that talks to an external
                     # address is a beacon: the cron LINE never held the C2, its body in /var/tmp
                     # did (raw-collection test 2026-12-21). classify_indicator drops private and
