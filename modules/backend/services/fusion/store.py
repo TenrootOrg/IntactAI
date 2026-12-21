@@ -3033,6 +3033,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
             except Exception as _e:                      # noqa: BLE001 -- never a failed report
                 print(f"[FUSION] early decision-model pass skipped for {case_id}: {_e}", flush=True)
         _hb_stop = threading.Event()
+        _wr_snap = None                                       # the working picture's snapshot, when one is written
         if _narrate:
             threading.Thread(target=_report_watchdog,
                              args=(case_id, f"{_model_label(_mdl)} ({_prov})", _hb_stop),
@@ -3065,6 +3066,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                     max_entities=llm_ent, budget_chars=llm_chars, max_output_tokens=llm_out,
                     detail="explicit", max_identities=llm_ident,
                     case_mode=_mode.of(d), identity_verdicts=d.get("identity_verdicts") or None)
+            report, _wr_snap = _with_working_report(case_id, d, gr, report, narrate=bool(_narrate and not _offline))
             report = _mode.titled(report, d)
             report = _dedupe_blobs(_hide_secrets(report)[0], shorten_first=True)   # passwords on command lines; one copy of a blob
             report = _open_evidence_md(case_id, d, report, g=gr)
@@ -3254,6 +3256,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                                   "report_md": report,
                                   "report_config_id": _report_cfg_id,
                                   "report_written_at": _report_written_at,
+                                  **({"working_snapshot": _wr_snap} if locals().get("_wr_snap") else {}),
                                   # Stamped on EVERY completed fuse, whether or not
                                   # the report was rewritten. report_written_at is
                                   # not enough for that: a re-fuse that reuses the
@@ -5988,6 +5991,30 @@ def regenerate_report_async(case_id, *, audience=None, use_llm=False, by=None) -
     return {"status": "started", "case_id": case_id, "started_at": started}
 
 
+def _with_working_report(case_id, d, g, report, *, narrate=False):
+    """(report, snapshot): the team's working picture (working_report.py) on top, the detection
+    sections the report had before as its appendix -- for us, not the customer: the executive
+    audience keeps the customer report. With a model, sections 1-2 are its prose from the same
+    facts (checked); without, they are built here. A failure leaves the report as it was."""
+    if str(d.get("audience") or "both") == "executive":
+        return report, None
+    try:
+        from . import working_report as _wr
+        # the stories of THIS graph: at fuse time it is not saved yet, and the cached ones are the old graph's
+        wr = _wr.build(case_id, d, g, case_stories(case_id, d, g),
+                       call=_masked_model_call(case_id, d, g) if narrate else None)
+    except Exception as e:                       # noqa: BLE001 -- the report without it
+        log_case_event(case_id, "Report · working picture left out", "warning", f"{type(e).__name__}: {e}"[:200])
+        return report, None
+    m = re.search(r"\n## ", report or "")
+    head, body = ((report[:m.start()], report[m.start():]) if m else (report or "", ""))
+    out = (head.rstrip() + "\n\n" + wr["md"] + "\n\n---\n\n## Appendix — the detections behind it\n\n"
+           "_What the stories above are built from: the detections, leads and areas to review._\n" + body)
+    log_case_event(case_id, "Report · working picture", "info",
+                   "sections 1-2 written by the model" if wr["facts"].get("narrated") else "built from the case (no model)")
+    return out, wr["snapshot"]
+
+
 def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, offline=None) -> dict:
     """Re-narrate report + advisory from the STORED graph (no re-collect/re-fuse),
     applying the case's audience + master_prompt + Timeline triage. Deterministic by
@@ -6090,6 +6117,7 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
                 max_output_tokens=llm_out, detail="explicit", max_identities=llm_ident,
                 should_continue=(lambda: _generation_is_current(case_id, gen_id)),
                 case_mode=_mode.of(d), identity_verdicts=d.get("identity_verdicts") or None)
+        report, _wr_snap = _with_working_report(case_id, d, gv, report, narrate=bool(will_narrate and not offline))
         report = _mode.titled(report, d)
         report = _dedupe_blobs(_hide_secrets(report)[0], shorten_first=True)   # passwords on command lines; one copy of a blob
         report = _open_evidence_md(case_id, d, report)
@@ -6159,6 +6187,8 @@ def regenerate_report(case_id, *, audience=None, use_llm=False, gen_id=None, off
                         "report_counts": _counts_from_graph(gv),
                         "report_engine": correlate.FUSION_ENGINE,
                         "report_config_id": report_cfg_id, "report_written_at": _now_iso(),
+                        # what the working picture saw, for the next report's "since the last report"
+                        **({"working_snapshot": _wr_snap} if _wr_snap else {}),
                         "report_phase": "checklist",
                         "report_phase_started_at": _now_iso(),
                         # What this narration actually cost in calls, so the next
