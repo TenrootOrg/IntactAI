@@ -290,6 +290,8 @@ _FILE_EXT = {"exe", "dll", "sys", "txt", "log", "dat", "tmp", "bin", "ini", "xml
              "evtx", "pf", "old", "bak", "rs", "py", "html", "css", "node",
              # documents and archives: "report.pdf" in a message is a file, not a domain
              "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "7z", "rar", "gz"}
+_INTERNAL_TLD = {"local", "internal", "lan", "intranet", "corp", "home", "localdomain",
+                 "localhost", "test", "example", "invalid", "ad", "dmz"}
 _BENIGN_DOM = {"microsoft.com", "windows.com", "msftncsi.com", "windowsupdate.com",
                "office.com", "live.com", "msn.com", "bing.com", "google.com",
                "gstatic.com", "office365.com", "azureedge.net", "akamaized.net"}
@@ -339,6 +341,12 @@ def classify_indicator(value) -> str | None:
         return "hash"
     if re.match(r"^([a-z0-9-]+\.)+[a-z]{2,24}$", s):
         last = s.rsplit(".", 1)[-1]
+        # An internal / reserved TLD is never public: a cron curling artifacts.corp.local is not a
+        # C2 beacon (CI-runner test, 2026-12-21). .local (RFC 6762 mDNS), .internal/.test/.example/
+        # .invalid/.localhost (RFC 2606/8375) and the common corporate TLDs (corp, lan, intranet,
+        # home, localdomain, ad, dmz) resolve only inside a network.
+        if last in _INTERNAL_TLD:
+            return None
         if last in _FILE_EXT or s in _BENIGN_DOM or s.endswith(tuple("." + d for d in _BENIGN_DOM_TREE)):
             return None                       # filename or benign-update domain
         return "domain"

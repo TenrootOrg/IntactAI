@@ -881,8 +881,12 @@ _LINUX_SUSP = ("curl", "wget", "bash -i", "/dev/tcp", "base64", " nc ", "ncat", 
                "python -c", "python3 -c", "perl -e", "chmod +x", "history -c", "/var/tmp/")
 
 
+# Strong attacker-only patterns in a script BODY: reverse shells, pipe-to-shell, a history wipe.
+# NOT a bare temp-PATH mention (/tmp//var/tmp//dev/shm): a benign CI script writes to /tmp
+# constantly (CI-runner test 2026-12-21), and EXECUTION from a temp folder is caught by the
+# pslist temp-folder rule, not here.
 _LINUX_SUSP_CONTENT = ("bash -i", "/dev/tcp", "|sh\n", "| sh\n", "|bash", "| bash", "history -c",
-                       "ld_preload", "nc -e", "ncat -e", "mkfifo", "/tmp/", "/var/tmp/", "/dev/shm")
+                       "ld_preload", "nc -e", "ncat -e", "mkfifo")
 
 
 def _linux_susp_content(text):
