@@ -59,6 +59,7 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   $('[data-do=apply]').click();
   assert.ok(!calls.some(([url])=>url.includes('decide')));
   $('#pilotAnswer').click();await tick();
+  assert.ok(calls.some(([url,opt])=>url.endsWith('/timeline/questions')&&opt.method==='POST'));
   $('#pilotPreview').click();
   assert.ok(!calls.some(([url])=>url.includes('/import')));
   $('input[value=unknown]').click(); $('#pilotPreview').click(); await tick();

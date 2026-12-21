@@ -1,6 +1,6 @@
 // Draft files stay in memory until the analyst sends this message.
 const Pilot = (()=>{
-  let modal, serial=0, timer, orgSummary, vision='', active='';
+  let modal, serial=0, timer, vision='', active='';
   const drafts=new Map();
   const path=id=>'/api/cases/'+encodeURIComponent(id);
   const here=id=>sel===id && curInfo?.case_id===id && tab==='chat' && _chatCase===id;
@@ -11,7 +11,7 @@ const Pilot = (()=>{
   };
   function open(id){
     if(modal?.open && modal.dataset.case!==id) modal.close();
-    active=id; vision=''; orgSummary=null;
+    active=id; vision='';
     const q=$('#q');
     q.value=draft(id).note;
     q.addEventListener('input',()=>{draft(id).note=q.value;});
@@ -103,7 +103,7 @@ const Pilot = (()=>{
       if(failed.length) toast('Unsent files remain in the draft.');
       try{
         const chat=await request(path(id)+'/chat');
-        if(here(id)){_chatAdopt(chat,false);orgSummary=null;refresh(id);}
+        if(here(id)){_chatAdopt(chat,false);refresh(id);}
       }catch{toast('Files received. Chat will refresh shortly.');}
     }).catch(e=>{if(here(id)) toast('Upload not confirmed. Check Evidence before retrying. '+e.message);})
     .finally(()=>{d.sending=false;paint(id);});
@@ -143,21 +143,14 @@ const Pilot = (()=>{
     function draw(d){
       if(!here(id)||serial!==seq||!box.isConnected) return;
       const card=d.cards?.[0], q=d.runs?.at(-1)?.questions?.[0];
-      const prompt=card?.title||q||(orgSummary?.open?'Can you help confirm activity in this case?':'');
-      if(!prompt){box.replaceChildren();return;}
-      const html=`<div dir="auto">${esc(prompt)}</div>
-        ${card?'<button onclick="Pilot.review()">Review decision</button>':''}
-        ${orgSummary?.open?'<button data-needs="write" class="ghost" onclick="Pilot.answers(sel)">Answer questions</button>':''}
-        <button class="quiet" onclick="Pilot.review()">${card?'More options':'Questionnaire'}</button>`;
+      const prompt=card?.title||q||'';
+      const html=`${prompt?`<div dir="auto">${esc(prompt)}</div>`:''}
+        <button class="quiet" onclick="Pilot.review()">${card?'Review decision & questionnaire':'AI questionnaire'}</button>`;
       if(box.dataset.content!==html||!box.childNodes.length){box.innerHTML=html;box.dataset.content=html;}
     }
     try{
       const d=await request(path(id)+'/autopilot');
       draw(d);
-      if(!orgSummary || orgSummary.at!==d.runs?.at(-1)?.finished_at){
-        const data=await request(path(id)+'/org_questions?summary=1');
-        if(seq===serial&&here(id)){orgSummary={...data,at:d.runs?.at(-1)?.finished_at};draw(d);}
-      }
     }catch{if(here(id)&&serial===seq) box.textContent='Unable to check pending questions. Retrying shortly.';}
     finally{
       if(seq===serial&&here(id)) timer=setTimeout(function poll(){
@@ -191,7 +184,7 @@ const Pilot = (()=>{
     const id=sel, el=dialog('Investigation review'), box=el.querySelector('section');
     try{
       const [d,list]=await Promise.all([request(path(id)+'/autopilot'),request(path(id)+'/actions?review=1')]);
-      const org=orgSummary;
+
       if(!here(id)||!el.open) return;
       const last=d.runs?.at(-1), cards=list.actions.filter(a=>a.status==='pending');
       const collect=a=>['hunt','collect'].includes(a.kind)||/^run_/.test(a.action);
@@ -206,12 +199,13 @@ const Pilot = (()=>{
             <button class="ghost" data-index="${i}" data-do="reject">Reject</button>`}</div></article>`;
         }).join('');
       }
-      box.innerHTML=`<div class="row"><b>Organisation</b> ${org?`${org.questions} question${org.questions===1?"":"s"} · ${org.requests} log request${org.requests===1?"":"s"}`:'Count unavailable'}
-        <button id="pilotAnswer" data-needs="write">Answer here</button>
+      box.innerHTML=`<div class="row"><b>Questions for the organisation</b>
+        <p>AI reviews the case for missing information. Large cases use multiple requests from your AI quota and may take several minutes. Answers are saved as notes.</p>
+        <button id="pilotAnswer" data-needs="write">Generate & answer here</button>
         <details><summary>Share or import</summary>
         <button class="ghost" id="pilotImport" data-needs="write">Import answers</button>
         <input hidden type="file" accept=".html,.htm" id="pilotFile">
-        ${['en','he'].map((l,i)=>`<a class="dlbtn" href="${path(id)}/timeline/questions?refine=0&lang=${l}" onclick="return qDownload(event,this.href)">${i?'עברית':'Export English'}</a>`).join('')}</details></div>
+        ${['en','he'].map((l,i)=>`<a class="dlbtn" href="${path(id)}/timeline/questions?lang=${l}" onclick="return qDownload(event,this.href)">${i?'עברית':'Export English'}</a>`).join('')}</details></div>
         ${group('Decisions',cards.filter(a=>!collect(a)))}
         ${group('Evidence requests',cards.filter(collect))}
         <details><summary>Open leads (${last?.questions?.length||0})</summary>${(last?.questions||[]).map(q=>`<article>${esc(q)}</article>`).join('')||'None recorded'}</details>
@@ -224,7 +218,7 @@ const Pilot = (()=>{
           const lane=document.createElement('div');
           const more=document.createElement('details');
           more.innerHTML='<summary>Other questions and previous changes</summary>';
-          while(box.firstChild) more.append(box.firstChild);
+          const controls=box.firstElementChild; while(controls.nextSibling) more.append(controls.nextSibling);
           box.append(lane,more);
           let index=0;
           function show(){
@@ -244,7 +238,6 @@ const Pilot = (()=>{
           show();
         }
       }
-      if(org && !org.open) $('#pilotAnswer').hidden=true;
       $('#pilotAnswer').onclick=()=>answers(id);
       $('#pilotImport').onclick=()=>$('#pilotFile').click();
       $('#pilotFile').onchange=async e=>{
@@ -264,7 +257,7 @@ const Pilot = (()=>{
           if(!here(id)) return;
           if(result.action?.status==='pending') throw Error(result.action.error||'Still pending');
           if(tab==='chat'&&_chatCase===id&&result.action){ _acts[a.id]=result.action; drawMsgs(true); }
-          orgSummary=null;refresh(id);
+          refresh(id);
           if(el.open){const pos=box.scrollTop; await review(); modal.querySelector('section').scrollTop=pos;}
         }catch(err){el.querySelector('footer').textContent=err.message;row.querySelectorAll('button').forEach(b=>b.disabled=false);}
       };
@@ -285,7 +278,7 @@ const Pilot = (()=>{
       if(!here(id)||!el.open||!confirm(note.textContent+'\nSave these answers to this case?')) return;
       const result=await request(url,{method:'POST',body:page});
       el.close();
-      if(here(id)){toast(`Saved answers · ${result.rows} timeline updates`);orgSummary=null;refresh(id);}
+      if(here(id)){toast(result.rows?`Saved answers · ${result.rows} timeline updates`:'Answers saved as case notes');refresh(id);}
     }catch(e){note.textContent=e.message;}
     finally{delete el.dataset.busy;}
   }
@@ -294,7 +287,8 @@ const Pilot = (()=>{
     const el=dialog('Answer organisation questions'), box=el.querySelector('section');
     try{
       // The export records allowed findings and watermarks. Read only its JSON.
-      const r=await fetch(path(id)+'/timeline/questions?refine=0');
+      box.textContent='Reviewing the case and previous answers for missing information…';
+      const r=await fetch(path(id)+'/timeline/questions',{method:'POST'});
       if(!r.ok) throw Error((await r.json()).error);
       const text=await r.text(), open='<script type="application/json" id="intact-answers">';
       const i=text.indexOf(open)+open.length, j=text.indexOf('</script>',i);

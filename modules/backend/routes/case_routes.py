@@ -1317,7 +1317,7 @@ def intake_answer(case_id):
 
 @case_bp.route("/api/cases/<case_id>/org_questions", methods=["GET"])
 def org_questions(case_id):
-    """What only the organisation can answer, most decisive first (it_questions.py).
+    """Legacy candidate rows for API readers. AI exports use timeline_questions_export.
     ?lang=he and ?refine=1 reword them through the case's masked model."""
     from services.fusion import intake, it_questions as itq
     det = store.get_case(case_id)
@@ -1332,7 +1332,7 @@ def org_questions(case_id):
             req = len(data_gaps.gaps(case_id, det, g).get("external") or [])
         except Exception:                                   # noqa: BLE001 -- the questions still count
             req = 0
-        # what the questionnaire holds (the most decisive, capped), not every open row:
+        # Legacy candidate count. This is independent of generated questions.
         # KESTREL read "Ask the organisation (1612)" for a page of 48
         nq = len(qs)
         return jsonify({"case_id": case_id, "questions": nq, "requests": req, "open": nq + req,
@@ -1944,19 +1944,22 @@ def manual_identity_link(case_id):
     return (jsonify(res), 400) if res.get("error") else jsonify({"case_id": case_id, **res})
 
 
-@case_bp.route("/api/cases/<case_id>/timeline/questions", methods=["GET"])
+@case_bp.route("/api/cases/<case_id>/timeline/questions", methods=["GET", "POST"])
 def timeline_questions_export(case_id):
     """The questions page for IT: one self-contained HTML (it_questions.py)."""
-    if not store.get_case(case_id):
+    d = store.get_case(case_id)
+    if not d:
         return jsonify({"error": "case not found"}), 404
-    refine = request.args.get("refine")
+    if not _chat_rights(d)[1]:
+        return jsonify({"error": "An operator must request the AI questionnaire."}), 403
+    if request.method != "POST":
+        return jsonify({"error": "Refresh Intact and generate the AI questionnaire from Chat."}), 405
     try:
-        page, name = store.it_questions_export(case_id, lang=request.args.get("lang"),
-                                               refine=None if refine is None else refine in ("1", "true"))
+        page, name = store.it_questions_export(case_id, lang=request.args.get("lang"))
     except ValueError as e:                  # nothing to ask: no empty page to send
         return jsonify({"error": str(e)}), 409
     return Response(page, mimetype="text/html",
-                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+                    headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @case_bp.route("/api/cases/<case_id>/timeline/questions/import", methods=["POST"])

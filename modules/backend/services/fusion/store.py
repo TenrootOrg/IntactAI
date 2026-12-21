@@ -3678,36 +3678,13 @@ def _with_evidence(case_id, report, d) -> str:
 
 
 def it_questions_export(case_id, lang=None, refine=None) -> tuple:
-    """(html, filename) of the questions page for the organisation (it_questions.py): the
-    open story steps, critical and high rows (tools IT also uses first), what the assistant
-    proposes that only the organisation can confirm, and the unexplained accounts on
-    compromised hosts, each with what we saw, why it matters, who can answer and the
-    technical details. The export is noted on the case, so an answered page can be traced
-    back to it. `lang` "he" gives a right-to-left Hebrew page. With a model set up the
-    questions are reworded and one event's items combined into one question (masked, like
-    the chat); `refine` False keeps them as built."""
-    from . import it_questions as itq, case_bundle, intake
+    # Generate from the current case. Legacy refine flags cannot select a template export.
+    from . import it_questions as itq, case_bundle, intake, questionnaire
     d = get_case(case_id) or {}
     g = view_graph(case_id, d)
     lang = intake.language(d, lang)
-    stories = case_stories(case_id, d)
-    qs = itq.org_questions(case_id, d, g, stories=stories, lang=lang)
-    total = getattr(itq.org_questions, "total", len(qs))
-    # ... and the evidence only the organisation holds (data_gaps.py): "please export ...".
-    try:
-        from . import data_gaps
-        ask = data_gaps.as_org_questions(data_gaps.gaps(case_id, d, g, language=lang, stories=stories))
-        qs, total = itq._numbered(qs + ask), total + len(ask)
-    except Exception as e:                       # noqa: BLE001 -- the questions page without them
-        log_case_event(case_id, "Questions · data requests left out", "warning", f"{type(e).__name__}: {e}"[:200])
-    if not qs:
-        # An empty page was sent to the organisation ("0 question(s)", QA 2026-12-20, on
-        # a case with no findings): refuse, so the analyst hears it instead.
-        raise ValueError("nothing to ask the organisation in this case yet: no open questions and "
-                         "no logs to request")
-    from . import llm_sim
-    if refine if refine is not None else bool(llm_sim._use_real() or llm_sim._llm_available()):
-        qs = itq.refine_with_model(qs, lang, _masked_model_call(case_id, d, g))
+    qs = questionnaire.generate(case_id, d, g, lang)
+    total = len(qs)
     # The evidence pictures of each question's rows, embedded (the page fetches nothing).
     try:
         from . import case_files as _cfiles
@@ -3727,6 +3704,9 @@ def it_questions_export(case_id, lang=None, refine=None) -> tuple:
         logo = ""
     page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=total, language=lang, logo=logo,
                                 product_version=case_bundle.display_version(), exported_by=_actor())
+    # Authoritative metadata for written answers. Returned HTML is editable.
+    rec["ai_questions"] = [{"id": q["id"], "question": q["question"],
+                            "finding_ids": q["finding_ids"], "kind": "text"} for q in qs]
     _mutate_list_field(case_id, "it_question_exports", lambda cur: ([*(cur or []), rec])[-20:])
     log_case_event(case_id, f"Questions for the organisation · {len(qs)} question(s) exported "
                    f"({'Hebrew' if lang == 'he' else 'English'})", "info", f"export {rec['export_id']}")
@@ -3865,6 +3845,8 @@ def _masked_model_call(case_id, d, g):
     from . import investigate, llm_sim
     mask = investigate._mask_for_case(d, g, case_id)
 
+    if (d.get("masking") or {}).get("enabled") and mask is None:
+        raise ValueError("Case masking is unavailable. No data was sent.")
     # Generated prose carries names in plain words ("Ask pbeesly whether..."): masked
     # strictly, like the chat's own text (review 2026-12-20). The reply comes back in
     # the model's space; the caller parses it first and unmasks each string (call.unmask).
@@ -3891,6 +3873,8 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
                 if isinstance(x, dict) and x.get("export_id") == str(meta.get("export_id"))), None)
     if rec is None:
         raise ValueError("this questions page was not exported from this case")
+    if rec.get("ai_questions"):
+        meta["questions"] = rec["ai_questions"]
     current = {f.id: f.watermark() for f in view_graph(case_id, d).findings}
     p = itq.plan(meta, d, case_id, allowed=set(rec.get("finding_ids") or []), current=current,
                  kinds=rec.get("kinds"))
@@ -3925,7 +3909,9 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
     out["notes"] = len(p.get("notes") or [])
     if apply and p.get("notes"):
         from . import intake
-        intake.save_org_answers(case_id, p["notes"], who)
+        saved = intake.save_org_answers(case_id, p["notes"], who)
+        if isinstance(saved, dict) and saved.get("error"):
+            raise ValueError(saved["error"])
     if apply:
         out.update(_apply_org_answers(case_id, meta, p, who))
         out["kept_file"] = _keep_answered_page(case_id, page, meta, who)

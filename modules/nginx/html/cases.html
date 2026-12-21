@@ -381,7 +381,7 @@
   .pilotDialog .step,.interview .step{color:#91bfec;font-size:12px}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-<script src="js/pilot.js?v=2"></script>
+<script src="js/pilot.js?v=3"></script>
 <script src="js/active-case.js?v=23"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
 <script src="js/access.js?v=4"></script>
@@ -3183,10 +3183,9 @@ function qDownload(ev, href){
   if(_qBusy){ toast('The questionnaire is still being prepared…'); return false; }
   const target=$('#pilotExport'), foot=ev?.target?.closest('dialog')?.querySelector('footer');
   const tell=message=>{if(target) target.textContent=message;if(foot) foot.textContent=message;};
-  _qBusy=true; tell('Preparing questionnaire… You can keep working.');
+  _qBusy=true; tell('AI is reviewing the case for unanswered questions. You can keep working.');
   const link=new URL(href,location.href);
-  if(!link.searchParams.has('refine')) link.searchParams.set('refine','0');
-  fetch(link.href).then(r=>{ if(!r.ok) return r.json().catch(()=>({})).then(d=>{ throw new Error(d.error||('HTTP '+r.status)); });
+  fetch(link.href,{method:'POST'}).then(r=>{ if(!r.ok) return r.json().catch(()=>({})).then(d=>{ throw new Error(d.error||('HTTP '+r.status)); });
       const cd=r.headers.get('Content-Disposition')||'', m=/filename="([^"]+)"/.exec(cd);
       return r.blob().then(b=>({b, name:(m&&m[1])||'questions-for-the-organisation.html'})); })
     .then(({b,name})=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=name;

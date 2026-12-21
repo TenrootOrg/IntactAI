@@ -32,6 +32,12 @@ app = Flask(__name__)
 app.secret_key = "t"
 app.register_blueprint(case_bp)
 c = app.test_client()
+from services import users
+users.ensure_table()
+uid = users.create("dana", "unused", users.ADMIN, "test", False)
+with c.session_transaction() as sess:
+    sess["uid"] = uid
+    sess["user"] = "dana"
 
 # --- a case and its graph ------------------------------------------------------
 r = c.post("/api/cases", json={"name": "route test"})
@@ -217,8 +223,15 @@ try:
                                      kind="single"))
     oq = c.get(f"/api/cases/{cid}/org_questions").get_json()
     check("questions for the organisation answer", isinstance(oq.get("questions"), list), oq)
+    def questionnaire(case, lang):
+        answer = json.dumps([dict(question="Who approved the work?", why="Determine ownership",
+                                  who="IT", refs=[1])])
+        with mock.patch.object(llm_sim, "_llm_available", return_value=True), mock.patch.object(
+                llm_sim, "_real_llm", return_value=answer):
+            return c.post(f"/api/cases/{case}/timeline/questions?lang={lang}")
+
     for lang in ("en", "he"):
-        r = c.get(f"/api/cases/{cid}/timeline/questions?lang={lang}&refine=0")
+        r = questionnaire(cid, lang)
         page = r.get_data(as_text=True)
         check(f"questionnaire page ({lang})", r.status_code == 200 and ("dir=\"rtl\"" in page) == (lang == "he"),
               (r.status_code, page[:200]))
@@ -226,13 +239,13 @@ try:
     # a case with nothing to ask gets no empty page (QA: "0 question(s)" sent on Default)
     empty = c.post("/api/cases", json={"name": "nothing to ask"}).get_json()
     eid = empty.get("case_id") or empty.get("id")
-    r = c.get(f"/api/cases/{eid}/timeline/questions?lang=en&refine=0")
+    r = questionnaire(eid, "en")
     check("no questionnaire for a case with nothing to ask", r.status_code == 409 and "nothing to ask" in
           (r.get_json() or {}).get("error", ""), (r.status_code, r.get_data(as_text=True)[:200]))
 
     # the answered page comes back through the chat and through External data
     import re as _re
-    page = c.get(f"/api/cases/{cid}/timeline/questions?lang=en&refine=0").get_data(as_text=True)
+    page = questionnaire(cid, "en").get_data(as_text=True)
     check("page titled for the organisation", "Questions for the organisation" in page, page[:300])
     m = _re.search(r'(<script type="application/json" id="intact-answers">)(.*?)(</script>)', page, _re.S)
     meta = json.loads(m.group(2))
