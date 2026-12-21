@@ -50,6 +50,13 @@ _NETCALL = re.compile(r"(?i)https?://|ftp://|/dev/tcp/|\bcurl\b|\bwget\b|\bnc\b|
 _SUID_SHELL = re.compile(r"^(?:bash|sh|dash|zsh|ksh|python[0-9.]*|perl|ruby|find|vim?|env|awk|nmap"
                          r"|less|more|cp|tar)$")
 
+# File capabilities that actually grant a path to root (GTFOBins-exploitable). The network
+# caps (cap_net_raw on ping, cap_net_bind_service on a web server, cap_net_admin) are routinely
+# legitimate and are NOT in this set, so they do not raise a privesc finding.
+_PRIVESC_CAPS = ("cap_setuid", "cap_setgid", "cap_dac_override", "cap_dac_read_search",
+                 "cap_sys_admin", "cap_sys_ptrace", "cap_sys_module", "cap_chown", "cap_fowner",
+                 "cap_fsetid", "cap_sys_rawio", "cap_mknod", "cap_linux_immutable", "cap_sys_boot")
+
 # "." and "-" are how a log writes "this machine" (.\user1 on two hosts is two local
 # accounts, not one global one); NT SERVICE / IIS APPPOOL / NT VIRTUAL MACHINE are
 # per-host virtual accounts.
@@ -1701,11 +1708,18 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                 elif ab == "linux.sys.getcap":
                     path = str(F.get(r, "OSPath", *F.PATH, default="?"))
                     cap = F.get(r, "Capabilities", "Cap", "Caps", default="")
+                    # Not every file capability is a privesc vector. cap_net_raw (ping/traceroute),
+                    # cap_net_bind_service (web servers) and the other network caps are routinely
+                    # legitimate -- a benign dev box with ping tripped this (2026-12-21). Flag only
+                    # the capabilities that actually grant a path to root (GTFOBins); surface the
+                    # rest low so they are visible but do not raise a privesc finding.
+                    danger = any(c in str(cap).lower() for c in _PRIVESC_CAPS)
                     eid = keys.event_key(asset, f"cap:{cap}", f"{path}")
                     ents.append(_ent(eid, "event", f"capability {str(cap)[:30]}: {path[:40]}", asset,
-                                     run_id, loc, anomaly=45, first=ts, artifact=artifact,
-                                     flags=["detection", "privilege_escalation", "linux"],
-                                     title="File capability (privesc vector)", path=path, capability=str(cap)))
+                                     run_id, loc, anomaly=45 if danger else 8, first=ts, artifact=artifact,
+                                     flags=(["detection", "privilege_escalation", "linux"] if danger else ["linux"]),
+                                     title="File capability (privesc vector)" if danger else None,
+                                     path=path, capability=str(cap)))
 
                 elif ab == "linux.detection.memfd":
                     pid = F.get(r, *F.PID)

@@ -134,6 +134,23 @@ class SystemdService(unittest.TestCase):
         self.assertIn("systemd service", titles(g).lower())
 
 
+class FileCapability(unittest.TestCase):
+    def test_cap_setuid_is_flagged_as_privesc(self):
+        g = fuse({"Linux.Sys.Getcap": [{"OSPath": "/usr/local/bin/.syscache", "Capabilities": "cap_setuid=ep",
+                                        "Hostname": "lnx-01", "ClientId": "C.aaa"}]})
+        self.assertIn("file capability (privesc vector)", titles(g).lower())
+
+    def test_cap_net_raw_on_ping_is_not(self):
+        g = fuse({"Linux.Sys.Getcap": [{"OSPath": "/usr/bin/ping", "Capabilities": "cap_net_raw=ep",
+                                        "Hostname": "lnx-01", "ClientId": "C.aaa"}]})
+        self.assertNotIn("privesc vector", titles(g).lower())
+
+    def test_cap_net_bind_service_is_not(self):
+        g = fuse({"Linux.Sys.Getcap": [{"OSPath": "/usr/bin/python3.12", "Capabilities": "cap_net_bind_service=ep",
+                                        "Hostname": "lnx-01", "ClientId": "C.aaa"}]})
+        self.assertNotIn("privesc vector", titles(g).lower())
+
+
 class RootKey(unittest.TestCase):
     def test_a_root_key_with_a_non_standard_comment_is_a_lead(self):
         g = fuse({"Linux.Ssh.AuthorizedKeys": [{"OSPath": "/root/.ssh/authorized_keys", "comment": "mail",
