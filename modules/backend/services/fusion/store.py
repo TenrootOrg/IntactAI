@@ -3789,69 +3789,6 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
     return page, f"{name}-questions-for-the-organisation.html"
 
 
-def case_overview(case_id) -> dict:
-    """Where the case stands, in one read (the Overview tab): what the evidence says so far,
-    the scope, what waits for the analyst, what waits for the organisation, what is running,
-    the lead agent's latest findings and the next step. Built from what the case holds; no
-    model call. The spine the analyst rebuilt from the chat, the Log and six tabs (2026-12-21)."""
-    from collections import Counter
-    from . import autopilot, render
-    d = get_case(case_id) or {}
-    if not d:
-        return {"error": "case not found"}
-    g = view_graph(case_id, d)
-    sp = case_stories(case_id, d) or {}
-    stories = [{"n": st.get("n"), "strength": st.get("strength"), "confidence": st.get("confidence"),
-                "hosts": [h for h in (st.get("hosts") or []) if not str(h).startswith("+")][:8],
-                "accounts": sorted({a for x in st.get("steps") or [] for a in x.get("accounts") or []})[:6],
-                "tactics": (st.get("tactics") or [])[:6], "start": st.get("start"), "end": st.get("end"),
-                "steps": len(st.get("steps") or [])} for st in (sp.get("stories") or [])[:3]]
-    hosts = {e.id: e for e in g.entities.values() if e.type == "asset"}
-    status = host_statuses(d)
-    by_status = Counter(status.get(a) for a in hosts if status.get(a))
-    named = lambda s: sorted(render._host_label(g, a) for a in hosts if status.get(a) == s)[:12]   # noqa: E731
-    accts = sorted({str(a).rsplit(":", 1)[-1] for r in d.get("identity_verdicts") or []
-                    if r.get("verdict") == "compromised" for a in r.get("accounts") or []})
-    pending = [a for a in d.get("case_actions") or [] if isinstance(a, dict) and a.get("status") == "pending"]
-    exports = [x for x in d.get("it_question_exports") or [] if isinstance(x, dict)]
-    last = exports[-1] if exports else None
-    runs = []
-    for rid in list(_members_for_case(case_id, d))[-40:]:
-        r = _ws().get_automation_run(rid, with_logs=False) or {}
-        if r.get("status") in ("running", "pending", "queued"):
-            runs.append({"name": str(r.get("name") or rid)[:120], "status": r.get("status")})
-    ap = d.get("autopilot_runs") or []
-    found = next((r for r in reversed(ap) if str(r.get("answer") or "").strip()), None)
-    # the next step: the first thing that waits on someone, naming the Overview's own buttons
-    # ("Review them", "Prepare questions") -- QA 2026-12-21
-    top_hosts = set(stories[0]["hosts"]) if stories else set()
-    open_story = [a for a in hosts if render._host_label(g, a) in top_hosts and not status.get(a)]
-    if pending:
-        nxt = f"Approve or reject the {len(pending)} suggested change(s): Review them."
-    elif last and last.get("later") and not last.get("answered"):
-        nxt = (f"Waiting for the organisation's reply to round {last.get('round') or 1}. "
-               "Drop it in the Chat when it arrives (the page or an e-mail).")
-    elif open_story:
-        nxt = (f"Confirm the {len(open_story)} computer(s) in the attack story: Prepare questions for the "
-               "organisation, or ask in the Chat.")
-    elif not d.get("report_md"):
-        nxt = "Write the report: Analysis → Regenerate report."
-    else:
-        nxt = "Nothing waits on you. Autopilot keeps reviewing the case as data lands."
-    return {"case_id": case_id, "name": d.get("name"), "mode": d.get("case_mode"), "status": d.get("case_status") or "open",
-            "stories": stories, "findings": len(g.findings),
-            "scope": {"hosts": len(hosts), "compromised": by_status.get("compromised", 0) + by_status.get("isolated", 0),
-                      "clean": by_status.get("clean", 0), "not_reviewed": len(hosts) - sum(by_status.values()),
-                      "compromised_hosts": named("compromised") + named("isolated"), "accounts_compromised": accts},
-            "waiting_for_you": {"count": len(pending), "cards": [str(a.get("title") or "")[:140] for a in pending[:6]]},
-            "organisation": ({"round": last.get("round"), "sent": last.get("exported_at"), "by": last.get("by"),
-                              "questions": last.get("questions"), "later": last.get("later"),
-                              "for_analyst": (last.get("for_analyst") or [])[:8]} if last else None),
-            "running": runs, "autopilot": {"enabled": autopilot.enabled(d), "running": autopilot.running(case_id)},
-            "findings_text": ({"at": found.get("finished_at"), "text": str(found.get("answer"))[:1500]} if found else None),
-            "next_step": nxt}
-
-
 def _rule_questions(case_id, d, g, lang) -> list:
     """The questionnaire with no model: the open story steps, critical and high rows, the
     proposals only the organisation can confirm and the unexplained accounts (it_questions),
@@ -4374,7 +4311,6 @@ def _filter_graph_by_hosts(g, excluded_labels) -> FusionGraph:
             gv.relationships.append(r)
     gv.rebuild_indexes()
     return gv
-
 
 
 # ── Scopes: one fused case, many saved windows ───────────────────────────────
@@ -6719,7 +6655,6 @@ def _apply_identity_links(g, d, log=None) -> None:
     except Exception as e:  # noqa: BLE001 — optional feature, never break a fuse
         if log:
             log(f"Identity correlation skipped: {e}", "warning")
-
 
 
 

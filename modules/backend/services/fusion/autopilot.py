@@ -562,6 +562,39 @@ def start(case_id, user=USER, force=False) -> threading.Thread:
     return t
 
 
+def after_analysis(case_id) -> None:
+    """There is (new) analysis to work: an automatic fuse, a Refusion, a first open. Autopilot
+    works it (an enabled case), and the organisation's questions are offered (on or off)."""
+    st = _store()
+    for what, step in (("Autopilot not started", lambda: enabled(st.get_case(case_id) or {}) and start(case_id)),
+                       ("Questions for the organisation not offered", lambda: offer_questions(case_id))):
+        try:
+            step()
+        except Exception as e:                           # noqa: BLE001 -- never fails its caller
+            try:
+                st.log_case_event(case_id, what, "warning", f"{type(e).__name__}: {e}"[:200])
+            except Exception:                            # noqa: BLE001
+                print(f"[AUTOPILOT] {case_id}: {what}: {e}", flush=True)
+
+
+_FIRST = set()                                           # cases given their first pass by this process
+
+
+def first_pass(case_id, d) -> bool:
+    """A case autopilot never worked gets its pass when it is opened. Autopilot only ran after
+    new collection data landed, so an imported case, one made before it was always on, or one
+    only ever fused by hand sat untouched: KESTREL, 2026-12-21, "I still don't see anything"."""
+    if (d.get("autopilot_runs") or not enabled(d)
+            or not ((d.get("graph_counts") or {}).get("entities") or d.get("fusion_graph"))):
+        return False
+    with _RUN_LOCK:
+        if case_id in _FIRST or case_id in _RUNNING:
+            return False
+        _FIRST.add(case_id)
+    threading.Thread(target=after_analysis, args=(case_id,), daemon=True, name=f"autopilot-first-{case_id}").start()
+    return True
+
+
 # --- the questions for the organisation, offered after an analysis ------------------
 
 def _story_keys(stories) -> list:

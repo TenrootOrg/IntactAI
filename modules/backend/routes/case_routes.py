@@ -633,6 +633,11 @@ def get_case(case_id):
     #   report_stale -> new runs not in the report/chat -> Rescan (LLM)
     data_stale = store.stale_member_runs(case_id, d)
     report_stale = store.report_behind_runs(case_id, d)   # per scope, not per run
+    try:                                       # a case autopilot never worked gets its pass now
+        from services.fusion import autopilot as _ap
+        _ap.first_pass(case_id, d)
+    except Exception as e:                     # noqa: BLE001 -- opening a case never fails on it
+        print(f"[AUTOPILOT] first pass on {case_id}: {type(e).__name__}: {e}", flush=True)
     return jsonify({"case_id": case_id, "name": d.get("name"),
                     # several analysts at once: who is asking, what changed last
                     # and by whom, who else has the case open (the page polls this)
@@ -1368,13 +1373,6 @@ def org_questions(case_id):
                     "total": getattr(itq.org_questions, "total", len(qs))})
 
 
-@case_bp.route("/api/cases/<case_id>/overview", methods=["GET"])
-def case_overview(case_id):
-    """Where the case stands (store.case_overview): the Overview tab."""
-    res = store.case_overview(case_id)
-    return jsonify(res), (404 if res.get("error") else 200)
-
-
 @case_bp.route("/api/cases/<case_id>/autopilot", methods=["GET"])
 def autopilot_status(case_id):
     """Autopilot (services/fusion/autopilot.py): on/off, its runs, and what waits for a person."""
@@ -1752,6 +1750,12 @@ def quick_case():
         "report_md": store.get_case(cid).get("report_md", "")})
 
 
+def _after_analysis(case_id):
+    """A Refusion by hand rebuilt the case: autopilot works it again, as after new data."""
+    from services.fusion import autopilot
+    autopilot.after_analysis(case_id)
+
+
 @case_bp.route("/api/cases/<case_id>/fuse", methods=["POST"])
 def fuse(case_id):
     if not store.get_case(case_id):            # as every sibling route: nothing is attempted
@@ -1759,6 +1763,7 @@ def fuse(case_id):
     logs = []
     g = store.fuse_case(case_id, log=lambda m, l="info": logs.append((l, m)),
                         trigger=store.TRIGGER_API_FUSE)
+    _after_analysis(case_id)
     return jsonify({"case_id": case_id, "status": "fused",
                     "entities": len(g.entities), "relationships": len(g.relationships),
                     "findings": len(g.findings),
@@ -1802,6 +1807,7 @@ def rescan(case_id):
         def _run():
             try:
                 store.rescan(case_id, cfg, trigger=trig)
+                _after_analysis(case_id)
             except ValueError as e:
                 if stamp:
                     store.release_edit(case_id, "config", stamp)
@@ -1821,6 +1827,7 @@ def rescan(case_id):
         if stamp:
             store.release_edit(case_id, "config", stamp)
         return jsonify({"error": str(e)}), 400
+    _after_analysis(case_id)
     return jsonify({"case_id": case_id, "status": "rescanned", **res,
                     **({"version": stamp["v"]} if stamp else {})})
 

@@ -276,11 +276,8 @@ try:
     check("offline: a No is a true-positive verdict", r0.status_code == 200
           and all(vs0.get(f) == "true_positive" for f in q0["finding_ids"]), (r0.status_code, r0.get_data(as_text=True)[:300]))
 
-    # the Overview tab: where the case stands, in one read (2026-12-21)
-    ov = c.get(f"/api/cases/{cid}/overview")
-    ovj = ov.get_json() or {}
-    check("overview answers", ov.status_code == 200 and ovj.get("next_step") and "scope" in ovj
-          and "waiting_for_you" in ovj, (ov.status_code, str(ovj)[:300]))
+    # the Overview tab was removed again (2026-12-21): its route is gone
+    check("no overview route", c.get(f"/api/cases/{cid}/overview").status_code == 404)
 
     # a file over 100 MB comes to the chat in chunks first, then by upload_id, and is read like any
     # chat file (here an e-mail: notes); the finished upload is moved in, not left behind

@@ -31,7 +31,7 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
 (async()=>{
   await tick();
   assert.ok($('#chatwrap'));
-  assert.equal(w.document.querySelectorAll('.tab').length,10);       // + Overview (2026-12-21)
+  assert.equal(w.document.querySelectorAll('.tab').length,9);        // the Overview went again (2026-12-21)
   assert.ok($('#msgs').textContent.includes('Tell me what happened'));
   assert.equal($('#chattabs'),null);
   const file=new w.File(['example'],'screenshot.png',{type:'image/png'});

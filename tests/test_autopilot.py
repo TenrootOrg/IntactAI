@@ -242,6 +242,37 @@ class Run(Base):
             self.assertIsNone(autopilot.budget_near("c1"))
 
 
+class FirstPass(Base):
+    """A case autopilot never worked (imported, or only fused by hand) gets its pass when
+    opened, once (KESTREL, 2026-12-21: autopilot had never run on it)."""
+    def setUp(self):
+        super().setUp()
+        autopilot._FIRST.clear()
+        p = mock.patch.object(autopilot, "after_analysis")
+        self.after = p.start()
+        self.addCleanup(p.stop)
+
+    def _wait(self):
+        for t in __import__("threading").enumerate():
+            if t.name.startswith("autopilot-first-"):
+                t.join(5)
+
+    def test_once_for_a_never_worked_case(self):
+        d = {"graph_counts": {"entities": 5}}
+        self.assertTrue(autopilot.first_pass("c9", d))
+        self.assertFalse(autopilot.first_pass("c9", d))              # the page polls: once only
+        self._wait()
+        self.after.assert_called_once_with("c9")
+
+    def test_not_when_worked_off_or_empty(self):
+        self.assertFalse(autopilot.first_pass("c1", {"graph_counts": {"entities": 5}, "autopilot_runs": [{}]}))
+        self.assertFalse(autopilot.first_pass("c2", {"graph_counts": {"entities": 5}, "autopilot": {"enabled": False}}))
+        self.assertFalse(autopilot.first_pass("c3", {}))             # nothing analysed yet
+        self.assertFalse(autopilot.first_pass("c4", {"graph_counts": {"entities": 5}, "is_default": True}))
+        self._wait()
+        self.after.assert_not_called()
+
+
 class Inbox(Base):
     def test_waiting_and_inbox(self):
         self.st.d["case_mode"] = "threat_hunting"
