@@ -232,6 +232,25 @@ ARTIFACT_TIME_PARAMS = {
     "Linux.Forensics.Journal": {"date_after": "DateAfter", "date_before": "DateBefore"},
 }
 
+# Static (non-time) parameter defaults that WIDEN an artifact's own globs for every
+# collection, because the stock defaults miss where attackers hide (raw-collection
+# test, 2026-12-21: a root ssh backdoor key, a SUID backdoor and a cron-run implant in
+# /var/tmp were all invisible to agentic_linux_triage). Each reuses the existing
+# artifact and its existing fusion mapper -- only the glob is wider. Scoped to system,
+# writable and temp dirs; never a filesystem-wide walk. The operator's own
+# settings['artifact_params'] still wins over these.
+ARTIFACT_DEFAULT_PARAMS = {
+    # root's keys, not just /home/*: a backdoor key in /root/.ssh was missed.
+    "Linux.Ssh.AuthorizedKeys": {"sshKeyFilesGlob": "/{root,home/*}/.ssh/authorized_keys*"},
+    # SUID binaries in writable/temp dirs, not just /usr: a setuid-root bash in /var/tmp was missed.
+    "Linux.Sys.SUID": {"GlobExpression": "/{usr,opt,root,var/tmp,tmp,dev/shm,var/local}/**"},
+    # read the body of scripts cron runs wherever they live: the cron LINE was captured but
+    # the implant body in /var/tmp (with its C2 address) was not. Shallow depth, so no deep walk.
+    "Linux.Sys.Crontab": {"cronTabScripts": "/etc/cron.daily/*,/etc/cron.hourly/*,/etc/cron.monthly/*,"
+                          "/etc/cron.weekly/*,/usr/local/bin/*.sh,/opt/*/*.sh,/var/tmp/*,/var/tmp/.*/*,"
+                          "/tmp/*,/tmp/.*/*,/dev/shm/*,/dev/shm/.*/*"},
+}
+
 # The start/end/"last N days" parameter names Velociraptor artifacts use: all 855
 # definitions on the box were read for them (2026-12-02); 94 take a start date,
 # under eleven different names. Read per artifact from its own definition, so an
@@ -391,6 +410,9 @@ def build_artifact_spec(artifacts, settings=None):
                 params[spec['date_before']] = end_iso
             if 'rule_level' in spec and min_sev in _SEV_TO_RULELEVEL:
                 params[spec['rule_level']] = _SEV_TO_RULELEVEL[min_sev]
+        base = ARTIFACT_DEFAULT_PARAMS.get(artifact)
+        if isinstance(base, dict):
+            params.update(base)                              # widen the stock glob for every collection
         extra = overrides.get(artifact) if isinstance(overrides.get(artifact), dict) else {}
         params.update(extra)                                 # operator escape-hatch wins
         # Names go into the VQL unquoted (values are escaped): a request can
