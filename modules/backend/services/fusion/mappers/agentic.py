@@ -30,6 +30,17 @@ _EV_DETAILS_CAP = 2000
 
 # GTFOBins-style binaries that hand out a root shell when SUID. The stock SUID set
 # (sudo, passwd, su, mount, ping) is not here, so a clean box never matches.
+# Hands-on enumeration commands in a user's shell history. A CLUSTER of these (>=3 distinct) is
+# a recon burst -- an admin's own history is package/service/log commands, not this set (raw
+# test, 2026-12-21: the deploy account ran id/uname/cat passwd/ps/ss/sudo-probe).
+_RECON = re.compile(r"(?i)^\s*(?:sudo\s+-[ln]\b|id\b|whoami\b|uname\b|hostname\b|w\b|last(?:log)?\b"
+                    r"|getent\s+passwd|cat\s+/etc/(?:passwd|shadow|sudoers)|ps\s+(?:aux|-ef|-aux)"
+                    r"|ss\s+-|netstat\b|arp\b|ip\s+a\b|ifconfig\b|find\s+/.*-perm|crontab\s+-l"
+                    r"|ls\s+-la?\s+/root|cat\s+/root/)")
+# A cron/script beacon REACHES OUT: an external address alone is not enough (a backup command
+# names "etc.tgz", which looks like a domain). Require a network-fetch verb (2026-12-21).
+_NETCALL = re.compile(r"(?i)https?://|ftp://|/dev/tcp/|\bcurl\b|\bwget\b|\bnc\b|\bncat\b|\bsocat\b"
+                      r"|invoke-webrequest|\bInvoke-RestMethod\b")
 _SUID_SHELL = re.compile(r"^(?:bash|sh|dash|zsh|ksh|python[0-9.]*|perl|ruby|find|vim?|env|awk|nmap"
                          r"|less|more|cp|tar)$")
 
@@ -819,6 +830,7 @@ SUPPORTED_ARTIFACTS = frozenset({
     "linux.sys.crontab",
     "linux.ssh.authorizedkeys",
     "linux.sys.suid",
+    "linux.sys.bashhistory",   # mapped for the recon-burst detector only (no entity per line)
     "linux.sys.getcap",
     "linux.syslog.sshlogin",
     "linux.users.rootusers",
@@ -1197,6 +1209,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
     net_rows: list = []     # (asset, pid, ioc id, state, local port, ts): linked after the loop
     net_listen: dict = {}   # (asset, pid) -> "addr:port" that process LISTENs on
     pipe_rows: list = []    # (asset, pid, pipe event id, ts): linked after the loop
+    recon_cmds: dict = {}   # (asset, user) -> {recon command, ...}: a burst is a finding (below)
 
     for artifact, rows in (collected_data or {}).items():
         an = artifact.lower()
@@ -1525,13 +1538,12 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     # address is a beacon: the cron LINE never held the C2, its body in /var/tmp
                     # did (raw-collection test 2026-12-21). classify_indicator drops private and
                     # benign-update addresses, so the collection server and apt mirrors do not fire.
-                    staging = bool(re.search(r"^/(?:var/)?tmp/|^/dev/shm/|^/home/", str(cpath or "")))
                     ext = []
                     for tok in set(re.findall(r"[A-Za-z0-9][A-Za-z0-9.\-]{3,}", (cmd + " " + content)[:4000])):
                         k = keys.classify_indicator(tok)
                         if k in ("ip", "domain"):
                             ext.append((k, tok))
-                    c2 = bool(ext) and (staging or any(tok in cmd for _k, tok in ext))
+                    c2 = bool(ext) and bool(_NETCALL.search(cmd + " " + content))
                     eid = keys.event_key(asset, f"cron:{(cmd or content)[:50]}", f"{cpath}:{cu}")
                     ents.append(_ent(eid, "event", f"cron: {(cmd or content)[:55]}", asset, run_id, loc,
                                      anomaly=65 if c2 else 60 if sev else 4, first=ts, artifact=artifact,
@@ -1548,6 +1560,14 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             ents.append(_ent(iid, "ioc", tok, asset, run_id, loc, anomaly=20,
                                              ioc_kind=k, first=ts, artifact=artifact))
                             rels.append(Relationship(eid, iid, "connected", sources=[MODULE], ts=ts))
+
+                elif ab == "linux.sys.bashhistory":
+                    line = str(F.get(r, "Line", "Command", default="") or "")
+                    hp = str(F.get(r, "OSPath", default="") or "")
+                    m = re.search(r"/(?:home/([^/]+)|(root))/", hp)
+                    huser = (m.group(1) or m.group(2)) if m else None
+                    if huser and _RECON.match(line):
+                        recon_cmds.setdefault((asset, huser), set()).add(line.strip()[:60])
 
                 elif ab == "linux.sys.services":
                     name = F.get(r, "Name", "Id", "OSPath", default=artifact)
@@ -1646,14 +1666,23 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     comment = F.get(r, "comment", default=None)
                     has_cmd = bool(opts and any("command=" in str(o)
                                                 for o in (opts if isinstance(opts, (list, tuple)) else [opts])))
+                    # a key granting ROOT login whose comment is not the usual user@host is a lead:
+                    # the one field that tells a planted backdoor key from a provisioned one (raw
+                    # test, 2026-12-21: /root/.ssh with comment "mail"). Legit root keys exist, so
+                    # it is medium, not a verdict.
+                    odd_root = (not has_cmd) and "/root/.ssh/" in str(path or "") and "@" not in str(comment or "")
                     # a forced-command key is the same backdoor SSHKeyFileCmd flags — share its
                     # event id (per file) so they dedup to one finding; benign keys keep their own.
-                    eid = keys.event_key(asset, "ssh_authkey_backdoor" if has_cmd else f"authkey:{comment or kt}", f"{path}")
+                    eid = keys.event_key(asset, "ssh_authkey_backdoor" if has_cmd
+                                         else "sshkey_root_odd" if odd_root else f"authkey:{comment or kt}", f"{path}")
                     ents.append(_ent(eid, "event", f"SSH authorized_key: {str(comment or kt)[:40]}", asset,
-                                     run_id, loc, anomaly=65 if has_cmd else 6, first=ts, artifact=artifact,
-                                     flags=(["detection", "persistence", "ssh", "linux"] if has_cmd
+                                     run_id, loc, anomaly=65 if has_cmd else 50 if odd_root else 6,
+                                     first=ts, artifact=artifact,
+                                     flags=(["detection", "persistence", "ssh", "linux"] if has_cmd or odd_root
                                             else ["ssh", "linux"]),
-                                     title="SSH authorized_keys forced-command backdoor" if has_cmd else None,
+                                     title=("SSH authorized_keys forced-command backdoor" if has_cmd
+                                            else "Unusual SSH key granting root login" if odd_root else None),
+                                     mitre=["T1098.004"] if odd_root else None,
                                      path=str(path) if path else None, keytype=str(kt) if kt else None,
                                      comment=str(comment) if comment else None))
 
@@ -2604,6 +2633,20 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
         except Exception as _x:                       # noqa: BLE001 -- one bad item, not the run
             map_skip("Hayabusa/Sigma rule episodes", _x)
             continue
+
+    # ---- recon burst: a user whose history clusters enumeration commands (T1082/T1087) ----
+    for (asset, huser), cmds in recon_cmds.items():
+        if len(cmds) < 3:
+            continue
+        aeid, _d, _u = _account_eid(asset, None, huser)
+        eid = keys.event_key(asset, "recon_burst", huser)
+        ents.append(_ent(eid, "event", f"recon by {huser}: {', '.join(sorted(cmds))[:70]}", asset,
+                         run_id, f"Linux.Sys.BashHistory/{huser}", anomaly=50, first=None,
+                         artifact="Linux.Sys.BashHistory", flags=["detection", "discovery", "linux"],
+                         title=f"Host enumeration in {huser} shell history",
+                         mitre=["T1082", "T1087"], user=huser, commands=sorted(cmds)[:12]))
+        if aeid:
+            rels.append(Relationship(aeid, eid, "event_about", sources=[MODULE]))
 
     # ---- spawned edges (ppid) across the processes we created -----------
     for artifact, rows in (collected_data or {}).items():
