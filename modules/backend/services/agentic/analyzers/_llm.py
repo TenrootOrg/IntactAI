@@ -152,6 +152,22 @@ def _case_log(run_id, action, status="info", detail=""):
 # gateway that happens to implement the same wire format, which is why LiteLLM,
 # vLLM and LM Studio need no adapter of their own — they are URLs, not
 # integrations.
+# One picture for the next model call (PNG bytes), set by fusion/image_review.describe around
+# that one call and reset after it. The subscriptions had image review; API providers
+# (OpenRouter, OpenAI, Ollama, Claude API, Gemini...) now too (2026-12-21). Each provider
+# carries it in its own message format; a model that cannot read images fails the call,
+# and the review falls back to the analyst's own note.
+IMAGE_INPUT = contextvars.ContextVar("intact_api_image", default=None)
+
+
+def _image_b64():
+    img = IMAGE_INPUT.get()
+    if not img:
+        return None
+    import base64
+    return base64.b64encode(img).decode("ascii")
+
+
 OPENAI_COMPATIBLE_BASE_URLS = {
     'openai': None,
     'openrouter': 'https://openrouter.ai/api/v1',
@@ -235,7 +251,10 @@ def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
     messages = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})
-    messages.append({"role": "user", "content": prompt})
+    b64 = _image_b64()
+    messages.append({"role": "user", "content": prompt if not b64 else [
+        {"type": "text", "text": prompt},
+        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}]})
     label = provider.replace('-', ' ').title()
     body = {"model": model, "messages": messages, "max_tokens": max_tokens}
 
@@ -949,8 +968,9 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
         genai.configure(api_key=api_key)
         gemini_model = genai.GenerativeModel(model)
         full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+        picture = IMAGE_INPUT.get()
         response = _wrap_decode_errors('Gemini', lambda: gemini_model.generate_content(
-            full_prompt,
+            [full_prompt, {"mime_type": "image/png", "data": picture}] if picture else full_prompt,
             generation_config=genai.types.GenerationConfig(
                 max_output_tokens=max_tokens,
                 temperature=0.1
@@ -1011,11 +1031,15 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
 def _anthropic_messages(label, provider, client, model, prompt, system_prompt, max_tokens,
                         run_id, price_model=None):
     """One Messages API call, for the direct Anthropic API and Amazon Bedrock alike."""
+    b64 = _image_b64()
+    content = prompt if not b64 else [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64}},
+        {"type": "text", "text": prompt}]
     response = _wrap_decode_errors(label, lambda: client.messages.create(
         model=model,
         max_tokens=max_tokens,
         system=system_prompt,
-        messages=[{"role": "user", "content": prompt}]
+        messages=[{"role": "user", "content": content}]
     ))
     # Bedrock's model is an AWS id; its cost is the Claude model's inside it.
     _record_llm_usage(run_id, provider, price_model or model, response)
@@ -1046,6 +1070,8 @@ def _call_llm_offline(prompt, system_prompt, provider_config, context_size, time
                 "model": model,
                 "prompt": full_prompt,
                 "stream": False,
+                # a multimodal model reads it; see IMAGE_INPUT
+                **({"images": [_image_b64()]} if IMAGE_INPUT.get() else {}),
                 "options": {
                     "num_ctx": context_size
                 }

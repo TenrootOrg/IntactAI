@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import types
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -114,3 +115,83 @@ class ChatPictures(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ApiProviders(unittest.TestCase):
+    """Image review through any configured model, not only the subscriptions (2026-12-21)."""
+
+    def test_any_configured_provider_when_masking_is_off(self):
+        for cfg, want in (({"online_llm": {"provider": "openrouter"}}, "openrouter"),
+                          ({"llm_mode": "offline", "offline_llm": {"provider": "ollama"}}, "ollama"),
+                          ({"online_llm": {"provider": "claude"}, "fusion_llm_mode": "simulated"}, "")):
+            with mock.patch.object(llm_sim, "_agentic_cfg", return_value=cfg), \
+                    mock.patch.object(llm_sim, "_ai_enabled", return_value=True):
+                self.assertEqual(image_review.provider({"masking": {"enabled": False}}), want, cfg)
+                self.assertEqual(image_review.provider({"masking": {"enabled": True}}), "")   # never masked away
+
+    def test_each_api_shape_carries_the_picture_once(self):
+        from services.agentic.analyzers import _llm
+        sent = {}
+
+        class Comp:
+            def create(self, **kw):
+                sent["openai"] = kw["messages"][-1]["content"]
+                return types.SimpleNamespace(choices=[types.SimpleNamespace(message=types.SimpleNamespace(content="a screen", reasoning=None), finish_reason="stop")],
+                                             usage=None, model="m")
+
+        class Client:
+            def __init__(self, **kw):
+                self.chat = types.SimpleNamespace(completions=Comp())
+        token = _llm.IMAGE_INPUT.set(b"PNGDATA")
+        try:
+            with mock.patch.dict(sys.modules, {"openai": types.SimpleNamespace(OpenAI=Client)}), \
+                    mock.patch.object(_llm, "_record_llm_usage", lambda *a, **k: None):
+                try:
+                    _llm._call_openai_compatible("openrouter", "describe", "sys", "k", "m", 100)
+                except Exception:                    # the reply parsing is not under test here
+                    pass
+            parts = sent["openai"]
+            self.assertEqual(parts[0], {"type": "text", "text": "describe"})
+            self.assertTrue(parts[1]["image_url"]["url"].startswith("data:image/png;base64,"))
+
+            class Msgs:
+                def create(self, **kw):
+                    sent["anthropic"] = kw["messages"][0]["content"]
+                    return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="ok")], stop_reason="end_turn")
+            with mock.patch.object(_llm, "_record_llm_usage", lambda *a, **k: None):
+                _llm._anthropic_messages("Claude", "claude", types.SimpleNamespace(messages=Msgs()), "m", "describe", "sys", 100, None)
+            self.assertEqual(sent["anthropic"][0]["type"], "image")
+            self.assertEqual(sent["anthropic"][1], {"type": "text", "text": "describe"})
+
+            class Resp:
+                def raise_for_status(self):
+                    pass
+
+                def json(self):
+                    return {"response": "ok"}
+            with mock.patch.object(_llm.requests, "post", lambda url, json, timeout: sent.setdefault("ollama", json) and Resp()), \
+                    mock.patch.object(_llm, "_record_llm_usage", lambda *a, **k: None):
+                _llm._call_llm_offline("describe", "sys", {"provider": "ollama", "model": "llava"}, 4096, 30)
+            self.assertEqual(len(sent["ollama"]["images"]), 1)
+        finally:
+            _llm.IMAGE_INPUT.reset(token)
+        # no picture: plain text, as before
+        sent.clear()
+        with mock.patch.dict(sys.modules, {"openai": types.SimpleNamespace(OpenAI=Client)}), \
+                mock.patch.object(_llm, "_record_llm_usage", lambda *a, **k: None):
+            try:
+                _llm._call_openai_compatible("openrouter", "describe", "sys", "k", "m", 100)
+            except Exception:
+                pass
+        self.assertEqual(sent["openai"], "describe")
+
+    def test_a_model_that_cannot_see_images_is_not_an_observation(self):
+        result = {"summary": ""}
+        with mock.patch.object(image_review, "provider", return_value="openrouter"), \
+                mock.patch.object(image_review, "_pixels", return_value=b"PNG"), \
+                mock.patch("services.fusion.case_files.path_of", return_value="/x"), \
+                mock.patch("services.fusion.store.get_case", return_value={}), \
+                mock.patch.object(llm_sim, "_real_llm", return_value="I'm sorry, I cannot see any image attached."):
+            image_review.describe("c1", [{"file_id": "f1"}], "what is this", "openrouter", result)
+        self.assertEqual(result["image_review"], "unavailable")
+        self.assertNotIn("cannot see", result["summary"])

@@ -1,4 +1,10 @@
 // Draft files stay in memory until the analyst sends this message.
+// The configured model's name for the picture checkbox.
+function _modelName(p){
+  return ({'claude-subscription':'Claude','codex-subscription':'Codex','claude':'Claude','openai':'OpenAI',
+    'openrouter':'OpenRouter','ollama':'Ollama','ollama-cloud':'Ollama Cloud','gemini':'Gemini','azure-openai':'Azure OpenAI',
+    'bedrock':'Amazon Bedrock','bedrock-openai':'Amazon Bedrock','vertex':'Vertex AI','openai-compatible':'the local model'})[p]||'the AI model';
+}
 const Pilot = (()=>{
   let modal, serial=0, timer, vision='', active='';
   const drafts=new Map();
@@ -21,7 +27,8 @@ const Pilot = (()=>{
   }
   function capability(id,name){
     if(!here(id)||active!==id) return;
-    const next=['codex-subscription','claude-subscription'].includes(name)?name:'';
+    // any configured model may be offered a picture (2026-12-21), not only the subscriptions
+    const next=typeof name==='string'?name:'';
     if(vision===next) return;
     vision=next;
     paint(id);
@@ -66,10 +73,10 @@ const Pilot = (()=>{
         if(vision && pics.length===1 && /\.(png|jpe?g|webp)$/i.test(pics[0].file.name)){
           const check=document.createElement('input');
           check.id='reviewImage';check.type='checkbox';check.style.width='auto';check.disabled=d.sending;
-          hint.append(check,` Send a copy of this image and message to ${vision.startsWith('claude')?'Claude':'Codex'} for visual analysis. Visible details will be shared.`);
+          hint.append(check,` Send a copy of this image and message to ${_modelName(vision)} for visual analysis (the model must be able to read images). Visible details will be shared.`);
         }else{
           hint.textContent=curInfo.masking?.enabled?'Image stays local. Text masking cannot redact pictures.':
-            'Image stays local. Visual review needs one PNG, JPEG or WebP and a configured subscription.';
+            'Image stays local. Visual review needs one PNG, JPEG or WebP, a configured AI model, and masking off (pictures cannot be masked).';
         }
         box.append(hint);
       }
