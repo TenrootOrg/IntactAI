@@ -31,7 +31,8 @@ def graph():
                                 ("v2", VSS, "asset:b", "2027-01-02T04:00:00Z"),
                                 ("v3", VSS, "asset:b", "2027-02-02T04:00:00Z"),      # after the export saw
                                 ("l1", LOL, "asset:a", "2027-01-01T05:00:00Z"),
-                                ("l2", LOL, "asset:c", "2027-05-15T01:35:00Z")):    # an attack step
+                                ("l2", LOL, "asset:c", "2027-05-15T01:35:00Z"),     # an attack step
+                                ("l3", LOL, "asset:c", "2027-01-03T05:00:00Z")):    # a host it was not set aside on
         g.findings.append(schema.Finding(id=fid, title=title, severity="high", confidence="medium", summary="",
                                          ts=ts, asset_ids=[aid], kind="single"))
     return g
@@ -39,6 +40,7 @@ def graph():
 
 def sp():
     rule = lambda r, rows, hosts, last: {"rule": r, "rows": rows, "hosts": hosts, "host_labels": ["WS-001", "WS-002"][:hosts],  # noqa: E731
+                                        "host_ids": ["asset:a", "asset:b"],
                                         "first": "2027-01-01T04:00:00Z", "last": last, "severity": "high",
                                         "why": ["fleet background: on 37 of 70 hosts"]}
     return {"stories": [{"n": 1, "strength": "very likely", "hosts": ["SRV-005"], "tactics": [], "start": "2027-05-15T01:35:00Z",
@@ -84,7 +86,7 @@ class Import(unittest.TestCase):
         items, answers = store.routine_items("c1", {}, self.rec, {"answers": {"q13": {"answer": "yes"}, "q14": {"answer": "yes"}}})
         self.assertEqual(answers, {VSS: "yes", LOL: "yes"})
         got = {i["finding_id"] for i in items}
-        self.assertEqual(got, {"v1", "v2", "l1"})                  # v3 came later; l2 is an attack step
+        self.assertEqual(got, {"v1", "v2", "l1"})                  # v3 came later; l2 is an attack step; l3 kept on SRV-005
         self.assertTrue(all(i["status"] == "known" for i in items))
 
     def test_decided_rows_keep_their_verdict_and_a_no_changes_no_row(self):

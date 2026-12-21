@@ -945,6 +945,9 @@ def _routine_out(graph, rr) -> list:
             why.append(f"a schedule: comes back on {r['cadence_days']} days with the same account or indicator")
         rows.append({"rule": rule, "rows": r["rows"], "hosts": len(r["hosts"]),
                      "host_labels": sorted(render._host_label(graph, a) for a in r["hosts"])[:5],
+                     # the computers where it was set aside: a Yes from the organisation closes the
+                     # rule's rows there, never a row the engine kept on another host (it_questions)
+                     "host_ids": sorted(r["hosts"]),
                      "first": r["first"], "last": r["last"], "severity": r["severity"], "why": why})
     rows.sort(key=lambda x: (-render.sev.rank(x["severity"]), -x["rows"], x["rule"]))
     return rows

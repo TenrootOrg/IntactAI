@@ -4075,7 +4075,8 @@ def routine_items(case_id, d, rec, meta) -> tuple:
     in_story = {i for st in sp.get("stories") or [] for x in st.get("steps") or [] for i in x.get("finding_ids") or []}
     verdicts = render.analyst_verdict_map(d.get("dispositions"), d.get("timeline_validations"), g)
     items = []
-    for rule, fs in itq.routine_rows(g, set(yes)).items():
+    hosts = {r["rule"]: r.get("host_ids") or [] for r in sp.get("routine_rules") or [] if r["rule"] in yes}
+    for rule, fs in itq.routine_rows(g, {r: hosts.get(r) or [] for r in yes}).items():
         last = str(yes[rule].get("last") or "").rstrip("Z")
         for f in fs:
             if f.id in in_story or render.row_verdict(f, verdicts) is not None:
