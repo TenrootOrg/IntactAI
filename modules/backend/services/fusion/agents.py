@@ -496,6 +496,8 @@ def _context_text(case_id, d):
                                       d.get("disposition_checklist") or None, reported=store._reported(case_id))
         if d.get("excluded_hosts"):
             ctx = {**(ctx or {}), "excluded_hosts": list(d["excluded_hosts"])[:50]}
+        if store.rules_behind(d):
+            ctx = {**(ctx or {}), "findings_built_by_older_rules": "These findings were built by an earlier version of the detection rules; rules fixed since may title or rate some of them differently (a claim like C2 or a critical severity may not hold today). Treat titles and severities as unverified, and say so when they matter."}
     except Exception:                                      # noqa: BLE001 -- a help, never a blocker
         return ""
     return ("ANALYST CONTEXT (the analyst's own decisions -- take them as given):\n"

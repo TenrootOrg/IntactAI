@@ -3795,7 +3795,7 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
          run_id=None, dispositions=None, validations=None, full_context=None,
          max_output_tokens=None, require_llm=False, mask=None, max_identities=None,
          excluded_hosts=None, master_prompt=None, manual_events=None, checklist=None,
-         tool_case=None, reported=None, cards_now=None) -> str:
+         tool_case=None, reported=None, cards_now=None, rules_behind="") -> str:
     """Grounded Q&A. Real path narrates the distilled graph; simulated = deterministic
     retrieval. Surfaces operator dispositions (what's been triaged as benign/IT).
     `mask` (optional DataAnonymizer) anonymizes the LLM payload the same way
@@ -3888,6 +3888,10 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
                                                also_finding_ids=[v.get("finding_id") for v in (validations or [])])
             # the analyst's triage, validations and manual events -- same as the report
             _ac = analyst_context(dispositions, validations, manual_events, graph, checklist, reported)
+            if rules_behind:
+                # the findings come from older rules (store.rules_behind): the chat stated a
+                # stale "Injected process with C2" as fact (2026-12-21)
+                _ac["findings_built_by_older_rules"] = "These findings were built by an earlier version of the detection rules; rules fixed since may title or rate some of them differently (a claim like C2 or a critical severity may not hold today). Treat titles and severities as unverified, and say so when they matter."
             if cards_now:
                 # The cards as they are NOW: the chat said "16 cards still pending" from an old
                 # message in its history after every one was applied (evaluation, 2026-12-20).

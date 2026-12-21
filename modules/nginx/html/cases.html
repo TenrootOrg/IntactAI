@@ -1498,6 +1498,7 @@ function behindNote(info){
   const kept=info.report_ai_kept;
   if(kept && kept.scope===info.active_scope && (window._md||'').trim())
     return `<div class="agnote">The last report run could not use the AI model: ${esc(kept.reason||'')} Your AI report below was kept; no offline report was written over it. Fix that, then click <b>Regenerate report</b>.</div>`;
+  if(info.rules_behind) return rulesNote(info);
   if(info.refusion_needed)
     return `<div class="agnote">Some saved settings (time window, severity, hosts or modules) are not applied yet. Go to <b>Configuration</b> and click <b>Refusion</b> to apply them.</div>`;
   // The report was written by an EARLIER version of the analysis: what counts as a
@@ -3306,6 +3307,15 @@ function renderIdentities(id){
     _idRender(id);
   }).catch(_=>{ if(tabIsStill('identities')) $('#tabc').innerHTML='<p style="color:#f85149">could not load identities</p>'; });
 }
+// The case's FINDINGS were built by other (older) rules than today's: titles and ratings
+// may have changed since (KESTREL, 2026-12-21: "Injected process with C2" from a rule fixed
+// two weeks later). Said on the Analysis and Overview tabs; the AI reads the same findings.
+function rulesNote(info){
+  if(!info||!info.rules_behind) return '';
+  return info.rules_behind==='frozen'
+    ? `<div class="agnote">These findings were built by an earlier version of the detection rules, and this case cannot be rebuilt: it holds the fused graph only, without its collected data. Titles and ratings may differ from what today's rules would give.</div>`
+    : `<div class="agnote">These findings were built by an earlier version of the detection rules. Go to <b>Configuration</b> and click <b>Refusion</b> to rebuild them with today's rules.</div>`;
+}
 // --- Overview: where the case stands, what waits on whom, the next step -------------------
 // The spine the analyst used to rebuild from the chat, the Log and six tabs (store.case_overview).
 function renderOverview(info){
@@ -3318,7 +3328,7 @@ function renderOverview(info){
       +(top.accounts?.length?` · accounts ${esc(top.accounts.join(', '))}`:'')+` · ${top.steps} step(s), ${esc(String(top.start||'').slice(0,10))} – ${esc(String(top.end||'').slice(0,10))}`
       +((o.stories||[]).length>1?` <span class="ovmuted">+${o.stories.length-1} more</span>`:''):'No attack story yet: '+o.findings+' finding(s) reviewed.';
     const box=(t,body,act)=>`<section class="ovbox"><h4>${t}</h4>${body}${act?`<div class="ovact">${act}</div>`:''}</section>`;
-    $('#tabc').innerHTML=`<div class="ov">
+    $('#tabc').innerHTML=`${rulesNote(curInfo)}<div class="ov">
       <div class="ovnext"><span>Next step</span> <b dir="auto">${esc(o.next_step||'')}</b></div>
       ${box('What the evidence says so far',`<p dir="auto">${story}</p>`,`<button class="ghost" onclick="setTab('report')">Open the analysis</button>`)}
       ${box('Scope',`<p><b>${sc.compromised||0}</b> compromised · <b>${sc.clean||0}</b> clean · <b>${sc.not_reviewed||0}</b> not reviewed · of ${sc.hosts||0} hosts</p>`

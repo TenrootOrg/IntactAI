@@ -731,6 +731,9 @@ def get_case(case_id):
                     # Written by an earlier fusion engine: its findings and counts no
                     # longer match the case (e.g. before the episode Timeline).
                     "report_engine_behind": _report_engine_behind(d),
+                    # the FINDINGS were built by other (older) rules than today's:
+                    # "refuse" (a Refusion rebuilds them) or "frozen" (a graph-only copy)
+                    "rules_behind": store.rules_behind(d),
                     "report_findings_then": (d.get("report_counts") or {}).get("findings"),
                     "findings_now": (d.get("graph_counts") or {}).get("findings"),
                     # Saved settings (window, severity, hosts, modules) the fused data

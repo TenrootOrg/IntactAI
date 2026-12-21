@@ -1953,6 +1953,45 @@ def _refetch_agentic_rows(rid, det, log=None):
 # (case_bundle.py), so this pickle is only ever one the backend wrote itself.
 MAP_CACHE_NAME = "fusion_map.pickle"
 _code_hash = None
+_rules_hash = None
+# What decides the findings themselves: how rows become entities and findings, the rules
+# that title and rate them, and the weighting. Not the chat, report or questionnaire code:
+# a change there leaves every finding as it was.
+_RULE_FILES = ("mappers/*.py", "correlate.py", "rules_*.py", "weighting.py", "keys.py", "schema.py")
+
+
+def findings_rules_version() -> str:
+    """A short hash of the code and weighting that decide findings. Stored with each graph at
+    fuse time (fused_rules): a graph built by other rules says so (case payload rules_behind).
+    The hand-kept correlate.FUSION_ENGINE was last bumped 2026-10-04, so the C2 rule fixed on
+    2026-12-15 left graphs fused before it reading as current (KESTREL, 2026-12-21)."""
+    global _rules_hash
+    if _rules_hash is None:
+        import glob
+        here = os.path.dirname(os.path.abspath(__file__))
+        files = sorted(f for pat in _RULE_FILES for f in glob.glob(os.path.join(here, pat)))
+        files.append(os.path.join(os.path.dirname(here), "memory", "analyzers.py"))
+        files.append(os.path.join(os.path.dirname(os.path.dirname(here)), "config", "fusion_weighting.yaml"))
+        h = hashlib.sha1()
+        for fp in files:
+            try:
+                with open(fp, "rb") as f:
+                    h.update(os.path.relpath(fp, here).encode() + b"\0" + f.read())
+            except OSError:
+                pass
+        _rules_hash = h.hexdigest()[:12]
+    return _rules_hash
+
+
+def rules_behind(d) -> str:
+    """"" when the case's graph was built by today's rules (or nothing says otherwise);
+    "refuse" when a Refusion rebuilds it; "frozen" when it cannot be rebuilt (a graph-only
+    import: no collected data). A graph from before fused_rules existed counts as behind."""
+    if not (d or {}).get("fused_at") and not (d or {}).get("graph_only"):
+        return ""
+    if (d or {}).get("fused_rules") == findings_rules_version():
+        return ""
+    return "frozen" if (d or {}).get("graph_only") else "refuse"
 
 
 def _mapper_code_hash() -> str:
@@ -3223,6 +3262,8 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                                   # underneath it had changed. This is the field the
                                   # case view polls to refresh itself with no click.
                                   "fused_at": _now_iso(),
+                                  # which rules built these findings (rules_behind)
+                                  "fused_rules": findings_rules_version(),
                                   "token_ab": token_ab,
                                   # Reusing a report must not zero the cost the
                                   # LAST narration actually paid -- the estimate
@@ -7926,6 +7967,7 @@ def chat_case(case_id, question, *, user="system", thread=None) -> str:
                            reported=_reported(case_id),
                            checklist=d.get("disposition_checklist") or None,
                            cards_now=_cards_now(d),
+                           rules_behind=rules_behind(d),
                            tool_case=case_id)      # the model may fetch explicit data itself
         log_case_event(case_id, "Chat · reply generated", "success", f"{len(ans or '')} chars")
         ans = (ans or "") + llm_sim._revert_mask(injection.note(injection.take_hits(case_id)), mask)

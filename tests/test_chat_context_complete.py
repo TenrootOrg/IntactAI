@@ -77,6 +77,18 @@ class FullContextChat(unittest.TestCase):
                          validations=validations, excluded_hosts=["DESKTOP-16OJFO6"])
         return json.loads(seen["u"].split("\n\n")[0])
 
+    def test_findings_from_older_rules_are_said_to_be_unverified(self):
+        # KESTREL, 2026-12-21: the chat stated a stale "Injected process with C2" as fact
+        import json
+        from unittest import mock
+        llm_sim, seen = _LLM_SIM, {}
+        with mock.patch.object(llm_sim, "_real_llm", lambda s, u, **k: seen.setdefault("u", u) or "ok"), \
+             mock.patch.object(llm_sim, "_use_real", lambda: True):
+            llm_sim.chat(_graph(), "is there C2?", full_context=True, require_llm=True, rules_behind="frozen")
+        p = json.loads(seen["u"].split("\n\n")[0])
+        self.assertIn("earlier version of the detection rules", p["findings_built_by_older_rules"])
+        self.assertNotIn("findings_built_by_older_rules", self._payload("is there C2?"))
+
     def test_the_question_findings_and_extent_are_added(self):
         p = self._payload("any malicious binary on 2024-05-24?",
                           validations=[{"finding_id": "f_mid", "status": "true_positive"}])
