@@ -94,6 +94,7 @@ class Picture(Base):
         self.assertTrue(pic.startswith("CASE PICTURE"))
         obj = json.loads(pic.split("\n", 1)[1])
         self.assertEqual([(s["story"], s["hosts"], s["accounts"]) for s in obj["stories"]], [(1, ["WS-023"], ["it-admin"])])
+        self.assertEqual(obj["stories"][0]["steps"][0]["ids"], ["f8"])          # the steps, not only the hosts
         self.assertEqual(obj["strongest_leads"][0]["title"], "Rclone Upload to Cloud Storage on WS-023")
         # f7 (Mimikatz on WS-023) is in no story, no lead and not set aside: it is listed anyway
         self.assertEqual([x["title"] for x in obj["attacker_only_detections_outside_the_stories"]], [f"{MIMI} on WS-023"])

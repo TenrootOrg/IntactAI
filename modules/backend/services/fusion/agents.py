@@ -496,7 +496,8 @@ def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset, size=
 
 # --- the lead --------------------------------------------------------------------------
 
-CASE_PICTURE_CHARS = 9000
+CASE_PICTURE_CHARS = 16000
+PICTURE_STEPS = 14             # steps shown per story; the rest are counted
 
 
 def _case_picture(case_id, d) -> str:
@@ -511,8 +512,15 @@ def _case_picture(case_id, d) -> str:
     stories = [{"story": s.get("n"), "strength": s.get("strength"), "start": s.get("start"), "end": s.get("end"),
                 "hosts": [h for h in s.get("hosts") or [] if not str(h).startswith("+")][:20],
                 "accounts": sorted({a for x in s.get("steps") or [] for a in x.get("accounts") or []})[:12],
-                "steps": len(s.get("steps") or []), "tactics": (s.get("tactics") or [])[:8],
-                "linked_by": (s.get("evidence") or ["time and host only"])[:3]} for s in sp.get("stories") or []]
+                "tactics": (s.get("tactics") or [])[:8],
+                "linked_by": (s.get("evidence") or ["time and host only"])[:3],
+                # the steps themselves: with hosts only, the lead's helpers fetched steps 1-3 of 11
+                # and it called the others' hosts "unconfirmed" (head-to-head run 3, 2026-12-21)
+                "steps": [{"time": x.get("start"), "hosts": (x.get("hosts") or [])[:3], "what": str(x.get("title") or "")[:90],
+                           "accounts": (x.get("accounts") or [])[:3], "rated": x.get("belief_word"),
+                           "linked_because": str(x.get("linked_because") or "")[:80],
+                           "ids": (x.get("finding_ids") or [])[:3]} for x in (s.get("steps") or [])[:PICTURE_STEPS]],
+                "more_steps": max(len(s.get("steps") or []) - PICTURE_STEPS, 0)} for s in sp.get("stories") or []]
     leads = [{"title": x.get("title"), "hosts": (x.get("hosts") or [])[:4], "start": x.get("start"),
               "rated": x.get("belief_word")} for x in (sp.get("leads") or [])[:10]]
     taken = {i for s in sp.get("stories") or [] for x in s.get("steps") or [] for i in x.get("finding_ids") or []}
