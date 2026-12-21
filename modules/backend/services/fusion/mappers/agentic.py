@@ -1517,16 +1517,37 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
 
                 elif ab == "linux.sys.crontab":
                     cmd = str(F.get(r, "Command", default="") or "")
-                    sev = _linux_susp(cmd)
-                    cu = F.get(r, "User", default=None); cpath = F.get(r, "Path", default=None)
-                    eid = keys.event_key(asset, f"cron:{cmd[:50]}", f"{cpath}:{cu}")
-                    ents.append(_ent(eid, "event", f"cron: {cmd[:55]}", asset, run_id, loc,
-                                     anomaly=60 if sev else 4, first=ts, artifact=artifact,
-                                     flags=(["detection", "persistence", "cron", "linux"] if sev
-                                            else ["cron", "linux"]),
-                                     title="Suspicious cron job" if sev else None,
-                                     command=cmd[:200], user=str(cu) if cu else None,
+                    content = str(F.get(r, "Content", default="") or "")   # CronScripts source: the body
+                    cu = F.get(r, "User", default=None)
+                    cpath = F.get(r, "Path", "OSPath", default=None)
+                    sev = _linux_susp(cmd) or _linux_susp(content)
+                    # a cron-run script in a world-writable/temp dir that talks to an external
+                    # address is a beacon: the cron LINE never held the C2, its body in /var/tmp
+                    # did (raw-collection test 2026-12-21). classify_indicator drops private and
+                    # benign-update addresses, so the collection server and apt mirrors do not fire.
+                    staging = bool(re.search(r"^/(?:var/)?tmp/|^/dev/shm/|^/home/", str(cpath or "")))
+                    ext = []
+                    for tok in set(re.findall(r"[A-Za-z0-9][A-Za-z0-9.\-]{3,}", (cmd + " " + content)[:4000])):
+                        k = keys.classify_indicator(tok)
+                        if k in ("ip", "domain"):
+                            ext.append((k, tok))
+                    c2 = bool(ext) and (staging or any(tok in cmd for _k, tok in ext))
+                    eid = keys.event_key(asset, f"cron:{(cmd or content)[:50]}", f"{cpath}:{cu}")
+                    ents.append(_ent(eid, "event", f"cron: {(cmd or content)[:55]}", asset, run_id, loc,
+                                     anomaly=65 if c2 else 60 if sev else 4, first=ts, artifact=artifact,
+                                     flags=(["detection", "persistence", "cron", "linux"] + (["c2"] if c2 else [])
+                                            if (sev or c2) else ["cron", "linux"]),
+                                     title=("Cron job beaconing to an external address" if c2
+                                            else "Suspicious cron job" if sev else None),
+                                     mitre=(["T1053.003"] + (["T1071"] if c2 else [])) if (sev or c2) else None,
+                                     command=(cmd or content)[:200], user=str(cu) if cu else None,
                                      path=str(cpath) if cpath else None))
+                    if c2:
+                        for k, tok in ext[:5]:
+                            iid = keys.ioc_id(k, tok)
+                            ents.append(_ent(iid, "ioc", tok, asset, run_id, loc, anomaly=20,
+                                             ioc_kind=k, first=ts, artifact=artifact))
+                            rels.append(Relationship(eid, iid, "connected", sources=[MODULE], ts=ts))
 
                 elif ab == "linux.sys.services":
                     name = F.get(r, "Name", "Id", "OSPath", default=artifact)
@@ -1687,8 +1708,24 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     anom = process_score(name, F.get(r, "Exe", default=None),
                                          F.get(r, *F.CMDLINE)) + (40 if untrusted else 0)
                     pflags = ["unsigned"] if untrusted else []
+                    # A process shown with a bracketed kernel-thread name ([kworker/..],
+                    # [kthreadd]) but backed by a real userspace executable, or carrying
+                    # real arguments, is masquerading: genuine kernel threads have no Exe
+                    # and no command line (raw-collection test 2026-12-21, "[kworker/0:2]"
+                    # was /usr/bin/dash looping an implant). T1036.004.
+                    _mcmd = str(F.get(r, *F.CMDLINE) or "").strip()
+                    _mexe = str(F.get(r, "Exe", default="") or "")
+                    _margv0 = _mcmd.split(" ", 1)[0] if _mcmd else ""
+                    _masq = bool(re.match(r"^\[[a-z][^\]]*\]$", _margv0)
+                                 or re.match(r"^\[[a-z][^\]]*\]$", str(name or "").strip())) \
+                        and (("/" in _mexe) or len(_mcmd.split()) > 1)
+                    if _masq:
+                        anom = max(anom, 70)
+                        pflags += ["detection", "defense_evasion", "linux"]
                     ents.append(_ent(eid, "process", f"{name} ({pid})", asset, run_id, loc,
                                      anomaly=anom, first=keys.norm_ts(ct or ts), flags=pflags,
+                                     title="Process masquerading as a kernel thread" if _masq else None,
+                                     mitre=["T1036.004"] if _masq else None,
                                      pid=str(pid), name=name, cmdline=F.get(r, *F.CMDLINE),
                                      createtime=keys.norm_ts(ct), sha256=phash,
                                      exe=F.get(r, "Exe", default=None),   # rules_process: name vs folder

@@ -97,6 +97,28 @@ class Count(Base):
             self.assertIn("count", agents.ROLES[role][2])
 
 
+class Sizing(Base):
+    """A one-host case with few entities takes a single helper (fast path); an empty or many-host
+    case keeps the fan-out (2026-12-21). The one helper still has raw-row and count tools."""
+    def test_one_small_host_uses_one_helper(self):
+        from services.fusion import schema
+        g1 = schema.FusionGraph(case_id="c1")
+        g1.upsert(schema.Entity(id="asset:only", type="asset", label="ONE"))
+        g1.findings.append(schema.Finding(id="x", title="t", severity="high", confidence="m", summary="", asset_ids=["asset:only"]))
+        with mock.patch.object(store, "view_graph", lambda *a, **k: g1):
+            self.assertEqual(agents.sizing("c1")["helpers"], 1)
+        self.assertEqual(agents.sizing("c1")["helpers"], 2)        # graph(): 3 hosts, few entities -> 2
+
+    def test_the_scope_helper_can_read_raw_rows(self):
+        self.assertIn("raw_query", agents.ROLES["scope"][2])
+        self.assertIn("count", agents.ROLES["scope"][2])
+
+    def test_an_empty_graph_keeps_the_normal_size(self):
+        from services.fusion import schema
+        with mock.patch.object(store, "view_graph", lambda *a, **k: schema.FusionGraph(case_id="c1")):
+            self.assertGreater(agents.sizing("c1")["helpers"], 1)
+
+
 class Picture(Base):
     def test_every_story_the_leads_and_what_is_outside_them(self):
         pic = agents._case_picture("c1", {})

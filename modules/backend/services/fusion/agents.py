@@ -33,6 +33,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import actions, investigate, llm_sim, store
 
 DEEP_RUNS_CAP = 10
+SMALL_CASE_ENTITIES = 120   # one host, few entities -> a single-helper fast path (2026-12-21)
 _EXTRA_TOOL_MODULES = ("rawdata", "actions_case", "actions_timeline", "actions_identity", "containment", "data_gaps")
 _DEFAULT_TOOLS = ["list_findings", "search", "evidence", "pivot"]
 _PURPOSE = "deep investigation"
@@ -111,7 +112,7 @@ ROLES = {
     "scope": ("Scope and timeline",
               "the attack chains end to end: every host and account in each likely chain, first and "
               "last activity, patient zero; propose the markings a whole chain supports",
-              ["stories", "risk", "clusters", "list_findings", "count", "propose"]),
+              ["stories", "risk", "clusters", "list_findings", "count", "raw_sources", "raw_query", "propose"]),
     "cloud_mail": ("Cloud and mail",
                    "cloud audit and mailbox activity, phishing delivery -- only when the case holds "
                    "cloud scans or mail logs",
@@ -150,6 +151,22 @@ def sizing(case_id=None):
         if cap and llm_usage.case_summary(case_id)["cost_usd"] >= 0.8 * cap:
             out.update(helpers=min(out["helpers"], 2), steps=min(out["steps"], 4))
     except Exception:                                      # noqa: BLE001
+        pass
+    # Small case -> few model round-trips. A single-host triage was slower than a clean
+    # analyst reading the raw rows because the plan + 6-helper fan-out + merge is pure overhead
+    # when there is one host and a handful of findings (raw-collection test, 2026-12-21). One or
+    # two helpers (each still has the raw-row and count tools) with the case picture is both
+    # faster and, with raw access, at least as complete.
+    try:
+        if case_id:
+            g = store.view_graph(case_id, store.get_case(case_id) or {})
+            n_ent = len(g.entities)
+            n_host = sum(1 for e in g.entities.values() if e.type == "asset")
+            if n_host == 1 and 0 < n_ent <= SMALL_CASE_ENTITIES:
+                out.update(helpers=1, steps=min(out["steps"], 8))
+            elif 0 < n_ent <= SMALL_CASE_ENTITIES * 3:
+                out.update(helpers=min(out["helpers"], 2))
+    except Exception:                                      # noqa: BLE001 -- sizing never blocks
         pass
     out["native"], out["provider"] = native, provider or ""
     return out

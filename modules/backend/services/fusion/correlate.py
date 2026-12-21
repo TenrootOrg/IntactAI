@@ -2647,8 +2647,11 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -
                 evidence=list(e.evidence) + list(y.evidence), ts=e.first_seen, kind="single"))
         elif e.anomaly >= 20:   # >=2 strong signals — a single benign AppData path (10) is NOT a finding
             g.add_finding(Finding(
-                id=_fid("susp", e.id), title=f"Suspicious process — {e.label} on {host}",
+                id=_fid("susp", e.id),
+                title=(f"{e.attrs['title']} — {e.label} on {host}" if e.attrs.get("title")
+                       else f"Suspicious process — {e.label} on {host}"),
                 severity=sev.from_anomaly(e.anomaly), confidence="medium",
+                mitre=list(e.attrs.get("mitre") or []),
                 summary=f"{e.label} (PID {e.attrs.get('pid')}) on {host} shows suspicious indicators"
                         f"{' (cmdline: ' + str(e.attrs.get('cmdline'))[:80] + ')' if e.attrs.get('cmdline') else ''}.",
                 entity_ids=[e.id], asset_ids=asset, sources=e.sources,
