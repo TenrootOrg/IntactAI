@@ -539,6 +539,28 @@ class BlendsIn(unittest.TestCase):
         own = c.hit("Mimikatz Execution via PowerShell", c.hosts[17], T0 + timedelta(days=100, hours=10, minutes=40), ents=[adm])
         return c, own
 
+    def test_the_scanner_does_not_fold_with_the_intruder_and_the_dual_use_step_rejoins(self):
+        """The scanner's Mimikatz (sec-scan, many hosts) must not fold into one push with the
+        intruder's Mimikatz (it-admin, host 17) at the same hour; and the intruder's dual-use
+        Base64 just before it, set aside as routine, rejoins the story as one session (2026-12-21)."""
+        c = Case(20)
+        scan, adm = "account:sec-scan", "account:it-admin"
+        for d in range(0, 120, 7):                                 # scanner Mimikatz, fleet-wide, weekly
+            for h in c.hosts[:14]:
+                c.hit("Mimikatz Execution via PowerShell", h, T0 + timedelta(days=d, hours=10), ents=[scan])
+        for d in range(0, 120, 10):                                # SCCM Base64 fleet-wide -> Base64 is routine
+            for h in c.hosts[:12]:
+                c.hit("Use of Base64 Commands", h, T0 + timedelta(days=d, hours=8), ents=["account:sccm-svc"])
+        # the intruder on host 17 (the scanner never touches it): Base64 then Mimikatz, same admin, 28 min apart
+        base = c.hit("Use of Base64 Commands", c.hosts[17], T0 + timedelta(days=100, hours=10, minutes=12), ents=[adm])
+        mimi = c.hit("Mimikatz Execution via PowerShell", c.hosts[17], T0 + timedelta(days=100, hours=10, minutes=40), ents=[adm])
+        sp = story.payload(c.g, story.stories(c.g, mode="threat_hunting"))
+        in_story = {i for st in sp["stories"] for x in st["steps"] for i in x["finding_ids"]}
+        self.assertIn(mimi, in_story)                              # the intruder's attacker-only step
+        self.assertIn(base, in_story)                             # the dual-use step rejoined the session
+        hosts = {h for st in sp["stories"] for x in st["steps"] for h in x["hosts"]}
+        self.assertNotIn("H0", hosts)                             # no scanner host folded into the story
+
     def test_the_scanners_runs_stay_routine_the_intruders_does_not(self):
         c, own = self.build()
         steps = story.build_steps(c.g)[0]

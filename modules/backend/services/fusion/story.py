@@ -43,6 +43,7 @@ RARE_BONUS, NEW_BONUS, COMPROMISED_BONUS, PUSH_BONUS = 0.2, 0.15, 0.25, 0.1
 ATTACK_TECHNIQUES = ("T1003", "T1558", "T1550", "T1055", "T1505.003", "T1486")
 ATTACK_BONUS = 0.2
 ROUTINE_FACTOR = 0.3          # a background rule, nothing rare in it
+RESCUE_WINDOW = 3600          # s: a dual-use step this close to an attacker-only step (same acct+host) rejoins it
 NEW_MAX_FINDINGS = 20         # a new account with this many findings or fewer is still rare
 SAME_HOST_DAYS, QUIET_DAYS, LINK_DAYS, NEAR_HOURS = 3, 30, 60, 2
 # A logon from one step's host to the next links them only this close in time. Without a
@@ -488,10 +489,14 @@ def _fold_pushes(steps):
     as one step per host, twelve identical alerts in one second became a 40-step "story".
     Measured from the FIRST host, a coinminer pushed to 95 hosts over two hours fell apart
     into a dozen small pushes and no story at all (simulation, 2026-12-02)."""
+    # Key by rule AND account: a scanner running an attacker-technique rule fleet-wide must not
+    # fold into one push with an intruder running the same rule under a different account at the
+    # same hour (blend-in scenario, 2026-12-21) -- that merged benign and attack into one impure
+    # step and broke the intruder's same-host chain. Empty-account steps keep their own key.
     by_rule = defaultdict(list)
     for s in steps:
         if s["t"] and len(s["hosts"]) == 1:
-            by_rule[s["rule"]].append(s)
+            by_rule[(s["rule"], tuple(sorted(s["users"])))].append(s)
     gone, out = set(), []
     for rule, ss in by_rule.items():
         ss.sort(key=lambda s: s["t"])
@@ -643,6 +648,24 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
                                                   identity_verdicts=identity_verdicts,
                                                   dispositions=dispositions, validations=validations)
     routine_rules = acc.pop("_routine_rules", {})
+    # Rescue a dual-use step set aside as routine when the SAME account acts on the SAME host
+    # within RESCUE_WINDOW of an attacker-only step that was NOT set aside: one hands-on session
+    # (blend-in attacker, 2026-12-21: an admin's own Base64/RDP then Mimikatz/theft on a host it
+    # never visits -- the dual-use steps were set aside, breaking the chain). A routine step with
+    # no attacker-only neighbour of its own account+host stays routine, so a patch night (all
+    # dual-use, no attacker-only step) pulls nothing in.
+    attacker_steps = [s for s in steps if not s["routine"] and s.get("attack") and s["t"]]
+    if attacker_steps:
+        for s in steps:
+            if not s["routine"] or not s["t"] or not s["users"]:
+                continue
+            for a in attacker_steps:
+                if (s["hosts"] & a["hosts"]) and (set(s["users"]) & set(a["users"])) \
+                        and abs((s["t"] - a["t"]).total_seconds()) <= RESCUE_WINDOW:
+                    s["routine"] = False
+                    s["belief"] = min(0.9, s["belief"] / ROUTINE_FACTOR)   # undo the x0.3 routine cut
+                    s["_rescued"] = True
+                    break
     live = [s for s in steps if not s["routine"] and s["belief"] >= P["gain_min"]]
     # Candidate neighbours through indexes, not all pairs (tens of thousands of steps).
     by_key = defaultdict(list)
