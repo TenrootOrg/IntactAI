@@ -2605,8 +2605,10 @@ def case_actions(case_id):
                                 thread=request.args.get("thread") or None)
     if request.args.get("review") == "1":
         me, may_ask, take_over = _chat_rights(det)
-        acts = [dict(a, can_decide=bool(may_ask and (take_over or a.get("origin") == "autopilot"
-                                                    or a.get("for_user") in (me, "autopilot")))) for a in acts]
+        g = store.view_graph(case_id, det)               # reasons in plain words, older cards too
+        acts = [dict(a, why=actions._plain_why(g, a.get("why")),
+                     can_decide=bool(may_ask and (take_over or a.get("origin") == "autopilot"
+                                                  or a.get("for_user") in (me, "autopilot")))) for a in acts]
     return jsonify({"case_id": case_id, "actions": acts, "total": len(acts)})
 
 
