@@ -3746,10 +3746,17 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
                 case_id, d, g, language=lang, stories=case_stories(case_id, d)))[:questionnaire.ROUND_REQUESTS]
         except Exception as e:                   # noqa: BLE001 -- the round without them
             log_case_event(case_id, "Questions · data requests left out", "warning", f"{type(e).__name__}: {e}"[:200])
-    if not rp["questions"] and not rp["requests"]:
+    # The rules set aside as routine: a few each round, after the questions that decide the
+    # case -- less critical, but the organisation still confirms them (itq.routine_questions).
+    try:
+        routine = itq.routine_questions(case_stories(case_id, d), d, g, asked=routine_answered(d), lang=lang)
+    except Exception as e:                       # noqa: BLE001 -- the round without them
+        routine = []
+        log_case_event(case_id, "Questions · routine checks left out", "warning", f"{type(e).__name__}: {e}"[:200])
+    if not rp["questions"] and not rp["requests"] and not routine:
         raise ValueError("nothing to ask the organisation in this case yet: no open questions and "
                          "no logs to request")
-    qs = itq._numbered(rp["questions"] + rp["requests"])
+    qs = itq._numbered(rp["questions"] + rp["requests"] + routine)
     total = len(qs) + rp["later"]
     # The evidence pictures of each question's rows, embedded (the page fetches nothing).
     try:
@@ -3772,6 +3779,8 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
                                 product_version=case_bundle.display_version(), exported_by=author or _actor(),
                                 round_no=rp["round"], later=rp["later"])
     rec.update(round=rp["round"], later=rp["later"], for_analyst=rp["for_analyst"],
+               # the routine checks: the import turns a Yes into the rule's rows (routine_items)
+               routine=[{"id": q["id"], "rule": q["rule"], "last": q.get("last") or ""} for q in qs if q.get("source") == "routine"],
                # what was asked, for matching an answer that arrives by e-mail or in the chat
                asked=[{"id": q["id"], "question": str(q.get("question") or q.get("text") or "")[:500],
                        "finding_ids": q.get("finding_ids") or [], "kind": q.get("answer_kind") or "yes_no"}
@@ -3973,6 +3982,8 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
     current = {f.id: f.watermark() for f in view_graph(case_id, d).findings}
     p = itq.plan(meta, d, case_id, allowed=set(rec.get("finding_ids") or []), current=current,
                  kinds=rec.get("kinds"))
+    r_items, r_answers = routine_items(case_id, d, rec, meta)
+    p["items"] += r_items
     who = str(meta.get("answered_by") or "")[:80]
     out = {"answered": p["answered"], "unanswered": p["unknown"], "rows": len(p["items"]),
            "kept_yours": len(p["skipped"]), "changed_since": len(p["changed"]), "answered_by": who,
@@ -4021,10 +4032,58 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
                                 q["confirmed_response"] = True
                 return exports
             _mutate_list_field(case_id, "it_question_exports", remember)
+    if apply and r_answers:
+        def keep(exports):                           # a rule answered is not asked again
+            for entry in exports:
+                if entry.get("export_id") == rec["export_id"]:
+                    entry["routine_answers"] = {**(entry.get("routine_answers") or {}), **r_answers}
+            return exports
+        _mutate_list_field(case_id, "it_question_exports", keep)
+    out["routine_confirmed"] = len(r_items)
     if apply:
         out.update(_apply_org_answers(case_id, meta, p, who))
         out["kept_file"] = _keep_answered_page(case_id, page, meta, who)
     return out
+
+
+def routine_answered(d) -> dict:
+    """{rule: answer} for every routine check the organisation answered, in any round."""
+    out = {}
+    for x in (d or {}).get("it_question_exports") or []:
+        if isinstance(x, dict):
+            out.update(x.get("routine_answers") or {})
+    return out
+
+
+def routine_items(case_id, d, rec, meta) -> tuple:
+    """(items, answers): a Yes on a routine check makes the rule's rows expected (known) --
+    only rows up to the last one the export saw, outside every attack story, and not decided
+    yet (an attack step that shares the rule stays the analyst's: "Use of 32-bit LOLBINs" is
+    fleet background on 38 KESTREL computers and a confirmed step on SRV-005)."""
+    from . import it_questions as itq
+    asked = {str(x.get("id")): x for x in rec.get("routine") or [] if isinstance(x, dict) and x.get("rule")}
+    answers = {}
+    for qid, a in (meta.get("answers") or {}).items():
+        raw = str((a.get("answer") if isinstance(a, dict) else a) or "").strip().lower()
+        if str(qid) in asked and raw:
+            answers[asked[str(qid)]["rule"]] = raw
+    yes = {r: next(x for x in asked.values() if x["rule"] == r) for r, a in answers.items() if itq._ANS.get(a) == "known"}
+    if not yes:
+        return [], answers
+    g = view_graph(case_id, d)
+    sp = case_stories(case_id, d, g)
+    in_story = {i for st in sp.get("stories") or [] for x in st.get("steps") or [] for i in x.get("finding_ids") or []}
+    verdicts = render.analyst_verdict_map(d.get("dispositions"), d.get("timeline_validations"), g)
+    items = []
+    for rule, fs in itq.routine_rows(g, set(yes)).items():
+        last = str(yes[rule].get("last") or "").rstrip("Z")
+        for f in fs:
+            if f.id in in_story or render.row_verdict(f, verdicts) is not None:
+                continue
+            if last and str(f.ts or "").rstrip("Z") > last:
+                continue                                 # came after the export: not what they saw
+            items.append({"finding_id": f.id, "status": "known", "title": f.title})
+    return items, answers
 
 
 _STORY_CACHE: dict = {}          # case_id -> (key, payload); see case_stories

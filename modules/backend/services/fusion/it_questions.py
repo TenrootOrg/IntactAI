@@ -823,6 +823,73 @@ def _identity_questions(g, d, hosts, asked, lang="en") -> list:
     return out
 
 
+# --- routine: what was set aside is still the organisation's to confirm (2026-12-21) -------
+# "Even if something is routine we need to know that, so we can validate it with the
+# organisation. The model should take it as less critical, but we should validate it."
+# A rule set aside as routine (fleet background, a host's habit, a schedule) was never asked
+# about: offline only critical/high rows were, and the AI round ranked it last. On KESTREL that
+# was "Delete Volume Shadow Copies" on 37 computers -- backup software, or ransomware's first
+# move -- and only the organisation can say which. Each round now carries a few of them, worst
+# first, after its main questions. The page holds no row ids for them: the export's own record
+# keeps the rule, and an import resolves "Yes" to the rule's rows then (routine_rows).
+ROUTINE_PER_ROUND = 8
+
+
+def routine_rows(g, rules) -> dict:
+    """{rule: [finding]} for the rules set aside as routine (the story engine's own rule key)."""
+    norm = render._title_normaliser(g)
+    out = {}
+    for f in g.findings:
+        r = story.rule_name(norm, f)
+        if r in rules:
+            out.setdefault(r, []).append(f)
+    return out
+
+
+def routine_status(sp, d, g) -> dict:
+    """{rule: "confirmed" | "partly" | "open"}: confirmed when every row of the rule is decided
+    expected (known) -- by the organisation's Yes or by the analyst."""
+    rules = {r["rule"] for r in (sp or {}).get("routine_rules") or []}
+    if not rules:
+        return {}
+    verdicts = render.analyst_verdict_map(d.get("dispositions"), d.get("timeline_validations"), g)
+    out = {}
+    for rule, fs in routine_rows(g, rules).items():
+        known = sum(1 for f in fs if render.row_verdict(f, verdicts) == "known")
+        out[rule] = "confirmed" if known == len(fs) else "partly" if known else "open"
+    return {r: out.get(r, "open") for r in rules}
+
+
+def routine_questions(sp, d, g, *, asked=(), lang="en", limit=ROUTINE_PER_ROUND) -> list:
+    """The routine rules nobody confirmed and no earlier round asked, worst first, as one
+    Yes / No question each with its computers, dates and count (answer_kind "fleet"; "rule"
+    is how the import finds the rows)."""
+    status = routine_status(sp, d, g)
+    out = []
+    for r in (sp or {}).get("routine_rules") or []:
+        if r["rule"] in asked or status.get(r["rule"]) == "confirmed":
+            continue
+        name = detection_name(r["rule"])
+        more = int(r.get("hosts") or 0) - len(r.get("host_labels") or [])
+        hosts = ", ".join(r.get("host_labels") or []) + (f" +{more}" if more > 0 else "")
+        if lang == "he":
+            text = f"בדיקת שגרה · {name} · {r['hosts']} מחשבים — האם זו פעילות צפויה אצלכם (תוכנה, סקריפט או תזמון שלכם)?"
+            why = "סומן כשגרה: " + "; ".join(r.get("why") or []) + ". כן — נשאר בצד; כל תשובה אחרת — נבדוק כפעילות תוקף אפשרית."
+        else:
+            text = (f"Routine check · {name} · {r['hosts']} computer(s) — is this expected in your environment "
+                    "(your software, scripts or schedules)?")
+            why = ("Set aside as routine: " + "; ".join(r.get("why") or []) + ". A Yes keeps it set aside; any other "
+                   "answer means we look at it as possible attack activity.")
+        out.append(dict(question=text, text=text, title=text, why_it_matters=why, who="IT / system owners",
+                        table=[[hosts, _when(r.get("first")), _when(r.get("last")), int(r.get("rows") or 0)]],
+                        host=f"{r['hosts']} computers", user="", finding_ids=[], answer_kind="fleet",
+                        source="routine", rule=r["rule"], last=r.get("last") or "", count=int(r.get("rows") or 0), detection=r["rule"],
+                        severity=r.get("severity")))
+        if len(out) >= limit:
+            break
+    return out
+
+
 def org_questions(case_id, d, g, *, pending_actions=None, stories=None, limit=MAX_QUESTIONS, lang="en") -> list:
     """What only the organisation can answer, most decisive first: the Timeline's own
     questions on story steps (select), then the pending proposals that would lower a

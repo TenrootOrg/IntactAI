@@ -37,6 +37,7 @@ STORY_STEPS = 12          # steps told per story; the rest are counted
 STORIES = 5               # stories told in depth; the rest are counted
 EVIDENCE_PER_STEP = 2     # detections shown under each step (all of them are on the Timeline)
 LEADS = 8                 # the strongest leads outside the stories
+ROUTINE_SHOWN = 20        # routine rules listed with where they stand with the organisation
 AT_ONCE = 4               # model calls in parallel (one per story)
 _DECIDED = {"true_positive": "confirmed attack", "known": "expected (explained)", "false_positive": "false alarm"}
 
@@ -155,7 +156,13 @@ def build(case_id, d, g, stories, call=None) -> dict:
                             "evidence": evidence})
     for sf in story_facts:
         sf["unknown"] = _not_established(sf, status, d)
-    outside = _outside(stories, len(all_sts) - len(sts))
+    exports = [x for x in d.get("it_question_exports") or [] if isinstance(x, dict)]
+    try:
+        rstat = itq.routine_status(stories, d, g)
+    except Exception:                                    # noqa: BLE001 -- the report without it
+        rstat = {}
+    r_asked = {x.get("rule"): rec.get("round") or 1 for rec in exports for x in rec.get("routine") or [] if isinstance(x, dict)}
+    outside = _outside(stories, len(all_sts) - len(sts), rstat, store.routine_answered(d), r_asked)
 
     # --- what we have solved / understood: decisions with who and when ----------------------
     solved = []
@@ -171,7 +178,6 @@ def build(case_id, d, g, stories, call=None) -> dict:
                and str(f.get("name") or "").startswith(("Answers from", "Intake interview"))]
 
     # --- what we still need to know ---------------------------------------------------------
-    exports = [x for x in d.get("it_question_exports") or [] if isinstance(x, dict)]
     last = exports[-1] if exports else None
     asked_ids = {i for x in exports for q in x.get("asked") or [] for i in q.get("finding_ids") or []}
     open_pts = []
@@ -194,6 +200,15 @@ def build(case_id, d, g, stories, call=None) -> dict:
                              "status": "not requested"})
     except Exception:                                    # noqa: BLE001 -- the report without them
         pass
+    unconfirmed = [r for r in outside["routine"] if r["org"] not in ("confirmed expected",)]
+    if outside["routine_total"]:
+        n_open = outside["routine_total"] - sum(1 for r in outside["routine"] if r["org"] == "confirmed expected")
+        n_asked = sum(1 for r in unconfirmed if r["org"].startswith("asked"))
+        if n_open:
+            open_pts.append({"point": f"{n_open} rule(s) set aside as routine, not confirmed by the organisation",
+                             "why": "set aside as background; if it is not theirs it may be attack activity",
+                             "how": "the routine checks in the questions for the organisation",
+                             "status": f"{n_asked} asked" if n_asked else "not asked"})
     if pending:
         open_pts.append({"point": f"{len(pending)} suggested change(s) waiting for a decision", "why": "they settle rows, hosts or accounts",
                          "how": "Review", "status": "waiting"})
@@ -266,18 +281,40 @@ def _not_established(sf, status, d) -> list:
     return out[:10]
 
 
-def _outside(stories, more_stories) -> dict:
+def _outside(stories, more_stories, rstat=None, r_answers=None, r_asked=None) -> dict:
     """What fits no story: the strongest leads (single suspicious steps), smaller stories not told
-    here, and the rules set aside as routine -- what we have not explained, in one place."""
+    here, and every rule set aside as routine with where it stands with the organisation -- set
+    aside is not settled until they confirm it (2026-12-21)."""
     sp = stories or {}
     leads = [{"day": _day(x.get("start")), "hosts": [h for h in x.get("hosts") or [] if not str(h).startswith("+")][:3],
               "what": itq.detection_name(x.get("title") or ""), "severity": x.get("severity") or "",
               "sure": _SURE.get(str(x.get("belief_word") or ""), "POSSIBLE")}
              for x in (sp.get("leads") or [])[:LEADS]]
     rr = sp.get("routine_rules") or []
+    rstat, r_answers, r_asked = rstat or {}, r_answers or {}, r_asked or {}
+
+    def org(rule):
+        a = r_answers.get(rule)
+        if rstat.get(rule) == "confirmed":
+            return "confirmed expected"
+        if a and itq._ANS.get(a) == "known":
+            return "confirmed expected (rows inside a story stay open)"
+        if a == "no":
+            return "NOT theirs: look at it"
+        if a:
+            return "not sure: who would know?"
+        if rule in r_asked:
+            return f"asked (round {r_asked[rule]}), no answer yet"
+        return "not asked yet"
+    routine = [{"rule": itq.detection_name(r["rule"]), "hosts": int(r.get("hosts") or 0), "rows": int(r.get("rows") or 0),
+                "span": f"{_day(r.get('first'))} – {_day(r.get('last'))}", "severity": r.get("severity") or "",
+                "why": "; ".join(r.get("why") or []), "org": org(r["rule"])} for r in rr]
+    # the ones that need the organisation first: not confirmed, then the worst
+    routine.sort(key=lambda r: r["org"].startswith("confirmed"))
     return {"leads": leads, "leads_total": int(sp.get("leads_total") or len(sp.get("leads") or [])),
-            "more_stories": max(more_stories, 0),
-            "routine_rules": len(rr), "routine_rows": sum(int(r.get("rows") or 0) for r in rr)}
+            "more_stories": max(more_stories, 0), "routine": routine[:ROUTINE_SHOWN], "routine_total": len(rr),
+            "routine_rules": len(rr), "routine_rows": sum(int(r.get("rows") or 0) for r in rr),
+            "routine_confirmed": sum(1 for r in routine if r["org"].startswith("confirmed"))}
 
 
 def _where_text(facts) -> str:
@@ -347,8 +384,17 @@ def _story_md(facts) -> str:
                       + (f" ({x['severity']})" if x["severity"] else "") for x in o["leads"]]
             lines.append("")
         if o.get("routine_rules"):
-            lines += [f"{o['routine_rules']} rule(s) set aside as routine ({o['routine_rows']:,} detections): they fire across "
-                      "the fleet or on a schedule with nothing rare in them; listed on the Analysis.", ""]
+            lines += [f"**Set aside as routine: {o['routine_rules']} rule(s), {o['routine_rows']:,} detections — "
+                      f"{o.get('routine_confirmed', 0)} confirmed by the organisation**", "",
+                      "_They fire across the fleet, every day on a host or on a schedule, with nothing rare in them, so they "
+                      "weigh less. Set aside is not settled: each is the organisation's to confirm._", "",
+                      "| Rule | Severity | Computers | Detections | First – last | Why set aside | The organisation |",
+                      "|---|---|---|---|---|---|---|"]
+            lines += [f"| {esc(r['rule'])} | {r['severity']} | {r['hosts']} | {r['rows']:,} | {r['span']} | {esc(r['why'])} | "
+                      f"{esc(r['org'])} |" for r in o.get("routine") or []]
+            if o["routine_rules"] > len(o.get("routine") or []):
+                lines.append(f"\n_… and {o['routine_rules'] - len(o['routine'])} more on the Analysis._")
+            lines.append("")
     return "\n".join(lines) or "No attack story yet."
 
 

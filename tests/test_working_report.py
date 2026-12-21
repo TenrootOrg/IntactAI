@@ -96,7 +96,7 @@ class Build(unittest.TestCase):
         self.assertIn("### Outside the stories", md)
         self.assertIn("346 lead(s)", md)
         self.assertIn("**2 Apr 2027 · WS-001 · POSSIBLE** — SCCM job", md)
-        self.assertIn("2 rule(s) set aside as routine (30,927 detections)", md)
+        self.assertIn("**Set aside as routine: 2 rule(s), 30,927 detections — 0 confirmed by the organisation**", md)
         self.assertLess(md.index("### Story 2"), md.index("### Outside the stories"))
         self.assertLess(md.index("### Outside the stories"), md.index("## 3. What we have solved"))
 
