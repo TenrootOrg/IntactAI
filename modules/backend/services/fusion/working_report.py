@@ -198,8 +198,10 @@ def build(case_id, d, g, stories, call=None) -> dict:
              "marked_hosts": status, "computers": len(hosts)}
     if call is not None:
         prose = narrate(facts, call)
-        if prose:
+        if prose.get("where"):
             facts.update(where_text=prose["where"], story_text=prose["story"], narrated=True)
+        else:
+            facts["narration_rejected"] = prose.get("rejected")
     return {"md": _render(d, facts, scope, rest, ruled_out, answers, last, store), "facts": facts, "snapshot": snap}
 
 
@@ -284,16 +286,25 @@ OPEN, and how it started (or that this is not known). Use ONLY the facts: never 
 account, address, time, tool or claim that is not in them. Plain language for an analyst.'''
 
 
-def narrate(facts, call) -> dict | None:
-    """{"where", "story"} written by the model from `facts`, or None when it added facts,
-    failed, or returned something else -- the built text is used then."""
+def narrate(facts, call, tries=2) -> dict | None:
+    """{"where", "story"} written by the model from `facts`, or {"rejected": why} when every try
+    added a fact, failed, or returned something else -- the built text is used then. Two tries:
+    the same facts gave clean prose on one call and a rejected one on the next (2026-12-21)."""
     src = json.dumps({k: facts[k] for k in ("stories", "solved", "open", "marked_hosts", "since")}, default=str)
-    try:
-        raw = call(_NARRATE, src)
-        obj = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", str(raw).strip()))
-        where, story = call.unmask(str(obj.get("where") or "")).strip(), call.unmask(str(obj.get("story") or "")).strip()
-    except Exception:                                    # noqa: BLE001 -- the built text stands
-        return None
-    if not where or not story or itq._adds_facts(where + " " + story, [src], ()):
-        return None
-    return {"where": where[:2000], "story": story[:8000]}
+    why = "no answer"
+    for _ in range(max(1, tries)):
+        try:
+            raw = call(_NARRATE, src)
+            obj = json.loads(re.sub(r"^```(?:json)?\s*|\s*```$", "", str(raw).strip()))
+            where, story = call.unmask(str(obj.get("where") or "")).strip(), call.unmask(str(obj.get("story") or "")).strip()
+        except Exception as e:                           # noqa: BLE001 -- try again, then the built text
+            why = f"unreadable reply ({type(e).__name__})"
+            continue
+        added = [t for t in itq._FACTISH.findall(where + " " + story) if t.strip(".:-_").lower() not in src.lower()]
+        if not where or not story:
+            why = "an empty section"
+        elif added or itq._adds_facts(where + " " + story, [src], ()):
+            why = "it added " + (", ".join(dict.fromkeys(added))[:120] or "a fact") + " not in the case"
+        else:
+            return {"where": where[:2000], "story": story[:8000]}
+    return {"rejected": why}

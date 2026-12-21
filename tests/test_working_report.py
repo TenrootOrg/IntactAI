@@ -90,12 +90,19 @@ class Build(unittest.TestCase):
                                "story": "1. LT-018: hidden PowerShell (LIKELY)."})
         call.unmask = str
         self.assertTrue(wr.build("c1", {}, graph(), stories(), call=call)["facts"].get("narrated"))
+        # a rejected first try is tried once more
+        replies = iter([json.dumps({"where": "From 203.0.113.9.", "story": "x"}),
+                        json.dumps({"where": "Probably an intrusion on LT-018.", "story": "1. LT-018 (LIKELY)."})])
+        second = lambda system, data: next(replies)  # noqa: E731
+        second.unmask = str
+        self.assertTrue(wr.build("c1", {}, graph(), stories(), call=second)["facts"].get("narrated"))
 
         def inventing(system, data):
             return json.dumps({"where": "An intrusion from 203.0.113.9 on LT-018.", "story": "1. ..."})
         inventing.unmask = str
         out = wr.build("c1", {}, graph(), stories(), call=inventing)
         self.assertFalse(out["facts"].get("narrated"))                    # an address the case never had
+        self.assertIn("203.0.113.9", out["facts"]["narration_rejected"])  # and the Log says which
         self.assertIn("Very likely an intrusion", out["md"])               # the built text stands
 
 
