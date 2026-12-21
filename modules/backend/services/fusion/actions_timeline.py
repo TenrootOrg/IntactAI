@@ -471,7 +471,73 @@ def scopes(case_id, args) -> dict:
     return {"active": next((s["id"] for s in rows if s["active"]), None), "scopes": rows}
 
 
+def count(case_id, args) -> dict:
+    """How often something happens, where, by whom, since when: detection rows grouped by rule,
+    host, account, day or hour, each with its count and first/last time. The comparison the
+    story engine's routine set-aside cannot make for one host: on the blend-in scenario the
+    lead agent could not ask "is this rule new on WS-023 / does it-admin ever run it?", and the
+    model that could (with this tool) found the intruder the engine set aside (2026-12-21).
+    A rule the engine set aside as routine is marked, so the routine can be checked, not taken."""
+    from . import render, story
+    st, a = _a._store(), args if isinstance(args, dict) else {}
+    d = st.get_case(case_id)
+    if not d:
+        return {"error": "case not found"}
+    g = st.view_graph(case_id, d)
+    norm = render._title_normaliser(g)
+    by = [b for b in (a.get("group_by") if isinstance(a.get("group_by"), list) else [a.get("group_by") or "rule"])
+          if b in ("rule", "host", "account", "day", "hour")][:3] or ["rule"]
+    w = a.get("where") if isinstance(a.get("where"), dict) else {}
+    rq, aq = str(w.get("rule") or "").strip().lower(), str(w.get("account") or "").strip().lower()
+    hq = keys.norm_host(w.get("host")) if str(w.get("host") or "").strip() else ""
+    try:
+        t0, t1 = _iso(w.get("start"), "start"), _iso(w.get("end"), "end")
+    except ActionError as e:
+        return {"error": str(e)}
+
+    def acct(e):
+        return e.split(":", 1)[-1].split("\\")[-1].lower()
+    groups, total = {}, 0
+    for f in g.findings:
+        rule = story.rule_name(norm, f)
+        hosts = [render._host_label(g, x) for x in f.asset_ids or []] or ["(no host)"]
+        accts = [acct(e) for e in f.entity_ids or [] if e.startswith(("account:", "user:"))] or ["(no account)"]
+        if (rq and rq not in rule.lower()) or (hq and not any(keys.norm_host(h) == hq for h in hosts)) \
+                or (aq and not any(aq in x for x in accts)):
+            continue
+        if t0 or t1:
+            t = keys.to_utc_dt(f.ts)
+            if t is None or (t0 and t < t0) or (t1 and t > t1):
+                continue
+        total += 1
+        ts = f.ts or ""
+        for h in hosts:
+            for ac in accts:
+                vals = {"rule": rule, "host": h, "account": ac, "day": ts[:10], "hour": ts[11:13]}
+                k = tuple(vals[b] for b in by)
+                x = groups.setdefault(k, {"rows": 0, "first": ts, "last": ts})
+                x["rows"] += 1
+                x["first"], x["last"] = min(x["first"] or ts, ts), max(x["last"], ts)
+    rarest = a.get("order") == "rarest"
+    ordered = sorted(groups.items(), key=lambda kv: (kv[1]["rows"] if rarest else -kv[1]["rows"], kv[0]))
+    out = {"total_rows": total, "groups": len(groups), "group_by": by,
+           "rows": [dict(zip(by, k), **v) for k, v in ordered[:_cap(a, 100)]]}
+    if "rule" in by:
+        try:
+            routine = {r["rule"] for r in (st.case_stories(case_id, d, g) or {}).get("routine_rules") or []}
+            for r in out["rows"]:
+                r["set_aside_as_routine"] = r["rule"] in routine
+        except Exception:                                # noqa: BLE001 -- the counts without the mark
+            pass
+    return out
+
+
 READ_TOOLS = {
+    "count": (count, '{"group_by":["rule"|"host"|"account"|"day"|"hour",...],"where":{"rule":"words","host":"name",'
+                     '"account":"name","start":"ISO","end":"ISO"},"order":"most|rarest","limit":N} -> detection rows '
+                     'counted per group with first and last time: how often, where, by whom, since when. Use it to '
+                     'compare one host or account with the rest of the fleet -- is this rule new on this host? does '
+                     'this account ever run it? -- before calling anything routine'),
     "timeline_query": (timeline_query, '{"host","start","end","severity","status","text","limit"} -> Timeline rows '
                                        '(max 100); "text" matches the row title, host and phase only -- for words in '
                                        'command lines or paths use search or pivot'),

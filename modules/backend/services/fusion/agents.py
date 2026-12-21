@@ -95,11 +95,11 @@ ROLES = {
     "endpoint": ("Endpoint forensics",
                  "what ran on the hosts: processes and command lines (decode encoded ones), services, "
                  "scheduled tasks, run keys and other persistence, files written and deleted",
-                 ["search", "evidence", "pivot", "raw_sources", "raw_query"]),
+                 ["search", "evidence", "pivot", "count", "raw_sources", "raw_query"]),
     "identity": ("Identity and Active Directory",
                  "which accounts did what and where: new or privileged accounts, group changes, logons "
                  "(4624/4625/4648/4672), Kerberos, an account appearing on a host it never used",
-                 ["search", "evidence", "pivot", "identities", "raw_query"]),
+                 ["search", "evidence", "pivot", "count", "identities", "raw_query"]),
     "network": ("Network, C2 and exfiltration",
                 "external IPs and domains, beaconing, remote access (RDP, VPN, tunnels), data leaving; "
                 "what the network logs the case lacks would show",
@@ -107,11 +107,11 @@ ROLES = {
     "malware": ("Malware and execution",
                 "payloads and tools: hashes, injection, LOLBins, encoded scripts, dropped binaries, "
                 "what each one did and where it ran first",
-                ["search", "evidence", "pivot", "raw_query"]),
+                ["search", "evidence", "pivot", "count", "raw_query"]),
     "scope": ("Scope and timeline",
               "the attack chains end to end: every host and account in each likely chain, first and "
               "last activity, patient zero; propose the markings a whole chain supports",
-              ["stories", "risk", "clusters", "list_findings", "propose"]),
+              ["stories", "risk", "clusters", "list_findings", "count", "propose"]),
     "cloud_mail": ("Cloud and mail",
                    "cloud audit and mailbox activity, phishing delivery -- only when the case holds "
                    "cloud scans or mail logs",
@@ -187,7 +187,15 @@ LEAD_PLAN_SYSTEM = (
     "a simple question is one helper. Fill focus only with hosts/values/times the question "
     "or the analyst context names. Give `propose` to a helper whose goal is to "
     "check whether a change the analyst stated, or the evidence shows, should be made. On a "
-    "large case start with the stories tool: its chains are where the attack is.")
+    "large case start with the stories tool: its chains are where the attack is.\n"
+    # head-to-head, 2026-12-21: the lead reported 4 of KESTREL's 7 story hosts, and the engine's
+    # routine set-aside hid an intruder that a count of the host and the account exposed
+    "On a question about the whole case, the CASE PICTURE lists every story: give EVERY story "
+    "to a helper (one helper may take several small ones), and one helper the attacker-only "
+    "detections outside the stories and the attack-technique rules set aside as routine, with "
+    "`count`: an engine's \"routine\" holds only if the same host and account show the same "
+    "pattern before -- a rule new on a host, or run by an account that never ran it, is not "
+    "routine there.")
 
 def _roles_text():
     return "\n".join(f"  {k}: {t} -- {what}" for k, (t, what, _tools) in ROLES.items())
@@ -238,6 +246,9 @@ LEAD_MERGE_SYSTEM = (
     "not a card. Withholding every card leaves the analyst nothing to decide. Never propose to "
     "LOWER a finding (benign, known, false positive) on your own reading: that is a question "
     "for the organisation.\n"
+    "When the CASE PICTURE lists stories, the answer accounts for EVERY one of them -- each "
+    "confirmed, narrowed or rejected, with why -- and names every host and account you hold to be "
+    "involved; a story the helpers did not reach is listed as not yet checked, never left out.\n"
     "{more}")
 
 # The same helper when a vendor CLI runs the loop (agent_mcp.py): the tools are real MCP
@@ -485,11 +496,53 @@ def _run_round(case_id, rid, briefs, reg, mask, legend, max_steps, offset, size=
 
 # --- the lead --------------------------------------------------------------------------
 
+CASE_PICTURE_CHARS = 9000
+
+
+def _case_picture(case_id, d) -> str:
+    """What the case engine found, whole, for the lead to plan from: every attack story (hosts,
+    accounts, dates), the strongest leads, attacker-only detections outside the stories
+    whatever their rank, and attack-technique rules set aside as routine. The lead had none of
+    it and found the stories only through tools: on KESTREL (33,453 rows) it reported 4 of the
+    7 hosts the stories already held (head-to-head, 2026-12-21)."""
+    from . import it_questions
+    g = store.view_graph(case_id, d)
+    sp = store.case_stories(case_id, d, g) or {}
+    stories = [{"story": s.get("n"), "strength": s.get("strength"), "start": s.get("start"), "end": s.get("end"),
+                "hosts": [h for h in s.get("hosts") or [] if not str(h).startswith("+")][:20],
+                "accounts": sorted({a for x in s.get("steps") or [] for a in x.get("accounts") or []})[:12],
+                "steps": len(s.get("steps") or []), "tactics": (s.get("tactics") or [])[:8],
+                "linked_by": (s.get("evidence") or ["time and host only"])[:3]} for s in sp.get("stories") or []]
+    leads = [{"title": x.get("title"), "hosts": (x.get("hosts") or [])[:4], "start": x.get("start"),
+              "rated": x.get("belief_word")} for x in (sp.get("leads") or [])[:10]]
+    taken = {i for s in sp.get("stories") or [] for x in s.get("steps") or [] for i in x.get("finding_ids") or []}
+    taken |= {i for x in sp.get("leads") or [] for i in x.get("finding_ids") or []}
+    routine = {i for r in sp.get("routine_rules") or [] for i in r.get("finding_ids") or []}
+    attacker = []
+    for f in g.findings:
+        if f.id in taken or f.id in routine or not it_questions.attack_rule(f.title):
+            continue
+        attacker.append({"title": f.title, "time": f.ts, "severity": f.severity})
+    attacker.sort(key=lambda x: str(x["time"]))
+    routine_attack = [{"rule": r["rule"], "hosts": r.get("hosts"), "rows": r.get("rows"), "why": r.get("why")}
+                      for r in sp.get("routine_rules") or [] if it_questions.attack_rule(r["rule"])][:10]
+    pic = {"stories": stories, "leads_total": sp.get("leads_total"), "strongest_leads": leads,
+           "attacker_only_detections_outside_the_stories": attacker[:25],
+           "attacker_only_outside_total": len(attacker),
+           "attack_technique_rules_set_aside_as_routine": routine_attack}
+    return ("CASE PICTURE (what the case engine found -- a starting point to check, not a verdict):\n"
+            + json.dumps(pic, default=str)[:CASE_PICTURE_CHARS] + "\n\n")
+
+
 def _context_text(case_id, d):
     """The analyst's own decisions (verdicts, host marks, manual events) and what the
     customer reported (the opening interview, the organisation's answers, notes files):
     the lead plans around them. The chat had the reported facts and the lead did not --
     the lead never knew what the interview or the organisation said (audit 2026-12-20)."""
+    try:
+        picture = _case_picture(case_id, d)
+    except Exception:                                      # noqa: BLE001 -- a help, never a blocker
+        picture = ""
     try:
         ctx = llm_sim.analyst_context(d.get("dispositions") or None, d.get("timeline_validations") or None,
                                       d.get("manual_timeline_events") or None, store.view_graph(case_id, d),
@@ -499,9 +552,9 @@ def _context_text(case_id, d):
         if store.rules_behind(d):
             ctx = {**(ctx or {}), "findings_built_by_older_rules": "These findings were built by an earlier version of the detection rules; rules fixed since may title or rate some of them differently (a claim like C2 or a critical severity may not hold today). Treat titles and severities as unverified, and say so when they matter."}
     except Exception:                                      # noqa: BLE001 -- a help, never a blocker
-        return ""
-    return ("ANALYST CONTEXT (the analyst's own decisions -- take them as given):\n"
-            + json.dumps(ctx, default=str)[:8000] + "\n\n") if ctx else ""
+        return picture
+    return picture + (("ANALYST CONTEXT (the analyst's own decisions -- take them as given):\n"
+                       + json.dumps(ctx, default=str)[:8000] + "\n\n") if ctx else "")
 
 
 def _json_reply(raw):
