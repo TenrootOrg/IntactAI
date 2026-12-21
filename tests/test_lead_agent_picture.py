@@ -47,6 +47,7 @@ def graph():
 
 
 SP = {"stories": [{"n": 1, "strength": "likely", "start": "2027-05-25T10:40:00Z", "end": "2027-05-25T13:10:00Z",
+                   "stands_out": ["account corp\\it-admin first appears on WS-023 in this story"],
                    "hosts": ["WS-023"], "tactics": ["Credential Access"], "evidence": ["shares corp\\it-admin"],
                    "steps": [{"finding_ids": ["f8"], "accounts": ["it-admin"], "hosts": ["WS-023"]}]}],
       "leads": [{"title": "Rclone Upload to Cloud Storage on WS-023", "hosts": ["WS-023"], "start": "2027-05-25T13:10:00Z",
@@ -81,6 +82,14 @@ class Count(Base):
         self.assertEqual(out["rows"], [{"day": "2027-05-25", "rows": 2, "first": "2027-05-25T10:40:00Z",
                                         "last": "2027-05-25T13:10:00Z"}])
         self.assertIn("error", at.count("c1", {"where": {"start": "yesterday"}}))
+        # the account as the model writes it: with the domain, or with "\\u0575"-like names read
+        # as a JSON escape -- "could not be queried" on KESTREL's insider (2026-12-21)
+        for q in ("CORP\\it-admin", "corp\\IT-ADMIN", "it-admin@corp.example"):
+            self.assertEqual(at.count("c1", {"where": {"account": q}})["total_rows"], 2, q)
+        g = store.view_graph("c1", {})
+        g.findings[-1].entity_ids = ["account:corp\\u0575"]
+        for q in ("CORP\\u0575", "CORP" + chr(0x575), "u0575"):
+            self.assertEqual(at.count("c1", {"where": {"account": q}})["total_rows"], 1, repr(q))
 
     def test_offered_to_the_lead_and_its_helpers(self):
         self.assertIn("count", agents.tools())
@@ -95,6 +104,7 @@ class Picture(Base):
         obj = json.loads(pic.split("\n", 1)[1])
         self.assertEqual([(s["story"], s["hosts"], s["accounts"]) for s in obj["stories"]], [(1, ["WS-023"], ["it-admin"])])
         self.assertEqual(obj["stories"][0]["steps"][0]["ids"], ["f8"])          # the steps, not only the hosts
+        self.assertEqual(obj["stories"][0]["stands_out"], ["account corp\\it-admin first appears on WS-023 in this story"])
         self.assertEqual(obj["strongest_leads"][0]["title"], "Rclone Upload to Cloud Storage on WS-023")
         # f7 (Mimikatz on WS-023) is in no story, no lead and not set aside: it is listed anyway
         self.assertEqual([x["title"] for x in obj["attacker_only_detections_outside_the_stories"]], [f"{MIMI} on WS-023"])

@@ -488,7 +488,14 @@ def count(case_id, args) -> dict:
     by = [b for b in (a.get("group_by") if isinstance(a.get("group_by"), list) else [a.get("group_by") or "rule"])
           if b in ("rule", "host", "account", "day", "hour")][:3] or ["rule"]
     w = a.get("where") if isinstance(a.get("where"), dict) else {}
-    rq, aq = str(w.get("rule") or "").strip().lower(), str(w.get("account") or "").strip().lower()
+    rq = str(w.get("rule") or "").strip().lower()
+    # The account as the model writes it: "CORP\\u0575" arrives with its "\\u0575" read as a JSON
+    # escape (one letter), and with the domain the stored names drop -- the lead got "could not be
+    # queried" for the one account that told an insider from a nightly job (KESTREL, 2026-12-21).
+    import re as _re
+    aq_raw = str(w.get("account") or "").strip()
+    aq = {v.split("\\")[-1].split("@")[0].lower() for v in
+          (aq_raw, _re.sub(r"[^\x00-\x7f]", lambda m: "\\u%04x" % ord(m[0]), aq_raw)) if v} - {""}
     hq = keys.norm_host(w.get("host")) if str(w.get("host") or "").strip() else ""
     try:
         t0, t1 = _iso(w.get("start"), "start"), _iso(w.get("end"), "end")
@@ -503,7 +510,7 @@ def count(case_id, args) -> dict:
         hosts = [render._host_label(g, x) for x in f.asset_ids or []] or ["(no host)"]
         accts = [acct(e) for e in f.entity_ids or [] if e.startswith(("account:", "user:"))] or ["(no account)"]
         if (rq and rq not in rule.lower()) or (hq and not any(keys.norm_host(h) == hq for h in hosts)) \
-                or (aq and not any(aq in x for x in accts)):
+                or (aq and not any(q in x for q in aq for x in accts)):
             continue
         if t0 or t1:
             t = keys.to_utc_dt(f.ts)

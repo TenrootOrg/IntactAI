@@ -532,6 +532,10 @@ def _case_picture(case_id, d) -> str:
                 "accounts": sorted({a for x in s.get("steps") or [] for a in x.get("accounts") or []})[:12],
                 "tactics": (s.get("tactics") or [])[:8],
                 "linked_by": (s.get("evidence") or ["time and host only"])[:3],
+                # what the engine itself saw stand out: an account or an outside indicator first
+                # seen in this story, quiet hours, a push -- the lead called KESTREL's insider
+                # "a recurring archive job" without knowing its account appeared only there
+                "stands_out": [str(x)[:160] for x in (s.get("stands_out") or [])][:6],
                 # the steps themselves: with hosts only, the lead's helpers fetched steps 1-3 of 11
                 # and it called the others' hosts "unconfirmed" (head-to-head run 3, 2026-12-21)
                 "steps": [{"time": x.get("start"), "hosts": (x.get("hosts") or [])[:3], "what": str(x.get("title") or "")[:90],
