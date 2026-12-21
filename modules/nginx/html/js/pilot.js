@@ -174,7 +174,7 @@ const Pilot = (()=>{
     const el=document.createElement('dialog');
     el.className='pilotDialog';
     el.dataset.case=sel;
-    el.innerHTML=`<header><strong>${esc(title)}</strong><button class="ghost">Close</button></header><section>Loading…</section><footer role="status"></footer>`;
+    el.innerHTML=`<header><strong>${esc(title)}</strong><button type="button" class="ghost dialogClose" aria-label="Close" title="Close (Esc)">×</button></header><section>Loading…</section><footer role="status"></footer>`;
     el.querySelector('button').onclick=()=>el.close();
     (document.fullscreenElement||document.body).append(el);
     el.showModal();

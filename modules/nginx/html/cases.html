@@ -187,7 +187,7 @@
   #wsbar select{width:auto}
   /* embed mode: hosted inside the main app as a tab — drop our own header
      (the app's top bar already shows the active case) and fill the frame */
-  html.embed header{display:none}
+  html.embed .casePageHeader{display:none}
   html.embed .wrap{height:100vh}
   /* view=manage  -> only the left management panel (create / switch / delete)   */
   /* view=analysis-> only the right fusion view for the active case               */
@@ -367,6 +367,8 @@
   .pilotDialog{width:min(760px,94vw);max-height:88vh;padding:0;background:var(--panel);color:var(--tx);border:1px solid var(--bd);border-radius:12px}
   .pilotDialog::backdrop{background:#000a}
   .pilotDialog header{justify-content:space-between;font-size:16px;background:var(--panel2)}
+  .pilotDialog .dialogClose{display:grid;place-items:center;flex:0 0 36px;height:36px;padding:0;font-size:24px;line-height:1;color:var(--tx)}
+  .pilotDialog .dialogClose:focus-visible{outline:2px solid var(--info);outline-offset:2px}
   .pilotDialog section{max-height:64vh;overflow:auto;padding:18px;overflow-wrap:anywhere}
   .pilotDialog article{border:1px solid var(--bd);border-radius:8px;padding:12px;margin:10px 0;background:var(--bg)}
   .pilotDialog p{color:#b9c6d4;margin:6px 0}
@@ -381,7 +383,7 @@
   .pilotDialog .step,.interview .step{color:#91bfec;font-size:12px}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-<script src="js/pilot.js?v=4"></script>
+<script src="js/pilot.js?v=5"></script>
 <script src="js/active-case.js?v=23"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
 <script src="js/access.js?v=4"></script>
@@ -398,7 +400,7 @@
 <script src="js/upload.js?v=10"></script>
 </head>
 <body>
-<header>
+<header class="casePageHeader">
   <span class="logo">◭</span><h1>IntactAI — Cases</h1>
   <span class="badge">Entity Fusion · cross-module + cross-host</span>
   <span class="badge" id="llmbadge">LLM: simulated</span>

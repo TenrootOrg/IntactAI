@@ -53,6 +53,14 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   assert.equal(sent[0][1].body.get('note'),'Monday maintenance on WS-07');
   assert.equal(sent[0][1].body.get('vision'),'codex-subscription');
   assert.equal($('#draftFiles img'),null);
+  w.document.documentElement.classList.add('embed');
+  await w.p.review();
+  const close=$('dialog header button[aria-label="Close"]');
+  assert.equal(close.textContent,'×');
+  assert.equal(w.getComputedStyle(close.parentNode).display,'flex');
+  assert.equal(w.getComputedStyle($('.casePageHeader')).display,'none');
+  close.click();
+  assert.equal($('dialog').open,false);
   await w.p.review();
   assert.equal($('dialog img'),null);
   assert.equal(w.document.querySelectorAll('[data-do=apply]').length,1);
