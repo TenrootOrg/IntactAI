@@ -3819,18 +3819,22 @@ def case_overview(case_id) -> dict:
             runs.append({"name": str(r.get("name") or rid)[:120], "status": r.get("status")})
     ap = d.get("autopilot_runs") or []
     found = next((r for r in reversed(ap) if str(r.get("answer") or "").strip()), None)
-    # the next step: the first thing that waits on someone
+    # the next step: the first thing that waits on someone, naming the Overview's own buttons
+    # ("Review them", "Prepare questions") -- QA 2026-12-21
+    top_hosts = set(stories[0]["hosts"]) if stories else set()
+    open_story = [a for a in hosts if render._host_label(g, a) in top_hosts and not status.get(a)]
     if pending:
-        nxt = f"Decide the {len(pending)} waiting card(s) in Review."
-    elif last and not last.get("answered") and last.get("later"):
-        nxt = (f"Waiting for the organisation's answers to round {last.get('round') or 1}; "
-               "drop the reply (the page or an e-mail) in the chat when it comes.")
-    elif stories and any(render._host_label(g, a) in (stories[0]["hosts"] or []) and not status.get(a) for a in hosts):
-        nxt = "Send the organisation this round's questions (Ask the organisation) to settle the open story."
+        nxt = f"Approve or reject the {len(pending)} suggested change(s): Review them."
+    elif last and last.get("later") and not last.get("answered"):
+        nxt = (f"Waiting for the organisation's reply to round {last.get('round') or 1}. "
+               "Drop it in the Chat when it arrives (the page or an e-mail).")
+    elif open_story:
+        nxt = (f"Confirm the {len(open_story)} computer(s) in the attack story: Prepare questions for the "
+               "organisation, or ask in the Chat.")
     elif not d.get("report_md"):
-        nxt = "Generate the report."
+        nxt = "Write the report: Analysis → Regenerate report."
     else:
-        nxt = "Nothing waits on you; autopilot keeps working the case as data lands."
+        nxt = "Nothing waits on you. Autopilot keeps reviewing the case as data lands."
     return {"case_id": case_id, "name": d.get("name"), "mode": d.get("case_mode"), "status": d.get("case_status") or "open",
             "stories": stories, "findings": len(g.findings),
             "scope": {"hosts": len(hosts), "compromised": by_status.get("compromised", 0) + by_status.get("isolated", 0),

@@ -58,8 +58,15 @@ def _store():
 
 
 def enabled(d) -> bool:
-    a = (d or {}).get("autopilot")
-    return bool(a.get("enabled")) if isinstance(a, dict) else False
+    """On for every investigation case unless switched off explicitly ("it should always be
+    autopilot", 2026-12-21): an imported case, or one made before autopilot, had no flag and
+    stayed off -- with no switch left on the page to turn it on. The built-in Default and
+    System cases are not investigations: off unless someone turned it on."""
+    d = d or {}
+    a = d.get("autopilot")
+    if isinstance(a, dict) and "enabled" in a:
+        return bool(a.get("enabled"))
+    return not (d.get("is_default") or d.get("is_system"))
 
 
 def set_enabled(case_id, on, *, user="system") -> dict:

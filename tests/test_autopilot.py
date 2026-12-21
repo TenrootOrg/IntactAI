@@ -218,8 +218,13 @@ class Run(Base):
         out = autopilot.run("c1")
         self.assertEqual((out["applied"], self.st.calls), ([], []))
         self.assertIn("autopilot is off for this case", out["paused"])
-        del self.st.d["autopilot"]                      # a case from before the feature: off
-        self.assertFalse(autopilot.enabled(self.st.d))
+        # always on (2026-12-21): a case with no flag -- imported, or from before the feature --
+        # is on; only the built-in Default / System cases stay off unless turned on
+        del self.st.d["autopilot"]
+        self.assertTrue(autopilot.enabled(self.st.d))
+        self.assertFalse(autopilot.enabled({"is_default": True}))
+        self.assertFalse(autopilot.enabled({"is_system": True}))
+        self.assertTrue(autopilot.enabled({"is_default": True, "autopilot": {"enabled": True}}))
 
     def test_threat_hunting_leaves_the_host_as_a_card(self):
         self.st.d["case_mode"] = "threat_hunting"

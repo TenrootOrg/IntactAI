@@ -388,7 +388,7 @@
   .ovbox{background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:12px 16px;min-width:0;overflow-wrap:anywhere}
   .ovbox h4{margin:0 0 8px;font-size:13px;color:#94caff;font-weight:600}
   .ovbox p,.ovbox ul{margin:4px 0;font-size:13.5px} .ovbox ul{padding-inline-start:18px}
-  .ovmuted{color:#8b949e} .ovact{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
+  .ovhead{font-size:16px;font-weight:600;color:#fff} .ovmuted{color:#8b949e} .ovact{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
   .ovfind{max-height:260px;overflow:auto;font-size:13px}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
@@ -3313,35 +3313,59 @@ function renderIdentities(id){
 function rulesNote(info){
   if(!info||!info.rules_behind) return '';
   return info.rules_behind==='frozen'
-    ? `<div class="agnote">These findings were built by an earlier version of the detection rules, and this case cannot be rebuilt: it holds the fused graph only, without its collected data. Titles and ratings may differ from what today's rules would give.</div>`
-    : `<div class="agnote">These findings were built by an earlier version of the detection rules. Go to <b>Configuration</b> and click <b>Refusion</b> to rebuild them with today's rules.</div>`;
+    ? `<div class="agnote">Built with older detection rules: some titles or ratings may be out of date. This copy holds no collected data, so it cannot be rebuilt.</div>`
+    : `<div class="agnote">Built with older detection rules: some titles or ratings may be out of date. <b>Configuration</b> → <b>Refusion</b> rebuilds it with today's rules.</div>`;
 }
-// --- Overview: where the case stands, what waits on whom, the next step -------------------
-// The spine the analyst used to rebuild from the chat, the Log and six tabs (store.case_overview).
+// --- Overview: where the case stands, in plain words (store.case_overview) ------------------
+// "What am I looking at?" (QA, 2026-12-21): attack stages as words, every box says what it is
+// for when empty, and the next step names a button that is on this page.
+const _OV_STAGE={'Initial Access':'got in','Execution':'ran programs','Persistence':'set itself to stay',
+  'Privilege Escalation':'raised its rights','Defense Evasion':'hid its tracks','Credential Access':'took passwords',
+  'Discovery':'looked around','Lateral Movement':'moved to other computers','Collection':'gathered data',
+  'Command & Control':'talked to an outside server','Command and Control':'talked to an outside server',
+  'Exfiltration':'sent data out','Impact':'did damage'};
+function _ovDate(t){ const d=new Date(String(t||'').slice(0,10)+'T00:00:00Z'); return isNaN(d)?'':d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}); }
 function renderOverview(info){
   const id=info.case_id;
   $('#tabc').innerHTML='<div class="md">loading overview…</div>';
   api('/api/cases/'+encodeURIComponent(id)+'/overview').then(o=>{
     if(!tabIsStill('overview')||!curInfo||curInfo.case_id!==id) return;
-    const sc=o.scope||{}, w=o.waiting_for_you||{}, org=o.organisation, top=(o.stories||[])[0];
-    const story=top?`<b>${esc(top.strength||top.confidence||'Story')}</b>: ${esc((top.tactics||[]).join(' → ')||'linked steps')} on ${esc((top.hosts||[]).join(', '))}`
-      +(top.accounts?.length?` · accounts ${esc(top.accounts.join(', '))}`:'')+` · ${top.steps} step(s), ${esc(String(top.start||'').slice(0,10))} – ${esc(String(top.end||'').slice(0,10))}`
-      +((o.stories||[]).length>1?` <span class="ovmuted">+${o.stories.length-1} more</span>`:''):'No attack story yet: '+o.findings+' finding(s) reviewed.';
+    const sc=o.scope||{}, w=o.waiting_for_you||{}, org=o.organisation, top=(o.stories||[])[0], more=(o.stories||[]).length-1;
+    const plural=(n,one,many)=>`${n} ${n===1?one:(many||one+'s')}`;
+    let found='<p class="ovmuted">No attack story yet. '+esc(String(o.findings))+' detections were reviewed; none link into a chain.</p>';
+    if(top){
+      const word=String(top.strength||top.confidence||'possible'), W=word.charAt(0).toUpperCase()+word.slice(1);
+      const stages=[...new Set((top.tactics||[]).map(t=>_OV_STAGE[t]).filter(Boolean))];
+      found=`<p class="ovhead" dir="auto">${esc(W)} an intrusion on ${plural(top.hosts.length,'computer')}${top.accounts?.length?`, using ${plural(top.accounts.length,'account')}`:''}`
+        +` <span class="ovmuted">${esc(_ovDate(top.start))} – ${esc(_ovDate(top.end))}</span></p>`
+        +(stages.length?`<p dir="auto">The attacker ${esc(stages.join(', '))}.</p>`:'')
+        +`<p class="ovmuted" dir="auto">Computers: ${esc(top.hosts.join(', '))}${top.accounts?.length?` · Accounts: ${esc(top.accounts.join(', '))}`:''}</p>`
+        +(more>0?`<p class="ovmuted">Also ${plural(more,'smaller story','smaller stories')} — see Analysis.</p>`:'');
+    }
+    const marked=(sc.compromised||0)+(sc.clean||0);
+    const scope=marked
+      ? `<p><b>${sc.compromised||0}</b> compromised · <b>${sc.clean||0}</b> clean · <b>${sc.not_reviewed||0}</b> not looked at yet · of ${sc.hosts||0} computers</p>`
+        +(sc.compromised_hosts?.length?`<p class="ovmuted">${esc(sc.compromised_hosts.join(', '))}</p>`:'')
+      : `<p>No computer has been marked compromised or clean yet${top?` — the story points to ${plural(top.hosts.length,'computer')}`:''}.</p><p class="ovmuted">Of ${sc.hosts||0} computers in the case.</p>`;
     const box=(t,body,act)=>`<section class="ovbox"><h4>${t}</h4>${body}${act?`<div class="ovact">${act}</div>`:''}</section>`;
+    const review=`typeof Pilot!=='undefined'?Pilot.review():setTab('chat')`;
+    const ap=o.autopilot||{};
     $('#tabc').innerHTML=`${rulesNote(curInfo)}<div class="ov">
       <div class="ovnext"><span>Next step</span> <b dir="auto">${esc(o.next_step||'')}</b></div>
-      ${box('What the evidence says so far',`<p dir="auto">${story}</p>`,`<button class="ghost" onclick="setTab('report')">Open the analysis</button>`)}
-      ${box('Scope',`<p><b>${sc.compromised||0}</b> compromised · <b>${sc.clean||0}</b> clean · <b>${sc.not_reviewed||0}</b> not reviewed · of ${sc.hosts||0} hosts</p>`
-        +(sc.compromised_hosts?.length?`<p class="ovmuted">${esc(sc.compromised_hosts.join(', '))}</p>`:'')
-        +(sc.accounts_compromised?.length?`<p>Accounts compromised: ${esc(sc.accounts_compromised.join(', '))}</p>`:''),
-        `<button class="ghost" onclick="setTab('risk')">Hosts</button> <button class="ghost" onclick="setTab('identities')">Identities</button>`)}
-      ${box('Waiting for you',w.count?`<p><b>${w.count}</b> card(s) to decide</p><ul>${(w.cards||[]).map(c=>`<li dir="auto">${esc(c)}</li>`).join('')}</ul>`:'<p class="ovmuted">Nothing to decide.</p>',
-        w.count?`<button onclick="typeof Pilot!=='undefined'?Pilot.review():setTab('chat')">Review</button>`:'')}
-      ${box('Waiting for the organisation',org?`<p>Round <b>${esc(String(org.round||1))}</b> · ${esc(String(org.questions||0))} question(s) sent ${esc(String(org.sent||'').slice(0,16).replace('T',' '))}${org.later?` · ${esc(String(org.later))} more in the next round`:''}</p>`
-        +(org.for_analyst?.length?`<details><summary>Open points for you (${org.for_analyst.length})</summary><ul>${org.for_analyst.map(q=>`<li dir="auto">${esc(q)}</li>`).join('')}</ul></details>`:'')
-        :'<p class="ovmuted">No questions sent yet.</p>',`<button class="ghost" onclick="typeof Pilot!=='undefined'?Pilot.review():setTab('chat')">Questions for the organisation</button>`)}
-      ${box('Running',(o.running||[]).length||o.autopilot?.running?`<ul>${o.autopilot?.running?'<li>Autopilot is working the case</li>':''}${(o.running||[]).map(r=>`<li>${esc(r.name)} · ${esc(r.status)}</li>`).join('')}</ul>`:`<p class="ovmuted">Nothing running. Autopilot is ${o.autopilot?.enabled?'on':'off'}.</p>`)}
-      ${o.findings_text?box('Latest AI findings · '+esc(String(o.findings_text.at||'').slice(0,16).replace('T',' ')),`<div class="md ovfind" dir="auto">${mdToHtml(o.findings_text.text)}</div>`):''}
+      ${box('What we found',found,`<button class="ghost" onclick="setTab('report')">Open the analysis</button>`)}
+      ${box('Computers and accounts',scope+(sc.accounts_compromised?.length?`<p>Accounts marked compromised: ${esc(sc.accounts_compromised.join(', '))}</p>`:''),
+        `<button class="ghost" onclick="setTab('risk')">Computers</button> <button class="ghost" onclick="setTab('identities')">Accounts</button>`)}
+      ${box('Waiting for your OK',w.count?`<p>${plural(w.count,'change')} suggested, waiting for you to approve or reject:</p><ul>${(w.cards||[]).map(c=>`<li dir="auto">${esc(c)}</li>`).join('')}</ul>`
+        :'<p class="ovmuted">Nothing to approve. Suggested changes (from the chat, autopilot or the organisation\'s answers) appear here.</p>',
+        w.count?`<button onclick="${review}">Review them</button>`:'')}
+      ${box('Questions for the organisation',org?`<p>Round ${esc(String(org.round||1))} sent ${esc(_ovDate(org.sent))}: ${plural(org.questions||0,'question')}${org.later?`; ${esc(String(org.later))} more for the next round`:''}.</p><p class="ovmuted">Drop their reply (the page or an e-mail) in the Chat.</p>`
+        +(org.for_analyst?.length?`<details><summary>Points to check yourself (${org.for_analyst.length})</summary><ul>${org.for_analyst.map(q=>`<li dir="auto">${esc(q)}</li>`).join('')}</ul></details>`:'')
+        :'<p class="ovmuted">None sent yet. They ask the organisation what only it can confirm — whether an activity was theirs, who owns an account.</p>',
+        `<button class="ghost" onclick="${review}">${org?'Next round':'Prepare questions'}</button>`)}
+      ${box('Working now',(o.running||[]).length||ap.running?`<ul>${ap.running?'<li>Autopilot is reviewing the case</li>':''}${(o.running||[]).map(r=>`<li>${esc(r.name)} · ${esc(r.status)}</li>`).join('')}</ul>`
+        :ap.enabled?'<p class="ovmuted">Nothing right now. Autopilot reviews the case whenever new data lands and suggests changes for your OK.</p>'
+        :'<p class="ovmuted">Nothing. Autopilot was switched off for this case.</p>')}
+      ${o.findings_text?box('Latest AI findings · '+esc(_ovDate(o.findings_text.at)),`<div class="md ovfind" dir="auto">${mdToHtml(o.findings_text.text)}</div>`):''}
     </div>`;
   }).catch(e=>{ if(tabIsStill('overview')) $('#tabc').innerHTML='<div class="empty">Overview unavailable: '+esc(e.message||e)+'</div>'; });
 }
