@@ -5947,7 +5947,9 @@ def _with_working_report(case_id, d, g, report, *, narrate=False):
     out = (head.rstrip() + "\n\n" + wr["md"] + "\n\n---\n\n## Appendix — the detections behind it\n\n"
            "_What the stories above are built from: the detections, leads and areas to review._\n" + body)
     log_case_event(case_id, "Report · working picture", "info",
-                   "sections 1-2 written by the model" if wr["facts"].get("narrated") else
+                   (f"{wr['facts']['narrated']} part(s) written by the model"
+                    + (f"; not used: {wr['facts']['narration_rejected']}" if wr["facts"].get("narration_rejected") else ""))
+                   if wr["facts"].get("narrated") else
                    (f"the model's text was not used ({wr['facts']['narration_rejected']}): built from the case"
                     if wr["facts"].get("narration_rejected") else "built from the case (no model)"))
     return out, wr["snapshot"]

@@ -42,7 +42,11 @@ def stories():
         {"n": 2, "strength": "likely", "hosts": ["WS-035"], "tactics": ["Exfiltration"],
          "start": "2027-05-29T23:00:00Z", "end": "2027-06-01T23:00:00Z",
          "steps": [step("f3", "WS-035", "2027-05-29T23:00:00Z", "likely", "Exfiltration", ["corp\\u0575"]),
-                   step("f4", "WS-035", "2027-06-01T23:00:00Z", "possible", "Exfiltration", ["corp\\u0575"])]}]}
+                   step("f4", "WS-035", "2027-06-01T23:00:00Z", "possible", "Exfiltration", ["corp\\u0575"])]}],
+            "leads": [{"start": "2027-04-02T10:00:00Z", "hosts": ["WS-001"], "title": "SCCM job on WS-001",
+                       "severity": "medium", "belief_word": "possible"}],
+            "leads_total": 346,
+            "routine_rules": [{"rule": "x", "rows": 30000}, {"rule": "y", "rows": 927}]}
 
 
 class Build(unittest.TestCase):
@@ -70,6 +74,25 @@ class Build(unittest.TestCase):
         self.assertIn("| WS-001 | not looked at" if False else "1 other computer(s) | not looked at", md)
         self.assertIn("(first working report)", md)
 
+    def test_each_story_in_depth_and_what_fits_no_story(self):
+        """One report, each story with the depth a scope gave: the detections each step rests on,
+        and what it does not establish yet; what fits no story after them (2026-12-21)."""
+        md = self.build({"name": "KESTREL"})["md"]
+        self.assertIn("### Story 1 · very likely · 7 Apr 2027 – 28 Apr 2027", md)
+        self.assertIn("**What each step rests on**", md)
+        self.assertIn("| 1 | ", md)
+        self.assertIn("Encoded PowerShell", md)
+        self.assertIn("| not decided |", md)
+        self.assertIn("**Not established yet**", md)
+        self.assertIn("How the attacker got in: first seen on LT-018, 7 Apr 2027.", md)
+        self.assertIn("Whether adm-u0134, u0574 were misused", md)
+        self.assertIn("### Outside the stories", md)
+        self.assertIn("346 lead(s)", md)
+        self.assertIn("**2 Apr 2027 · WS-001 · POSSIBLE** — SCCM job", md)
+        self.assertIn("2 rule(s) set aside as routine (30,927 detections)", md)
+        self.assertLess(md.index("### Story 2"), md.index("### Outside the stories"))
+        self.assertLess(md.index("### Outside the stories"), md.index("## 3. What we have solved"))
+
     def test_decisions_with_who_and_what_is_ruled_out(self):
         d = {"host_status": {"asset:a": "compromised"},
              "timeline_validations": [{"finding_id": "f1", "status": "true_positive", "by": "ana"},
@@ -85,24 +108,49 @@ class Build(unittest.TestCase):
         self.assertIn("+1 rows confirmed as attack", md)
 
     def test_the_model_writes_prose_only_when_it_adds_nothing(self):
+        """One call for where we stand, one per story (in parallel); each checked on its own."""
+        seen = []
+
         def call(system, data):
-            return json.dumps({"where": "Probably an intrusion on LT-018 and SRV-002.",
-                               "story": "1. LT-018: hidden PowerShell (LIKELY)."})
+            seen.append(json.loads(data))
+            if '"where"' in system:
+                return json.dumps({"where": "Probably an intrusion on LT-018 and SRV-002."})
+            n = json.loads(data)["n"]
+            return json.dumps({"story": f"1. Story {n}: hidden PowerShell on LT-018 (LIKELY)." if n == 1
+                               else "1. An upload from WS-035 (LIKELY)."})
         call.unmask = str
-        self.assertTrue(wr.build("c1", {}, graph(), stories(), call=call)["facts"].get("narrated"))
-        # a rejected first try is tried once more
-        replies = iter([json.dumps({"where": "From 203.0.113.9.", "story": "x"}),
-                        json.dumps({"where": "Probably an intrusion on LT-018.", "story": "1. LT-018 (LIKELY)."})])
-        second = lambda system, data: next(replies)  # noqa: E731
-        second.unmask = str
-        self.assertTrue(wr.build("c1", {}, graph(), stories(), call=second)["facts"].get("narrated"))
+        out = wr.build("c1", {}, graph(), stories(), call=call)
+        self.assertEqual(out["facts"]["narrated"], 3)                      # where + 2 stories
+        self.assertEqual(len(seen), 3)
+        self.assertNotIn("evidence", json.dumps([x.get("stories") for x in seen if "stories" in x]))  # where: lean facts
+        md = out["md"]
+        self.assertIn("Probably an intrusion on LT-018 and SRV-002.", md)
+        self.assertIn("1. Story 1: hidden PowerShell on LT-018 (LIKELY).", md)
+        self.assertIn("**What each step rests on**", md)                  # the evidence stays built
+
+        # a story that adds a fact is tried once more, then stays built; the others are used
+        tries = {"n": 0}
 
         def inventing(system, data):
-            return json.dumps({"where": "An intrusion from 203.0.113.9 on LT-018.", "story": "1. ..."})
+            if '"where"' in system:
+                return json.dumps({"where": "Probably an intrusion on LT-018."})
+            if json.loads(data)["n"] == 2:
+                tries["n"] += 1
+                return json.dumps({"story": "An upload from WS-035 to 203.0.113.9."})
+            return json.dumps({"story": "1. LT-018 (LIKELY)."})
         inventing.unmask = str
         out = wr.build("c1", {}, graph(), stories(), call=inventing)
-        self.assertFalse(out["facts"].get("narrated"))                    # an address the case never had
-        self.assertIn("203.0.113.9", out["facts"]["narration_rejected"])  # and the Log says which
+        self.assertEqual(tries["n"], 2)
+        self.assertEqual(out["facts"]["narrated"], 2)
+        self.assertIn("story 2: it added 203.0.113.9", out["facts"]["narration_rejected"])
+        self.assertIn("29 May 2027, 1 Jun 2027 · WS-035 · u0575 · LIKELY", out["md"])   # story 2 built
+        self.assertNotIn("203.0.113.9", out["md"])
+
+        def broken(system, data):
+            raise RuntimeError("provider down")
+        broken.unmask = str
+        out = wr.build("c1", {}, graph(), stories(), call=broken)
+        self.assertFalse(out["facts"].get("narrated"))
         self.assertIn("Very likely an intrusion", out["md"])               # the built text stands
 
 

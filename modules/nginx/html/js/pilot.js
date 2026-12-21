@@ -164,7 +164,7 @@ const Pilot = (()=>{
       const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
       if(!blob) throw Error('No image available.');
       if(sel===id && window._fdFid===fid && target===$('#ev-attach')){
-        evPasteConfirm(fid,new File([blob],'tab-capture-'+Date.now()+'.png',{type:'image/png'}));
+        evPasteConfirm(fid,new File([blob],'tab-capture-'+Date.now()+'.png',{type:'image/png'}));   // local-clock-ok: a file name, not a duration
       }
     }catch(e){if(e.name!=='NotAllowedError') toast('Could not capture. Choose a tab or paste a screenshot.');}
     finally{stream?.getTracks().forEach(t=>t.stop());if(video) video.srcObject=null;}
