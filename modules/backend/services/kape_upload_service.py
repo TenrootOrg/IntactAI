@@ -19,6 +19,7 @@ import shlex
 import tempfile
 import subprocess
 import threading
+import time
 import traceback
 from datetime import datetime
 
@@ -38,7 +39,7 @@ from services.llm_usage import case_of
 from services.plaso_service import run_pinfo
 from services.timesketch_service import import_to_timesketch, case_sketch_name
 from config import (PLASO_OUTPUT_DIR, plaso_host_path, get_plaso_image, PLASO_CPUS, PLASO_MEMORY, TIMESKETCH_CONFIG,
-                    PLASO_MAX_CONCURRENT)
+                    PLASO_MAX_CONCURRENT, PLASO_MIN_FREE_GB, PLASO_STALL_MINUTES)
 
 # THE one Plaso limit. Every caller -- start-multi, single-client import,
 # scheduled runs, ZIP uploads -- comes through process_kape_upload, so the
@@ -247,6 +248,109 @@ def decompress_velociraptor_uploads(uploads_dir, dest_dir, logger=None, should_s
     return (file_count > 0, file_count, error_count)
 
 
+class PlasoStopped(RuntimeError):
+    """Plaso was stopped here, or crashed; the message says why, for the run's error."""
+
+
+_DISK_FULL = re.compile(r'database or disk is full|no space left on device', re.I)
+# Its own store failed: the main process is gone. On a really full disk Plaso 20261027
+# printed only this, no traceback and nothing about a disk, and then hung.
+_STORE_FAILED = re.compile(r'attribute container store with error', re.I)
+_WATCH_EVERY = 5.0          # seconds between the watcher's looks
+_REPORT_EVERY = 300.0       # a line about time, output size and free disk
+_CRASH_SILENCE = 600.0      # silence after a traceback that nothing followed: a crash
+
+
+class _PlasoWatch:
+    """Ends a Plaso run that cannot finish.
+
+    log2timeline can die and leave its container alive: its main process prints a
+    traceback, its workers wait for it for ever, the output never closes, and reading
+    it waited with them. QA 2026-12-21: the disk filled at 13:10 and the run was still
+    "running" 21 hours later. So: the disk is watched and the run is stopped BEFORE it is
+    full, a disk-full message ends it at once, and so does silence."""
+
+    def __init__(self, process, container, plaso_file, log):
+        self.process, self.container, self.plaso_file, self.log = process, container, plaso_file, log
+        self.why = None
+        self.crashed = False
+        self.started = self.heard = self.reported = time.monotonic()
+        self._lock, self._done = threading.Lock(), threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name=f'watch-{container}')
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self._done.set()
+
+    def line(self, text):
+        self.heard = time.monotonic()
+        if 'Traceback (most recent call last)' in text:
+            self.crashed = True
+        elif ' status: ' in text:              # still reporting: a worker's traceback, not the end
+            self.crashed = False
+        if _DISK_FULL.search(text):
+            self.stop('The disk is full: Plaso could not write its timeline. Free disk space and run it again')
+        elif _STORE_FAILED.search(text):
+            self.stop(f'Plaso could not write its timeline ({text.strip()[:120]}). This usually means the disk is '
+                      f'full: {_free_gb(PLASO_OUTPUT_DIR)} free now')
+
+    def stop(self, why):
+        with self._lock:
+            if self.why or self._done.is_set():
+                return
+            self.why = why
+        self.log(f'Stopping Plaso: {why}', 'warning')
+        # The container first: killing the docker CLI alone leaves it running.
+        try:
+            subprocess.run(['docker', 'rm', '-f', self.container], capture_output=True, timeout=60)
+        except Exception:                      # noqa: BLE001 -- the process is ended either way
+            pass
+        terminate_subprocess(self.process)
+
+    def look(self):
+        now = time.monotonic()
+        try:
+            free = shutil.disk_usage(PLASO_OUTPUT_DIR).free
+        except OSError:
+            free = None
+        if free is not None and free < PLASO_MIN_FREE_GB * 1024 ** 3:
+            return self.stop(f'The disk is almost full: {free / 1024 ** 3:.1f} GB left (Plaso is stopped under '
+                             f'{PLASO_MIN_FREE_GB} GB, PLASO_MIN_FREE_GB). Free disk space and run it again')
+        silent = now - self.heard
+        if self.crashed and silent > _CRASH_SILENCE:
+            return self.stop('Plaso crashed (its error is in the lines above) and did not exit')
+        if silent > PLASO_STALL_MINUTES * 60:
+            return self.stop(f'Plaso printed nothing for {PLASO_STALL_MINUTES} minutes (PLASO_STALL_MINUTES)')
+        if now - self.reported >= _REPORT_EVERY:
+            self.reported = now
+            try:
+                size = os.path.getsize(self.plaso_file)
+            except OSError:
+                size = 0
+            self.log(f'Plaso has run for {(now - self.started) / 60:.0f} min: timeline file so far '
+                     f'{size / 1024 ** 3:.2f} GB' + (f', {free / 1024 ** 3:.1f} GB free on disk' if free is not None else ''))
+
+    def _run(self):
+        while not self._done.wait(_WATCH_EVERY):
+            try:
+                self.look()
+            except Exception as e:             # noqa: BLE001 -- the watcher must not die quietly
+                print(f'[PLASO] watcher: {e}', flush=True)
+            if self.why:
+                return
+
+
+def _free_gb(path):
+    """"12.3 GB" free where `path` is, for a log line."""
+    try:
+        return f'{shutil.disk_usage(path).free / 1024 ** 3:.1f} GB'
+    except OSError:
+        return 'unknown'
+
+
 def process_local_with_plaso(source_dir, client_name, logger=None, parser=None, workers=2, hasher=None, hasher_file_size_mb=None, run_id=None):
     """Process local directory with Plaso (for uploaded files)
 
@@ -264,7 +368,8 @@ def process_local_with_plaso(source_dir, client_name, logger=None, parser=None, 
         hasher_file_size_mb: Max file size to hash in MB
 
     Returns:
-        Path to .plaso file or None on failure
+        Path to .plaso file, or None when Stop was pressed. Raises PlasoStopped with
+        the reason when Plaso failed or was stopped.
     """
     def log(msg, level="info"):
         print(f"[PLASO] {msg}", flush=True)
@@ -274,6 +379,7 @@ def process_local_with_plaso(source_dir, client_name, logger=None, parser=None, 
             except:
                 pass
 
+    plaso_file = work_dir = None
     log("Starting Plaso processing...")
     log(f"Source directory: {source_dir}")
     log(f"Client name: {client_name}")
@@ -291,6 +397,10 @@ def process_local_with_plaso(source_dir, client_name, logger=None, parser=None, 
         tag = uuid.uuid4().hex[:12]
         plaso_name = f"{safe_name}_{tag}_Artifacts.plaso"
         plaso_file = f"{PLASO_OUTPUT_DIR}/{plaso_name}"
+        # Plaso's own temporary files (as big as the timeline). It put them in /data under a
+        # random name and left them there when it was killed; this one is removed below.
+        work_dir = f"{PLASO_OUTPUT_DIR}/plaso_tmp_{tag}"
+        os.makedirs(work_dir)
         # Named so Stop can remove it: killing the docker CLI does not always
         # stop the container, and an unnamed one kept running log2timeline.
         # Not "intact_*": health checks, live logs and clean.sh match that prefix.
@@ -343,11 +453,13 @@ def process_local_with_plaso(source_dir, client_name, logger=None, parser=None, 
 
         # Add output file and source
         plaso_cmd.extend([
+            '--temporary_directory', f'/data/{os.path.basename(work_dir)}',
             '--storage-file', f'/data/{plaso_name}',
             '/source'
         ])
 
         log(f"Workers: {num_workers}")
+        log(f"Free disk space: {_free_gb(PLASO_OUTPUT_DIR)}")
         log("Running log2timeline...")
         # The literal command goes to stdout (support can reproduce the Plaso
         # invocation from `docker logs`), not into the analyst's run log (C-058).
@@ -380,35 +492,37 @@ def process_local_with_plaso(source_dir, client_name, logger=None, parser=None, 
 
         # Stream output
         line_count = 0
-        for line in process.stdout:
-            # Bail fast if Stop was clicked. The cleanup callback above is
-            # already terminating the subprocess; we just stop reading so
-            # this loop exits and the caller returns to the workflow runner.
-            if stopped():
-                log("Stop requested by user — exiting log2timeline read loop", "warning")
-                break
-            line = line.strip()
-            if line:
-                line_count += 1
-                print(f"[PLASO] {line}", flush=True)
+        with _PlasoWatch(process, container, plaso_file, log) as watch:
+            for line in process.stdout:
+                # Bail fast if Stop was clicked. The cleanup callback above is
+                # already terminating the subprocess; we just stop reading so
+                # this loop exits and the caller returns to the workflow runner.
+                if stopped():
+                    log("Stop requested by user — exiting log2timeline read loop", "warning")
+                    break
+                line = line.strip()
+                if line:
+                    line_count += 1
+                    print(f"[PLASO] {line}", flush=True)
 
-                # Stream every Plaso stdout/stderr line to the workflow
-                # log in real time — operators need full visibility for
-                # forensic reproducibility, not just every-10th sampled
-                # output. Level-detection so errors / warnings stand out
-                # in the dashboard. 200-char cap is defensive — Plaso
-                # doesn't emit longer lines in practice.
-                # Never "error": an error-level line flips the run to 'failed' at
-                # the end (update_run_status), and Plaso prints harmless lines
-                # containing "error" (a parser skipping one file). A good timeline
-                # showed red. The exit code below is the verdict, as in volweb_client.
-                if logger:
-                    line_lower = line.lower()
-                    level = "warning" if ('error' in line_lower or 'warning' in line_lower) else "info"
-                    try:
-                        logger(line[:200], level)
-                    except Exception:
-                        pass
+                    # Stream every Plaso stdout/stderr line to the workflow
+                    # log in real time — operators need full visibility for
+                    # forensic reproducibility, not just every-10th sampled
+                    # output. Level-detection so errors / warnings stand out
+                    # in the dashboard. 200-char cap is defensive — Plaso
+                    # doesn't emit longer lines in practice.
+                    # Never "error": an error-level line flips the run to 'failed' at
+                    # the end (update_run_status), and Plaso prints harmless lines
+                    # containing "error" (a parser skipping one file). A good timeline
+                    # showed red. The exit code below is the verdict, as in volweb_client.
+                    if logger:
+                        line_lower = line.lower()
+                        level = "warning" if ('error' in line_lower or 'warning' in line_lower) else "info"
+                        try:
+                            logger(line[:200], level)
+                        except Exception:
+                            pass
+                    watch.line(line)            # after the line itself is logged: it is the evidence
 
         if stopped():
             terminate_subprocess(process)
@@ -425,24 +539,39 @@ def process_local_with_plaso(source_dir, client_name, logger=None, parser=None, 
             log("log2timeline aborted by user", "warning")
             return None
         return_code = process.wait()
+        took = f"{(time.monotonic() - watch.started) / 60:.1f} min"
+        log(f"Plaso ended after {took} (exit code {return_code}); free disk space: {_free_gb(PLASO_OUTPUT_DIR)}")
 
+        if watch.why:
+            raise PlasoStopped(watch.why)
         if return_code == 0:
             log("Plaso processing completed successfully", "success")
             if os.path.exists(plaso_file):
                 size_mb = os.path.getsize(plaso_file) / (1024 * 1024)
                 log(f"Output file: {plaso_file} ({size_mb:.2f} MB)")
                 return plaso_file
-            else:
-                log("Output file not created", "error")
-                return None
-        else:
-            log(f"Plaso failed with return code: {return_code}", "error")
-            return None
+            raise PlasoStopped("Plaso ended without creating a timeline file")
+        raise PlasoStopped(f"Plaso failed (exit code {return_code}"
+                           + (": out of memory or killed" if return_code == 137 else "")
+                           + "); its last lines are above")
 
     except Exception as e:
-        log(f"Plaso error: {e}", "error")
+        # Its unfinished timeline can be many GB, and nobody else knows its name.
+        if plaso_file and os.path.exists(plaso_file):
+            size_gb = os.path.getsize(plaso_file) / 1024 ** 3
+            for left in (plaso_file, plaso_file + '-journal', plaso_file + '-wal', plaso_file + '-shm'):
+                try:
+                    os.remove(left)
+                except OSError:
+                    pass
+            log(f"Removed the unfinished timeline file ({size_gb:.2f} GB)")
+        if isinstance(e, PlasoStopped):
+            raise
         traceback.print_exc()
-        return None
+        raise PlasoStopped(f"Plaso could not be run: {e}") from e
+    finally:
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def process_kape_upload(zip_path, original_filename, settings, run_id=None, cleanup_zip=True, suppress_status_writes=False,
@@ -551,7 +680,8 @@ def process_kape_upload(zip_path, original_filename, settings, run_id=None, clea
             raise Exception(f"File not found: {zip_path}")
 
         file_size = os.path.getsize(zip_path)
-        add_log_to_run(run_id, f"File size: {file_size / (1024*1024):.2f} MB")
+        add_log_to_run(run_id, f"File size: {file_size / (1024*1024):.2f} MB; "
+                               f"free disk space: {_free_gb(PLASO_OUTPUT_DIR)}")
 
         # Detect format
         format_type = detect_kape_format(zip_path)

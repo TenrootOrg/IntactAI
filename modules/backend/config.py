@@ -187,6 +187,12 @@ TIMESKETCH_MAX_COLLECTORS = _env_int('TIMESKETCH_MAX_COLLECTORS', 1, minimum=1)
 PLASO_MAX_CONCURRENT = _env_int('PLASO_MAX_CONCURRENT', 1, minimum=1)
 # Free space PLASO_OUTPUT_DIR must have before a flow is exported into it.
 TIMESKETCH_EXPORT_MIN_FREE_GB = _env_int('TIMESKETCH_EXPORT_MIN_FREE_GB', 5)
+# Plaso is stopped when free space falls under this while it works: its output is several
+# times its input, and a full root disk takes the whole appliance down, not just the run.
+PLASO_MIN_FREE_GB = _env_int('PLASO_MIN_FREE_GB', 2)
+# ...and when it prints nothing for this long. It reports every 10 s; the longest silence
+# in a healthy 7-million-event run was under 5 min.
+PLASO_STALL_MINUTES = _env_int('PLASO_STALL_MINUTES', 30, minimum=5)
 # A scheduled run skips clients not seen for this long (0 = never skip): each
 # one would otherwise hold a collector slot for the full monitor timeout.
 TIMESKETCH_OFFLINE_SKIP_HOURS = _env_int('TIMESKETCH_OFFLINE_SKIP_HOURS', 24)

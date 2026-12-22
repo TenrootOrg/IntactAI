@@ -613,6 +613,7 @@ def _run_kape_timesketch_pipeline(run_id, clients, kape_args, ts_settings, monit
             elif status != 'cancelled':
                 err = (result or {}).get('error', 'unknown error')
                 log(f"[Plaso/{name}] ✗ Failed: {err}", "error")
+                c['why'] = err
                 update_job(c['flow_id'], {'status': 'failed', 'phase': 'Plaso/Timesketch failed', 'error': err})
         except Exception as e:
             log(f"[Plaso/{name}] Exception: {e}", "error")
@@ -642,6 +643,7 @@ def _run_kape_timesketch_pipeline(run_id, clients, kape_args, ts_settings, monit
                 return
             if flow_state != "FINISHED":
                 log(f"[KAPE/{name}] ✗ Flow did not finish (state={flow_state})", "error")
+                c['why'] = f"the collection did not finish (state={flow_state})"
                 update_job(c['flow_id'], {'status': 'failed', 'phase': 'KAPE failed', 'error': f'state={flow_state}'})
                 return
 
@@ -652,12 +654,24 @@ def _run_kape_timesketch_pipeline(run_id, clients, kape_args, ts_settings, monit
                 if not _room_to_export(name):
                     if not cancel_event.is_set():
                         log(f"[ZIP/{name}] ✗ Skipped: not enough free space in {PLASO_OUTPUT_DIR} to export", "error")
+                        c['why'] = f"not enough free disk space in {PLASO_OUTPUT_DIR}"
                         update_job(c['flow_id'], {'status': 'failed', 'phase': 'Not enough disk space to export'})
                     return
                 zip_path = os.path.join(PLASO_OUTPUT_DIR, f"flow_{c['flow_id']}_{run_id}.zip")
                 if not export_flow_to_zip(c['client_id'], c['flow_id'], zip_path,
                                           logger=lambda m, l='info': log(f"[ZIP/{name}] {m}", l)):
-                    log(f"[ZIP/{name}] ✗ Export failed", "error")
+                    c['why'] = "the collection's ZIP could not be exported from Velociraptor"
+                    # The folder can look present and refuse every write (its source on the
+                    # host was deleted under a live mount): say so, or it reads as Velociraptor's.
+                    probe = os.path.join(PLASO_OUTPUT_DIR, f".write-test-{run_id}")
+                    try:
+                        with open(probe, "w"):
+                            pass
+                        os.remove(probe)
+                    except OSError as e:
+                        c['why'] = (f"Timesketch's working folder {PLASO_OUTPUT_DIR} cannot be written ({e.strerror}); "
+                                    f"restart the backend (intact_backend)")
+                    log(f"[ZIP/{name}] ✗ Export failed: {c['why']}", "error")
                     update_job(c['flow_id'], {'status': 'failed', 'phase': 'ZIP export failed'})
                     return
                 t = threading.Thread(target=_process, args=(c, zip_path), daemon=True)
@@ -707,9 +721,12 @@ def _run_kape_timesketch_pipeline(run_id, clients, kape_args, ts_settings, monit
         ok = sum(1 for c in live if c.get('ok'))
         total = state['total']
         if not ok:
-            log(f"✗ Multi-client pipeline failed: all {total} clients failed", "error")
+            whys = list(dict.fromkeys(c['why'] for c in live if c.get('why')))
+            why = f": {whys[0]}" + (f" (and {len(whys) - 1} other reason(s), see the log)" if len(whys) > 1 else "") \
+                if whys else ""
+            log(f"✗ Multi-client pipeline failed: all {total} clients failed{why}", "error")
             # 0 like every other failure here: "FAILED, 100% Complete" read as half a success.
-            update_run_status(run_id, "failed", progress=0, error=f"All {total} clients failed")
+            update_run_status(run_id, "failed", progress=0, error=f"All {total} clients failed{why}")
             return
         failed = total - ok
         log(f"✓✓✓ Multi-client pipeline complete: {ok}/{total} imported"

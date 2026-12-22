@@ -222,7 +222,8 @@ class PlasoChatterIsNotAnError(unittest.TestCase):
         seen = []
         with mock.patch.object(k, "PLASO_OUTPUT_DIR", tempfile.mkdtemp()), \
                 mock.patch.object(k, "get_plaso_image", return_value="plaso"), \
-                mock.patch.object(k.subprocess, "Popen", return_value=_P()):
+                mock.patch.object(k.subprocess, "Popen", return_value=_P()), \
+                self.assertRaisesRegex(k.PlasoStopped, "without creating a timeline"):    # the stand-in writes none
             k.process_local_with_plaso("/tmp/src", "h", logger=lambda m, l="info": seen.append((m, l)))
         levels = {m: l for m, l in seen}
         self.assertEqual(levels["[ERROR] parser chrome_cache skipped file: no such file"], "warning")

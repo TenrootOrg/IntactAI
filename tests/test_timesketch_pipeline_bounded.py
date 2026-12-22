@@ -51,12 +51,13 @@ class Harness(unittest.TestCase):
         self.out = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.out, True)
         self.logs = []
-        self.statuses, self.progress = [], []
+        self.statuses, self.progress, self.errors = [], [], []
         self.jobs = {}
         for name, value in {
             "PLASO_OUTPUT_DIR": self.out,
             "add_log_to_run": lambda run_id, m, l="info": self.logs.append((l, m)),
-            "update_run_status": lambda run_id, st, **k: (self.statuses.append(st), self.progress.append(k.get("progress"))),
+            "update_run_status": lambda run_id, st, **k: (self.statuses.append(st), self.progress.append(k.get("progress")),
+                                                             self.errors.append(k.get("error"))),
             "add_job": lambda fid, d: self.jobs.__setitem__(fid, dict(d)),
             "update_job": lambda fid, d: self.jobs.setdefault(fid, {}).update(d),
             "unregister_cancel": lambda run_id: None,
@@ -122,6 +123,28 @@ class BoundedPipeline(Harness):
                 mock.patch.object(ks, "export_flow_to_zip", lambda *a, **k: False):
             self.run_pipeline(1)
         self.assertEqual(("failed", 0), (self.statuses[-1], self.progress[-1]))
+        self.assertIn("could not be exported from Velociraptor", self.errors[-1])
+
+    def test_the_run_says_why_every_client_failed(self):
+        with mock.patch.object(ks, "monitor_flow_completion", lambda *a, **k: "FINISHED"), \
+                mock.patch.object(ks, "export_flow_to_zip", lambda *a, **k: True), \
+                mock.patch("services.kape_upload_service.process_kape_upload", lambda **k: {"status": "failed", "error": "The disk is full: x"}):
+            self.run_pipeline(3)
+        self.assertEqual("All 3 clients failed: The disk is full: x", self.errors[-1])
+
+    def test_a_working_folder_that_refuses_writes_is_named(self):
+        """The folder looks present and every write fails: what a purge did to the live mount."""
+        real = open
+
+        def refuse(p, *a, **k):
+            if ".write-test-" in str(p):
+                raise FileNotFoundError(2, "No such file or directory", p)
+            return real(p, *a, **k)
+        with mock.patch.object(ks, "monitor_flow_completion", lambda *a, **k: "FINISHED"), \
+                mock.patch.object(ks, "export_flow_to_zip", lambda *a, **k: False), \
+                mock.patch("builtins.open", refuse):
+            self.run_pipeline(1)
+        self.assertRegex(self.errors[-1], "cannot be written .*restart the backend")
 
     def test_low_disk_skips_the_host_clearly_instead_of_exporting(self):
         clock = {"t": 1000.0}
