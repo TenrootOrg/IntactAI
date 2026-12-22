@@ -12,8 +12,10 @@ _LIMIT = 84000
 BATCHES_AT_ONCE = 4
 # The same activity on this many computers or more is one question with a table.
 FLEET_HOSTS = 4
-# Questions per round: the most important first, the rest in the next round.
-ROUND_SIZE = 12
+# Questions on the page: the most important first. It is one self-paced page (the reader
+# skips and comes back), so this matches it_questions.MAX_QUESTIONS (20) -- anything beyond
+# that comes only after this page returns and the case is re-ranked. Was 12 before 2026-12-22.
+ROUND_SIZE = 20
 # Data requests ("please export ...") shown with a round.
 ROUND_REQUESTS = 5
 _cache = {}

@@ -192,7 +192,7 @@ class Rounds(unittest.TestCase):
         self.assertEqual(len(asked), q.ROUND_SIZE)
         self.assertEqual(asked[:2], ["Q5?", "Q7?"])           # the attack story, then the high severity
         self.assertNotIn("Q2?", asked)                         # already decided: never asked again
-        self.assertNotIn("Routine on many?", asked)           # fleet routine comes last
+        self.assertEqual(asked[-1], "Routine on many?")       # fleet routine ranked last (now fits the 20-page)
         self.assertEqual(rp["for_analyst"], ["What evidence supported the verdict?"])
         self.assertEqual((rp["later"], rp["round"]), (20 - 1 + 1 - q.ROUND_SIZE, 1))
 

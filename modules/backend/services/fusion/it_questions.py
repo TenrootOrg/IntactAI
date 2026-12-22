@@ -31,7 +31,11 @@ from datetime import datetime, timezone
 
 from . import render, secret_args, story
 
-MAX_QUESTIONS = 40
+# The page is ONE self-paced page of the most relevant questions (the reader skips what he
+# does not know and comes back), so this is the whole page, not a first batch -- kept small
+# (20) so the few that matter are not buried; the rest, if any, come after this page returns
+# and the case is re-ranked. Was 40 split into rounds of 12 (ROUND_SIZE) before 2026-12-22.
+MAX_QUESTIONS = 20
 FLOOR = ("critical", "high")
 KIND = "intact-it-questions"
 _ANS = {"yes": "known", "no": "true_positive"}
@@ -458,7 +462,7 @@ def select(graph, d, *, stories=None, limit=MAX_QUESTIONS, lang="en") -> list:
                       -render.sev.rank(g["sev"]), min(f.ts or "~" for f in g["fs"]))
     out = []
     ranked = sorted(groups.values(), key=rank)
-    select.total = len(ranked)            # said on the page: "40 of N", never a silent cap
+    select.total = len(ranked)            # said on the page: "N of total", never a silent cap
     for g in ranked[:limit]:
         fs = sorted(g["fs"], key=lambda f: f.ts or "")
         first = fs[0]
