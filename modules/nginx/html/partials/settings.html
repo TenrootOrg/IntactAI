@@ -337,9 +337,14 @@
                         </div>
                     </div>
 
-                    <!-- Directory login: Active Directory over LDAPS (js/components/security-panel.js
-                         directoryLogin, services/directory_auth.py, docs/DIRECTORY_LOGIN.md).
-                         Under Users: it decides who may sign in and with which role. -->
+                    <!-- Directory login (AD/LDAP) DISABLED for this release: hidden from the UI and
+                         hard-disabled in the backend (services/directory_auth.py enabled()/authenticate())
+                         so it cannot be an entry path into the system. Kept inert inside a <template>
+                         the browser never renders and Alpine never initialises (no /directory call).
+                         Restore: remove this <template>/</template> wrapper and the kill-switch in
+                         directory_auth.py. (was: Active Directory over LDAPS, js/components/security-panel.js
+                         directoryLogin, docs/DIRECTORY_LOGIN.md) -->
+                    <template id="directory-login-disabled">
                     <div x-show="settingsTab === 'users'" data-needs="users" x-data="directoryLogin()" x-transition
                          id="directory-login" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                         <!-- Collapsed until opened: most boxes never use it. The header says On/Off. -->
@@ -433,6 +438,7 @@
                         <p x-show="msg" class="text-sm mt-2 whitespace-pre-line" :class="msgOk ? 'text-green-400' : 'text-red-400'" x-text="msg"></p>
                         </div>
                     </div>
+                    </template>
 
                     <!-- Security Tab — Admins and up (js/components/security-panel.js): audit
                          forwarding to the customer's own syslog server, and the security alerts.

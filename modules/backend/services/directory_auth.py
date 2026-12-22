@@ -100,7 +100,13 @@ def get_config() -> dict:
 
 
 def enabled() -> bool:
-    return bool(get_config()["enabled"])
+    # DISABLED for this release: directory (AD/LDAP) sign-in must not be an entry path until
+    # the feature is reviewed. Hard kill-switch -- the stored config is ignored, so no API call
+    # or saved setting can turn it on, and no one can sign in through it. Restore by removing
+    # this line (and authenticate()'s guard below) and un-commenting the UI panel in
+    # modules/nginx/html/partials/settings.html.
+    return False
+    return bool(get_config()["enabled"])  # noqa: unreachable -- kept for when it is restored
 
 
 _recheck = {"at": 0.0, "seconds": DEFAULTS["recheck_hours"] * 3600}
@@ -480,6 +486,9 @@ def authenticate(username: str, password: str, cfg: Optional[dict] = None, use_d
     why: expired, must change...; or the bind was not an account of this
     domain), not_found (not under the base DN), no_group, unreachable,
     unavailable (no ldap3), off."""
+    # DISABLED for this release (see enabled()): never bind to AD, even on a direct call that
+    # skipped enabled(). Defence in depth so directory sign-in cannot be a way into the system.
+    return None, "off", "directory sign-in is disabled in this build"
     cfg = cfg or get_config()
     if not cfg["enabled"]:
         return None, "off", "directory sign-in is off"
