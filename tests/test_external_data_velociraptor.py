@@ -97,6 +97,23 @@ class AddAsExternalData(unittest.TestCase):
         self.assertEqual(3, self.logs.call_count)
         self.velo.assert_not_called()
 
+    def test_a_collection_with_no_type_still_imports(self):
+        # No log type chosen (External data), or chat classifying it as a generic file: the
+        # collection must still import. Before: stored but never imported -> 0 hosts / empty
+        # report (ClickUp "uploaded offline collector, report empty").
+        item = self.add("Collection-HOST1.zip", COLLECTION, "")
+        self.assertEqual((item["data_type"], item["source"], item["run_id"], item["ai"]),
+                         ("velociraptor", "velociraptor", "velociraptor_upload_1", True))
+        self.velo.assert_called_once()
+        self.logs.assert_not_called()
+
+    def test_a_plain_file_with_no_type_is_not_imported(self):
+        item = self.add("note.txt", b"just some text", "")
+        self.assertFalse(item.get("run_id"))               # stored as a file, no run started
+        self.assertNotEqual(item.get("data_type"), "velociraptor")
+        self.velo.assert_not_called()
+        self.logs.assert_not_called()
+
     def test_the_report_names_it(self):
         self.d["case_files"] = [{"id": "a" * 12, "name": "HOST1", "file_name": "c.zip", "data_type": "velociraptor",
                                  "ai": True, "run_id": "r", "sha256": "s"}]

@@ -331,9 +331,14 @@ def add(case_id, stream, file_name, *, name, description, host="", time="", sour
             "finding_id": link.get("finding_id", ""), "finding_title": link.get("finding_title", ""),
             "links": [{"finding_id": x["finding_id"], "finding_title": x["finding_title"]} for x in links],
             "added_at": st._now_iso(), "added_by": added_by or st._actor()}
-    if data_type and data_type != external_logs.NOTES and is_velociraptor_collection(dest):
-        # Whatever log type was picked: a Velociraptor collection is not a log export.
-        item.update(data_type=VELOCIRAPTOR, source="velociraptor", source_other="")
+    if data_type != external_logs.NOTES and is_velociraptor_collection(dest):
+        # A Velociraptor collection is imported whatever the upload called it -- even with NO
+        # log type chosen (External data) or classified as a generic file (chat: a collection
+        # whose collection_context.json sits past the head bytes, on a non-seekable stream).
+        # Without this it was stored but never imported, so the case had 0 hosts and the report
+        # came out empty (ClickUp: "uploaded offline collector, report empty"). Only an explicit
+        # "incident notes" choice still wins -- that is the customer's own account, not evidence.
+        item.update(data_type=VELOCIRAPTOR, source="velociraptor", source_other="", ai=True)
         item["run_id"] = _start_velociraptor_import(case_id, item, dest)
     elif data_type:
         item["data_type"] = data_type
@@ -346,7 +351,7 @@ def add(case_id, stream, file_name, *, name, description, host="", time="", sour
                       f"{name} — {fname} ({size:,} bytes) · SHA-256 {item['sha256']}"
                       + (f" · linked to {item['finding_title']}" if link else "")
                       + (f" and {len(links) - 1} more Timeline event(s)" if len(links) > 1 else "")
-                      + (f" · {what} in run {item['run_id']}" if data_type else ""))
+                      + (f" · {what} in run {item['run_id']}" if item.get("run_id") else ""))
     return with_log_status([next(x for x in listing({"case_files": [item]}))])[0]
 
 
