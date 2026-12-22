@@ -44,7 +44,7 @@ def _keep_source(name, only_artifacts):
 
 def stream_collect_and_analyze(run_id, collection_results, artifacts, collection_minutes,
                                update_phase_func=None, cancel_event=None,
-                               only_artifacts=None, flow_errors=None):
+                               only_artifacts=None, flow_errors=None, left_in_velociraptor=None):
     """Monitor a collection: poll artifact sources, retrieve/merge rows as flows
     complete. Returns (all_results, timed_out).
 
@@ -64,7 +64,11 @@ def stream_collect_and_analyze(run_id, collection_results, artifacts, collection
 
     `flow_errors`, when given, is a list this appends (host, reason) to for
     every flow Velociraptor reported in ERROR, so the caller can name the real
-    failure instead of guessing at causes."""
+    failure instead of guessing at causes.
+
+    `left_in_velociraptor`, when given, is a set this adds a flow id to when that
+    flow returned a result `only_artifacts` skips: 0 rows here is then not a
+    collection that returned nothing."""
     total_seconds = collection_minutes * 60
     # WALL CLOCK, not a tally of intervals.
     #
@@ -264,8 +268,10 @@ def stream_collect_and_analyze(run_id, collection_results, artifacts, collection
                 flow_id = col.get('flow_id')
                 discovered_sources.setdefault(flow_id, set()).update(listed)
                 if only_artifacts:
-                    new_skips = sorted({sn.split("/")[0] for sn in listed
-                                        if not _keep_source(sn, only_artifacts)} - skipped_logged)
+                    skips = {sn.split("/")[0] for sn in listed if not _keep_source(sn, only_artifacts)}
+                    if skips and left_in_velociraptor is not None:
+                        left_in_velociraptor.add(flow_id)
+                    new_skips = sorted(skips - skipped_logged)
                     if new_skips:
                         skipped_logged.update(new_skips)
                         add_log_to_run(

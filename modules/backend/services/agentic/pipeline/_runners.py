@@ -149,10 +149,12 @@ def run_agentic_pipeline(run_id, blueprint_id, client_ids, collection_minutes, c
         # (581 MB of 1,158 MB) was such artifacts, including a 403 MB
         # Windows.NTFS.MFT dump of 354,831 rows that maps to zero entities.
         from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS
-        flow_errors = []
+        from services.agentic.collectors._stream import _keep_source
+        flow_errors, left_in_velociraptor = [], set()
         all_results, timed_out = stream_collect_and_analyze(
             run_id, success_collections, artifacts, collection_minutes, _update_phase, cancel_event,
             only_artifacts=SUPPORTED_ARTIFACTS, flow_errors=flow_errors,
+            left_in_velociraptor=left_in_velociraptor,
         )
 
         # SNAPSHOT IMMEDIATELY. Not after the next check, not after the one after
@@ -237,6 +239,19 @@ def run_agentic_pipeline(run_id, blueprint_id, client_ids, collection_minutes, c
                                        f"error on {len(flow_errors)} flow(s) - {why}", "error")
                 update_run_status(run_id, "failed", progress=0,
                                   error=f"Velociraptor flow error: {why}"[:500])
+                return
+            # A blueprint that only DOES something (installs Sysmon) has no artifact
+            # Case Analysis reads, so 0 rows is how it succeeds: QA's install worked
+            # and the run said failed (2026-12-21). Only when NONE is read, and an
+            # endpoint did return a result: otherwise data was expected and is missing.
+            if (left_in_velociraptor and not any(_keep_source(a, SUPPORTED_ARTIFACTS) for a in artifacts)
+                    and not (cancel_event and cancel_event.is_set())):
+                add_log_to_run(
+                    run_id, f"[Pipeline] Finished: {len(left_in_velociraptor)} of {len(success_collections)} "
+                            f"client(s) returned a result. This blueprint has nothing for Case Analysis to "
+                            f"read; the result is in Velociraptor, under the client's collected artifacts.", "success")
+                _update_phase(run_id, "completed", 100)
+                update_run_status(run_id, "completed", progress=100)
                 return
             add_log_to_run(run_id, "[Pipeline] No data was returned from the selected clients. Possible causes:", "error")
             add_log_to_run(run_id, "  - Collection time too short - try increasing it", "error")
