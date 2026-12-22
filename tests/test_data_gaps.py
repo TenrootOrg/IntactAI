@@ -266,5 +266,34 @@ class LanguageAndApiTests(unittest.TestCase):
         self.assertIn("proxy", by(out["external"]))
 
 
+class SoftSuggestions(unittest.TestCase):
+    """The polite "other data that may help" section: a source the whole case hints at that we
+    did NOT formally request and do NOT already have. Tailored, deterministic, generic."""
+    def test_a_case_wide_signal_not_asked_becomes_a_suggestion(self):
+        # only the exfil step is a story step, so idp is never formally requested; but a finding
+        # elsewhere ("User account created", T1136) hints at the identity provider.
+        r = dg.build(stories(EXFIL, evidence=["shares dom7331.example"]), graph(), [], FULL, set())
+        self.assertNotIn("idp", {x["source"] for x in r["external"]})
+        self.assertIn("idp", r["suggested"])
+        self.assertNotIn("cloud", r["suggested"])           # no cloud signal anywhere
+        lines = dg.as_org_suggestions(r)
+        self.assertTrue(any("Entra" in s["text"] for s in lines))   # the idp label names Entra
+
+    def test_a_source_already_requested_is_not_also_suggested(self):
+        r = dg.build(stories(EXFIL, ACCOUNT), graph(), [], FULL, set())
+        self.assertIn("idp", {x["source"] for x in r["external"]})   # the account step asks for it
+        self.assertNotIn("idp", r["suggested"])                      # so it is not also suggested
+
+    def test_a_cloud_scan_already_run_is_not_suggested(self):
+        g = graph()
+        g.findings.append(schema.Finding(id="fc", title="Azure AD sign-in from a new country",
+                                          severity="high", confidence="medium", summary="s",
+                                          mitre=["T1078.004"], asset_ids=[WS], ts="2027-04-07T09:00:00Z"))
+        asked = dg.build(stories(EXFIL), g, [], FULL, set())
+        self.assertIn("cloud", asked["suggested"])                   # cloud signal, nothing run -> suggested
+        ran = dg.build(stories(EXFIL), g, [], FULL, {"azure_scan"})
+        self.assertNotIn("cloud", ran["suggested"])                  # scan already run -> we have it
+
+
 if __name__ == "__main__":
     unittest.main()

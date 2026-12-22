@@ -180,6 +180,13 @@ class Checking(unittest.TestCase):
         qs3 = itq.select(self.c.g, {"timeline_validations": [{"finding_id": self.f, "status": "known"}]})
         self.assertNotIn(self.f, {i for x in qs3 for i in x["finding_ids"]})   # answered -> drops out, no stale reminder
 
+    def test_soft_suggestions_section_only_when_present(self):
+        page, _ = itq.export_html("case_1", "Case", self.qs,
+                                  suggestions=[{"text": "You may also have Azure sign-in logs"}])
+        self.assertIn("Other data that may help", page)
+        self.assertIn("You may also have Azure sign-in logs", page)
+        self.assertNotIn("Other data that may help", itq.export_html("case_1", "Case", self.qs)[0])
+
 
 class Languages(unittest.TestCase):
     """2026-12-20: the same page in Hebrew (right-to-left, its own words translated, the

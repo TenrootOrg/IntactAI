@@ -3737,15 +3737,18 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
     # re-ranked once these come back (D16 -- IT will not know everything; 296 questions buried
     # the ones that mattered). Questions for our own analyst go to Review, not to the page.
     rp = questionnaire.plan_round(case_id, d, g, qs, case_stories(case_id, d))
-    if ai and not rp["requests"]:
+    # The data gaps, computed once: the "please export ..." requests (when the AI round has
+    # none) and the soft "other data that may help" suggestions both read from here.
+    gap_res = None
+    try:
+        from . import data_gaps
+        gap_res = data_gaps.gaps(case_id, d, g, language=lang, stories=case_stories(case_id, d))
+    except Exception as e:                       # noqa: BLE001 -- the round without gaps/suggestions
+        log_case_event(case_id, "Questions · data gaps left out", "warning", f"{type(e).__name__}: {e}"[:200])
+    if ai and not rp["requests"] and gap_res:
         # the AI review reads the data gaps but writes questions: the "please export ..." list
         # the organisation can act on comes from data_gaps, as on the rule-built page (D12)
-        try:
-            from . import data_gaps
-            rp["requests"] = data_gaps.as_org_questions(data_gaps.gaps(
-                case_id, d, g, language=lang, stories=case_stories(case_id, d)))[:questionnaire.ROUND_REQUESTS]
-        except Exception as e:                   # noqa: BLE001 -- the round without them
-            log_case_event(case_id, "Questions · data requests left out", "warning", f"{type(e).__name__}: {e}"[:200])
+        rp["requests"] = data_gaps.as_org_questions(gap_res)[:questionnaire.ROUND_REQUESTS]
     # The rules set aside as routine: a few each round, after the questions that decide the
     # case -- less critical, but the organisation still confirms them (itq.routine_questions).
     try:
@@ -3783,9 +3786,15 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
         logo = ""
     # Rows the contact said they'd check last time and that are still open: remind them (itq).
     pending_check = len(org_checking(d) & {i for q in qs for i in q.get("finding_ids") or []})
+    try:
+        from . import data_gaps
+        suggestions = data_gaps.as_org_suggestions(gap_res) if gap_res else []
+    except Exception:                            # noqa: BLE001 -- the page without the soft section
+        suggestions = []
     page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=total, language=lang, logo=logo,
                                 product_version=case_bundle.display_version(), exported_by=author or _actor(),
-                                round_no=rp["round"], later=rp["later"], pending_check=pending_check)
+                                round_no=rp["round"], later=rp["later"], pending_check=pending_check,
+                                suggestions=suggestions)
     rec.update(round=rp["round"], later=rp["later"], for_analyst=rp["for_analyst"],
                # the routine checks: the import turns a Yes into the rule's rows (routine_items)
                routine=[{"id": q["id"], "rule": q["rule"], "last": q.get("last") or ""} for q in qs if q.get("source") == "routine"],

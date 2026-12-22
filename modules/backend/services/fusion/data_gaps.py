@@ -79,6 +79,9 @@ TEXT = {
         "md_sys": "### The system can collect", "md_have": "### Already in the case",
         "md_none": "_Nothing missing for the stories as they are now._",
         "q_why": "Why it matters: {why}",
+        # a soft, polite suggestion (not a formal request): a source the case hints at but that
+        # we have not asked for and do not already have -- "if you happen to have this, it helps".
+        "suggest": "You may also have {src} — if your organisation keeps it, sending it would help us confirm what happened.",
     },
     "he": {
         "src": {"proxy": "לוג הפרוקסי / שער האינטרנט המאובטח (SWG)", "dns": "לוג שאילתות ה-DNS",
@@ -125,6 +128,7 @@ TEXT = {
         "md_sys": "### המערכת יכולה לאסוף", "md_have": "### כבר בתיק",
         "md_none": "_לא חסר דבר לסיפורים כפי שהם עכשיו._",
         "q_why": "למה זה חשוב: {why}",
+        "suggest": "ייתכן שיש לכם גם {src} — אם הארגון שלכם שומר את זה, שליחתו תעזור לנו להבין מה קרה.",
     },
 }
 
@@ -313,6 +317,7 @@ def build(stories, g, files, collected, run_types, language="en", index_error=No
     ext: dict = {}            # source -> merged gap
     sys_: dict = {}           # (kind, artifact) -> merged proposal
     have, notes = [], []
+    have_srcs: set = set()    # sources already covered -> never also a soft suggestion
     if index_error:
         notes.append(t["no_index"].format(err=index_error))
 
@@ -377,6 +382,7 @@ def build(stories, g, files, collected, run_types, language="en", index_error=No
         types, words = _HAVE[src]
         if src == "cloud" and run_types & {"aws_scan", "azure_scan"}:
             have.append(t["have_run"].format(what=", ".join(sorted(run_types & {"aws_scan", "azure_scan"}))))
+            have_srcs.add(src)
             continue
         partial = None
         cover = [f for f in files if f.get("data_type") in types
@@ -387,10 +393,12 @@ def build(stories, g, files, collected, run_types, language="en", index_error=No
             full = [f for f, ok, _ in res if ok]
             if full:
                 have.append(t["have_file"].format(src=t["src"][src], name=full[0]["name"]))
+                have_srcs.add(src)
                 continue
             partial = t["partial"].format(**res[0][2])
         elif cover:                    # no time in the story to compare: the file is the answer
             have.append(t["have_file"].format(src=t["src"][src], name=cover[0]["name"]))
+            have_srcs.add(src)
             continue
         external.append(_ext_gap(src, x, t, partial))
 
@@ -441,9 +449,40 @@ def build(stories, g, files, collected, run_types, language="en", index_error=No
                                "args": {"artifact": art, "hosts": hs, "parameters": params, "minutes": 60}},
                        "why": why})
     out = {"external": external, "system": system, "have": sorted(set(have)), "notes": notes,
+           "suggested": _suggested(g, run_types, {x["source"] for x in external}, have_srcs),
            "language": "he" if t is TEXT["he"] else "en"}
     out["markdown"] = _markdown(out, t)
     return out
+
+
+# Soft suggestions: sources the WHOLE case hints at (not only a story step), that we have NOT
+# turned into a formal request and do NOT already have. Deterministic, case-wide, generic --
+# the gentle "if you also have Entra/AWS/mail logs, they'd help" the story-step rules miss when
+# the signal is there but carries no story-step tactic.
+# identity-provider provenance: the data plainly came from / names a cloud identity (the
+# user's "we saw authentication from Entra"); kept narrow so a plain logon is not a signal.
+_IDP_KEY = re.compile(r"(?i)\bentra\b|azure ad|\bazuread\b|\bokta\b")
+_IMPACT_KEY = re.compile(r"(?i)ransom|encrypt|vssadmin|shadow copy|\bbackup\b|wiper")
+
+
+def _suggested(g, run_types, external_srcs, have_srcs) -> list:
+    text = " ".join((f.title or "") + " " + (getattr(f, "rule", "") or "") for f in g.findings)
+    mitre = [m for f in g.findings for m in (f.mitre or [])]
+    sig = set()
+    if _CLOUD_WORDS.search(text) or _T(mitre, "T1537", "T1530", "T1526", "T1580") or "T1078.004" in mitre:
+        sig.add("cloud")
+    if _ACCOUNT_WORDS.search(text) or _IDP_KEY.search(text) \
+            or _T(mitre, "T1136", "T1098", "T1556", "T1484", "T1531"):
+        sig.add("idp")
+    if _MAIL_WORDS.search(text) or _OFFICE_PROC.search(text) or _T(mitre, "T1566"):
+        sig.add("mail")
+    if _REMOTE_WORDS.search(text) or _T(mitre, "T1133") or "T1021.001" in mitre:
+        sig.add("vpn")
+    if _IMPACT_KEY.search(text) or _T(mitre, "T1486", "T1490", "T1485"):
+        sig.add("backup")
+    # a cloud scan already in the case means we HAVE the cloud audit log -> never suggest it
+    had = set(have_srcs) | ({"cloud"} if run_types & {"aws_scan", "azure_scan"} else set())
+    return sorted(s for s in sig if s not in external_srcs and s not in had)
 
 
 def _why(x, hosts=None) -> str:
@@ -522,6 +561,12 @@ def as_org_questions(result) -> list:
     # attached: a data request is answered with a file, never with a verdict
     return [{"id": x["id"], "text": x["request_text"], "why_it_matters": x.get("reason") or x["why"],
              "finding_ids": [], "host": "", "user": "", "answer_kind": "file"} for x in result.get("external") or []]
+
+
+def as_org_suggestions(result) -> list:
+    """The soft suggestions as plain polite lines for the page's own section (no input, no row)."""
+    t = _lang(result.get("language"))
+    return [{"source": s, "text": t["suggest"].format(src=t["src"][s])} for s in result.get("suggested") or []]
 
 
 def _missing_data(case_id, a):

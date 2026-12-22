@@ -508,7 +508,7 @@ def _bidi(text) -> str:
 
 
 def export_html(case_id, case_name, questions, *, product_version="", exported_by="", total=None,
-                language="en", logo="", round_no=None, later=0, pending_check=0) -> tuple:
+                language="en", logo="", round_no=None, later=0, pending_check=0, suggestions=None) -> tuple:
     """(html, export record). Everything is escaped: the page shows case data (command
     lines, user names) to someone outside the analyst team, in their own browser.
     language "he" is the same page right-to-left with its own words translated; the
@@ -614,6 +614,13 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
             + f'</div><div class="qt"><b>{e(q["id"][1:])}.</b> {tx(_text(q))}</div>'
             + (f'<div class="meta">{e(extra.strip(" ·"))}</div>' if extra.strip(" ·") else "")
             + f'<div class="a">{ans}</div></div>')
+    # A soft, polite extra section: data the case hints at that we have not formally requested
+    # (data_gaps.as_org_suggestions). No input -- "if you happen to have this, it helps".
+    sugg = ""
+    if suggestions:
+        sugg = (f'<h2>{t["suggest_h"]}</h2><p class="lead2">{t["suggest_lead"]}</p><ul class="wants">'
+                + "".join(f'<li>{tx(str(s.get("text") or ""))}</li>' for s in suggestions if s.get("text"))
+                + "</ul>")
     logo_html = (f'<img class="logo" src="{e(logo)}" alt="Tenroot">' if logo
                  else '<span class="logo-txt">TENROOT</span>')
     nq = sum(1 for q in questions if q.get("answer_kind") != "file")       # rows also holds the event headings
@@ -626,7 +633,7 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
                         when=e(now[:10]), rows="\n".join(rows), meta=_json_in_html(meta), logo=logo_html,
                         files=(f'<h2>{t["files_h"]}</h2><p class="lead2">{t["files_lead"]}</p><ul class="wants">'
                                + "\n".join(files) + "</ul>")
-                        if files else "", **t)
+                        if files else "", sugg=sugg, **t)
     # The ids this export may write: an import accepts nothing else (review 2026-12-02:
     # an edited file could otherwise set a verdict on any row of the case).
     return page, {"export_id": eid, "exported_at": now, "questions": len(questions), "by": exported_by,
@@ -1131,6 +1138,9 @@ is a fine answer. When you are done, press <b>Save answers</b> at the bottom and
            "event_h": "Suspicious event {n}", "event_hosts": "computers", "other_h": "Other activity to check",
            "detected": "Detected as:",
            "files_lead": "If you have any of these, send them along with this page. Nothing to fill in here.",
+           "suggest_h": "Other data that may help",
+           "suggest_lead": "We did not ask for these specifically, but if your organisation keeps any of them, "
+                           "sending them along would help — only if you have them, nothing to fill in here.",
            "file_note": "Where did you send it? (or why not)",
            "tech": "Technical details", "t_rule": "Detection", "t_tech": "Technique", "t_host": "Computer",
            "t_time": "Time", "t_where": "Evidence",
@@ -1157,6 +1167,9 @@ is a fine answer. When you are done, press <b>Save answers</b> at the bottom and
            "event_h": "אירוע חשוד {n}", "event_hosts": "מחשבים", "other_h": "פעילות נוספת לבדיקה",
            "detected": "זוהה כ:",
            "files_lead": "אם יש לכם משהו מהרשימה, שלחו אותו יחד עם הדף הזה. אין כאן מה למלא.",
+           "suggest_h": "מידע נוסף שיכול לעזור",
+           "suggest_lead": "לא ביקשנו אותם במפורש, אבל אם הארגון שלכם שומר משהו מהם, שליחתו תעזור — "
+                           "רק אם קיים אצלכם, אין כאן מה למלא.",
            "file_note": "לאן שלחתם? (או למה לא)",
            "tech": "פרטים טכניים", "t_rule": "זיהוי", "t_tech": "טכניקה", "t_host": "מחשב",
            "t_time": "זמן", "t_where": "ראיה",
@@ -1216,6 +1229,7 @@ button{{font:inherit;padding:11px 20px;border:0;border-radius:8px;background:var
 {rows}
 <div id="steps" hidden><button type="button" id="prev"></button> <button type="button" id="next"></button></div>
 {files}
+{sugg}
 <p><button type="button" onclick="saveAnswers()">{save}</button> <span id="saved"></span></p>
 </main>
 <script type="application/json" id="intact-answers">{meta}</script>
