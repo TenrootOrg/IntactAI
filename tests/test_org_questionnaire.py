@@ -298,6 +298,28 @@ class HebrewPage(unittest.TestCase):
         self.assertEqual(itq.human_when("2027-04-28 01:55 UTC", "en"), "2027-04-28 01:55 UTC")
 
 
+class RawDataSoundness(unittest.TestCase):
+    """Fixes from checking questions against the real Velociraptor rows (2026-12-22)."""
+    def test_a_finding_with_no_time_drops_the_time_clause(self):
+        # state snapshots (SSH key, crontab) carry no ts -> no awkward "On an unknown time"
+        en = itq.plain_question("Unusual SSH key granting root login", "", "lnx-app-08", "", "en", ["T1098.004"])
+        self.assertEqual(en, "Did someone on your side add an SSH login key on lnx-app-08?")
+        self.assertNotIn("unknown time", en)
+        he = itq.plain_question("Suspicious cron job", "root", "lnx-app-08", "", "he", ["T1053.003"])
+        self.assertNotIn("ב-?", he)
+        self.assertNotIn("ב-,", he)
+        self.assertTrue(he.rstrip().endswith("?"))
+
+    def test_mechanism_files_are_not_headlined_as_the_program(self):
+        self.assertEqual(itq.program_of([["program", "ld.so.preload"], ["path", "/etc/ld.so.preload"]]), "")
+        self.assertEqual(itq.program_of([["program", "authorized_keys"], ["path", "/root/.ssh/authorized_keys"]]), "")
+        self.assertEqual(itq.program_of([["program", ".systemd-private"]]), ".systemd-private")  # a real exe stays
+
+    def test_ssh_key_is_its_own_category_not_account_change(self):
+        self.assertEqual(itq.category("Unusual SSH key granting root login", ["T1098.004"])[0], "ssh_key")
+        self.assertEqual(itq.category("User account created", ["T1136.002"])[0], "account")   # unaffected
+
+
 class CheckingAndStats(unittest.TestCase):
     def test_org_checking_unions_across_rounds(self):
         d = {"it_question_exports": [{"checking_answers": ["f_a", "f_b"]},

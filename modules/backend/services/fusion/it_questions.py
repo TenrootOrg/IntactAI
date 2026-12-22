@@ -139,6 +139,13 @@ CATEGORIES = (
       "IT do this; attackers do it so their program comes back after a restart.",
       "משהו הוגדר לעלות אוטומטית (משימה מתוזמנת או שירות). התקנות תוכנה וצוות IT עושים זאת; תוקפים "
       "עושים זאת כדי שהתוכנה שלהם תחזור אחרי הפעלה מחדש.")),
+    ("ssh_key", r"ssh (authorized )?key|authorized_keys", ("T1098.004",), True, "it",
+     ("On {when}, did someone on your side add an SSH login key on {host}{acct}?",
+      "האם מישהו אצלכם הוסיף מפתח התחברות SSH במחשב {host}{acct}, ב-{when}?"),
+     ("An SSH key that lets someone log in was added. Admins add these for remote access; an "
+      "attacker adds one to keep a way back in.",
+      "נוסף מפתח SSH שמאפשר התחברות. מנהלים מוסיפים מפתחות כאלה לגישה מרחוק; תוקף מוסיף כזה כדי "
+      "לשמור לעצמו דרך חזרה.")),
     ("account", r"account (creat|add|chang|enabl)|new user|user added|added to .*(group|admin)|password reset",
      ("T1136", "T1098"), True, "it",
      ("On {when}, did someone on your side create or change an account on {host}{acct}?",
@@ -195,17 +202,39 @@ def _li(lang):
 
 
 def plain_question(title, user, host, when, lang="en", mitre=(), program="") -> str:
-    """The question in plain words, in the chosen language, naming the program when known."""
+    """The question in plain words, in the chosen language, naming the program when known.
+    A state-snapshot finding (an SSH key, a crontab) carries no time; then the time clause is
+    dropped rather than printed as "an unknown time" (QA against raw data, 2026-12-22)."""
     c, i = category(title, mitre), _li(lang)
     acct = (f" (account {user})" if i == 0 else f" עם החשבון {user}") if user else ""
     when = human_when(when, lang)
+    unknown_when = when in ("", "an unknown time")
     what = re.sub(r"^(SIGMA|YARA|Hayabusa|Chainsaw):\s*", "", (title or "").rsplit(" on ", 1)[0]).strip()
     who_acct = user or ("the user of this computer" if i == 0 else "המשתמש/ת במחשב הזה")
     tpl = c[5][i] if c else _FALLBACK[i]
-    q = tpl.format(when=when, host=host, acct=acct, acct_paren=(", " + acct.strip(" ()") if user else ""),
-                   who_acct=who_acct, what=what)
+    q = tpl.format(when="" if unknown_when else when, host=host, acct=acct,
+                   acct_paren=(", " + acct.strip(" ()") if user else ""), who_acct=who_acct, what=what)
+    if unknown_when:
+        q = _without_time(q, i)
     if program and program.lower() not in q.lower():
         q = q.rstrip("?") + (f" — program: {program}?" if i == 0 else f" (התוכנה: {program})?")
+    return q
+
+
+def _without_time(q, i) -> str:
+    """Tidy a question built with an empty {when}: drop the leftover time clause (EN "On , ",
+    HE "ב-"/", ב-") and the empty "()" it can leave, so it reads as a plain time-less question."""
+    if i == 0:
+        q = re.sub(r"^On\s*,\s*", "", q)                      # "On , did ..." -> "did ..."
+        q = q.replace("(, ", "(").replace("( )", "").replace("()", "")
+        q = re.sub(r"\s+\)", ")", q)
+    else:
+        q = re.sub(r"^ב-\s*", "", q)                          # leading "ב- ..." -> "..."
+        q = q.replace(", ב-", "")                             # "..., ב-?" / "..., ב-."
+        q = re.sub(r"\s+ב-", "", q)                           # "... ב-?" (remote_logon)
+    q = re.sub(r"\s+([?.])", r"\1", re.sub(r"\s{2,}", " ", q)).strip()   # no space before ? or .
+    if i == 0:
+        q = (q[:1].upper() + q[1:]) if q else q
     return q
 
 
@@ -369,8 +398,14 @@ def facts(graph, f, limit=8) -> list:
     return out[:limit]
 
 
+# a bare persistence-MECHANISM file is not a "program" the reader recognises: naming it as the
+# program (program: ld.so.preload / authorized_keys) hid the real payload (QA, 2026-12-22). The
+# meaning line and the facts below carry it (the hidden library, the key).
+_MECH_FILES = {"ld.so.preload", "authorized_keys", "crontab"}
+
+
 def program_of(fs) -> str:
-    return next((v for k, v in fs if k == "program"), "")
+    return next((v for k, v in fs if k == "program" and v and v.lower() not in _MECH_FILES), "")
 
 
 _TECH_KEYS = (("ev_cmdline", "Command"), ("cmdline", "Command"), ("command", "Command"), ("ev_user", "Account"),
@@ -420,7 +455,7 @@ def _question(title, user, host, when) -> str:
 
 def _when(ts) -> str:
     t = render.fmt_ts(ts) if ts else ""
-    return f"{t[:10]} {t[11:16]} UTC" if t else "an unknown time"
+    return f"{t[:10]} {t[11:16]} UTC" if t else ""    # no time -> plain_question drops the clause
 
 
 def select(graph, d, *, stories=None, limit=MAX_QUESTIONS, lang="en") -> list:
