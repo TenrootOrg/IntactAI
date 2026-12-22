@@ -199,9 +199,14 @@ def _stored_online_key(incoming, stored):
     """
     provider = (incoming or {}).get('provider')
     from services import openrouter_key
-    if openrouter_key.for_agentic(provider):
-        return openrouter_key.get(openrouter_key.for_agentic(provider))
     stored = stored or {}
+    if openrouter_key.for_agentic(provider):
+        # Case Analysis's own copy when the shared one is gone: removing the key clears
+        # both, so a copy left alone is a key the decision model's empty box deleted
+        # behind it (save_config). A masked Save then wiped this last copy as well.
+        own = str(stored.get('api_key') or '') if stored.get('provider') == provider else ''
+        return openrouter_key.get(openrouter_key.for_agentic(provider)) \
+            or ('' if own.startswith(_API_KEY_MASK_PREFIX) else own)
     if stored.get('provider') != provider:
         return ''
     if provider == 'azure-openai':
@@ -933,6 +938,7 @@ def save_config():
         # Don't overwrite the real key with the masked placeholder GET
         # returns — same protection /api/config/cloud's PUT already has.
         on = (config.get('agentic') or {}).get('online_llm')
+        typed_key = ''                               # a new shared key in this very request
         if isinstance(on, dict):
             on.pop('key_from_shared', None)          # a GET-only hint, never stored
             from services import openrouter_key
@@ -942,8 +948,12 @@ def save_config():
                 # masked keeps it, anything else replaces it for both sections. A
                 # body without the field is an API caller not touching it, not
                 # "remove it".
-                on['api_key'] = openrouter_key.save(on['api_key'] if 'api_key' in on
-                                                    else _API_KEY_MASK_PREFIX, provider=_name)
+                typed = on.get('api_key', _API_KEY_MASK_PREFIX)
+                if str(typed or '').startswith(_API_KEY_MASK_PREFIX):
+                    typed = _stored_online_key(on, (_load_config().get('agentic') or {}).get('online_llm'))
+                else:
+                    typed_key = str(typed or '').strip()
+                on['api_key'] = openrouter_key.save(typed, provider=_name)
             elif str(on.get('api_key') or '').startswith(_API_KEY_MASK_PREFIX):
                 on['api_key'] = _stored_online_key(
                     on, (_load_config().get('agentic') or {}).get('online_llm'))
@@ -970,8 +980,13 @@ def save_config():
             if _dm.provider({**(config.get('agentic') or {}), 'decision_model': dmc}) == 'openrouter':
                 # OpenRouter's key is the box's one key: what is typed here is it
                 # (masked keeps it, '' removes it everywhere); nothing is stored here.
-                if 'api_key' in dmc:
-                    from services import openrouter_key
+                from services import openrouter_key
+                main_or = isinstance(on, dict) and openrouter_key.for_agentic(on.get('provider')) == 'openrouter'
+                # One Save sends both sections. A key just typed for the AI model came with
+                # this section's box still empty, and "empty = remove the key" deleted it in
+                # the same request: it looked saved, and the next Save (Enable the AI model)
+                # lost it (QA 2026-12-22). The typed key wins over an empty box.
+                if 'api_key' in dmc and not (main_or and typed_key and not str(dmc.get('api_key') or '').strip()):
                     v = dmc.get('api_key')
                     if str(v or '').startswith('••••'):
                         # Masked = keep: the shared key, or -- on a box saved before the
@@ -979,6 +994,8 @@ def save_config():
                         # the shared key here instead of being dropped.
                         v = openrouter_key.get() or _stored_decision_key(dmc, config.get('agentic'))
                     openrouter_key.save(v)
+                    if main_or:                      # one key: Case Analysis's copy is what it is now
+                        on['api_key'] = openrouter_key.get()
                 dmc['api_key'] = ''
             elif str(dmc.get('api_key') or '').startswith('••••'):
                 dmc['api_key'] = _stored_decision_key(dmc, config.get('agentic'))

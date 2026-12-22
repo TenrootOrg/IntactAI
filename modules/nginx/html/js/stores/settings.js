@@ -146,6 +146,7 @@ document.addEventListener('alpine:init', () => {
                     if (!dmc.mode) dmc.mode = this.config.agentic.llm_mode === 'online' ? 'online' : 'offline';
                     // 'custom' existed briefly (2026-10-11): the backend reads it as OpenRouter.
                     if (!['openrouter', 'openai'].includes(dmc.provider)) dmc.provider = 'openrouter';
+                    this._savedDecisionKey = dmc.api_key || '';
                     this.loadDecisionCatalog();
                 }
 
@@ -599,17 +600,31 @@ document.addEventListener('alpine:init', () => {
             await this.saveAgentic();
         },
 
+        // The decision model's key box as it was loaded. It shares the OpenRouter key, and
+        // an empty box means "remove the key" to the server: one that was already empty is
+        // not that, and is left out of the Save (QA 2026-12-22: it deleted the key).
+        _savedDecisionKey: '',
+        _agenticToSave() {
+            const a = { ...this.config.agentic }, dm = a.decision_model;
+            if (dm && !dm.api_key && !this._savedDecisionKey) {
+                const { api_key, ...rest } = dm;
+                a.decision_model = rest;
+            }
+            return a;
+        },
+
         async saveAgentic() {
             this.saving = true;
             try {
                 const response = await fetch('/api/config', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ agentic: this.config.agentic })
+                    body: JSON.stringify({ agentic: this._agenticToSave() })
                 });
                 if (response.ok) {
                     window.currentConfig = this.config;
                     this.unsaved.agentic = false;
+                    this._savedDecisionKey = this.config.agentic.decision_model.api_key || '';
                     this.showMessage('Agentic settings saved', 'success');
                     // The shared OpenRouter key is in force here now; Timesketch
                     // may now be behind it (its tab says so).
