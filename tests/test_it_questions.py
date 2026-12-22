@@ -164,6 +164,22 @@ class Checking(unittest.TestCase):
         self.assertIn("still open", itq.export_html("case_1", "Case", self.qs, round_no=2, pending_check=3)[0])
         self.assertNotIn("still open", itq.export_html("case_1", "Case", self.qs, round_no=2)[0])
 
+    def test_two_round_cycle_checking_resurfaces_then_resolves(self):
+        # the whole point: mark "checking" -> next round re-asks it with a reminder -> once
+        # answered it drops out. Walks the it_questions <-> store seam (store.org_checking).
+        from services.fusion import store
+        q = self.qs[0]["id"]
+        p = itq.plan(itq.parse(answered(self.page, {q: {"answer": "checking"}})), {}, "case_1", allowed=self.allowed)
+        self.assertEqual(p["checking"], [self.f])
+        d = {"it_question_exports": [{"checking_answers": p["checking"]}]}     # what the import persists
+        self.assertEqual(store.org_checking(d), {self.f})
+        qs2 = itq.select(self.c.g, {})                                         # still open -> re-asked
+        still = store.org_checking(d) & {i for x in qs2 for i in x["finding_ids"]}
+        self.assertEqual(still, {self.f})
+        self.assertIn("still open", itq.export_html("case_1", "Case", qs2, round_no=2, pending_check=len(still))[0])
+        qs3 = itq.select(self.c.g, {"timeline_validations": [{"finding_id": self.f, "status": "known"}]})
+        self.assertNotIn(self.f, {i for x in qs3 for i in x["finding_ids"]})   # answered -> drops out, no stale reminder
+
 
 class Languages(unittest.TestCase):
     """2026-12-20: the same page in Hebrew (right-to-left, its own words translated, the

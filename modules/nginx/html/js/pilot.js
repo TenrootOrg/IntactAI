@@ -347,6 +347,7 @@ const Pilot = (()=>{
       const plan=await request(url+'?dry=1',{method:'POST',body:page});
       note.textContent=`${plan.answered} answered · ${plan.rows} timeline updates · ${plan.kept_yours} prior decisions kept · ${plan.changed_since} changed since export`;
       if(plan.true_positive_rows) note.textContent+=` · ${plan.true_positive_rows} marked true positive`;
+      if(plan.checking) note.textContent+=` · ${plan.checking} to re-check`;   // "I'll check" -- left open, re-asked next round
       if(plan.compromised_hosts?.length) note.textContent+=' · Will mark compromised: '+plan.compromised_hosts.join(', ');
       if(!here(id)||!el.open||!confirm(note.textContent+'\nSave these answers to this case?')) return;
       const result=await request(url,{method:'POST',body:page});
