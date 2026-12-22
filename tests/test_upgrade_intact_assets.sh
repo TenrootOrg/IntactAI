@@ -267,6 +267,43 @@ test_velociraptor_left_out_by_only_is_re_applied_when_the_package_carries_its_im
     unset -f upgrade_module_velociraptor _plan_module_enabled
 }
 
+# A files-changed re-apply of a --only-excluded module must NOT fire when a
+# sidecar pin it would stamp points at an image that is neither on the box nor
+# in the package: compose runs --pull never, so it would die with a bare "No
+# such image" and roll back. Observed online --only upgrade, volweb redis 7 ->
+# 7.4.9, 2026-12-21. The image_map lookup is real (catches a renamed tar).
+test_a_sidecar_bump_whose_image_is_absent_blocks_the_re_apply() {
+    declare -gA PLAN_ACTION=([volweb]="skip:excluded by --only") PLAN_NOTE=() \
+                PLAN_CURRENT=([volweb]=3.16.0) PLAN_TARGET=([volweb]=3.16.0)
+    upgrade_module_volweb() { :; }
+    _plan_module_enabled() { :; }
+    # Only redis matters here; it moves to 7.4.9 and is not on the box.
+    _u_sidecar_pairs() { [[ "$1" == volweb ]] && printf '%s\n' "VOLWEB_REDIS_VERSION:redis:volweb_redis"; return 0; }
+    _u_manifest_transitive() { echo 7.4.9; }
+    _u_image_present() { [[ "$1" == "redis:7.4.9" ]] && return 1; return 0; }
+    local REPO; REPO="$(cd .. && pwd)"
+    _u_image_map_file() { echo "$REPO/modules/backend/services/image_map.py"; }
+    local UPKG_MANIFEST; UPKG_MANIFEST="$(mktemp)"
+    local UPKG_DIR; UPKG_DIR="$(mktemp -d)"; mkdir -p "$UPKG_DIR/images"
+    local f; f="$(mktemp)"; echo volweb > "$f"
+
+    _intact_reapply_refreshed "$f"
+    assert_eq "${PLAN_ACTION[volweb]}" "skip:excluded by --only" "redis:7.4.9 nowhere: a re-apply would crash, so left alone"
+
+    local UPKG_DEFERRED="iris=/x/iris.tar volweb=/x/volweb.tar"
+    _intact_reapply_refreshed "$f"
+    assert_eq "${PLAN_ACTION[volweb]}" "upgrade" "a lazily extracted asset counts as in the package"
+    UPKG_DEFERRED=""; PLAN_ACTION[volweb]="skip:excluded by --only"
+
+    : > "$UPKG_DIR/images/volweb-redis-7.4.9.tar"
+    _intact_reapply_refreshed "$f"
+    assert_eq "${PLAN_ACTION[volweb]}" "upgrade" "the new redis image is in the package: re-applied"
+
+    unset -f upgrade_module_volweb _plan_module_enabled _u_sidecar_pairs \
+             _u_manifest_transitive _u_image_present _u_image_map_file
+    rm -rf "$UPKG_DIR" "$UPKG_MANIFEST" "$f"
+}
+
 test_nothing_refreshed_changes_no_plan() {
     declare -gA PLAN_ACTION=([iris]="noop:already at v2.4.29") PLAN_NOTE=()
     _intact_reapply_refreshed "$(mktemp)"

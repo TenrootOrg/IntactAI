@@ -190,6 +190,56 @@ _intact_note_refreshed() {
 # whose version changes -- so here it is taken back in when the package really
 # carries its image (offline / Import). An online --only run did not download
 # that asset, and a re-apply without it is only a restart onto the old image.
+
+# True when every SIDECAR image a re-apply of <module> would need is available
+# -- already in the local store, or carried as a tar in this package. A
+# re-apply recreates containers with `--pull never` (modules/*.sh), so an image
+# that is neither present nor packaged is a guaranteed "No such image" at
+# container-create, after which the module rolls back. Only sidecars are
+# checked: a re-apply keeps the module at its OWN version (its primary images
+# are already present), while a release can move a sidecar pin under it.
+#
+# Inert (ready) with no package manifest: that is the pre-package legacy path
+# and every planner unit test that drives this without one, and the modern
+# crash this guards always has a manifest. Resolves each sidecar's TARGET tag
+# exactly as _u_stamp_transitive does (manifest, then versions.<cfg_key>),
+# renders its image ref/tar via image_map.py, then checks the store and the
+# package. Any resolution gap errs toward ready, never toward a false skip.
+_intact_reapply_images_ready() {
+    local module="$1"
+    [[ -f "${UPKG_MANIFEST:-}" ]] || return 0
+    # Still compressed until its own turn (INTACT_UPGRADE_LAZY_EXTRACT): the
+    # tars are in the package, just not on disk yet.
+    [[ " ${UPKG_DEFERRED:-} " == *" ${module}="* ]] && return 0
+    local mapf; mapf="$(_u_image_map_file)" || return 0
+    local pair env_var rest dep cfg_key tag out ref tar
+    while IFS= read -r pair; do
+        [[ -n "$pair" ]] || continue
+        env_var="${pair%%:*}"; rest="${pair#*:}"; dep="${rest%%:*}"; cfg_key="${rest#*:}"
+        tag="$(_u_manifest_transitive "$module" "$dep" "$env_var")"
+        if [[ -z "$tag" ]]; then
+            tag="$(read_config "['versions']['${cfg_key}']" 2>/dev/null || echo '')"
+            [[ "$tag" == "None" ]] && tag=""
+        fi
+        [[ -n "$tag" ]] || continue
+        out="$(python3 -c "
+import sys
+ns = {}
+exec(open(sys.argv[1], encoding='utf-8').read(), ns)
+for d, pat, tarpat in (ns.get('TRANSITIVE_IMAGES', {}).get(sys.argv[2]) or []):
+    if d == sys.argv[3]:
+        print(pat.replace('{tag}', sys.argv[4]), tarpat.replace('{tag}', sys.argv[4]))
+        break
+" "$mapf" "$module" "$dep" "$tag" 2>/dev/null)"
+        ref="${out%% *}"; tar="${out##* }"
+        [[ -n "$ref" ]] || continue
+        _u_image_present "$ref" && continue
+        [[ -n "$tar" && -f "${UPKG_DIR:-/nonexistent}/images/${tar}" ]] && continue
+        return 1
+    done < <(_u_sidecar_pairs "$module")
+    return 0
+}
+
 _intact_reapply_refreshed() {
     local f="$1" m why
     for m in $(printf '%s\n' "${!PLAN_ACTION[@]}" | sort); do
@@ -211,6 +261,20 @@ _intact_reapply_refreshed() {
         elif _intact_compose_drifted "$m"; then
             why="its containers no longer match its compose file"
         else
+            continue
+        fi
+        # A re-apply recreates the module's containers under `--pull never`, so
+        # a sidecar pin this release moves under the module (volweb's redis,
+        # timesketch's opensearch/postgres/redis/nginx, iris's rabbitmq) needs
+        # that sidecar's NEW image on the box. An online `--only` run that left
+        # this module out never downloaded its image asset, so the new image is
+        # nowhere and compose would die with a bare "No such image". The
+        # velociraptor branch above already refuses for its own image; this is
+        # the same refusal for the sidecars. Observed: an online `--only`
+        # upgrade re-applied volweb for changed files and bumped redis 7 ->
+        # 7.4.9 with no redis:7.4.9 anywhere (2026-12-21).
+        if ! _intact_reapply_images_ready "$m"; then
+            log_info "  ${m}: ${why}, but an image its sidecar pins now need is not in this package — not re-applying (a full or air-gapped upgrade carries it)"
             continue
         fi
         PLAN_ACTION[$m]="upgrade"
