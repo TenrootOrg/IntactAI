@@ -35,6 +35,11 @@ MAX_QUESTIONS = 40
 FLOOR = ("critical", "high")
 KIND = "intact-it-questions"
 _ANS = {"yes": "known", "no": "true_positive"}
+# "I'll check with the user and update": the contact we send the page to is one technical
+# person who relays questions on to whoever can answer (an account's owner, a server admin).
+# "checking" means handled-but-pending -- never a verdict, so the finding is left exactly as
+# it is -- and it re-surfaces on the next round instead of looking like an answer we never got.
+CHECKING = "checking"
 
 # (pattern on the detection name, question). {user} {host} {when} are filled in; the
 # command, when there is one, is shown under the question. First match wins.
@@ -503,7 +508,7 @@ def _bidi(text) -> str:
 
 
 def export_html(case_id, case_name, questions, *, product_version="", exported_by="", total=None,
-                language="en", logo="", round_no=None, later=0) -> tuple:
+                language="en", logo="", round_no=None, later=0, pending_check=0) -> tuple:
     """(html, export record). Everything is escaped: the page shows case data (command
     lines, user names) to someone outside the analyst team, in their own browser.
     language "he" is the same page right-to-left with its own words translated; the
@@ -564,11 +569,13 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
             # times they do not recognise (D16)
             ans = (f'<label><input type="radio" name="{qid}" value="yes"> {t["fleet_yes"]}</label>'
                    f'<label><input type="radio" name="{qid}" value="no"> {t["fleet_no"]}</label>'
+                   f'<label><input type="radio" name="{qid}" value="checking"> {t["checking"]}</label>'
                    f'<label><input type="radio" name="{qid}" value=""> {t["dk"]}</label>'
                    f'<input class="note" name="{qid}-note" placeholder="{t["fleet_note"]}">')
         else:
             ans = (f'<label><input type="radio" name="{qid}" value="yes"> {t["yes"]}</label>'
                    f'<label><input type="radio" name="{qid}" value="no"> {t["no"]}</label>'
+                   f'<label><input type="radio" name="{qid}" value="checking"> {t["checking"]}</label>'
                    f'<label><input type="radio" name="{qid}" value=""> {t["dk"]}</label>'
                    f'<input class="note" name="{qid}-note" placeholder="{t["note"]}">')
         # The evidence ABOVE the question: what we saw, why it matters, who can answer,
@@ -612,6 +619,8 @@ def export_html(case_id, case_name, questions, *, product_version="", exported_b
     nq = sum(1 for q in questions if q.get("answer_kind") != "file")       # rows also holds the event headings
     round_line = (f'<p class="lead">{e(t["round"].format(n=round_no) + (t["round_later"].format(n=later) if later else ""))}</p>'
                   if round_no else "")
+    if pending_check:                     # a reminder of what the contact said they'd go check
+        round_line += f'<p class="lead" style="color:var(--info)">{e(t["pending_check"].format(n=pending_check))}</p>'
     page = _PAGE.format(title=e(f"{t['h1']} — {case_name}"), case=e(case_name), nq=nq, nf=len(files),
                         round_line=round_line,
                         when=e(now[:10]), rows="\n".join(rows), meta=_json_in_html(meta), logo=logo_html,
@@ -683,7 +692,7 @@ def plan(meta, d, case_id, *, allowed, current=None, kinds=None) -> dict:
     later = {v.get("finding_id") for v in d.get("timeline_validations") or []
              if isinstance(v, dict) and stamp(v) >= exported and v.get("by") != "autopilot"} | \
             {x.get("target") for x in d.get("dispositions") or [] if isinstance(x, dict) and stamp(x) >= exported}
-    items, skipped, changed, notes, answered = [], [], [], [], 0
+    items, skipped, changed, notes, answered, checking = [], [], [], [], 0, []
     qs = [q for q in meta["questions"] if isinstance(q, dict)]
     by_id = {str(q.get("id")): q for q in qs}
     for qid, a in meta["answers"].items():
@@ -708,6 +717,12 @@ def plan(meta, d, case_id, *, allowed, current=None, kinds=None) -> dict:
         if written:
             answered += bool(note)
             continue
+        if raw == CHECKING:
+            # handled, but the contact must still ask someone: leave the finding untouched and
+            # record it so the next round re-surfaces it instead of counting it as unanswered.
+            answered += 1
+            checking += ids
+            continue
         if not st:
             continue
         answered += 1
@@ -720,7 +735,7 @@ def plan(meta, d, case_id, *, allowed, current=None, kinds=None) -> dict:
             else:
                 items.append({"finding_id": fid, "status": st, "title": str(q.get("title", ""))[:300]})
     return {"items": items, "notes": notes, "answered": answered, "skipped": skipped, "changed": changed,
-            "unknown": max(len(qs) - answered, 0)}
+            "checking": sorted(set(checking)), "unknown": max(len(qs) - answered, 0)}
 
 
 # -- questions for the organisation: what only they can answer -----------------------
@@ -1101,10 +1116,12 @@ _UI = {
            "saved": "Saved — send the downloaded file back.",
            "box": """We are reviewing activity on your computers. Some of it can be either normal work or an
 attack, and only people in your organisation can tell which. For each item: <b>Yes</b> if you know about it
-or it was expected, <b>No</b> if nobody on your side did it, <b>Not sure</b> otherwise &mdash; "not sure" is
-a fine answer. Ask a colleague if they would know better. When you are done, press <b>Save answers</b> at
-the bottom and send the saved file back.""",
+or it was expected, <b>No</b> if nobody on your side did it, <b>I'll check</b> if you need to ask a colleague
+first (we will ask again next time, and leave it open meanwhile), <b>Not sure</b> otherwise &mdash; "not sure"
+is a fine answer. When you are done, press <b>Save answers</b> at the bottom and send the saved file back.""",
            "yes": "Yes — we know about this / it was expected", "no": "No — nobody here did this",
+           "checking": "I'll check and update",
+           "pending_check": "{n} item(s) you marked “I’ll check” last time are still open — they are included again below.",
            "dk": "Not sure", "note": "Not sure? Who would know? (optional)", "answer": "Your answer",
            "fleet_yes": "Yes, this is ours", "fleet_no": "Not all of it", "fleet_note": "Which computers or times do you not recognise? (optional)",
            "fleet_tbl": "Computers", "fleet_cols": ("Computer", "First", "Last", "Times"),
@@ -1124,10 +1141,13 @@ the bottom and send the saved file back.""",
            "save": "שמירת התשובות", "saved": "נשמר — שלחו בחזרה את הקובץ שהורד.",
            "box": """אנחנו בודקים פעילות במחשבים שלכם. חלק ממנה יכול להיות עבודה רגילה או תקיפה, ורק אנשים
 בארגון שלכם יכולים לדעת מה מהשניים. לכל פריט: <b>כן</b> אם אתם יודעים על זה או שזה היה צפוי, <b>לא</b>
-אם אף אחד אצלכם לא עשה זאת, <b>לא בטוח/ה</b> בכל מקרה אחר &mdash; "לא בטוח/ה" היא תשובה טובה. אפשר
-להתייעץ עם עמית שיודע יותר. בסיום לחצו על <b>שמירת התשובות</b> בתחתית הדף ושלחו בחזרה את הקובץ שנשמר.
+אם אף אחד אצלכם לא עשה זאת, <b>אבדוק</b> אם צריך לברר קודם עם עמית (נשאל שוב בפעם הבאה ונשאיר את זה פתוח
+בינתיים), <b>לא בטוח/ה</b> בכל מקרה אחר &mdash; "לא בטוח/ה" היא תשובה טובה. בסיום לחצו על <b>שמירת התשובות</b>
+בתחתית הדף ושלחו בחזרה את הקובץ שנשמר.
 <br>כל השעות בדף הן לפי שעון UTC.""",
            "yes": "כן — אנחנו יודעים על זה / זה היה צפוי", "no": "לא — אף אחד אצלנו לא עשה זאת",
+           "checking": "אבדוק ואעדכן",
+           "pending_check": "{n} פריטים שסימנתם “אבדוק” בפעם הקודמת עדיין פתוחים — הם מופיעים שוב למטה.",
            "dk": "לא בטוח/ה", "note": "לא בטוחים? מי יודע? (לא חובה)", "answer": "התשובה שלך",
            "fleet_yes": "כן, זה שלנו", "fleet_no": "לא הכול", "fleet_note": "אילו מחשבים או זמנים אינכם מזהים? (לא חובה)",
            "fleet_tbl": "מחשבים", "fleet_cols": ("מחשב", "ראשון", "אחרון", "פעמים"),

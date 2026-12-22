@@ -132,6 +132,39 @@ class Page(unittest.TestCase):
         subprocess.run([node, "-e", "new Function(process.argv[1])", js], check=True)
 
 
+class Checking(unittest.TestCase):
+    """"I'll check and update": the one technical contact relays a question internally. It is
+    handled (not unknown) but carries no verdict, so the finding is left as it is and re-asked."""
+    def setUp(self):
+        self.c = Case(2)
+        self.f = self.c.hit("Encoded PowerShell", "asset:h1", T0)
+        self.qs = itq.select(self.c.g, {})
+        self.page, self.rec = itq.export_html("case_1", "Case", self.qs)
+        self.allowed = set(self.rec["finding_ids"])
+
+    def test_checking_is_handled_but_leaves_no_verdict(self):
+        q = self.qs[0]["id"]
+        p = itq.plan(itq.parse(answered(self.page, {q: {"answer": "checking"}})), {}, "case_1", allowed=self.allowed)
+        self.assertEqual(p["items"], [])                       # the finding is untouched
+        self.assertEqual((p["answered"], p["unknown"]), (1, 0))  # handled, not counted as unanswered
+        self.assertIn(self.f, p["checking"])
+
+    def test_checking_radio_and_label_are_on_the_page(self):
+        self.assertIn('value="checking"', self.page)
+        self.assertIn("I'll check and update", self.page)
+
+    def test_a_note_with_checking_is_kept(self):
+        q = self.qs[0]["id"]
+        p = itq.plan(itq.parse(answered(self.page, {q: {"answer": "checking", "note": "asking Dana"}})),
+                     {}, "case_1", allowed=self.allowed)
+        self.assertEqual(p["items"], [])
+        self.assertTrue(any("asking Dana" in (n.get("note") or "") for n in p["notes"]))
+
+    def test_pending_reminder_line_only_when_set(self):
+        self.assertIn("still open", itq.export_html("case_1", "Case", self.qs, round_no=2, pending_check=3)[0])
+        self.assertNotIn("still open", itq.export_html("case_1", "Case", self.qs, round_no=2)[0])
+
+
 class Languages(unittest.TestCase):
     """2026-12-20: the same page in Hebrew (right-to-left, its own words translated, the
     case data as it is), and written answers that import as notes, never as verdicts."""

@@ -298,6 +298,21 @@ class HebrewPage(unittest.TestCase):
         self.assertEqual(itq.human_when("2027-04-28 01:55 UTC", "en"), "2027-04-28 01:55 UTC")
 
 
+class CheckingAndStats(unittest.TestCase):
+    def test_org_checking_unions_across_rounds(self):
+        d = {"it_question_exports": [{"checking_answers": ["f_a", "f_b"]},
+                                     {"checking_answers": ["f_b", "f_c"]}]}
+        self.assertEqual(store.org_checking(d), {"f_a", "f_b", "f_c"})
+        self.assertEqual(store.org_checking({}), set())
+
+    def test_org_question_stats_counts_asked_and_verdict_changing_answers(self):
+        d = {"it_question_exports": [{"questions": 12}, {"questions": 5}],
+             "timeline_validations": [
+                 {"finding_id": "f_a", "notes": "answer from the organisation (Dana, 2026-12-22)"},
+                 {"finding_id": "f_x", "notes": "analyst"}]}
+        self.assertEqual(store.org_question_stats(d), {"asked": 17, "changed_a_verdict": 1})
+
+
 class GraphOnlyCase(unittest.TestCase):
     def test_a_graph_only_import_is_never_refused_into_nothing(self):
         # the opening interview's file landing re-fused the anonymised clone: 33k findings -> 0

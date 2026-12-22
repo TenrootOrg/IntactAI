@@ -3781,9 +3781,11 @@ def it_questions_export(case_id, lang=None, refine=None, *, progress=None, autho
         logo = _logo_data_url()
     except Exception:                            # noqa: BLE001 -- the page says TENROOT in text
         logo = ""
+    # Rows the contact said they'd check last time and that are still open: remind them (itq).
+    pending_check = len(org_checking(d) & {i for q in qs for i in q.get("finding_ids") or []})
     page, rec = itq.export_html(case_id, d.get("name") or case_id, qs, total=total, language=lang, logo=logo,
                                 product_version=case_bundle.display_version(), exported_by=author or _actor(),
-                                round_no=rp["round"], later=rp["later"])
+                                round_no=rp["round"], later=rp["later"], pending_check=pending_check)
     rec.update(round=rp["round"], later=rp["later"], for_analyst=rp["for_analyst"],
                # the routine checks: the import turns a Yes into the rule's rows (routine_items)
                routine=[{"id": q["id"], "rule": q["rule"], "last": q.get("last") or ""} for q in qs if q.get("source") == "routine"],
@@ -4033,6 +4035,7 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
     who = str(meta.get("answered_by") or "")[:80]
     out = {"answered": p["answered"], "unanswered": p["unknown"], "rows": len(p["items"]),
            "kept_yours": len(p["skipped"]), "changed_since": len(p["changed"]), "answered_by": who,
+           "checking": len(p.get("checking") or []),
            "answered_at": str(meta.get("answered_at") or "")[:30]}
     if not apply:
         # Preview the host rule in _apply_org_answers before requesting confirmation.
@@ -4094,9 +4097,21 @@ def it_questions_import(case_id, page, *, apply=True) -> dict:
             return exports
         _mutate_list_field(case_id, "it_question_exports", keep)
     out["routine_confirmed"] = len(r_items)
+    if apply and p.get("checking"):
+        def mark_checking(exports):                  # left open, re-surfaced on the next round
+            for entry in exports:
+                if entry.get("export_id") == rec["export_id"]:
+                    entry["checking_answers"] = sorted(set(entry.get("checking_answers") or []) | set(p["checking"]))
+            return exports
+        _mutate_list_field(case_id, "it_question_exports", mark_checking)
+        log_case_event(case_id, f"Timeline · {out['checking']} answer(s) marked \u201cI'll check\u201d by the "
+                                f"organisation ({who or 'unnamed'}) — left open, re-asked next round", "info")
     if apply:
         out.update(_apply_org_answers(case_id, meta, p, who))
         out["kept_file"] = _keep_answered_page(case_id, page, meta, who)
+        stats = org_question_stats(get_case(case_id) or d)
+        log_case_event(case_id, "Questions · organisation answers so far: "
+                       f"{stats['asked']} asked, {stats['changed_a_verdict']} changed a verdict", "info")
     return out
 
 
@@ -4107,6 +4122,29 @@ def routine_answered(d) -> dict:
         if isinstance(x, dict):
             out.update(x.get("routine_answers") or {})
     return out
+
+
+def org_checking(d) -> set:
+    """Finding ids the organisation contact marked "I'll check and update", across all rounds.
+    A finding that is later answered (Yes/No) gets a verdict and drops out of the questionnaire
+    on its own, so callers intersect this with the rows still being asked (it_questions_export)."""
+    out = set()
+    for x in (d or {}).get("it_question_exports") or []:
+        if isinstance(x, dict):
+            out |= set(x.get("checking_answers") or [])
+    return out
+
+
+def org_question_stats(d) -> dict:
+    """Read-only tally of the organisation questionnaire: how many questions were put to the
+    organisation across every round, and how many of their answers actually changed a Timeline
+    verdict. A high 'asked' next to a low 'changed_a_verdict' means we are asking more than the
+    answers are worth -- the signal for tightening what we surface (over-asking metric)."""
+    d = d or {}
+    asked = sum(int(x.get("questions") or 0) for x in d.get("it_question_exports") or [] if isinstance(x, dict))
+    changed = sum(1 for v in d.get("timeline_validations") or [] if isinstance(v, dict)
+                  and str(v.get("notes") or v.get("reason") or "").startswith("answer from the organisation"))
+    return {"asked": asked, "changed_a_verdict": changed}
 
 
 def routine_items(case_id, d, rec, meta) -> tuple:
