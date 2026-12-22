@@ -3138,8 +3138,9 @@
                                                 <span class="mx-2 text-gray-500">→</span>
                                                 <span class="font-mono" x-text="row.target"></span>
                                                 <span class="ml-3 text-xs uppercase"
-                                                      :class="row.action !== 'noop' || $store.settings.optedInReinstall.includes(row.module) ? 'text-blue-400' : 'text-gray-500'"
-                                                      x-text="row.action !== 'noop' ? 'upgrade' : ($store.settings.optedInReinstall.includes(row.module) ? 'reinstall' : '(no change)')"></span>
+                                                      :class="row.action !== 'noop' || $store.settings.optedInReinstall.includes(row.module) ? 'text-blue-400' : ($store.settings.upgradeFailure(row) ? 'text-yellow-400' : 'text-gray-500')"
+                                                      :title="$store.settings.upgradeRowTitle(row)"
+                                                      x-text="$store.settings.upgradeRowLabel(row)"></span>
                                             </div>
                                         </template>
                                     </div>

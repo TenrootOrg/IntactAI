@@ -1796,6 +1796,56 @@ document.addEventListener('alpine:init', () => {
             this.fetchingRefs = false;
         },
 
+        // Modules whose LAST upgrade attempt failed: {module: why}. The plan compares
+        // versions only, so one that was rolled back at an unchanged version read
+        // "(no change)" right after it failed (QA 2026-12-22, volweb). Read from the
+        // upgrade reports in the run logs; no answer means no hint, never an error.
+        upgradeFailed: {},
+        async loadUpgradeFailures() {
+            this.upgradeFailed = {};
+            const seen = {};
+            try {
+                // Settings -> Actions' list: upgrades run in the System workspace, which the
+                // case-scoped lists do not show.
+                const get = async (u) => (await fetch(u)).json();
+                const runs = ((await get('/api/system/actions')).actions || [])
+                    .filter(r => r.type === 'upgrade' && !['running', 'pending'].includes(r.status)).slice(0, 5);
+                for (const run of runs) {                     // newest first: the first word on a module stands
+                    const lines = (await get('/api/dashboard/automation/' + encodeURIComponent(run.id) + '/logs?limit=200')).logs || [];
+                    for (const l of lines) {
+                        const m = /^\s*([✔↩✘])\s+([a-z0-9_]+)\s*(?:—\s*)?(.*)$/.exec(String((l && l.message) || l || ''));
+                        if (m && !(m[2] in seen)) seen[m[2]] = m[1] === '✔' ? '' : (m[3] || 'failed');
+                    }
+                }
+            } catch (e) { /* no hint */ }
+            this.upgradeFailed = Object.fromEntries(Object.entries(seen).filter(([, why]) => why));
+        },
+
+        // Why the row's module failed last time, or ''. Not when it has moved since (an
+        // upgrade from the command line leaves no run here): the failure names the version
+        // it was put back to.
+        upgradeFailure(row) {
+            const why = row.action === 'noop' && this.upgradeFailed[row.module] || '';
+            const back = /restored to (\S+)/.exec(why);
+            return back && back[1] !== row.current ? '' : why;
+        },
+
+        // What a row of the online upgrade window says. The same version on both sides is
+        // not an upgrade: Velociraptor's image carries Intact's own files, so every upgrade
+        // re-applies it (lib/upgrade/plan.sh).
+        upgradeRowLabel(row) {
+            if (row.action !== 'noop') return row.current === row.target ? 'refresh' : 'upgrade';
+            const failed = this.upgradeFailure(row);
+            if (this.optedInReinstall.includes(row.module)) return failed ? 'retry' : 'reinstall';
+            return failed ? 'failed last time — tick to retry' : '(no change)';
+        },
+        upgradeRowTitle(row) {
+            if (row.action !== 'noop' && row.current === row.target)
+                return 'Same version: its image carries files that belong to Intact, so every upgrade applies it again. It restarts and clients reconnect.';
+            const failed = this.upgradeFailure(row);
+            return failed ? 'Its last upgrade failed: ' + failed + '. It runs as it did before; tick it to download its package and try again.' : '';
+        },
+
         async computeUpgradePlan() {
             if (!this.selectedRef) {
                 this.showTopToast('Pick a release first', 'error');
@@ -1818,6 +1868,7 @@ document.addEventListener('alpine:init', () => {
                 if (this.selectedRef !== ref) return;
                 if (d && d.success) {
                     this.upgradePlan = d.plan;
+                    this.loadUpgradeFailures();
                 } else {
                     this.showTopToast('Plan failed: ' + (d.error || 'unknown'), 'error');
                 }

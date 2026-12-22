@@ -100,6 +100,53 @@ class UpgradeModalStore(unittest.TestCase):
         self.assertFalse(self.got["loading"])
 
 
+FAILURES = r"""
+const fs = require('fs'); let s, init;
+global.Alpine = { store: (n, o) => { if (o) s = o; } }; global.window = {}; global.localStorage = { getItem: () => null };
+global.document = { addEventListener: (ev, fn) => { if (ev === 'alpine:init') init = fn; } };
+eval(fs.readFileSync(process.argv[1], 'utf8')); init();
+const L = (...m) => ({ logs: m.map(message => ({ message })) });
+const api = {
+  '/api/system/actions': { actions: [{ id: 'u4', type: 'upgrade', status: 'running' }, { id: 'p', type: 'system_purge', status: 'completed' },
+      { id: 'u3', type: 'upgrade', status: 'completed' }, { id: 'u2', type: 'upgrade', status: 'failed' }, { id: 'u1', type: 'upgrade', status: 'failed' }] },
+  '/api/dashboard/automation/u3/logs?limit=200': L('Upgraded (1):', '  ✔ velociraptor 0.77.4 -> 0.77.4', '  · volweb — excluded by --only'),
+  '/api/dashboard/automation/u2/logs?limit=200': L('  ✔ elk 9.5.6 -> 9.6.0', '  ↩ volweb — start volweb (rc=1); restored to 3.16.0', '  ↩ velociraptor — x'),
+  '/api/dashboard/automation/u1/logs?limit=200': L('  ✘ elk — old failure', '  ✔ volweb 3.15.0 -> 3.16.0'),
+};
+global.fetch = async (u) => { if (!(u in api)) throw Error(u); return { json: async () => api[u] }; };
+(async () => {
+  await s.loadUpgradeFailures();
+  const row = (module, action, current, target) => s.upgradeRowLabel({ module, action, current, target }), out = { failed: s.upgradeFailed };
+  out.labels = [row('volweb', 'noop', '3.16.0', '3.16.0'), row('elk', 'noop', '9.6.0', '9.6.0'),
+                row('velociraptor', 'upgrade', '0.77.4', '0.77.4'), row('velociraptor', 'upgrade', '0.77.3', '0.77.4')];
+  out.moved = row('volweb', 'noop', '3.17.0', '3.17.0');
+  out.title = s.upgradeRowTitle({ module: 'volweb', action: 'noop', current: '3.16.0', target: '3.16.0' });
+  s.optedInReinstall = ['volweb', 'elk']; out.ticked = [row('volweb', 'noop', '3.16.0', '3.16.0'), row('elk', 'noop', 'a', 'a')];
+  global.fetch = async () => { throw Error('down'); }; await s.loadUpgradeFailures(); out.down = s.upgradeFailed;
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class FailedModulesAreNotCalledNoChange(unittest.TestCase):
+    """QA 2026-12-22: VolWeb had just failed and was rolled back; the window said "(no change)"
+    for it and "UPGRADE" for Velociraptor at the same version on both sides."""
+
+    def test_labels(self):
+        r = subprocess.run(["node", "-e", FAILURES, os.path.join(PAGE, "js/stores/settings.js")],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(0, r.returncode, r.stderr)
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual({"volweb": "start volweb (rc=1); restored to 3.16.0"}, got["failed"],
+                         "the newest word on a module stands, and being left out of a run says nothing")
+        self.assertEqual(["failed last time — tick to retry", "(no change)", "refresh", "upgrade"], got["labels"])
+        self.assertIn("start volweb (rc=1)", got["title"])
+        self.assertEqual("(no change)", got["moved"], "it has been upgraded since, outside the dashboard")
+        self.assertEqual(["retry", "reinstall"], got["ticked"])
+        self.assertEqual({}, got["down"], "no answer is no hint, never an error")
+
+
 class DeadViewGone(unittest.TestCase):
     def test_g5_no_package_ready_leftovers(self):
         for rel in ("js/stores/settings.js", "partials/settings.html"):
