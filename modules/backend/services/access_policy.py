@@ -428,6 +428,8 @@ POLICY = {
     # The data disk's fill level only (no paths, no sizes of anything): every
     # role is warned before it fills (owner decision 3, QA B-009).
     "system.disk_level": READONLY,
+    # Every role's page locks itself while an upgrade is being applied.
+    "system.upgrade_lock_state": READONLY,
     # Tool tiles: Read-only opens no tool.
     "system.get_service_ports": OPERATOR,
     # Tells whoever reads it which public default password still works.

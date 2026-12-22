@@ -678,7 +678,29 @@
     <script src="js/components/users-card.js?v=7"></script>
     <script src="js/components/api-tokens.js?v=3"></script>
     <script src="js/components/security-panel.js?v=8"></script>
+    <script src="js/components/upgrade-lock.js?v=1"></script>
     <script src="js/bootstrap/partial-loader.js?v=411"></script>
+
+    <!-- Locked while an upgrade is being applied (js/components/upgrade-lock.js). Before the
+         log viewer: same z-index, so the upgrade's log opens on top of it. -->
+    <div id="upgrade-lock" x-show="$store.upgradeLock.state" role="alertdialog" aria-labelledby="upgrade-lock-title"
+         class="fixed inset-0 bg-gray-900 flex items-center justify-center p-6" style="z-index: 99999; display: none;">
+        <div class="bg-gray-800 rounded-lg border border-gray-700 p-6 max-w-md w-full text-center">
+            <div x-show="$store.upgradeLock.state === 'locked'" class="spinner" style="margin:0 auto 16px"></div>
+            <h2 id="upgrade-lock-title" class="text-2xl font-bold text-white mb-4"
+                x-text="$store.upgradeLock.state === 'ended' ? 'The upgrade has ended' : 'Intact is being upgraded'"></h2>
+            <p class="text-gray-400 text-sm mb-4"
+               x-text="$store.upgradeLock.state === 'ended' ? 'Check the log for its result, then continue.' : 'Nothing can be changed until it finishes. You may be asked to sign in again on the way.'"></p>
+            <p x-show="$store.upgradeLock.state === 'locked' && $store.upgradeLock.name" class="text-gray-300 text-sm mb-4"
+               x-text="$store.upgradeLock.name + ' — ' + $store.upgradeLock.progress + '%'"></p>
+            <div class="flex justify-center gap-4">
+                <button x-show="$store.upgradeLock.runId" @click="$store.workflows.viewLogs($store.upgradeLock.runId)"
+                        class="bg-blue-600 hover:bg-blue-700 px-6 py-2 rounded-lg">View upgrade log</button>
+                <button x-show="$store.upgradeLock.state === 'ended'" @click="location.reload()"
+                        class="bg-gray-700 hover:bg-gray-600 px-6 py-2 rounded-lg">Continue</button>
+            </div>
+        </div>
+    </div>
 
     <!-- ======================================================================
          Workflow Log Viewer Modal (body-level placement).

@@ -130,6 +130,20 @@ def get_service_ports():
     from config import load_main_config
     return jsonify(service_ports_payload(load_main_config()))
 
+@system_bp.route('/api/system/upgrade-lock', methods=['GET'])
+def upgrade_lock_state():
+    """Is an upgrade being applied? Every page asks, and locks itself while one is.
+    The run id goes only to who may read its log (Settings -> Actions: Admin and up)."""
+    from flask import session
+    from services import upgrade_lock, users
+    up = upgrade_lock.current()
+    if not up:
+        return jsonify({"locked": False})
+    if not users.caller_has(session, users.ADMIN):
+        up["run_id"] = ""
+    return jsonify({"locked": True, **up})
+
+
 @system_bp.route('/api/system/actions', methods=['GET'])
 def get_system_actions():
     """System/admin run history — the runs tagged to the internal System workspace

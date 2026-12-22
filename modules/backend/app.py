@@ -241,6 +241,15 @@ def _case_access_gate():
         return jsonify({'error': reason}), 404
 
 
+# While an upgrade is being applied nobody changes anything (services/upgrade_lock.py).
+@app.before_request
+def _upgrade_lock_gate():
+    from services import upgrade_lock
+    if upgrade_lock.refuses(request.path, request.method, request.remote_addr, request.endpoint):
+        message = 'Intact is being upgraded. Nothing can be changed until it finishes.'
+        return jsonify({'success': False, 'error': message, 'code': 'upgrade_running'}), 423
+
+
 # Velociraptor organization: always a CASE's org -- nothing else picks one. The
 # case is the one in the URL (/api/cases/<case_id>/...), else the active case
 # every /api fetch carries (X-Case-Id), else the active case in the
