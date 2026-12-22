@@ -1163,6 +1163,6 @@ def _run_upgrade(run_id):
         except Exception as ce:  # noqa: BLE001
             log(f"Could not stop this run's hunts ({', '.join(hunts.values()) or 'none'}) or remove its label "
                 f"{label}: {ce} -- stop them in Velociraptor", "error")
-        update_run_status(run_id, "failed", progress=100, error=str(e)[:300])
+        update_run_status(run_id, "failed", progress=0, error=str(e)[:300])
     finally:
         unregister_cancel(run_id)

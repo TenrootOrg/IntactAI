@@ -493,6 +493,8 @@ def run_system_purge():
             count = 0
             for item in os.listdir(path):
                 item_path = os.path.join(path, item)
+                if item_path in _MOUNTED_SCRATCH:
+                    continue
                 try:
                     if os.path.isdir(item_path):
                         shutil.rmtree(item_path)
@@ -571,7 +573,7 @@ def run_system_purge():
             add_log_to_run(run_id, "=" * 50, "info")
             update_run_status(run_id, "running", progress=50)
             freed = 0
-            for temp_dir in ["/app/data/tmp", "/data/tmp", "/tmp/plaso", "/tmp/azure_uploads"]:
+            for temp_dir in _TEMP_DIRS:
                 d_freed, _ = purge_dir(temp_dir)
                 freed += d_freed
             for d in glob.glob("/app/data/tmp/intact-upgrade-*") + glob.glob("/tmp/intact-upgrade-*"):
@@ -827,6 +829,15 @@ def _scan_dir(path: str) -> int:
     return total
 
 
+# Plaso's scratch: /tmp/plaso here IS data/tmp/plaso on the host (backend compose), so
+# purging data/tmp deleted the source of a live mount. The folder still looked present,
+# every write into it failed with "no such file or directory", and Timesketch stayed
+# broken until the backend restarted (QA 2026-12-22). Emptied through /tmp/plaso, kept.
+_MOUNTED_SCRATCH = frozenset({"/app/data/tmp/plaso"})
+# /tmp/plaso before /app/data/tmp: the same bytes, freed (and counted) once.
+_TEMP_DIRS = ("/tmp/plaso", "/app/data/tmp", "/data/tmp", "/tmp/azure_uploads")
+
+
 def _purge_dir(path: str) -> tuple[int, int]:
     """Delete contents of a directory (not the dir itself). Returns
     ``(bytes_freed, items_removed)``."""
@@ -838,6 +849,8 @@ def _purge_dir(path: str) -> tuple[int, int]:
     count = 0
     for item in os.listdir(path):
         ip = os.path.join(path, item)
+        if ip in _MOUNTED_SCRATCH:
+            continue
         try:
             if os.path.isdir(ip):
                 shutil.rmtree(ip)
@@ -1335,7 +1348,7 @@ def _purge_temp_files(_):
     import glob
     import shutil
     freed = 0
-    for d in ("/app/data/tmp", "/data/tmp", "/tmp/plaso", "/tmp/azure_uploads"):
+    for d in _TEMP_DIRS:
         df, _c = _purge_dir(d)
         freed += df
     for d in glob.glob("/app/data/tmp/intact-upgrade-*") + glob.glob("/tmp/intact-upgrade-*"):

@@ -708,7 +708,8 @@ def _run_kape_timesketch_pipeline(run_id, clients, kape_args, ts_settings, monit
         total = state['total']
         if not ok:
             log(f"✗ Multi-client pipeline failed: all {total} clients failed", "error")
-            update_run_status(run_id, "failed", progress=100, error=f"All {total} clients failed")
+            # 0 like every other failure here: "FAILED, 100% Complete" read as half a success.
+            update_run_status(run_id, "failed", progress=0, error=f"All {total} clients failed")
             return
         failed = total - ok
         log(f"✓✓✓ Multi-client pipeline complete: {ok}/{total} imported"

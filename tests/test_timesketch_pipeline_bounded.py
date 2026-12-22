@@ -51,12 +51,12 @@ class Harness(unittest.TestCase):
         self.out = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.out, True)
         self.logs = []
-        self.statuses = []
+        self.statuses, self.progress = [], []
         self.jobs = {}
         for name, value in {
             "PLASO_OUTPUT_DIR": self.out,
             "add_log_to_run": lambda run_id, m, l="info": self.logs.append((l, m)),
-            "update_run_status": lambda run_id, st, **k: self.statuses.append(st),
+            "update_run_status": lambda run_id, st, **k: (self.statuses.append(st), self.progress.append(k.get("progress"))),
             "add_job": lambda fid, d: self.jobs.__setitem__(fid, dict(d)),
             "update_job": lambda fid, d: self.jobs.setdefault(fid, {}).update(d),
             "unregister_cancel": lambda run_id: None,
@@ -115,6 +115,13 @@ class BoundedPipeline(Harness):
         self.assertGreater(indexing.peak, 1)               # indexing waits overlap the next Plaso job
         self.assertEqual(self.statuses[-1], "completed")
         self.assertEqual(sum(1 for j in self.jobs.values() if j.get("status") == "completed"), 30)
+
+    def test_every_client_failing_is_not_shown_as_100_percent(self):
+        """QA 2026-12-22: "FAILED | 100% Complete" on a run whose only export failed."""
+        with mock.patch.object(ks, "monitor_flow_completion", lambda *a, **k: "FINISHED"), \
+                mock.patch.object(ks, "export_flow_to_zip", lambda *a, **k: False):
+            self.run_pipeline(1)
+        self.assertEqual(("failed", 0), (self.statuses[-1], self.progress[-1]))
 
     def test_low_disk_skips_the_host_clearly_instead_of_exporting(self):
         clock = {"t": 1000.0}
