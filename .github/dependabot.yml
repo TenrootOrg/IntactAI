@@ -1,4 +1,4 @@
-# Dependabot reads this from the default branch (main); its PRs go to dev, where work happens.
+# Dependabot reads this from the default branch (main); its PRs go to dev-agentic, where work happens.
 # Docker is left out on purpose: module image versions are pinned in versions.yaml and move
 # only with a release.
 version: 2
@@ -9,11 +9,11 @@ updates:
       - "/modules/presidio"
     schedule:
       interval: "weekly"
-    target-branch: "dev"
+    target-branch: "dev-agentic"
     open-pull-requests-limit: 5
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    target-branch: "dev"
+    target-branch: "dev-agentic"
