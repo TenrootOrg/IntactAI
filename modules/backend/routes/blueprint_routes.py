@@ -52,14 +52,6 @@ DESCRIPTION_MAX = 2000
 MEMORY_MODES = ('plugin', 'yara', 'layered')
 
 
-def _tools_ready(blueprints):
-    """Drop the Nextron blueprints (THOR Lite, Sysmon) until Settings has their
-    tools ready: a hunt would otherwise send clients to a tool that is not there."""
-    from services.nextron import hidden_blueprints
-    hidden = hidden_blueprints()
-    return [bp for bp in blueprints if bp.get('id') not in hidden]
-
-
 def _bad(msg, code=400):
     return jsonify({"error": msg}), code
 
@@ -483,7 +475,7 @@ def list_forensics_blueprints():
     """
     try:
         # All blueprints are now in velociraptor table
-        all_blueprints = _tools_ready(load_velociraptor_blueprints())
+        all_blueprints = load_velociraptor_blueprints()
 
         # Set blueprint_type based on name prefix
         for bp in all_blueprints:
@@ -527,7 +519,7 @@ def list_forensics_blueprints():
 def list_velociraptor_blueprints():
     """Get all velociraptor blueprints"""
     try:
-        blueprints = _tools_ready(load_velociraptor_blueprints())
+        blueprints = load_velociraptor_blueprints()
         return jsonify({"blueprints": blueprints})
     except Exception as e:
         return jsonify({"error": str(e)}), 500

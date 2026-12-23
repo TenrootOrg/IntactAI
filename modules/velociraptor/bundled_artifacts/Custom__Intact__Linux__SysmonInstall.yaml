@@ -1,0 +1,132 @@
+name: Custom.Intact.Linux.SysmonInstall
+description: |
+  Installs or removes Sysmon for Linux (Microsoft, MIT) and its eBPF library
+  SysinternalsEBPF (LGPL-2.1) from the packages the Intact box serves, with
+  Sysmon's default config. Velociraptor has no install artifact for Linux.
+
+  Picks the package on the client: deb where dpkg exists, else rpm; arm64 or
+  amd64 from the client's architecture. apt-get / dnf / yum install the two
+  local files, so an online client pulls in missing libraries (libelf, glib,
+  json-glib) itself; an offline client without them reports the missing
+  dependency.
+
+  A client that already has Sysmon gets the packages installed over the old
+  ones and is never uninstalled, so its config and the events already in syslog
+  stay. A newer package upgrades in place (on Ubuntu its install script replaces
+  /opt/sysmon/sysmon and restarts the service, checked 1.5.3 -> 1.6.0); the
+  same version is a no-op. Then the service is started if it is not running.
+
+  Action Remove: `sysmon -u`, then the two packages. The events already in syslog
+  stay.
+
+  Intact's own: it lives only here, baked into the Velociraptor image
+  (modules/velociraptor/bundled_artifacts). Started by the Intact backend (services/nextron.py) when an operator deploys
+  Sysmon for Linux from Settings -> Velociraptor -> Velociraptor inventory.
+
+type: CLIENT
+
+precondition: SELECT OS FROM info() WHERE OS = 'linux'
+
+required_permissions:
+  - EXECVE
+
+tools:
+  - name: SysmonLinuxDebAmd64
+  - name: SysmonLinuxDebArm64
+  - name: SysmonLinuxRpmAmd64
+  - name: SysmonLinuxRpmArm64
+  - name: SysinternalsEbpfDebAmd64
+  - name: SysinternalsEbpfDebArm64
+  - name: SysinternalsEbpfRpmAmd64
+  - name: SysinternalsEbpfRpmArm64
+
+parameters:
+  - name: Action
+    type: choices
+    default: Install
+    choices:
+      - Install
+      - Remove
+
+sources:
+  - query: |
+      LET Arch <= SELECT Architecture FROM info()
+      LET A <= if(condition=Arch[0].Architecture =~ '(?i)arm64|aarch64', then='Arm64', else='Amd64')
+      LET Kind <= if(condition=stat(filename='/usr/bin/dpkg'), then='Deb',
+                     else=if(condition=stat(filename='/usr/bin/rpm'), then='Rpm', else=''))
+      LET Installed <= stat(filename='/usr/bin/sysmon')
+
+      LET Fetch(Name) = SELECT OSPath FROM Artifact.Generic.Utils.FetchBinary(ToolName=Name, IsExecutable=FALSE)
+
+      // A failed step logs an ERROR, so the hunt counts the client as failed (the
+      // Settings card shows that count) instead of "finished".
+      LET Run(Step, Argv) = SELECT Step, join(array=Argv, sep=' ') AS Command, ReturnCode,
+                                   Stdout, Stderr
+        FROM execve(argv=Argv, length=1000000)
+        WHERE ReturnCode = 0 OR log(level='ERROR', message='%v failed (exit %v): %v',
+                                    args=[Step, ReturnCode, Stderr])
+
+      // The package manager that can resolve dependencies, if there is one.
+      LET Installer(Ebpf, Sysmon) = if(condition=Kind = 'Deb',
+          then=if(condition=stat(filename='/usr/bin/apt-get'),
+                  then=['/usr/bin/apt-get', 'install', '-y', Ebpf, Sysmon],
+                  else=['/usr/bin/dpkg', '-i', Ebpf, Sysmon]),
+          else=if(condition=stat(filename='/usr/bin/dnf'),
+                  then=['/usr/bin/dnf', 'install', '-y', Ebpf, Sysmon],
+                  else=if(condition=stat(filename='/usr/bin/yum'),
+                          then=['/usr/bin/yum', 'install', '-y', Ebpf, Sysmon],
+                          else=['/usr/bin/rpm', '-Uvh', Ebpf, Sysmon])))
+
+      // Install both packages, then run NextArgv only if that worked: after a failed
+      // install (missing libraries on an offline client) there is nothing to start.
+      LET Steps(Ebpf, Sysmon, First, Next, NextArgv) = SELECT * FROM foreach(
+          row={ SELECT * FROM Run(Step=First, Argv=Installer(Ebpf=Ebpf, Sysmon=Sysmon)) },
+          query={ SELECT * FROM chain(
+              a={ SELECT Step, Command, ReturnCode, Stdout, Stderr FROM scope() },
+              b={ SELECT * FROM if(condition=ReturnCode = 0,
+                      then={ SELECT * FROM Run(Step=Next, Argv=NextArgv) },
+                      else={ SELECT Next + ': skipped, the package install failed' AS Step, '' AS Command,
+                                    ReturnCode, '' AS Stdout, '' AS Stderr FROM scope() }) }) })
+
+      LET Packages = SELECT Fetch(Name='SysinternalsEbpf' + Kind + A)[0].OSPath AS Ebpf,
+                            Fetch(Name='SysmonLinux' + Kind + A)[0].OSPath AS Sysmon
+                     FROM scope()
+
+      LET Install = SELECT * FROM foreach(row=Packages, query={
+          SELECT * FROM Steps(Ebpf=str(str=Ebpf), Sysmon=str(str=Sysmon),
+                              First='install packages', Next='start sysmon (default config)',
+                              NextArgv=['/usr/bin/sysmon', '-accepteula', '-i']) })
+
+      // Already installed: the same packages over the old ones (upgrade or no-op), never
+      // `sysmon -u`, which would drop its config; then start it if it is not running.
+      LET Upgrade = SELECT * FROM foreach(row=Packages, query={
+          SELECT * FROM Steps(Ebpf=str(str=Ebpf), Sysmon=str(str=Sysmon),
+                              First='already installed: upgrade packages in place',
+                              Next='make sure the service runs',
+                              NextArgv=['/usr/bin/systemctl', 'start', 'sysmon']) })
+
+      LET RemovePackages = if(condition=Kind = 'Deb',
+          then=if(condition=stat(filename='/usr/bin/apt-get'),
+                  then=['/usr/bin/apt-get', 'purge', '-y', 'sysmonforlinux', 'sysinternalsebpf'],
+                  else=['/usr/bin/dpkg', '-P', 'sysmonforlinux', 'sysinternalsebpf']),
+          else=['/usr/bin/rpm', '-e', 'sysmonforlinux', 'sysinternalsebpf'])
+
+      LET Remove = SELECT * FROM if(condition=NOT Installed,
+          then={ SELECT 'nothing to remove' AS Step, '' AS Command, 0 AS ReturnCode,
+                        'Sysmon is not installed on this machine.' AS Stdout, '' AS Stderr FROM scope() },
+          else={ SELECT * FROM chain(
+              a={ SELECT * FROM Run(Step='stop and remove Sysmon', Argv=['/usr/bin/sysmon', '-u']) },
+              b={ SELECT * FROM Run(Step='remove the packages', Argv=RemovePackages) },
+              c={ SELECT 'check' AS Step, '' AS Command, 1 AS ReturnCode, '' AS Stdout,
+                         '/usr/bin/sysmon is still there' AS Stderr
+                  FROM stat(filename='/usr/bin/sysmon')
+                  WHERE log(level='ERROR', message='Sysmon is still installed') }) })
+
+      SELECT * FROM if(
+          condition=NOT Kind,
+          then={ SELECT 'skipped' AS Step, '' AS Command, 1 AS ReturnCode, '' AS Stdout,
+                        'Neither dpkg nor rpm on this client: install Sysmon for Linux by hand.' AS Stderr
+                 FROM scope()
+                 WHERE log(level='ERROR', message='Neither dpkg nor rpm on this client') },
+          else=if(condition=Action = 'Remove', then=Remove,
+          else=if(condition=Installed, then=Upgrade, else=Install)))

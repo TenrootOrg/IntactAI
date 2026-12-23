@@ -1,0 +1,29 @@
+{
+ "schemaversion": "4.91",
+ "options": ["ArchiveDirectory", "CaptureClipboard", "CheckRevocation", "DnsLookup", "DnsQuery", "DriverQueueSize", "FieldSizes", "HashAlgorithms", "ImageLoad", "NetworkConnect", "PipeMonitoring", "ProcessAccess", "SigningQueueSize"],
+ "conditions": ["is", "is not", "contains", "contains any", "is any", "contains all", "excludes", "excludes any", "excludes all", "begin with", "not begin with", "end with", "not end with", "less than", "more than", "image"],
+ "events": {
+  "ClipboardChange": ["Archived", "ClientInfo", "Hashes", "Image", "ProcessGuid", "ProcessId", "RuleName", "Session", "User", "UtcTime"],
+  "CreateRemoteThread": ["NewThreadId", "RuleName", "SourceImage", "SourceProcessGuid", "SourceProcessId", "SourceUser", "StartAddress", "StartFunction", "StartModule", "TargetImage", "TargetProcessGuid", "TargetProcessId", "TargetUser", "UtcTime"],
+  "DnsQuery": ["Image", "ProcessGuid", "ProcessId", "QueryName", "QueryResults", "QueryStatus", "RuleName", "User", "UtcTime"],
+  "DriverLoad": ["Hashes", "ImageLoaded", "RuleName", "Signature", "SignatureStatus", "Signed", "UtcTime"],
+  "FileBlockExecutable": ["Hashes", "Image", "ProcessGuid", "ProcessId", "RuleName", "TargetFilename", "User", "UtcTime"],
+  "FileBlockShredding": ["Hashes", "Image", "IsExecutable", "ProcessGuid", "ProcessId", "RuleName", "TargetFilename", "User", "UtcTime"],
+  "FileCreate": ["CreationUtcTime", "Image", "ProcessGuid", "ProcessId", "RuleName", "TargetFilename", "User", "UtcTime"],
+  "FileCreateStreamHash": ["Contents", "CreationUtcTime", "Hash", "Image", "ProcessGuid", "ProcessId", "RuleName", "TargetFilename", "User", "UtcTime"],
+  "FileCreateTime": ["CreationUtcTime", "Image", "PreviousCreationUtcTime", "ProcessGuid", "ProcessId", "RuleName", "TargetFilename", "User", "UtcTime"],
+  "FileDelete": ["Archived", "Hashes", "Image", "IsExecutable", "ProcessGuid", "ProcessId", "RuleName", "TargetFilename", "User", "UtcTime"],
+  "FileDeleteDetected": ["Hashes", "Image", "IsExecutable", "ProcessGuid", "ProcessId", "RuleName", "TargetFilename", "User", "UtcTime"],
+  "FileExecutableDetected": ["Hashes", "Image", "ProcessGuid", "ProcessId", "RuleName", "TargetFilename", "User", "UtcTime"],
+  "ImageLoad": ["Company", "Description", "FileVersion", "Hashes", "Image", "ImageLoaded", "OriginalFileName", "ProcessGuid", "ProcessId", "Product", "RuleName", "Signature", "SignatureStatus", "Signed", "User", "UtcTime"],
+  "NetworkConnect": ["DestinationHostname", "DestinationIp", "DestinationIsIpv6", "DestinationPort", "DestinationPortName", "Image", "Initiated", "ProcessGuid", "ProcessId", "Protocol", "RuleName", "SourceHostname", "SourceIp", "SourceIsIpv6", "SourcePort", "SourcePortName", "User", "UtcTime"],
+  "PipeEvent": ["EventType", "Image", "PipeName", "ProcessGuid", "ProcessId", "RuleName", "User", "UtcTime"],
+  "ProcessAccess": ["CallTrace", "GrantedAccess", "RuleName", "SourceImage", "SourceProcessGUID", "SourceProcessId", "SourceThreadId", "SourceUser", "TargetImage", "TargetProcessGUID", "TargetProcessId", "TargetUser", "UtcTime"],
+  "ProcessCreate": ["CommandLine", "Company", "CurrentDirectory", "Description", "FileVersion", "Hashes", "Image", "IntegrityLevel", "LogonGuid", "LogonId", "OriginalFileName", "ParentCommandLine", "ParentImage", "ParentProcessGuid", "ParentProcessId", "ParentUser", "ProcessGuid", "ProcessId", "Product", "RuleName", "TerminalSessionId", "User", "UtcTime"],
+  "ProcessTampering": ["Image", "ProcessGuid", "ProcessId", "RuleName", "Type", "User", "UtcTime"],
+  "ProcessTerminate": ["Image", "ProcessGuid", "ProcessId", "RuleName", "User", "UtcTime"],
+  "RawAccessRead": ["Device", "Image", "ProcessGuid", "ProcessId", "RuleName", "User", "UtcTime"],
+  "RegistryEvent": ["Details", "EventType", "Image", "NewName", "ProcessGuid", "ProcessId", "RuleName", "TargetObject", "User", "UtcTime"],
+  "WmiEvent": ["Consumer", "Destination", "EventNamespace", "EventType", "Filter", "Name", "Operation", "Query", "RuleName", "Type", "User", "UtcTime"]
+ }
+}

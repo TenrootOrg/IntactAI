@@ -2765,18 +2765,91 @@
                         <p class="text-xs text-gray-500 mt-2" x-text="airgapped ? 'This box is set up without internet: add tools with scripts/velo_tools.sh.' : running ? 'A download is running. See Workflows.' : 'Needs internet. Sysmon is managed in its own section below.'"></p>
                     </div>
 
-                    <!-- Nextron: THOR Lite and Sysmon for endpoints (js/components/security-panel.js nextronCard,
-                         services/nextron.py). Intact ships neither: the box downloads them, or on an air-gapped
-                         box the operator uploads them as downloaded from Nextron and Microsoft. -->
+                    <!-- Settings -> Velociraptor -> Sysmon (security-panel.js nextronCard, services/nextron.py).
+                         Enable / Disable run one hunt per OS. Windows 11 / Server 2025 have Sysmon built in and Linux's
+                         ships in the image; only older Windows needs Microsoft's file, which Intact may not ship
+                         (licence): downloaded from Microsoft, or uploaded on an air-gapped box.
+                         Texts follow ASD-STE100: short sentences, one instruction each, one word for one thing. -->
                     <div x-show="settingsTab === 'velociraptor' && $store.services.has('velociraptor')" data-needs="settings"
-                         x-data="nextronCard()" x-transition id="nextron-tools" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
-                        <h3 class="text-lg font-semibold text-white mb-1">Nextron: THOR Lite and Sysmon</h3>
-                        <p class="text-xs text-gray-500 mb-4" x-text="st ? (st.online ? 'This box is online: it downloads THOR Lite and Sysmon from Nextron and Microsoft itself.' : 'This box has no internet: upload the packages as downloaded from Nextron and Microsoft.') : 'Loading…'"></p>
-                        <p x-show="msg" class="text-sm mb-3" :class="msgOk ? 'text-green-400' : 'text-red-400'" x-text="msg"></p>
+                         x-data="nextronCard()" x-transition id="velociraptor-inventory" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
+                        <h3 class="text-lg font-semibold text-white mb-1">Sysmon</h3>
+                        <p class="text-xs text-gray-400 mb-4">Sysmon is a Microsoft tool. It records process, network, file and registry events on a machine. Velociraptor installs it and removes it.</p>
 
                         <template x-if="st">
                         <div class="space-y-4">
-                            <!-- THOR Lite -->
+                            <div class="p-3 bg-gray-900 rounded-lg border border-gray-700">
+                                <div class="text-sm font-semibold text-white mb-2">1. Select the machines</div>
+                                <div class="flex flex-wrap gap-4 text-sm text-gray-300">
+                                    <label class="flex items-center gap-2"><input type="radio" value="all" x-model="scope"> All machines</label>
+                                    <label class="flex items-center gap-2"><input type="radio" value="labels" x-model="scope" @change="loadLabels()"> Machines with a label</label>
+                                    <label class="flex items-center gap-2"><input type="radio" value="machines" x-model="scope" @change="loadPicker()"> Specific machines</label>
+                                </div>
+                                <div class="flex flex-wrap gap-4 text-sm text-gray-300 mt-2">
+                                    <span class="text-gray-400">Operating system:</span>
+                                    <label class="flex items-center gap-2"><input type="checkbox" value="windows" x-model="systems"> <span x-text="'Windows' + count('windows')"></span></label>
+                                    <label class="flex items-center gap-2"><input type="checkbox" value="linux" x-model="systems"> <span x-text="'Linux' + count('linux')"></span></label>
+                                </div>
+                                <div x-show="scope === 'labels'" class="mt-3">
+                                    <p x-show="!allLabels.length" class="text-xs text-gray-400">No machine has a label.</p>
+                                    <div class="flex flex-wrap gap-4 text-sm text-gray-300">
+                                        <template x-for="l in allLabels" :key="l.name">
+                                            <label class="flex items-center gap-2"><input type="checkbox" :value="l.name" x-model="labels"> <span x-text="l.name + ' (' + l.n + ')'"></span></label>
+                                        </template>
+                                    </div>
+                                </div>
+                                <div x-show="scope === 'machines'" class="mt-3">
+                                    <input type="text" placeholder="Search by name" aria-label="Search machines by name" @input="picker && picker.filter($event.target.value)"
+                                           class="w-full bg-gray-900 border border-gray-700 rounded px-3 py-1.5 text-sm text-white mb-2">
+                                    <div id="sysmon-client-list" class="bg-gray-900 border border-gray-700 rounded-lg p-3 max-h-48 overflow-y-auto space-y-2"></div>
+                                </div>
+                                <p x-show="scope === 'all'" class="text-xs text-gray-400 mt-2">Machines that connect in the next 7 days are included.</p>
+                            </div>
+
+                            <div class="p-3 bg-gray-900 rounded-lg border border-gray-700">
+                                <div class="text-sm font-semibold text-white mb-1">2. Configuration for Windows</div>
+                                <p x-show="!st.config.custom" class="text-xs text-gray-300">Intact uses the Neo configuration by default: <a href="https://github.com/Neo23x0/sysmon-config" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Neo23x0/sysmon-config</a>.</p>
+                                <p x-show="st.config.custom" class="text-xs text-gray-300" x-text="'Intact uses your configuration: ' + st.config.name"></p>
+                                <p class="text-xs text-gray-400 mt-1">You can upload a different configuration (.xml). Intact examines it, then tests it on one machine before it installs it on the other machines.</p>
+                                <div class="flex gap-2 mt-2">
+                                    <input type="file" accept=".xml" x-ref="sysmonConfig" @change="uploadConfig()" class="hidden" aria-label="Sysmon configuration file">
+                                    <button @click="$refs.sysmonConfig.click()" :disabled="busy" class="bg-gray-600 hover:bg-gray-500 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50">Upload configuration</button>
+                                    <button x-show="st.config.custom" @click="resetConfig()" :disabled="busy" class="bg-gray-600 hover:bg-gray-500 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50">Use the default</button>
+                                </div>
+                                <p class="text-xs text-gray-400 mt-2">Linux machines use the default configuration of Sysmon for Linux.</p>
+                            </div>
+
+                            <div class="p-3 bg-gray-900 rounded-lg border border-gray-700">
+                                <div class="flex items-center justify-between">
+                                    <span class="text-sm font-semibold text-white">3. Sysmon file for older Windows versions</span>
+                                    <span class="text-sm" :class="stateClass(st.sysmon)" x-text="stateText(st.sysmon)"></span>
+                                </div>
+                                <p class="text-xs text-gray-400 mt-1">Windows 11, Windows Server 2025 and Linux do not need this file. Windows 10, Windows Server 2022 and earlier versions need it.</p>
+                                <p class="text-xs text-gray-400 mt-1">The Microsoft license does not let us include this file in Intact. When you use it, you accept the <a href="https://learn.microsoft.com/en-us/sysinternals/license-terms" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Microsoft license terms</a>.</p>
+                                <p x-show="!st.online && !st.sysmon.ready" class="text-xs text-gray-300 mt-1">Intact has no internet. Download <a href="https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Sysmon.zip</a> from Microsoft on a different computer. Then upload it here.</p>
+                                <p x-show="st.sysmon.error" class="text-xs text-red-400 mt-1" x-text="st.sysmon.error"></p>
+                                <div class="flex gap-2 mt-2">
+                                    <button x-show="st.online" @click="downloadSysmon()" :disabled="busy || st.sysmon.state === 'building'"
+                                            class="bg-gray-600 hover:bg-gray-500 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50"
+                                            x-text="st.sysmon.ready ? 'Download the latest version' : 'Download from Microsoft'"></button>
+                                    <input type="file" accept=".zip" x-ref="sysmonZip" @change="uploadSysmon()" class="hidden" aria-label="Sysmon.zip">
+                                    <button @click="$refs.sysmonZip.click()" :disabled="busy || st.sysmon.state === 'building'"
+                                            class="bg-gray-600 hover:bg-gray-500 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50">Upload Sysmon.zip</button>
+                                </div>
+                            </div>
+
+                            <div class="flex gap-2">
+                                <button @click="run('enable')" :disabled="busy || trialRuns()" class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm font-medium text-white disabled:opacity-50">Enable</button>
+                                <button @click="run('disable')" :disabled="busy || trialRuns()" class="bg-gray-600 hover:bg-gray-500 px-4 py-2 rounded text-sm font-medium text-white disabled:opacity-50">Disable</button>
+                            </div>
+                            <p x-show="msg" class="text-sm" :class="msgOk ? 'text-green-400' : 'text-red-400'" x-text="msg" role="status"></p>
+                            <p x-show="trialText()" class="text-xs" :class="st.trial.state === 'failed' ? 'text-red-400' : 'text-gray-300'" x-text="trialText()"></p>
+                            <template x-for="os in ['windows', 'linux']" :key="os">
+                                <p x-show="lastRun(os)" class="text-xs text-gray-300" x-text="lastRun(os)"></p>
+                            </template>
+
+                            <!-- THOR Lite: paused 2026-12-15 (its EULA forbids shipping it; a licence upload alone does
+                                 not help an air-gapped box). The row is kept here, commented, with services/nextron.py.
+                            <!- - THOR Lite - ->
                             <div class="p-3 bg-gray-900 rounded-lg border border-gray-700">
                                 <div class="flex items-center justify-between">
                                     <span class="text-white font-medium">THOR Lite scan</span>
@@ -2797,25 +2870,7 @@
                                             class="bg-gray-700 hover:bg-red-600 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50">Remove</button>
                                 </div>
                             </div>
-
-                            <!-- Sysmon -->
-                            <div class="p-3 bg-gray-900 rounded-lg border border-gray-700">
-                                <div class="flex items-center justify-between">
-                                    <span class="text-white font-medium">Sysmon with the Nextron config</span>
-                                    <span class="text-sm" :class="stateClass(st.sysmon)" x-text="st.sysmon.enabled === false ? 'Off' : stateText(st.sysmon)"></span>
-                                </div>
-                                <p class="text-xs text-gray-400 mt-1">No licence needed. When on, the blueprint "Velociraptor Sysmon Install (Nextron config)" appears: it installs Sysmon on Windows endpoints, which gives Hayabusa and Case Analysis far more to read.</p>
-                                <p x-show="st.sysmon.error" class="text-xs text-red-400 mt-1" x-text="st.sysmon.error"></p>
-                                <label class="block text-xs text-gray-400 mt-3" x-text="st.online ? 'Sysmon.zip: optional, only if this box cannot reach Microsoft' : 'Sysmon.zip (as downloaded from Microsoft)'"></label>
-                                <input type="file" accept=".zip" x-ref="sysmonZip" aria-label="Sysmon.zip" class="text-sm text-gray-300 block">
-                                <div class="flex gap-2 mt-3">
-                                    <button @click="enableSysmon()" :disabled="busy || st.sysmon.state === 'building'"
-                                            class="bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50"
-                                            x-text="st.sysmon.ready ? 'Refresh Sysmon' : 'Turn on'"></button>
-                                    <button x-show="st.sysmon.enabled" @click="disableSysmon()" :disabled="busy"
-                                            class="bg-gray-700 hover:bg-red-600 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50">Turn off</button>
-                                </div>
-                            </div>
+                            -->
                         </div>
                         </template>
                     </div>

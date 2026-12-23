@@ -193,75 +193,141 @@
     };
   };
 
-  // Settings -> Velociraptor -> Nextron (routes/nextron_routes.py). Builds run on
-  // the server in the background; while one is running the card polls status.
+  // Settings -> Velociraptor -> Sysmon (routes/nextron_routes.py). Enable / Disable need
+  // the password again (step-up), which the fetch hook in active-case.js asks for.
   window.nextronCard = function () {
+    const NAME = { windows: 'Windows', linux: 'Linux' };
     return {
-      st: null, busy: false, msg: '', msgOk: true, timer: null, watching: false,
+      st: null, deploy: {}, busy: false, msg: '', msgOk: true, timer: null, watching: false,
+      scope: 'all', systems: ['windows', 'linux'], labels: [], allLabels: [], picker: null,
 
       init() {
         const acc = window.IntactAccess;
-        if (!acc) return this.load();
-        acc.ready.then(s => { if (isAdmin(s)) this.load(); });
+        const go = () => { this.load(); this.loadDeploy(); setInterval(() => this.loadDeploy(), 15000); };
+        if (!acc) return go();
+        acc.ready.then(s => { if (isAdmin(s)) go(); });
       },
 
       async load() {
         try {
           const r = await api('/api/nextron/status');
-          if (!r.ok) return this.say(r.d.message || ('Could not load the Nextron status (error ' + r.status + ').'), false);
+          if (!r.ok) return this.say(r.d.message || ('Intact could not read the Sysmon status (error ' + r.status + ').'), false);
           this.st = r.d;
-          const building = [r.d.thor, r.d.sysmon].some(p => p && p.state === 'building');
           clearTimeout(this.timer);
-          if (building) this.timer = setTimeout(() => this.load(), 3000);
-          // The "Building…" note is stale once the build ends; its result shows in the box.
-          else if (this.watching) { this.watching = false; this.say('', true); }
-        } catch (e) { this.say('Could not reach the backend.', false); }
+          const runs = r.d.sysmon.state === 'building' || this.trialRuns();
+          if (runs) { this.watching = true; this.timer = setTimeout(() => this.load(), 3000); }
+          // The "started" note is old when the work ends; the result shows in its own row.
+          else if (this.watching) { this.watching = false; this.say('', true); this.loadDeploy(); }
+        } catch (e) { this.say('The browser could not connect to Intact.', false); }
+      },
+
+      async loadDeploy() {
+        if (document.hidden) return;
+        try {
+          const r = await api('/api/nextron/sysmon/deploy');
+          if (r.ok) this.deploy = r.d;
+        } catch (e) { /* the status lines stay as they were */ }
+      },
+
+      async loadLabels() {
+        try {
+          const r = await api('/api/clients?limit=1');
+          const f = (r.d.facets || {}).labels || {};
+          this.allLabels = Object.keys(f).sort().map(name => ({ name, n: f[name] }));
+        } catch (e) { this.allLabels = []; }
+      },
+      loadPicker() {
+        if (!this.picker) this.picker = new ClientManager('sysmon-client-list', 'sysmon-client-checkbox', { onlineOnly: false });
+        this.$nextTick(() => this.picker.load());
+      },
+
+      count(os) { const d = this.deploy[os]; return d ? ' (' + d.clients + ')' : ''; },
+      trialRuns() { return !!(this.st && this.st.trial && this.st.trial.state === 'running'); },
+      trialText() {
+        const t = (this.st || {}).trial || {};
+        if (t.state === 'running') return 'Intact tests your configuration on ' + t.host + '.';
+        if (t.state === 'failed') return 'The test on ' + (t.host || 'the first machine') + ' failed. Intact did not change the other machines. Reason: ' + t.error;
+        return '';
+      },
+      lastRun(os) {
+        const d = this.deploy[os] && this.deploy[os].last;
+        if (!d) return '';
+        const n = d.scheduled || 0, done = d.done || 0, bad = d.failed || 0;
+        return NAME[os] + ', ' + (d.action === 'disable' ? 'Disable' : 'Enable') +
+          (d.at ? ' (' + new Date(d.at * 1000).toLocaleString() + ')' : '') + ': ' +
+          (n ? done + ' of ' + n + ' machines completed, ' + bad + ' failed.' : 'no machine started yet.') +
+          (bad ? ' For the reason, open hunt ' + d.hunt_id + ' in Velociraptor.' : '');
       },
 
       stateText(p) {
-        if (!p || !p.state) return 'Not set up';
-        if (p.state === 'building') return 'Preparing…';
-        if (p.state === 'error') return 'Failed';
-        return 'Ready' + (p.version ? ' · v' + p.version : '');
+        if (p.state === 'building') return 'In progress';
+        if (p.ready) return 'Available, version ' + (p.version || '?');
+        return p.state === 'error' ? 'Failed' : 'Not available';
       },
       stateClass(p) {
-        const s = p && p.state;
-        return s === 'ready' ? 'text-green-400' : s === 'error' ? 'text-red-400' : s === 'building' ? 'text-yellow-400' : 'text-gray-400';
+        return p.state === 'building' ? 'text-yellow-400' : p.ready ? 'text-green-400' : p.state === 'error' ? 'text-red-400' : 'text-gray-400';
       },
       say(text, ok) { this.msg = text; this.msgOk = ok; },
 
       async send(url, method, form) {
-        this.busy = true; this.say('', true);
+        this.busy = true; this.say('In progress.', true);
         try {
           const r = await fetch(url, { method, credentials: 'same-origin', body: form });
           const d = await r.json().catch(() => ({}));
-          if (!r.ok) this.say(d.message || ('Error ' + r.status), false);
-          else { if (d.message) this.say(d.message, true); this.watching = r.status === 202; }
-        } catch (e) { this.say('Could not reach the backend.', false); }
-        for (const ref of ['lic', 'thorPkg', 'sysmonZip']) if (this.$refs[ref]) this.$refs[ref].value = '';
+          this.say(d.message || (r.ok ? 'Completed.' : 'Error ' + r.status), r.ok);
+        } catch (e) { this.say('The browser could not connect to Intact.', false); }
         this.busy = false;
-        this.load();
+        return this.load();
+      },
+      _upload(ref, field, url) {
+        const input = this.$refs[ref], file = input.files[0];
+        if (!file) return;
+        const f = new FormData();
+        f.append(field, file);
+        input.value = '';                 // the same file can be selected again
+        return this.send(url, 'POST', f);
+      },
+      downloadSysmon() { return this.send('/api/nextron/sysmon', 'POST'); },
+      uploadSysmon() { return this._upload('sysmonZip', 'sysmon_zip', '/api/nextron/sysmon'); },
+      uploadConfig() { return this._upload('sysmonConfig', 'config', '/api/nextron/sysmon/config'); },
+      resetConfig() { return this.send('/api/nextron/sysmon/config', 'DELETE'); },
+
+      async run(action) {
+        const systems = [...this.systems], ids = this.scope === 'machines' && this.picker ? this.picker.getSelected() : [];
+        if (!systems.length) return this.say('Select an operating system.', false);
+        if (this.scope === 'labels' && !this.labels.length) return this.say('Select a label.', false);
+        if (this.scope === 'machines' && !ids.length) return this.say('Select a machine.', false);
+        const os = systems.map(s => NAME[s]).join(' and ');
+        const who = this.scope === 'machines' ? this.picker.describeSelected()
+          : 'all ' + os + ' machines' + (this.scope === 'labels' ? ' with the label ' + this.labels.join(' or ') : '');
+        const text = action === 'enable'
+          ? 'Enable Sysmon on ' + who + '?\n\nIf a machine has Sysmon, Intact replaces its configuration.'
+            + (systems.includes('windows') && !this.st.sysmon.ready ? '\n\nThe Sysmon file is not available. Windows 10, Windows Server 2022 and earlier versions will fail.' : '')
+          : 'Disable Sysmon on ' + who + '?\n\nIntact removes Sysmon, also if a different team installed it. On Windows, Intact first saves the Sysmon event log in C:\\ProgramData.';
+        if (!confirm(text)) return;
+        this.busy = true; this.say('In progress.', true);
+        try {
+          const r = await api('/api/nextron/sysmon/deploy', 'POST',
+            { action, os: systems, labels: this.scope === 'labels' ? [...this.labels] : [], client_ids: ids });
+          this.say(r.d.message || (r.ok ? 'Started.' : 'Error ' + r.status), r.ok);
+        } catch (e) { this.say('The browser could not connect to Intact.', false); }
+        this.busy = false;
+        this.load(); this.loadDeploy();
       },
 
-      setupThor() {
-        const f = new FormData();
-        const lic = this.$refs.lic && this.$refs.lic.files[0];
-        if (lic) f.append('licence', lic);
-        for (const p of ((this.$refs.thorPkg && this.$refs.thorPkg.files) || [])) f.append('package', p);
-        if (!lic && !this.st.thor.licence) return this.say('Choose the THOR Lite licence file (.lic) first.', false);
-        return this.send('/api/nextron/thor', 'POST', f);
-      },
-      removeThor() {
-        if (!confirm('Remove the THOR Lite licence and package from this box?')) return;
-        return this.send('/api/nextron/thor', 'DELETE');
-      },
-      enableSysmon() {
-        const f = new FormData();
-        const z = this.$refs.sysmonZip && this.$refs.sysmonZip.files[0];
-        if (z) f.append('sysmon_zip', z);
-        return this.send('/api/nextron/sysmon', 'POST', f);
-      },
-      disableSysmon() { return this.send('/api/nextron/sysmon', 'DELETE'); },
+      // THOR Lite (paused 2026-12-15, see services/nextron.py):
+      // setupThor() {
+      //   const f = new FormData();
+      //   const lic = this.$refs.lic && this.$refs.lic.files[0];
+      //   if (lic) f.append('licence', lic);
+      //   for (const p of ((this.$refs.thorPkg && this.$refs.thorPkg.files) || [])) f.append('package', p);
+      //   if (!lic && !this.st.thor.licence) return this.say('Choose the THOR Lite licence file (.lic) first.', false);
+      //   return this.send('/api/nextron/thor', 'POST', f);
+      // },
+      // removeThor() {
+      //   if (!confirm('Remove the THOR Lite licence and package from this box?')) return;
+      //   return this.send('/api/nextron/thor', 'DELETE');
+      // },
     };
   };
 

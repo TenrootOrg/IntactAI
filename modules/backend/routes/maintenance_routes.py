@@ -182,10 +182,8 @@ def refresh_gemini_models():
 # GitHub downloader (services/skills_download_service.py) were deleted.
 
 
-# Sysmon has its own card (services/nextron.py): downloading it here would put
-# another Sysmon config over the Nextron one. "10Root Artifacts" is the installer's
-# artifact pack, not a tool endpoints run.
-_NOT_HERE = ("Sysmon", "Sysmon Config", "SysmonBinary", "SysmonConfig", "10Root Artifacts")
+# "10Root Artifacts" is the installer's artifact pack, not a tool endpoints run.
+_NOT_HERE = ("10Root Artifacts",)
 _TOOL_MODES = {
     "default": ("Update default tools", {"include_optional": False, "refresh": True, "default_only": True}),
     "additional": ("Download additional tools", {"include_optional": True}),

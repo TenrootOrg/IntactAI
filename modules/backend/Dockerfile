@@ -110,6 +110,22 @@ RUN ref=$(python3 -c "import yaml; print((yaml.safe_load(open('/app/versions.yam
 # This replaced the aws_sigma release asset and the installer's clone.
 ENV SIGMA_RULES_DIR=/app/sigma-rules
 
+# Sysmon for Linux (MIT) and its eBPF library (LGPL-2.1, source beside it), for
+# Settings -> Velociraptor -> Sysmon
+# (services/nextron.py). Baked in like the Sigma rules, so an air-gapped box has
+# them too. Every binary is checked against the sha256 pinned in sources.txt.
+COPY modules/backend/config/sysmon-linux/sources.txt /tmp/sysmon-linux-sources.txt
+RUN mkdir -p /app/vendor/sysmon-linux && cd /app/vendor/sysmon-linux && \
+    grep -v '^#' /tmp/sysmon-linux-sources.txt | grep -v '^$' | while read -r url sha; do \
+        name="$(basename "$url")"; \
+        case "$url" in */archive/refs/tags/*) name="SysinternalsEBPF-source-$name" ;; \
+                       */SysinternalsEBPF/*/LICENSE) name="SysinternalsEBPF-LICENSE" ;; \
+                       */Sysmon-Linux/*/LICENSE.txt) name="Sysmon-Linux-LICENSE.txt" ;; esac; \
+        curl -fsSL --retry 5 --retry-delay 5 --connect-timeout 30 -o "$name" "$url" || exit 1; \
+        if [ "$sha" != "-" ]; then echo "$sha  $name" | sha256sum -c - || exit 1; fi; \
+    done && \
+    test "$(ls *.deb *.rpm | wc -l)" -eq 8 && rm /tmp/sysmon-linux-sources.txt
+
 # Copy application files
 COPY modules/backend/config.py /app/
 COPY modules/backend/app.py /app/

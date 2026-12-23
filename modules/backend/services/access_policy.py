@@ -406,12 +406,16 @@ POLICY = {
     "maintenance.download_velociraptor_tools": ADMIN,
     "maintenance.get_tools_config": ADMIN,
     "maintenance.get_velociraptor_tools_inventory": ADMIN,
-    # Nextron (routes/nextron_routes.py): what Velociraptor pushes to endpoints.
+    # Velociraptor inventory (routes/nextron_routes.py): what Velociraptor pushes
+    # to endpoints. Deploy installs a driver on every Windows client: password again.
     "nextron.nextron_status": ADMIN,
-    "nextron.nextron_thor_setup": ADMIN,
-    "nextron.nextron_thor_remove": ADMIN,
     "nextron.nextron_sysmon_enable": ADMIN,
-    "nextron.nextron_sysmon_disable": ADMIN,
+    "nextron.nextron_sysmon_config": ADMIN,
+    "nextron.nextron_sysmon_deploy_status": ADMIN,
+    "nextron.nextron_sysmon_deploy": step_up(ADMIN),
+    # THOR Lite (paused 2026-12-15):
+    # "nextron.nextron_thor_setup": ADMIN,
+    # "nextron.nextron_thor_remove": ADMIN,
     "maintenance.refresh_yara_rulesets": ADMIN,
     "maintenance.yara_rulesets_status": ADMIN,
     # The purge empties Velociraptor, Elasticsearch and Timesketch through

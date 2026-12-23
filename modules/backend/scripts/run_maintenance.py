@@ -109,6 +109,22 @@ def main():
         except Exception as e:
             log(f"Tool download error: {e}", "warning")
 
+        # Sysmon for older Windows, from Microsoft: its licence does not let Intact
+        # ship the file, so each box gets its own. Windows 11 / Server 2025 have
+        # Sysmon built in and Linux's is in the image, so without it only older
+        # Windows waits for Settings -> Velociraptor -> Sysmon.
+        try:
+            from services import nextron
+            if nextron.status()["sysmon"]["ready"]:
+                log("Sysmon: already here", "info")
+            elif not nextron._online():
+                log("Sysmon for older Windows: no internet, upload it in Settings if you need it", "info")
+            else:
+                nextron.download_sysmon()
+                log("Sysmon for older Windows: downloaded from Microsoft", "success")
+        except Exception as e:
+            log(f"Sysmon for older Windows: {e} You can download or upload it in Settings.", "warning")
+
     print("", flush=True)
 
     # =========================================================================

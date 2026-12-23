@@ -1,0 +1,19 @@
+# Sysmon for Linux, baked into the backend image (Dockerfile -> /app/vendor/sysmon-linux)
+# and served to Linux clients by services/nextron.py. Microsoft publishes both on
+# GitHub: Sysmon for Linux is MIT, its eBPF library SysinternalsEBPF is LGPL-2.1
+# (its source ships beside it, as the LGPL asks). Unlike Windows Sysmon, both may
+# be redistributed. One line per file: URL, then its sha256 ("-" = not checked:
+# licence texts and GitHub source archives are not byte-stable).
+# scripts/ci/check_nextron_versions.py warns when a newer release exists; to move,
+# change the versions here, refetch, and put the new sha256 sums in.
+https://github.com/microsoft/Sysmon-Linux/releases/download/1.6.0/sysmonforlinux_1.6.0_amd64.deb 95f634597f1558c9ff1554d0f04efbcbcb06badc54486945884b0aea1bfb2106
+https://github.com/microsoft/Sysmon-Linux/releases/download/1.6.0/sysmonforlinux_1.6.0_arm64.deb 1cc7ce744ba25d4054075aaee65701c56dbe323a7ab38181410cc3245562a129
+https://github.com/microsoft/Sysmon-Linux/releases/download/1.6.0/sysmonforlinux-1.6.0-0.el8.x86_64.rpm 6ad2c4529395d54f2c6c162c61eb78b360e40300934cf9d97a0c7e0f34c41531
+https://github.com/microsoft/Sysmon-Linux/releases/download/1.6.0/sysmonforlinux-1.6.0-0.el8.aarch64.rpm 4fda3c1cf9525d36adfa4599867397534d15db280858ecfabe6b249ab3138b97
+https://github.com/microsoft/SysinternalsEBPF/releases/download/2.3.0/sysinternalsebpf_2.3.0_amd64.deb a3a4953e3b2ad8d55f5f4cf7f7aebe9a94e9c2aa9c6324857792af34c1814b61
+https://github.com/microsoft/SysinternalsEBPF/releases/download/2.3.0/sysinternalsebpf_2.3.0_arm64.deb b126d9d9de53b2d839699dc0503d31f7dc565f6ddbafee0d0d22849701726ff7
+https://github.com/microsoft/SysinternalsEBPF/releases/download/2.3.0/sysinternalsebpf-2.3.0-0.el8.x86_64.rpm 5904e3aef12bc3d492793d03b725fa67e746fca018025737e0f0ec87f872435c
+https://github.com/microsoft/SysinternalsEBPF/releases/download/2.3.0/sysinternalsebpf-2.3.0-0.el8.aarch64.rpm 910166ccb6b815db19d840d2dfb666f5ea1f32aff3965acbf82df80991fb810a
+https://raw.githubusercontent.com/microsoft/Sysmon-Linux/1.6.0/LICENSE.txt -
+https://raw.githubusercontent.com/microsoft/SysinternalsEBPF/2.3.0/LICENSE -
+https://github.com/microsoft/SysinternalsEBPF/archive/refs/tags/2.3.0.tar.gz -

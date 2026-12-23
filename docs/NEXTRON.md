@@ -1,48 +1,81 @@
-# Nextron tools: THOR Lite and Sysmon
+# Sysmon
 
-Two optional blueprints run Nextron tools on endpoints through Velociraptor:
+**Settings → Velociraptor → Sysmon** installs Sysmon on Windows and Linux machines
+(Enable) and removes it (Disable). Velociraptor does the work: one hunt for each
+operating system. Code: `services/nextron.py`, `routes/nextron_routes.py`, and the
+artifacts `Custom.Intact.Windows.SysmonInstall` and `Custom.Intact.Linux.SysmonInstall`.
 
-| Blueprint | What it does |
-|---|---|
-| **Velociraptor THOR Lite Scan (Nextron)** | Runs a normal THOR Lite scan on Windows and Linux endpoints. The findings go to Case Analysis. A scan takes from minutes to several hours per endpoint (timeout 8.5 h). |
-| **Velociraptor Sysmon Install (Nextron config)** | Installs Sysmon on Windows endpoints with Nextron's config, or reinstalls it when the config changed. An unchanged install is left alone. |
+## Where the Sysmon file comes from
 
-Both work as a hunt, a collection and an offline collector. Neither shows up in
-any list until its tool is ready on the box.
+| System | Source | Internet needed |
+|---|---|---|
+| Windows 11 24H2 and later, Windows Server 2025 | Part of Windows (feature `Sysmon`), if that Windows build has it | No |
+| Linux | Included in the backend image (`modules/backend/config/sysmon-linux/sources.txt`: fixed versions, sha256) | No |
+| Windows 10, Windows Server 2022 and earlier | `Sysmon.zip` from Microsoft | Only for the download |
 
-## Setting it up
+The Microsoft licence does not let Intact include `Sysmon.zip`. Thus:
 
-Settings → Velociraptor → **Nextron: THOR Lite and Sysmon**.
+- A new installation with internet downloads it from Microsoft (`scripts/run_maintenance.py`).
+- If the file is not there, the card has **Download from Microsoft**.
+- On a system with no internet, download `Sysmon.zip` on a different computer and upload it in the card.
 
-**THOR Lite.** Upload the licence (`.lic`) from Nextron and click **Upload and set up**.
+Intact examines each file: the signer of `sysmon64.exe` must be Microsoft.
 
-- **Online box:** the box downloads THOR Lite for Windows and Linux from Nextron, adds the licence and serves the package to clients. It takes about a minute. **Save and refresh THOR Lite** downloads the current version and signatures again.
-- **Air-gapped box:** on a machine with internet, download the THOR Lite packages from Nextron (Windows and/or Linux, the `.zip` files as they come). Upload them together with the licence. Don't unpack or change them: the box builds the package itself.
-- **Remove** deletes the licence and stops serving it to clients.
+## Selection of machines
 
-**Sysmon.** No licence is needed. Click **Turn on**.
+All machines (default), machines with a label, or specific machines. The operating
+system filter applies to each of them. **All machines** also includes machines that
+connect in the next 7 days. For labels and specific machines, Intact adds the exact
+machines to the hunt when you click the button.
 
-- **Online box:** the box downloads `Sysmon.zip` from Microsoft.
-- **Air-gapped box:** download `Sysmon.zip` from <https://learn.microsoft.com/sysinternals/downloads/sysmon> and upload it as it comes.
-- The box checks that `sysmon64.exe` names Microsoft as its signer.
-- **Turn off** hides the blueprint. Endpoints that already have Sysmon keep it.
+> `hunt(os=…, include_labels=…)` ignores the labels (Velociraptor 0.77.4). A hunt for
+> one machine then runs on all machines of that system. Never use the two together.
 
-To remove Sysmon from an endpoint, run `sysmon64.exe -u` on it.
+## Configuration (Windows)
 
-## Licences: why the box downloads instead of Intact shipping them
+The default is the Neo configuration ([Neo23x0/sysmon-config](https://github.com/Neo23x0/sysmon-config),
+CC BY 4.0), which is included in Intact. For an uploaded configuration, Intact:
 
-- **THOR Lite** (Nextron's [EULA](https://update1.nextron-systems.com/eula-thor10lite.pdf), clause 3.3) may not be redistributed or sold as a service. THOR Lite itself prints, at every scan: *"This THOR Lite license permits non-commercial use only. It is strictly prohibited to sell THOR Lite or sell services that include the use of THOR Lite."* Nextron's site lists use on third-party networks and use in a paid engagement as needing **THOR Enterprise**. The licence must be the customer's own, for their own network.
-- **Sysmon** (Microsoft Sysinternals licence terms) may be used on your own devices but not published for others to copy.
-- **The Nextron Sysmon config** is CC BY 4.0 (attribution kept in the file). Intact ships it pinned in `modules/backend/config/nextron/`. The release build (`scripts/ci/check_nextron_versions.py`) warns when Nextron's copy has changed, and reports the THOR Lite version the boxes will download.
+1. examines the XML: schema version, options, events, fields and conditions
+   (`config/nextron/sysmon-schema.json`, made from `sysmon -s`);
+2. on the first Enable, installs it on one online Windows machine;
+3. continues with the other machines only if that installation is successful.
 
-## What was tested (2026-12-15, THOR Lite 10.7.34, Sysmon 15.3)
+Linux machines use the default configuration of Sysmon for Linux.
 
-- **Set up online from a test licence:** the box built a 77.5 MB package (Windows and Linux binaries, licence beside them) and registered it as the `ThorZIP` tool.
-- **Scan on a Linux test endpoint (collection):**
-  - The endpoint downloaded the package from the box, and the hash matched.
-  - THOR accepted the licence and compiled about 9,500 YARA rules.
-  - It ran the Autoruns, ProcessCheck and Filescan modules and sent its JSON log back.
-- **Offline collectors:** the Windows and Linux collectors each embed the licensed package and contain only `Generic.Scanner.ThorZIP`. The Sysmon collector embeds `sysmon64.exe` and the Nextron config.
-- **Remove:** clients are now served an empty placeholder, Velociraptor's copy of the licensed package is gone, and the blueprint is hidden.
-- **A second upload during a build** is refused.
-- **Not tested here (no Windows endpoint on the test box):** the Sysmon install itself and THOR on Windows.
+## What Enable does on a machine
+
+- **Windows, standalone Sysmon installed:** the same version and configuration stay as they
+  are. A different configuration is applied. For a different version, Intact saves the event
+  log, removes the old version and installs the new one.
+- **Windows with built-in Sysmon:** turns on the feature and installs Sysmon with the configuration.
+- **Other Windows:** installs `sysmon64.exe`.
+- **Linux:** installs the two packages (deb or rpm, amd64 or arm64) and starts Sysmon. A machine
+  with no internet must already have the libraries libelf, glib and json-glib.
+
+## What Disable does on a machine
+
+- **Windows:** saves the event log to `C:\ProgramData\Intact-Sysmon-Operational-<time>.evtx`, then
+  removes Sysmon. If the log cannot be saved, Sysmon stays. The feature stays on.
+- **Linux:** removes Sysmon and its two packages. The events in syslog stay.
+
+Disable removes Sysmon also if a different team installed it.
+
+Enable and Disable need no restart. If the Windows feature `Sysmon` already waits for a restart
+(a different tool changed it), the machine shows as failed with the text "Restart the machine".
+
+## THOR Lite: paused
+
+THOR Lite support is commented out (service, routes, card row, blueprint).
+
+**Why it's paused:**
+- **Redistribution:** the THOR Lite EULA (clause 3.3) forbids distributing it or selling it as a service, so it can't be packaged in Intact's releases.
+- **No air-gap path:** a licence upload alone doesn't help an air-gapped box.
+- **Non-commercial use only:** THOR Lite prints at every scan that its licence permits non-commercial use only. Nextron requires THOR Enterprise for third-party networks and paid engagements.
+
+**What already works**, from the code before it was commented out (commit `8bac028f`):
+- **Package from a licence:** built from the licence, it ran a THOR Lite 10.7.34 scan on a Linux endpoint.
+- **Offline collectors:** they embedded the package.
+- **Remove:** it stopped serving the licence.
+
+**What it would take to turn back on:** written permission from Nextron to ship THOR Lite, then uncommenting it.
