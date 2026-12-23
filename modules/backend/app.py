@@ -776,6 +776,11 @@ def run_startup_initialization():
             sync_tools_to_orgs(log=lambda m: print(f"[STARTUP] {m}", flush=True))
         except Exception as e:
             print(f"[STARTUP] Org tool sync error: {e}", flush=True)
+        try:
+            from services.velociraptor_clients import tidy_upgrade_runs
+            tidy_upgrade_runs(log=lambda m: print(f"[STARTUP] {m}", flush=True))
+        except Exception as e:
+            print(f"[STARTUP] Client upgrade tidy-up error: {e}", flush=True)
 
     initialization_status["in_progress"] = False
     print("[STARTUP] Background initialization complete", flush=True)

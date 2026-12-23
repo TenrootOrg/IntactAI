@@ -317,13 +317,13 @@ class PackagesBuiltByTheRun(unittest.TestCase):
                 return [{"HuntId": "H.T"}]
             return []
         stop = threading.Event(); stop.set()          # Stop at once after the hunts: the watch is not under test
-        run = {"details": {"stage": "pilot", "package_version": "0.77.2", "label": "intact-upgrade-0.77.2-pilot",
+        run = {"details": {"stage": "pilot", "package_version": "0.77.2",
                            "targets": [{"client_id": "C.1", "hostname": "H", "os": "windows", "from": "0.77.1"}],
                            "watch_until": 9e12}}
         with mock.patch.object(vc, "packages_ready", return_value=pkg if ready else None), \
              mock.patch.object(vc, "prepare_packages", side_effect=prepare), \
              mock.patch.object(vc, "_query", side_effect=query), \
-             mock.patch.object(vc, "_label_clients"), \
+             mock.patch.object(vc, "_upgrade_runs", return_value=[]), \
              mock.patch.object(ws, "get_automation_run", return_value=run), \
              mock.patch.object(ws, "add_log_to_run", side_effect=lambda rid, m, lvl="info", force=False: logs.append(m)), \
              mock.patch.object(ws, "update_run_status", side_effect=lambda rid, st, **kw: details.update(kw.get("details") or {})), \
@@ -353,16 +353,16 @@ class PackagesBuiltByTheRun(unittest.TestCase):
 
 class EveryOrgIsUpgraded(unittest.TestCase):
     """One run upgrades the clients of every Velociraptor org: a client enrols into
-    the org whose config its package carries, and labels, hunts and tools are per
-    org -- so each org gets its own package, labels and hunt, made in that org."""
+    the org whose config its package carries, and hunts and tools are per org -- so
+    each org gets its own package and hunt, made in that org."""
 
-    def test_packages_labels_and_hunts_are_made_in_each_org(self):
+    def test_packages_and_hunts_are_made_in_each_org(self):
         import threading
         from unittest import mock
         from services import velociraptor_clients as vc
         from services import velo_org
         from services import workflow_service as ws
-        hunts, labels, org_pkgs, details = [], [], [], {}
+        hunts, org_pkgs, details = [], [], {}
 
         def query(vql, timeout=120):
             if "hunt(" in vql:
@@ -373,12 +373,12 @@ class EveryOrgIsUpgraded(unittest.TestCase):
         targets = [{"client_id": "C.1", "hostname": "A", "os": "windows", "from": "0.77.1", "org": "root"},
                    {"client_id": "C.2", "hostname": "B", "os": "linux", "from": "0.77.1", "org": "OFM5G",
                     "org_name": "intact-test"}]
-        run = {"details": {"stage": "rest", "package_version": "0.77.3", "label": "intact-upgrade-0.77.3-rest",
+        run = {"details": {"stage": "rest", "package_version": "0.77.3",
                            "targets": targets, "watch_until": 9e12}}
         with mock.patch.object(vc, "packages_ready", return_value={"package_id": "p1"}), \
              mock.patch.object(vc, "prepare_org_packages", side_effect=lambda org, server, log=print: org_pkgs.append(org)), \
              mock.patch.object(vc, "_query", side_effect=query), \
-             mock.patch.object(vc, "_label_clients", side_effect=lambda ids, label, op: labels.append((velo_org.current(), tuple(ids), op))), \
+             mock.patch.object(vc, "_upgrade_runs", return_value=[]), \
              mock.patch.object(ws, "get_automation_run", return_value=run), \
              mock.patch.object(ws, "add_log_to_run"), \
              mock.patch.object(ws, "update_run_status", side_effect=lambda rid, st, **kw: details.update(kw.get("details") or {})), \
@@ -390,8 +390,6 @@ class EveryOrgIsUpgraded(unittest.TestCase):
         self.assertTrue(any(org == "OFM5G" and "Intact.Client.Upgrade.Linux" in v for org, v in hunts))
         self.assertTrue(any(org == "" and "Admin.Client.Upgrade.Windows" in v for org, v in hunts))
         self.assertEqual({"windows": "H.ROOT", "OFM5G:linux": "H.OFM5G"}, details["hunts"])
-        self.assertIn(("", ("C.1",), "set"), labels)
-        self.assertIn(("OFM5G", ("C.2",), "set"), labels)
 
     def test_clients_of_every_org_are_listed_with_their_org(self):
         from unittest import mock

@@ -106,7 +106,7 @@ def in_org(org):
 
 def client_versions():
     """The running server's version and every client's, in EVERY org, classified
-    (offline ones too). Each client carries its org: the upgrade labels, hunts and
+    (offline ones too). Each client carries its org: the upgrade hunts and
     packages are per org (a client enrols into the org its config names).
     ponytail: rows are keyed by client_id across orgs -- agent ids are random, so a
     clash would take two orgs enrolling the same machine's writeback."""
@@ -593,9 +593,8 @@ def prepare_packages(log=print):
 # ---------------------------------------------------------------------------
 # Step 3 -- the upgrade: pilot first, then the rest.
 #
-# Each run labels its targets and hunts each OS's upgrade artifact on that
-# label only, so a client that is offline picks it up when next seen (the hunt
-# stays open). Success is the client coming back reporting the server's
+# Each run makes one hunt per OS's upgrade artifact and adds its targets to it
+# one by one, so a client that is offline picks it up when next seen. Success is the client coming back reporting the server's
 # version (the Windows MSI kills the client mid-flow; the Linux artifact
 # returns, then restarts it). The run is the operator's record in Settings →
 # Actions: the pilot is checked every 20 s for 15 min; the rest for 24 hours,
@@ -801,9 +800,12 @@ def running_upgrade():
     """The upgrade run still being followed, if any. Only one at a time: a second
     run would hunt the same clients twice, and re-preparing the packages under a
     running one would change what its offline clients install later."""
+    return next((r for r in _upgrade_runs() if r.get("status") in ("running", "pending")), None)
+
+
+def _upgrade_runs():
     from services.workflow_service import get_automation_runs_by_case, _system_case_id
-    return next((r for r in get_automation_runs_by_case(_system_case_id()) or []
-                 if r.get("automation_type") == RUN_TYPE and r.get("status") in ("running", "pending")), None)
+    return [r for r in get_automation_runs_by_case(_system_case_id()) or [] if r.get("automation_type") == RUN_TYPE]
 
 
 _START_LOCK = threading.Lock()
@@ -849,12 +851,10 @@ def start_upgrade(stage, client_ids=None, label=None, limit=None, without_pilot=
             why = "; ".join(refused[:5]) if refused else (
                 f"no eligible client{' labelled ' + label if label else ''} -- see 'Not upgraded from here'")
             raise ValueError("no client to upgrade: " + why)
-        run_label = f"intact-upgrade-{server}-{stage}"
         scope = (f" labelled {label}" if label else "") + (f", wave of {limit}" if limit else "")
         run_id = create_automation_run(
             RUN_TYPE, f"Upgrade Velociraptor clients to {server} ({stage}: {len(targets)}{scope})",
             details={"stage": stage, "package_version": server, "package_id": (pkg or {}).get("package_id"),
-                     "label": run_label,
                      "scope": {"label": label, "limit": limit},
                      "targets": [{"client_id": c["client_id"], "hostname": c["hostname"], "os": c["os"],
                                   "from": c["version"], "org": c.get("org") or "root",
@@ -958,23 +958,88 @@ def _hunt_org_os(key):
     return (org or "root"), os_name
 
 
-def _label_by_org(ids, label, op, by_id):
-    """_label_clients in each client's own org (a label is per org)."""
-    groups = {}
-    for cid in ids:
-        groups.setdefault((by_id.get(cid) or {}).get("org") or "root", []).append(cid)
-    for org, group in groups.items():
-        with in_org(org):
-            _label_clients(group, label, op)
+# An upgrade hunt asks for this label and no client ever gets it, so the hunt takes nobody
+# by itself: its clients are added one by one (_add_to_hunts). They used to be labelled
+# instead, and the labels got in the way of investigations (QA 2026-12-23): offline clients
+# kept theirs for good.
+NOBODY = "intact-added-one-by-one"
+_OLD_LABEL = __import__("re").compile(r"^intact-upgrade-[0-9][\w.-]*-(?:pilot|rest)$")
 
 
-def _label_clients(ids, label, op):
-    """One VQL per 200 clients, not one per client."""
+def _per_client(vql, ids):
+    """`vql` over client ids, as _value: one query per 200 clients, not one per client."""
     from services.vql_safety import is_valid_client_id
     ids = [i for i in ids if is_valid_client_id(i)]
     for i in range(0, len(ids), 200):
-        arr = "[" + ",".join(f"'{c}'" for c in ids[i:i + 200]) + "]"
-        _query(f"SELECT label(client_id=_value, labels=['{label}'], op='{op}') AS r FROM foreach(row={arr})")
+        _query(f"SELECT {vql} AS r FROM foreach(row=[" + ",".join(f"'{c}'" for c in ids[i:i + 200]) + "])")
+
+
+def _of_hunt(key, ids, by_id):
+    return [i for i in ids if i in by_id and _hunt_key(by_id[i].get("org") or "root", by_id[i]["os"]) == key]
+
+
+def _add_to_hunts(hunts, ids, by_id):
+    """Give each client its hunt's upgrade. An offline one runs it when next seen. Adding a
+    client twice does nothing, so a resumed run may repeat this (checked on 0.77.4)."""
+    for key, hunt in hunts.items():
+        with in_org(_hunt_org_os(key)[0]):
+            _per_client(f"hunt_add(client_id=_value, hunt_id='{hunt}')", _of_hunt(key, ids, by_id))
+
+
+def _cancel_waiting(hunts, ids, by_id):
+    """Take the upgrade back from clients that have not started it: stopping the hunt does
+    not, an added client still runs it when it returns. Asked of the flow, not of "online":
+    a client that left a minute ago still counts as online, and was upgraded after a Stop.
+    One that has started is left alone, it may be in the middle of replacing the client."""
+    for key, hunt in hunts.items():
+        with in_org(_hunt_org_os(key)[0]):
+            waiting = {r.get("ClientId") for r in _query(
+                f"SELECT ClientId FROM hunt_flows(hunt_id='{hunt}') WHERE Flow.start_time = 0")}
+            _per_client(f"cancel_flow(client_id=_value, flow_id='{hunt_flow_id(hunt)}')",
+                        [i for i in _of_hunt(key, ids, by_id) if i in waiting])
+
+
+def _stop_hunts(hunts, ids, by_id):
+    for key, hunt in hunts.items():
+        with in_org(_hunt_org_os(key)[0]):
+            _query(f"SELECT hunt_update(hunt_id='{hunt}', stop=TRUE) FROM scope()")
+    _cancel_waiting(hunts, ids, by_id)
+
+
+def tidy_upgrade_runs(log=print):
+    """At boot: withdraw an upgrade from clients still offline after its open days, and take
+    off the labels earlier versions of Intact put on clients. An upgrade that still counts
+    on its label gets its clients added to the hunt first, so none of them misses it."""
+    import time
+    clients = {c["client_id"]: c for c in client_versions()["clients"]}
+    for run in _upgrade_runs():
+        d = run.get("details") or {}
+        hunts, by_id = d.get("hunts") or {}, {t["client_id"]: t for t in d.get("targets") or []}
+        want = version_key(d.get("package_version")) or ()
+        left = [i for i in d.get("pending") or [] if i in clients and not clients[i]["online"]
+                and (version_key(clients[i].get("version")) or ()) < want]
+        if not hunts or not left:
+            continue
+        # watch_until is the start plus the time a run is followed
+        w = WATCH[d["stage"]]
+        if time.time() > float(d.get("watch_until") or 0) - w["seconds"] + w["open_days"] * 86400:
+            _cancel_waiting(hunts, left, by_id)
+        elif d.get("label"):
+            running = {}
+            for key, hunt in hunts.items():
+                with in_org(_hunt_org_os(key)[0]):
+                    if _query(f"SELECT hunt_id FROM hunts(hunt_id='{hunt}') WHERE state = 'RUNNING'"):
+                        running[key] = hunt
+            _add_to_hunts(running, left, by_id)
+    old = {}
+    for c in clients.values():
+        for label in c["labels"]:
+            if _OLD_LABEL.match(label):
+                old.setdefault((c.get("org") or "root", label), []).append(c["client_id"])
+    for (org, label), ids in old.items():
+        with in_org(org):
+            _per_client(f"label(client_id=_value, labels=['{label}'], op='remove')", ids)
+        log(f"Removed the label {label} from {len(ids)} client(s): upgrades no longer use one")
 
 
 def spread_seconds(n, mb=27):
@@ -1003,10 +1068,10 @@ def _run_upgrade(run_id):
                                            register_cancel_event, unregister_cancel)
     log = lambda m, lvl="info": add_log_to_run(run_id, m, lvl)          # noqa: E731
     cancel = register_cancel_event(run_id)        # Settings → Actions → Stop wakes the wait at once
-    hunts, by_id, label = {}, {}, None            # the except path cleans up whatever got this far
+    hunts, by_id, done = {}, {}, set()            # the except path cleans up whatever got this far
     try:
         d = (get_automation_run(run_id) or {}).get("details") or {}
-        stage, server, label = d["stage"], d["package_version"], d["label"]
+        stage, server = d["stage"], d["package_version"]
         w = WATCH[stage]
         by_id = {t["client_id"]: t for t in d["targets"]}
         total = len(by_id)
@@ -1024,13 +1089,18 @@ def _run_upgrade(run_id):
                 pkg = prepare_packages(log=log)      # raises (run failed, nothing pushed) unless verified
             update_run_status(run_id, "running", progress=3, details={"package_id": pkg["package_id"]})
             # Clients of other orgs get packages carrying THEIR org's client config
-            # (root's would move them into root), and their own labels and hunts:
-            # labels, hunts and tools are all per org.
+            # (root's would move them into root), and their own hunts: hunts and
+            # tools are per org.
             orgs = sorted({t.get("org") or "root" for t in by_id.values()}, key=lambda o: o != "root")
             for org in orgs:
                 if org != "root":
                     prepare_org_packages(org, server, log=log)
-            _label_by_org(list(by_id), label, "set", by_id)
+            # A client still waiting for an earlier upgrade must not install both.
+            for r in _upgrade_runs():
+                e = r.get("details") or {}
+                if r.get("run_id") != run_id and e.get("hunts"):
+                    _cancel_waiting(e["hunts"], [i for i in e.get("pending") or [] if i in by_id],
+                                    {t["client_id"]: t for t in e.get("targets") or []})
             # ONE window for every OS hunt (they run at once), sized by all the MB.
             sleep = w["sleep"] if stage == "pilot" else spread_seconds(
                 1, sum(OS_UPGRADE[t["os"]]["mb"] for t in by_id.values()))
@@ -1045,7 +1115,7 @@ def _run_upgrade(run_id):
                         hunt = (_query(
                             "LET h = hunt(description='Settings → Velociraptor: upgrade clients to " + server
                             + f" ({stage}, {os_name})', artifacts='{art}', "
-                            f"spec=dict(`{art}`=dict(SleepDuration='{sleep}')), include_labels=['{label}'], "
+                            f"spec=dict(`{art}`=dict(SleepDuration='{sleep}')), include_labels=['{NOBODY}'], "
                             # the per-client timeout covers the random wait plus the install
                             f"expires=now() + {w['open_days'] * 86400}, timeout={sleep + 900}, cpu_limit=50) "
                             "SELECT HuntId FROM h") or [{}])[0].get("HuntId")
@@ -1054,7 +1124,7 @@ def _run_upgrade(run_id):
                     hunts[_hunt_key(org, os_name)] = hunt
                     update_run_status(run_id, "running", details={"hunts": hunts})
                     log(f"Hunt {hunt}{where}: {art} on {sum(t['os'] == os_name for t in mine)} {os_name} "
-                        f"client(s) labelled {label}; downloads spread over {sleep // 60} min; open "
+                        f"client(s); downloads spread over {sleep // 60} min; open "
                         f"{w['open_days']} day(s) (offline clients upgrade when next seen)")
             update_run_status(run_id, "running", progress=5, details={"hunts": hunts})
             log(f"Following the upgrade: every {w['every'] // 60 or w['every']} "
@@ -1068,6 +1138,8 @@ def _run_upgrade(run_id):
 
         def pending():
             return [cid for cid in by_id if cid not in done and cid not in failed]
+        if not cancel.is_set():
+            _add_to_hunts(hunts, pending(), by_id)
         while pending() and time.time() < until:
             if cancel.wait(min(w["every"], max(1, until - time.time()))):
                 break
@@ -1077,7 +1149,6 @@ def _run_upgrade(run_id):
                         and version_key(rows[cid]["version"]) == version_key(server)]
             done.update(new_done)
             if new_done:
-                _label_by_org(new_done, label, "remove", by_id)
                 if stage == "pilot" or len(new_done) <= 5:
                     for cid in new_done:
                         t = by_id[cid]
@@ -1118,14 +1189,12 @@ def _run_upgrade(run_id):
 
         if cancel.is_set():
             # Stopped by the operator (request_stop already marked the run cancelled):
-            # stop the hunts and unlabel who is left, so nothing else is upgraded.
-            for key, hunt in hunts.items():
-                with in_org(_hunt_org_os(key)[0]):
-                    _query(f"SELECT hunt_update(hunt_id='{hunt}', stop=TRUE) FROM scope()")
-            _label_by_org(pending(), label, "remove", by_id)
+            # nobody who was offline gets the upgrade any more.
+            _stop_hunts(hunts, pending(), by_id)
             # force: the run is already 'cancelled', and this IS the work the stop did
             add_log_to_run(run_id, f"Stopped: {len(done)} of {total} upgraded, {len(failed)} failed; hunts "
-                                   f"stopped -- the {len(pending())} not upgraded yet will not be",
+                                   f"stopped -- of the {len(pending())} not upgraded yet, only clients "
+                                   "that already started will finish",
                            "warning", force=True)
             return
         rows = {r["client_id"]: r for r in client_versions()["clients"]}
@@ -1134,14 +1203,13 @@ def _run_upgrade(run_id):
         stuck = [cid for cid in left if cid not in offline]
         if offline:
             log(f"{len(offline)} offline ({_names([by_id[c] for c in offline])}) -- they still upgrade when "
-                f"next seen, while the hunt is open ({w['open_days']} day(s))", "warning")
+                f"next seen, within {w['open_days']} day(s)", "warning")
         for cid in stuck[:20]:
             log(f"{by_id[cid]['hostname']}: still {by_id[cid]['from']} -- check the upgrade hunt's flow on "
                 "that client in Velociraptor", "error")
         if len(stuck) > 20:
             log(f"... and {len(stuck) - 20} more still on the old version", "error")
         bad = sorted(failed | set(stuck))
-        _label_by_org(bad, label, "remove", by_id)   # offline ones keep it: the open hunt reaches them through it
         status = "failed" if bad or (stage == "pilot" and left) else "completed"
         update_run_status(run_id, status, progress=100,
                           error=(f"{len(bad)} client(s) did not upgrade" if bad else None),
@@ -1152,19 +1220,15 @@ def _run_upgrade(run_id):
     except Exception as e:  # noqa: BLE001
         log(f"Upgrade stopped: {e}", "error")
         # A failed run is followed by nobody: Stop no longer reaches it and the
-        # one-at-a-time check lets the next run start, so its open hunts and labels
-        # must not outlive it (they upgraded the same clients again under that run).
+        # one-at-a-time check lets the next run start, so its open hunts must not
+        # outlive it (they upgraded the same clients again under that run).
         try:
-            for key, hunt in hunts.items():
-                with in_org(_hunt_org_os(key)[0]):
-                    _query(f"SELECT hunt_update(hunt_id='{hunt}', stop=TRUE) FROM scope()")
-            if label:
-                _label_by_org(list(by_id), label, "remove", by_id)
             if hunts:
-                log(f"Stopped this run's hunts ({', '.join(hunts.values())}) and removed its label", "warning")
+                _stop_hunts(hunts, [i for i in by_id if i not in done], by_id)
+                log(f"Stopped this run's hunts ({', '.join(hunts.values())})", "warning")
         except Exception as ce:  # noqa: BLE001
-            log(f"Could not stop this run's hunts ({', '.join(hunts.values()) or 'none'}) or remove its label "
-                f"{label}: {ce} -- stop them in Velociraptor", "error")
+            log(f"Could not stop this run's hunts ({', '.join(hunts.values()) or 'none'}): "
+                f"{ce} -- stop them in Velociraptor", "error")
         update_run_status(run_id, "failed", progress=0, error=str(e)[:300])
     finally:
         unregister_cancel(run_id)
