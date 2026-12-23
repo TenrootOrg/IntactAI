@@ -664,11 +664,7 @@ def _build_html(md_body: str, meta: dict, source_run_id: str, customer_logo: str
 </html>"""
 
 
-class BlockedResourceError(Exception):
-    """A report referenced a resource the renderer refuses to fetch."""
-
-
-def _data_only_url_fetcher(url, *args, **kwargs):
+def _data_only_url_fetcher():
     """Let the report embed data: URLs and fetch nothing else.
 
     The renderer previously ran with ``base_url='/'``, so every relative or
@@ -689,19 +685,10 @@ def _data_only_url_fetcher(url, *args, **kwargs):
     risk of raw-HTML passthrough is layout and content spoofing — not
     execution, exfiltration or SSRF.
 
-    On what a refusal looks like: for an ``<img>``, WeasyPrint catches the
-    error, logs it and renders the document WITHOUT that image — verified, the
-    file contents do not reach the PDF. So the usual outcome is a report that
-    renders fine and is simply missing a resource it should never have had.
-    The caller still translates the exception for the paths WeasyPrint does
-    propagate (stylesheets, and anything raised before layout).
+    WeasyPrint logs a refusal and renders the report WITHOUT that resource.
     """
-    if not str(url).lower().startswith('data:'):
-        raise BlockedResourceError(
-            f"report referenced a non-embedded resource, which the renderer "
-            f"does not fetch: {str(url)[:120]}")
-    from weasyprint import default_url_fetcher
-    return default_url_fetcher(url, *args, **kwargs)
+    from weasyprint.urls import URLFetcher
+    return URLFetcher(allowed_protocols=('data',))
 
 
 def _html_escape(s) -> str:
@@ -1093,14 +1080,6 @@ def render_engagement_pdf(markdown_text: str, run_id: str, logo_b64: str = '') -
     html = _build_html(body, meta, run_id, customer_logo=logo_b64)
     html = html.replace("</head>", "<style>" + _PDF_DARK_CSS + "</style>\n</head>", 1)
     buf = io.BytesIO()
-    try:
-        HTML(string=html, base_url=None,
-             url_fetcher=_data_only_url_fetcher).write_pdf(buf)
-    except BlockedResourceError as e:
-        # Surface it as something an operator can act on rather than a 500.
-        raise ValueError(
-            f"Report render blocked: {e}. Report images must be embedded "
-            f"(data: URLs); the renderer does not fetch local or remote "
-            f"resources. Check the case's customer logo and any image in the "
-            f"report body.") from e
+    HTML(string=html, base_url=None,
+         url_fetcher=_data_only_url_fetcher()).write_pdf(buf)
     return buf.getvalue()

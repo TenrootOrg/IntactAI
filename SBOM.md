@@ -53,10 +53,10 @@ shipped under `data/tools/` — together with their declared licenses.
 
 | Package | Pin | License | Source file | Purpose |
 |---|---|---|---|---|
-| Flask | `==3.1.2` | BSD-3-Clause | `requirements.txt` | Web framework |
+| Flask | `==3.1.3` | BSD-3-Clause | `requirements.txt` | Web framework |
 | flask-cors | `==6.0.2` | MIT | `requirements.txt` | CORS |
-| Werkzeug | `==3.1.6` | BSD-3-Clause | `requirements.txt` | WSGI lib |
-| requests | `==2.32.5` | Apache-2.0 | `requirements.txt` | HTTP client |
+| Werkzeug | `==3.1.9` | BSD-3-Clause | `requirements.txt` | WSGI lib |
+| requests | `==2.34.2` | Apache-2.0 | `requirements.txt` | HTTP client |
 | PyYAML | `==6.0.3` | MIT | `requirements.txt` | YAML |
 | APScheduler | `==3.11.2` | MIT | `requirements.txt` | Scheduler |
 | SQLAlchemy | `==2.0.46` | MIT | `requirements.txt` | ORM |
@@ -106,7 +106,7 @@ shipped under `data/tools/` — together with their declared licenses.
 | docstring_parser | 0.18.0 | MIT |
 | elastic-transport | 8.17.1 | Apache-2.0 |
 | elasticsearch | 8.19.3 | Apache-2.0 |
-| Flask | 3.1.2 | BSD-3-Clause |
+| Flask | 3.1.3 | BSD-3-Clause |
 | flask-cors | 6.0.2 | MIT |
 | frozenlist | 1.8.0 | Apache-2.0 |
 | google-auth | 2.49.2 | Apache-2.0 |
@@ -165,7 +165,7 @@ shipped under `data/tools/` — together with their declared licenses.
 | **pyvelociraptor** | **0.1.9** | **GPL** |
 | PyYAML | 6.0.3 | MIT |
 | referencing | 0.37.0 | MIT |
-| requests | 2.32.5 | Apache-2.0 |
+| requests | 2.34.2 | Apache-2.0 |
 | requests-oauthlib | 2.0.0 | ISC |
 | rpds-py | 0.30.0 | MIT |
 | setuptools | 79.0.1 | MIT (unspecified in metadata; upstream is MIT) |
@@ -182,7 +182,7 @@ shipped under `data/tools/` — together with their declared licenses.
 | typing_extensions | 4.15.0 | PSF-2.0 |
 | tzlocal | 5.3.1 | MIT |
 | urllib3 | 2.6.3 | MIT |
-| Werkzeug | 3.1.6 | BSD-3-Clause |
+| Werkzeug | 3.1.9 | BSD-3-Clause |
 | wheel | 0.47.0 | MIT |
 | xlrd | 2.0.2 | BSD |
 | yarl | 1.23.0 | Apache-2.0 |

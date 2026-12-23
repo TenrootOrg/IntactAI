@@ -2,11 +2,11 @@
 # Module-specific dependencies are in requirements-{module}.txt
 
 # Web Framework
-Flask==3.1.2
-Werkzeug==3.1.6  # Pin - 3.1.7 breaks internal Docker webhooks with strict host validation
+Flask==3.1.3
+Werkzeug==3.1.9  # 3.1.7 refused Docker names (intact_backend:5001) and broke tusd's upload hook; 3.1.9 takes them
 
 # HTTP & Data
-requests==2.32.5
+requests==2.34.2
 PyYAML==6.0.3
 
 # Encrypts the cloud credentials at rest (services/storage/cloud_secrets.py).
@@ -20,10 +20,9 @@ SQLAlchemy==2.0.46
 
 # Engagement Report PDF rendering — markdown → styled HTML → PDF
 # via Cairo/Pango (system libs installed in the Dockerfile).
-weasyprint==60.2
-pydyf<0.9  # Pin: WeasyPrint 60 expects pydyf 0.8.x; 0.9+ broke transform API.
-markdown==3.7
-pymdown-extensions==10.11
+weasyprint==70.0
+markdown==3.11.4
+pymdown-extensions==14.0.1
 
 # Directory sign-in over LDAPS (services/directory_auth.py). Pure Python; its
 # pyasn1 is already in the image. Imported lazily: without it the backend
