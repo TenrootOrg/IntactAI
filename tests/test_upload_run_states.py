@@ -30,6 +30,12 @@ from services.offline_collector import importer  # noqa: E402
 from test_fetch_in_batches import _load_upload_routes  # noqa: E402
 
 
+def _lock(running):
+    """services.upgrade_lock as the hook sees it: `running` is the upgrade being applied, or None."""
+    return mock.patch.dict(sys.modules, {"services.upgrade_lock": types.SimpleNamespace(
+        current=lambda: running, MESSAGE="Intact is being upgraded.")})
+
+
 class _Run:
     """Records the run's log and status writes."""
     def __init__(self):
@@ -240,7 +246,7 @@ class TheHookIsTusdOnly(unittest.TestCase):
                 "Type": "pre-create", "Event": {"Upload": {"MetaData": {
                     "purpose": "upgrade_package", "filename": "intact.tar.gz"}}}})
             up.jsonify = lambda d: d
-            with mock.patch.object(up, "_uploader_row", return_value={"role": role}), \
+            with _lock(None), mock.patch.object(up, "_uploader_row", return_value={"role": role}), \
                     mock.patch.object(up, "_restricted_target", return_value=None), \
                     mock.patch.object(up.socket, "gethostbyname_ex",
                                       return_value=("intact_tusd", [], ["172.18.0.20"])):
@@ -253,6 +259,26 @@ class TheHookIsTusdOnly(unittest.TestCase):
             self.assertEqual(403, res[0]["HTTPResponse"]["StatusCode"], role)
         res = pre_create("superadmin")
         self.assertNotIn("Super-admin", str(res))
+
+    def test_a_new_upload_waits_for_the_upgrade(self):
+        # The hook is outside the upgrade lock, so a hand-made upload got past it.
+        def pre_create(running):
+            up = _load_upload_routes()
+            up.request = types.SimpleNamespace(remote_addr="172.18.0.20", get_json=lambda force=True: {
+                "Type": "pre-create", "Event": {"Upload": {"MetaData": {
+                    "purpose": "velociraptor", "filename": "c.zip"}}}})
+            up.jsonify = lambda d: d
+            with mock.patch.object(up, "_uploader_row", return_value={"role": "superadmin"}), \
+                    mock.patch.object(up, "_restricted_target", return_value=None), \
+                    _lock(running), \
+                    mock.patch.object(up.socket, "gethostbyname_ex",
+                                      return_value=("intact_tusd", [], ["172.18.0.20"])):
+                try:
+                    return str(up.handle_tus_hook())
+                except Exception as e:                    # noqa: BLE001 -- later steps are not this test's
+                    return str(e)
+        self.assertIn("being upgraded", pre_create({"run_id": "upgrade_1", "name": "", "progress": 5}))
+        self.assertNotIn("being upgraded", pre_create(None))
 
 
 if __name__ == "__main__":

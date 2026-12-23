@@ -13,6 +13,7 @@ from typing import Optional
 from services import auth_service, upgrade_launcher
 from services.storage import workflow_store
 
+MESSAGE = 'Intact is being upgraded. Nothing can be changed until it finishes.'
 _HELPER_TTL = 5
 _helper_seen = {}      # container -> (checked at, alive)
 

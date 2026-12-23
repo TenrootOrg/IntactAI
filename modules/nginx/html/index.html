@@ -779,6 +779,10 @@
                             <span :class="$store.workflows.getLogColor(log.level) + ' flex-1'" x-html="$store.workflows.formatLogMessage(log.message)"></span>
                         </div>
                     </template>
+                    <!-- After the last line, where auto-scroll keeps it in view. -->
+                    <template x-if="$store.upgradeLock.state === 'locked' && $store.workflows.currentRunId === $store.upgradeLock.runId">
+                        <p class="text-yellow-400 py-1">Intact is locked until the upgrade finishes.</p>
+                    </template>
                 </div>
             </div>
 

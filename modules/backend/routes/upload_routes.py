@@ -500,6 +500,15 @@ def _process_hook(data):
                 return jsonify({"RejectUpload": True, "HTTPResponse": {
                     "StatusCode": 401, "Body": json.dumps({"error": "Sign in to upload"})}}), 200
 
+            # tusd's hook is outside the upgrade lock (app.py: an upload already on its way
+            # must be able to end), so a new one is refused here: its import would start
+            # over modules being replaced. 403, not 423: tus-js-client retries a 423.
+            from services import upgrade_lock
+            if upgrade_lock.current():
+                print("[TUS HOOK] Rejected: an upgrade is being applied", flush=True)
+                return jsonify({"RejectUpload": True, "HTTPResponse": {
+                    "StatusCode": 403, "Body": json.dumps({"error": upgrade_lock.MESSAGE})}}), 200
+
             # The case and org ride in metadata the browser chose: a restricted
             # case the uploader is not on the list of is refused like a missing one.
             hidden = _restricted_target(event_data, metadata)

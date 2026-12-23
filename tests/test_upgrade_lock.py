@@ -99,6 +99,8 @@ class UpgradeLock(unittest.TestCase):
         # Same z-index as the log viewer, so it must come first or it covers the log.
         self.assertLess(page.index('id="upgrade-lock"'), page.index('id="workflow-logs-container"'))
         self.assertTrue(re.search(r'id="upgrade-lock"[^>]*x-show', page))
+        log = page[page.index('id="workflow-logs-container"'):]
+        self.assertIn('Intact is locked until the upgrade finishes.', log)
 
 
 if __name__ == "__main__":

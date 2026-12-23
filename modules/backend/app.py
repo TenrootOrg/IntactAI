@@ -246,8 +246,7 @@ def _case_access_gate():
 def _upgrade_lock_gate():
     from services import upgrade_lock
     if upgrade_lock.refuses(request.path, request.method, request.remote_addr, request.endpoint):
-        message = 'Intact is being upgraded. Nothing can be changed until it finishes.'
-        return jsonify({'success': False, 'error': message, 'code': 'upgrade_running'}), 423
+        return jsonify({'success': False, 'error': upgrade_lock.MESSAGE, 'code': 'upgrade_running'}), 423
 
 
 # Velociraptor organization: always a CASE's org -- nothing else picks one. The
