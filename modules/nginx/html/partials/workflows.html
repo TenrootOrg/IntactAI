@@ -93,9 +93,10 @@
                                             </template>
                                         </td>
                                         <td class="px-4 py-4">
-                                            <div class="flex items-center gap-3">
+                                            <!-- A failed run used to read "FAILED ... 100%": the number is only how far it got. -->
+                                            <div class="flex items-center gap-3" x-show="!['cancelled', 'failed'].includes(run.status)">
                                                 <div class="flex-1 bg-gray-700 rounded-full h-2 overflow-hidden">
-                                                    <div class="h-full transition-all" :class="['cancelled', 'failed'].includes(run.status) ? 'bg-gray-500' : 'bg-blue-500'" :style="'width: ' + (run.progress || 0) + '%'"></div>
+                                                    <div class="bg-blue-500 h-full transition-all" :style="'width: ' + (run.progress || 0) + '%'"></div>
                                                 </div>
                                                 <span class="text-xs text-gray-400 w-12 text-right" x-text="(run.progress || 0) + '%'"></span>
                                             </div>

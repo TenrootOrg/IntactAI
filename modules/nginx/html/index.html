@@ -679,7 +679,7 @@
     <script src="js/components/api-tokens.js?v=3"></script>
     <script src="js/components/security-panel.js?v=8"></script>
     <script src="js/components/upgrade-lock.js?v=1"></script>
-    <script src="js/bootstrap/partial-loader.js?v=416"></script>
+    <script src="js/bootstrap/partial-loader.js?v=417"></script>
 
     <!-- Locked while an upgrade is being applied (js/components/upgrade-lock.js). Before the
          log viewer: same z-index, so the upgrade's log opens on top of it. -->
@@ -722,7 +722,7 @@
                         :title="$store.workflows.selectedRun?.name || 'Workflow Logs'"
                         x-text="$store.workflows.selectedRun?.name || 'Workflow Logs'"></h3>
                     <p class="text-gray-400 text-sm mt-1"
-                       x-text="($store.workflows.selectedRun?.type || 'unknown').toUpperCase() + ' | ' + ($store.workflows.selectedRun?.status || 'unknown').toUpperCase() + ' | ' + ($store.workflows.selectedRun?.is_system_log ? 'live — last ' + ($store.workflows.selectedRun?.logs || []).length + ' lines' : ($store.workflows.selectedRun?.progress || 0) + '% Complete')"></p>
+                       x-text="($store.workflows.selectedRun?.type || 'unknown').toUpperCase() + ' | ' + ($store.workflows.selectedRun?.status || 'unknown').toUpperCase() + (['cancelled', 'failed'].includes($store.workflows.selectedRun?.status) ? '' : ' | ' + ($store.workflows.selectedRun?.is_system_log ? 'live — last ' + ($store.workflows.selectedRun?.logs || []).length + ' lines' : ($store.workflows.selectedRun?.progress || 0) + '% Complete'))"></p>
                 </div>
                 <div class="flex items-center gap-4 flex-shrink-0">
                     <button @click="$store.workflows.toggleAutoScroll()"
