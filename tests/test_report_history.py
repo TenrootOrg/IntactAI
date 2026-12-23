@@ -143,9 +143,9 @@ class Page(unittest.TestCase):
         # ONE Export button, then the format (three download buttons before)
         menu = re.search(r'<details class="expmenu">.*?</details>', src, re.S).group(0)
         self.assertIn(">⬇ Export</summary>", menu)
-        for path, label in (("/report/download/pdf", "PDF"), ("/report/download/html", "HTML"), ("/report/download", "Markdown")):
+        for path, label in (("/report/download/html", "HTML"), ("/report/download", "Markdown")):
             self.assertIn("${dl('%s','%s')}" % (path, label), menu)
-        self.assertEqual(src.count("dl('/report/download/pdf'"), 1)        # nowhere else on the row
+        self.assertNotIn("PDF')}", src)                                    # the PDF export is gone (2026-12-23)
         self.assertNotIn("⬇ Markdown", src)
         # The live "is the AI reachable?" check answers seconds after the tab opens.
         # It redrew the WHOLE tab, closing an Export menu opened meanwhile, so the
@@ -178,7 +178,7 @@ console.log(JSON.stringify([reportHistoryHtml({case_id:'c1', report_history:H}, 
         self.assertIn("<span>2026-09-30 10:12 UTC</span>", out[0])        # when it was written
         # each kept report: one Export button, then the format (three bare links before)
         self.assertIn('<details class="expmenu expright"><summary class="dlbtn"', out[0])
-        for f, l in (("pdf", "PDF"), ("html", "HTML"), ("md", "Markdown")):
+        for f, l in (("html", "HTML"), ("md", "Markdown")):
             self.assertIn('/reports/0123456789ab/download?fmt=%s" target="_blank">%s</a>' % (f, l), out[0])
         self.assertNotIn(">MD</a>", out[0])
         self.assertIn(">Final</span>", out[0])                            # an old stage report keeps it

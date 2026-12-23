@@ -215,7 +215,7 @@
                                      v
                         +------------------------+
                         | FORENSICS REPORT       |
-                        | (download as PDF/MD)   |
+                        | (download as HTML/MD)  |
                         +------------------------+
 
 

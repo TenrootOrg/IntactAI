@@ -21,9 +21,8 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install Docker CLI, compose plugin, and Pango/Cairo system libraries
-# (the latter are required by WeasyPrint for engagement-report PDF
-# rendering — the customer-facing IR deliverable).
+# Install Docker CLI, compose plugin, and the font the evidence pictures are
+# drawn with (services/fusion/evidence_image.py).
 # Pinned docker-compose release + its published checksum. Kept together so a
 # version bump that forgets the hash fails the build loudly instead of silently
 # verifying the wrong artifact. From the official
@@ -39,8 +38,7 @@ ARG DOCKER_COMPOSE_SHA256=f3ba3bf1e4ab18e96c2d36526a075a02a78fb5f8e80d3e3ca9c5bf
 RUN apt-get -o Acquire::Retries=5 update && \
     apt-get -o Acquire::Retries=5 install -y \
         docker.io curl ca-certificates \
-        libpango-1.0-0 libpangoft2-1.0-0 libcairo2 libffi8 \
-        shared-mime-info fonts-dejavu && \
+        libffi8 fonts-dejavu && \
     mkdir -p /usr/local/lib/docker/cli-plugins && \
     curl -fSL --retry 5 --retry-delay 5 --retry-max-time 600 \
         --connect-timeout 30 --retry-connrefused \

@@ -168,7 +168,7 @@ def build_runner(ctx, cfg):
                   "guards",
                   "pipelines",
                   "hunt_linux", "memory_plumbing",
-                  "case_read", "case_report", "case_pdf", "case_mutations",
+                  "case_read", "case_report", "case_export", "case_mutations",
                   "concurrency",
                   "case_surfaces", "case_timeline_edit", "case_zoom",
                   "scheduler", "cloud_offline", "cloud_azure",

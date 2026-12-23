@@ -1,18 +1,13 @@
-"""Engagement Report PDF renderer.
+"""The branded HTML report.
 
-Markdown → styled HTML → PDF (via WeasyPrint). The markdown coming in
-is the same document the /download endpoint serves; this layer adds:
+Markdown → one styled, self-contained HTML file. The markdown coming in is the
+same document the /download endpoint serves; this layer adds the cover (logo,
+classification, version), severity colours, a table of contents and a print
+layout, so a browser's own "save as PDF" gives proper pages.
 
-  - Cover page with the Tenroot logo + classification + version
-  - Page header (engagement name + TLP marker) and footer (page N
-    of M, "Prepared by Intact.AI")
-  - Severity colour coding for Critical / High / Medium / Low badges
-  - Table of Contents linking to numbered sections
-  - Typography tuned for print (Inter / DejaVu fallback, line height,
-    page-break rules)
-
-The PDF is generated fresh on every download — markdown is the
-source of truth, PDF is a derived view.
+The PDF export (WeasyPrint) that named this file was removed on 2026-12-23. The
+name stays: fusion/store.py imports it, and any edit under services/fusion/
+makes the next fuse of every case a full, slow re-map.
 """
 from __future__ import annotations
 
@@ -68,14 +63,14 @@ def _transparent_bg(png_bytes: bytes) -> bytes:
         im.save(out, format="PNG")
         return out.getvalue()
     except Exception as e:  # noqa: BLE001 — never fail a report over the logo
-        print(f"[PDF] logo background not keyed out: {e}", flush=True)
+        print(f"[REPORT] logo background not keyed out: {e}", flush=True)
         return png_bytes
 
 
 def _logo_data_url() -> str:
-    """Return the logo as a base64 data URL so WeasyPrint embeds it
-    in the PDF without needing a file fetch. Falls back to an empty
-    string if the file is missing (PDF still renders, just without
+    """Return the logo as a base64 data URL so the report embeds it
+    in the report without needing a file fetch. Falls back to an empty
+    string if the file is missing (the report still renders, just without
     branding)."""
     try:
         with open(_LOGO_PATH, 'rb') as f:
@@ -86,12 +81,12 @@ def _logo_data_url() -> str:
         # changes, sniff the magic bytes.
         return f"data:image/png;base64,{b64}"
     except Exception as e:
-        print(f"[PDF] Could not embed logo: {e}", flush=True)
+        print(f"[REPORT] Could not embed logo: {e}", flush=True)
         return ''
 
 
 # Extract the cover-block metadata from the markdown so we can hoist
-# it into a styled PDF cover page rather than letting it render as
+# it into a styled cover page rather than letting it render as
 # inline content. The engagement assembler emits a specific structure
 # we can parse:
 #
@@ -118,7 +113,7 @@ _PRODUCT_RE = re.compile(r'^\*\*Intact\.AI version:\*\*\s+(?P<v>.+?)\s*$', re.MU
 
 def _extract_cover_meta(md: str) -> dict:
     """Pull title + TLP + version + generated-at + customer + severity
-    summary from the markdown cover so the PDF cover page can render
+    summary from the markdown cover so the cover page can render
     them in styled HTML instead of plain markdown."""
     out = {
         'name': 'Engagement Report',
@@ -187,7 +182,7 @@ def _strip_cover_from_md(md: str) -> str:
 
 def _wrap_findings_severity(html: str) -> str:
     """Inject CSS class hints onto severity lines inside Finding
-    blocks so the printed PDF can colour-code them. The assembler's
+    blocks so the report can colour-code them. The assembler's
     output looks like `- **Severity:** Critical`; we wrap that with
     `<span class="sev sev-critical">Critical</span>`."""
     pattern = re.compile(
@@ -218,7 +213,7 @@ def _mark_empty_theads(html: str) -> str:
 
 
 def _build_html(md_body: str, meta: dict, source_run_id: str, customer_logo: str = '') -> str:
-    """Compose the full HTML document the PDF renderer will see.
+    """Compose the full HTML document, laid out for print.
 
     The Tenroot logo always renders on the cover (this is OUR
     engagement-builder deliverable; customer-facing or not, the tool's
@@ -544,7 +539,7 @@ def _build_html(md_body: str, meta: dict, source_run_id: str, customer_logo: str
     }}
     /* The report's severity chips ([high] → HIGH) and its risk banner — the same
        marks the HTML export shows, in the application's severity colours, tinted
-       for white paper. Explicit colours, no var(): this sheet is WeasyPrint's too. */
+       for white paper. Explicit colours, no var(). */
     .rp-sev {{
         display: inline-block;
         font-family: "DejaVu Sans Mono", "Consolas", monospace;
@@ -603,7 +598,7 @@ def _build_html(md_body: str, meta: dict, source_run_id: str, customer_logo: str
     h3, h4 {{ page-break-after: avoid; }}
 
     /* Table of Contents — rendered by markdown.extensions.toc from
-       the [TOC] marker prepended in render_engagement_pdf. Sits on
+       the [TOC] marker prepended in render_engagement_html. Sits on
        its own page right after the cover so the reader can navigate
        a long IR deliverable. */
     h2.toc-heading {{
@@ -664,33 +659,6 @@ def _build_html(md_body: str, meta: dict, source_run_id: str, customer_logo: str
 </html>"""
 
 
-def _data_only_url_fetcher():
-    """Let the report embed data: URLs and fetch nothing else.
-
-    The renderer previously ran with ``base_url='/'``, so every relative or
-    absolute URL in the document resolved against the FILESYSTEM ROOT. Combined
-    with the markdown pipeline passing raw HTML through untouched, an
-    ``<img src="/etc/hostname">`` or an external ``src`` in report content would
-    be fetched and embedded — local file inclusion into a customer deliverable,
-    and an outbound request from the render host.
-
-    Escaping the content would have been the weaker fix: it has to be right
-    everywhere, forever, against LLM-generated narrative built over attacker-
-    influenced forensic artifacts. Refusing to fetch is one rule, and it holds
-    whatever the markdown contains.
-
-    Nothing legitimate is lost. The only resources these reports reference are
-    the Tenroot logo (``_logo_data_url()``) and the customer logo, both data
-    URLs. WeasyPrint runs no JavaScript, so with fetching locked the residual
-    risk of raw-HTML passthrough is layout and content spoofing — not
-    execution, exfiltration or SSRF.
-
-    WeasyPrint logs a refusal and renders the report WITHOUT that resource.
-    """
-    from weasyprint.urls import URLFetcher
-    return URLFetcher(allowed_protocols=('data',))
-
-
 def _html_escape(s) -> str:
     """Minimal HTML escape for text inserted into CSS / attributes /
     inline strings."""
@@ -726,8 +694,9 @@ def _customer_wording(md: str) -> str:
 
 
 def render_engagement_html(markdown_text: str, run_id: str, logo_b64: str = '') -> str:
-    """The same branded document as the PDF, as one self-contained HTML file —
-    pictures and logos embedded (data: URLs), opens offline in any browser."""
+    """The branded report as one self-contained HTML file — pictures and logos
+    embedded (data: URLs), opens offline in any browser. `logo_b64` is the
+    customer's logo, shown beside the Tenroot one on the cover."""
     meta = _extract_cover_meta(markdown_text)
     markdown_text = _customer_wording(markdown_text)
     body = "## Table of Contents {.toc-heading}\n\n[TOC]\n\n" + _strip_cover_from_md(markdown_text)
@@ -741,12 +710,10 @@ def render_engagement_html(markdown_text: str, run_id: str, logo_b64: str = '') 
 # narrow white column with a grey box of links on top ("the html export is very
 # ugly"). This lays the same document out to READ, in the application's own dark
 # theme: a contents rail that follows the reader, a reading column, numbered
-# sections. The severity chips and the risk banner are shared with the PDF
-# (_report_marks), which carries the same colours on white pages. Self-contained and offline: system fonts only, no web requests,
+# sections. Self-contained and offline: system fonts only, no web requests,
 # a few lines of inline script (contents highlight + reading progress), and it
 # degrades to a plain readable page without script. Everything visual is inside
-# `@media screen`, so printing from the browser still gets the print layout, and
-# the PDF path never sees any of this.
+# `@media screen`, so printing from the browser still gets the print layout.
 # ---------------------------------------------------------------------------
 _TOC_BLOCK = re.compile(r'<h\d[^>]*class="toc-heading"[^>]*>.*?</h\d>\s*(<div class="toc">.*?</div>)', re.S)
 _SEV_TAG = re.compile(r'<strong>\[(critical|high|medium|low|informational)\]</strong>', re.I)
@@ -754,8 +721,7 @@ _RISK_P = re.compile(r'<p><strong>Risk:\s*(CRITICAL|HIGH|MEDIUM|LOW)</strong>', 
 
 
 def _report_marks(body_html: str) -> str:
-    """Severity as a chip and the risk line as a banner — in the PDF and the HTML
-    alike, so the two exports share one design. `[high]` → a `HIGH` chip;
+    """Severity as a chip and the risk line as a banner. `[high]` → a `HIGH` chip;
     `Risk: CRITICAL — …` → a paragraph the stylesheet draws as a banner."""
     body_html = _SEV_TAG.sub(
         lambda x: f'<span class="rp-sev rp-{x.group(1).lower()}">{x.group(1).lower()}</span>', body_html)
@@ -1007,79 +973,3 @@ _SCREEN_CSS = """<style>
   }
 }
 </style>"""
-
-
-# The PDF in the HTML export's design: the application's dark theme on every page,
-# not only the cover ("make it look as good as the html"). The shared stylesheet in
-# _build_html stays print-on-white for the HTML's own print view; this layer is added
-# to the PDF only, after it, so the same selectors win. Explicit colours, no var():
-# the values are the app theme (cases.html :root) that _SCREEN_CSS uses.
-_PDF_DARK_CSS = """
-@page { background: #0d1117;
-        @top-left { color: #8b949e; } @bottom-center { color: #8b949e; } @bottom-left { color: #6e7681; } }
-html, body { background: #0d1117; color: #c9d1d9; }
-p, li, td { color: #c9d1d9; }
-strong { color: #e6edf3; }
-a { color: #58a6ff; }
-li::marker { color: #e0556e; }
-li li::marker { color: #6e7681; }
-h2 { color: #e6edf3; border-bottom: 1px solid #2a323c; }
-h3 { color: #e6edf3; border-top: 1px solid #2a323c; padding-top: 4mm; margin-top: 10mm; }
-h2 + h3 { border-top: none; padding-top: 0; }
-h2 ~ h3::before { display: block; margin: 0 0 1.6mm 0; letter-spacing: 0.14em; }
-h4 { color: #e6edf3; }
-h5, h6 { color: #8b949e; }
-code { background: #16202c; color: #9ecbff; }
-pre { background: #0d1117; border: 1px solid #2a323c; border-radius: 4px; }
-pre code { background: none; color: #e6edf3; }
-blockquote { border-left: 3px solid #58a6ff; background: #1c232c; color: #8b949e; font-style: normal;
-             padding: 2.5mm 4mm; margin: 0 0 4mm 0; }
-blockquote p { color: #8b949e; }
-hr { border-top: 1px solid #2a323c; }
-table { border: 1px solid #2a323c; }
-th { background: #1c232c; color: #8b949e; border-bottom: 1px solid #2a323c; }
-td { border-bottom: 1px solid #2a323c; background: #161b22; }
-tr:nth-child(even) td { background: #131920; }
-td:first-child { color: #e6edf3; font-weight: 600; }
-.rp-sev { color: #8b949e; background: #1c232c; border-color: #2a323c; }
-.rp-sev.rp-critical { color: #f85149; background: #35191b; border-color: #5c2b2b; }
-.rp-sev.rp-high     { color: #db6d28; background: #33210f; border-color: #5a3820; }
-.rp-sev.rp-medium   { color: #d29922; background: #2e260f; border-color: #54431a; }
-.rp-sev.rp-low      { color: #3fb950; background: #122a19; border-color: #1f4d2b; }
-p.rp-risk { background: #1c232c; color: #e6edf3; }
-p.rp-risk strong { color: #e0556e; }
-p.rp-risk.rp-critical strong { color: #f85149; } p.rp-risk.rp-high strong { color: #db6d28; }
-p.rp-risk.rp-medium strong { color: #d29922; } p.rp-risk.rp-low strong { color: #3fb950; }
-h3 + ul { background: #161b22; border-left: 3px solid #e0556e; }
-h2.toc-heading { color: #e6edf3; }
-.toc a { color: #c9d1d9; }
-.toc > ul > li > a { color: #e6edf3; font-weight: 600; }
-img[alt] { border: 1px solid #2a323c; }
-"""
-
-
-def render_engagement_pdf(markdown_text: str, run_id: str, logo_b64: str = '') -> bytes:
-    """Public entry point. Takes the engagement-report markdown and
-    returns the PDF as bytes ready to ship in an HTTP response.
-
-    `logo_b64`, when set, is a `data:image/...;base64,...` URL for the
-    operator-uploaded CUSTOMER logo. It's rendered alongside (not in
-    place of) the embedded Tenroot logo on the cover page — co-branded
-    look. Empty string = Tenroot logo only."""
-    from weasyprint import HTML  # heavy import — defer
-    meta = _extract_cover_meta(markdown_text)
-    markdown_text = _customer_wording(markdown_text)
-    body = _strip_cover_from_md(markdown_text)
-    # Inject a clickable Table of Contents right after the cover page.
-    # The markdown.extensions.toc extension expands the `[TOC]` marker
-    # in-place at render time, producing an HTML <div class="toc">…</div>
-    # with anchor links to every H2/H3 in the document. Wrap it in a
-    # heading + CSS class so the cover stylesheet can lay it out as a
-    # distinct page rather than running into the first section.
-    body = "## Table of Contents {.toc-heading}\n\n[TOC]\n\n" + body
-    html = _build_html(body, meta, run_id, customer_logo=logo_b64)
-    html = html.replace("</head>", "<style>" + _PDF_DARK_CSS + "</style>\n</head>", 1)
-    buf = io.BytesIO()
-    HTML(string=html, base_url=None,
-         url_fetcher=_data_only_url_fetcher()).write_pdf(buf)
-    return buf.getvalue()

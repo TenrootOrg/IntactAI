@@ -1977,7 +1977,7 @@ function evAttachFiles(fid, files){
 }
 // Report history (plan step 9): the SELECTED scope's kept reports (each scope has
 // its own; the server sends only that scope's); view one in place of the current
-// report, download it (MD / PDF / HTML) or delete it.
+// report, download it (HTML / MD) or delete it.
 // No timeframe per row: every row shares the scope's (a different timeframe is
 // a different scope with its own history), so only when it was written varies.
 // The current report is always the newest. Reports kept while stages / types
@@ -2012,7 +2012,7 @@ function reportHistoryHtml(info, viewing){
       ${_reportKindBadge(x.kind==='ai'?'ai':'offline')}${i===0?'<span style="color:var(--muted)">current</span>':''}
       <span style="margin-left:auto;display:flex;gap:10px">${viewing&&viewing.id===x.id?'<b style="color:var(--acc)">● Viewing</b>':`<button class="dlbtn" style="padding:3px 12px;font-size:12px;border-color:var(--acc);color:var(--acc)" onclick="rpView('${cid}','${esc(x.id)}')">View</button>`}
         <details class="expmenu expright"><summary class="dlbtn" style="padding:3px 12px" title="Download this kept report">⬇ Export</summary>
-          <div class="expitems" onclick="this.parentElement.open=false">${dl(x,'pdf','PDF')}${dl(x,'html','HTML')}${dl(x,'md','Markdown')}</div></details>
+          <div class="expitems" onclick="this.parentElement.open=false">${dl(x,'html','HTML')}${dl(x,'md','Markdown')}</div></details>
         <span style="color:var(--muted);cursor:pointer" title="Delete this kept report" onclick="rpDelete('${cid}','${esc(x.id)}')">✕</span></span></div>`).join('');
   const isCur=!!(viewing&&H[0]&&H[0].id===viewing.id);
   const banner=viewing?`<div class="agnote">Viewing the ${_rpLab(viewing)?`<b>${esc(_rpLab(viewing))}</b> `:''}report of ${esc(String(viewing.at||'').replace('T',' ').slice(0,16))} UTC — ${isCur?'the current report':'not the current one'}. <span class="elink" onclick="rpBack()">${isCur?'Close':'Back to the current report'}</span></div>`:'';
@@ -2048,7 +2048,7 @@ function renderReport(info){
   // The report's own tail already told the story above; showing it again as a
   // raw markdown footnote would just repeat it in a smaller, unstyled font.
   const mdBody = md.replace(/\n\n---\n_(?:Deterministic report — [\s\S]*?|Narrative by live LLM[\s\S]*?)_\n\s*$/, '')
-    // evidence pictures: shown from the appliance (the PDF / HTML embed them). One
+    // evidence pictures: shown from the appliance (the HTML export embeds them). One
     // deleted since the report was written is named, not requested -- a broken image
     // and a "no such file" line in the case Log on every view. Same wording as the
     // exports (case_files.resolve_pictures).
@@ -2057,9 +2057,9 @@ function renderReport(info){
   $('#tabc').innerHTML=`<div id="reportstatus">${reportStatusHtml(info)}</div><div class="row" style="gap:8px;margin-bottom:10px;align-items:center">
     <span id="regenslot">${regenButtonHtml(info)}</span>
     ${md.trim()?`<details class="expmenu"><summary class="dlbtn" title="Download this report">⬇ Export</summary>
-      <div class="expitems" onclick="this.parentElement.open=false">${dl('/report/download/pdf','PDF')}${dl('/report/download/html','HTML')}${dl('/report/download','Markdown')}</div></details>`
+      <div class="expitems" onclick="this.parentElement.open=false">${dl('/report/download/html','HTML')}${dl('/report/download','Markdown')}</div></details>`
       :'<button class="dlbtn" disabled title="No report yet">⬇ Export</button>'}
-    <label style="font-size:12px;white-space:nowrap" title="On: the report gets an Evidence section with every item and its pictures (also in the PDF and HTML). The report does not send attached pictures to AI. Chat image review is optional. Regenerate the report after changing it."><input type="checkbox" style="width:auto" ${info.include_evidence?'checked':''} onchange="evToggleInclude('${esc(id)}',this.checked)"/> Include evidence in the report</label>
+    <label style="font-size:12px;white-space:nowrap" title="On: the report gets an Evidence section with every item and its pictures (also in the HTML). The report does not send attached pictures to AI. Chat image review is optional. Regenerate the report after changing it."><input type="checkbox" style="width:auto" ${info.include_evidence?'checked':''} onchange="evToggleInclude('${esc(id)}',this.checked)"/> Include evidence in the report</label>
     <span style="color:var(--muted);font-size:11px;margin-left:auto">auto-generated on first scan · regenerate to apply Timeline changes</span>
   </div>${reportHistoryHtml(info, viewing)}<div id="zoomcards">${viewing?'':(_zoomHtml.id===id?_zoomHtml.html:'')}</div>${(_reportKind(md)||_reportModeBadge(md))?`<div style="margin:0 0 6px;display:flex;gap:6px">${_reportModeBadge(md)}${_reportKindBadge(_reportKind(md))}</div>`:''}<div class="md">${md.trim()?mdToHtml(mdBody):`<div class="empty">No report yet. ${_caseHasData(info)?'Click <b>Regenerate report</b> to write one.':'Collect from hosts, or add data on the External data tab: the report is written once it is fused.'}</div>`}</div>`;
   clampEvidence($('#tabc'));

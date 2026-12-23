@@ -92,7 +92,7 @@ class ThePhaseGraphMustResolve(unittest.TestCase):
 
     def test_every_new_phase_registered(self):
         for expected in ("hunt_linux", "memory_plumbing", "case_read",
-                         "case_report", "case_pdf", "case_mutations",
+                         "case_report", "case_export", "case_mutations",
                          "purge_scan", "purge_run"):
             self.assertIn(expected, self.names)
 

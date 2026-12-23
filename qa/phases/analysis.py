@@ -198,43 +198,21 @@ def register(runner, cfg):
         return detail
 
     # ------------------------------------------------------------------ 3 --
-    @runner.phase("case_pdf", "Download the branded PDF and prove it rendered",
+    @runner.phase("case_export", "Download the branded report and prove it rendered",
                   needs=("case_report",))
-    def case_pdf(ctx):
+    def case_export(ctx):
         c, cid = ctx.get("client"), _case(ctx)
         if not cid:
             return {}
         detail = {"case_id": cid}
-        blob = c.raw(f"/api/cases/{cid}/report/download/pdf")
-        detail["bytes"] = len(blob)
-
-        ctx.check("the download is a PDF", blob[:5] == b"%PDF-",
-                  expected="%PDF- header", actual=repr(blob[:12]),
+        page = c.raw(f"/api/cases/{cid}/report/download/html")
+        detail["bytes"] = len(page)
+        ctx.check("the download is the branded report", b'class="cover"' in page,
+                  expected="the report's cover", actual=repr(page[:60]),
                   note="an HTML error page also arrives with status 200")
-        ctx.check("the PDF has real content", len(blob) > 20000,
-                  expected=">20 KB", actual=f"{len(blob) // 1024} KB",
-                  note="a cover page alone is a few KB; a report over a fused "
-                       "graph is tens of KB or more")
-        # PAGE COUNT IS NOT A STRING SEARCH. WeasyPrint writes object streams,
-        # so "/Type /Page" does not appear as literal bytes and this counted 0 on
-        # a perfectly good 20-page PDF. The honest cheap signal is the /Count in
-        # the page tree; fall back to size when even that is compressed away.
-        import re as _re
-        counts = [int(m) for m in _re.findall(rb"/Count\s+(\d+)", blob)]
-        pages = max(counts) if counts else None
-        detail["pages"] = pages
-        if pages is not None:
-            ctx.check("the PDF is more than a cover", pages > 1,
-                      expected=">1 page", actual=pages,
-                      note="the cover is its own page; a one-page PDF means the "
-                           "body never rendered")
-        else:
-            ctx.check("the PDF page count is readable", True,
-                      actual="SKIPPED: the page tree is inside a compressed "
-                             "object stream",
-                      note="size and the %PDF header above still assert it "
-                           "rendered; counting pages would need a PDF parser "
-                           "this harness deliberately does not carry")
+        ctx.check("the report has real content", len(page) > 40000,
+                  expected=">40 KB", actual=f"{len(page) // 1024} KB",
+                  note="the style sheet and the cover alone are about 30 KB")
 
         md = c.raw(f"/api/cases/{cid}/report/download")
         detail["md_bytes"] = len(md)

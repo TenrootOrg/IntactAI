@@ -18,11 +18,12 @@ cryptography==50.0.2
 APScheduler==3.11.2
 SQLAlchemy==2.0.46
 
-# Engagement Report PDF rendering — markdown → styled HTML → PDF
-# via Cairo/Pango (system libs installed in the Dockerfile).
-weasyprint==70.0
+# The HTML report: markdown → styled HTML (services/engagement/pdf.py).
 markdown==3.11.4
 pymdown-extensions==14.0.1
+# The report logo and the evidence pictures. Came with WeasyPrint until the PDF
+# export was removed (2026-12-23), so nothing listed it.
+Pillow==13.0.0
 
 # Directory sign-in over LDAPS (services/directory_auth.py). Pure Python; its
 # pyasn1 is already in the image. Imported lazily: without it the backend

@@ -47,7 +47,6 @@ LABELS = {
     "security.get_default_passwords": "Default tool passwords viewed",
     "case.report_download": "Report downloaded",
     "case.report_download_html": "Report downloaded (HTML)",
-    "case.report_download_pdf": "Report downloaded (PDF)",
     "case.kept_report_download": "Earlier report downloaded",
     "case.download_case_bundle": "Case export downloaded",
     "case.finding_evidence": "Finding evidence viewed",

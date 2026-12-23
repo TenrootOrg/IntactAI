@@ -30,7 +30,7 @@ Every payload and status here was probed against a live backend first.
 
 from lib import probe
 
-# The logo is interpolated into an <img src> in the generated PDF. Each of these
+# The logo is interpolated into an <img src> in the HTML report. Each of these
 # was storable before the guard; the renderer then fetched it.
 _BAD_LOGOS = (
     ("a local file URL", "file:///etc/passwd"),
@@ -111,7 +111,7 @@ def register(runner, cfg):
 
             # ------------------------------------------------------ 1 ----
             # THE ONE WITH A REAL EXPLOIT PATH. Unvalidated, the value was
-            # stored and then fetched by the PDF renderer.
+            # stored and then fetched when the report is opened.
             for label, value in _BAD_LOGOS:
                 code = _status(c, "POST", f"{base}/branding",
                                {"customer_logo_b64": value})
@@ -119,7 +119,7 @@ def register(runner, cfg):
                 ctx.check(f"a report logo that is {label} is refused",
                           code == 400, expected=400, actual=code,
                           note="the logo is interpolated into an <img src> in "
-                               "the generated PDF; a non-data URL here was "
+                               "the HTML report; a non-data URL here was "
                                "stored and then fetched when the report "
                                "rendered — server-side request forgery through "
                                "a branding field")

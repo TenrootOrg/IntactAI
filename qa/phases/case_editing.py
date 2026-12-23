@@ -230,7 +230,7 @@ def register(runner, cfg):
         known = {s.get("id") for s in before.get("scopes") or []}
 
         # Everything below runs under a `finally` that selects the old scope
-        # again, because case_pdf, purge_scan and the run report read this case
+        # again, because case_export, purge_scan and the run report read this case
         # afterwards. A scope that existed before (same window) is kept.
         try:
             return _zoom_body(ctx, c, base, targets, detail)

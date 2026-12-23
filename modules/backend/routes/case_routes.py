@@ -2237,13 +2237,11 @@ def set_branding(case_id):
         return jsonify({"error": "case not found"}), 404
     b = request.get_json(silent=True) or {}
 
-    # The logo is interpolated into an <img src> in the generated PDF, so it
+    # The logo is interpolated into an <img src> in the HTML report, so it
     # has to be an EMBEDDED image and nothing else. Unvalidated, a value like
-    # "file:///etc/passwd" or an internal http:// URL was stored and then
-    # fetched by the renderer. The renderer refuses non-data URLs now
-    # (services/engagement/pdf.py:_data_only_url_fetcher); this stops the bad
-    # value being persisted in the first place, so the operator finds out when
-    # they set it rather than when a report fails months later.
+    # "file:///etc/passwd" or an internal http:// URL was stored, and whoever
+    # opens the report would fetch it. This check is the only thing stopping
+    # that, and the operator finds out when they set the logo.
     logo = b.get("customer_logo_b64")
     if logo is not None and str(logo).strip():
         err = _validate_logo_data_url(str(logo).strip())
@@ -2362,13 +2360,15 @@ def kept_report(case_id, rid):
 
 @case_bp.route("/api/cases/<case_id>/reports/<rid>/download", methods=["GET"])
 def kept_report_download(case_id, rid):
-    """?fmt=md | pdf | html — a report from the history, like the current one's downloads."""
+    """?fmt=html | md — a report from the history, like the current one's downloads."""
     d = store.get_case(case_id)
     item = next((x for x in _report_history.history(d or {}) if x["id"] == rid), None)
     md = _report_history.read(case_id, rid) if item else None
     if not md:
         return jsonify({"error": "no such report"}), 404
-    fmt = request.args.get("fmt", "pdf")
+    fmt = request.args.get("fmt", "html")
+    if fmt not in ("html", "md"):
+        return jsonify({"error": "fmt must be html or md"}), 400
     # "IntactAI Incident Report - <case> - 2026-09-29 1012": WHEN it was written,
     # not today's date (and the old stage / type, for a report kept from then)
     lab = "" if item["label"] == "Report" else f" - {item['label']}"
@@ -2378,17 +2378,9 @@ def kept_report_download(case_id, rid):
         return Response(store.engagement_markdown(case_id, body=md), mimetype="text/markdown",
                         headers={"Content-Disposition": f'attachment; filename="{base}.md"'})
     body = store.engagement_markdown(case_id, pictures="embed", body=md)
-    if fmt == "html":
-        from services.engagement.pdf import render_engagement_html
-        return Response(render_engagement_html(body, case_id, logo_b64=d.get("customer_logo_b64") or ""),
-                        mimetype="text/html", headers={"Content-Disposition": f'attachment; filename="{base}.html"'})
-    try:
-        from services.engagement.pdf import render_engagement_pdf
-        pdf = render_engagement_pdf(body, case_id, logo_b64=d.get("customer_logo_b64") or "")
-    except Exception as e:                                     # noqa: BLE001
-        return jsonify({"error": f"pdf render failed: {e}"}), 503
-    return Response(pdf, mimetype="application/pdf",
-                    headers={"Content-Disposition": f'attachment; filename="{base}.pdf"'})
+    from services.engagement.pdf import render_engagement_html
+    return Response(render_engagement_html(body, case_id, logo_b64=d.get("customer_logo_b64") or ""),
+                    mimetype="text/html", headers={"Content-Disposition": f'attachment; filename="{base}.html"'})
 
 
 @case_bp.route("/api/cases/<case_id>/reports/<rid>", methods=["DELETE"])
@@ -2397,23 +2389,6 @@ def delete_kept_report(case_id, rid):
         return jsonify({"error": "case not found"}), 404
     res = _report_history.delete(case_id, rid)
     return jsonify(res), (404 if res.get("error") else 200)
-
-
-@case_bp.route("/api/cases/<case_id>/report/download/pdf", methods=["GET"])
-def report_download_pdf(case_id):
-    """Branded engagement-grade PDF (reuses the engagement WeasyPrint renderer)."""
-    d = store.get_case(case_id)
-    if not d:
-        return jsonify({"error": "case not found"}), 404
-    try:
-        from services.engagement.pdf import render_engagement_pdf
-        md = store.engagement_markdown(case_id, pictures="embed")
-        pdf = render_engagement_pdf(md, case_id, logo_b64=d.get("customer_logo_b64") or "")
-    except Exception as e:
-        return jsonify({"error": f"pdf render failed: {e}"}), 503
-    return Response(pdf, mimetype="application/pdf",
-                    headers={"Content-Disposition":
-                             f'attachment; filename="{_report_filename(d, "pdf")}"'})
 
 
 @case_bp.route("/api/cases/<case_id>/graph", methods=["GET"])

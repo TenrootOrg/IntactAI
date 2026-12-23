@@ -3,7 +3,7 @@
 "The html export is very ugly": the export was the PDF's print layout with a thin
 screen stylesheet on top. It is now re-shaped for reading -- a contents rail, a
 reading column, severity chips, a risk banner -- while staying one self-contained
-file that opens offline, and without touching the PDF.
+file that opens offline. Printing still gets the paper layout.
 
 pdf.py needs `markdown`, which the host has not got, so the layout code is lifted
 out of the module and run on a document shaped like the real one.
@@ -17,11 +17,11 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = open(os.path.join(ROOT, "modules/backend/services/engagement/pdf.py"), encoding="utf-8").read()
-BLOCK = SRC[SRC.index("_TOC_BLOCK = re.compile"):SRC.index("def render_engagement_pdf(")]
+BLOCK = SRC[SRC.index("_TOC_BLOCK = re.compile"):len(SRC)]
 NS = {"re": re}
 exec(BLOCK, NS)
 layout, marks, CSS, JS = NS["_screen_layout"], NS["_report_marks"], NS["_SCREEN_CSS"], NS["_SCREEN_JS"]
-BASE_CSS = SRC[SRC.index('    css = f"""'):SRC.index('    return f"""<!doctype html>')]       # the PDF's (print) sheet
+BASE_CSS = SRC[SRC.index('    css = f"""'):SRC.index('    return f"""<!doctype html>')]       # the print sheet
 
 DOC = """<!doctype html>
 <html lang="en">
@@ -113,7 +113,7 @@ class ScreenLayout(unittest.TestCase):
         self.assertIn('--sans: system-ui, "Segoe UI", Roboto', CSS)   # and its font
         self.assertIn("color-scheme: dark", CSS)
 
-    def test_the_pdf_shares_the_design_on_white_pages(self):
+    def test_the_print_view_shares_the_design_on_white_pages(self):
         # "check the md and pdf to see they have the same design": the PDF had a
         # sky-blue accent, blue headings, [high] as text and no risk banner.
         for want in (".rp-sev.rp-critical", "p.rp-risk", "h2 ~ h3::before", "#e0556e", "#0d1117", "#161b22"):
@@ -121,16 +121,8 @@ class ScreenLayout(unittest.TestCase):
         for gone in ("#38bdf8", "#1e3a8a"):
             self.assertNotIn(gone, SRC, gone)
         chips = BASE_CSS[BASE_CSS.index(".rp-sev {{"):BASE_CSS.index(".sev-critical")]
-        self.assertNotIn("var(", chips)                               # WeasyPrint draws this sheet
+        self.assertNotIn("var(", chips)                               # plain colours print everywhere
         self.assertNotIn("background: #0d1117", BASE_CSS.split("/* Body */")[1])   # pages stay white: printable
-
-    def test_the_pdf_never_gets_the_screen_layout(self):
-        pdf = SRC[SRC.index("def render_engagement_pdf("):]
-        pdf = pdf[:pdf.index("\ndef ", 10)] if "\ndef " in pdf[10:] else pdf
-        self.assertNotIn("_screen_layout", pdf)
-        self.assertNotIn("_SCREEN_CSS", pdf)
-        html_fn = SRC[SRC.index("def render_engagement_html("):SRC.index("_TOC_BLOCK = re.compile")]
-        self.assertIn("return _screen_layout(html)", html_fn)
 
     @unittest.skipIf(shutil.which("node") is None, "node is not installed")
     def test_the_inline_script_parses(self):

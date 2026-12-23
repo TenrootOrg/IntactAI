@@ -41,7 +41,7 @@ REQUIRED_ALWAYS = (
     "memory_plumbing",  # the memory module's only coverage
     "case_read",        # the Case Analysis surface an analyst opens
     "case_report",      # the DETERMINISTIC report assembles
-    "case_pdf",         # the branded deliverable renders
+    "case_export",      # the branded deliverable renders
     "case_mutations",   # triage actually persists
     "concurrency",      # a second fuse is refused, and costs no report
     "case_surfaces",    # the per-click drill-downs resolve

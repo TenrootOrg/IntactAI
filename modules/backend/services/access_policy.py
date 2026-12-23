@@ -116,7 +116,6 @@ POLICY = {
     "case.report": READONLY,
     "case.report_download": READONLY,
     "case.report_download_html": READONLY,
-    "case.report_download_pdf": READONLY,
     "case.kept_report": READONLY,
     "case.kept_report_download": READONLY,
     "case.graph": READONLY,
