@@ -73,12 +73,21 @@ const update = async (provider, key, a) => {
   // Nothing saved: a model picked and a key typed on OpenRouter, a look at two others, and back.
   store._picked = {}; store._savedModels = {}; store._savedKeys = {}; store.llmTestResult = { success: false };
   store._shownProvider = on.provider = 'openrouter'; on.model = 'z-ai/glm-5.3'; on.api_key = 'sk-or-typed';
+  store._realModel = { openrouter: 'z-ai/glm-5.3' };              // the Model box: it is in the list
   answer = { openrouter: { models: [{ id: 'openai/gpt-6.2-cyber' }] } };
   out.trip = [];
   for (const p of ['claude', 'openai', 'openrouter', 'claude', 'openrouter']) {
     on.provider = p; await store.onProviderChange(); out.trip.push([on.model, on.api_key]);
   }
   out.cleared = store.llmTestResult;
+  // "son" typed over the saved model, then away and back; a provider without a list keeps the text
+  const away = async (p, text) => {
+    store._picked = {}; store._realModel = {}; store._savedModels = { claude: 'claude-sonnet-5-6', bedrock: 'us.a' };
+    store._shownProvider = on.provider = p; on.model = text;
+    for (const q of ['openai', p]) { on.provider = q; await store.onProviderChange(); }
+    return on.model;
+  };
+  out.half = [await away('claude', 'son'), await away('bedrock', 'us.b')];
   const good = { 'refresh-': { success: true, model_count: 16 } };
   out.claude = await update('claude', 'sk-typed', good);
   out.openrouter = await update('openrouter', 'k', good);
@@ -115,6 +124,9 @@ class SettingsPage(unittest.TestCase):
         self.assertEqual(self.out["trip"], [["claude-sonnet-latest", ""], ["gpt-sol-latest", ""], mine,
                                             ["claude-sonnet-latest", ""], mine])
         self.assertIsNone(self.out["cleared"], "the other provider's test result")
+
+    def test_half_a_name_is_not_remembered(self):
+        self.assertEqual(self.out["half"], ["claude-sonnet-5-6", "us.b"])
 
     def test_update_catalog_updates_the_selected_provider_only(self):
         c = self.out["claude"]

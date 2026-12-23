@@ -79,6 +79,9 @@ document.addEventListener('alpine:init', () => {
         // when onProviderChange runs).
         _picked: {},
         _shownProvider: '',
+        // Per provider: the last text in the Model box that was a real model of its list
+        // (the box sets it). "son", typed to search and left there, is not one.
+        _realModel: {},
         velo: null,
         veloLoading: false,
         veloRefreshing: false,
@@ -149,9 +152,11 @@ document.addEventListener('alpine:init', () => {
                                uses: { ...this.config.agentic.decision_model.uses, ...data.agentic?.decision_model?.uses } }
                     };
                     this._savedKeys = data.agentic?.saved_keys || {};
-                    this._savedModels = data.agentic?.online_models || {};
+                    const { provider, model } = this.config.agentic.online_llm;
+                    this._savedModels = { ...data.agentic?.online_models, [provider]: model };
                     this._picked = {};
-                    this._shownProvider = this.config.agentic.online_llm.provider;
+                    this._realModel = {};
+                    this._shownProvider = provider;
                     // Saved before the decision model had its own mode: it followed the
                     // AI model's. Show that, so a Save keeps the box where it was.
                     const dmc = this.config.agentic.decision_model;
@@ -2497,7 +2502,10 @@ document.addEventListener('alpine:init', () => {
             const shown = this.config.agentic.online_llm;
             const provider = shown.provider;
             if (this._shownProvider && this._shownProvider !== provider)
-                this._picked[this._shownProvider] = { model: shown.model, api_key: shown.api_key };
+                this._picked[this._shownProvider] = {
+                    // a provider without a list (Azure, Bedrock, Vertex): the name as typed
+                    model: this._CATALOGS[this._shownProvider] ? this._realModel[this._shownProvider] : shown.model,
+                    api_key: shown.api_key };
             this._shownProvider = provider;
             const mine = this._picked[provider] || {};
             const savedModel = mine.model || this._savedModels[provider] || '';

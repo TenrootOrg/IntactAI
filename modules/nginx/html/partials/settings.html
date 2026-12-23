@@ -1554,6 +1554,7 @@
                                                      this.selectedModel = list.find(m => m.id === id)
                                                          || list.find(m => m.canonical_id === id)
                                                          || null;
+                                                     if (this.selectedModel) $store.settings._realModel[p] = id;
                                                  } catch(e) { this.selectedModel = null; }
                                              },
                                              schedule() {
@@ -1563,6 +1564,7 @@
                                              select(model) {
                                                  this.selectedModel = model;
                                                  $store.settings.config.agentic.online_llm.model = model.id;
+                                                 $store.settings._realModel[$store.settings.config.agentic.online_llm.provider] = model.id;
                                                  // (max_response_tokens removed — the per-case Output token cap
                                                  //  in Case Analysis defaults to the model's max output.)
                                                  this.open = false;
