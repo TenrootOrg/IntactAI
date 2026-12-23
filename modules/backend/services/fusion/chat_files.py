@@ -28,8 +28,7 @@ from . import case_files, external_logs
 HEAD = 64 * 1024
 MAX_FILES = 20                 # one chat message; more is a bulk import, not a chat turn
 
-_LOG_EXT = (".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".log", ".cef", ".leef", ".syslog",
-            ".csv.gz", ".json.gz", ".jsonl.gz", ".log.gz")
+_LOG_EXT = (".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".log", ".cef", ".leef", ".syslog")
 _NOTE_EXT = (".eml", ".txt", ".md", "")
 # Zip entry names only a Velociraptor collector / hunt download writes. Local file
 # headers carry the entry name, so the first 64 KB usually show one of them.
@@ -150,7 +149,8 @@ def classify(file_name, head_bytes) -> tuple:
             return "velociraptor", "auto"
         return "file", ""
     if h[:2] == b"\x1f\x8b":
-        return ("log", "auto") if n.endswith(_LOG_EXT) else ("file", "")
+        # A list of double extensions missed ".ndjson.gz", every Elastic export.
+        return ("log", "auto") if n.endswith(tuple(x + ".gz" for x in _LOG_EXT)) else ("file", "")
     t = _text(h)
     if t is None or h[:5] == b"%PDF-" or h[:4] == b"\xd0\xcf\x11\xe0" \
             or n.endswith(case_files._IMAGE + (".pdf", ".docx", ".xlsx", ".pptx", ".msg", ".evtx", ".zip")):

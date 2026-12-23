@@ -23,6 +23,7 @@ import io
 import json
 import os
 import re
+import threading
 
 from . import keys
 
@@ -2513,11 +2514,15 @@ def _write(run_id, data):
     os.replace(tmp, os.path.join(downloads_dir(run_id), "raw_results.json"))
 
 
+# Files added together are read two at a time: each is parsed in memory, and twenty large
+# exports at once would exhaust it. The others wait as "reading the file…".
+_READERS = threading.BoundedSemaphore(2)
+
+
 def start(case_id, item, data_type) -> str:
     """Create the case run for an attached log and parse it in the background. The
     run is case work like a collection: it fuses, shows in the case and arms the
     case's auto-fuse switch when it ends."""
-    import threading
     from services.workflow_service import add_log_to_run, create_automation_run, update_run_status
     from . import case_files
     label = DATA_TYPES.get(data_type, "Log data")
@@ -2532,7 +2537,8 @@ def start(case_id, item, data_type) -> str:
     def work():
         try:
             update_run_status(rid, "running", progress=5)
-            s = ingest(case_id, rid, path, data_type, log)
+            with _READERS:
+                s = ingest(case_id, rid, path, data_type, log)
             update_run_status(rid, "completed", progress=100, details=s)
             log(f"done — {s['facts']:,} fact(s) from {s['lines']:,} line(s); chat and the report read them "
                 f"as the customer's account" if data_type == NOTES else

@@ -12,6 +12,7 @@ What is pinned here:
   - one file failing (refused, or raising) is that file's result only, and the
     limits case_files.add enforces (size, empty file) still decide.
 """
+import gzip
 import io
 import json
 import os
@@ -113,6 +114,12 @@ class Classify(unittest.TestCase):
         self.assertEqual(chat_files.classify("pan.cef", CEF), ("log", "firewall"))
         self.assertEqual(chat_files.classify("fgt.log", FORTI_KV), ("log", "firewall"))
         self.assertEqual(chat_files.classify("auth.log", SYSLOG), ("log", "auto"))
+
+    def test_every_log_format_is_read_gzipped_too(self):
+        # ".ndjson.gz", what Elastic exports, was attached and never read.
+        for ext in ("ndjson", "jsonl", "csv", "tsv", "cef", "syslog"):
+            self.assertEqual(chat_files.classify(f"export.{ext}.gz", gzip.compress(EDR_JSONL)), ("log", "auto"), ext)
+        self.assertEqual(chat_files.classify("home.tar.gz", gzip.compress(b"x" * 600)), ("file", ""))
 
     def test_json_array_cut_at_the_head_still_types(self):
         big = OKTA_JSON[:-1] + b"," + OKTA_JSON[1:-1] * 400 + b"]"

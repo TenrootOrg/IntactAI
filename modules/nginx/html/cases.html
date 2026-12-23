@@ -1696,16 +1696,16 @@ function renderData(info){
   const o=(k,l)=>`<option value="${k}">${l}</option>`;
   $('#tabc').innerHTML=`<p class="ent-cap">What the analysis reads besides the collections. <b>Log data</b> — a SIEM, firewall, EDR, identity-provider or proxy export, any vendor and format — is read into the case: only its detections reach the Timeline, the hosts, accounts and addresses it shares with the case are joined, and chat can search every row; run <b>Refusion</b> after adding one. A <b>Velociraptor collection</b> zip is imported into Velociraptor; a <b>Velociraptor hunt download</b> (Summary or Full, JSON or CSV) is read host by host like the hunt itself, with no model.
     <b>Incident notes</b> — the customer's own account: a chat with them, interview notes, an e-mail thread — are condensed by the case's model into short facts (impact, what they did, what they saw), each tied to its line, and chat and the report read those as <i>reported, not verified</i>; never a detection. Both are listed in the report under <b>External data</b>.</p>
-    <div class="row" data-needs="write" style="gap:8px;margin:6px 0"><button onclick="window._dtAdd=!window._dtAdd;renderData(curInfo)">${window._dtAdd?'Close':'+ Add external data'}</button>
+    <div class="row" data-needs="write" style="gap:8px;margin:6px 0"><button ${window._dtQ?'disabled title="Files are still being added"':''} onclick="window._dtAdd=!window._dtAdd;window._dtFail=null;renderData(curInfo)">${window._dtAdd?'Close':'+ Add external data'}</button>
       <span style="color:var(--muted);font-size:12px">${L.length} file(s) · any size, sent in one upload — keep the page open until it finishes</span></div>
     ${_dtWindow(info)}
     <div id="dt-upload">${_dtUpHtml()}</div>
-    ${window._dtAdd?`<div class="cfgcol" style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;max-width:640px">
-      <label>File</label><input type="file" id="dtn-file"/>
+    ${window._dtAdd?`<div class="cfgcol" style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;max-width:640px" ondragover="event.preventDefault()" ondrop="dtDrop(event)">
+      <label>Files <span style="color:var(--muted);font-weight:400">— one or several; you can also drag them here</span></label><input type="file" id="dtn-file" multiple onchange="dtPicked()"/><div id="dtn-picked" style="font-size:11px;color:var(--muted);max-height:90px;overflow:auto"></div>
       <div class="velo-org-slot" data-style="case" data-hint="A Velociraptor offline collection is imported into this org."></div>
       <label>What is it</label><select id="dtn-dtype">${o('auto','Log data — any kind: detect it automatically')}${EV_LOGTYPES.map(([k,l])=>o(k,'Log data — '+l)).join('')}${o(EV_NOTES,"Incident notes — the customer's account (chat, interview notes, e-mails)")}</select>
       <div class="cfghint">Log data is read whatever its format (CSV, JSON, CEF, syslog…); the type only names its findings. A Velociraptor offline collection (.zip, any size) is recognised and imported like Velociraptor → Offline collection → Import; one with a password goes through that page. Notes: text files (.txt, .md, .eml, a chat export).</div>
-      <label>Name <span style="color:var(--crit)">*</span></label><input id="dtn-name" maxlength="200" placeholder="e.g. FortiGate export Oct 1–3 / Call with the customer's IT"/>
+      <label>Name <span style="color:var(--crit)">*</span> <span style="color:var(--muted);font-weight:400">— with several files, each is named after its file</span></label><input id="dtn-name" maxlength="200" placeholder="e.g. FortiGate export Oct 1–3 / Call with the customer's IT"/>
       <label>Description <span style="color:var(--crit)">*</span></label><textarea id="dtn-desc" maxlength="1000" style="min-height:44px" placeholder="where it came from and what it covers"></textarea>
       <div class="row" style="margin-top:6px"><button onclick="evSubmit('dtn','')">Add</button></div></div>`:''}
     ${logs.length?`<h4 style="margin:14px 0 2px;text-transform:none">Log data <span style="color:var(--muted);font-weight:400">· ${logs.length}</span></h4>`+logs.map(_evItem).join(''):''}
@@ -1770,6 +1770,14 @@ function _evRefresh(fn){
 }
 function evSubmit(pre, findingId){
   const v=k=>(document.getElementById(pre+'-'+k)||{}).value||'';
+  if(pre==='dtn'){
+    const files=[...(document.getElementById('dtn-file')||{}).files||[]];
+    if(files.length>1){
+      if(!v('desc').trim()){ toast('Give them a description.'); return; }
+      if(window._dtUp||window._dtQ){ toast('Another file is still being sent — wait for it to finish.'); return; }
+      _dtAddMany(files, v('dtype'), v('desc').trim()); return;
+    }
+  }
   const fe=document.getElementById(pre+'-file'), file=(fe&&fe.files&&fe.files[0])||(pre==='evn'&&window._evPasted)||null;
   if(!file){ toast('Choose a file or paste a picture.'); return; }
   if(!findingId && (!v('name').trim()||!v('desc').trim())){ toast('Give it a name and a description.'); return; }
@@ -1781,6 +1789,50 @@ function evSubmit(pre, findingId){
   }
   _evPost(pre, findingId, file);
 }
+// Several files chosen or dropped at once (ClickUp: "the system support upload only 1
+// file at a time"): each is added exactly as it would be alone, one after the other.
+function dtPicked(){
+  const files=[...$('#dtn-file').files], many=files.length>1, n=$('#dtn-name');
+  n.disabled=many;
+  $('#dtn-picked').innerHTML=many?`<b>${files.length} files</b> · `+files.map(f=>esc(f.name)).join(', '):'';
+}
+function dtDrop(e){
+  e.preventDefault();
+  // A folder arrives as one unreadable "file": say so instead of failing on it.
+  if([...e.dataTransfer.items||[]].some(i=>((i.webkitGetAsEntry&&i.webkitGetAsEntry())||{}).isDirectory)){
+    toast('A folder cannot be added: open it and drag the files in it.', 6000); return; }
+  if(!e.dataTransfer.files.length) return;
+  $('#dtn-file').files=e.dataTransfer.files; dtPicked();
+}
+async function _dtAddMany(files, dtype, desc){
+  const cid=curInfo.case_id, jobs=[], bad=[];
+  window._dtQ={n:0,total:files.length}; window._dtAdd=false; window._dtFail=null; renderData(curInfo);
+  const note=(f,why)=>bad.push({name:f.name,why});
+  // Every question first, so nothing waits for an answer half-way.
+  for(const f of files){
+    const velo=dtype!==EV_NOTES && /\.zip$/i.test(f.name) && await _isVeloZip(f);
+    if(!velo && f.size>EV_CHUNKED && (curInfo.model_window||{}).model && !confirm(_evBigWarning(f, dtype))) note(f,'you chose not to send it');
+    else jobs.push({f,velo});
+  }
+  window._dtQ.total=jobs.length;
+  for(const {f,velo} of jobs){
+    // The uploader sends to the case that is open: never put the rest in another one.
+    if(!curInfo||curInfo.case_id!==cid){ note(f,'not sent: another case was opened'); continue; }
+    window._dtQ.n++; window._dtQ.file=f.name; _dtDraw();
+    const why=await new Promise(done=>{
+      const name=f.name.slice(0,200);
+      if(velo){ _dtVeloUpload(f, name, desc, done); return; }
+      const fd=new FormData(); fd.append('name',name); fd.append('description',desc); fd.append('data_type',dtype);
+      const post=fd=>fetch('/api/cases/'+encodeURIComponent(cid)+'/files',{method:'POST',body:fd}).then(_evJson).then(()=>done(''),e=>done(e.message));
+      if(f.size>EV_CHUNKED) _evSendChunked(fd, f, dtype, post, done); else { fd.append('file',f); post(fd); }
+    });
+    if(why) note(f,why); else _dtReload(cid);
+  }
+  window._dtQ=null; window._dtFail=bad.length?bad:null;
+  toast(bad.length?`${files.length-bad.length} of ${files.length} files added.`:`${files.length} files added — run Refusion when they are read.`, 6000);
+  if(curInfo&&curInfo.case_id===cid){ _dtDraw(); _dtReload(cid); }
+}
+function _dtDraw(){ const el=document.getElementById('dt-upload'); if(el) el.innerHTML=_dtUpHtml(); }
 // A Velociraptor offline collection names collection_context.json in its zip
 // directory (an encrypted one: data.zip). The directory sits at the END of the
 // file, so only the last 16 MB are read, in the browser; nothing is sent.
@@ -1794,22 +1846,26 @@ function _isVeloZip(file){
     return t.includes('collection_context.json')||t.includes('data.zip');
   }).catch(()=>false);
 }
-function _dtVeloUpload(file, name, desc){
+function _dtVeloUpload(file, name, desc, done=()=>{}){
   const cid=curInfo.case_id, fmt=n=>_evSize(n);
-  window._dtUp={file:file.name, pct:0, line:'starting…'}; window._dtAdd=false; renderData(curInfo);
+  window._dtUp={file:file.name, pct:0, line:'starting…'}; window._dtAdd=false;
+  if(tab==='data' && !window._evEdit) renderData(curInfo); else _dtDraw();
   let listed=false;
-  const draw=()=>{ const el=document.getElementById('dt-upload'); if(el) el.innerHTML=_dtUpHtml(); };
+  const draw=_dtDraw;
   new TusUploader({purpose:'velociraptor', metadata:{external_data:'1', ext_name:name, ext_description:desc},
     onProgress:i=>{ window._dtUp.pct=i.percentage; window._dtUp.line=`${fmt(i.bytesUploaded)} of ${fmt(i.bytesTotal)} · ${i.speedFormatted||''}${i.etaFormatted?' · '+i.etaFormatted+' left':''}`; draw();
       if(!listed){ listed=true; _dtReload(cid); } },
-    onSuccess:()=>{ window._dtUp=null; toast('Uploaded — importing it into Velociraptor and the case now.'); _dtReload(cid); },
-    onError:e=>{ window._dtUp=null; toast('Upload failed: '+(e&&e.message||e)); _dtReload(cid); }
+    onSuccess:()=>{ window._dtUp=null; toast('Uploaded — importing it into Velociraptor and the case now.'); _dtReload(cid); done(''); },
+    onError:e=>{ window._dtUp=null; toast('Upload failed: '+(e&&e.message||e)); _dtReload(cid); done(String(e&&e.message||e)||'upload failed'); }
   }).upload(file);
   toast('Recognised as a Velociraptor offline collection — uploading it through the Velociraptor import (no size limit). Keep this page open until it is uploaded.', 6000);
 }
 function _dtUpHtml(){
-  const u=window._dtUp; if(!u) return '';
-  return `<div class="agnote" style="max-width:640px">Uploading <b>${esc(u.file)}</b> ${esc(u.what||'as a Velociraptor offline collection')} — ${(+u.pct||0).toFixed(1)}% · ${esc(u.line)}
+  const u=window._dtUp, q=window._dtQ, bad=window._dtFail;
+  const head=(q?`<div class="agnote" style="max-width:640px">Adding file ${q.n||1} of ${q.total}${q.file?`: <b>${esc(q.file)}</b>`:''} — keep this page open.</div>`:'')
+    +(bad?`<div class="agnote" style="max-width:640px;border-color:var(--crit)"><b>Not added:</b>${bad.map(b=>`<div>${esc(b.name)} — ${esc(b.why)}</div>`).join('')}</div>`:'');
+  if(!u) return head;
+  return head+`<div class="agnote" style="max-width:640px">Uploading <b>${esc(u.file)}</b> ${esc(u.what||'as a Velociraptor offline collection')} — ${(+u.pct||0).toFixed(1)}% · ${esc(u.line)}
     <div style="height:4px;background:var(--bd);border-radius:2px;margin-top:4px"><div style="height:4px;width:${(+u.pct||0)}%;background:var(--ok);border-radius:2px"></div></div></div>`;
 }
 function _dtReload(cid){
@@ -1834,16 +1890,16 @@ function _evPost(pre, findingId, file){
 }
 // Send `file` through the shared uploader, then hand `fd` (now carrying upload_id + file_name) to
 // `then`, which adds it like the small path does. Progress shows on the tab.
-function _evSendChunked(fd, file, dtype, then){
+function _evSendChunked(fd, file, dtype, then, failed=()=>{}){
   const cid=curInfo.case_id;
   window._dtUp={file:file.name, pct:0, line:'starting…', what:'in one upload'};
-  if(tab==='data') renderData(curInfo); else if(tab==='evidence') renderEvidence(curInfo);
-  const draw=()=>{ const el=document.getElementById('dt-upload'); if(el) el.innerHTML=_dtUpHtml(); };
+  if(window._evEdit) _dtDraw(); else if(tab==='data') renderData(curInfo); else if(tab==='evidence') renderEvidence(curInfo);
+  const draw=_dtDraw;
   new TusUploader({purpose:'case_file', metadata:{data_type:dtype||''},
     onProgress:i=>{ window._dtUp.pct=i.percentage; window._dtUp.line=`${_evSize(i.bytesUploaded)} of ${_evSize(i.bytesTotal)} · ${i.speedFormatted||''}${i.etaFormatted?' · '+i.etaFormatted+' left':''}`; draw(); },
-    onSuccess:up=>{ window._dtUp=null; draw(); if(!curInfo||curInfo.case_id!==cid) return;
+    onSuccess:up=>{ window._dtUp=null; draw(); if(!curInfo||curInfo.case_id!==cid){ failed('not added: another case was opened'); return; }
       fd.append('upload_id', String(up&&up.url||'').split('/').pop()); fd.append('file_name', file.name); then(fd); },
-    onError:e=>{ window._dtUp=null; draw(); toast('Upload failed: '+(e&&e.message||e)); }
+    onError:e=>{ window._dtUp=null; draw(); toast('Upload failed: '+(e&&e.message||e)); failed(String(e&&e.message||e)||'upload failed'); }
   }).upload(file);
   toast('Sending '+file.name+' — keep this page open until it is uploaded (a dropped connection means sending it again).', 5000);
 }
