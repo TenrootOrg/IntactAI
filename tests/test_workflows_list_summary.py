@@ -168,6 +168,40 @@ class Summaries(unittest.TestCase):
         self.assertEqual(body["runs"][0]["status"], "running")
 
 
+class OtherModuleRunning(unittest.TestCase):
+    """VolWeb and Timesketch may run together, but Start asks first."""
+
+    def test_a_run_in_any_case_counts_and_only_while_it_runs(self):
+        get_connection().execute("DELETE FROM workflows")
+        ask = lambda m: dashboard_routes.module_running(m)["running"]
+        rid = _run("caseHidden", atype="memory", status="running")
+        self.assertEqual((True, False), (ask("memory"), ask("timesketch")))
+        ws.update_run_status(rid, "cancelled")
+        self.assertFalse(ask("memory"))
+
+    @unittest.skipIf(shutil.which("node") is None, "node is not installed")
+    def test_the_dialog(self):
+        js = os.path.join(ROOT, "modules/nginx/html/js/utils/client-manager.js")
+        out = subprocess.run(["node", "-e", """
+            global.window = global; const asked = []; let state, answer = false;
+            require('vm').runInThisContext(require('fs').readFileSync(%s, 'utf8'));
+            window.confirm = m => { asked.push(m); return answer; };
+            global.fetch = async u => { if (!state) throw 0; asked.url = u; return { ok: true, json: async () => state }; };
+            (async () => { const r = [];
+              r.push(await confirmOtherModule('memory'));                    // the check failed: go on
+              state = { running: false }; r.push(await confirmOtherModule('memory'));
+              const quiet = asked.length;
+              state = { running: true, free_gb: 27 }; r.push(await confirmOtherModule('memory'));
+              answer = true; r.push(await confirmOtherModule('memory'));
+              console.log(JSON.stringify({ r, quiet, url: asked.url, text: asked[0] })); })();
+            """ % json.dumps(js)], capture_output=True, text=True, timeout=30)
+        d = json.loads(out.stdout or out.stderr)
+        self.assertEqual(([True, True, False, True], 0), (d["r"], d["quiet"]))
+        self.assertTrue(d["url"].endswith("/module-running/timesketch"))
+        for part in ("Timesketch is already running", "enough free storage", "27 GB is free", "RAM", "slower"):
+            self.assertIn(part, d["text"])
+
+
 class DeleteCollector(unittest.TestCase):
     """C-038: a generated offline collector can be deleted from its Workflows
     row -- its file and its run; nothing else can, and not while generating."""

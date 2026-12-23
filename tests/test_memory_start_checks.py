@@ -20,6 +20,8 @@ let init;
 global.document = { addEventListener: (e, f) => { if (e === 'alpine:init') init = f; }, querySelector: () => null };
 global.window = { addEventListener() {} };
 global.TabReset = { arm() {} };
+global.confirmOtherModule = async () => goOn;
+let goOn = true;
 global.Alpine = { store: (n, v) => (v === undefined ? stores[n] : (stores[n] = v)) };
 global.fetch = async (u, o) => { posts.push(JSON.parse(o.body)); return { ok: true, json: async () => ({ run_id: 'm1' }) }; };
 eval(src);
@@ -40,6 +42,9 @@ global.ClientManager = class { getClient(id) { return { hostname: id, os: os[id]
   out.neg = await run('C.win', { acquireTimeoutS: -5 });
   out.big = await run('C.win', { pluginTimeoutS: 999999 });
   out.ok = await run('C.win', { acquireTimeoutS: 600 });
+  goOn = false;                         // Timesketch is running and the user cancels
+  out.cancelled = await run('C.win', {});
+  out.free = !m.dispatching;
   console.log(JSON.stringify(out));
 })();
 """
@@ -57,6 +62,8 @@ class MemoryStartChecks(unittest.TestCase):
         self.assertIn("between 60 and 86400", out["neg"]["status"])
         self.assertFalse(out["big"]["sent"])
         self.assertTrue(out["ok"]["sent"])
+        self.assertFalse(out["cancelled"]["sent"])
+        self.assertTrue(out["free"], "Start works again after a cancel")
         self.assertEqual(out["ok"]["body"]["acquire_flow_timeout_s"], 600)
 
 

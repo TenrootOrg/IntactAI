@@ -592,3 +592,22 @@ ClientManager.RENDER_PAGE = 200;    // matches fetched and drawn per page
 ClientManager.FILTER_DEBOUNCE_MS = 200;
 
 window.ClientManager = ClientManager;
+
+/** Before VolWeb ('memory') or Timesketch ('timesketch') starts: ask when the
+ *  other one is running. True = go on. A failed check never blocks a start. */
+window.confirmOtherModule = async function (starting) {
+    const other = starting === 'memory' ? 'timesketch' : 'memory';
+    const name = { memory: 'VolWeb', timesketch: 'Timesketch' };
+    let state;
+    try {
+        const r = await fetch(`/api/dashboard/module-running/${other}`);
+        state = r.ok ? await r.json() : {};
+    } catch (_) { return true; }
+    if (!state.running) return true;
+    const free = state.free_gb == null ? '' : ` ${state.free_gb} GB is free now.`;
+    return window.confirm(
+        `${name[other]} is already running.\n\n`
+        + `IMPORTANT: make sure the Intact server has enough free storage for both.${free}\n\n`
+        + `VolWeb and Timesketch both use a lot of RAM and storage, and running them at the same time is slower.\n\n`
+        + `Start ${name[starting]} anyway?`);
+};

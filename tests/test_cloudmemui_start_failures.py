@@ -129,6 +129,7 @@ global.document = { addEventListener: (e, f) => { if (e === 'alpine:init') init 
 global.window = { addEventListener() {} };
 global.TabReset = { arm() {} };
 global.tus = {};
+global.confirmOtherModule = async () => true;
 global.TusUploader = class { constructor(o) { tusOpts = o; } upload() {} };
 global.Alpine = { store: (n, v) => (v === undefined ? stores[n] : (stores[n] = v)) };
 eval(src);
@@ -137,13 +138,15 @@ stores.workflows = { load: () => { out.loads++; } };      // no refresh(), like 
 stores.app = { switchTab: t => out.tabs.push(t) };
 const m = stores.memory;
 m.uploadFile = { size: 1 };
-m.startUpload();
+(async () => {
+await m.startUpload();
 out.tabsBeforeAccept = out.tabs.slice();   // C-071: a refused file must not leave the page
 tusOpts.onAccepted();
 out.afterStart = out.loads;
 tusOpts.onSuccess();
 out.afterSuccess = out.loads;
 process.stdout.write(JSON.stringify(out));
+})();
 """
 
 

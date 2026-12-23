@@ -218,6 +218,8 @@ POLICY = {
     # Only the Rerun button reads it.
     "dashboard.rerun_spec": OPERATOR,
     "dashboard.recollect": OPERATOR,
+    # Asked by the Start buttons of VolWeb and Timesketch.
+    "dashboard.module_running": OPERATOR,
     "dashboard.stop_automation": OPERATOR,
     # Deletes a generated offline collector (file + run): who generates one.
     "dashboard.delete_automation": OPERATOR,

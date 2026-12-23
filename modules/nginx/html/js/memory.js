@@ -281,6 +281,7 @@ document.addEventListener('alpine:init', () => {
         async startReuse() {
             if (!this.selectedDump) { this.reuseStatus = 'pick an image first'; return; }
             this.dispatching = true;
+            if (!await confirmOtherModule('memory')) { this.dispatching = false; return; }
             this.reuseStatus = '';
             try {
                 const r = await fetch('/api/memory/run', {
@@ -369,6 +370,7 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
             this.dispatching = true;
+            if (!await confirmOtherModule('memory')) { this.dispatching = false; return; }
             this.lastStatus = '';
             try {
                 // The selected row carries its hostname too — the lookup above came
@@ -452,13 +454,14 @@ document.addEventListener('alpine:init', () => {
          *  refresh, and the tusd hook opens the workflow row before the first
          *  byte lands -- so the upload itself is logged, has progress, and any
          *  failure is on the run where the operator is already looking. */
-        startUpload() {
+        async startUpload() {
             if (!this.uploadFile) return;                 // the button is disabled anyway
             if (typeof tus === 'undefined' || typeof TusUploader === 'undefined') {
                 alert('Upload component not loaded — reload the page.');
                 return;
             }
             this.uploading = true;
+            if (!await confirmOtherModule('memory')) { this.uploading = false; return; }
 
             const uploader = new TusUploader({
                 purpose: 'memory',

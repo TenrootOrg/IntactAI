@@ -216,6 +216,8 @@ async function runTimeSketchWorkflow() {
 
     const blueprintName = document.getElementById('timesketch-blueprint-select').selectedOptions[0]?.text || 'Unknown';
 
+    if (!await confirmOtherModule('timesketch')) return;
+
     // This dialog always asks, so it is the confirmMany guard too. It names the
     // count and the first 10 hosts: listing all 1,000 (~15 KB) pushed the
     // settings below off-screen.
@@ -392,7 +394,7 @@ function handleTimesketchFileSelect(file) {
 }
 
 // Upload triage file using tus protocol
-function uploadKapeToTimesketch() {
+async function uploadKapeToTimesketch() {
     if (!tsSelectedFile) {
         alert('Please select a triage collection file');
         return;
@@ -404,6 +406,8 @@ function uploadKapeToTimesketch() {
         alert('Please select a blueprint');
         return;
     }
+
+    if (!await confirmOtherModule('timesketch')) return;
 
     const sketchName = (document.querySelector('.ts-case-sketch')?.textContent || '').trim();   // display only, as above
 

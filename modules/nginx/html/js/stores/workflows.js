@@ -136,6 +136,7 @@ document.addEventListener('alpine:init', () => {
                     alert(spec?.reason || spec?.error || 'This run cannot be relaunched.');
                     return;
                 }
+                if (spec.endpoint === '/api/memory/run' && !await confirmOtherModule('memory')) return;
                 const res = await fetch(spec.endpoint, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },

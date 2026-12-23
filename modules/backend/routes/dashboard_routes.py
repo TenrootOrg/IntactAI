@@ -102,6 +102,33 @@ def get_all_automations():
         transformed.append(t)
     return jsonify({"runs": transformed, "total": total, "limit": limit, "offset": offset})
 
+
+# Run types of the two modules that fill the disk and take most of the RAM.
+_HEAVY_TYPES = {
+    "memory": ("memory", "memory_batch"),
+    "timesketch": ("timesketch", "timesketch_upload", "timesketch_kape_upload"),
+}
+
+
+@dashboard_bp.route('/api/dashboard/module-running/<module>')
+def module_running(module):
+    """Is a run of ``module`` going on, in ANY case: they share one disk, and the
+    run list shows only the active case. Says yes or no, never which run."""
+    import shutil
+    from services.storage import get_connection
+    types = _HEAVY_TYPES.get(module)
+    if not types:
+        return jsonify({"error": "unknown module"}), 404
+    row = get_connection().execute(
+        f"SELECT 1 FROM workflows WHERE status = 'running' "
+        f"AND automation_type IN ({','.join('?' * len(types))}) LIMIT 1", types).fetchone()
+    try:
+        free_gb = shutil.disk_usage("/data/memory_dumps").free // 1024 ** 3
+    except OSError:
+        free_gb = None
+    return jsonify({"running": bool(row), "free_gb": free_gb})
+
+
 def _run_visible_in_active_workspace(run):
     """Mirror get_all_automations()' workspace scoping for single-resource
     lookups by run_id: run_id is a predictable id ({type}_{millis}), so
