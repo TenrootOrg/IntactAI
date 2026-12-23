@@ -2768,7 +2768,8 @@
                     <!-- Settings -> Velociraptor -> Sysmon (security-panel.js nextronCard, services/nextron.py).
                          Enable / Disable run one hunt per OS. Windows 11 / Server 2025 have Sysmon built in and Linux's
                          ships in the image; only older Windows needs Microsoft's file, which Intact may not ship
-                         (licence): downloaded from Microsoft, or uploaded on an air-gapped box.
+                         (licence). The installation downloads it; section 3 shows only when it is not on this box
+                         (air-gapped installation).
                          Texts follow ASD-STE100: short sentences, one instruction each, one word for one thing. -->
                     <div x-show="settingsTab === 'velociraptor' && $store.services.has('velociraptor')" data-needs="settings"
                          x-data="nextronCard()" x-transition id="velociraptor-inventory" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
@@ -2818,19 +2819,18 @@
                                 <p class="text-xs text-gray-400 mt-2">Linux machines use the default configuration of Sysmon for Linux.</p>
                             </div>
 
-                            <div class="p-3 bg-gray-900 rounded-lg border border-gray-700">
+                            <div x-show="!st.sysmon.ready" class="p-3 bg-gray-900 rounded-lg border border-gray-700">
                                 <div class="flex items-center justify-between">
                                     <span class="text-sm font-semibold text-white">3. Sysmon file for older Windows versions</span>
                                     <span class="text-sm" :class="stateClass(st.sysmon)" x-text="stateText(st.sysmon)"></span>
                                 </div>
                                 <p class="text-xs text-gray-400 mt-1">Windows 11, Windows Server 2025 and Linux do not need this file. Windows 10, Windows Server 2022 and earlier versions need it.</p>
                                 <p class="text-xs text-gray-400 mt-1">The Microsoft license does not let us include this file in Intact. When you use it, you accept the <a href="https://learn.microsoft.com/en-us/sysinternals/license-terms" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Microsoft license terms</a>.</p>
-                                <p x-show="!st.online && !st.sysmon.ready" class="text-xs text-gray-300 mt-1">Intact has no internet. Download <a href="https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Sysmon.zip</a> from Microsoft on a different computer. Then upload it here.</p>
+                                <p x-show="!st.online" class="text-xs text-gray-300 mt-1">Intact has no internet. Download <a href="https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Sysmon.zip</a> from Microsoft on a different computer. Then upload it here.</p>
                                 <p x-show="st.sysmon.error" class="text-xs text-red-400 mt-1" x-text="st.sysmon.error"></p>
                                 <div class="flex gap-2 mt-2">
                                     <button x-show="st.online" @click="downloadSysmon()" :disabled="busy || st.sysmon.state === 'building'"
-                                            class="bg-gray-600 hover:bg-gray-500 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50"
-                                            x-text="st.sysmon.ready ? 'Download the latest version' : 'Download from Microsoft'"></button>
+                                            class="bg-gray-600 hover:bg-gray-500 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50">Download from Microsoft</button>
                                     <input type="file" accept=".zip" x-ref="sysmonZip" @change="uploadSysmon()" class="hidden" aria-label="Sysmon.zip">
                                     <button @click="$refs.sysmonZip.click()" :disabled="busy || st.sysmon.state === 'building'"
                                             class="bg-gray-600 hover:bg-gray-500 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50">Upload Sysmon.zip</button>

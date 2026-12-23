@@ -198,7 +198,7 @@
   window.nextronCard = function () {
     const NAME = { windows: 'Windows', linux: 'Linux' };
     return {
-      st: null, deploy: {}, busy: false, msg: '', msgOk: true, timer: null, watching: false,
+      st: null, deploy: {}, busy: false, msg: '', msgOk: true, timer: null, watching: false, building: false,
       scope: 'all', systems: ['windows', 'linux'], labels: [], allLabels: [], picker: null,
 
       init() {
@@ -217,7 +217,11 @@
           const runs = r.d.sysmon.state === 'building' || this.trialRuns();
           if (runs) { this.watching = true; this.timer = setTimeout(() => this.load(), 3000); }
           // The "started" note is old when the work ends; the result shows in its own row.
-          else if (this.watching) { this.watching = false; this.say('', true); this.loadDeploy(); }
+          else if (this.watching) {
+            this.watching = false; this.loadDeploy();
+            this.say(this.building && r.d.sysmon.ready ? 'The Sysmon file is available. Click Enable to install Sysmon.' : '', true);
+          }
+          this.building = r.d.sysmon.state === 'building';
         } catch (e) { this.say('The browser could not connect to Intact.', false); }
       },
 
@@ -261,11 +265,10 @@
 
       stateText(p) {
         if (p.state === 'building') return 'In progress';
-        if (p.ready) return 'Available, version ' + (p.version || '?');
         return p.state === 'error' ? 'Failed' : 'Not available';
       },
       stateClass(p) {
-        return p.state === 'building' ? 'text-yellow-400' : p.ready ? 'text-green-400' : p.state === 'error' ? 'text-red-400' : 'text-gray-400';
+        return p.state === 'building' ? 'text-yellow-400' : p.state === 'error' ? 'text-red-400' : 'text-gray-400';
       },
       say(text, ok) { this.msg = text; this.msgOk = ok; },
 
