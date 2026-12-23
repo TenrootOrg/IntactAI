@@ -305,7 +305,7 @@ def _tool_defs():
     # whole listing timed out at 120 s (0.77.3).
     # A tool can have several entries (the artifact's version and an admin
     # override): name -> [entries].
-    rows = _query("SELECT name, serve_locally, filestore_path, filename, hash FROM inventory()",
+    rows = _query("SELECT name, version, serve_locally, filestore_path, filename, hash FROM inventory()",
                   timeout=120) or []
     out = {}
     for r in rows:
@@ -345,14 +345,16 @@ def sync_tools_to_orgs(orgs=None, log=print):
                 for name, r in sorted(root.items()):
                     # Fine when any of its entries serves a file that exists (and is
                     # root's, when root recorded a hash -- some, e.g. sigcheck, have none).
-                    if any(o.get("serve_locally") and o.get("filestore_path") in on_disk
+                    # Same version too: an artifact that names one only sees that entry.
+                    version = (r.get("version") or "").replace("'", "")
+                    if any(o.get("serve_locally") and (o.get("version") or "") == version and o.get("filestore_path") in on_disk
                            and (not r.get("hash") or o.get("hash") == r.get("hash"))
                            for o in have.get(name) or []):
                         continue
                     try:
                         fname = (r.get("filename") or name).replace("'", "")
                         _query(f"SELECT inventory_add(tool='{name}', file='/var./public/{r['filestore_path']}', "
-                               f"accessor='file', filename='{fname}', serve_locally=TRUE) AS a FROM scope()",
+                               f"accessor='file', filename='{fname}', version='{version}', serve_locally=TRUE) AS a FROM scope()",
                                timeout=300)
                         added.append(name)
                     except Exception as e:  # noqa: BLE001

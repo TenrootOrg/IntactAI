@@ -4,6 +4,7 @@ Maintenance Routes - System maintenance and tool management endpoints
 """
 
 from flask import Blueprint, jsonify, request
+import os
 import subprocess
 import threading
 import shlex
@@ -15,6 +16,7 @@ from services import (
 )
 from services.velociraptor_init_service import initialize_velociraptor_artifacts
 from config import is_module_enabled
+from services.connectivity import has_internet
 
 maintenance_bp = Blueprint('maintenance', __name__)
 
@@ -180,17 +182,43 @@ def refresh_gemini_models():
 # GitHub downloader (services/skills_download_service.py) were deleted.
 
 
+# Sysmon has its own card (services/nextron.py): downloading it here would put
+# another Sysmon config over the Nextron one. "10Root Artifacts" is the installer's
+# artifact pack, not a tool endpoints run.
+_NOT_HERE = ("Sysmon", "Sysmon Config", "SysmonBinary", "SysmonConfig", "10Root Artifacts")
+_TOOL_MODES = {
+    "default": ("Update default tools", {"include_optional": False, "refresh": True, "default_only": True}),
+    "additional": ("Download additional tools", {"include_optional": True}),
+    "all": ("Update all tools", {"include_optional": False, "refresh": True}),
+}
+_tools_running = threading.Lock()
+
+
 @maintenance_bp.route('/api/maintenance/download-tools', methods=['POST'])
 def download_velociraptor_tools():
-    """Download third-party tools and configure Velociraptor server inventory.
-    Downloads tools from GitHub/URLs and configures them to be served locally."""
+    """Download third-party tools and have Velociraptor serve them from this box.
+    mode "default": update the default tools. mode "additional": download the additional
+    ones that are not here. mode "all": update every tool that is here. No mode: what
+    options.download_tools says."""
+    mode = (request.get_json(silent=True) or {}).get('mode')
+    if mode is not None and mode not in _TOOL_MODES:
+        return jsonify({"error": "mode must be default, additional or all"}), 400
+    name, options = _TOOL_MODES.get(mode, ("Tool Download", {}))
+    if mode:
+        options = {**options, "skip": _NOT_HERE, "only_used": True}
+    if mode and (os.environ.get("INTACT_AIRGAP") == "1" or not has_internet()):
+        return jsonify({"error": "This box has no internet, so it cannot download tools. "
+                                 "Add them with scripts/velo_tools.sh."}), 409
+    if not _tools_running.acquire(blocking=False):
+        return jsonify({"error": "A tool download is already running. See Workflows."}), 409
+    started = False
     try:
         from services.tools_download_service import download_and_configure_tools
 
         # Create workflow run for tracking
         run_id = create_automation_run(
             automation_type="maintenance",
-            name="Tool Download",
+            name=name,
             details={"trigger": "manual", "tasks": ["tool_download"]}
         )
         add_log_to_run(run_id, "Starting tool download and inventory configuration", "info")
@@ -207,7 +235,13 @@ def download_velociraptor_tools():
                 result = download_and_configure_tools(
                     logger=lambda msg, level="info": add_log_to_run(run_id, msg, level),
                     run_id=run_id,
+                    **options,
                 )
+                if result.get('cancelled'):
+                    return              # Stop already set the status
+                bad = (result.get('download_results') or {}).get('failed') or []
+                if bad:
+                    add_log_to_run(run_id, f"Not downloaded ({len(bad)}): {', '.join(bad)}", "warning")
                 if result.get('success'):
                     add_log_to_run(run_id, f"Tool download completed: {result.get('summary', '')}", "success")
                     # The tools were registered in root; give every other org the same files.
@@ -222,9 +256,12 @@ def download_velociraptor_tools():
                 update_run_status(run_id, "failed", progress=0, error=str(e))
                 import traceback
                 traceback.print_exc()
+            finally:
+                _tools_running.release()
 
         thread = threading.Thread(target=run_download, daemon=True)
         thread.start()
+        started = True
 
         return jsonify({
             "success": True,
@@ -234,13 +271,16 @@ def download_velociraptor_tools():
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+    finally:
+        if not started:
+            _tools_running.release()
 
 
 @maintenance_bp.route('/api/maintenance/tools-config', methods=['GET'])
 def get_tools_config():
     """Get the tools inventory configuration summary."""
     try:
-        from services.tools_download_service import load_tools_config
+        from services.tools_download_service import load_tools_config, tools_status
         config = load_tools_config()
         if config:
             # Count tools by section
@@ -259,7 +299,9 @@ def get_tools_config():
                     summary["sections"][section] = {"enabled": enabled, "disabled": disabled}
                     summary["total_enabled"] += enabled
                     summary["total_disabled"] += disabled
-            return jsonify({"success": True, "config": summary})
+            return jsonify({"success": True, "config": summary, "tools": tools_status(_NOT_HERE),
+                            "running": _tools_running.locked(),
+                            "airgapped": os.environ.get("INTACT_AIRGAP") == "1"})
         return jsonify({"error": "Could not load tools config"}), 500
     except Exception as e:
         return jsonify({"error": str(e)}), 500

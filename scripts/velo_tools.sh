@@ -254,6 +254,21 @@ for l in sys.stdin:
         break' 2>/dev/null
 }
 
+# The version an artifact names for this tool, or empty. It looks up the entry with that
+# version: registered without it, the file is stored and endpoints still go to the internet.
+version_for() {
+    local tool="$1"
+    [[ "$tool" == Velociraptor* ]] && return 0   # the server keeps its own binaries' versions
+    velo_vql "SELECT * FROM foreach(row={SELECT tools FROM artifact_definitions() WHERE tools}, query={SELECT version AS v FROM foreach(row=tools) WHERE name = '${tool}' AND version}) LIMIT 1" 2>/dev/null \
+        | python3 -c 'import re,sys,json
+for l in sys.stdin:
+    l=l.strip()
+    if l:
+        v=str(json.loads(l).get("v","") or "")
+        print(v if re.fullmatch(r"[\w.+-]+", v) else "")
+        break' 2>/dev/null
+}
+
 stored_hash_for() {
     # The sha256 the SERVER already holds for a tool, or "" when it holds none.
     local tool="$1"
@@ -315,7 +330,7 @@ cmd_add() {
     fi
 
     local res
-    res="$(velo_vql "SELECT inventory_add(tool='${tool}', serve_locally=TRUE, file='${CONTAINER_TOOLS_DIR}/${base}', filename='${base}', accessor='file') AS r FROM scope()" 2>&1)"
+    res="$(velo_vql "SELECT inventory_add(tool='${tool}', serve_locally=TRUE, file='${CONTAINER_TOOLS_DIR}/${base}', filename='${base}', accessor='file', version='$(version_for "$tool")') AS r FROM scope()" 2>&1)"
     if ! grep -q '"r"' <<<"$res"; then
         err "registration failed for ${tool}: $(head -c 200 <<<"$res")"
         return 1

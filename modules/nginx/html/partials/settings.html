@@ -2736,6 +2736,35 @@
                         </template>
                     </div>
 
+                    <!-- Third-party tools (js/components/velo-tools.js). Polls only while a download runs, so the
+                         buttons come back and the dates change without a refresh. -->
+                    <div x-show="settingsTab === 'velociraptor' && $store.services.has('velociraptor')" data-needs="settings"
+                         x-data="veloToolsCard()" x-effect="if (settingsTab === 'velociraptor' && tools === null) load()"
+                         x-init="setInterval(() => { if (running && settingsTab === 'velociraptor' && !document.hidden) load() }, 5000)"
+                         x-transition id="velociraptor-tools" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
+                        <h3 class="text-lg font-semibold text-white mb-1">Third-party tools</h3>
+                        <p class="text-xs text-gray-500 mb-4">Programs and rule files some hunts run on the endpoints (Autoruns, Hayabusa, Sigcheck…). Endpoints get them from this box.</p>
+                        <p x-show="err" class="text-sm text-red-400 mb-3" x-text="err"></p>
+                        <div class="p-3 bg-gray-900 rounded-lg border border-gray-700">
+                            <template x-for="g in [['default', 'Default tools'], ['additional', 'Additional tools']]" :key="g[0]">
+                                <div class="flex items-center justify-between py-1 text-sm">
+                                    <span class="text-gray-300" x-text="g[1]"></span>
+                                    <span :class="complete(g[0]) ? 'text-green-400' : 'text-gray-400'" x-text="status(g[0])"></span>
+                                </div>
+                            </template>
+                        </div>
+                        <div class="flex gap-2 mt-3">
+                            <button @click="start('default')" :disabled="busy || running || airgapped"
+                                    class="bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50"
+                                    title="Downloads the default tools again, only those.">Update default tools</button>
+                            <button @click="start(complete('additional') ? 'all' : 'additional')" :disabled="busy || running || airgapped"
+                                    class="bg-gray-600 hover:bg-gray-500 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50"
+                                    :title="complete('additional') ? 'Updates the default and the additional tools.' : 'Downloads the additional tools that the hunts on this server can use.'"
+                                    x-text="complete('additional') ? 'Update all tools' : 'Download additional tools'"></button>
+                        </div>
+                        <p class="text-xs text-gray-500 mt-2" x-text="airgapped ? 'This box is set up without internet: add tools with scripts/velo_tools.sh.' : running ? 'A download is running. See Workflows.' : 'Needs internet. Sysmon is managed in its own section below.'"></p>
+                    </div>
+
                     <!-- Nextron: THOR Lite and Sysmon for endpoints (js/components/security-panel.js nextronCard,
                          services/nextron.py). Intact ships neither: the box downloads them, or on an air-gapped
                          box the operator uploads them as downloaded from Nextron and Microsoft. -->

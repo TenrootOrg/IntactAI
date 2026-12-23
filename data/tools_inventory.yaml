@@ -46,27 +46,28 @@ velociraptor_core: []
 # ============================================================================
 # EVENT LOG ANALYSIS
 # ============================================================================
+# Tools a hunt runs are fetched from the address its artifact states: the artifact is
+# written for that version and that file. The "latest release" patterns used here before
+# brought Hayabusa 4 for a hunt that runs 2.14, and osquery's installer instead of the
+# program (2026-12-23). After a Velociraptor upgrade, compare with artifact_definitions().
 event_log_tools:
   - name: "Hayabusa"
     enabled: false
-    type: github_release
-    repo: "Yamato-Security/hayabusa"
-    pattern: "hayabusa-.*-win-x64\\.zip$"
+    type: direct_url
+    url: "https://github.com/Yamato-Security/hayabusa/releases/download/v2.14.0/hayabusa-2.14.0-win-x64.zip"
     category: detection
-    description: "SIGMA-based Windows event log analyzer"
+    description: "SIGMA-based Windows event log analyzer (the version the Takajo hunt runs)"
 
   - name: "Hayabusa Live Response"
     enabled: false
-    type: github_release
-    repo: "Yamato-Security/hayabusa"
-    pattern: "hayabusa-.*-win-x64-live-response\\.zip$"
+    type: direct_url
+    url: "https://github.com/Yamato-Security/hayabusa/releases/download/v3.9.0/hayabusa-3.9.0-win-x64-live-response.zip"
     category: detection
 
   - name: "EVTXHussar"
     enabled: false
-    type: github_release
-    repo: "yarox24/EvtxHussar"
-    pattern: ".*windows_amd64\\.zip$"
+    type: direct_url
+    url: "https://github.com/yarox24/EvtxHussar/releases/download/1.7/EvtxHussar1.7_windows_amd64.zip"
     category: detection
     description: "EVTX parsing and analysis"
 
@@ -78,9 +79,8 @@ event_log_tools:
 
   - name: "Takajo"
     enabled: false
-    type: github_release
-    repo: "Yamato-Security/takajo"
-    pattern: "takajo.*-win-x64\\.zip$"
+    type: direct_url
+    url: "https://github.com/Yamato-Security/takajo/releases/download/v2.5.0/takajo-2.5.0-win.zip"
     category: detection
     description: "Hayabusa timeline analysis"
 
@@ -94,9 +94,8 @@ event_log_tools:
 persistence_tools:
   - name: "PersistenceSniper"
     enabled: false
-    type: github_release
-    repo: "last-byte/PersistenceSniper"
-    pattern: "PersistenceSniper\\.zip$"
+    type: direct_url
+    url: "https://github.com/last-byte/PersistenceSniper/releases/download/v1.16.1/PersistenceSniper.zip"
     category: detection
     description: "PowerShell persistence scanner"
 
@@ -108,9 +107,8 @@ persistence_tools:
 
   - name: "Trawler"
     enabled: false
-    type: github_release
-    repo: "joeavanzato/Trawler"
-    pattern: ".*\\.zip$"
+    type: direct_url
+    url: "https://github.com/joeavanzato/Trawler/releases/download/1_0_0/trawler_release_v1_0_0.zip"
     category: detection
     description: "Persistence hunting tool"
 
@@ -164,6 +162,20 @@ yara_tools:
     type: direct_url
     url: "https://github.com/mgreen27/DetectRaptor/raw/master/yara/full_linux_file.yar.gz"
     category: rules
+
+  - name: "DetectRaptor YARA macOS"
+    enabled: false
+    type: direct_url
+    url: "https://github.com/mgreen27/DetectRaptor/raw/master/yara/full_macos_file.yar.gz"
+    category: rules
+    description: "The YaraFile hunt needs all three rule files"
+
+  - name: "DetectRaptor browser extensions"
+    enabled: false
+    type: direct_url
+    url: "https://extsentry.github.io/feeds/extsentry_feed.json"
+    category: rules
+    description: "Known bad browser extensions"
 
   - name: "DetectRaptor YARA Full"
     enabled: false
@@ -245,6 +257,34 @@ velociraptor_artifacts:
 # MEMORY FORENSICS
 # ============================================================================
 memory_tools:
+  - name: "AVML"
+    enabled: false
+    type: direct_url
+    url: "https://github.com/microsoft/avml/releases/download/v0.21.0/avml"
+    category: memory
+    description: "Linux memory capture"
+
+  - name: "HollowsHunter"
+    enabled: false
+    type: direct_url
+    url: "https://github.com/hasherezade/hollows_hunter/releases/latest/download/hollows_hunter64.exe"
+    category: memory
+    description: "Finds injected and hollowed processes"
+
+  - name: "Get-InjectedThreadEx"
+    enabled: false
+    type: direct_url
+    url: "https://gist.githubusercontent.com/mgreen27/b37467aa725e0445d966c9589c90381a/raw/a3f8ac05fead58f5ba9465da67ae5881576b1762/Get-InjectedThreadEx.ps1"
+    category: memory
+    description: "Finds injected threads"
+
+  - name: "UAC"
+    enabled: false
+    type: direct_url
+    url: "https://github.com/tclahr/uac/releases/download/v3.5.0/uac-3.5.0.tar.gz"
+    category: forensics
+    description: "Linux and macOS evidence collector"
+
   - name: "WinPmem"
     enabled: false
     type: github_release
@@ -269,7 +309,7 @@ nirsoft_tools:
   - name: "BrowsingHistoryView"
     enabled: false
     type: direct_url
-    url: "https://www.nirsoft.net/utils/browsinghistoryview-x64.zip"
+    url: "https://github.com/Velocidex/Tools/raw/main/BrowsingHistoryView/BrowsingHistoryView-amd64.exe"
     category: forensics
 
 # ============================================================================
@@ -279,7 +319,7 @@ zimmerman_tools:
   - name: "AmcacheParser"
     enabled: false
     type: direct_url
-    url: "https://download.ericzimmermanstools.com/AmcacheParser.zip"
+    url: "https://download.ericzimmermanstools.com/net/AmcacheParser.zip"
     category: forensics
 
   - name: "AppCompatCacheParser"
@@ -303,7 +343,7 @@ zimmerman_tools:
   - name: "hasher"
     enabled: false
     type: direct_url
-    url: "https://download.ericzimmermanstools.com/hasher.zip"
+    url: "https://download.ericzimmermanstools.com/net/hasher.zip"
     category: forensics
 
   - name: "JLECmd"
@@ -363,7 +403,7 @@ zimmerman_tools:
   - name: "SBECmd"
     enabled: false
     type: direct_url
-    url: "https://download.ericzimmermanstools.com/SBECmd.zip"
+    url: "https://github.com/Velocidex/Tools/raw/main/SBECmd/ShellBagsExplorer/SBECmd.exe"
     category: forensics
     description: "ShellBags explorer CLI"
 
@@ -401,6 +441,15 @@ sysinternals_tools:
     url: "https://live.sysinternals.com/tools/autorunsc64.exe"
     category: sysinternals
 
+  # The Autoruns artifact declares both files, so without this one its hunt cannot
+  # start on a box without internet.
+  - name: "Autoruns 32-bit"
+    enabled: true
+    type: direct_url
+    url: "https://live.sysinternals.com/tools/autorunsc.exe"
+    category: sysinternals
+    description: "Autoruns for 32-bit Windows"
+
   - name: "Disk2VHD"
     enabled: false
     type: direct_url
@@ -418,6 +467,13 @@ sysinternals_tools:
     type: direct_url
     url: "https://live.sysinternals.com/tools/sigcheck64.exe"
     category: sysinternals
+
+  - name: "Sigcheck 32-bit"
+    enabled: false
+    type: direct_url
+    url: "https://live.sysinternals.com/tools/sigcheck.exe"
+    category: sysinternals
+    description: "Sigcheck for 32-bit Windows; its hunt needs both"
 
   - name: "Strings"
     enabled: false
@@ -443,12 +499,6 @@ sysinternals_tools:
 # DISK IMAGING & COLLECTION
 # ============================================================================
 imaging_tools:
-  - name: "FTK Imager CLI"
-    enabled: false
-    type: direct_url
-    url: "https://www.dropbox.com/scl/fi/juz70umd0clt2np4hf0d6/FTKImager-commandline.zip?rlkey=0320go01k20eyh3qutwb0pwg0&dl=1"
-    filename: "FTKImager-commandline.zip"
-    category: imaging
 
 # ============================================================================
 # SECURITY AUDIT & HARDENING
@@ -465,8 +515,8 @@ audit_tools:
   - name: "HardeningKitty"
     enabled: false
     type: direct_url
-    url: "https://github.com/0x6d69636b/windows_hardening/archive/refs/heads/master.zip"
-    filename: "windows_hardening-master.zip"
+    url: "https://github.com/0x6d69636b/windows_hardening/archive/refs/tags/v.0.9.2.zip"
+    filename: "windows_hardening-v.0.9.2.zip"
     category: audit
     description: "Windows hardening checker"
 
@@ -488,40 +538,24 @@ threat_intel:
 osquery_tools:
   - name: "OSQuery Windows"
     enabled: false
-    type: github_release
-    repo: "osquery/osquery"
-    # Upstream ships the Windows installer as plain `osquery-<ver>.msi` — the
-    # `.windows.x86_64` infix this used to match has never existed on any
-    # release (verified against osquery/osquery 5.23.1: the assets are
-    # osquery-5.23.1.msi and osquery-5.23.1.windows_x86_64.zip). The old
-    # pattern could therefore never match, so enabling this tool silently
-    # downloaded nothing. The Linux/macOS patterns beside it are correct.
-    pattern: "osquery-[0-9.]+\\.msi$"
+    type: direct_url
+    url: "https://github.com/Velocidex/OSQuery-Releases/releases/download/4.4.0/osquery-4.4.0-windows-amd64.exe"
     category: monitoring
-    description: "OS instrumentation framework for Windows"
+    description: "osquery program the Windows OSQuery hunt runs"
 
   - name: "OSQuery Linux"
     enabled: false
-    type: github_release
-    repo: "osquery/osquery"
-    # Real osquery .deb release names look like
-    # `osquery_5.16.0-1.linux_amd64.deb` — the segment before
-    # `.linux_amd64` ends with `-1`, NOT `_1`. The prior pattern's
-    # `_1` would never match the actual artifact name, so this entry
-    # was effectively dead and the inventory's OSQueryLinux fell into
-    # the "no download source" warning bucket. Loosen to accept any
-    # trailing segment.
-    pattern: "osquery_.*\\.linux_amd64\\.deb$"
+    type: direct_url
+    url: "https://github.com/Velocidex/OSQuery-Releases/releases/download/4.4.0/osquery-4.4.0-linux-amd64"
     category: monitoring
-    description: "OS instrumentation framework for Linux"
+    description: "osquery program the Linux OSQuery hunt runs"
 
   - name: "OSQuery macOS"
     enabled: false
-    type: github_release
-    repo: "osquery/osquery"
-    pattern: "osquery-.*\\.pkg$"
+    type: direct_url
+    url: "https://github.com/Velocidex/OSQuery-Releases/releases/download/4.4.0/osquery-4.4.0-darwin-amd64"
     category: monitoring
-    description: "OS instrumentation framework for macOS"
+    description: "osquery program the macOS OSQuery hunt runs"
 
 # ============================================================================
 # NETWORK TOOLS
@@ -529,9 +563,8 @@ osquery_tools:
 network_tools:
   - name: "etl2pcapng"
     enabled: false
-    type: github_release
-    repo: "microsoft/etl2pcapng"
-    pattern: "etl2pcapng\\.exe$"
+    type: direct_url
+    url: "https://github.com/microsoft/etl2pcapng/releases/download/v1.4.0/etl2pcapng.zip"
     category: network
     description: "Convert ETL packet captures to PCAP"
 
@@ -558,13 +591,6 @@ optional_large:
     category: toolkit
     description: "Large forensics toolkit (~2GB)"
 
-  - name: "ForensicTools Kit"
-    enabled: false
-    type: github_release
-    repo: "cristianzsh/forensictools"
-    pattern: "forensictools.*setup\\.exe$"
-    category: toolkit
-
 # ============================================================================
 # VELOCIRAPTOR SERVER INVENTORY TOOLS
 # These tools are served locally from the Velociraptor server to clients.
@@ -587,22 +613,22 @@ velociraptor_inventory:
 
   # Event Log Analysis
   - tool_name: "Hayabusa-2.14.0"
-    file_pattern: "(?i)^hayabusa-.*-win-x64.zip$"
+    file_pattern: "(?i)^hayabusa-2\\.14\\.0-win-x64\\.zip$"
     enabled: false
 
-  - tool_name: "Hayabusa-3.8.0"
-    file_pattern: "(?i)^hayabusa-.*-win-x64-live-response.zip$"
+  - tool_name: "Hayabusa-3.9.0"
+    file_pattern: "(?i)^hayabusa-3\\.9\\.0-win-x64-live-response\\.zip$"
     enabled: false
 
   # Chainsaw removed from server inventory — see top-level
   # event_log_tools comment.
 
   - tool_name: "EvtxHussar17"
-    file_pattern: "(?i)^EvtxHussar.*windows_amd64.zip$"
+    file_pattern: "(?i)^EvtxHussar1\\.7_windows_amd64\\.zip$"
     enabled: false
 
   - tool_name: "Takajo-2.5.0"
-    file_pattern: "(?i)^takajo-.*-win-x64.zip$"
+    file_pattern: "(?i)^takajo-2\\.5\\.0-win\\.zip$"
     enabled: false
 
   # Zircolite removed from server inventory — see top-level
@@ -651,7 +677,7 @@ velociraptor_inventory:
     enabled: false
 
   - tool_name: "SBECmd"
-    file_pattern: "(?i)^SBECmd.zip$"
+    file_pattern: "(?i)^SBECmd\\.exe$"
     enabled: false
 
   - tool_name: "AmcacheParser"
@@ -720,7 +746,7 @@ velociraptor_inventory:
     enabled: true
 
   - tool_name: "NirsoftBrowsingHistoryView64"
-    file_pattern: "(?i)^browsinghistoryview-x64.zip$"
+    file_pattern: "(?i)^BrowsingHistoryView-amd64\\.exe$"
     enabled: false
 
   # Sysinternals
@@ -754,14 +780,10 @@ velociraptor_inventory:
     enabled: false
 
   - tool_name: "HardeningKitty"
-    file_pattern: "(?i)^windows_hardening.*\\.zip$"
+    file_pattern: "(?i)^windows_hardening-v\\.0\\.9\\.2\\.zip$"
     enabled: false
 
   # Thor / Microsoft MRT removed — see top-level threat_intel comment.
-
-  - tool_name: "FTKImager"
-    file_pattern: "(?i)^FTKImager-commandline.zip$"
-    enabled: false
 
   - tool_name: "linforce"
     file_pattern: "(?i)^linforce.sh$"
@@ -817,20 +839,56 @@ velociraptor_inventory:
 
   # OSQuery
   - tool_name: "OSQueryWindows"
-    # Must mirror the osquery_tools download pattern above — upstream ships
-    # `osquery-<ver>.msi`, never a `.windows.x86_64` infix.
-    file_pattern: "(?i)^osquery-[0-9.]+\\.msi$"
+    file_pattern: "(?i)^osquery-.*-windows-amd64\\.exe$"
     enabled: false
 
   - tool_name: "OSQueryLinux"
-    file_pattern: "(?i)^osquery_.*\\.linux_amd64\\.deb$"
+    file_pattern: "(?i)^osquery-.*-linux-amd64$"
     enabled: false
 
   - tool_name: "OSQueryDarwin"
-    file_pattern: "(?i)^osquery-.*\\.pkg$"
+    file_pattern: "(?i)^osquery-.*-darwin-amd64$"
     enabled: false
 
   # Network tools
   - tool_name: "etl2pcapng"
-    file_pattern: "(?i)^etl2pcapng\\.exe$"
+    file_pattern: "(?i)^etl2pcapng\\.zip$"
+    enabled: false
+
+  # Needed by hunts that matter in an incident; missing until 2026-12-23. The rest that
+  # artifacts ask for needs a licence, has no address, or overlaps with one of these.
+  - tool_name: "Autorun_386"
+    file_pattern: "(?i)^autorunsc\\.exe$"
+    enabled: true
+
+  - tool_name: "sigcheck_386"
+    file_pattern: "(?i)^sigcheck\\.exe$"
+    enabled: false
+
+  - tool_name: "Trawler"
+    file_pattern: "(?i)^trawler_release.*\\.zip$"
+    enabled: false
+
+  - tool_name: "FileYaraMacOS"
+    file_pattern: "(?i)^full_macos_file\\.yar\\.gz$"
+    enabled: false
+
+  - tool_name: "extsentry"
+    file_pattern: "(?i)^extsentry_feed\\.json$"
+    enabled: false
+
+  - tool_name: "avml"
+    file_pattern: "^avml$"
+    enabled: false
+
+  - tool_name: "hollows_hunter"
+    file_pattern: "(?i)^hollows_hunter64\\.exe$"
+    enabled: false
+
+  - tool_name: "Get-InjectedThreadEx"
+    file_pattern: "(?i)^Get-InjectedThreadEx\\.ps1$"
+    enabled: false
+
+  - tool_name: "uac"
+    file_pattern: "(?i)^uac-.*\\.tar\\.gz$"
     enabled: false

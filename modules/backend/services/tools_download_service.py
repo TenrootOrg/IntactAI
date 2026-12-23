@@ -8,6 +8,7 @@ This service:
 3. Uses inventory_add VQL to serve tools locally from Velociraptor server
 """
 
+import hashlib
 import os
 import re
 import json
@@ -307,10 +308,62 @@ def _ensure_executable(path: str) -> None:
 _DL_HEADERS = {'User-Agent': 'Intact.AI-Tools-Downloader/1.0', 'Accept-Encoding': 'identity'}
 
 
+def existing_tool_file(tool: Dict, files) -> Optional[str]:
+    """The file among `files` that is this tools_inventory.yaml entry, or None."""
+    filename = tool.get('filename')
+    if filename and filename in files:
+        return filename
+    # A direct_url tool with neither `filename` nor `cache_pattern` is saved under
+    # its URL's last segment (download_file). Without this check an air-gapped box
+    # called the package-staged lolrmm.csv, Autoruns and LastActivityView "not
+    # downloading" (2026-11-24).
+    if tool.get('type') == 'direct_url' and not filename:
+        url_name = os.path.basename(urlparse(tool.get('url', '')).path)
+        if url_name and url_name in files:
+            return url_name
+    patterns = [tool.get('cache_pattern')]
+    if tool.get('type') == 'github_release':
+        patterns.append(tool.get('pattern'))
+    for pattern in filter(None, patterns):
+        for f in sorted(files):
+            if re.search(pattern, f):
+                return f
+    return None
+
+
+def _sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+_MAGIC = {'.zip': b'PK', '.exe': b'MZ', '.gz': b'\x1f\x8b', '.msi': b'\xd0\xcf\x11\xe0'}
+
+
+class NotTheTool(Exception):
+    """The address answered, but not with the tool: retrying cannot help."""
+
+
+def _check_content(path: str, filename: str) -> None:
+    """Refuse a web page saved under a tool's name. A dead share link or a proxy's
+    block page answers 200, and an update would put it over the working tool."""
+    with open(path, 'rb') as f:
+        head = f.read(512)
+    magic = _MAGIC.get(os.path.splitext(filename)[1].lower())
+    if not head or (magic and not head.startswith(magic)) \
+            or head.lstrip().lower().startswith((b'<!doctype html', b'<html')):
+        raise NotTheTool("the address did not return the tool (a web page or an empty file)")
+
+
 def download_file(url: str, dest_path: str, filename: Optional[str] = None,
                   logger: Callable = None, timeout: int = 300,
-                  run_id: Optional[str] = None) -> Optional[str]:
-    """Download a file from URL to destination path.
+                  run_id: Optional[str] = None, overwrite: bool = False,
+                  dead: Optional[list] = None) -> Optional[str]:
+    """Download a file from URL to destination path. With `overwrite`, a file that
+    is already there is downloaded again and replaced once the new one is complete.
+    An address that no longer holds the file is added to `dead`.
 
     `run_id` makes the chunked stream interruptible: when the operator
     clicks Stop, the very next chunk write checks the cancel event and
@@ -351,7 +404,7 @@ def download_file(url: str, dest_path: str, filename: Optional[str] = None,
         part = full_path + '.part'
 
         # Check if already exists
-        if os.path.exists(full_path):
+        if os.path.exists(full_path) and not overwrite:
             log(f"  Already exists: {filename}")
             _ensure_executable(full_path)  # heal a file downloaded before this fix existed
             return (filename, True)  # Return tuple: (filename, was_cached)
@@ -394,6 +447,7 @@ def download_file(url: str, dest_path: str, filename: Optional[str] = None,
                     # Must return success directly -- falling through to the
                     # retries-exhausted path below would delete this
                     # complete file and report it as failed.
+                    _check_content(part, filename)
                     os.replace(part, full_path)
                     _ensure_executable(full_path)
                     log(f"  ✓ Downloaded: {filename}")
@@ -446,7 +500,7 @@ def download_file(url: str, dest_path: str, filename: Optional[str] = None,
                     cd = response.headers['content-disposition']
                     fname_match = re.search(r'filename[^;=\n]*=((["\']).*?\2|[^;\n]*)', cd)
                     if fname_match:
-                        filename = fname_match.group(1).strip('"\'')
+                        filename = os.path.basename(fname_match.group(1).strip('"\''))
                         full_path = os.path.join(dest_path, filename)
                         part = full_path + '.part'
                         mode, have = 'wb', 0
@@ -467,6 +521,7 @@ def download_file(url: str, dest_path: str, filename: Optional[str] = None,
                 got = os.path.getsize(part)
                 if expected_size and got != expected_size:
                     raise IOError(f"length mismatch: got {got}, expected {expected_size}")
+                _check_content(part, filename)
                 os.replace(part, full_path)
 
                 _ensure_executable(full_path)
@@ -475,6 +530,11 @@ def download_file(url: str, dest_path: str, filename: Optional[str] = None,
 
             except Exception as e:
                 last_exc = e
+                gone = getattr(getattr(e, 'response', None), 'status_code', None) in (404, 410)
+                if gone or isinstance(e, NotTheTool):
+                    if dead is not None:
+                        dead.append(url)
+                    break      # a minute of retries cannot bring a dead address back
                 if attempt < _RETRIES:
                     backoff = min(30, 2 ** attempt)
                     resume_at = os.path.getsize(part) if os.path.exists(part) else 0
@@ -492,7 +552,7 @@ def download_file(url: str, dest_path: str, filename: Optional[str] = None,
         if isinstance(last_exc, requests.exceptions.Timeout):
             log(f"  ✗ Timeout downloading {url[:50]}... (after {attempt} attempt{'s' if attempt != 1 else ''})")
         else:
-            log(f"  ✗ Error: {str(last_exc)[:50]} (after {attempt} attempt{'s' if attempt != 1 else ''})")
+            log(f"  ✗ Error: {str(last_exc)[:90]} (after {attempt} attempt{'s' if attempt != 1 else ''})")
         return None
 
     except Exception as e:
@@ -500,11 +560,30 @@ def download_file(url: str, dest_path: str, filename: Optional[str] = None,
         return None
 
 
+def _operator_files(tools_dir: str) -> set:
+    """Files the operator registered with scripts/velo_tools.sh (TOOL<TAB>FILE)."""
+    try:
+        with open(os.path.join(tools_dir, 'velo_tools.map'), encoding='utf-8', errors='replace') as f:
+            return {ln.strip().split('\t', 1)[1] for ln in f if '\t' in ln and not ln.startswith('#')}
+    except OSError:
+        return set()
+
+
 def download_tools_from_config(tools_dir: str, config: Dict,
                                 logger: Callable = None,
                                 run_id: Optional[str] = None,
-                                include_optional: bool = False) -> Dict:
+                                include_optional: bool = False,
+                                refresh: bool = False, only: Optional[set] = None) -> Dict:
     """Download tools from configuration.
+
+    ``only`` limits new downloads to these Velociraptor tool names (matched through
+    velociraptor_inventory's file_pattern); None takes the whole tier.
+
+    ``refresh`` downloads again every tool that is already on the box (either
+    tier) and the default tools it lacks, and replaces a file only with a complete
+    new copy. results["changed"] is {new file: old file} for what has to be
+    registered again. Files the operator registered by hand (velo_tools.map)
+    are theirs and stay.
 
     Tool tiers (see config.yaml `options.download_tools`):
       * DEFAULT tools — `enabled: true` in tools_inventory.yaml — are what
@@ -527,16 +606,13 @@ def download_tools_from_config(tools_dir: str, config: Dict,
         else:
             print(f"[TOOLS-DL] {msg}", flush=True)
 
-    def _wanted(t):
-        # Default tool (enabled:true) → always. Optional tool (enabled:false)
-        # → only when the download_tools flag pulled in the optional tier.
-        return bool(t.get('enabled', True)) or include_optional
-
     results = {
         "downloaded": [],
         "skipped": [],
         "failed": [],
-        "already_exists": []
+        "already_exists": [],
+        "changed": {},
+        "dead": []
     }
 
     # Create tools directory if it doesn't exist
@@ -547,19 +623,9 @@ def download_tools_from_config(tools_dir: str, config: Dict,
         'velociraptor_core', 'event_log_tools', 'persistence_tools',
         'yara_tools', 'velociraptor_artifacts', 'memory_tools',
         'nirsoft_tools', 'zimmerman_tools', 'sysinternals_tools',
-        'imaging_tools', 'audit_tools', 'threat_intel', 'linux_tools',
-        'optional_large'
+        'imaging_tools', 'audit_tools', 'threat_intel', 'osquery_tools',
+        'network_tools', 'linux_tools', 'optional_large'
     ]
-
-    total_tools = 0
-    for section in download_sections:
-        tools = config.get(section, [])
-        if tools:
-            total_tools += sum(1 for t in tools if _wanted(t))
-
-    _tier = "default-blueprint + optional" if include_optional else "default-blueprint"
-    log(f"Found {total_tools} {_tier} tool(s) to download "
-        f"(optional tier: {'included' if include_optional else 'skipped — defaults only'})")
 
     # Build set of existing files ONCE to avoid repeated GitHub API calls
     existing_files = set()
@@ -567,6 +633,20 @@ def download_tools_from_config(tools_dir: str, config: Dict,
         # A crashed download's <name>.part is not a cached tool, and the
         # unanchored cache_pattern / pattern regexes below would match it.
         existing_files = {f for f in os.listdir(tools_dir) if not f.endswith('.part')}
+    operator_files = _operator_files(tools_dir) if refresh else set()
+
+    def _wanted(t):
+        # Default tool (enabled:true) → always. Optional tool (enabled:false) →
+        # when the optional tier was asked for, or to refresh the copy we have.
+        return (bool(t.get('enabled', True)) or include_optional
+                or (refresh and existing_tool_file(t, existing_files) is not None))
+
+    total_tools = sum(1 for section in download_sections
+                      for t in (config.get(section) or []) if _wanted(t))
+    _tier = "default-blueprint + optional" if include_optional else "default-blueprint"
+    log(f"Refreshing {total_tools} tool(s)" if refresh else
+        f"Found {total_tools} {_tier} tool(s) to download "
+        f"(optional tier: {'included' if include_optional else 'skipped — defaults only'})")
 
     for section in download_sections:
         tools = config.get(section, [])
@@ -601,43 +681,12 @@ def download_tools_from_config(tools_dir: str, config: Dict,
                 filename = tool.get('filename')  # Optional explicit filename
 
                 # CHECK IF FILE EXISTS LOCALLY FIRST - skip GitHub API if cached
-                if filename and filename in existing_files:
-                    log(f"  Cached: {tool_name}")
+                old_file = existing_tool_file(tool, existing_files)
+                if old_file and (not refresh or old_file in operator_files):
+                    log(f"  Cached: {tool_name} ({old_file})")
                     results["already_exists"].append(tool_name)
                     continue
-
-                # A direct_url tool with neither `filename` nor `cache_pattern`
-                # is saved under its URL's last segment (download_file). Without
-                # this check only download_file noticed it was there, so an
-                # air-gapped box called the package-staged lolrmm.csv, Autoruns
-                # and LastActivityView "not downloading" (2026-11-24).
-                if tool_type == 'direct_url' and not filename and existing_files:
-                    url_name = os.path.basename(urlparse(tool.get('url', '')).path)
-                    if url_name and url_name in existing_files:
-                        log(f"  Cached: {tool_name} ({url_name})")
-                        results["already_exists"].append(tool_name)
-                        continue
-
-                # For direct_url with cache_pattern, check if any file matches pattern locally
-                cache_pattern = tool.get('cache_pattern', '')
-                if cache_pattern and existing_files:
-                    regex = re.compile(cache_pattern)
-                    matching = [f for f in existing_files if regex.search(f)]
-                    if matching:
-                        log(f"  Cached: {tool_name} ({matching[0]})")
-                        results["already_exists"].append(tool_name)
-                        continue
-
-                # For github_release, check if any file matches the pattern locally
-                if tool_type == 'github_release':
-                    pattern = tool.get('pattern', '')
-                    if pattern and existing_files:
-                        regex = re.compile(pattern)
-                        matching = [f for f in existing_files if regex.search(f)]
-                        if matching:
-                            log(f"  Cached: {tool_name} ({matching[0]})")
-                            results["already_exists"].append(tool_name)
-                            continue
+                old_hash = _sha256(os.path.join(tools_dir, old_file)) if old_file else None
 
                 # After the cache checks: what the package staged in data/tools
                 # still counts. Anything else needs the internet, which an
@@ -645,6 +694,12 @@ def download_tools_from_config(tools_dir: str, config: Dict,
                 if os.environ.get("INTACT_AIRGAP") == "1":
                     log(f"  air-gapped: not downloading {tool_name}", "warning")
                     results["skipped"].append(f"{tool_name} (air-gapped)")
+                    continue
+
+                # What hunts run has a fixed address in tools_inventory.yaml. Asking GitHub
+                # for the others' names used up its 60 requests an hour for nothing.
+                if only is not None and not old_file and tool_type == 'github_release':
+                    results["skipped"].append(f"{tool_name} (no artifact here uses it)")
                     continue
 
                 if tool_type == 'github_release':
@@ -665,17 +720,27 @@ def download_tools_from_config(tools_dir: str, config: Dict,
                     results["failed"].append(f"{tool_name} (no URL)")
                     continue
 
+                if only is not None and not old_file:
+                    new_name = filename or os.path.basename(urlparse(download_url).path)
+                    if not any(t.get('tool_name') in only and re.match(t.get('file_pattern') or '$^', new_name)
+                               for t in config.get('velociraptor_inventory', [])):
+                        results["skipped"].append(f"{tool_name} (no artifact here uses it)")
+                        continue
+
                 # Download the file
                 result = download_file(
-                    download_url, tools_dir, filename, log, run_id=run_id
+                    download_url, tools_dir, filename, log, run_id=run_id, overwrite=refresh,
+                    dead=results["dead"]
                 )
 
                 if result:
                     downloaded_filename, was_cached = result
-                    if was_cached:
+                    if was_cached or (old_file == downloaded_filename and old_hash
+                                      == _sha256(os.path.join(tools_dir, downloaded_filename))):
                         results["already_exists"].append(tool_name)
                     else:
                         results["downloaded"].append(tool_name)
+                        results["changed"][downloaded_filename] = old_file
                 else:
                     results["failed"].append(tool_name)
 
@@ -698,12 +763,16 @@ def setup_velociraptor_connection():
 
 
 def configure_inventory(tools_dir: str, config: Dict, logger: Callable = None,
-                        include_optional: bool = False) -> Dict:
+                        include_optional: bool = False, changed: Optional[Dict] = None) -> Dict:
     """Configure Velociraptor inventory using inventory_add for downloaded tools.
 
     Mirrors the download tier split: inventory entries marked `enabled: false`
     are optional and only registered when ``include_optional`` is set, so we
     don't try to serve a tool we didn't download.
+
+    ``changed`` ({new file: old file}) are files a refresh just replaced: their
+    tools are registered again although Velociraptor already serves them,
+    otherwise endpoints keep getting the old copy it stored.
     """
     def log(msg, level="info"):
         if logger:
@@ -713,6 +782,7 @@ def configure_inventory(tools_dir: str, config: Dict, logger: Callable = None,
 
     results = {
         "configured": [],
+        "files": [],
         "already_served": [],
         "file_not_found": [],
         "failed": [],
@@ -730,16 +800,26 @@ def configure_inventory(tools_dir: str, config: Dict, logger: Callable = None,
     # optional entries (enabled:false) only when the download_tools flag pulled
     # in the optional tier (so we don't register a tool we didn't download).
     inventory_tools = config.get('velociraptor_inventory', [])
+    changed = changed or {}
+
+    def _changed_file(t):
+        pat = t.get('file_pattern') or ''
+        return next((f for f in changed if pat and re.match(pat, f)), None)
+
     enabled_tools = [t for t in inventory_tools
-                     if t.get('enabled', True) or include_optional]
+                     if t.get('enabled', True) or include_optional or _changed_file(t)]
 
     log(f"Configuring {len(enabled_tools)} tools in Velociraptor inventory")
 
     # Check what's already served (must have serve_locally=true AND no external URL)
     # Tools with external URLs need to be reconfigured with local files
     served_tools = set()
+    # An artifact that names a version looks up the entry with that version. Registered
+    # without it, Hayabusa 3.9.0, JLECmd and LECmd were listed as served here while their
+    # hunts still sent endpoints to the internet (2026-12-23).
+    versions = _tool_versions()
     try:
-        vql = "SELECT name, serve_locally, url FROM inventory() WHERE serve_locally = true"
+        vql = "SELECT name, version, serve_locally, url FROM inventory() WHERE serve_locally = true"
         request = api_pb2.VQLCollectorArgs(
             max_wait=30, max_row=200,
             Query=[api_pb2.VQLRequest(VQL=vql)]
@@ -755,7 +835,7 @@ def configure_inventory(tools_dir: str, config: Dict, logger: Callable = None,
                     tool_name = item.get('name', '')
                     url = item.get('url', '')
                     if not url or not url.startswith('http'):
-                        served_tools.add(tool_name)
+                        served_tools.add((tool_name, item.get('version') or ''))
         log(f"Already served locally: {len(served_tools)}")
     except Exception as e:
         log(f"Could not query inventory: {str(e)[:50]}", "warning")
@@ -805,15 +885,17 @@ def configure_inventory(tools_dir: str, config: Dict, logger: Callable = None,
             continue
 
         # Already served?
-        if tool_name in served_tools:
+        if (tool_name, versions.get(tool_name, '')) in served_tools and not _changed_file(tool):
             results["already_served"].append(tool_name)
             continue
 
         # Find matching file
-        matched_file = None
+        # The new copy first: a new release has a new file name, and its
+        # predecessor still matches the same pattern.
+        matched_file = _changed_file(tool)
         try:
             pattern = re.compile(file_pattern)
-            for filename in available_files:
+            for filename in ([] if matched_file else available_files):
                 if pattern.match(filename):
                     matched_file = filename
                     break
@@ -832,6 +914,7 @@ def configure_inventory(tools_dir: str, config: Dict, logger: Callable = None,
             vql = f'''
             SELECT inventory_add(
                 tool="{tool_name}",
+                version="{versions.get(tool_name, '')}",
                 serve_locally=TRUE,
                 file="{file_path}",
                 filename="{matched_file}",
@@ -855,6 +938,7 @@ def configure_inventory(tools_dir: str, config: Dict, logger: Callable = None,
             if success:
                 log(f"  ✓ {tool_name} -> {matched_file}", "success")
                 results["configured"].append(tool_name)
+                results["files"].append(matched_file)
 
                 # Copy file to filestore (inventory_add doesn't always do this)
                 if file_hash:
@@ -984,8 +1068,8 @@ def configure_inventory(tools_dir: str, config: Dict, logger: Callable = None,
                 f"{len(missing)} have no binary on the server")
             log(f"  no binary: {', '.join(missing)}")
             log("  Artifacts using those will try to reach the internet and will")
-            log("  FAIL on an air-gapped box. Upload them via Settings -> Tools,")
-            log("  or run Maintenance -> Download Tools on a connected box.")
+            log("  FAIL on an air-gapped box. Add them with scripts/velo_tools.sh,")
+            log("  or, on a connected box, Settings -> Velociraptor -> Third-party tools.")
         else:
             log(f"{len(served)} tool(s) served locally")
         log("=" * 60)
@@ -1071,8 +1155,17 @@ def ensure_offline_collector_binaries(downloads_dir: str, logger: Callable = Non
 
 
 def download_and_configure_tools(logger: Callable = None, run_id: Optional[str] = None,
-                                 include_optional: Optional[bool] = None) -> Dict:
+                                 include_optional: Optional[bool] = None,
+                                 refresh: bool = False, skip=(), only_used: bool = False,
+                                 default_only: bool = False) -> Dict:
     """Main function: Download tools and configure Velociraptor inventory.
+
+    `refresh` replaces the tools already on the box with their current versions
+    (see download_tools_from_config). `skip` names tools to leave alone: their
+    `name` in the download sections and `tool_name` in velociraptor_inventory.
+    `default_only` looks at nothing but the default tier, for a refresh of just that.
+    `only_used` leaves out tools that no artifact on this server asks for: about half
+    the list is for an analyst's own desktop.
 
     This is the function called from the install + maintenance workflows.
     `run_id` propagates the workflow's cancel event into the per-file
@@ -1100,8 +1193,10 @@ def download_and_configure_tools(logger: Callable = None, run_id: Optional[str] 
             log(f"Could not read options.download_tools ({_e}); optional tools skipped", "warning")
 
     log("Starting tool download and configuration...")
-    if include_optional:
-        log("download_tools flag = true → downloading DEFAULT + optional tools")
+    if refresh:
+        log("Updating the tools on this box to their current versions")
+    elif include_optional:
+        log("downloading DEFAULT + optional tools")
     else:
         log("download_tools flag = false → downloading ONLY the default "
             "(default-blueprint) tools; optional tier skipped")
@@ -1128,6 +1223,9 @@ def download_and_configure_tools(logger: Callable = None, run_id: Optional[str] 
         log("Failed to load tools_inventory.yaml", "error")
         return {"success": False, "error": "Config file not found"}
 
+    config = {k: [t for t in v if not {t.get('name'), t.get('tool_name')} & set(skip)
+                  and (t.get('enabled', True) or not default_only)]
+              if isinstance(v, list) else v for k, v in config.items()}
     settings = config.get('settings', {})
 
     # Tools directory - persistent storage in data folder
@@ -1142,14 +1240,28 @@ def download_and_configure_tools(logger: Callable = None, run_id: Optional[str] 
     # Phase 1: Download tools to host directory
     log("=" * 50)
     log("PHASE 1: Download default-blueprint tools"
-        + (" + optional tier (download_tools=true)" if include_optional else ""))
+        + (" + optional tier" if include_optional else ""))
     log("  (the tools the shipped default blueprints actually use:"
         " lolrmm.csv, Autoruns, LastActivityView)")
     log("=" * 50)
 
+    only = None
+    if only_used:
+        only = _tools_in_use()
+        if not only:
+            return {"success": False, "error": "Velociraptor did not say which tools its artifacts use"}
+        # Otherwise the log names every tool nobody uses as "not downloaded".
+        here = os.listdir(host_tools_dir) if os.path.isdir(host_tools_dir) else []
+        config['velociraptor_inventory'] = [
+            t for t in config.get('velociraptor_inventory', []) if t.get('enabled', True)
+            or (not t['tool_name'].startswith('Velociraptor')
+                and (t['tool_name'] in only or any(re.match(t.get('file_pattern') or '$^', f) for f in here)))]
+
     download_results = download_tools_from_config(host_tools_dir, config, log, run_id=run_id,
-                                                  include_optional=include_optional)
-    if download_results.get("cancelled"):
+                                                  include_optional=include_optional, refresh=refresh, only=only)
+    changed = download_results.get('changed', {})
+    # A refresh stopped halfway still registers what it already replaced.
+    if download_results.get("cancelled") and not changed:
         return {"success": False, "cancelled": True, "download_results": download_results,
                 "summary": "Cancelled by user"}
 
@@ -1166,8 +1278,40 @@ def download_and_configure_tools(logger: Callable = None, run_id: Optional[str] 
         " them from the server instead of the internet)")
     log("=" * 50)
 
-    inventory_results = configure_inventory(container_tools_dir, config, log,
-                                            include_optional=include_optional)
+    # Updating everything also registers what is on the box but not served, or served
+    # under the wrong version.
+    inventory_results = configure_inventory(container_tools_dir, config, log, changed=changed,
+                                            include_optional=include_optional or (refresh and not default_only))
+
+    # A new release usually has a new file name. Its predecessor goes once the new
+    # one is served; kept beside it, it would match the same pattern next time.
+    served = (inventory_results.get('results') or {}).get('files', [])
+    patterns = [t.get('file_pattern') for t in config.get('velociraptor_inventory', []) if t.get('file_pattern')]
+    entries = [t for k, v in config.items() if isinstance(v, list) and k != 'velociraptor_inventory' for t in v]
+    for new, old in changed.items():
+        # Two entries that both match a file: a loose pattern, so whose it is is unknown.
+        # Trawler's was any .zip, and it took another tool's file with it (2026-12-23).
+        if sum(1 for t in entries if existing_tool_file(t, {old} if old else set())) > 1:
+            continue
+        if old and old != new and (new in served or not any(re.match(p, new) for p in patterns)):
+            log(f"  replaced {old} with {new}")
+            try:
+                os.remove(os.path.join(host_tools_dir, old))
+            except OSError as e:
+                log(f"  could not remove {old}: {e}", "warning")
+
+    if download_results.get("cancelled"):
+        return {"success": False, "cancelled": True, "download_results": download_results,
+                "summary": "Cancelled by user"}
+    if include_optional:
+        with open(_DEAD_FILE, 'w') as f:
+            json.dump(download_results.get('dead', []), f)
+    if not inventory_results.get("success"):
+        return {"success": False, "error": "Velociraptor did not register the tools: "
+                + str(inventory_results.get("error")), "download_results": download_results}
+    if failed and not (downloaded or already):
+        return {"success": False, "error": f"None of the {failed} tools could be downloaded",
+                "download_results": download_results}
 
     return {
         "success": True,
@@ -1175,6 +1319,82 @@ def download_and_configure_tools(logger: Callable = None, run_id: Optional[str] 
         "inventory_results": inventory_results.get('results', {}),
         "summary": f"Downloaded: {downloaded}, Existed: {already}, Failed: {failed} | {inventory_results.get('summary', '')}"
     }
+
+
+# Addresses that held no tool in the last download of the additional tier. By address,
+# not by tool: a corrected one in a later release is offered again.
+_DEAD_FILE = os.environ.get('INTACT_TOOLS_DEAD_FILE', '/app/data/tools_dead_urls.json')
+
+
+def _tool_versions() -> Dict[str, str]:
+    """{tool: version} for the tools whose artifact names a version. Not the agent's own
+    binaries: the server keeps those entries itself, for exactly its own version."""
+    from services import velo_org
+    from services.velociraptor_clients import _query
+    try:
+        with velo_org.root():
+            rows = _query("SELECT * FROM foreach(row={SELECT tools FROM artifact_definitions() WHERE tools}, "
+                          "query={SELECT name, version FROM foreach(row=tools) WHERE version})", timeout=60) or []
+    except Exception as e:         # noqa: BLE001 -- the other tools still register
+        print(f"[TOOLS-INV] could not read tool versions: {e}", flush=True)
+        return {}
+    return {r['name']: r['version'] for r in rows if not r['name'].startswith('Velociraptor') and re.fullmatch(r'[\w.+-]+', str(r.get('version') or ''))}
+
+
+def _tools_in_use() -> set:
+    """Names of the tools that the artifacts on this Velociraptor server ask for."""
+    from services import velo_org
+    from services.velociraptor_clients import _tool_defs
+    with velo_org.root():
+        return set(_tool_defs())
+
+
+def _additional_state(config: Dict, files, used: set, dead) -> tuple:
+    """(files here, names missing) of the additional tools an artifact here uses. One
+    with a dead address is not missing. The agent's own binaries are not third-party."""
+    direct = [(t.get('filename') or os.path.basename(urlparse(t.get('url', '')).path), t.get('url'))
+              for v in config.values() if isinstance(v, list) for t in v if t.get('type') == 'direct_url']
+    here, missing = [], []
+    for m in config.get('velociraptor_inventory', []):
+        name, pattern = m.get('tool_name') or '', m.get('file_pattern') or '$^'
+        if m.get('enabled', True) or name not in used or name.startswith('Velociraptor'):
+            continue
+        found = next((f for f in sorted(files) if re.match(pattern, f)), None)
+        urls = [u for f, u in direct if re.match(pattern, f)]
+        if found:
+            here.append(found)
+        elif not (urls and all(u in dead for u in urls)):
+            missing.append(name)
+    return here, missing
+
+
+def tools_status(skip=()) -> Dict:
+    """For the Settings card: how many default and additional tools this box has, how
+    many it could have, and when the oldest was downloaded. "additional" is None when
+    Velociraptor does not say what its artifacts use."""
+    config = {k: [t for t in v if not {t.get('name'), t.get('tool_name')} & set(skip)]
+              if isinstance(v, list) else v for k, v in (load_tools_config() or {}).items()}
+    tools_dir = os.environ.get('HOST_TOOLS_PATH', '/app/data/tools')
+    files = {f for f in os.listdir(tools_dir) if not f.endswith('.part')} if os.path.isdir(tools_dir) else set()
+
+    def group(here, total):
+        times = [os.stat(os.path.join(tools_dir, f)).st_mtime for f in here]
+        return {"here": len(here), "total": total, "updated_at": int(min(times)) if times else None}
+
+    default = [existing_tool_file(t, files) for k, v in config.items()
+               if isinstance(v, list) and k != 'velociraptor_inventory' for t in v if t.get('enabled', True)]
+    try:
+        with open(_DEAD_FILE) as f:
+            dead = json.load(f)
+    except (OSError, ValueError):
+        dead = []
+    try:
+        used = _tools_in_use()
+    except Exception:              # noqa: BLE001 -- the card must open without Velociraptor
+        used = set()
+    here, missing = _additional_state(config, files, used, dead)
+    return {"default": group([f for f in default if f], len(default)),
+            "additional": group(here, len(here) + len(missing)) if used else None}
 
 
 # For direct testing

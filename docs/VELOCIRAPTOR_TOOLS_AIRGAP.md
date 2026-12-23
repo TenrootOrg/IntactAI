@@ -111,10 +111,16 @@ cd /home/tenroot/intact
 bash scripts/velo_tools.sh install Hayabusa-2.14.0 Takajo-2.5.0
 ```
 
-A tool already stored is skipped. There is also a bulk downloader
-(`options.download_tools: true`, then `POST /api/maintenance/download-tools` on
-the backend), but prefer `install`: the bulk path knows only the tools listed in
-`data/tools_inventory.yaml` and does not check pinned hashes.
+A tool already stored is skipped.
+
+From the dashboard: **Settings -> Velociraptor -> Third-party tools**.
+"Update default tools" fetches only the default ones again. "Download additional
+tools" fetches the rest that artifacts on this server ask for, and becomes "Update
+all tools" once they are here. A file is replaced only by a complete new copy.
+The buttons know the tools in `data/tools_inventory.yaml`, each at the address its
+artifact states; Sigcheck is newer than the version its artifact pins, because
+Microsoft offers only the current one. An upgrade does not refresh the files in
+`data/tools`, it only registers them again.
 
 ## Doing it by hand, in VQL
 
