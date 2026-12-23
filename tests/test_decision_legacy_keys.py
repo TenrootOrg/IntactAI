@@ -81,14 +81,14 @@ class LegacyAgentic(unittest.TestCase):
 
 class OldExportImport(unittest.TestCase):
     def test_old_export_keeps_the_stored_key(self):
-        incoming = {"agentic": {"jev": {"enabled": True, "model": "m2", "api_key": "sk-or-attacker"}}}
+        incoming = {"agentic": {"jev": {"enabled": True, "model": "m2", "api_key": "sk-or-FAKE-attacker"}}}
         stored = {"agentic": {"decision_model": {"enabled": False, "api_key": "sk-or-real"}}}
         with mock.patch.object(export_import, "load_frontend_config", return_value=stored):
             out = export_import._protect_frontend_config_credentials(incoming)
         self.assertNotIn("jev", out["agentic"])
         self.assertEqual(out["agentic"]["decision_model"],
                          {"enabled": True, "model": "m2", "api_key": "sk-or-real"})
-        self.assertNotIn("sk-or-attacker", json.dumps(out))
+        self.assertNotIn("sk-or-FAKE-attacker", json.dumps(out))
         self.assertIn("jev", incoming["agentic"])              # the caller's dict is untouched
 
 
@@ -146,16 +146,16 @@ class DbDump(unittest.TestCase):
         c.execute("CREATE TABLE secrets (key TEXT, value TEXT)")
         c.execute("CREATE TABLE frontend_config (key TEXT, value TEXT)")
         c.execute("INSERT INTO frontend_config VALUES ('agentic', ?)",
-                  (json.dumps({"decision_model": {"api_key": "sk-or-newname0000"},
-                               "jev": {"api_key": "sk-or-oldname0000"}}),))
+                  (json.dumps({"decision_model": {"api_key": "sk-or-FAKE-newname0000"},
+                               "jev": {"api_key": "sk-or-FAKE-oldname0000"}}),))
         c.commit()
         c.close()
         tmp = db_routes._make_redacted_backup_copy(db)
         try:
             with open(tmp, "rb") as fh:
                 data = fh.read()
-            self.assertNotIn(b"sk-or-newname0000", data)
-            self.assertNotIn(b"sk-or-oldname0000", data)
+            self.assertNotIn(b"sk-or-FAKE-newname0000", data)
+            self.assertNotIn(b"sk-or-FAKE-oldname0000", data)
         finally:
             os.unlink(tmp)
 

@@ -377,14 +377,10 @@ jobs:
       # leak or a bad shape kills the release immediately -- exactly the gate a
       # partial or leaky release needs. Runs BEFORE "Checksum and split" so it
       # sees one whole tarball, never a .part-NN.
-      - name: Install gitleaks
+      - name: Install betterleaks
         run: |
-          set -euo pipefail
-          VERSION="8.21.2"
-          curl -fsSL \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" \
-            | sudo tar -xz -C /usr/local/bin gitleaks
-          gitleaks version
+          bash scripts/ci/install_scanner.sh betterleaks "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Check this asset's shape and scan it for secrets
         env:
@@ -405,7 +401,7 @@ jobs:
           fail=0
           # Shape + sidecar are NON-CRITICAL (2026-08-17): warn, do not fail.
           # The hard blocks below stay: a broken intact engine entry point (the
-          # release could not be applied at all) and secrets (gitleaks +
+          # release could not be applied at all) and secrets (betterleaks +
           # never-ship files).
           roots="$(find "$ex" -mindepth 1 -maxdepth 1 -type d | wc -l)"
           if [ "$roots" != "1" ]; then
@@ -450,14 +446,15 @@ jobs:
               fail=1
             fi
 
-            echo "[gitleaks] scanning ${mod} asset..."
-            # -v so a failure NAMES the findings; --redact keeps the values out
-            # of the log.
-            if ! gitleaks detect --source "$root" --no-git --no-banner --redact -v \
-                   --report-path "${GITHUB_WORKSPACE}/gitleaks-${mod}.json" \
-                   --report-format json \
-                   --config "${GITHUB_WORKSPACE}/.gitleaks.toml"; then
-              echo "::error::${mod}: gitleaks found a secret in the built asset"
+            echo "[betterleaks] scanning ${mod} asset..."
+            # A failure NAMES its findings; --redact keeps the values out of the
+            # log. Never add -v: in betterleaks it sends found keys to their
+            # provider. Archives stay closed, as before: opening every image
+            # layer would scan third-party packages, not our code.
+            if ! betterleaks fs "$root" --no-banner --redact --max-archive-depth=0 \
+                   --output "${GITHUB_WORKSPACE}/betterleaks-${mod}.json" \
+                   --config "${GITHUB_WORKSPACE}/.betterleaks.toml"; then
+              echo "::error::${mod}: the secret scan of the built asset did not pass"
               fail=1
             fi
           fi
@@ -465,12 +462,12 @@ jobs:
           rm -rf "$ex"
           exit $fail
 
-      - name: Upload gitleaks report
+      - name: Upload betterleaks report
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: gitleaks-report-${{ matrix.module }}
-          path: ${{ github.workspace }}/gitleaks-*.json
+          name: betterleaks-report-${{ matrix.module }}
+          path: ${{ github.workspace }}/betterleaks-*.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -821,7 +818,7 @@ jobs:
           # never showed up) and pins-provenance no longer FAIL the release --
           # they warn and land in the run summary so an operator sees them
           # without a fully green build being thrown away. The only hard blocks
-          # left are SECRETS (gitleaks + no-secrets-in-package, in the build
+          # left are SECRETS (betterleaks + no-secrets-in-package, in the build
           # legs) and TRANSIT CORRUPTION (publish re-hashes every asset against
           # this index). As long as the containers built, the release ships.
           if problems:
@@ -895,13 +892,13 @@ jobs:
   # swap. (The stage-0 hop is skipped here and unit-tested separately -- see the
   # Dry-run step.)
   #
-  # Per-asset PACKAGE SHAPE and SECRET (gitleaks) checks used to live here, in a
+  # Per-asset PACKAGE SHAPE and SECRET (betterleaks) checks used to live here, in a
   # serial loop that re-downloaded all ~5.5 GB and scanned each asset one after
   # another. They now run inside the `build` matrix, on the leg that built each
   # asset, in parallel and on local disk -- same checks (one shared
   # intact-upgrade-<tag>/ root, the manifests/<module>.json sidecar, no
   # config.yaml / live .env / TLS key / secrets dir, intact's upgrade.sh parses,
-  # gitleaks with the repo's own .gitleaks.toml), just no longer bottlenecked on
+  # betterleaks with the repo's own .betterleaks.toml), just no longer bottlenecked on
   # one runner after the whole matrix finishes. This job keeps only the dry-run,
   # which genuinely needs every asset together in one package dir.
   verify-assets:
@@ -917,7 +914,7 @@ jobs:
           path: all
           pattern: asset-*
 
-      # NOTE: per-asset shape-check + gitleaks moved into the `build` matrix
+      # NOTE: per-asset shape-check + betterleaks moved into the `build` matrix
       # (see "Check this asset's shape and scan it for secrets" there). Each
       # asset is now scanned in parallel on the leg that built it, on local
       # disk, instead of one runner re-downloading all ~5.5 GB and scanning

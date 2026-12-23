@@ -207,7 +207,7 @@ data/upgrade_packages/
 # `.env` files (modules/<mod>/.env) are tracked on purpose — compose
 # needs them — with every password value EMPTY; the real ones are in
 # modules/<mod>/secrets/ (see docs/SECRETS.md). The pre-commit hook
-# blanks a password typed into one, and gitleaks is the backstop.
+# blanks a password typed into one, and betterleaks is the backstop.
 .env
 .env.*
 !.env.example

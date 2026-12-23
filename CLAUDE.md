@@ -24,7 +24,7 @@ bash scripts/scan-secrets.sh               # secrets audit before any force-push
 - `tests/*.js` are jsdom drivers for the real pages. Their `test_*_live_page.py` wrappers need a live appliance and skip everywhere else.
 - `tests/_optional_deps.py` stubs `grpc` and similar imports so `services.*` imports without the container's dependencies. New Python tests that import backend services need it.
 - `qa/run_qa.py` is the end-to-end harness (install → drive → assert → tear down). It takes `--only` and `--skip` phase lists. CI runs it through `.github/workflows/e2e.yml`, which is `workflow_dispatch`-only.
-- CI: `test.yml` (`bash -n`, shellcheck, `tests/run_tests.sh`) and `secret-scan.yml` (gitleaks) run on every push to `main` and on PRs. `ci-next.yml` and `e2e.yml` are dispatch-only. Release assets are built by `build-release-assets.yml` (dispatch-only) using `scripts/ci/build_release_package.py`.
+- CI: `test.yml` (`bash -n`, shellcheck, `tests/run_tests.sh`) and `secret-scan.yml` (betterleaks over the history, TruffleHog over the new commits) run on every push to `main` and on PRs. `ci-next.yml` and `e2e.yml` are dispatch-only. Release assets are built by `build-release-assets.yml` (dispatch-only) using `scripts/ci/build_release_package.py`.
 
 ## Architecture
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pre-commit secret guard — blocks a commit whose STAGED content contains a
-# credential that must never enter git history. CI's gitleaks run
+# credential that must never enter git history. CI's scan
 # (.github/workflows/secret-scan.yml) is the last line of defense, but it fires
 # AFTER push — by then the secret is on GitHub and the only remedy is revoke
 # plus history rewrite. This hook stops it locally, before it is ever a commit.
@@ -12,17 +12,17 @@
 # format): git commit --no-verify
 #
 # ---------------------------------------------------------------------------
-# LAYER 1 is gitleaks against .gitleaks.toml — the SAME binary and the SAME
-# config CI uses. That is the point: this file used to carry its own list of
-# five regexes while .gitleaks.toml carried those plus Anthropic, OpenAI,
-# OpenRouter, Azure and SECRET_KEY rules on top of gitleaks' ~150 defaults.
+# LAYER 1 is betterleaks against .betterleaks.toml — the SAME binary and the
+# SAME config CI uses. That is the point: this file used to carry its own list
+# of five regexes while the config carried those plus Anthropic, OpenAI,
+# OpenRouter, Azure and SECRET_KEY rules on top of the built-in ones.
 # Local was quietly weaker than CI, so precisely the keys our own Settings
 # pages ask operators to paste (sk-or-v1-, sk-ant-, sk-proj-) committed
 # cleanly here and were only caught once pushed. Adding a rule to
-# .gitleaks.toml now protects both places at once, with no second list to
+# .betterleaks.toml now protects both places at once, with no second list to
 # forget.
 #
-# LAYER 2 is the fallback pattern list below, used only when gitleaks is not
+# LAYER 2 is the fallback pattern list below, used only when betterleaks is not
 # installed. It is deliberately NOT the full rule set — a partial check that
 # runs beats a complete one that does not, but it says so out loud rather than
 # letting an operator believe they have full coverage.
@@ -31,25 +31,31 @@ set -euo pipefail
 
 fail=0
 repo_root=$(git rev-parse --show-toplevel)
-config="${repo_root}/.gitleaks.toml"
+config="${repo_root}/.betterleaks.toml"
 
-if command -v gitleaks >/dev/null 2>&1; then
-    # --staged scans the index, which is exactly what is about to be
-    # committed. --redact keeps the secret itself out of the terminal and
-    # anything that captures it (scrollback, CI logs, a pasted screenshot);
-    # the finding's file and rule are enough to act on.
-    if ! gitleaks protect --staged \
-            --config "$config" \
-            --redact --no-banner --log-level error 2>&1; then
+if command -v betterleaks >/dev/null 2>&1; then
+    # The staged diff is exactly what is about to be committed. --redact keeps
+    # the secret itself out of the terminal and anything that captures it
+    # (scrollback, CI logs, a pasted screenshot); the finding's file and rule
+    # are enough to act on. The fixed diff flags keep a personal git setting
+    # (colors, prefixes, an external diff tool) from hiding a line from it.
+    rc=0
+    git diff --cached --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ \
+        | betterleaks stdin --git-diff --config "$config" \
+            --redact --no-banner --log-level error 2>&1 || rc=$?
+    if [[ $rc -eq 1 ]]; then
         echo "" >&2
-        echo "✗ pre-commit: gitleaks found a secret in the staged content (shown redacted above)." >&2
+        echo "✗ pre-commit: betterleaks found a secret in the staged content (shown redacted above)." >&2
+        fail=1
+    elif [[ $rc -ne 0 ]]; then
+        echo "✗ pre-commit: the betterleaks scan did not run (exit $rc), so nothing was checked." >&2
         fail=1
     fi
 else
-    echo "! pre-commit: gitleaks not found — falling back to a PARTIAL pattern check." >&2
+    echo "! pre-commit: betterleaks not found — falling back to a PARTIAL pattern check." >&2
     echo "  This misses the Anthropic / OpenAI / OpenRouter / Azure rules that" >&2
-    echo "  .gitleaks.toml carries. Install it for full local coverage:" >&2
-    echo "    https://github.com/gitleaks/gitleaks/releases" >&2
+    echo "  .betterleaks.toml carries. Install it for full local coverage:" >&2
+    echo "    bash scripts/ci/install_scanner.sh betterleaks" >&2
     PATTERNS=(
         'ghp_[A-Za-z0-9]{36}'
         'github_pat_[A-Za-z0-9_]{22,}'
@@ -73,7 +79,7 @@ else
 fi
 
 # Private-key header — checked ALWAYS, not just in the fallback branch.
-# gitleaks' private-key rule needs the key BODY to fire; a bare
+# betterleaks' private-key rule needs the key BODY to fire; a bare
 # `-----BEGIN ... PRIVATE KEY-----` line passes it. That header alone leaks
 # nothing, so this is not a security hole — but the previous version of this
 # hook did catch it, and silently dropping a check while claiming to have
@@ -91,7 +97,7 @@ fi
 # values. If config.yaml is staged, its staged blob must have an EMPTY
 # github_token. (The operator's local file is skip-worktree'd; this catches the
 # mistake of clearing that flag and `git add config.yaml` with live values.)
-# Kept separate from gitleaks because this is a policy about OUR file, not a
+# Kept separate from betterleaks because this is a policy about OUR file, not a
 # generic credential pattern — an empty-string default is correct, a populated
 # one is wrong even if the value is not a recognisable token format.
 if git diff --cached --name-only | grep -x 'config.yaml' >/dev/null; then
@@ -118,7 +124,7 @@ fi
 #
 # Rather than block the commit, rewrite the STAGED copy back to shipping
 # defaults — the operator keeps their working file, and git only ever sees the
-# sanitized version. Runs AFTER the gitleaks gate above so a genuinely novel
+# sanitized version. Runs AFTER the betterleaks gate above so a genuinely novel
 # secret is still blocked rather than silently normalized away.
 #
 # Resolved relative to THIS SCRIPT, not repo_root. `core.hooksPath` points at

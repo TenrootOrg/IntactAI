@@ -116,9 +116,9 @@ def agentic(provider="openrouter", key=""):
 class SharedKeyService(unittest.TestCase):
     def test_agentic_key_is_the_timesketch_key(self):
         with Fake(agentic()) as f:
-            self.assertEqual(ok.save("sk-or-agentic-1111"), "sk-or-agentic-1111")
-            self.assertEqual(ok.get(), "sk-or-agentic-1111")
-            self.assertEqual(f.secrets[ok.SECRET], "sk-or-agentic-1111")
+            self.assertEqual(ok.save("sk-or-FAKE-agentic-1111"), "sk-or-FAKE-agentic-1111")
+            self.assertEqual(ok.get(), "sk-or-FAKE-agentic-1111")
+            self.assertEqual(f.secrets[ok.SECRET], "sk-or-FAKE-agentic-1111")
 
     def test_the_google_key_is_shared_on_its_own(self):
         self.assertEqual((ok.for_agentic("gemini"), ok.for_agentic("openrouter"), ok.for_agentic("claude")),
@@ -144,16 +144,16 @@ class SharedKeyService(unittest.TestCase):
 
     def test_masked_round_trip_keeps_the_shared_key(self):
         with Fake(agentic()):
-            ok.save("sk-or-real-2222")
-            self.assertEqual(ok.save(ok.mask("sk-or-real-2222")), "sk-or-real-2222")
-            self.assertEqual(ok.save("••••••••"), "sk-or-real-2222")
-            self.assertEqual(ok.get(), "sk-or-real-2222")
-            self.assertEqual(ok.mask("sk-or-real-2222"), "••••••••2222")
+            ok.save("sk-or-FAKE-real-2222")
+            self.assertEqual(ok.save(ok.mask("sk-or-FAKE-real-2222")), "sk-or-FAKE-real-2222")
+            self.assertEqual(ok.save("••••••••"), "sk-or-FAKE-real-2222")
+            self.assertEqual(ok.get(), "sk-or-FAKE-real-2222")
+            self.assertEqual(ok.mask("sk-or-FAKE-real-2222"), "••••••••2222")
 
     def test_timesketch_save_rotates_an_agentic_openrouter_key(self):
-        with Fake(agentic(key="sk-or-old-0000")) as f:
-            ok.save("sk-or-new-3333", from_timesketch=True)
-            self.assertEqual(f.online()["api_key"], "sk-or-new-3333")
+        with Fake(agentic(key="sk-or-FAKE-old-0000")) as f:
+            ok.save("sk-or-FAKE-new-3333", from_timesketch=True)
+            self.assertEqual(f.online()["api_key"], "sk-or-FAKE-new-3333")
             self.assertEqual(f.online()["model"], "m", "the model is never shared")
 
     def test_one_key_fills_an_empty_case_analysis_openrouter_copy(self):
@@ -175,9 +175,9 @@ class SharedKeyService(unittest.TestCase):
     def test_the_decision_model_on_openrouter_uses_the_shared_key(self):
         from services.fusion import decision_model as dm
         with Fake(agentic()), mock.patch.object(ok, "_sync_timesketch"):
-            ok.save("sk-or-shared-7777")
+            ok.save("sk-or-FAKE-shared-7777")
             cfg = {"decision_model": {"provider": "openrouter", "api_key": "sk-or-old-own"}}
-            self.assertEqual(dm._key(cfg), "sk-or-shared-7777", "one key: the shared one wins")
+            self.assertEqual(dm._key(cfg), "sk-or-FAKE-shared-7777", "one key: the shared one wins")
             self.assertEqual(dm._key({"decision_model": {"provider": "openai", "api_key": "sk-oa"}}), "sk-oa",
                              "another provider keeps its own key")
 

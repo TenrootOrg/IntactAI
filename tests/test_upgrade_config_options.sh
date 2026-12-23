@@ -87,10 +87,10 @@ python3 - "$TMP/b.yaml" <<'PY'
 import sys
 p=sys.argv[1]; s=open(p).read()
 open(p,"w").write(s.replace("  check_module_updates: true",
-                            "  check_module_updates: true\n  github_token: 'ghp_operators_own'"))
+                            "  check_module_updates: true\n  github_token: 'ghp_FAKE_operators_own'"))
 PY
 run "$TMP/b.yaml" '_intact_config_migrations; _intact_seed_missing_options'
-[[ "$(opt "$TMP/b.yaml" github_token)" == "ghp_operators_own" ]] \
+[[ "$(opt "$TMP/b.yaml" github_token)" == "ghp_FAKE_operators_own" ]] \
     && ok "an existing github_token is left exactly as the operator set it" \
     || fail "seeding overwrote an operator value" "got '$(opt "$TMP/b.yaml" github_token)'"
 

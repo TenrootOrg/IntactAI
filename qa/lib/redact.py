@@ -139,7 +139,7 @@ class Redactor:
 # looks fine either way.
 # Assembled rather than written as a literal, for the same reason the test
 # fixtures are: a real-shaped ghp_ string sitting in a tracked file trips the
-# repo's own gitleaks gate and blocks unrelated commits.
+# repo's own secret-scan gate and blocks unrelated commits.
 CANARY_TOKEN = "ghp_" + "QAcanary" + "0" * 28
 CANARY_PASSWORD = "QA-canary-password-do-not-use"
 

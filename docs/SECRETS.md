@@ -221,22 +221,28 @@ is no reason to keep a public password.
    ```
 
 5. **Run `bash scripts/scan-secrets.sh`** before any force-push or
-   release tag. It runs gitleaks against the staged diff, working
+   release tag. It runs betterleaks against the staged diff, working
    tree, and full history.
 
 ## Pre-commit hook
 
 ```bash
+bash scripts/ci/install_scanner.sh betterleaks
 pip install pre-commit
 pre-commit install
 ```
 
-After that, every `git commit` runs gitleaks on the staged diff. A
+After that, every `git commit` runs betterleaks on the staged diff. A
 hit blocks the commit. Don't bypass with `--no-verify`; if the
-finding is a false positive, add an entry to `.gitleaks.toml`
-under `[allowlist]` with a comment explaining why.
+finding is a false positive, add an entry to `.betterleaks.toml`
+(a path under `prefilter`, a value under `filter`) with a comment
+explaining why.
 
-Run the two commands above once per developer clone. Also run
+A made-up key in a test or a doc must have `FAKE` right after its prefix
+(`sk-or-v1-FAKE...`, `ghp_FAKE...`): nobody has to wonder whether it was
+real, and the scan lets it through.
+
+Run the commands above once per developer clone. Also run
 `bash scripts/install-git-hooks.sh`: its pre-commit hook rewrites the
 STAGED copy of `config.yaml`, `qa/qa-config.yaml` and any
 `modules/*/.env` back to shipping values (token and every password
@@ -246,9 +252,12 @@ doesn't apply there.
 
 ## CI
 
-`.github/workflows/secret-scan.yml` runs gitleaks on every push and
-pull request to `main` / `development` / `dev`. It catches commits that
-bypassed the local hook.
+`.github/workflows/secret-scan.yml` runs on every push to `main` / `dev-agentic` and on every pull request.
+It catches commits that bypassed the local hook, with two scanners:
+
+* **betterleaks** reads the whole history by pattern. It contacts nobody.
+* **TruffleHog** reads the new commits and asks the key's own provider
+  whether it still works. Only a working key fails the check.
 
 ## Rotating leaked secrets
 
@@ -293,7 +302,7 @@ git remote add origin git@github.com:TenrootOrg/IntactAI.git
 git push origin --force --all
 git push origin --force --tags
 
-# 6. Verify with gitleaks against post-rewrite history:
+# 6. Verify with betterleaks against post-rewrite history:
 bash scripts/scan-secrets.sh --history
 ```
 

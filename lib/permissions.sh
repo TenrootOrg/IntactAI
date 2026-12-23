@@ -171,7 +171,7 @@ fix_source_permissions() {
     #
     # Hardened here as a positive pass rather than by adding more exclusions:
     # an exclusion list only protects secrets that existed when it was written,
-    # and this file has now been bitten by that twice (the gitleaks pre-commit
+    # and this file has now been bitten by that twice (the secret-scan pre-commit
     # hook was the other). A corrective pass means a newly added secret ends up
     # restrictive by default.
     #
@@ -262,7 +262,7 @@ fix_source_permissions() {
     # git SILENTLY skips a hook that is not executable — no error, no warning
     # from the hook itself. The 644 sweep above stripped +x from
     # scripts/git-hooks/pre-commit on every single install, which switched the
-    # gitleaks secret guard off and left it looking installed. `git commit` says
+    # secret guard off and left it looking installed. `git commit` says
     # "hook was ignored because it's not set as executable" and that is the only
     # sign. The glob (not *.sh) is deliberate: hooks have no extension.
     chmod +x "${SCRIPT_DIR}/scripts/git-hooks/"* 2>/dev/null || true

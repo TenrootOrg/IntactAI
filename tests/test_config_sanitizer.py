@@ -187,9 +187,9 @@ def test_placeholder_domain_is_left_alone():
 
 
 def test_github_token_is_emptied():
-    text = "options:\n  github_token: 'ghp_realtokenvalue'\n"
+    text = "options:\n  github_token: 'ghp_FAKEtokenvalue'\n"
     out, changed = S.sanitize_main_config(text)
-    check("github_token emptied", "ghp_realtokenvalue" not in out, out)
+    check("github_token emptied", "ghp_FAKEtokenvalue" not in out, out)
     check("github_token reported", "github_token" in changed)
 
 

@@ -575,7 +575,7 @@ _creds_still_default() {
     esac
 }
 
-# Timesketch's SECRET_KEY as published in this repo (.gitleaks.toml stopword),
+# Timesketch's SECRET_KEY as published in this repo (.betterleaks.toml, `filter`),
 # as a sha256: comparing hashes keeps the value itself out of one more file.
 _CREDS_TS_PUBLISHED_KEY_SHA256=06f9579840b34badb36aca9852a3a1258a4dc1a58373f9f5d865595d4d476e3d  # gitleaks:allow (a hash of a public value)
 

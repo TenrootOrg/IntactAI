@@ -29,7 +29,7 @@ try:
 except ImportError:
     flask = None
 
-KEY, NEW = "sk-or-v1-TESTKEY1234", "sk-or-v1-OTHER5678"
+KEY, NEW = "sk-or-v1-TESTKEY1234", "sk-or-v1-FAKEOTHER5678"
 
 
 @unittest.skipUnless(flask, "needs Flask (the backend image has it)")

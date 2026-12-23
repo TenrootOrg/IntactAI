@@ -29,7 +29,7 @@ class ConfigRoute(unittest.TestCase):
         except ImportError as e:
             self.skipTest(f"no flask here: {e}")
         store = {"agentic": {"online_llm": {"provider": "codex-subscription", "api_key": ""},
-                             "decision_model": {"enabled": True, "api_key": "sk-or-realkey1234"}}}
+                             "decision_model": {"enabled": True, "api_key": "sk-or-FAKEkey1234"}}}
         saved = {}
         app = flask.Flask(__name__)
         app.register_blueprint(cr.config_bp)
@@ -46,12 +46,12 @@ class ConfigRoute(unittest.TestCase):
             c = app.test_client()
             got = c.get("/api/config").get_json()
             self.assertEqual(got["agentic"]["decision_model"]["api_key"], "••••••••1234")
-            self.assertNotIn("sk-or-realkey1234", str(got))
+            self.assertNotIn("sk-or-FAKEkey1234", str(got))
             got["agentic"]["decision_model"]["enabled"] = False
             self.assertEqual(c.put("/api/config", json=got).status_code, 200)
         # OpenRouter is one key for the box (2026-11-17): the saved decision key is
         # adopted as the shared key, not dropped, and the block keeps none of its own.
-        self.assertEqual(secrets.get(ok.SECRET), "sk-or-realkey1234")
+        self.assertEqual(secrets.get(ok.SECRET), "sk-or-FAKEkey1234")
         self.assertEqual(saved["agentic"]["decision_model"]["api_key"], "")
         self.assertFalse(saved["agentic"]["decision_model"]["enabled"])
 

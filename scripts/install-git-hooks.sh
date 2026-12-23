@@ -35,14 +35,14 @@ else
     echo "Git hooks installed (core.hooksPath=scripts/git-hooks)"
 fi
 
-# The hook's full rule set comes from gitleaks + .gitleaks.toml. Without the
-# binary it falls back to a partial pattern list, which is worth saying at
+# The hook's full rule set comes from betterleaks + .betterleaks.toml. Without
+# the binary it falls back to a partial pattern list, which is worth saying at
 # install time rather than leaving someone to discover it from a stderr line
 # during a commit they are already halfway through.
-if ! command -v gitleaks >/dev/null 2>&1; then
+if ! command -v betterleaks >/dev/null 2>&1; then
     echo ""
-    echo "! gitleaks is not installed, so the pre-commit guard will run in"
+    echo "! betterleaks is not installed, so the pre-commit guard will run in"
     echo "  PARTIAL mode (it misses the Anthropic / OpenAI / OpenRouter /"
-    echo "  Azure rules in .gitleaks.toml). CI still enforces the full set."
-    echo "  Install: https://github.com/gitleaks/gitleaks/releases"
+    echo "  Azure rules in .betterleaks.toml). CI still enforces the full set."
+    echo "  Install: bash scripts/ci/install_scanner.sh betterleaks"
 fi

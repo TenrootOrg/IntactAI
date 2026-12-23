@@ -54,7 +54,7 @@ global.CustomEvent = function (name, init) { this.name = name; this.detail = (in
   };
   global.confirm = () => true;
   s.showMessage = (m, kind) => { (out.messages = out.messages || []).push(kind); };
-  s.cliTokenInput = '  sk-ant-oat01-xyz  '; await s.cliSaveToken();
+  s.cliTokenInput = '  sk-ant-oat01-FAKE-xyz  '; await s.cliSaveToken();
   out.afterGood = s.cliTokenInput; out.postedToken = posted[0] && posted[0].token;
   s.cliTokenInput = 'bad'; await s.cliSaveToken();
   out.afterBad = s.cliTokenInput;
@@ -101,7 +101,7 @@ class TokenField(unittest.TestCase):
         cls.got = run(SCRIPT, "js/stores/settings.js")
 
     def test_saved_trimmed_and_never_kept(self):
-        self.assertEqual(self.got["postedToken"], "sk-ant-oat01-xyz")
+        self.assertEqual(self.got["postedToken"], "sk-ant-oat01-FAKE-xyz")
         self.assertEqual((self.got["afterGood"], self.got["afterBad"]), ("", ""))
         self.assertEqual(self.got["messages"][:3], ["success", "error", "success"])
         self.assertEqual(self.got["tokenCalls"], 3)                    # save, refused save, remove

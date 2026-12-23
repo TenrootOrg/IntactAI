@@ -52,8 +52,8 @@ humans use them — do not reintroduce them as "defaults".
 Real secrets — Anthropic / OpenAI / OpenRouter API keys, Azure tenant
 credentials, Azure cert PFX, runtime data dumps — go into
 `data/frontend_data.db` (gitignored) via the dashboard Settings page.
-None of those ever land in tracked files. The pre-commit gitleaks
-hook (`.gitleaks.toml` + `.pre-commit-config.yaml`) is the actual
+None of those ever land in tracked files. The pre-commit betterleaks
+hook (`.betterleaks.toml` + `.pre-commit-config.yaml`) is the actual
 defense for that class. See `docs/SECRETS.md` for the full pattern.
 
 ## How this lesson got learned
@@ -78,6 +78,6 @@ The fix is documented in commits `8545c82` (development) and
 
 * `docs/SECRETS.md` — full policy on where each kind of secret lives,
   pre-commit hook setup, history-rewrite runbook.
-* `.gitleaks.toml` — rules + allowlist for the pre-commit + CI scans.
+* `.betterleaks.toml` — rules + allowlist for the pre-commit + CI scans.
 * `scripts/scan-secrets.sh` — pre-push audit. Run before any
   force-push or release tag.

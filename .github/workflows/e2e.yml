@@ -934,12 +934,12 @@ jobs:
           # A third independent layer. The harness already redacts at write time
           # and self-tests with a canary at report time; this repo is public, so
           # the cost of a miss is permanent and the cost of the check is seconds.
-          VER=8.21.2
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz" \
-            | tar -xz -C /tmp gitleaks
-          if ! /tmp/gitleaks detect --no-git --source _artifacts \
-                 --config .gitleaks.toml --redact --no-banner; then
-            echo "::error title=Artifact upload restricted::gitleaks matched something in the staged run directory. Keeping REPORT.md only."
+          # Anything but a clean scan (a finding, or a scan that did not run)
+          # keeps the artifacts back.
+          if ! bash scripts/ci/install_scanner.sh betterleaks /tmp \
+             || ! /tmp/betterleaks fs _artifacts --config .betterleaks.toml \
+                    --redact --no-banner --max-archive-depth=0; then
+            echo "::error title=Artifact upload restricted::the staged run directory did not pass the secret scan. Keeping REPORT.md only."
             find _artifacts -type f ! -name REPORT.md -delete
           fi
 

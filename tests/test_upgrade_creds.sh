@@ -18,7 +18,7 @@ trap 'rm -rf "$ROOTS" "${STUB_LOG}" "${STUB_LOG}".*.out' EXIT
 LOG_FILE=/dev/null
 
 # The published Timesketch key, read at test time so it is not copied here.
-PUBLISHED_KEY="$(grep -oE '"[0-9a-f]{64}"' "$REPO/.gitleaks.toml" | tr -d '"' | head -1)"
+PUBLISHED_KEY="$(grep -oE '"[0-9a-f]{64}"' "$REPO/.betterleaks.toml" | tr -d '"' | head -1)"
 
 # --- a fake appliance --------------------------------------------------------
 # $SCRIPT_DIR/modules/<m>/{.env,docker-compose.yaml}, config.yaml, and docker +

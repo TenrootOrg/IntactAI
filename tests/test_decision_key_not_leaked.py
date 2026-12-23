@@ -21,7 +21,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 import _optional_deps  # noqa: F401,E402
 from services.storage import export_import  # noqa: E402
 
-KEY = "sk-or-v1-dmsecret00000"
+KEY = "sk-or-v1-FAKEdmsecret00000"
 CFG = {"agentic": {"online_llm": {"api_key": "sk-main"}, "decision_model": {"enabled": True, "api_key": KEY}}}
 
 
@@ -33,7 +33,7 @@ class Export(unittest.TestCase):
         self.assertEqual(CFG["agentic"]["decision_model"]["api_key"], KEY)      # a copy, not the live dict
 
     def test_import_cannot_set_it(self):
-        incoming = {"agentic": {"decision_model": {"enabled": True, "api_key": "sk-or-attacker"}}}
+        incoming = {"agentic": {"decision_model": {"enabled": True, "api_key": "sk-or-FAKE-attacker"}}}
         with mock.patch.object(export_import, "load_frontend_config", return_value=CFG):
             out = export_import._protect_frontend_config_credentials(incoming)
         self.assertEqual(out["agentic"]["decision_model"]["api_key"], KEY)

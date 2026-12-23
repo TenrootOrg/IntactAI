@@ -195,8 +195,8 @@ echo "== the secret scan works on an ASSET, not just the repo =="
 # there. The whole carefully-built allowlist was silently inert for asset
 # scans until 2026-08-12, which is why a release failed on three findings the
 # repo had already decided were noise.
-G="${ROOT}/.gitleaks.toml"
-if grep -qF "'''^modules/" "$G"; then
+G="${ROOT}/.betterleaks.toml"
+if grep -qF '`^modules/' "$G"; then
     fail "allowlist paths match inside an extracted asset" \
          "^modules/... never matches <tag>/source/intact/modules/..."
 else
@@ -250,12 +250,12 @@ else
     fail "the packager container receives GITHUB_TOKEN" \
          "anonymous raw fetch 404s on a private repo -> pins_source=local-fallback"
 fi
-# gitleaks without -v logs a COUNT and no findings.
-if grep -qF -- '--redact -v' "$W"; then
-    ok "a gitleaks failure names its findings"
+# In betterleaks -v means "try each found key at its provider", so a scan that
+# carried gitleaks' -v over would send a customer's or our key out.
+if grep -nE 'betterleaks (fs|git|stdin).* (-v|-a|--validate|--analyze)( |$)' "$W" "${ROOT}/scripts/scan-secrets.sh" "${ROOT}/scripts/git-hooks/pre-commit" >/dev/null; then
+    fail "no betterleaks scan contacts a key's provider" "-v / --validate sends the found key out"
 else
-    fail "a gitleaks failure names its findings" \
-         "'leaks found: 70' with no file list is not actionable"
+    ok "no betterleaks scan contacts a key's provider"
 fi
 
 echo

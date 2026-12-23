@@ -27,7 +27,7 @@ Client:
   server_urls: ["https://10.9.8.7:8000/"]
   ca_certificate: "-----BEGIN CERTIFICATE-----\nFAKECA\n-----END CERTIFICATE-----"
   nonce: "FAKENONCE="
-# Not a PEM block on purpose: the release build's gitleaks scan rejects any
+# Not a PEM block on purpose: the release build's secret scan rejects any
 # PEM private-key header, fake or not, and the script never parses the key.
 CA: {private_key: "FAKEKEY-not-a-real-key"}
 Datastore: {location: ".", filestore_directory: "."}
