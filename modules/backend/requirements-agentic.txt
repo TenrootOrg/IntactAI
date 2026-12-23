@@ -2,8 +2,5 @@
 anthropic==0.79.0
 openai==2.21.0
 
-# Google Gemini. The `gemini` provider branch in
-# services/agentic/analyzers/_llm.py does `import google.generativeai`, which
-# was in no requirements file — selecting Gemini raised ModuleNotFoundError at
-# call time, so the provider was supported on paper only.
-google-generativeai==0.8.5
+# Google Gemini needs no library: services/agentic/analyzers/_llm.py calls its REST API.
+# google-generativeai was here until 2026-12-23; Google deprecated it on 2025-11-30.

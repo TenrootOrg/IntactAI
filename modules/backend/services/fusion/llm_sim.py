@@ -1991,7 +1991,7 @@ def analyst_context(dispositions=None, validations=None, manual_events=None, gra
 # was reached and simply answered badly. A rate limit, a rejected key, no credit, no
 # route or a model the provider does not offer would fail the same way again, and a
 # timeout has already cost the call's whole allowance.
-_PHASE_RETRYABLE = ("empty_reply", "bad_response", "provider_error", "llm_error", "timeout")
+_PHASE_RETRYABLE = ("empty_reply", "bad_response", "provider_error", "overloaded", "llm_error", "timeout")
 PHASE_RETRIES_DEFAULT = 1
 # How long one report call may take before WE stop waiting. The provider client's
 # own timeout cannot be relied on: measured live, a phase carrying 5k tokens went
@@ -3454,6 +3454,10 @@ _LLM_ERR_MESSAGES = {
                      "Check the model address in Settings ▸ Agentic, then try again."),
     "provider_error": ("The AI provider reported an internal error.",
                        "Wait a moment, or choose another model in Settings ▸ Agentic, then try again."),
+    "overloaded": ("The AI provider is overloaded right now. The API key itself is fine.",
+                   "Wait a moment, or choose another model in Settings ▸ Agentic, then try again."),
+    "prompt_too_long": ("The case data sent is larger than this AI model accepts.",
+                        "Choose a model with a larger context window in Settings ▸ Agentic, then try again."),
     "model_refused": ("The AI model refused to analyse this case: its safety filter stopped the answer.",
                       "Choose a different model in Settings ▸ Agentic, then try again."),
     "rate_limited": ("The AI provider is limiting requests right now.",
@@ -3611,6 +3615,19 @@ def _classify_llm_error(exc) -> str:
     if any(t in s for t in ("refused to answer", "content_policy_violation",
                             "blocked the request", "content_filter")):
         return "model_refused"
+    # The codes each provider DOCUMENTS (2026-12-23), before anything read from prose: they
+    # arrive as 429s and 4xxs that the patterns below took for "wait and try again" or
+    # "check the API key". OpenAI's credit and spend limits; Anthropic's and Ollama's 402.
+    if any(t in s for t in ("credit_balance_exhausted", "spend_limit_exceeded",
+                            "organization_usage_limit_exceeded", "billing_error", "error code: 402")):
+        return "no_credit"
+    # Anthropic 529, OpenAI 503 server_is_overloaded, OpenRouter provider_overloaded, Google "overloaded".
+    if any(t in s for t in ("overloaded", "error code: 529")):
+        return "overloaded"
+    # Anthropic, OpenAI / OpenRouter, Google, in that order.
+    if any(t in s for t in ("prompt is too long", "request_too_large", "context_length_exceeded",
+                            "maximum context length", "exceeds the maximum number of tokens")):
+        return "prompt_too_long"
     # A usage cap is not billing and not "wait a minute": the ChatGPT plan answers
     # "You've hit your usage limit. Visit … to purchase more credits or try again at
     # <date>". Checked FIRST, because "purchase … credits" would otherwise read as
@@ -3629,7 +3646,8 @@ def _classify_llm_error(exc) -> str:
     # The provider's own server failed (5xx). A 504 is deliberately NOT here: a
     # gateway timeout is the "took too long" case below.
     if any(t in s for t in ("500 server error", "internal server error", "502 server error",
-                            "bad gateway", "503 server error", "service unavailable")):
+                            "bad gateway", "503 server error", "service unavailable",
+                            "503 unavailable", "500 internal")):
         return "provider_error"
     if any(t in s for t in ("connecttimeout", "connect timeout", "newconnectionerror",
                             "failed to establish a new connection", "name or service not known",
@@ -3680,7 +3698,12 @@ def _classify_llm_error(exc) -> str:
                             # Bedrock, a model not enabled in the account (HTTP 403, so before the auth patterns)
                             "have access to the model", "deploymentnotfound",
                             # Bedrock, a bare model id where only an inference profile serves it
-                            "on-demand throughput")) or re.search(r"model ['\"]?\S+['\"]? not found", s):
+                            "on-demand throughput",
+                            # Bedrock's ResourceNotFound
+                            "specified resource arn")) or re.search(
+            # Ollama, then Anthropic ("not_found_error ... model: claude-x"), then Google
+            # ("models/x is not found for API version v1beta")
+            r"model ['\"]?\S+['\"]? not found|not_found_error.{0,40}model: |models/\S+ is not found", s):
         # Ollama names the model in between: 'model "~google/gemini-flash-latest"
         # not found' (HTTP 404) -- a model left over from OpenRouter read as a bad key.
         return "model_unsupported"

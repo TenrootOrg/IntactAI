@@ -6,6 +6,7 @@ but no pricing or `created` timestamp. Each entry is filtered to
 `generateContent`-capable models (drops embedding/tuning), then enriched
 from OpenRouter for pricing — the native max_output_tokens and context
 length come straight from Gemini's response.
+https://ai.google.dev/api/models
 """
 
 import re
@@ -26,14 +27,10 @@ _REVISION_SUFFIX_RE = re.compile(r"-(\d{3})$")
 # `models/` prefix is part of every Gemini id when fetched via REST.
 _MODELS_PREFIX = "models/"
 
-# Known divergences between Gemini's native id and OpenRouter's catalog.
-# Gemini sometimes uses `-latest` aliases internally; OpenRouter mirrors
-# specific generations. Add as observed.
-KNOWN_RENAMES = {
-    # native -> openrouter
-    "gemini-2.5-flash-preview": "gemini-2.5-flash-preview",
-    "gemini-2.5-pro-preview": "gemini-2.5-pro-preview",
-}
+# Google's own moving name, the only one its documentation gives. There is no
+# "(newest)" worked out here as for Anthropic and OpenAI: Google's list has no
+# release dates to order by.
+LATEST_ID = "gemini-flash-latest"
 
 store = CatalogStore("gemini", CATALOG_PATH, MODELS_URL)
 
@@ -44,9 +41,7 @@ def _strip_models_prefix(mid: str) -> str:
 
 def to_canonical(native_id: str) -> str:
     base = _strip_models_prefix(native_id or "")
-    base = _REVISION_SUFFIX_RE.sub("", base)
-    base = KNOWN_RENAMES.get(base, base)
-    return f"google/{base}"
+    return "google/" + _REVISION_SUFFIX_RE.sub("", base)
 
 
 def _supports_generate_content(raw: Dict) -> bool:
@@ -65,9 +60,6 @@ def _normalize(raw: Dict) -> Optional[Dict]:
         "id": bare,
         "canonical_id": to_canonical(mid),
         "name": raw.get("displayName") or bare,
-        # Gemini publishes outputTokenLimit directly — use it; enrichment
-        # won't overwrite a non-null value (or will overwrite with the
-        # OpenRouter-mirrored value if present, which usually matches).
         "max_output_tokens": raw.get("outputTokenLimit"),
         "context_length": raw.get("inputTokenLimit"),
         "pricing": None,  # not in Gemini's response — pulled from OpenRouter
@@ -94,7 +86,7 @@ def refresh_catalog(logger: Optional[Callable] = None, api_key: Optional[str] = 
         # for every Generative Language API call.
         resp = requests.get(
             MODELS_URL,
-            params={"pageSize": 200},
+            params={"pageSize": 1000},
             headers={"x-goog-api-key": key},
             timeout=FETCH_TIMEOUT_SEC,
         )
@@ -110,17 +102,7 @@ def refresh_catalog(logger: Optional[Callable] = None, api_key: Optional[str] = 
         n = _normalize(r)
         if n:
             models.append(n)
-    # Enrichment fills pricing / overrides max_output_tokens with the
-    # OpenRouter value when available. We preserve Gemini's native
-    # max_output_tokens for entries with no OpenRouter match.
-    pre_enrich_max = {m["id"]: m["max_output_tokens"] for m in models}
     unenriched = enrich_from_openrouter(models)
-    # Restore native max_output_tokens for entries that ended up with
-    # null after enrichment (OpenRouter match existed but didn't
-    # include the field).
-    for m in models:
-        if m.get("max_output_tokens") is None and pre_enrich_max.get(m["id"]):
-            m["max_output_tokens"] = pre_enrich_max[m["id"]]
     if unenriched:
         log(f"{unenriched}/{len(models)} entries had no OpenRouter match — pricing null, native max kept", "info")
     summary = store.write(models, unenriched_count=unenriched)

@@ -67,9 +67,13 @@ def openrouter_catalog_status():
 
 def _refresh_one_catalog(catalog_module):
     """Standalone synchronous refresh wrapper used by the four per-provider
-    refresh endpoints. Returns (json_dict, http_status)."""
+    refresh endpoints. Returns (json_dict, http_status).
+
+    A key typed on the page but not saved yet comes in the body, so the list can be
+    fetched before Save; a masked one means the saved key."""
+    typed = str((request.get_json(silent=True) or {}).get('api_key') or '').strip()
     try:
-        result = catalog_module.refresh_catalog()
+        result = catalog_module.refresh_catalog(api_key=None if typed.startswith('••••') else typed or None)
         if result.get('success'):
             return result, 200
         return result, 502  # upstream fetch problem, not our bug

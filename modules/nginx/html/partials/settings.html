@@ -1490,7 +1490,7 @@
                                     <!-- Unified per-provider combobox.
                                          Each provider has its own persisted
                                          catalog at /app/data/<provider>_models.json
-                                         (OpenRouter is the metadata source for
+                                         (OpenRouter is the price source for
                                          the three direct providers — see
                                          services/llm_catalogs/__init__.py). The
                                          search endpoint is per-provider:
@@ -1508,7 +1508,7 @@
                                              open: false,
                                              loading: false,
                                              fetchedAt: '',
-                                             unenriched: 0,
+                                             listError: '',
                                              _debounce: null,
                                              // The provider names used in the UI (`claude`, `openai`,
                                              // `gemini`, `openrouter`) don't all match the catalog
@@ -1536,7 +1536,7 @@
                                                      this.results = data.models || [];
                                                      this.total = data.total || 0;
                                                      this.fetchedAt = data.fetched_at || '';
-                                                     this.unenriched = data.unenriched_count || 0;
+                                                     this.listError = data.error || '';
                                                  } catch(e) { this.results = []; this.total = 0; }
                                                  this.loading = false;
                                              },
@@ -1667,14 +1667,12 @@
                                                  `x-show="pricing.prompt"` treated 0 as falsy and hid the
                                                  whole line, so a free model looked identical to one whose
                                                  price we simply could not resolve. -->
-                                            <span x-show="selectedModel
+                                            <span x-show="selectedModel?.pricing
                                                        && parseFloat(selectedModel?.pricing?.prompt ?? 0) === 0
                                                        && parseFloat(selectedModel?.pricing?.completion ?? 0) === 0"
                                                   class="text-green-400">free</span>
                                         </div>
-                                        <div x-show="unenriched > 0" class="mt-1 text-[10px] text-yellow-600">
-                                            <span x-text="unenriched"></span> entries un-enriched
-                                        </div>
+                                        <div x-show="listError" class="mt-1 text-[11px] text-yellow-600" x-text="listError"></div>
                                     </div>
                                 </div>
                                 <div x-show="!$store.settings.isSubscription() && !['bedrock', 'vertex'].includes($store.settings.config.agentic.online_llm.provider) && !($store.settings.config.agentic.online_llm.provider === 'azure-openai' && $store.settings.config.agentic.online_llm.azure_auth === 'entra')">
@@ -1973,7 +1971,8 @@
                                     <span :class="$store.settings.llmTestResult.success ? 'text-green-400' : 'text-red-400'"
                                           x-text="$store.settings.llmTestResult.success
                                             ? ('OK — replied in ' + $store.settings.llmTestResult.elapsed_ms + 'ms')
-                                            : ('Failed: ' + ($store.settings.llmTestResult.error || 'unknown'))"></span>
+                                            : (($store.settings.llmTestResult.saved ? 'Saved, but the test request failed: ' : 'Failed: ')
+                                               + ($store.settings.llmTestResult.error || 'unknown'))"></span>
                                     <!-- The friendly line above is what's actionable; the raw
                                          exception (provider, status code, response body) is one
                                          click away for support/debugging, not shown by default. -->
@@ -1999,7 +1998,7 @@
                                 <span x-text="$store.settings.updatingCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
                             <button @click="$store.settings.saveLlmSettings()" :disabled="$store.settings.saving || $store.settings.llmTesting" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
-                                    title="Makes one small test call to the AI model first (a few tokens on your account); if it does not answer you are told why and asked before saving">
+                                    title="Saves, then makes one small test call to the AI model (a few tokens on your account) and shows why if it does not answer">
                                 <span x-text="$store.settings.llmTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : 'Save (makes a test call)')"></span>
                             </button>
                         </div>
@@ -2113,7 +2112,8 @@
                                     <span :class="$store.settings.decisionTestResult.success ? 'text-green-400' : 'text-red-400'"
                                           x-text="$store.settings.decisionTestResult.success
                                             ? ('OK — ' + $store.settings.decisionTestResult.model + ' answered in ' + $store.settings.decisionTestResult.elapsed_ms + ' ms')
-                                            : ('Failed: ' + ($store.settings.decisionTestResult.error || 'unknown'))"></span>
+                                            : (($store.settings.decisionTestResult.saved ? 'Saved, but the test request failed: ' : 'Failed: ')
+                                               + ($store.settings.decisionTestResult.error || 'unknown'))"></span>
                                 </template>
                             </span>
                             <button type="button" @click="$store.settings.testDecisionModel()" :disabled="$store.settings.decisionTesting"
@@ -2127,7 +2127,7 @@
                                 <span x-text="$store.settings.updatingDecisionCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
                             <button @click="$store.settings.saveDecisionModel()" :disabled="$store.settings.saving || $store.settings.decisionTesting" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
-                                    title="Makes one small test call to the decision model first (when it is on); if it does not answer you are told why and asked before saving">
+                                    title="Saves, then makes one small test call to the decision model (when it is on) and shows why if it does not answer">
                                 <span x-text="$store.settings.decisionTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : ($store.settings.config.agentic.decision_model.enabled ? 'Save (makes a test call)' : 'Save Decision Model Settings'))"></span>
                             </button>
                         </div>
@@ -2522,8 +2522,8 @@
                         </fieldset>
 
                         <!-- Save Button. Test and Update catalog are Agentic's own: the same
-                             one-token probe (/api/config/llm/test) and the same refresh of every
-                             catalog, OpenRouter's included, which both tabs' pickers read. -->
+                             one-token probe (/api/config/llm/test) and the same refresh of the
+                             selected provider's catalog, which both tabs' pickers read. -->
                         <div class="mt-4 pt-4 border-t border-gray-700 flex justify-end">
                             <button x-show="$store.settings.config.timesketch.llm_mode === 'openrouter'"
                                     @click="$store.settings.testTimesketchLlm()"
@@ -2540,9 +2540,13 @@
                                         ? ('OK — replied in ' + $store.settings.tsLlmTestResult.elapsed_ms + 'ms')
                                         : ('Failed: ' + ($store.settings.tsLlmTestResult.error || 'unknown'))"></span>
                             </template>
-                            <button @click="$store.settings.updateCatalog()" :disabled="$store.settings.updatingCatalog"
+                            <button x-show="['openrouter', 'google'].includes($store.settings.config.timesketch.llm_mode)"
+                                    @click="$store.settings.config.timesketch.llm_mode === 'google'
+                                        ? $store.settings.updateCatalog('gemini', $store.settings.config.timesketch.google_ai_key)
+                                        : $store.settings.updateCatalog('openrouter')"
+                                    :disabled="$store.settings.updatingCatalog"
                                     class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
-                                    title="Fetch the current model lists (OpenRouter's included — the same catalog Settings → Agentic uses). The existing catalog is kept if the fetch fails or returns nothing.">
+                                    title="Fetch the selected provider's current model list (the same catalog Settings → Agentic uses). The existing catalog is kept if the fetch fails or returns nothing.">
                                 <span x-text="$store.settings.updatingCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
                             <!-- Saving restarts the Timesketch containers: Super-admin only

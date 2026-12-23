@@ -162,8 +162,7 @@ class Limits(unittest.TestCase):
         from services.llm_catalogs import anthropic as cat, openrouter as orc
         mirror = [{"id": "anthropic/claude-sonnet-4.5", "max_output_tokens": 64001, "context_length": 1000000}]
         with mock.patch.object(cat, "load_catalog", return_value=[]), \
-                mock.patch.object(orc, "load_catalog", return_value=mirror), \
-                mock.patch.dict(sys.modules, {"routes.config_routes": _config_routes_mapping()}):
+                mock.patch.object(orc, "load_catalog", return_value=mirror):
             self.assertEqual(_llm.get_model_max_output_tokens(MODEL, "bedrock"), 64001)
             self.assertEqual(_llm.get_model_context_length(MODEL, "bedrock"), 1000000)
 
@@ -176,14 +175,6 @@ class Limits(unittest.TestCase):
             self.assertIsNone(_llm.get_model_max_output_tokens("arn:aws:bedrock:x:1:application-inference-profile/z",
                                                                "bedrock"))
             self.assertIsNone(_llm.get_model_context_length("", "bedrock"))
-
-
-def _config_routes_mapping():
-    """routes.config_routes with only its two id-mapping helpers (the module imports flask)."""
-    mod = types.ModuleType("routes.config_routes")
-    for name in ("_canonical_from_direct_sdk_id", "_direct_sdk_id_from_canonical"):
-        setattr(mod, name, _route_fn(name, {"_OR_VENDOR_PREFIX": {"claude": "anthropic/"}}))
-    return mod
 
 
 def _route_fn(name, ns=None):

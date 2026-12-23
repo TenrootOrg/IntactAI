@@ -196,6 +196,7 @@ def _stored_online_key(incoming, stored):
     while the stored config is for that same provider: the field holds ONE key,
     so "keep the saved key" after switching provider (the old one still masked
     on screen) used to hand an OpenRouter key to Anthropic, or the reverse.
+    After a switch it is the key kept for the new provider (services/llm_keys.py).
     """
     provider = (incoming or {}).get('provider')
     from services import openrouter_key
@@ -208,7 +209,8 @@ def _stored_online_key(incoming, stored):
         return openrouter_key.get(openrouter_key.for_agentic(provider)) \
             or ('' if own.startswith(_API_KEY_MASK_PREFIX) else own)
     if stored.get('provider') != provider:
-        return ''
+        from services import llm_keys
+        stored = llm_keys.saved(provider)
     if provider == 'azure-openai':
         # The key belongs to one Azure resource: an edited endpoint gets none.
         from services import azure_openai
@@ -267,123 +269,9 @@ def _parse_catalog_query():
     return q, limit, offset
 
 
-# --- OpenRouter mirror fallback -----------------------------------------
-# Maps direct-provider name → OpenRouter id prefix (incl. the `~` family-
-# alias prefix OpenRouter emits for "-latest" entries).
-_OR_VENDOR_PREFIX = {
-    "claude": "anthropic/",
-    "openai": "openai/",
-    "gemini": "google/",
-}
-
-
-def _direct_sdk_id_from_canonical(canonical: str, provider: str):
-    """Convert an OpenRouter canonical id (`anthropic/claude-opus-4.6`)
-    into the id the direct-provider SDK expects (`claude-opus-4-6`).
-
-    Returns None if the canonical id doesn't belong to this provider.
-    """
-    if not canonical:
-        return None
-    vendor = _OR_VENDOR_PREFIX.get(provider)
-    if not vendor:
-        return None
-    # OpenRouter uses `~vendor/family` for "-latest" auto-resolve entries;
-    # peel the tilde first so the prefix match still works.
-    bare = canonical[1:] if canonical.startswith("~") else canonical
-    if not bare.startswith(vendor):
-        return None
-    bare = bare[len(vendor):]
-    if provider == "claude":
-        # Anthropic native ids use dashes between version components, while
-        # OpenRouter mirrors use dots: claude-opus-4.6 → claude-opus-4-6.
-        return bare.replace(".", "-")
-    # OpenAI + Google keep dots in their native model ids (gpt-4.1,
-    # gemini-2.5-pro), so identity-strip-prefix is enough.
-    return bare
-
-
-def _canonical_from_direct_sdk_id(direct_id: str, provider: str):
-    """Inverse of _direct_sdk_id_from_canonical. Used to look up an
-    OpenRouter mirror entry's metadata when the operator's saved model
-    is in direct-SDK form (e.g. `claude-opus-4-6` ↔
-    `anthropic/claude-opus-4.6`)."""
-    if not direct_id:
-        return None
-    vendor = _OR_VENDOR_PREFIX.get(provider)
-    if not vendor:
-        return None
-    if provider == "claude":
-        # Convert version-separator dashes back to dots. Best-effort: a
-        # generic dash→dot would mangle ids like `claude-opus`. Use a
-        # regex that only swaps `-<digit>-<digit>` patterns.
-        import re
-        cooked = re.sub(r"-(\d+)-(\d+)", r"-\1.\2", direct_id)
-        return vendor + cooked
-    return vendor + direct_id
-
-
-def _openrouter_mirror_for_provider(provider: str, q: str = ""):
-    """Pull OpenRouter catalog entries for the matching vendor and
-    re-shape them as direct-provider entries. Used as a fallback when
-    the operator hasn't configured a direct API key (so the direct
-    catalog is empty) — gives them a rich dropdown anyway.
-
-    Each entry's `id` is the direct-SDK id (so picking it and running
-    `call_llm` actually works against the direct provider), while
-    `canonical_id` keeps the OpenRouter id so metadata stays joinable.
-    """
-    vendor = _OR_VENDOR_PREFIX.get(provider)
-    if not vendor:
-        return []
-
-    from services.llm_catalogs import openrouter as or_catalog
-    or_models = or_catalog.load_catalog()
-
-    q_lower = (q or "").strip().lower()
-    out = []
-    for m in or_models:
-        cid = m.get("id") or ""
-        # Accept both `vendor/…` and the `~vendor/…` family-alias form.
-        bare_cid = cid[1:] if cid.startswith("~") else cid
-        if not bare_cid.startswith(vendor):
-            continue
-        direct_id = _direct_sdk_id_from_canonical(cid, provider)
-        if not direct_id:
-            continue
-        # Substring filter — match on either the direct id or the
-        # OpenRouter name/canonical so operators searching by either
-        # find what they want.
-        if q_lower:
-            if (q_lower not in direct_id.lower()
-                    and q_lower not in cid.lower()
-                    and q_lower not in (m.get("name") or "").lower()):
-                continue
-        out.append({
-            "id": direct_id,
-            "canonical_id": cid,
-            "name": m.get("name") or direct_id,
-            "max_output_tokens": m.get("max_output_tokens"),
-            "context_length": m.get("context_length"),
-            "pricing": m.get("pricing"),
-            "created": m.get("created"),
-            "deprecated": False,
-            "enriched_from": "openrouter_mirror",
-        })
-    return out
-
-
 def _alias_entries_for_provider(provider: str):
-    """Project MODEL_ALIASES entries that work for the given provider into
-    the same per-entry shape as catalog entries. Pulled into every
-    per-provider search response so operators always see the friendly
-    aliases — even when there's no API key configured for that provider
-    and the live catalog is empty.
-
-    Each alias entry is enriched against the OpenRouter catalog (via the
-    alias's `openrouter` mapping as canonical_id) so the dropdown shows
-    full Context / Max output / Pricing for aliases too.
-    """
+    """MODEL_ALIASES that work for this provider, in the shape of catalog entries: what the
+    picker offers while the provider's list is empty (an air-gapped install)."""
     from services.agentic.analyzers import MODEL_ALIASES
     from services.llm_catalogs import openrouter as or_catalog
 
@@ -433,21 +321,22 @@ _catalog_bootstrap_failed_at: dict = {}
 
 
 def _serve_catalog(catalog_module, provider_name: str, bootstrap: bool = True):
-    """Standard wrapper: prepend alias entries, then catalog matches.
+    """The provider's "(newest)" choices, then its own model list.
+
+    Its OWN list only. Anthropic's, OpenAI's and Google's used to be filled up with
+    OpenRouter's models under made-up ids: that is where `claude-sonnet-latest` (a name
+    Anthropic's API answers 404 to), `:batch` variants and models the key may not use
+    came from, and the page saved the first as the default (2026-12-23).
 
     `bootstrap` triggers a one-shot refresh when the catalog file is
-    missing (operator may not have run install bootstrap yet). For
-    direct providers this is a no-op when the API key isn't configured
-    — `refresh_catalog` returns success=False without raising.
+    missing. Without an API key `refresh_catalog` returns success=False
+    without raising, and `error` tells the page what to do.
 
     A failed bootstrap is remembered for _CATALOG_BOOTSTRAP_COOLDOWN_S so an
     offline box stops retrying on every poll. The explicit
     "Update catalog" button calls refresh_catalog() directly and is
     deliberately NOT gated by this — an operator who has just plugged in a
     network should not be told to wait.
-
-    Aliases ALWAYS appear (modulo the search filter) so the dropdown is
-    never empty, even when no API key is configured for the provider.
     """
     q, limit, offset = _parse_catalog_query()
     if bootstrap and not catalog_module.load_catalog():
@@ -466,47 +355,21 @@ def _serve_catalog(catalog_module, provider_name: str, bootstrap: bool = True):
             except Exception as e:
                 _catalog_bootstrap_failed_at[provider_name] = time.time()
                 print(f"[CATALOG] Bootstrap refresh failed: {e}", flush=True)
-    catalog_result = catalog_module.search(q=q, limit=limit, offset=offset)
-    q_lower = (q or "").strip().lower()
-
-    combined = []
-    seen = set()
-
-    # 1. Direct-catalog entries (populated when the operator has saved
-    #    a direct API key — usually 15-50 models per provider).
-    for m in catalog_result.get("models", []):
-        if m["id"] not in seen:
-            combined.append(m)
-            seen.add(m["id"])
-
-    # 2. OpenRouter-mirror fallback for direct providers. Gives a rich
-    #    dropdown without requiring a direct API key. Each entry's `id`
-    #    is the direct-SDK form (e.g. claude-opus-4-6), `canonical_id`
-    #    is the OpenRouter id; metadata comes from OpenRouter.
-    if provider_name in ("claude", "openai", "gemini"):
-        for m in _openrouter_mirror_for_provider(provider_name, q):
-            if m["id"] not in seen:
-                combined.append(m)
-                seen.add(m["id"])
-
-    # 3. Friendly-alias fallback. Only surfaces when steps 1+2 produced
-    #    nothing — e.g. offline install with no OpenRouter catalog and
-    #    no direct API key. Operators familiar with the codebase don't
-    #    need these labels cluttering their dropdown in normal use.
-    if not combined:
-        for a in _alias_entries_for_provider(provider_name):
-            if q_lower and q_lower not in a["id"].lower() \
-                    and q_lower not in (a.get("name") or "").lower():
-                continue
-            if a["id"] not in seen:
-                combined.append(a)
-                seen.add(a["id"])
-
-    catalog_result["models"] = combined[offset:offset + max(1, int(limit))]
-    catalog_result["total"] = len(combined)
-    catalog_result["limit"] = limit
-    catalog_result["offset"] = offset
-    return jsonify(catalog_result)
+    result = catalog_module.search(q=q, limit=10 ** 6)
+    listed = catalog_module.load_catalog()
+    first = []
+    if hasattr(catalog_module, "newest"):
+        first = catalog_module.newest.entries()
+    elif provider_name == "gemini" and not any(m["id"] == catalog_module.LATEST_ID for m in listed):
+        first = [{"id": catalog_module.LATEST_ID, "name": "Gemini Flash (Google's latest)"}]
+    elif not listed:
+        first = _alias_entries_for_provider(provider_name)
+    ql = q.strip().lower()
+    models = [m for m in first if ql in m["id"].lower() or ql in m["name"].lower()] + result["models"]
+    result.update(models=models[offset:offset + limit], total=len(models), limit=limit, offset=offset)
+    if not listed and provider_name in ("claude", "openai", "gemini"):
+        result["error"] = "Enter the API key, then press Update catalog to see every model."
+    return jsonify(result)
 
 
 @config_bp.route('/api/config/openrouter/models', methods=['GET'])
@@ -549,13 +412,10 @@ def get_anthropic_models():
     """Search the Anthropic model catalog persisted on disk.
 
     Catalog is built from Anthropic's `/v1/models` endpoint then
-    enriched against the OpenRouter catalog for max_output_tokens /
-    context_length / pricing. Requires the operator to have configured
+    enriched against the OpenRouter catalog for pricing. Requires the operator to have configured
     a Claude API key (the bootstrap fetch is best-effort and skips
     when no key is present)."""
     from services.llm_catalogs import anthropic as catalog_module
-    # Direct providers expose the same alias names that map to the
-    # `claude` provider in MODEL_ALIASES.
     return _serve_catalog(catalog_module, "claude", bootstrap=True)
 
 
@@ -643,10 +503,13 @@ def get_ollama_cloud_models():
     # reading the field directly hands it to whoever asks: this route first did
     # exactly that and posted a saved OpenRouter key to ollama.com as a Bearer
     # token. The helper returns the key only when it is this provider's.
-    api_key = get_provider_api_key('ollama-cloud')
+    # A key typed but not saved yet comes in the header, as for a self-hosted server.
+    from urllib.parse import unquote
+    typed = unquote(request.headers.get('X-LLM-Api-Key') or '').strip()
+    api_key = typed if typed and not typed.startswith(_API_KEY_MASK_PREFIX) else get_provider_api_key('ollama-cloud')
     if not api_key:
         return jsonify({"models": [], "total": 0, "limit": limit, "offset": offset,
-                        "error": "Select Ollama Cloud and save its API key to list models."})
+                        "error": "Enter the Ollama Cloud API key to list its models."})
     try:
         models = list_cloud_models(api_key)
     except OllamaListError as e:
@@ -870,6 +733,12 @@ def get_config():
             if shared:
                 on['api_key'] = shared
                 on['key_from_shared'] = True
+        # The other providers' kept keys, masked: the page shows one when its provider is
+        # picked again, and a masked key saved back means "keep it".
+        from services import llm_keys
+        kept = {p: openrouter_key.mask(k) for p in llm_keys.PROVIDERS if (k := llm_keys.saved(p).get('api_key'))}
+        if kept and isinstance(config.get('agentic'), dict):
+            config['agentic']['saved_keys'] = kept
         # "Enable the AI model" saved before the switch existed: show the setting in
         # force (on where a model route is set up), so a Save keeps the box as it was.
         if isinstance(config.get('agentic'), dict) and 'ai_enabled' not in config['agentic']:
@@ -960,6 +829,18 @@ def save_config():
             _keep_azure_secret(on, (_load_config().get('agentic') or {}).get('online_llm'))
             _keep_bedrock_token(on, (_load_config().get('agentic') or {}).get('online_llm'))
             _keep_vertex_key(on, (_load_config().get('agentic') or {}).get('online_llm'))
+            # Per provider, the key and the model: switching away and back loses neither.
+            # The outgoing provider's too, for a box that saved it before keys were kept.
+            from services import llm_keys
+            before = _load_config().get('agentic') or {}
+            was = before.get('online_llm') or {}
+            if was.get('provider') != on.get('provider') and was.get('api_key'):
+                llm_keys.remember(was)
+            llm_keys.remember(on)
+            config['agentic'].pop('saved_keys', None)     # a GET-only hint, never stored
+            config['agentic']['online_models'] = {
+                **(before.get('online_models') or {}),
+                **{str(o.get('provider')): str(o.get('model') or '') for o in (was, on) if o.get('provider')}}
         _keep_offline_key((config.get('agentic') or {}).get('offline_llm'),
                           (_load_config().get('agentic') or {}).get('offline_llm'))
         # A Settings page cached from before the rename (2026-10) sends a `jev`

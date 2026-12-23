@@ -133,7 +133,10 @@ class CatalogStore:
         and correct, which is a maddening thing to be told.
         """
         models = self.load()
-        if any(self._has_price(m) for m in models):
+        # OpenRouter only: a vendor's own list is what this key may use, and a missing
+        # price there only means OpenRouter has no row to borrow it from. The filter hid
+        # 13 of Anthropic's 16 models, the current ones among them (2026-12-23).
+        if self.provider == "openrouter" and any(self._has_price(m) for m in models):
             models = [m for m in models if self._selectable(m)]
         catalog_meta = {}
         if os.path.exists(self.file_path):
@@ -206,7 +209,8 @@ def enrich_from_openrouter(entries: List[Dict]) -> int:
     for e in entries:
         if e.get("enriched_from") == "native":
             continue  # OpenRouter's own catalog; nothing to enrich
-        match = or_by_id.get(e.get("canonical_id"))
+        cid = e.get("canonical_id")
+        match = or_by_id.get(cid) or or_by_id.get(f"~{cid}")      # "~" = its -latest rows
         if not match:
             e["enriched_from"] = "native_only"
             unenriched += 1
@@ -215,20 +219,76 @@ def enrich_from_openrouter(entries: List[Dict]) -> int:
         # OpenRouter's prettier display name.
         if not e.get("name"):
             e["name"] = match.get("name")
-        e["max_output_tokens"] = match.get("max_output_tokens")
-        e["context_length"] = match.get("context_length")
+        # The vendor's own limits win; OpenRouter's are another host's.
+        for k in ("max_output_tokens", "context_length"):
+            e[k] = e.get(k) or match.get(k)
         e["pricing"] = match.get("pricing")
         e["enriched_from"] = "openrouter"
     return unenriched
 
 
+NEWEST_MAX_AGE_SEC = 24 * 3600
+
+
+class NewestChoices:
+    """"Claude Sonnet (newest)" for a vendor whose own API has no such name.
+
+    Anthropic and OpenAI answer 404 to `claude-sonnet-latest` / `gpt-sol-latest`: those
+    are OpenRouter's names. The Settings page offered them anyway as the default of both
+    (2026-05 to 2026-12-23), so a fresh key failed its first test. The name now means
+    something here: the newest model of that family in the provider's OWN list.
+
+    Rows carry `family` (set by the provider's _normalize). `families` is what is offered
+    before the first list is fetched; `families[0]` answers a name with no family in it
+    (`gpt-latest`, the old OpenAI default).
+    """
+
+    def __init__(self, store, prefix, label, families, refresh):
+        self.store, self.prefix, self.label = store, prefix, label
+        self.families, self.refresh = families, refresh
+
+    def _newest(self) -> Dict:
+        out = {}
+        for m in self.store.load():
+            fam = m.get("family")
+            if fam and not m.get("deprecated") and (
+                    fam not in out or (m.get("created") or 0) > (out[fam].get("created") or 0)):
+                out[fam] = m
+        return out
+
+    def entries(self) -> List[Dict]:
+        """The "(newest)" rows of the model picker, each with its current model's limits."""
+        newest = self._newest()
+        return [{**newest.get(f, {}), "id": f"{self.prefix}{f}-latest",
+                 "name": f"{self.label} {f.title()} (newest)"
+                         + (f" — now {newest[f]['id']}" if f in newest else "")}
+                for f in (list(newest) or self.families)]
+
+    def resolve(self, model: str, api_key: Optional[str] = None) -> str:
+        """`<prefix><family>-latest` -> that family's newest model id. With `api_key` (a
+        call about to be made) the list is fetched first when it is missing or a day old.
+        Any other name, or a family the provider does not list, comes back unchanged: the
+        provider's own "not found" is then the answer, never a model nobody chose."""
+        if not (model.startswith(self.prefix) and model.endswith("-latest")):
+            return model
+        family = model[len(self.prefix):-len("-latest")] or self.families[0]
+        found = self._newest().get(family)
+        if api_key:
+            try:
+                age = time.time() - os.path.getmtime(self.store.file_path)
+            except OSError:
+                age = None
+            if not found or age is None or age > NEWEST_MAX_AGE_SEC:
+                self.refresh(api_key=api_key)          # reports failure, never raises
+                found = self._newest().get(family) or found
+        return found["id"] if found else model
+
+
 def get_provider_api_key(provider: str) -> Optional[str]:
-    """Pull the API key for the given provider from the saved frontend
-    config. The config only stores one `online_llm.api_key` tied to
-    whichever provider is currently selected — so this returns the key
-    only when the operator is currently using that provider, and None
-    otherwise. Direct-provider catalog refresh degrades gracefully when
-    None is returned.
+    """The saved API key of `provider`, whichever provider is selected now:
+    `online_llm.api_key` while it is the selected one, else the copy kept for
+    it (services/llm_keys.py), else the key shared with Timesketch. None when
+    there is none; a catalog refresh then says so.
     """
     try:
         from services.file_storage_service import load_frontend_config
@@ -242,7 +302,10 @@ def get_provider_api_key(provider: str) -> Optional[str]:
         # it exists while another provider is selected (services/openrouter_key.py).
         from services import openrouter_key
         name = openrouter_key.for_agentic(provider)
-        return (openrouter_key.get(name) or None) if name else None
+        if name:
+            return openrouter_key.get(name) or None
+        from services import llm_keys
+        return llm_keys.saved(provider).get("api_key") or None
     except Exception:
         pass
     return None

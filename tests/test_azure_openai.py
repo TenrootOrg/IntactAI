@@ -254,11 +254,11 @@ class ReasoningModels(unittest.TestCase):
         _, rec, _ = _call(_cfg(), errors=[err], reasoning="low")
         self.assertNotIn("reasoning_effort", rec["calls"][1], "a model without it is retried without")
 
-    def test_the_fix_applies_to_openai_itself(self):
-        mod, rec = _openai([Exception("'max_tokens' is not supported with this model. Use 'max_completion_tokens'")])
+    def test_openai_itself_gets_the_new_name_at_once(self):
+        mod, rec = _openai([])
         with mock.patch.dict(sys.modules, {"openai": mod}), mock.patch.object(_llm, "_record_llm_usage"):
             _llm._call_openai_compatible("openai", "hi", "sys", "k", "gpt-5", 100)
-        self.assertEqual(rec["calls"][1].get("max_completion_tokens"), 100)
+        self.assertEqual(rec["calls"][0].get("max_completion_tokens"), 100)
 
     def test_other_openai_shaped_providers_are_not_renamed(self):
         # max_completion_tokens is OpenAI's name; a self-hosted server may not know it.

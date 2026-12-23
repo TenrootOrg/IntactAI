@@ -11,6 +11,7 @@ report sat silent for ten minutes.
 import os
 import sys
 import types
+import contextlib
 import unittest
 from unittest import mock
 
@@ -49,7 +50,7 @@ def _compat(reply):
 def _online(provider, modules):
     with mock.patch.dict(sys.modules, modules), \
          mock.patch.object(_llm, "_record_llm_usage", lambda *a, **k: None), \
-         mock.patch.object(_llm, "resolve_model_alias", lambda m, p: m):
+         mock.patch.object(_llm, "resolve_model_alias", lambda m, p, api_key=None: m):
         return _llm._call_llm_online("hi", "sys", {"provider": provider, "api_key": "k",
                                                    "model": "m"}, 8)
 
@@ -86,7 +87,8 @@ class OpenAICompatible(unittest.TestCase):
 class Claude(unittest.TestCase):
     def _mods(self, reply):
         mod = types.ModuleType("anthropic")
-        mod.Anthropic = lambda **kw: NS(messages=NS(create=lambda **kw: reply))
+        mod.Anthropic = lambda **kw: NS(messages=NS(
+            stream=lambda **kw: contextlib.nullcontext(NS(get_final_message=lambda: reply))))
         return {"anthropic": mod}
 
     def test_the_text_block_is_read_past_a_thinking_block(self):
@@ -107,41 +109,33 @@ class Claude(unittest.TestCase):
 
 
 class Gemini(unittest.TestCase):
-    def _mods(self, sent, text_error=None):
-        genai = types.ModuleType("google.generativeai")
-        genai.configure = lambda **kw: None
-        genai.types = NS(GenerationConfig=lambda **kw: kw)
+    def _reply(self, body, status=200):
+        self.sent = []
 
-        class Reply:
-            prompt_feedback = "block_reason: SAFETY"
+        def post(url, **kw):
+            self.sent.append({"url": url, **kw})
+            return NS(status_code=status, json=lambda: body)
+        with mock.patch.object(_llm.requests, "post", post):
+            return _online("gemini", {})
 
-            @property
-            def text(self):
-                if text_error:
-                    raise ValueError(text_error)
-                return "OK"
+    def test_one_request_so_a_503_fails_at_once(self):
+        with self.assertRaisesRegex(RuntimeError, "Gemini error 503 UNAVAILABLE: overloaded"):
+            self._reply({"error": {"code": 503, "status": "UNAVAILABLE", "message": "overloaded"}}, 503)
+        self.assertEqual(len(self.sent), 1)
 
-        class Model:
-            def __init__(self, name):
-                pass
+    def test_a_blocked_prompt_is_a_refusal(self):
+        with self.assertRaisesRegex(_llm.ModelRefused, "Gemini refused to answer: SAFETY"):
+            self._reply({"promptFeedback": {"blockReason": "SAFETY"}})
 
-            def generate_content(self, prompt, **kw):
-                sent.update(kw)
-                return Reply()
-        genai.GenerativeModel = Model
-        google = types.ModuleType("google")
-        google.generativeai = genai
-        return {"google": google, "google.generativeai": genai}
+    def test_an_answer_cut_off_by_the_safety_filter_is_a_refusal(self):
+        with self.assertRaisesRegex(_llm.ModelRefused, "stopped .SAFETY. after 7 characters"):
+            self._reply({"candidates": [{"finishReason": "SAFETY", "content": {"parts": [{"text": "partial"}]}}]})
 
-    def test_no_sdk_retry_so_a_503_fails_at_once(self):
-        sent = {}
-        self.assertEqual("OK", _online("gemini", self._mods(sent)))
-        self.assertIn("retry", sent["request_options"])
-        self.assertIsNone(sent["request_options"]["retry"])
-
-    def test_a_blocked_reply_is_named(self):
-        with self.assertRaisesRegex(RuntimeError, "Gemini returned no answer: block_reason: SAFETY"):
-            _online("gemini", self._mods({}, text_error="requires a single candidate"))
+    def test_no_candidate_is_named_and_thoughts_are_not_the_answer(self):
+        with self.assertRaisesRegex(RuntimeError, "Gemini returned no answer"):
+            self._reply({"candidates": []})
+        self.assertEqual("OK", self._reply({"candidates": [{"finishReason": "STOP", "content": {"parts": [
+            {"text": "hmm", "thought": True}, {"text": "OK"}]}}]}))
 
 
 class Ollama(unittest.TestCase):

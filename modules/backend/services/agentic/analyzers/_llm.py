@@ -8,6 +8,7 @@ import json
 import re
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import quote
 
 from services.agentic.constants import (
     TRUNCATE_TOKEN_LIMIT, MAX_LLM_TOKENS,
@@ -58,73 +59,51 @@ _LLM_COST_PER_MTOK = {
 def _estimate_llm_cost(model: str, in_tokens: int, out_tokens: int) -> float:
     """Approximate USD cost for the given model + token volume.
 
-    Pricing is per-million-tokens. Unknown models return 0.0 (the operator
-    still sees the token volume in the metrics). Picks the longest matching
-    prefix so e.g. `anthropic/claude-sonnet-4-6` resolves to the
-    `anthropic/claude-sonnet` row.
-
-    Normalises the model string before matching:
-      - strip leading `~` (added by the route for OpenRouter "latest"
-        auto-resolve — `~anthropic/claude-haiku-latest`)
-      - strip trailing `-latest` (resolves to whatever the alias points
-        at, but pricing follows the family)
-    Without this, OpenRouter aliases reported $0 cost despite real spend
-    because the `~` prefix prevented any pricing-table key from matching.
+    The price list Update catalog fetches (OpenRouter's, which carries every vendor's
+    price per token) comes first; the written table above is for a box that has none.
+    It was the other way round: the table's 2025 family rates answered for every newer
+    model, so Claude Opus 5.6 was charged to the case at $15/$75 per million tokens
+    instead of $4/$20 (found 2026-12-23). Unknown models return 0.0; the operator still
+    sees the token volume.
     """
     if not model:
         return 0.0
-    key = model.lower().lstrip("~")
-    # Match against both the raw key AND the -latest-stripped form so
-    # `anthropic/claude-haiku-latest` resolves to `anthropic/claude-haiku`.
-    candidates = {key}
-    if key.endswith("-latest"):
-        candidates.add(key[: -len("-latest")])
-    best = None
-    for cand in candidates:
-        for k in _LLM_COST_PER_MTOK:
-            if cand.startswith(k.lower()) and (best is None or len(k) > len(best)):
-                best = k
-    if best is not None:
-        cin, cout = _LLM_COST_PER_MTOK[best]
-        return (in_tokens / 1_000_000.0) * cin + (out_tokens / 1_000_000.0) * cout
-    # Fallback: the OpenRouter catalog carries per-token pricing for 300+ models
-    # (incl. DeepSeek, Qwen, Mistral, …) so any model the operator picks under
-    # Settings > Agentic > OpenRouter is priced without hardcoding. Pricing values
-    # are USD PER TOKEN (not per-million).
-    #
-    # Probe IN PRIORITY ORDER, and note the first entry keeps the `~`:
-    # OpenRouter ships the alias itself as a catalog row (`~deepseek/
-    # deepseek-v4-flash-latest`) carrying ITS OWN pricing, which is not the
-    # base model's — the alias bills ~7% above `deepseek/deepseek-v4-flash`.
-    # The `key` used above has the `~` stripped for prefix-matching the
-    # hardcoded table, so looking the catalog up with it missed the exact row
-    # and every `-latest` alias priced at $0 while spending real money. Falling
-    # back to the stripped forms is right when the alias row is absent, but it
-    # must stay a FALLBACK, or an exactly-priced alias silently gets the base
-    # model's rate.
-    probe_order = [model.lower()]                       # the alias row, `~` intact
-    probe_order.append(key)                             # same id without `~`
-    if key.endswith("-latest"):
-        probe_order.append(key[: -len("-latest")])      # the base model
+    raw = model.lower()
+    key = raw.lstrip("~")
+    # In priority order. The id as written keeps its `~`: OpenRouter's -latest rows have
+    # their OWN price, not the base model's. Then the vendor's own spelling
+    # (claude-opus-5-6, gpt-sol-latest) turned into OpenRouter's, then the base model.
+    names = [raw, key]
     try:
+        from services.llm_catalogs import anthropic, gemini, openai
         from services.llm_catalogs.openrouter import load_catalog
+        for prefix, mod in (("claude-", anthropic), ("gpt-", openai), ("gemini-", gemini)):
+            if key.startswith(prefix):
+                names += [mod.to_canonical(key), "~" + mod.to_canonical(key)]
+        if key.endswith("-latest"):
+            names.append(key[: -len("-latest")])
         by_id = {}
         for m in (load_catalog() or []):
             pr = m.get("pricing") or {}
             pin = float(pr.get("prompt") or 0.0)
             pout = float(pr.get("completion") or 0.0)
-            if not (pin or pout):
+            if pin < 0 or pout < 0 or not (pin or pout):      # -1 = a router: no fixed price
                 continue
             for ident in (m.get("id"), m.get("canonical_id")):
                 if ident:
                     by_id.setdefault(str(ident).lower(), (pin, pout))
-        for cand in probe_order:
+        for cand in names:
             if cand in by_id:
                 pin, pout = by_id[cand]
                 return in_tokens * pin + out_tokens * pout
-    except Exception:
+    except Exception:  # noqa: BLE001 -- the written table below answers
         pass
-    return 0.0
+    # The longest matching row, so `anthropic/claude-sonnet-4-6` gets `anthropic/claude-sonnet`.
+    best = max((k for k in _LLM_COST_PER_MTOK if key.startswith(k)), key=len, default=None)
+    if best is None:
+        return 0.0
+    cin, cout = _LLM_COST_PER_MTOK[best]
+    return (in_tokens / 1_000_000.0) * cin + (out_tokens / 1_000_000.0) * cout
 
 
 def _case_log(run_id, action, status="info", detail=""):
@@ -274,8 +253,8 @@ def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
     # 'reasoning'") locally, which analyze() then swallowed into the deterministic
     # fallback -- a silent downgrade that looked exactly like the empty advisory
     # it was meant to fix. extra_body is the documented way through.
-    if reasoning_effort and provider in ('azure-openai', 'vertex', 'bedrock-openai'):
-        # Azure, Vertex and Bedrock speak OpenAI's own parameter, not OpenRouter's extension.
+    if reasoning_effort and provider in ('openai', 'azure-openai', 'vertex', 'bedrock-openai'):
+        # OpenAI's own parameter (Azure, Vertex and Bedrock speak it too), not OpenRouter's extension.
         body["reasoning_effort"] = reasoning_effort
     elif reasoning_effort:
         body["extra_body"] = {"reasoning": {"effort": reasoning_effort}}
@@ -316,7 +295,9 @@ def _call_openai_compatible(provider, prompt, system_prompt, api_key, model,
     # it (narrow, like _rejects_temperature: a blanket retry re-sends prompts that
     # failed for real and bills each twice). A reasoning model can refuse two of
     # them in turn -- max_tokens, then temperature -- hence a short loop.
-    flags = {"with_temperature": True, "with_reasoning": True, "completion_tokens": False}
+    # OpenAI deprecated max_tokens and its reasoning models refuse it, so its own API gets
+    # max_completion_tokens at once. The others may serve models that know only the old name.
+    flags = {"with_temperature": True, "with_reasoning": True, "completion_tokens": provider == "openai"}
     for _attempt in range(4):
         try:
             response = _wrap_decode_errors(label, lambda: _create(**flags))
@@ -427,10 +408,10 @@ def _record_llm_usage(run_id, provider, model, response):
                 if c is not None:
                     exact = float(c)
         elif provider == 'gemini':
-            usage = getattr(response, 'usage_metadata', None)
-            if usage is not None:
-                in_tokens = int(getattr(usage, 'prompt_token_count', 0) or 0)
-                out_tokens = int(getattr(usage, 'candidates_token_count', 0) or 0)
+            usage = response.get('usageMetadata') or {}
+            in_tokens = int(usage.get('promptTokenCount') or 0)
+            # thinking is billed as output, and counted apart from the answer
+            out_tokens = int(usage.get('candidatesTokenCount') or 0) + int(usage.get('thoughtsTokenCount') or 0)
         elif provider == 'ollama':
             # Ollama returns dicts with prompt_eval_count / eval_count
             if isinstance(response, dict):
@@ -475,23 +456,24 @@ def _record_llm_usage(run_id, provider, model, response):
 # =============================================================================
 # Model Aliases - Friendly names that resolve to latest model IDs
 # =============================================================================
-# Anthropic supports aliases without dates (e.g., claude-opus-4-6 auto-updates)
+# `claude-<family>-latest` is worked out from Anthropic's own list (llm_catalogs/base.py
+# NewestChoices): its API knows no "opus" and no "-latest" name.
 # OpenRouter requires specific model IDs that may need periodic updates
 
 MODEL_ALIASES = {
     # Claude models - simple aliases auto-update to latest
     "claude-opus": {
-        "claude": "opus",  # Auto-resolves to latest Opus
+        "claude": "claude-opus-latest",
         "openrouter": "anthropic/claude-opus-4-6",  # OpenRouter needs specific version
         "max_output_tokens": 128000,
     },
     "claude-sonnet": {
-        "claude": "sonnet",  # Auto-resolves to latest Sonnet
+        "claude": "claude-sonnet-latest",
         "openrouter": "anthropic/claude-sonnet-4-6",
         "max_output_tokens": 64000,
     },
     "claude-haiku": {
-        "claude": "haiku",  # Auto-resolves to latest Haiku
+        "claude": "claude-haiku-latest",
         "openrouter": "anthropic/claude-haiku-4-5",
         "max_output_tokens": 8192,
     },
@@ -506,14 +488,14 @@ MODEL_ALIASES = {
         "openrouter": "openai/gpt-4.1",
         "max_output_tokens": 32768,
     },
-    # Google models - use -latest suffix for auto-updates
+    # Google models
     "gemini-flash": {
-        "gemini": "gemini-2.5-flash-latest",  # Auto-resolves to latest Flash
+        "gemini": "gemini-flash-latest",  # Google's own moving name
         "openrouter": "google/gemini-2.5-flash-preview",
         "max_output_tokens": 65536,
     },
     "gemini-pro": {
-        "gemini": "gemini-2.5-pro-latest",  # Auto-resolves to latest Pro
+        "gemini": "gemini-2.5-pro",
         "openrouter": "google/gemini-2.5-pro-preview",
         "max_output_tokens": 65536,
     },
@@ -529,91 +511,57 @@ MODEL_ALIASES = {
 }
 
 
-def get_model_max_output_tokens(model_input: str, provider: str):
-    """Resolve the max output tokens for a given model id + provider.
+def _catalog_module(provider):
+    """The model list of a provider that has one on disk, else None."""
+    from importlib import import_module
+    name = {"openrouter": "openrouter", "claude": "anthropic", "openai": "openai",
+            "gemini": "gemini", "codex-subscription": "codex"}.get(provider)
+    return import_module(f"services.llm_catalogs.{name}") if name else None
 
-    Walk order:
-        1. Friendly alias table (`MODEL_ALIASES[model_input].max_output_tokens`)
-        2. The provider's catalog file (looks up the resolved native id
-           or canonical id and reads `max_output_tokens` off the entry)
-        3. None — caller falls back to the constant default
 
-    Used by the resolver to honor the user's "just always use the max"
-    directive when the operator hasn't explicitly overridden it.
+def _model_limit(model_input, provider, field):
+    """`field` ("max_output_tokens" / "context_length") of a model, or None.
+
+    Walk order: the friendly alias table, the provider's own list, then OpenRouter's row
+    of the same model (Anthropic, OpenAI, Google: before their own list is fetched).
     """
     if provider == "azure-openai":
         # A deployment name says nothing; the model behind it does.
         model_input, provider = _azure_price_model() or "", "openai"
     elif provider == "bedrock":
         # The Claude model named inside the Bedrock id has the direct API's limits:
-        # dated first (the Anthropic catalog's ids), then undated (the OpenRouter mirror).
-        return _bedrock_lookup(get_model_max_output_tokens, model_input)
+        # dated first (the Anthropic catalog's ids), then undated (OpenRouter's row).
+        return _bedrock_lookup(lambda mid, p: _model_limit(mid, p, field), model_input)
     elif provider == "vertex":
         from services import gcp_vertex
         model_input, provider = gcp_vertex.catalog_model(model_input)
     if not model_input:
         return None
-    # Step 1: alias table
-    alias_entry = MODEL_ALIASES.get(model_input)
-    if alias_entry and alias_entry.get("max_output_tokens"):
-        return alias_entry["max_output_tokens"]
-
-    # Step 2: per-provider catalog. Local imports to avoid module-load
-    # ordering issues — the catalog package imports analyzers' siblings
-    # transitively in some paths.
-    catalog_module = None
+    if (MODEL_ALIASES.get(model_input) or {}).get(field):
+        return MODEL_ALIASES[model_input][field]
     try:
-        if provider == "openrouter":
-            from services.llm_catalogs import openrouter as catalog_module
-        elif provider == "claude":
-            from services.llm_catalogs import anthropic as catalog_module
-        elif provider == "openai":
-            from services.llm_catalogs import openai as catalog_module
-        elif provider == "gemini":
-            from services.llm_catalogs import gemini as catalog_module
-        elif provider == "codex-subscription":
-            # Present in get_model_context_length but was missing here, so a
-            # subscription model got the constant default output cap instead of
-            # its real one — silently truncating long reports.
-            from services.llm_catalogs import codex as catalog_module
-    except Exception:
-        catalog_module = None
-
-    if catalog_module:
-        try:
-            models = catalog_module.load_catalog()
-            # `model_input` for direct providers is usually the friendly
-            # alias; only OpenRouter and "custom" pass raw ids. Try both
-            # native id and canonical id matches.
-            resolved = resolve_model_alias(model_input, provider)
-            for m in models:
-                if m.get("id") == resolved or m.get("id") == model_input \
-                        or m.get("canonical_id") == resolved:
-                    if m.get("max_output_tokens"):
-                        return m["max_output_tokens"]
-        except Exception:
-            pass
-
-    # Step 3: OpenRouter-mirror fallback. When the operator picks a model
-    # from the dropdown's OpenRouter-fallback section, the saved value
-    # is in direct-SDK form (e.g. `claude-opus-4-6`). Convert back to
-    # canonical (`anthropic/claude-opus-4.6`) and look in the OpenRouter
-    # catalog so max_output_tokens / context_length stay accurate.
-    if provider in ("claude", "openai", "gemini"):
-        try:
-            from routes.config_routes import _canonical_from_direct_sdk_id
-            from services.llm_catalogs import openrouter as or_catalog
-            canonical = _canonical_from_direct_sdk_id(model_input, provider)
-            if canonical:
-                for m in or_catalog.load_catalog():
-                    cid = m.get("id") or ""
-                    bare = cid[1:] if cid.startswith("~") else cid
-                    if bare == canonical and m.get("max_output_tokens"):
-                        return m["max_output_tokens"]
-        except Exception:
-            pass
-
+        module = _catalog_module(provider)
+        if not module:
+            return None
+        resolved = resolve_model_alias(model_input, provider)
+        for m in module.load_catalog():
+            if m.get(field) and (m.get("id") in (resolved, model_input) or m.get("canonical_id") == resolved):
+                return m[field]
+        if provider in ("claude", "openai", "gemini"):
+            canonical = module.to_canonical(resolved)
+            for m in _catalog_module("openrouter").load_catalog():
+                if m.get(field) and str(m.get("id") or "").lstrip("~") == canonical:
+                    return m[field]
+    except Exception:  # noqa: BLE001 -- a limit is a hint: the caller has a default
+        pass
     return None
+
+
+def get_model_max_output_tokens(model_input: str, provider: str):
+    """The most tokens this model may write in one answer, or None (the caller falls back
+    to its constant). Honours "just always use the max" where no cap is set."""
+    return _model_limit(model_input, provider, "max_output_tokens")
+
 
 def _bedrock_lookup(lookup, model_input):
     """A catalog lookup for the Claude model a Bedrock id names, or None."""
@@ -639,75 +587,19 @@ def _azure_price_model():
 
 
 def get_model_context_length(model_input: str, provider: str):
-    """Resolve the model's CONTEXT WINDOW (input+output ceiling), or None.
-
-    Same walk as get_model_max_output_tokens — alias table, then the provider's
-    catalog, then the OpenRouter mirror — but reading `context_length`. Exists so
-    the payload budget can be derived from the model actually selected instead of
-    a constant written for a hypothetical one (services/fusion/budget.py).
-    """
-    if provider == "azure-openai":
-        model_input, provider = _azure_price_model() or "", "openai"
-    elif provider == "bedrock":
-        return _bedrock_lookup(get_model_context_length, model_input)
-    elif provider == "vertex":
-        from services import gcp_vertex
-        model_input, provider = gcp_vertex.catalog_model(model_input)
-    if not model_input:
-        return None
-    alias_entry = MODEL_ALIASES.get(model_input)
-    if alias_entry and alias_entry.get("context_length"):
-        return alias_entry["context_length"]
-
-    catalog_module = None
-    try:
-        if provider == "openrouter":
-            from services.llm_catalogs import openrouter as catalog_module
-        elif provider == "claude":
-            from services.llm_catalogs import anthropic as catalog_module
-        elif provider == "openai":
-            from services.llm_catalogs import openai as catalog_module
-        elif provider == "gemini":
-            from services.llm_catalogs import gemini as catalog_module
-        elif provider == "codex-subscription":
-            from services.llm_catalogs import codex as catalog_module
-    except Exception:
-        catalog_module = None
-
-    if catalog_module:
-        try:
-            models = catalog_module.load_catalog()
-            resolved = resolve_model_alias(model_input, provider)
-            for m in models:
-                if m.get("id") == resolved or m.get("id") == model_input \
-                        or m.get("canonical_id") == resolved:
-                    if m.get("context_length"):
-                        return m["context_length"]
-        except Exception:
-            pass
-
-    if provider in ("claude", "openai", "gemini"):
-        try:
-            from routes.config_routes import _canonical_from_direct_sdk_id
-            from services.llm_catalogs import openrouter as or_catalog
-            canonical = _canonical_from_direct_sdk_id(model_input, provider)
-            if canonical:
-                for m in or_catalog.load_catalog():
-                    cid = m.get("id") or ""
-                    bare = cid[1:] if cid.startswith("~") else cid
-                    if bare == canonical and m.get("context_length"):
-                        return m["context_length"]
-        except Exception:
-            pass
-    return None
+    """The model's CONTEXT WINDOW (input+output ceiling), or None. The payload budget is
+    derived from it instead of from a constant (services/fusion/budget.py)."""
+    return _model_limit(model_input, provider, "context_length")
 
 
-def resolve_model_alias(model_name: str, provider: str) -> str:
+def resolve_model_alias(model_name: str, provider: str, api_key: str = None) -> str:
     """Resolve a friendly model name to the actual model ID for a provider.
 
     Args:
         model_name: Friendly name (e.g., 'claude-sonnet') or actual model ID
         provider: Provider name ('claude', 'openai', 'openrouter')
+        api_key: given for a call about to be made: "(newest)" may then fetch the
+            provider's list first. Without it only the list on disk is read.
 
     Returns:
         Actual model ID to use with the API
@@ -715,11 +607,12 @@ def resolve_model_alias(model_name: str, provider: str) -> str:
     # Check if it's an alias
     if model_name in MODEL_ALIASES:
         alias_map = MODEL_ALIASES[model_name]
-        if provider in alias_map:
-            return alias_map[provider]
         # Fallback: try openrouter if direct provider not found
-        if 'openrouter' in alias_map:
-            return alias_map['openrouter']
+        model_name = alias_map.get(provider) or alias_map.get('openrouter') or model_name
+
+    # "Claude Sonnet (newest)", "GPT Sol (newest)": the newest in the provider's own list.
+    if provider in ("claude", "openai"):
+        return _catalog_module(provider).newest.resolve(model_name, api_key)
 
     # OpenRouter aliases — model IDs ending in `-latest` need a leading
     # `~` to be parsed by the API as "auto-resolve to latest in this
@@ -937,7 +830,7 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
             raise ValueError("Custom model selected but no model ID provided")
     else:
         # Resolve model alias to actual model ID
-        model = resolve_model_alias(model_input, provider)
+        model = resolve_model_alias(model_input, provider, api_key=api_key)
 
     # Subscription providers carry no api_key — they authenticate through the
     # vendor CLI, so they must bypass this gate entirely and are handled below.
@@ -957,43 +850,14 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
         import anthropic
         client = anthropic.Anthropic(api_key=api_key, timeout=ONLINE_LLM_TIMEOUT_SECONDS)
         return _anthropic_messages('Claude', 'claude', client, model, prompt, system_prompt,
-                                   max_tokens, run_id)
+                                   max_tokens, run_id, reasoning_effort=reasoning_effort)
     elif provider in OPENAI_COMPATIBLE_BASE_URLS:
         return _call_openai_compatible(
             provider, prompt, system_prompt, api_key, model, max_tokens,
             base_url=OPENAI_COMPATIBLE_BASE_URLS[provider], run_id=run_id,
             reasoning_effort=reasoning_effort)
     elif provider == 'gemini':
-        import google.generativeai as genai
-        genai.configure(api_key=api_key)
-        gemini_model = genai.GenerativeModel(model)
-        full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
-        picture = IMAGE_INPUT.get()
-        response = _wrap_decode_errors('Gemini', lambda: gemini_model.generate_content(
-            [full_prompt, {"mime_type": "image/png", "data": picture}] if picture else full_prompt,
-            generation_config=genai.types.GenerationConfig(
-                max_output_tokens=max_tokens,
-                temperature=0.1
-            ),
-            # retry=None: the SDK's default retries a 503 ("model overloaded") for up
-            # to 600 s, every attempt within our timeout -- a report looked hung for
-            # ten minutes with nothing in the Log. The report has its own retry.
-            request_options={'timeout': ONLINE_LLM_TIMEOUT_SECONDS, 'retry': None},
-        ))
-        _record_llm_usage(run_id, 'gemini', model, response)
-        try:
-            text = response.text
-        except ValueError as e:              # blocked, or no candidate at all
-            fb = getattr(response, 'prompt_feedback', None)
-            if getattr(fb, 'block_reason', None):
-                raise ModelRefused(f"Gemini refused to answer: {fb}") from e
-            raise RuntimeError(f"Gemini returned no answer: {fb or e}") from e
-        stop = getattr(getattr((getattr(response, 'candidates', None) or [None])[0], 'finish_reason', None),
-                       'name', None)
-        if stop in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):   # cut off mid-answer
-            raise ModelRefused(f"Gemini refused to answer: the reply was stopped ({stop}) "
-                               f"after {len(text):,} characters")
-        return text
+        return _call_gemini(prompt, system_prompt, api_key, model, max_tokens, run_id, reasoning_effort)
     elif _is_subscription:
         # Spend the operator's subscription via the vendor CLI instead of a
         # metered API key. The connection outcome is logged to the case's
@@ -1028,19 +892,84 @@ def _call_llm_online(prompt, system_prompt, provider_config, max_tokens, run_id=
         raise ValueError(f"Unsupported online provider: {provider}")
 
 
+def _call_gemini(prompt, system_prompt, api_key, model, max_tokens, run_id=None, reasoning_effort=None):
+    """One generateContent call, straight to Google's REST API.
+
+    Google's Python library for this (google-generativeai) is deprecated since
+    2025-11-30; the request is one documented POST, so no library replaces it.
+    https://ai.google.dev/api/generate-content
+    """
+    parts = [{"text": prompt}]
+    if IMAGE_INPUT.get():
+        parts.append({"inlineData": {"mimeType": "image/png", "data": _image_b64()}})
+    generation = {"maxOutputTokens": max_tokens, "temperature": 0.1}
+    if reasoning_effort:
+        generation["thinkingConfig"] = {"thinkingLevel": reasoning_effort.upper()}
+    body = {"contents": [{"role": "user", "parts": parts}], "generationConfig": generation}
+    if system_prompt:
+        body["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+
+    def _post():
+        # The key in a header, never the URL (tests/test_gemini_key_not_in_url.py). No
+        # retry on a 503: the report has its own.
+        r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}"
+                          ":generateContent", json=body, headers={"x-goog-api-key": api_key},
+                          timeout=ONLINE_LLM_TIMEOUT_SECONDS)
+        reply = r.json()
+        err = reply.get("error") if isinstance(reply, dict) else None
+        if r.status_code != 200 or err:
+            err = err if isinstance(err, dict) else {}
+            raise RuntimeError(f"Gemini error {r.status_code} {err.get('status', '')}: "
+                               f"{err.get('message') or str(reply)[:200]}")
+        return reply
+
+    try:
+        response = _wrap_decode_errors('Gemini', _post)
+    except RuntimeError as e:
+        # Models before Gemini 3 refuse thinkingLevel ("Use with earlier models results in an error").
+        if "thinking" not in str(e).lower() or not generation.pop("thinkingConfig", None):
+            raise
+        response = _wrap_decode_errors('Gemini', _post)
+    if not isinstance(response, dict):
+        raise _no_answer('Gemini', response)
+    _record_llm_usage(run_id, 'gemini', model, response)
+    blocked = (response.get("promptFeedback") or {}).get("blockReason")
+    if blocked:
+        raise ModelRefused(f"Gemini refused to answer: {blocked}")
+    candidate = (response.get("candidates") or [None])[0]
+    if not candidate:
+        raise _no_answer('Gemini', response)
+    text = "".join(p.get("text") or "" for p in (candidate.get("content") or {}).get("parts") or []
+                   if not p.get("thought"))
+    stop = candidate.get("finishReason")
+    if stop in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"):   # cut off mid-answer
+        raise ModelRefused(f"Gemini refused to answer: the reply was stopped ({stop}) "
+                           f"after {len(text):,} characters")
+    return text
+
+
 def _anthropic_messages(label, provider, client, model, prompt, system_prompt, max_tokens,
-                        run_id, price_model=None):
+                        run_id, price_model=None, reasoning_effort=None):
     """One Messages API call, for the direct Anthropic API and Amazon Bedrock alike."""
     b64 = _image_b64()
     content = prompt if not b64 else [
         {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64}},
         {"type": "text", "text": prompt}]
-    response = _wrap_decode_errors(label, lambda: client.messages.create(
-        model=model,
-        max_tokens=max_tokens,
-        system=system_prompt,
-        messages=[{"role": "user", "content": content}]
-    ))
+    request = {"model": model, "max_tokens": max_tokens, "system": system_prompt,
+               "messages": [{"role": "user", "content": content}]}
+
+    def _send():
+        if provider != 'claude':
+            return client.messages.create(**request)
+        # Only an effort level Anthropic's list gives this model: the others answer 400.
+        row = next((m for m in _catalog_module('claude').load_catalog() if m.get("id") == model), {})
+        if reasoning_effort in (row.get("efforts") or ()):
+            request["output_config"] = {"effort": reasoning_effort}
+        # Streamed, as Anthropic asks for long answers: the model's own cap is 128,000
+        # tokens, and a silent connection that long is dropped on the way.
+        with client.messages.stream(**request) as stream:
+            return stream.get_final_message()
+    response = _wrap_decode_errors(label, _send)
     # Bedrock's model is an AWS id; its cost is the Claude model's inside it.
     _record_llm_usage(run_id, provider, price_model or model, response)
     # The first TEXT block: a reasoning reply that ran out of tokens holds only a

@@ -71,6 +71,14 @@ document.addEventListener('alpine:init', () => {
         // The online provider + (masked) key as last loaded/saved, so switching
         // the provider away and back in the picker gives the saved key back.
         _savedOnline: {},
+        // Per provider: the masked key and the model last saved for it.
+        _savedKeys: {},
+        _savedModels: {},
+        // Per provider: the key and model on screen when another one was picked, saved or
+        // not. _shownProvider is the one on screen now (the select has already changed
+        // when onProviderChange runs).
+        _picked: {},
+        _shownProvider: '',
         velo: null,
         veloLoading: false,
         veloRefreshing: false,
@@ -140,6 +148,10 @@ document.addEventListener('alpine:init', () => {
                         decision_model: { ...this.config.agentic.decision_model, ...data.agentic?.decision_model,
                                uses: { ...this.config.agentic.decision_model.uses, ...data.agentic?.decision_model?.uses } }
                     };
+                    this._savedKeys = data.agentic?.saved_keys || {};
+                    this._savedModels = data.agentic?.online_models || {};
+                    this._picked = {};
+                    this._shownProvider = this.config.agentic.online_llm.provider;
                     // Saved before the decision model had its own mode: it followed the
                     // AI model's. Show that, so a Save keeps the box where it was.
                     const dmc = this.config.agentic.decision_model;
@@ -499,10 +511,10 @@ document.addEventListener('alpine:init', () => {
             this.decisionTesting = false;
         },
 
-        // Save tests first: a model that cannot answer (not served, refused by the
-        // account's data policy, no internet, key rejected) used to save silently and
-        // every fuse then got nothing. Not working -> say why, and save only if the
-        // operator confirms. Switched off -> nothing to test.
+        // Save always saves, then tests: a model that cannot answer (not served, refused
+        // by the account's data policy, no internet, key rejected) says so in red beside
+        // the button. It used to test first and ask, and a "no" lost the key just typed
+        // (2026-12-23). Switched off -> nothing to test.
         async saveDecisionModel() {
             // The input's min/max are not applied on Save (QA F-072): a 5 hid every suggestion.
             const mc = this.config.agentic.decision_model.min_confidence;
@@ -510,22 +522,14 @@ document.addEventListener('alpine:init', () => {
                 this.showMessage('Not saved: "Show suggestions from" must be between 0.1 and 0.99', 'error');
                 return;
             }
-            if (this.config.agentic.decision_model.enabled) {
+            this.decisionTestResult = null;
+            if (await this.saveAgentic() && this.config.agentic.decision_model.enabled) {
                 await this.testDecisionModel();
-                const t = this.decisionTestResult || {};
-                if (!t.success && !confirm(
-                        'The decision model does not work with these settings:\n\n' +
-                        (t.error || 'no answer') +
-                        '\n\nModel: ' + (t.model || this.config.agentic.decision_model.model || '(default)') +
-                        '\n\nSave anyway? Until it works, cases get no decision-model suggestions.')) {
-                    this.showMessage('Decision model settings not saved', 'info');
-                    return;
-                }
+                this.decisionTestResult.saved = true;
             }
-            await this.saveAgentic();
         },
 
-        // Same for the AI model: one cheap call to what is on screen before saving.
+        // Same for the AI model: one cheap call to what was just saved.
         // Not when no AI model is set up at all -- running without one is a supported
         // way to use the appliance, not a mistake to warn about on every save.
         async saveLlmSettings() {
@@ -586,18 +590,12 @@ document.addEventListener('alpine:init', () => {
                         ? (on.azure_tenant_id && on.azure_client_id && on.azure_client_secret)
                         : on.api_key))
                     : !!(on.api_key || this.isSubscription());
+            this.llmTestResult = null;
+            if (!await this.saveAgentic()) return;
             if (setUp) {
                 await this.testLlmConnection();
-                const t = this.llmTestResult || {};
-                if (!t.success && !confirm(
-                        'The AI model does not answer with these settings:\n\n' +
-                        (t.error || 'no answer') +
-                        '\n\nSave anyway? Until it answers, reports use the built-in template and chat has no AI.')) {
-                    this.showMessage('AI model settings not saved', 'info');
-                    return;
-                }
+                this.llmTestResult.saved = true;
             }
-            await this.saveAgentic();
         },
 
         // The decision model's key box as it was loaded. It shares the OpenRouter key, and
@@ -613,7 +611,9 @@ document.addEventListener('alpine:init', () => {
             return a;
         },
 
+        // -> true when the settings were stored.
         async saveAgentic() {
+            let saved = false;
             this.saving = true;
             try {
                 const response = await fetch('/api/config', {
@@ -622,6 +622,7 @@ document.addEventListener('alpine:init', () => {
                     body: JSON.stringify({ agentic: this._agenticToSave() })
                 });
                 if (response.ok) {
+                    saved = true;
                     window.currentConfig = this.config;
                     this.unsaved.agentic = false;
                     this._savedDecisionKey = this.config.agentic.decision_model.api_key || '';
@@ -635,26 +636,12 @@ document.addEventListener('alpine:init', () => {
                     // saving a model kick a report generation on every case whose
                     // report was a template — minutes of model time and real tokens
                     // for someone who came here to type an API key. Saving saves.
-                    // Fire-and-forget catalog refresh for the just-saved
-                    // provider so the model dropdown picks up the full
-                    // live list (Anthropic / OpenAI / Gemini /v1/models
-                    // require an API key, which we just persisted). Then
-                    // dispatch an event so the combobox re-queries.
-                    const provider = this.config.agentic?.online_llm?.provider;
-                    const providerToRoute = {
-                        openrouter: 'refresh-openrouter-models',
-                        claude:     'refresh-anthropic-models',
-                        openai:     'refresh-openai-models',
-                        gemini:     'refresh-gemini-models',
-                        'codex-subscription': 'refresh-codex-models'
-                    };
-                    const route = providerToRoute[provider];
-                    if (route) {
-                        try {
-                            await fetch('/api/maintenance/' + route, { method: 'POST' });
-                        } catch (e) { /* best-effort */ }
-                        window.dispatchEvent(new CustomEvent('llm-catalog-refreshed', { detail: { provider } }));
-                    }
+                    const { provider, model, api_key } = this.config.agentic.online_llm;
+                    this._savedModels[provider] = model;
+                    if (this._KEPT_KEYS.includes(provider)) this._savedKeys[provider] = api_key;
+                    // The saved provider's own list, for its model picker. The save is
+                    // done whether or not this works.
+                    if (this._CATALOGS[provider]) await this._refreshCatalog(provider);
                 } else {
                     this.showMessage('Failed to save Agentic config', 'error');
                 }
@@ -662,67 +649,75 @@ document.addEventListener('alpine:init', () => {
                 this.showMessage('Error: ' + e.message, 'error');
             }
             this.saving = false;
+            return saved;
         },
 
-        // Refresh the selected provider's model catalog on demand.
-        //
-        // Same routes saveAgentic() fires, but reachable without re-saving —
-        // catalogs otherwise only move when someone happens to save Agentic
-        // settings, so a box configured once can serve months-old prices and
-        // context windows. Nothing else in the UI updates them since System
-        // Maintenance was removed.
-        //
-        // The backend never replaces a good catalog with an empty one (see
-        // CatalogStore.write), so a failed update leaves the previous list in
-        // place and says so, rather than emptying the model dropdown.
-        // Refreshes EVERY provider's catalog, not only the selected one.
-        //
-        // Refreshing just the current provider looked reasonable and wasn't: the
-        // reason to press this is usually that you are ABOUT to switch provider
-        // and the new one's model list is stale or empty, which is exactly the
-        // case where "refresh the current provider" does nothing useful. Each
-        // provider is an independent catalog file, a failure on one must not stop
-        // the others, and the ones with no credential simply return success=false
-        // and are reported as skipped rather than as errors.
-        async updateCatalog() {
-            const providers = [
-                ['OpenRouter', 'refresh-openrouter-models'],
-                ['Anthropic',  'refresh-anthropic-models'],
-                ['OpenAI',     'refresh-openai-models'],
-                ['Gemini',     'refresh-gemini-models'],
-                ['Codex',      'refresh-codex-models'],
-            ];
-            this.updatingCatalog = true;
-            const ok = [], failed = [];
-            // Sequential, not parallel: several of these hit the same upstream
-            // account, and a burst is the fastest way to trip a rate limit on the
-            // one action whose whole point is to succeed quietly.
-            for (const [name, route] of providers) {
+        // Providers whose key the backend keeps while another one is selected
+        // (services/llm_keys.py PROVIDERS).
+        _KEPT_KEYS: ['claude', 'openai', 'ollama-cloud', 'azure-openai', 'bedrock', 'bedrock-openai'],
+
+        // Providers with a model list to fetch: [name, /api/maintenance/refresh-<x>-models].
+        // Azure, Bedrock and Vertex have none here: the operator types the name from
+        // their own cloud. Claude's subscription resolves sonnet / opus / haiku itself.
+        _CATALOGS: {
+            openrouter: ['OpenRouter', 'openrouter'], claude: ['Anthropic', 'anthropic'],
+            openai: ['OpenAI', 'openai'], gemini: ['Google', 'gemini'],
+            'codex-subscription': ['Codex', 'codex'], 'ollama-cloud': ['Ollama Cloud', null],
+        },
+
+        // Fetch ONE provider's model list with the key on screen, saved or not.
+        // -> { count } or { error }. The backend keeps the old list when a fetch fails
+        // or comes back empty (CatalogStore.write).
+        async _refreshCatalog(provider, key = this.config.agentic.online_llm.api_key || '') {
+            const post = async (route, body = {}) => {
                 try {
-                    const r = await fetch('/api/maintenance/' + route, { method: 'POST' });
+                    const r = await fetch('/api/maintenance/refresh-' + route + '-models', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
                     const d = await r.json().catch(() => ({}));
-                    if (d && d.success) ok.push(name + ' ' + (d.model_count ?? '?'));
-                    else failed.push(name);
-                } catch (e) { failed.push(name); }
+                    return d.success ? { count: d.model_count } : { error: d.error || 'HTTP ' + r.status };
+                } catch (e) { return { error: e.message }; }
+            };
+            const route = this._CATALOGS[provider][1];
+            let out;
+            if (!route) {                 // Ollama Cloud: asked live, nothing is stored
+                try {
+                    const r = await fetch('/api/config/ollama-cloud/models?limit=1',
+                                          { headers: { 'X-LLM-Api-Key': encodeURIComponent(key) } });
+                    const d = await r.json();
+                    out = d.error || !d.total ? { error: d.error || 'it lists no models' } : { count: d.total };
+                } catch (e) { out = { error: e.message }; }
+            } else {
+                // The vendors' own lists carry no prices: OpenRouter's public list does, so
+                // it comes first. Without it only the prices stay as they were.
+                if (['claude', 'openai', 'gemini'].includes(provider)) await post('openrouter');
+                out = await post(route, ['openrouter', 'codex-subscription'].includes(provider) ? {} : { api_key: key });
             }
-            // Ollama Cloud keeps no catalog: its list is asked live from ollama.com
-            // whenever the model picker opens (llm_catalogs/ollama.py). Asked here
-            // too when it is the selected provider, so the button says it works --
-            // it used to name every provider but this one.
-            if (this.config.agentic?.online_llm?.provider === 'ollama-cloud') {
-                try {
-                    const r = await fetch('/api/config/ollama-cloud/models?limit=1');
-                    const d = await r.json().catch(() => ({}));
-                    if (d && !d.error && d.total) ok.push('Ollama Cloud ' + d.total + ' (live)');
-                    else failed.push('Ollama Cloud');
-                } catch (e) { failed.push('Ollama Cloud'); }
+            window.dispatchEvent(new CustomEvent('llm-catalog-refreshed', { detail: { provider } }));
+            return out;
+        },
+
+        // Update catalog: the selected provider's list only. It used to fetch all five, one
+        // after the other, and report "skipped" for every provider without a key.
+        async updateCatalog(provider = this.config.agentic.online_llm.provider, key) {
+            const entry = this._CATALOGS[provider];
+            if (!entry) {
+                this.showMessage('This provider has no model list to fetch: type the name as it is in your own account.', 'info');
+                return;
+            }
+            this.updatingCatalog = true;
+            const res = await this._refreshCatalog(provider, key);
+            if (res.error) {
+                this.showMessage(entry[0] + ' catalog not updated, the previous list is kept: '
+                    + (res.error === 'no API key' ? 'enter the API key first.' : res.error), 'error');
+                this.updatingCatalog = false;
+                return;
             }
             // Then TEST the big vendors' OpenRouter models in the background (one
             // 1-token call each): the picker marks and orders them once it is done.
             // Never blocks the update or fails it -- it is a separate job.
             let testing = '';
             // Paid: one call per model on the OpenRouter key, so ask (QA F-056, decision 6).
-            if (ok.some(s => s.startsWith('OpenRouter')) &&
+            if (provider === 'openrouter' &&
                 confirm('Also test the big vendors\' OpenRouter models now?\n\nOne paid 1-token call per model on your OpenRouter key ' +
                         '(it runs in Settings → Actions). The model picker then marks which ones answer.')) {
                 try {
@@ -732,26 +727,8 @@ document.addEventListener('alpine:init', () => {
                                          : '  ·  models not tested: ' + (td.error || 'HTTP ' + t.status);
                 } catch (e) { testing = '  ·  models not tested: ' + e.message; }
             }
-            if (ok.length) {
-                // The backend never replaces a good catalog with an empty one
-                // (CatalogStore.write), so anything that failed still has whatever
-                // it had before — say "skipped", not "lost".
-                this.showMessage('Catalogs updated — ' + ok.join(', ')
-                                 + (failed.length ? '  ·  skipped: ' + failed.join(', ')
-                                                    + ' (no credential, or unreachable)' : '') + testing,
-                                 'success');
-                window.dispatchEvent(new CustomEvent('llm-catalog-refreshed',
-                    { detail: { provider: this.config.agentic?.online_llm?.provider } }));
-                // Settings -> Timesketch reads the same OpenRouter catalog, whatever
-                // Agentic's provider is: tell its model picker too.
-                if (this.config.agentic?.online_llm?.provider !== 'openrouter') {
-                    window.dispatchEvent(new CustomEvent('llm-catalog-refreshed', { detail: { provider: 'openrouter' } }));
-                }
-                this._refreshCaseAnalysis();
-            } else {
-                this.showMessage('No catalog could be updated — previous lists kept. '
-                                 + 'Check connectivity and provider credentials.', 'error');
-            }
+            this.showMessage(entry[0] + ' catalog updated: ' + res.count + ' models' + testing, 'success');
+            this._refreshCaseAnalysis();
             this.updatingCatalog = false;
         },
 
@@ -790,13 +767,13 @@ document.addEventListener('alpine:init', () => {
         },
 
         // The key an online provider should show when picked: OpenRouter's is
-        // the shared one; another provider's is the saved key only if it was
-        // saved for that provider (the backend applies the same rule to a
-        // masked key, so what is shown is what Save keeps).
+        // the shared one; another provider's is the one saved for it (the backend
+        // applies the same rule to a masked key, so what is shown is what Save keeps).
         _onlineKeyFor(provider) {
             const field = this._SHARED_KEYS[provider];
             if (field) return this.config.timesketch[field] || '';
-            return this._savedOnline.provider === provider ? (this._savedOnline.api_key || '') : '';
+            return this._savedOnline.provider === provider ? (this._savedOnline.api_key || '')
+                                                           : (this._savedKeys[provider] || '');
         },
 
         async _refreshTimesketchKey() {
@@ -2512,23 +2489,20 @@ document.addEventListener('alpine:init', () => {
         },
 
         async onProviderChange() {
-            // Pick a sensible default model when the operator switches
-            // provider, plus auto-fill max_response_tokens from it.
-            //
-            // Per provider we prefer the higher-tier `*-latest` family
-            // alias since those auto-update when the vendor ships a new
-            // model and don't lock the operator to a specific version.
-            // If the preferred id isn't in the catalog (older snapshot,
-            // catalog filtered it out), fall back to results[0]
-            // (newest entry by `created`).
-            //
-            // Route name mapping: the UI uses `claude` but the catalog
-            // route is `/api/config/anthropic/models` — translate.
-            const provider = this.config.agentic.online_llm.provider;
-            // A masked (or empty) key belonged to the provider picked before; show
-            // this one's instead. A key the operator typed is left alone.
-            const k = this.config.agentic.online_llm.api_key || '';
-            if (!k || k.startsWith('••••')) this.config.agentic.online_llm.api_key = this._onlineKeyFor(provider);
+            // Each provider has its own key and model: put away the ones on screen, bring
+            // back this provider's (last picked here, else saved, else its default model).
+            // Going back to OpenRouter used to choose a model again, sometimes one the
+            // account may not use, and a key stayed in the next provider's box, which
+            // would have sent an Anthropic key to OpenAI (QA 2026-12-23).
+            const shown = this.config.agentic.online_llm;
+            const provider = shown.provider;
+            if (this._shownProvider && this._shownProvider !== provider)
+                this._picked[this._shownProvider] = { model: shown.model, api_key: shown.api_key };
+            this._shownProvider = provider;
+            const mine = this._picked[provider] || {};
+            const savedModel = mine.model || this._savedModels[provider] || '';
+            shown.api_key = mine.api_key || this._onlineKeyFor(provider);
+            this.llmTestResult = null;
 
             // Subscription providers have no model catalog endpoint (there is no
             // key to enumerate models with), so skip the fetch entirely — it
@@ -2540,7 +2514,7 @@ document.addEventListener('alpine:init', () => {
                 // with a ChatGPT account." The catalog the combobox reads comes
                 // from `codex debug models` (the CLI's own list, which the CLI
                 // actually accepts), not from the vendor's web /models endpoint.
-                this.config.agentic.online_llm.model = '';
+                this.config.agentic.online_llm.model = savedModel;
                 this.cliStartPolling();
                 // populate the CLI-backed catalog (no-op until connected)
                 try { await fetch('/api/maintenance/refresh-codex-models', { method: 'POST' }); } catch (e) {}
@@ -2555,7 +2529,7 @@ document.addEventListener('alpine:init', () => {
                 const on = this.config.agentic.online_llm;
                 if (!on.azure_auth) on.azure_auth = 'key';
                 // Another provider's model id is not a deployment name: show the saved one or nothing.
-                on.model = this._savedOnline.provider === 'azure-openai' ? (this._savedOnline.model || '') : '';
+                on.model = savedModel;
                 return;
             }
 
@@ -2568,48 +2542,35 @@ document.addEventListener('alpine:init', () => {
                 if (!on.bedrock_region) on.bedrock_region = 'us-east-1';
                 if (!on.vertex_auth) on.vertex_auth = 'key';
                 if (!on.vertex_region) on.vertex_region = 'us-central1';
-                on.model = this._savedOnline.provider === provider ? (this._savedOnline.model || '') : '';
+                on.model = savedModel;
                 return;
             }
 
-            const route = provider === 'claude' ? 'anthropic' : provider;
-            // No entry for `ollama-cloud` on purpose: its line-up is set by
-            // Ollama and by the operator's plan, so any id hardcoded here
-            // would be a guess that 404s at report time. Falling through to
-            // list[0] picks something the account demonstrably has.
-            const preferredId = {
+            // Each default is a name that provider really answers to. Anthropic and OpenAI
+            // have no "latest" of their own: the backend turns these into the newest model
+            // of their own list (llm_catalogs/base.py NewestChoices). OpenRouter and Google
+            // resolve theirs. Until 2026-12-23 OpenRouter's names were given to all four,
+            // and a new Anthropic key failed its first test with "model not found".
+            const preferred = {
                 'claude':     'claude-sonnet-latest',
-                'openai':     'gpt-latest',
-                'gemini':     'gemini-pro-latest',
+                'openai':     'gpt-sol-latest',
+                'gemini':     'gemini-flash-latest',
                 'openrouter': '~anthropic/claude-sonnet-latest'
             }[provider];
-
+            if (savedModel || preferred) {
+                this.config.agentic.online_llm.model = savedModel || preferred;
+                return;
+            }
+            // Ollama Cloud: its line-up is set by Ollama and the operator's plan, so any id
+            // written here would be a guess. The first model the account has, or an empty
+            // box to fill: the previous provider's model kept there looked chosen and
+            // failed every call with "model not found" (2026-11-22).
             try {
-                const resp = await fetch('/api/config/' + route + '/models?limit=30');
+                const resp = await fetch('/api/config/' + provider + '/models?limit=30');
                 const data = await resp.json();
-                const list = data.models || [];
-                let picked = preferredId ? list.find(m => m.id === preferredId) : null;
-                if (!picked) picked = list[0];
-                // No list (Ollama Cloud before its key is saved answers an empty one):
-                // clear rather than keep the previous provider's model. An OpenRouter
-                // id kept for Ollama Cloud looked chosen and failed every call with
-                // "model not found" (2026-11-22).
-                this.config.agentic.online_llm.model = picked ? picked.id : (preferredId || '');
+                this.config.agentic.online_llm.model = (data.models || [])[0]?.id || '';
             } catch (e) {
-                // Network/parse failure → fall back to a sensible
-                // hardcoded default so the field isn't left stale from
-                // the previous provider.
-                const fallback = {
-                    'openai':     'gpt-latest',
-                    'claude':     'claude-sonnet-latest',
-                    'gemini':     'gemini-pro-latest',
-                    'openrouter': '~anthropic/claude-sonnet-latest'
-                }[provider];
-                // Clear rather than leave the previous provider's model in
-                // place when there is no hardcoded fallback (ollama-cloud).
-                // A stale id from another vendor looks like a valid choice and
-                // fails later, at report time; an empty box asks to be filled.
-                this.config.agentic.online_llm.model = fallback || '';
+                this.config.agentic.online_llm.model = '';
             }
         }
     });

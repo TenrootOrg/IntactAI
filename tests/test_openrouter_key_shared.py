@@ -439,7 +439,8 @@ class PageSource(unittest.TestCase):
         start = html.index("<!-- Timesketch Tab -->")
         tab = html[start:html.index("<!-- Velociraptor Tab", start)]
         self.assertIn("$store.settings.testTimesketchLlm()", tab)
-        self.assertIn("$store.settings.updateCatalog()", tab)
+        self.assertIn("$store.settings.updateCatalog('openrouter')", tab)
+        self.assertIn("$store.settings.updateCatalog('gemini', $store.settings.config.timesketch.google_ai_key)", tab)
         self.assertIn("shareOpenrouterKey($event.target.value, 'timesketch')", tab)
         self.assertIn("shareOpenrouterKey($event.target.value, 'timesketch', 'gemini')", tab)
         self.assertIn("shareOpenrouterKey($event.target.value, 'agentic')", html)

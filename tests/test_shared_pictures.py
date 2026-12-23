@@ -1,4 +1,5 @@
 # Synthetic evidence only. Both CLI transports are stubbed before launch.
+import contextlib
 import base64
 import io
 import json
@@ -155,9 +156,10 @@ class ApiProviders(unittest.TestCase):
             self.assertTrue(parts[1]["image_url"]["url"].startswith("data:image/png;base64,"))
 
             class Msgs:
-                def create(self, **kw):
+                def stream(self, **kw):
                     sent["anthropic"] = kw["messages"][0]["content"]
-                    return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="ok")], stop_reason="end_turn")
+                    reply = types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="ok")], stop_reason="end_turn")
+                    return contextlib.nullcontext(types.SimpleNamespace(get_final_message=lambda: reply))
             with mock.patch.object(_llm, "_record_llm_usage", lambda *a, **k: None):
                 _llm._anthropic_messages("Claude", "claude", types.SimpleNamespace(messages=Msgs()), "m", "describe", "sys", 100, None)
             self.assertEqual(sent["anthropic"][0]["type"], "image")
