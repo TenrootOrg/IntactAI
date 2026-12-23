@@ -285,5 +285,6 @@ ACQUISITION_DEFAULTS: dict = {
 # on small-RAM hosts (< 4 GiB free on a 90% full disk would block
 # every memory run). The shared-volume fast-path also halves the
 # real transient footprint by skipping the docker-cp middle step,
-# so 1.5 has a real margin even without it.
+# so 1.5 was called enough; measured 2026-12-23 it was 0.3 GiB short, hence
+# the extra 1 GiB in acquire.space_needed.
 DISK_PREFLIGHT_MULTIPLIER: float = 1.5

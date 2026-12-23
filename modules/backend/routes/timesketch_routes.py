@@ -26,7 +26,7 @@ from services import (
     get_jobs,
 )
 from services.velociraptor_service import export_flow_to_zip, cleanup_flow_export
-from services.kape_upload_service import process_kape_upload
+from services.kape_upload_service import process_kape_upload, storage_warning
 from services.timesketch_service import label_run_sketch
 from services.kape_service import run_kape_timesketch_pipeline
 
@@ -571,7 +571,8 @@ def start_multi_client_timesketch():
             "status": "processing",
             "run_id": run_id,
             "clients": [{"client_id": c['client_id'], "client_name": c['client_name'], "flow_id": None} for c in clients],
-            "message": f"Multi-client TimeSketch pipeline started for {len(clients)} clients."
+            "message": f"Multi-client TimeSketch pipeline started for {len(clients)} clients.",
+            "warning": storage_warning(),
         })
 
     except Exception as e:

@@ -42,13 +42,12 @@ from services.workflow_service import (
     unregister_cancel,
     update_run_status,
 )
-from .acquire import acquire_memory_dump, AcquisitionError, release_disk, reserve_disk
+from .acquire import acquire_memory_dump, AcquisitionError, release_disk, reserve_disk, space_needed, space_verdict
 from .cleanup import cleanup_after_run
 from .defaults import (
     ACQUISITION_DEFAULTS,
     CURATED_PLUGINS,
     KNOWN_VOL3_PLUGINS,
-    DISK_PREFLIGHT_MULTIPLIER,
     YARA_CATEGORY_KEYWORDS,
 )
 from .volweb_client import VolWebClient, VolWebError
@@ -362,25 +361,37 @@ def _persist_cleanup_state(run_id: str, **fields) -> None:
         pass
 
 
-def _disk_preflight(
-    run_id: str, dumps_dir: str, mem_bytes_estimate: int | None
-) -> None:
-    """Refuse to dispatch if there isn't enough headroom for three
-    transient copies of the dump.
+def _capture_cap(blueprint: dict | None) -> int:
+    """The most bytes one capture may upload: the blueprint's limit, else the default."""
+    from services.vql_safety import stored_number
+    return stored_number((blueprint or {}).get("settings") or {}, "max_bytes",
+                         ACQUISITION_DEFAULTS["max_bytes"])
 
-    ``mem_bytes_estimate`` is best-effort: the client's physical RAM
-    from its last interrogation (see _estimate_client_memory_bytes).
-    Falls back to 4 GiB when unknown — preflight is a safety net, not
-    a hard SLA.
-    """
-    # Default 4 GiB when the client's RAM is unknown (no interrogation yet).
-    # Most observed in-prod dumps run 3-5 GB on Win10/11 clients with
-    # 4-8 GB RAM; using 4 GiB as the assumption keeps preflight from
-    # rejecting installs with ~10 GB free disk while still catching
-    # the dangerous "out of disk while dumping" case. The multiplier
-    # in DISK_PREFLIGHT_MULTIPLIER provides the safety margin.
-    est = mem_bytes_estimate or (4 * 1024 * 1024 * 1024)
-    required = int(est * DISK_PREFLIGHT_MULTIPLIER)
+
+def start_space(client_id: str, blueprint: dict | None,
+                dumps_dir: str = "/data/memory_dumps") -> tuple[str | None, str | None]:
+    """``(refusal, warning)`` for the Start button, from what is already known: a
+    host whose RAM is not is left to the run, which can wait for its answer."""
+    from .acquire import _client_total_ram
+    ram = _client_total_ram(client_id)
+    if not ram:
+        return None, None
+    try:
+        free, held = reserve_disk(None, dumps_dir, 0)
+    except OSError:
+        return None, None
+    refusal, warning = space_verdict(ram, free, _capture_cap(blueprint))
+    # Another capture is using space it will give back, and this one waits for it.
+    return (None, refusal) if refusal and held else (refusal, warning)
+
+
+def _disk_preflight(
+    run_id: str, dumps_dir: str, ram: int | None, cap: int = ACQUISITION_DEFAULTS["max_bytes"]
+) -> None:
+    """Refuse a capture that cannot fit, before it starts, and warn when it only
+    just does. With ``ram`` unknown only a 4 GiB host's need is asked for: the
+    acquire step then limits the image to the free space (_preflight_capacity)."""
+    need = space_needed(ram or 4 * 1024 ** 3)
     try:
         # Must check dumps_dir's own filesystem, not "/" — dumps_dir is
         # typically a separate bind-mounted data volume, and "/" being
@@ -390,25 +401,29 @@ def _disk_preflight(
         os.makedirs(dumps_dir, exist_ok=True)
         # Free space minus what other memory runs already reserved — free
         # space alone passes every concurrent run (see acquire.reserve_disk).
-        free_bytes, held = reserve_disk(run_id, dumps_dir, required)
+        free_bytes, held = reserve_disk(run_id, dumps_dir, need)
     except OSError as e:
         add_log_to_run(run_id, f"preflight: disk_usage failed: {e}", "warning")
         return
+    g = 1024 ** 3
+    free = free_bytes - held
     add_log_to_run(
         run_id,
-        f"preflight: free={free_bytes // 1024 // 1024} MB "
-        f"reserved-by-other-runs={held // 1024 // 1024} MB "
-        f"required>={required // 1024 // 1024} MB "
-        f"(estimate {est // 1024 // 1024} MB × {DISK_PREFLIGHT_MULTIPLIER})",
+        f"preflight: client RAM {f'{ram / g:.1f} GB' if ram else 'unknown'}, "
+        f"needs {need / g:.1f} GB of storage, {free_bytes / g:.1f} GB free"
+        + (f", {held / g:.1f} GB of it reserved by other memory runs" if held else ""),
         "info",
     )
-    if free_bytes - held < required:
-        raise RuntimeError(
-            f"insufficient disk: need ≥ {required // 1024 // 1024} MB free, "
-            f"have {(free_bytes - held) // 1024 // 1024} MB "
-            f"({free_bytes // 1024 // 1024} MB free, {held // 1024 // 1024} MB "
-            f"reserved by other memory runs still in progress)"
-        )
+    if ram:
+        refusal, warning = space_verdict(ram, free, cap)
+    else:
+        refusal, warning = (f"not enough storage: {free / g:.0f} GB is free on the Intact server"
+                            if free < need else None), None
+    if warning:
+        add_log_to_run(run_id, warning, "warning")
+    if refusal:
+        raise RuntimeError(refusal + (f" ({held / g:.0f} GB more is reserved by other memory runs "
+                                      f"still in progress)" if held else ""))
 
 
 def _estimate_client_memory_bytes(client_id: str) -> int | None:
@@ -424,8 +439,8 @@ def _estimate_client_memory_bytes(client_id: str) -> int | None:
     from services.vql_safety import is_valid_client_id
     if not is_valid_client_id(client_id):   # interpolated into VQL below
         return None
-    from .acquire import _client_total_ram
-    return _client_total_ram(client_id)
+    from .acquire import _client_total_ram, ask_client_ram
+    return _client_total_ram(client_id) or ask_client_ram(client_id)
 
 
 def _build_extraction_only_report(
@@ -1048,7 +1063,7 @@ def run_memory_pipeline(
             cumulative += _PHASE_WEIGHTS["preflight"]
             _bump(run_id, cumulative, "preflight: disk + client checks")
             mem_estimate = _estimate_client_memory_bytes(client_id)
-            _disk_preflight(run_id, dumps_dir, mem_estimate)
+            _disk_preflight(run_id, dumps_dir, mem_estimate, _capture_cap(blueprint))
             if cancel():
                 raise RuntimeError("cancelled during preflight")
 

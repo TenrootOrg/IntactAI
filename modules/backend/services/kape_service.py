@@ -459,10 +459,14 @@ def _run_kape_timesketch_pipeline(run_id, clients, kape_args, ts_settings, monit
         no slot, so the next Plaso job starts as soon as one finishes.
     """
     from concurrent.futures import ThreadPoolExecutor
-    from services.kape_upload_service import process_kape_upload
+    from services.kape_upload_service import process_kape_upload, storage_warning
 
     def log(msg, level='info'):
         add_log_to_run(run_id, msg, level)
+
+    tight = storage_warning()
+    if tight:
+        log(tight, "warning")
 
     live = []
     lock = threading.Lock()

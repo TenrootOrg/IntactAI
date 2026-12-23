@@ -261,6 +261,7 @@ async function runTimeSketchWorkflow() {
         }
 
         switchTab('workflows');
+        if (result.warning) alert(`The run has started.\n\n${result.warning}.`);
 
     } catch (error) {
         alert(`Error starting workflow: ${error.message}`);

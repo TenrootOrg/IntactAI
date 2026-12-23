@@ -46,7 +46,7 @@ from services.kape_service import monitor_flow_completion
 from services.velociraptor_service import cancel_flow
 
 from services.vql_safety import is_valid_client_id, is_valid_flow_id
-from .defaults import ACQUISITION_DEFAULTS
+from .defaults import ACQUISITION_DEFAULTS, DISK_PREFLIGHT_MULTIPLIER
 
 
 # Host-side directory where extracted .raw files land. Falls back to
@@ -60,6 +60,11 @@ DUMPS_DIR_DEFAULT = "/data/memory_dumps"
 # here, just verify it's mounted into Velociraptor before taking the
 # fast-path.
 SHARED_VOLUME_NAME = "intact_memory_dumps"
+
+
+GIB = 1024 ** 3
+# A capture that would leave less than this free starts with a warning.
+TIGHT_BYTES = 10 * GIB
 
 
 class AcquisitionError(RuntimeError):
@@ -219,24 +224,78 @@ def acquisition_refusal(client_id: str) -> str | None:
             f"Windows-only. Upload an image taken on that host instead.")
 
 
+def _ram_in_flow(client_id: str, flow_id: str) -> int | None:
+    wi = _velo_query(
+        f"SELECT * FROM source(client_id='{client_id}', flow_id='{flow_id}', "
+        f"artifact='Generic.Client.Info/WindowsInfo') LIMIT 1")
+    ram = ((wi[0].get("Computer Info") if wi else None) or {}).get("TotalPhysicalMemory")
+    return int(ram) if ram else None
+
+
 def _client_total_ram(client_id: str) -> int | None:
     """Best-effort total physical RAM of the client (bytes), read from its CACHED
-    interrogation (no new collection). None if unavailable (e.g. non-Windows or no
-    interrogation yet) — the preflight then proceeds without the space check."""
+    interrogation (no new collection). None if unavailable (non-Windows, no
+    interrogation yet, or a purge deleted it — see ask_client_ram)."""
     try:
         rows = _velo_query(
             f"SELECT last_interrogate_flow_id AS f FROM clients(client_id='{client_id}')")
         fid = rows[0].get("f") if rows else None
-        if not fid:
-            return None
-        wi = _velo_query(
-            f"SELECT * FROM source(client_id='{client_id}', flow_id='{fid}', "
-            f"artifact='Generic.Client.Info/WindowsInfo') LIMIT 1")
-        ci = (wi[0].get("Computer Info") if wi else None) or {}
-        ram = ci.get("TotalPhysicalMemory")
-        return int(ram) if ram else None
+        return _ram_in_flow(client_id, fid) if fid else None
     except Exception:
         return None
+
+
+def ask_client_ram(client_id: str, wait_s: int = 90) -> int | None:
+    """The client's RAM, asked from the client itself. Purging Velociraptor's
+    collections deletes the interrogation the cached figure comes from: a 64 GB
+    host was then taken for a 4 GB one and failed after 22 minutes (QA 2026-12-22).
+    None when the client does not answer in ``wait_s``."""
+    try:
+        rows = _velo_query(
+            f"SELECT collect_client(client_id='{client_id}', artifacts=['Generic.Client.Info'], "
+            f"urgent=true).flow_id AS f FROM scope()")
+        fid = rows[0].get("f") if rows else None
+        deadline = time.time() + wait_s
+        while fid and time.time() < deadline:
+            time.sleep(3)
+            ram = _ram_in_flow(client_id, fid)
+            if ram:
+                return ram
+    except Exception:
+        pass
+    return None
+
+
+def image_size(ram: int) -> int:
+    """Largest raw image to expect from ``ram`` bytes. WinPmem writes the physical
+    address space from 0 to the last RAM range and fills the holes with zeros, so
+    the image is RAM plus the holes: 8 GiB of RAM gave 9 GiB. The holes do not grow
+    with the RAM, so they are not a percentage of it on a big host."""
+    return min(int(ram * 1.3), ram + 4 * GIB)
+
+
+def space_needed(ram: int) -> int:
+    """Storage one capture uses at its peak: the raw image (RAM plus a hole of about
+    1 GiB) beside the compressed copy Velociraptor holds until it is extracted.
+    Measured on a 4 GiB Windows 11: 5.0 GiB image, 6.3 GiB at the peak."""
+    return int(ram * DISK_PREFLIGHT_MULTIPLIER) + GIB
+
+
+def space_verdict(ram: int, free: int, cap: int) -> tuple[str | None, str | None]:
+    """``(why it cannot be captured, warning)`` for a host with ``ram`` bytes when
+    ``free`` bytes are available here."""
+    # The hole below 4 GiB is about 1 GiB or more on any host this big.
+    if ram + GIB > cap:
+        return (f"this machine has {ram / GIB:.0f} GB of RAM, so its memory image is larger than "
+                f"the {cap / GIB:.0f} GB limit for one capture"), None
+    need = space_needed(ram)
+    size = (f"capturing {ram / GIB:.0f} GB of RAM needs about {need / GIB:.0f} GB "
+            f"and {max(free, 0) / GIB:.0f} GB is free on the Intact server")
+    if free < need:
+        return f"not enough storage: {size}", None
+    if free - need < TIGHT_BYTES:
+        return None, f"Storage is tight: {size}"
+    return None, None
 
 
 def _preflight_capacity(client_id: str, dumps_dir: str, cfg: dict, log,
@@ -250,13 +309,18 @@ def _preflight_capacity(client_id: str, dumps_dir: str, cfg: dict, log,
     ram = _client_total_ram(client_id)
 
     if not ram:
-        log("acquire: preflight — could not read client RAM (no interrogation data); "
-            "proceeding without the server-space check", "warning")
+        # Unknown size: let it grow only as far as the disk can take it.
+        try:
+            free, held = reserve_disk(run_id, dumps_dir, 0)
+        except OSError:
+            return
+        room = int((free - held - 2 * GIB) / DISK_PREFLIGHT_MULTIPLIER)
+        cfg["max_bytes"] = min(cfg["max_bytes"], max(room, 2 * GIB))
+        log(f"acquire: the machine's RAM size is unknown, so the image size is too. The capture "
+            f"stops at {cfg['max_bytes'] / g:.0f} GB, what the free disk space allows", "warning")
         return
 
-    # The raw image can EXCEED physical RAM (it spans the full physical address
-    # space incl. MMIO gaps) — observed ~1.3x — and is capped at max_bytes.
-    est_dump = min(int(ram * 1.3), cfg.get("max_bytes") or int(ram * 1.3))
+    est_dump = min(image_size(ram), cfg.get("max_bytes") or image_size(ram))
     try:
         free, held = reserve_disk(run_id, dumps_dir, est_dump)
     except OSError:
@@ -273,6 +337,18 @@ def _preflight_capacity(client_id: str, dumps_dir: str, cfg: dict, log,
             f"{(free - held) / g:.1f} GiB is free in {dumps_dir}"
             f"{f' once other memory runs take the {held / g:.1f} GiB they reserved' if held else ''}. "
             f"Free up space, enable compression, or wait for the other runs, then retry.")
+
+
+def _why_it_stopped(client_id: str, flow_id: str, state, cap: int) -> str:
+    try:
+        rows = _velo_query(f"SELECT status FROM flows(client_id='{client_id}', flow_id='{flow_id}')")
+        status = str((rows[0] if rows else {}).get("status") or "").strip()
+    except Exception:
+        status = ""
+    if "exceeded limit" in status:
+        return (f"the memory image passed the {cap / GIB:.0f} GB this capture was allowed, "
+                f"so it was stopped")
+    return f"the memory capture did not finish: {status[:200] or f'state={state}'}"
 
 
 def _dispatch_acquisition(
@@ -527,24 +603,15 @@ def acquire_memory_dump(
         if state == "CANCELLED":
             raise AcquisitionError("acquisition cancelled by operator")
         if state != "FINISHED":
-            raise AcquisitionError(f"acquisition did not complete (state={state})")
+            raise AcquisitionError(_why_it_stopped(client_id, flow_id, state, cfg["max_bytes"]))
     except Exception:
         # Best-effort: cancel the flow on Velociraptor so we don't
-        # leave orphaned in-progress state behind. DeleteFlow handles
-        # uploads + metadata atomically.
+        # leave orphaned in-progress state behind.
         try:
             cancel_flow(client_id, flow_id, logger=lambda m, level="info": log(f"acquire: {m}", level))
         except Exception:
             pass
-        try:
-            _velo_query(
-                "SELECT count() AS n FROM Artifact.Server.Utils.DeleteFlow("
-                f"ClientId='{client_id}',FlowId='{flow_id}',"
-                "ReallyDoIt='Y',Sync='Y')",
-                timeout=60,
-            )
-        except Exception:
-            pass
+        cleanup_velociraptor_flow(client_id, flow_id, logger=log)
         raise
 
     if cancel_check and cancel_check():
@@ -617,15 +684,28 @@ def cleanup_velociraptor_flow(
             f"{client_id!r}/{flow_id!r}", "warning")
         return
     try:
-        rows = _velo_query(
+        _velo_query(
             "SELECT count() AS n FROM Artifact.Server.Utils.DeleteFlow("
             f"ClientId='{client_id}',FlowId='{flow_id}',"
             "ReallyDoIt='Y',Sync='Y')",
             timeout=60,
         )
-        log(f"acquire-cleanup: DeleteFlow → {rows[0].get('n') if rows else '?'}", "info")
     except Exception as e:
         log(f"acquire-cleanup: DeleteFlow failed (non-fatal): {e}", "warning")
+    # A capture stopped mid-upload has no upload list yet, so DeleteFlow removes
+    # the record and leaves the image, with nothing left to delete it by: 0.9 GB on
+    # the disk for a 2.2 GB one (2026-12-23). Same primitive as the purge's sweep.
+    try:
+        rows = _velo_query(
+            "SELECT file_store_delete(path=OSPath) AS d FROM glob("
+            f"globs='/**', accessor='fs', root='/clients/{client_id}/collections/{flow_id}') "
+            "WHERE NOT IsDir",
+            timeout=120,
+        )
+        log(f"acquire-cleanup: collection {flow_id} removed from Velociraptor"
+            + (", with the files DeleteFlow had left on the disk" if rows else ""), "info")
+    except Exception as e:
+        log(f"acquire-cleanup: could not remove what is left of {flow_id}: {e}", "warning")
 
 
 __all__ = ["acquire_memory_dump", "cleanup_velociraptor_flow", "AcquisitionError"]

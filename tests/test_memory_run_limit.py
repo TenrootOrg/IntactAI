@@ -153,7 +153,7 @@ class DiskReservation(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self.logs = []
-        p = mock.patch.object(acq.shutil, "disk_usage", return_value=mock.Mock(free=10 * GiB))
+        p = mock.patch.object(acq.shutil, "disk_usage", return_value=mock.Mock(free=12 * GiB))
         p.start()
         self.addCleanup(p.stop)
         p = mock.patch.object(pm, "add_log_to_run", lambda _r, m, *a, **k: self.logs.append(m))
@@ -162,7 +162,7 @@ class DiskReservation(unittest.TestCase):
         self.addCleanup(acq._DISK_RESERVED.clear)
 
     def test_third_preflight_fails_when_free_space_fits_two(self):
-        # 10 GiB free; each run needs 3 GiB × 1.5 = 4.5 GiB, so two fit.
+        # 12 GiB free; each run needs 3 GiB × 1.5 + 1 = 5.5 GiB, so two fit.
         pm._disk_preflight("r1", self.d, 3 * GiB)
         pm._disk_preflight("r2", self.d, 3 * GiB)
         with self.assertRaises(RuntimeError) as cm:
@@ -173,17 +173,17 @@ class DiskReservation(unittest.TestCase):
         self.assertEqual(set(acq._DISK_RESERVED), {"r2", "r3"})
 
     def test_the_acquire_preflight_does_not_reserve_the_same_run_twice(self):
-        pm._disk_preflight("r1", self.d, 2 * GiB)       # reserves 3 GiB
+        pm._disk_preflight("r1", self.d, 2 * GiB)       # reserves 4 GiB
         with mock.patch.object(acq, "_client_total_ram", return_value=2 * GiB):
             acq._preflight_capacity("C.1", self.d, {"max_bytes": 64 * GiB},
                                     lambda *a: None, "r1")   # est 2.6 GiB, same run
-            self.assertEqual(acq._DISK_RESERVED, {"r1": 3 * GiB})
-            # Another run's acquire sees r1's 3 GiB held, not 3 + 2.6.
+            self.assertEqual(acq._DISK_RESERVED, {"r1": 4 * GiB})
+            # Another run's acquire sees r1's 4 GiB held, not 4 + 2.6.
             acq._preflight_capacity("C.2", self.d, {"max_bytes": 64 * GiB},
                                     lambda *a: None, "r2")
             self.assertEqual(acq._DISK_RESERVED["r2"], int(2 * GiB * 1.3))
-        # 10 - 5.6 GiB held = 4.4 GiB left; a 4 GiB client's ~5.2 GiB image does not fit.
-        with mock.patch.object(acq, "_client_total_ram", return_value=4 * GiB):
+        # 12 - 6.6 GiB held = 5.4 GiB left; a 5 GiB client's ~6.5 GiB image does not fit.
+        with mock.patch.object(acq, "_client_total_ram", return_value=5 * GiB):
             with self.assertRaises(acq.AcquisitionError):
                 acq._preflight_capacity("C.3", self.d, {"max_bytes": 64 * GiB},
                                         lambda *a: None, "r3")

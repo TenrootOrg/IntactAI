@@ -407,6 +407,7 @@ document.addEventListener('alpine:init', () => {
                 if (Alpine.store('app')?.switchTab) {
                     Alpine.store('app').switchTab('workflows');
                 }
+                if (j.warning) alert(`The run has started.\n\n${j.warning}.`);
             } catch (e) {
                 this.lastStatus = String(e);
             } finally {

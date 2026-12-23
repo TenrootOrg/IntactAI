@@ -351,6 +351,47 @@ def _free_gb(path):
         return 'unknown'
 
 
+# Under this much free space a run starts with a warning: a 5.5 GB collection
+# (QA 2026-12-21) can need 18 GB, see _require_room.
+TIGHT_BYTES = 20 * 1024 ** 3
+
+
+def storage_warning():
+    """What to tell the user before a collection starts, or None. Its size is not
+    known yet: that depends on what the host has."""
+    try:
+        free = shutil.disk_usage(PLASO_OUTPUT_DIR).free
+    except OSError:
+        return None
+    if free >= TIGHT_BYTES:
+        return None
+    return (f"Storage is tight: {free / 1024 ** 3:.0f} GB is free on the Intact server. A Timesketch run needs "
+            f"up to 3 times the size of the unpacked collection, often more than 10 GB")
+
+
+def _require_room(unpacked, log):
+    """Stop before unpacking a collection the disk cannot take, and warn when it may
+    not. The unpacked files exist twice while Velociraptor's are decompressed, then
+    once beside Plaso's timeline and temporary files. Measured on a Windows 11
+    triage: 0.75 GB unpacked, 1.1 GB timeline, 2.3 GB (3 times) at the peak. How big
+    the timeline gets depends on the content, so only the certain 2 times refuses."""
+    g = 1024 ** 3
+    need = 2 * unpacked + PLASO_MIN_FREE_GB * g
+    likely = need + unpacked
+    try:
+        free = shutil.disk_usage(PLASO_OUTPUT_DIR).free
+    except OSError:
+        return
+    size = (f"this collection is {unpacked / g:.1f} GB unpacked and needs {need / g:.1f} to {likely / g:.1f} GB, "
+            f"and {free / g:.1f} GB is free")
+    if free < need:
+        raise ValueError(f"Not enough storage: {size}. Free disk space and run it again")
+    if free < likely:
+        log(f"Storage is tight: {size}", "warning")
+    else:
+        log(f"Storage check: {size}")
+
+
 def process_local_with_plaso(source_dir, client_name, logger=None, parser=None, workers=2, hasher=None, hasher_file_size_mb=None, run_id=None):
     """Process local directory with Plaso (for uploaded files)
 
@@ -721,14 +762,15 @@ def process_kape_upload(zip_path, original_filename, settings, run_id=None, clea
         # that PLASO_OUTPUT_DIR (a shared volume) could hold the result. A
         # small archive could fill it and take the Plaso pipeline down for
         # every case on the host.
-        from services.archive_guard import guard_zip, ArchiveRejected
+        from services.archive_guard import inspect_zip, ArchiveRejected
         add_log_to_run(run_id, "Inspecting ZIP file...")
         try:
-            stats = guard_zip(zip_path, extract_dir,
-                              log=lambda m: add_log_to_run(run_id, m))
+            stats = inspect_zip(zip_path)
         except ArchiveRejected as e:
             add_log_to_run(run_id, f"Archive rejected: {e}", "error")
             raise ValueError(f"Archive rejected: {e}") from e
+
+        _require_room(stats["total_uncompressed"], lambda m, l="info": add_log_to_run(run_id, m, l))
 
         add_log_to_run(run_id, "Extracting ZIP file...")
         with zipfile.ZipFile(zip_path, 'r') as zf:
@@ -767,6 +809,7 @@ def process_kape_upload(zip_path, original_filename, settings, run_id=None, clea
 
                 if success:
                     source_dir = decompress_dir
+                    shutil.rmtree(extract_dir, ignore_errors=True)   # Plaso needs the room
                     add_log_to_run(run_id, f"Decompressed {count} files")
                 else:
                     raise Exception("Failed to decompress Velociraptor files")

@@ -271,6 +271,14 @@ def start_memory_run():
     if mode not in _VALID_MODES:
         return jsonify({"error": f"invalid mode: {mode!r}"}), 400
 
+    # Say it before the run starts: an image is about as big as the machine's RAM.
+    storage_warning = None
+    if not dump_path:
+        from services.memory.pipeline import start_space
+        refusal, storage_warning = start_space(client_id, blueprint)
+        if refusal:
+            return jsonify({"error": refusal[0].upper() + refusal[1:]}), 507
+
     # Memory is extraction-only — Volatility plugins + YARA. The LLM/reporting lives
     # at the case level (fusion), so per-run analysis is never requested here.
 
@@ -359,6 +367,7 @@ def start_memory_run():
         "status": "running",
         "mode": mode,
         "message": f"Memory pipeline started for {label}",
+        "warning": storage_warning,
     }), 202
 
 
