@@ -2341,8 +2341,7 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                 try:
                     # Deliberate backend import #2 (see services.image_map
                     # above): tools_download_service needs grpc/pyvelociraptor,
-                    # which only the packager container's baked /app has. Best-
-                    # effort by the try/except below, same as before the move.
+                    # which only the packager container's baked /app has.
                     from services.tools_download_service import (
                         load_tools_config, download_tools_from_config,
                     )
@@ -2364,25 +2363,19 @@ def prepare_upgrade_package(modules: Dict, run_id: str, logger: Callable = None,
                             return {"success": False, "error": "cancelled", "cancelled": True}
                         n_tools = len(tdl.get('downloaded', [])) + len(tdl.get('already_exists', []))
                         n_failed = len(tdl.get('failed', []))
-                        if n_tools:
-                            manifest["contents"]["velociraptor_tools"] = n_tools
-                            log(f"  ✓ Bundled {n_tools} Velociraptor tools "
-                                f"into package ({n_failed} failed)",
-                                "success")
-                        else:
-                            log(f"  No Velociraptor tools bundled "
-                                f"({n_failed} failed) — air-gap collector "
-                                f"generation for tool-backed artifacts "
-                                f"(cve_management, etc.) will fail until "
-                                f"tools are available.", "warning")
+                        # Fatal: an upgrade takes its default tools from here, and a box
+                        # without internet has no second source for one that is missing.
+                        if n_failed or not n_tools:
+                            return {"success": False, "error": "default Velociraptor tools not downloaded: "
+                                    + (", ".join(tdl.get('failed', [])) or "none on the list")}
+                        manifest["contents"]["velociraptor_tools"] = n_tools
+                        log(f"  ✓ Bundled {n_tools} Velociraptor tools into package", "success")
                     else:
-                        log("  tools_inventory.yaml not loadable — skipping "
-                            "tool bundling", "warning")
+                        return {"success": False, "error": "tools_inventory.yaml not loadable, "
+                                "so the default Velociraptor tools cannot be bundled"}
                 except Exception as _te:
-                    log(f"  Velociraptor tool bundling raised "
-                        f"({type(_te).__name__}: {_te}); air-gap collector "
-                        f"generation may fail for tool-backed artifacts",
-                        "warning")
+                    return {"success": False, "error": "bundling the default Velociraptor tools raised "
+                            f"{type(_te).__name__}: {_te}"}
 
             elif module == 'presidio':
                 # Presidio PII NER -- OUR image, BUILT here (never pulled: it is in

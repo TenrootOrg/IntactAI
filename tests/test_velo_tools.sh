@@ -471,16 +471,32 @@ YAML
     echo "$root"
 }
 
-_run_refresh() {  # _run_refresh <root>; prints the VQL it would send
-    local root="$1"
+_run_refresh() {  # _run_refresh <root> [package dir]; prints the VQL it would send
+    local root="$1" pkg="${2:-}"
     ( set +u
       SCRIPT_DIR="$root"
       log_info()  { echo "INFO $*"; }
       log_warn()  { echo "WARN $*"; }
       velo_vql()      { echo "VQL $1" >> "${root}/vql"; echo '{"r":{}}'; }
-      velo_vql_api()  { echo "VQL $1" >> "${root}/vql"; echo '{"r":{}}'; }
+      velo_vql_api()  { [[ "$1" == *inventory_add* ]] || { echo '{"name":"Hayabusa-2.14.0","version":"2.14.0"}'; return; }
+                        echo "VQL $1" >> "${root}/vql"; echo '{"r":{}}'; }
       source "${REPO}/lib/upgrade/velo_refresh.sh" >/dev/null 2>&1
-      _velo_refresh_tools "" )
+      _velo_refresh_tools "$pkg" )
+}
+
+test_upgrade_replaces_the_default_tools_with_the_releases_copies() {
+    local root; root="$(_refresh_root)"
+    local pkg="${root}/pkg"; mkdir -p "${pkg}/tools"
+    echo old > "${root}/data/tools/autorunsc64.exe"; touch -d '2099-01-01' "${root}/data/tools/autorunsc64.exe"
+    echo mine > "${root}/data/tools/hayabusa-2.14.0-win-x64.zip"
+    echo new > "${pkg}/tools/autorunsc64.exe"; echo half > "${pkg}/tools/lolrmm.csv.part"
+
+    local out; out="$(_run_refresh "$root" "$pkg")"
+    assert_eq "new" "$(cat "${root}/data/tools/autorunsc64.exe")" "the release's copy wins, whatever the dates say"
+    assert_eq "mine" "$(cat "${root}/data/tools/hayabusa-2.14.0-win-x64.zip")" "a tool the release does not carry stays"
+    assert_contains "$out" "1 new or changed, 0 failed" "says what it replaced"
+    assert_eq "" "$(ls "${root}/data/tools" | grep part)" "no partial file left or copied"
+    assert_contains "$(cat "${root}/vql")" "tool='Hayabusa-2.14.0', version='2.14.0'" "registered under the version its hunt asks for"
 }
 
 test_refresh_names_tools_from_the_map_and_the_shipped_patterns() {

@@ -119,8 +119,11 @@ tools" fetches the rest that artifacts on this server ask for, and becomes "Upda
 all tools" once they are here. A file is replaced only by a complete new copy.
 The buttons know the tools in `data/tools_inventory.yaml`, each at the address its
 artifact states; Sigcheck is newer than the version its artifact pins, because
-Microsoft offers only the current one. An upgrade does not refresh the files in
-`data/tools`, it only registers them again.
+Microsoft offers only the current one.
+
+An upgrade replaces the default tools with the release's own copies, with or without
+internet. The additional ones are not in a release: an upgrade keeps the box's files
+and registers them again.
 
 ## Doing it by hand, in VQL
 

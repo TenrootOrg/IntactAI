@@ -131,6 +131,27 @@ for l in sys.stdin:
 _velo_refresh_tools() {
     local pkg="${1:-}"
     local tools_dir="${SCRIPT_DIR}/data/tools"
+
+    # The release's copies of the default tools replace the box's. Only a fresh install
+    # copied them, so an upgraded box served its first install's tools for good, and one
+    # without internet has no other way to get newer ones (2026-12-23). Through .part and
+    # mv: a full disk must not leave half a tool under the name endpoints download.
+    local src new_tools=0 copy_failed=0
+    for src in "${pkg:+${pkg}/tools}"/*; do
+        [[ -n "$pkg" && -f "$src" && "$src" != *.part ]] || continue
+        local dst="${tools_dir}/${src##*/}"
+        cmp -s "$src" "$dst" && continue
+        if mkdir -p "$tools_dir" && cp -f --preserve=timestamps "$src" "${dst}.part" \
+                && chmod 755 "${dst}.part" && mv -f "${dst}.part" "$dst"; then
+            new_tools=$((new_tools + 1))
+        else
+            rm -f "${dst}.part"
+            copy_failed=$((copy_failed + 1))
+            log_warn "    could not copy ${src##*/} from the release; the box keeps its old copy"
+        fi
+    done
+    [[ -n "$pkg" ]] && log_info "  tools from the release: ${new_tools} new or changed, ${copy_failed} failed"
+
     [[ -d "$tools_dir" ]] || { log_info "  no data/tools directory; nothing to register"; return 0; }
 
     # Register under the tool's NAME, which is the only thing an artifact looks
@@ -193,6 +214,19 @@ for f in files:
 PY
 )" || { log_warn "    could not build the tool name mapping"; return 1; }
 
+    # An artifact that names a version looks up the entry with that version. Not the agent's
+    # own binaries: the server keeps those entries itself, for exactly its own version.
+    local versions ver
+    versions="$(velo_vql_api "SELECT * FROM foreach(row={SELECT tools FROM artifact_definitions() WHERE tools}, query={SELECT name, version FROM foreach(row=tools) WHERE version})" \
+        | python3 -c '
+import json, re, sys
+for l in sys.stdin:
+    try: d = json.loads(l)
+    except ValueError: continue
+    n, v = str(d.get("name") or ""), str(d.get("version") or "")
+    if n and not n.startswith("Velociraptor") and re.fullmatch(r"[\w.+-]+", v): print(n + "\t" + v)
+' 2>/dev/null)"
+
     local registered=0 failed=0 unnamed=0 line tool base unnamed_list=""
     while IFS= read -r line; do
         # Manual split: with IFS=tab, `read -r tool base` collapses the leading
@@ -206,7 +240,8 @@ PY
             unnamed_list+="${unnamed_list:+, }${base}"
             continue
         fi
-        if velo_vql_api "SELECT inventory_add(tool='${tool}', serve_locally=TRUE, file='/tools/${base}', filename='${base}', accessor='file') AS r FROM scope()" \
+        ver="$(awk -F'\t' -v t="$tool" '$1 == t { print $2; exit }' <<<"$versions")"
+        if velo_vql_api "SELECT inventory_add(tool='${tool}', version='${ver}', serve_locally=TRUE, file='/tools/${base}', filename='${base}', accessor='file') AS r FROM scope()" \
              | grep -q '"r"'; then
             registered=$((registered + 1))
         else
@@ -220,7 +255,7 @@ PY
         log_info "    no tool name for: ${unnamed_list}"
         log_info "    name them with: scripts/velo_tools.sh add <TOOL_NAME> data/tools/<file>"
     fi
-    (( failed )) && return 1
+    (( failed + copy_failed )) && return 1
     return 0
 }
 
