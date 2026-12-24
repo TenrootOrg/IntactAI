@@ -544,6 +544,22 @@ def _fetch_plan(tag):
             }), 200)
         return None, (jsonify({"success": False, "error": parsed["error"]}), 200)
 
+    # Velociraptor is re-applied at the same version because its image carries the
+    # Intact release's own artifacts (plan.sh). Intact already ON that release has
+    # them, so right after an upgrade the row is "no change" too (QA 2026-12-24) --
+    # unless the last run was stopped or failed: intact goes first, Velociraptor
+    # may not have been reached, and the versions alone cannot show it.
+    same_release = any(m["module"] == "intact" and m.get("target") and m.get("current") == m["target"]
+                       for m in parsed.get("modules") or [])
+    if same_release:
+        try:
+            runs = [r for r in get_all_automation_runs() or []
+                    if r.get("automation_type") in upgrade_launcher.UPGRADE_AUTOMATION_TYPES]
+            last = max(runs, key=lambda r: r.get("created_at") or "", default=None)
+            same_release = last is None or last.get("status") == "completed"
+        except Exception:  # noqa: BLE001 -- unknown: re-apply, as before
+            same_release = False
+
     forced, optional, current_intact = [], [], "unknown"
     for m in parsed.get("modules") or []:
         if m["module"] == "intact":
@@ -557,6 +573,9 @@ def _fetch_plan(tag):
         # "no change" row: tick it to reinstall (--reinstall intact), leave
         # it and it stays out of --only, so it is neither fetched nor applied.
         if m["module"] == "intact" and action == "upgrade" and m.get("current") == m.get("target"):
+            action = "noop"
+        if (m["module"] == "velociraptor" and action == "upgrade" and same_release
+                and m.get("current") == m.get("target")):
             action = "noop"
         if action in ("upgrade", "noop"):
             forced.append({"module": m["module"], "current": m.get("current") or "not installed",

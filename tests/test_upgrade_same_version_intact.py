@@ -38,11 +38,15 @@ def _load():
     ns = {"json": json, "re": re, "shlex": __import__("shlex"), "WORKDIR": "/x",
           "_plan_bootstrap_sh": lambda: "b.sh",
           "_installed_engine_needs_full_fetch": lambda: False,
+          "get_all_automation_runs": lambda: RUNS,
+          "upgrade_launcher": types.SimpleNamespace(
+              UPGRADE_AUTOMATION_TYPES=("upgrade", "upgrade_package_upload")),
           "jsonify": lambda d: d}
     exec(compile(ast.Module(body=fns, type_ignores=[]), SRC, "exec"), ns)
     return ns
 
 
+RUNS = []
 NS = _load()
 
 
@@ -67,11 +71,11 @@ CFG = os.path.join(tempfile.mkdtemp(), "config.yaml")
 sys.modules["services.auth_service"] = types.SimpleNamespace(config_path=lambda: CFG)
 
 
-def plan_of(intact_current, intact_target):
+def plan_of(intact_current, intact_target, velo=("0.77.3", "0.77.3", "noop")):
     with open(CFG, "w") as fh:
         fh.write(CONFIG)
     modules = [{"module": "intact", "current": intact_current, "target": intact_target, "action": "upgrade"},
-               {"module": "velociraptor", "current": "0.77.3", "target": "0.77.3", "action": "noop"},
+               {"module": "velociraptor", "current": velo[0], "target": velo[1], "action": velo[2]},
                {"module": "aws_sigma", "target": "1.0", "action": "install"},
                {"module": "elk", "target": "9.5.5", "action": "skip", "note": "disabled in config.yaml"},
                {"module": "iris", "target": "v2.4.29", "action": "skip", "note": "disabled in config.yaml"},
@@ -142,6 +146,35 @@ class NewerVersion(unittest.TestCase):
         self.assertEqual("upgrade", next(r for r in plan["forced"] if r["module"] == "intact")["action"])
         args, _ = start({"target": "intact-20261108", "opted_in_optional": ["aws_sigma"]})
         self.assertEqual(["intact-20261108", "--only", "intact,aws_sigma"], args)
+
+
+class VelociraptorSameVersion(unittest.TestCase):
+    """plan.sh plans it "upgrade" at an unchanged version (its image carries Intact's
+    artifacts). After a finished upgrade the dialog must not ask for it again."""
+    def action(self, intact, velo=("0.77.4", "0.77.4", "upgrade"), runs=()):
+        RUNS[:] = [{"automation_type": t, "status": s, "created_at": c} for t, s, c in runs]
+        self.addCleanup(RUNS.clear)
+        plan_of(*intact, velo=velo)
+        plan, _ = NS["_fetch_plan"](intact[1])
+        return next(r for r in plan["forced"] if r["module"] == "velociraptor")["action"]
+
+    SAME = ("intact-2", "intact-2")
+
+    def test_no_change_after_a_finished_upgrade(self):
+        self.assertEqual("noop", self.action(self.SAME))
+        self.assertEqual("noop", self.action(self.SAME, runs=[
+            ("upgrade", "failed", "2026-12-01"), ("upgrade", "completed", "2026-12-02"),
+            ("velociraptor", "failed", "2026-12-03")]))
+        self.assertEqual((None, 400), (start({"target": "intact-2"})[0], start({"target": "intact-2"})[1][1]))
+        self.assertEqual(["intact-2", "--only", "velociraptor", "--reinstall", "velociraptor"],
+                         start({"target": "intact-2", "opted_in_reinstall": ["velociraptor"]})[0])
+
+    def test_still_applied_when_it_may_be_needed(self):
+        self.assertEqual("upgrade", self.action(("intact-1", "intact-2")))
+        self.assertEqual("upgrade", self.action(self.SAME, velo=("0.77.3", "0.77.4", "upgrade")))
+        for status in ("cancelled", "failed"):   # stopped after intact, before Velociraptor
+            self.assertEqual("upgrade", self.action(self.SAME, runs=[
+                ("upgrade", "completed", "2026-12-01"), ("upgrade", status, "2026-12-02")]))
 
 
 if __name__ == "__main__":
