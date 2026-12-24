@@ -2774,7 +2774,7 @@
                     </div>
 
                     <!-- Settings -> Velociraptor -> Sysmon (security-panel.js nextronCard, services/nextron.py).
-                         Enable / Disable run one hunt per OS. Windows 11 / Server 2025 have Sysmon built in and Linux's
+                         Install / Remove (API: enable / disable) run one hunt per OS. Windows 11 / Server 2025 have Sysmon built in and Linux's
                          ships in the image; only a Windows without it needs Microsoft's file, which Intact may not ship
                          (licence). The installation downloads it. Section 3 always shows, also when
                          the file is there, so that a different version can replace it.
@@ -2848,8 +2848,8 @@
                             </div>
 
                             <div class="flex gap-2">
-                                <button @click="run('enable')" :disabled="busy || trialRuns()" class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm font-medium text-white disabled:opacity-50">Enable</button>
-                                <button @click="run('disable')" :disabled="busy || trialRuns()" class="bg-gray-600 hover:bg-gray-500 px-4 py-2 rounded text-sm font-medium text-white disabled:opacity-50">Disable</button>
+                                <button @click="run('enable')" :disabled="busy || trialRuns()" class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm font-medium text-white disabled:opacity-50">Install</button>
+                                <button @click="run('disable')" :disabled="busy || trialRuns()" class="bg-gray-600 hover:bg-gray-500 px-4 py-2 rounded text-sm font-medium text-white disabled:opacity-50">Remove</button>
                             </div>
                             <p x-show="msg" class="text-sm" :class="msgOk ? 'text-green-400' : 'text-red-400'" x-text="msg" role="status"></p>
                             <p x-show="trialText()" class="text-xs" :class="st.trial.state === 'failed' ? 'text-red-400' : 'text-gray-300'" x-text="trialText()"></p>

@@ -193,7 +193,7 @@
     };
   };
 
-  // Settings -> Velociraptor -> Sysmon (routes/nextron_routes.py). Enable / Disable need
+  // Settings -> Velociraptor -> Sysmon (routes/nextron_routes.py). Install / Remove need
   // the password again (step-up), which the fetch hook in active-case.js asks for.
   window.nextronCard = function () {
     const NAME = { windows: 'Windows', linux: 'Linux' };
@@ -219,7 +219,7 @@
           // The "started" note is old when the work ends; the result shows in its own row.
           else if (this.watching) {
             this.watching = false; this.loadDeploy();
-            this.say(this.building && r.d.sysmon.ready ? 'The Sysmon file is available. Click Enable to install Sysmon.' : '', true);
+            this.say(this.building && r.d.sysmon.ready ? 'The Sysmon file is available. Click Install to install Sysmon.' : '', true);
           }
           this.building = r.d.sysmon.state === 'building';
         } catch (e) { this.say('The browser could not connect to Intact.', false); }
@@ -257,7 +257,7 @@
         const d = this.deploy[os] && this.deploy[os].last;
         if (!d) return '';
         const n = d.scheduled || 0, done = d.done || 0, bad = d.failed || 0;
-        return NAME[os] + ', ' + (d.action === 'disable' ? 'Disable' : 'Enable') +
+        return NAME[os] + ', ' + (d.action === 'disable' ? 'removal' : 'installation') +
           (d.at ? ' (' + new Date(d.at * 1000).toLocaleString() + ')' : '') + ': ' +
           (n ? done + ' of ' + n + ' machines completed, ' + bad + ' failed.' : 'no machine started yet.') +
           (bad ? ' For the reason, open hunt ' + d.hunt_id + ' in Velociraptor.' : '');
@@ -305,9 +305,9 @@
         const who = this.scope === 'machines' ? this.picker.describeSelected()
           : this.scope === 'labels' ? os + ' machines with the label ' + this.labels.join(' or ') : 'the entire fleet (' + os + ')';
         const text = action === 'enable'
-          ? 'Enable Sysmon on ' + who + '?\n\nIf a machine has Sysmon, Intact replaces its configuration.'
+          ? 'Install Sysmon on ' + who + '?\n\nIf a machine has Sysmon, Intact replaces its configuration.'
             + (systems.includes('windows') && !this.st.sysmon.ready ? '\n\nThe Sysmon file is not available. The installation will fail on machines without Sysmon in Windows, for example Windows 10 and Windows Server 2022.' : '')
-          : 'Disable Sysmon on ' + who + '?\n\nIntact removes Sysmon, also if a different team installed it. On Windows, Intact first saves the Sysmon event log in C:\\ProgramData.';
+          : 'Remove Sysmon from ' + who + '?\n\nIntact removes Sysmon also if a different team installed it. On Windows, Intact first saves the Sysmon event log in C:\\ProgramData.';
         if (!confirm(text)) return;
         this.busy = true; this.say('In progress.', true);
         try {

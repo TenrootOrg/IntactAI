@@ -676,7 +676,7 @@ def deploy_sysmon(actor, action="enable", systems=None, labels=None, client_ids=
 def _trial_state():
     t = _read_state().get("trial") or {}
     if t.get("state") == "running" and "trial" not in _running:
-        t.update(state="failed", error="Intact restarted during the test. Click Enable again.")
+        t.update(state="failed", error="Intact restarted during the test. Click Install again.")
     return t
 
 

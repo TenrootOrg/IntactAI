@@ -107,7 +107,7 @@ def nextron_sysmon_config():
     except nextron.NextronError as e:
         return _refuse(e)
     auth.audit('nextron_sysmon_config_uploaded', request, username_value=_actor(), config=os.path.basename(f.filename)[:120])
-    return jsonify({'success': True, 'message': 'The configuration is correct. Click Enable to send it to the machines.'})
+    return jsonify({'success': True, 'message': 'The configuration is correct. Click Install to send it to the machines.'})
 
 
 @nextron_bp.route('/api/nextron/sysmon/deploy', methods=['GET'])

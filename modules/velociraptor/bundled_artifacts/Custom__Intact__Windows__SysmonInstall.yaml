@@ -149,7 +149,7 @@ sources:
                   a={ SELECT Step, Command, ReturnCode, Stdout, Stderr FROM scope() },
                   b={ SELECT * FROM if(condition=ReturnCode = 0, then=BuiltinConfig,
                       else=if(condition=ReturnCode = 3010,
-                          then={ SELECT * FROM Restart(Text='Windows must restart to turn on its built-in Sysmon. Restart the machine, then enable Sysmon again.') })) }) }) })
+                          then={ SELECT * FROM Restart(Text='Windows must restart to turn on its built-in Sysmon. Restart the machine, then install Sysmon again.') })) }) }) })
 
       LET Install = SELECT * FROM if(condition=NOT Cfg,
           then={ SELECT * FROM Fail(Step='config missing', Text='The machine could not download the Sysmon config from Intact.') },
@@ -157,7 +157,7 @@ sources:
           else=if(condition=Feature, then=InstallBuiltin,
           else=if(condition=Bin[0].Version, then=Fresh,
           else={ SELECT * FROM Fail(Step='no Sysmon for this Windows',
-              Text='This Windows version has no built-in Sysmon, and Intact does not have the Sysmon file. Download or upload it in Settings, then enable Sysmon again.') }))))
+              Text='This Windows version has no built-in Sysmon, and Intact does not have the Sysmon file. Download or upload it in Settings, then install Sysmon again.') }))))
 
       LET Exe = Path || BuiltinPath
       LET Uninstall = SELECT * FROM Run(Step='remove Sysmon', Argv=[Exe, '-u'], Good=[0,])
@@ -166,7 +166,7 @@ sources:
       // (when the Windows feature waits for a restart), so look at the service itself.
       LET CheckGone = SELECT * FROM if(
           condition=Service(Name=if(condition=Path, then=regex_replace(source=Standalone[0].Name, re='(?i)\\.exe$', replace=''), else='Sysmon')),
-          then={ SELECT * FROM Fail(Step='check', Text='Sysmon continues to run. Restart the machine, then disable Sysmon again.') },
+          then={ SELECT * FROM Fail(Step='check', Text='Sysmon continues to run. Restart the machine, then remove Sysmon again.') },
           else={ SELECT * FROM Note(Step='check: Sysmon is removed', Text='') })
 
       LET RemoveNow = SELECT * FROM foreach(row=Uninstall, query={

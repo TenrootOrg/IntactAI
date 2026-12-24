@@ -1,7 +1,7 @@
 # Sysmon
 
 **Settings → Velociraptor → Sysmon** installs Sysmon on Windows and Linux machines
-(Enable) and removes it (Disable). Velociraptor does the work: one hunt for each
+(Install) and removes it (Remove). Velociraptor does the work: one hunt for each
 operating system. Code: `services/nextron.py`, `routes/nextron_routes.py`, and the
 artifacts `Custom.Intact.Windows.SysmonInstall` and `Custom.Intact.Linux.SysmonInstall`.
 
@@ -39,12 +39,12 @@ CC BY 4.0), which is included in Intact. For an uploaded configuration, Intact:
 
 1. examines the XML: schema version, options, events, fields and conditions
    (`config/nextron/sysmon-schema.json`, made from `sysmon -s`);
-2. on the first Enable, installs it on one online Windows machine;
+2. on the first Install, installs it on one online Windows machine;
 3. continues with the other machines only if that installation is successful.
 
 Linux machines use the default configuration of Sysmon for Linux.
 
-## What Enable does on a machine
+## What Install does on a machine
 
 - **Windows, standalone Sysmon installed:** the same version and configuration stay as they
   are. A different configuration is applied. For a different version, Intact saves the event
@@ -54,15 +54,15 @@ Linux machines use the default configuration of Sysmon for Linux.
 - **Linux:** installs the two packages (deb or rpm, amd64 or arm64) and starts Sysmon. A machine
   with no internet must already have the libraries libelf, glib and json-glib.
 
-## What Disable does on a machine
+## What Remove does on a machine
 
 - **Windows:** saves the event log to `C:\ProgramData\Intact-Sysmon-Operational-<time>.evtx`, then
   removes Sysmon. If the log cannot be saved, Sysmon stays. The feature stays on.
 - **Linux:** removes Sysmon and its two packages. The events in syslog stay.
 
-Disable removes Sysmon also if a different team installed it.
+Remove also removes a Sysmon that a different team installed.
 
-Enable and Disable need no restart. If the Windows feature `Sysmon` already waits for a restart
+Install and Remove need no restart. If the Windows feature `Sysmon` already waits for a restart
 (a different tool changed it), the machine shows as failed with the text "Restart the machine".
 
 ## THOR Lite: paused
