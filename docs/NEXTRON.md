@@ -16,8 +16,8 @@ artifacts `Custom.Intact.Windows.SysmonInstall` and `Custom.Intact.Linux.SysmonI
 The Microsoft licence does not let Intact include `Sysmon.zip`. Thus:
 
 - A new installation with internet downloads it from Microsoft (`scripts/run_maintenance.py`).
-- The card shows **Sysmon file for Windows** only if the file is not on the server.
-  With internet, it has **Download from Microsoft**.
+- The card always shows **Sysmon file for Windows** with **Upload Sysmon.zip**, also if the file is on the
+  server: an upload replaces it. With internet, it also has **Download from Microsoft**.
 - On a system with no internet, download `Sysmon.zip` on a different computer and upload it in the card.
 
 Intact examines each file: the signer of `sysmon64.exe` must be Microsoft.

@@ -265,10 +265,11 @@
 
       stateText(p) {
         if (p.state === 'building') return 'In progress';
-        return p.state === 'error' ? 'Failed' : 'Not available';
+        if (p.state === 'error') return 'Failed';
+        return p.ready ? 'Available' + (p.version ? ', version ' + p.version : '') : 'Not available';
       },
       stateClass(p) {
-        return p.state === 'building' ? 'text-yellow-400' : p.state === 'error' ? 'text-red-400' : 'text-gray-400';
+        return p.state === 'building' ? 'text-yellow-400' : p.state === 'error' ? 'text-red-400' : p.ready ? 'text-green-400' : 'text-gray-400';
       },
       say(text, ok) { this.msg = text; this.msgOk = ok; },
 
