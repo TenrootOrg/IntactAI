@@ -1,7 +1,7 @@
 """Settings -> General -> Network card: the "Change IP" popup.
 
 Static checks only (no browser): the card must keep talking to the endpoints the
-backend serves, show every public port, and offer no field to change one (ports
+backend serves, and show no port and no field to change one (ports
 are changed in config.yaml + change_ip.sh: a wrong agent_port strands every
 deployed Velociraptor agent).
 """
@@ -14,8 +14,6 @@ from pathlib import Path
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HTML = os.path.join(ROOT, "modules", "nginx", "html")
 SETTINGS = os.path.join(HTML, "partials", "settings.html")
-
-PORT_KEYS = ("kibana", "portainer", "iris", "timesketch", "volweb", "velociraptor_agent")
 
 
 def _read(path):
@@ -53,14 +51,12 @@ class NetworkPopup(unittest.TestCase):
         self.assertIn("fetch('/api/system/network')", xd)
         self.assertRegex(xd, r"fetch\('/api/system/network', \{ method: 'POST'")
 
-    def test_every_port_is_shown_and_none_can_be_changed(self):
+    def test_only_the_ip_is_shown_and_changed(self):
         xd = _xdata(_card())
-        for k in PORT_KEYS:
-            self.assertIn("['%s', " % k, xd, "port of %s not shown" % k)
         card = _card()
         self.assertIn('x-model="form.ip"', card)
-        self.assertIn('x-text="port(f[0])"', card)
         self.assertNotIn("form.ports", card)
+        self.assertNotIn("port(f[0])", card)
         # The server keeps the current ports when the request has none.
         self.assertIn("JSON.stringify({ ip: ip })", xd)
 
