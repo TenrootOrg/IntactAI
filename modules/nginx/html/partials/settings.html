@@ -845,6 +845,10 @@
                                 </template>
                             </div>
 
+                            <!-- Network card HIDDEN: an address change is a shell task (scripts/change_ip.sh, see
+                                 README.md). Kept inert inside a <template>, like the LDAP card above. Restore:
+                                 remove this <template>/</template> wrapper. -->
+                            <template>
                             <!-- Network (config.yaml domain; scripts/change_ip.sh). No ports here: a change
                                  is rare, and a wrong agent port cuts off every agent. To
                                  change one, edit config.yaml and run change_ip.sh (see README.md).
@@ -938,6 +942,7 @@
                                     </div>
                                 </div>
                             </div>
+                            </template>
 
                             <!-- Online Upgrade (combined prepare + apply, no tar.gz round-trip) -->
                             <div data-needs="host" class="flex items-center justify-between p-4 bg-gray-900 rounded-lg border border-gray-700">

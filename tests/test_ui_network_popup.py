@@ -1,4 +1,5 @@
 """Settings -> General -> Network card: the "Change IP" popup.
+The card is hidden (inert in a <template>); the rest keeps it ready to restore.
 
 Static checks only (no browser): the card must keep talking to the endpoints the
 backend serves, and show no port and no field to change one (ports
@@ -34,6 +35,11 @@ def _xdata(card):
 
 
 class NetworkPopup(unittest.TestCase):
+    def test_card_is_hidden(self):
+        s = _read(SETTINGS)
+        self.assertRegex(s, r"<template>\s*<!-- Network \(config\.yaml")
+        self.assertRegex(_card(), r"</template>\s*$")
+
     def test_card_sits_between_data_storage_and_online_upgrade(self):
         s = _read(SETTINGS)
         self.assertLess(s.index("<h4 class=\"text-white font-medium\">Data storage</h4>"),
