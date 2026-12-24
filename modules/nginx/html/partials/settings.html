@@ -2777,9 +2777,9 @@
                          Enable / Disable run one hunt per OS. Windows 11 / Server 2025 have Sysmon built in and Linux's
                          ships in the image; only a Windows without it needs Microsoft's file, which Intact may not ship
                          (licence). The installation downloads it. Section 3 always shows, also when
-                         the file is there: the user wants the upload on the page (2026-12-24).
+                         the file is there, so that a different version can replace it.
                          Texts follow ASD-STE100: short sentences, one instruction each, one word for one thing.
-                         The QA selected "Select a scope", "Entire fleet" and "By label" (2026-12-24). -->
+                         Fixed terms: "Select a scope", "Entire fleet", "By label". -->
                     <div x-show="settingsTab === 'velociraptor' && $store.services.has('velociraptor')" data-needs="settings"
                          x-data="nextronCard()" x-transition id="velociraptor-inventory" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                         <h3 class="text-lg font-semibold text-white mb-1">Sysmon</h3>
@@ -2833,11 +2833,9 @@
                                     <span class="text-sm font-semibold text-white">3. Sysmon file for Windows</span>
                                     <span class="text-sm" :class="stateClass(st.sysmon)" x-text="stateText(st.sysmon)"></span>
                                 </div>
-                                <p class="text-xs text-gray-400 mt-1"><span class="text-gray-300">No upload is necessary for:</span> Linux, and Windows 11 or Windows Server 2025 with current updates. These Windows versions include Sysmon.</p>
-                                <p class="text-xs text-gray-400 mt-1"><span class="text-gray-300">This file is necessary for:</span> Windows 10, Windows Server 2022, earlier versions, and a Windows 11 or Windows Server 2025 without current updates.</p>
-                                <p class="text-xs text-gray-400 mt-1">One file is sufficient for all Windows versions.</p>
-                                <p class="text-xs text-gray-400 mt-1">The Microsoft license does not let us include this file in Intact. When you use it, you accept the <a href="https://learn.microsoft.com/en-us/sysinternals/license-terms" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Microsoft license terms</a>.</p>
-                                <p x-show="st.sysmon.ready" class="text-xs text-gray-300 mt-1">Intact has this file. To replace it, upload a different version.</p>
+                                <p class="text-xs text-gray-400 mt-1">This file is necessary only for Windows 10, Windows Server 2022, earlier versions, and newer Windows without current updates.</p>
+                                <p class="text-xs text-gray-400 mt-1">When you use it, you accept the <a href="https://learn.microsoft.com/en-us/sysinternals/license-terms" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Microsoft license terms</a>.</p>
+                                <p x-show="st.sysmon.ready" class="text-xs text-gray-300 mt-1">To replace the file, upload a different version.</p>
                                 <p x-show="!st.online && !st.sysmon.ready" class="text-xs text-gray-300 mt-1">Intact has no internet. Download <a href="https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Sysmon.zip</a> from Microsoft on a different computer. Then upload it here.</p>
                                 <p x-show="st.sysmon.error" class="text-xs text-red-400 mt-1" x-text="st.sysmon.error"></p>
                                 <div class="flex gap-2 mt-2">
