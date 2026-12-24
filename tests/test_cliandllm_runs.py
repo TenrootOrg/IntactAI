@@ -125,14 +125,14 @@ class TimesketchSave(unittest.TestCase):
         if tsl._settings_save_lock.locked():
             tsl._settings_save_lock.release()
 
-    def _worker(self):
+    def _worker(self, run=_fake_run):
         # Everything before the restart phase is file editing; skip to it.
         with mock.patch.object(tsl, "_ensure_conf_from_template", return_value=True), \
              mock.patch.object(tsl, "_ensure_dfiq_data"), \
              mock.patch("builtins.open", mock.mock_open(read_data="")), \
              mock.patch.object(tsl.os.path, "exists", return_value=True), \
              mock.patch.object(tsl.shutil, "copy2", create=True), \
-             mock.patch.object(tsl.subprocess, "run", side_effect=_fake_run), \
+             mock.patch.object(tsl.subprocess, "run", side_effect=run), \
              mock.patch.object(tsl.time, "sleep"), \
              mock.patch("urllib.request.urlopen", side_effect=OSError("refused")):
             tsl._settings_save_lock.acquire()
@@ -147,6 +147,22 @@ class TimesketchSave(unittest.TestCase):
         self.assertIn("not reachable", final.kwargs["error"])
         self.assertFalse(tsl._settings_save_lock.locked(),
                          "worker must release the lock")
+
+    def test_a_switched_off_timesketch_is_not_started(self):
+        def restarts(states):
+            calls = []
+
+            def run(cmd, **k):
+                calls.append(cmd)
+                if cmd[:2] == ["docker", "inspect"] and len(cmd) > 5:
+                    return _Proc("\n".join(states))
+                return _fake_run(cmd, **k)
+            self._worker(run)
+            return sum(c[:2] == ["docker", "restart"] for c in calls), WS.update_run_status.call_args.args[1]
+        self.assertEqual((0, "completed"), restarts(["exited"] * 4))
+        self.assertFalse(tsl._settings_save_lock.locked())
+        for states in (["running"] * 4, ["exited"] * 3 + ["running"], ["restarting"] * 4, []):
+            self.assertEqual(4, restarts(states)[0], states)
 
     def test_second_save_while_running_is_409(self):
         REQ.body = {"llm_mode": "ollama"}

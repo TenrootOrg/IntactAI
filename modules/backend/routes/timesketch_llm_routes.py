@@ -414,6 +414,19 @@ def _run_timesketch_settings_workflow(run_id, config_data):
                       'intact_timesketch_web_legacy', 'intact_timesketch_web_v3']
         update_run_status(run_id, "running", progress=40)
 
+        # `docker restart` STARTS a stopped container. With Timesketch switched off,
+        # a new shared key started these four without their database: they crashed and
+        # came back every few seconds, loading the whole box (2026-12-24). They read
+        # the file when they start, so off needs nothing more. A crashing container is
+        # "restarting", not "exited", and is still restarted.
+        states = subprocess.run(['docker', 'inspect', '--format', '{{.State.Status}}'] + containers,
+                                capture_output=True, text=True, timeout=30).stdout.split()
+        if states and all(s in ('exited', 'created') for s in states):
+            add_log_to_run(run_id, "Timesketch is switched off: settings saved, nothing started. "
+                                   "It uses them the next time it starts.", "success")
+            update_run_status(run_id, "completed", progress=100)
+            return
+
         # All four at once: each reads timesketch.conf only when it starts, none
         # depends on another restarting first, and one after another kept
         # Timesketch down four times as long (2026-11-17).
