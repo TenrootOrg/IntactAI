@@ -443,7 +443,7 @@ document.addEventListener('alpine:init', () => {
         },
         decisionLabel() {
             const p = this.config.agentic.decision_model.provider;
-            return ((this.decisionCatalog.providers || {})[p] || {}).label || p;
+            return ((this.decisionCatalog.providers || {})[p] || {}).label || (p === 'openrouter' ? 'OpenRouter' : p);
         },
         // Picking another provider: its own model and key. The old provider's key never
         // stays in the box; OpenRouter's is the box's one shared key, so that one is shown.
@@ -460,7 +460,10 @@ document.addEventListener('alpine:init', () => {
         decisionKeyStatus() {
             const d = this.config.agentic.decision_model, label = this.decisionLabel();
             const key = d.api_key || '', masked = key.startsWith('••••');
-            const saved = (this.decisionCatalog.saved_keys || {})[d.provider] || '';
+            const keys = this.decisionCatalog.saved_keys;
+            // OpenRouter's box holds the saved key itself, masked.
+            const saved = (keys || {})[d.provider] || (d.provider === 'openrouter' && masked ? key : '');
+            if (!keys && !key) return { ok: true, text: '' };      // not loaded yet: say nothing, not "no key"
             if (d.provider === 'openrouter' && key && !masked)
                 return { ok: true, text: 'Save makes this the OpenRouter key of the whole system.' };
             if (d.provider !== 'openrouter' && key)
@@ -494,7 +497,7 @@ document.addEventListener('alpine:init', () => {
             if (d.mode !== 'online') return d.url ? '' : 'Offline mode needs the URL of a decision-model server on your network.';
             if (d.provider === 'azure-openai' && !(d.azure_endpoint || a.online_llm.azure_endpoint)) return 'Needs the https:// endpoint of your Azure OpenAI resource.';
             if (d.provider === 'azure-openai' && !d.model) return 'Needs the name of your GPT-6 Luna deployment in Azure.';
-            return d.api_key || shared(d.provider) || (this.decisionCatalog.saved_keys || {})[d.provider]
+            return d.api_key || shared(d.provider) || !this.decisionCatalog.saved_keys || this.decisionCatalog.saved_keys[d.provider]
                 ? '' : `No ${this.decisionLabel()} API key is saved. Enter one here.`;
         },
 
@@ -516,7 +519,13 @@ document.addEventListener('alpine:init', () => {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ agentic: this.config.agentic }),
                 });
-                this.decisionTestResult = await r.json();
+                const d = await r.json();
+                // OpenRouter's own words are an 80-character link; they stay as the tooltip.
+                if (/key limit exceeded/i.test(d.error || '')) {
+                    d.detail = d.error;
+                    d.error = 'Your OpenRouter key has reached its spending limit. Raise the limit at openrouter.ai, or use another key.';
+                }
+                this.decisionTestResult = d;
             } catch (e) {
                 this.decisionTestResult = { success: false, error: e.message };
             }

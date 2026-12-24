@@ -2117,9 +2117,9 @@
 
                         <div class="mt-4 pt-4 border-t border-gray-700 flex justify-end items-center">
                             <!-- Like the AI model's: the result beside the button, the button with the others. -->
-                            <span class="text-sm mr-3">
+                            <span class="text-sm mr-3 min-w-0 break-words">
                                 <template x-if="$store.settings.decisionTestResult">
-                                    <span :class="$store.settings.decisionTestResult.success ? 'text-green-400' : 'text-red-400'"
+                                    <span :title="$store.settings.decisionTestResult.detail || ''" :class="$store.settings.decisionTestResult.success ? 'text-green-400' : 'text-red-400'"
                                           x-text="$store.settings.decisionTestResult.success
                                             ? ('OK — ' + $store.settings.decisionTestResult.model + ' answered in ' + $store.settings.decisionTestResult.elapsed_ms + ' ms')
                                             : (($store.settings.decisionTestResult.saved ? 'Saved, but the test request failed: ' : 'Failed: ')
@@ -2127,16 +2127,16 @@
                                 </template>
                             </span>
                             <button type="button" @click="$store.settings.testDecisionModel()" :disabled="$store.settings.decisionTesting"
-                                    class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
+                                    class="shrink-0 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
                                     title="Asks the decision model one made-up question (no case data) and shows how long it took to answer.">
                                 <span x-text="$store.settings.decisionTesting ? 'Testing…' : 'Test connection'"></span>
                             </button>
                             <button x-show="$store.settings.config.agentic.decision_model.mode === 'online' && $store.settings.config.agentic.decision_model.provider === 'openrouter'" @click="$store.settings.updateDecisionCatalog()" :disabled="$store.settings.updatingDecisionCatalog"
-                                    class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
+                                    class="shrink-0 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
                                     title="Brings the list of decision models OpenRouter serves now. It costs nothing and tests nothing: Save tests the model you picked.">
                                 <span x-text="$store.settings.updatingDecisionCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
-                            <button @click="$store.settings.saveDecisionModel()" :disabled="$store.settings.saving || $store.settings.decisionTesting" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
+                            <button @click="$store.settings.saveDecisionModel()" :disabled="$store.settings.saving || $store.settings.decisionTesting" class="shrink-0 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
                                     title="Saves, then makes one small test call to the decision model (when it is on) and shows why if it does not answer">
                                 <span x-text="$store.settings.decisionTesting ? 'Testing…' : ($store.settings.saving ? 'Saving...' : ($store.settings.config.agentic.decision_model.enabled ? 'Save (makes a test call)' : 'Save Decision Model Settings'))"></span>
                             </button>

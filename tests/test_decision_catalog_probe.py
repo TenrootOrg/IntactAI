@@ -36,6 +36,9 @@ out.back = pick('openai');
 d.api_key = ''; out.saved = store.decisionKeyStatus().text;
 store.decisionCatalog.saved_keys = {};
 out.openrouter_none = pick('openrouter');
+d.provider = 'openrouter'; d.api_key = '••••••••or99'; store.decisionCatalog = { providers: {}, models: [] };
+out.loading = [store.decisionKeyStatus().text];
+d.api_key = ''; out.loading.push(store.decisionKeyStatus().text, store.decisionWhyInactive());
 console.log(JSON.stringify(out));
 """
 
@@ -61,6 +64,8 @@ class Page(unittest.TestCase):
         # An empty OpenRouter box means "remove the shared key" to the server: one that is
         # empty only because the provider was switched must not be sent.
         self.assertFalse(out["openrouter_none"][3])
+        # Before the server's answer arrives the page must not say "no key" (2026-12-24).
+        self.assertEqual(["Using your saved OpenRouter key (ends in or99).", "", ""], out["loading"])
 
 
 if __name__ == "__main__":
