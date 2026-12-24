@@ -269,7 +269,8 @@ class Page(unittest.TestCase):
                  for c in ("EV_LOGTYPES", "EV_VIA", "EV_SOURCES", "EV_NOTES", "EV_VELO", "DT_KINDS")] + \
                 [re.search(r"function %s\(.*?\n\}" % n, src, re.S).group(0)
                  for n in ("_evFields", "_evThumb", "_evItem", "renderEvidence", "renderData", "_dtFactsHtml",
-                           "_evHostList", "_evPickers", "_evLog", "_evFollow", "_dtWindow", "_dtUpHtml", "_isVeloZip", "_evBigWarning")] + \
+                           "_evHostList", "_evPickers", "_evLog", "_evFollow", "_dtWindow", "_dtUpHtml", "_isVeloZip", "_evBigWarning",
+                           "_evNotRead", "_byReason")] + \
                 [re.search(r"function %s\(.*?\}\n" % n, src).group(0) for n in ("_evSize", "_evSrc", "_evList", "_evOnly",
                                                                                   "_dataList", "_evLinks")]
         js = ("const esc=s=>String(s); const window={}; let OUT=''; const $=()=>({set innerHTML(v){OUT=v}});"

@@ -72,6 +72,25 @@ class SysmonStates(unittest.TestCase):
         row["EventID"] = 1                                    # same text on a process event: not this rule
         self.assertEqual([], fires(SYSMON_ERROR, row))
 
+    def test_a_key_created_is_not_a_key_deleted(self):
+        def cats(what):
+            return {c for _, c, _ in S.profiles(S.Event({
+                "EventID": 12, "Channel": "Microsoft-Windows-Sysmon/Operational", "EventType": what,
+                "TargetObject": "HKU\\S-1\\Explorer\\RunMRU"})) if c}
+        self.assertNotIn("registry_delete", cats("CreateKey"))
+        self.assertIn("registry_delete", cats("DeleteKey"))
+        self.assertIn("registry_delete", cats(""))               # an export without the field: both
+
+    def test_a_row_does_not_get_the_answer_of_the_row_before(self):
+        rule = S.compile_rule({"title": "Keychain", "id": "k", "level": "medium",
+                               "logsource": {"product": "macos", "category": "process_creation"},
+                               "detection": {"s": {"CommandLine|contains": "dump-keychain"}, "condition": "s"}})
+        cache = {}
+        hits = [len(S.evaluate({"name": n, "columns.path": "/usr/bin/security", "columns.cmdline": "security dump-keychain",
+                                "CommandLine": "security dump-keychain"}, [rule], cache))
+                for n in ("bpf_process_events", "es_process_events", "other")]
+        self.assertEqual([0, 1, 0], hits)
+
     def test_the_new_channels_map_to_their_services(self):
         for chan, svc in (("Microsoft-Windows-DNS-Server/Analytical", "dns-server-analytic"),
                           ("Microsoft-Windows-SmbClient/Connectivity", "smbclient-connectivity"),

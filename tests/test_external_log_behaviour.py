@@ -128,6 +128,19 @@ class Network(unittest.TestCase):
         self.assertEqual(1, sum(1 for t, _ in got if t == "Repeated failed connections to an outside host"),
                          "the flood target is not also a retry")
 
+    def test_a_storm_of_refused_machine_starts(self):
+        def call(i, region="us-east-1", err="Client.RequestLimitExceeded", **who):
+            return {"eventTime": f"2026-10-01T10:{i // 60:02d}:{i % 60:02d}Z", "eventSource": "ec2.amazonaws.com",
+                    "eventName": "RunInstances", "awsRegion": region, "sourceIPAddress": ATK, "errorCode": err,
+                    "userIdentity": {"type": "IAMUser", "userName": "backup", **who}}
+        title = "Mass start of cloud machines, mostly refused"
+        regions = ("us-east-1", "eu-west-1", "ap-south-1")
+        self.assertEqual([(title, "high")], found(jl([call(i, regions[i % 3]) for i in range(80)])),
+                         "and it is no brute force: a refused call is no failed sign-in")
+        self.assertEqual([(title, "medium")], found(jl([call(i) for i in range(80)])))
+        self.assertEqual([], found(jl([call(i, err=None) for i in range(80)])))                 # a big deployment
+        self.assertEqual([], found(jl([call(i, invokedBy="autoscaling.amazonaws.com") for i in range(80)])))
+
     def test_busy_but_answered_traffic_stays_quiet(self):
         evs = [{"ts": BASE + i * 5, "id.orig_h": "10.0.0.9", "id.resp_h": "151.101.1.140", "id.orig_p": 40000 + i,
                 "id.resp_p": 443, "proto": "tcp", "conn_state": "SF"} for i in range(400)]

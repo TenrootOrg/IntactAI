@@ -22,7 +22,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
 
 import _optional_deps  # noqa: F401,E402
 from unittest import mock  # noqa: E402
-from services.fusion import store, schema  # noqa: E402
+from services.fusion import render, schema, store  # noqa: E402
 
 WIN = {"start": "2026-06-14T00:00:00", "end": "2026-06-21T00:00:00"}
 INSIDE, BEFORE, AFTER = "2026-06-16T10:00:00Z", "2025-01-02T10:00:00Z", "2026-09-01T10:00:00Z"
@@ -341,6 +341,17 @@ class HostsInATimeframe(unittest.TestCase):
         self.assertNotIn("asset:b", v.entities)
         self.assertIn("asset:a", v.entities, "the host the window's evidence ran on stays")
         self.assertEqual(1, store._counts_from_graph(v)["hosts"], "and the header agrees")
+
+    def test_an_external_log_file_is_no_host(self):
+        g = _g()
+        f = "asset:log_source:r1"
+        g.upsert(schema.Entity(id=f, type="asset", label="Firewall log: a.csv"))
+        g.entities["ev:in"].attrs["_assets"] = ["asset:a", f]
+        self.assertEqual(1, store._counts_from_graph(g)["hosts"])
+        self.assertEqual(1, store._counts_from_graph_dict(g.to_dict())["hosts"])
+        a = g.by_type("asset")
+        self.assertEqual("1 of 1 host(s) and 1 external log file(s)", render._scope_count(a, a))
+        self.assertEqual("1 external log file(s)", render._scope_count([g.entities[f]]))
 
     def test_a_host_excluded_in_configuration_cannot_leak_back(self):
         """A surviving entity's _assets may still name an excluded host."""

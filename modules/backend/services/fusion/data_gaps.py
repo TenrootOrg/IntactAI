@@ -140,7 +140,7 @@ _HAVE = {"proxy": ({"proxy"}, r"proxy|web gateway|\bswg\b|casb"),
          "vpn": (set(), r"\bvpn\b|remote.?access"),
          "idp": ({"idp"}, r"sign.?ins?\b|entra|okta|active directory|identity|\bidp\b"),
          "mail": (set(), r"mail|smtp|message.?trace|mailbox"),
-         "cloud": (set(), r"cloudtrail|unified audit|cloud audit|activity log"),
+         "cloud": ({"cloud"}, r"cloudtrail|unified audit|cloud audit|activity log"),
          "edr": ({"edr"}, r"\bedr\b"),
          "backup": (set(), r"backup")}
 # which indicator kinds each request names

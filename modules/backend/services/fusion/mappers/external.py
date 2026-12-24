@@ -120,7 +120,7 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
         except Exception as e:                             # noqa: BLE001 -- one bad row, not the file
             map_skip(f"{art} rows", e)
 
-    ents = [Entity(id=anchor, type="asset", label=f"{dt} log: {label}",
+    ents = [Entity(id=anchor, type="asset", label=f"{dt}{'' if dt.endswith(' log') else ' log'}: {label}",
                    attrs={"kind": "log_source", "data_type": data_type, "_assets": [anchor]},
                    sources=[MODULE], evidence=[EvidenceRef(MODULE, run_id, "asset")])]
     for eid, (etype, lab, attrs, first, last, cnt, locs) in agg.items():

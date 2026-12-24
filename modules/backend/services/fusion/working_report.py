@@ -101,6 +101,9 @@ def build(case_id, d, g, stories, call=None) -> dict:
     d = d or {}
     findings = {f.id: f for f in g.findings}
     hosts = {e.id: render._host_label(g, e.id) for e in g.entities.values() if e.type == "asset"}
+    # A file that the analyst added is no computer: "Is signins.xlsx compromised?" has no answer.
+    log_files = {lab for i, lab in hosts.items() if i.startswith(store.LOG_SOURCE)}
+    hosts = {i: lab for i, lab in hosts.items() if not i.startswith(store.LOG_SOURCE)}
     raw_status = store.host_statuses(d)
     status = {hosts.get(a, a): s for a, s in raw_status.items()}
     verdicts = render.analyst_verdicts(d.get("dispositions"), d.get("timeline_validations"), g)
@@ -145,8 +148,10 @@ def build(case_id, d, g, stories, call=None) -> dict:
         for i, x in enumerate(steps, 1):
             for fid in x.pop("fids")[:EVIDENCE_PER_STEP]:
                 evidence.append(_evidence_row(i, g, findings[fid], verdicts.get(fid)))
+        on = list(dict.fromkeys(h for h in st.get("hosts") or [] if not str(h).startswith("+")))
         story_facts.append({"n": st.get("n"), "strength": st.get("strength"), "start": _day(st.get("start")),
-                            "end": _day(st.get("end")), "hosts": [h for h in st.get("hosts") or [] if not str(h).startswith("+")],
+                            "end": _day(st.get("end")), "hosts": [h for h in on if h not in log_files],
+                            "log_files": [h for h in on if h in log_files],
                             "accounts": sorted({_acct(a) for x in st.get("steps") or [] for a in x.get("accounts") or []}),
                             "steps": steps, "more_steps": max(len(st.get("steps") or []) - STORY_STEPS, 0),
                             "initial_access": "CONFIRMED" if got_in else (
@@ -336,11 +341,13 @@ def _where_text(facts) -> str:
         return "No attack story links the detections yet."
     a = sts[0]
     W = str(a["strength"] or "possible").capitalize()
-    out = [f"{W} an intrusion on {len(a['hosts'])} computer(s)" + (f" using {len(a['accounts'])} account(s)" if a["accounts"] else "")
+    files = a.get("log_files") or []
+    where = f"on {len(a['hosts'])} computer(s)" if a["hosts"] or not files else f"in {len(files)} external log file(s)"
+    out = [f"{W} an intrusion {where}" + (f" using {len(a['accounts'])} account(s)" if a["accounts"] else "")
            + f", {a['start']} – {a['end']}."]
     for s in sts[1:]:
         span = s["start"] if s["start"] == s["end"] else f"{s['start']} – {s['end']}"
-        out.append(f"A separate {s['strength']} story on {', '.join(s['hosts'][:4])} ({span}).")
+        out.append(f"A separate {s['strength']} story on {', '.join((s['hosts'] or s.get('log_files') or [])[:4])} ({span}).")
     conf = sum(1 for s in sts for x in s["steps"] if x["sure"] == "CONFIRMED")
     marked = facts["marked_hosts"]
     out.append(("Nothing has been confirmed yet." if not conf and not marked else
@@ -367,7 +374,8 @@ def _story_md(facts) -> str:
     for s in facts["stories"]:
         span = s["start"] if s["start"] == s["end"] else f"{s['start']} – {s['end']}"
         lines += [f"### Story {s['n']} · {s['strength']} · {span}", "",
-                  f"Computers: {', '.join(s['hosts'][:12]) or '—'}" + (f" · Accounts: {', '.join(s['accounts'][:8])}" if s["accounts"] else ""), "",
+                  f"Computers: {', '.join(s['hosts'][:12]) or '—'}"
+                  + (f" · External log files: {', '.join(s['log_files'][:8])}" if s.get("log_files") else "") + (f" · Accounts: {', '.join(s['accounts'][:8])}" if s["accounts"] else ""), "",
                   f"How it started: {s['initial_access'].replace(' -- ', ' — ')}.", ""]
         lines += ([s["text"], ""] if s.get("text") else _steps_md(s) + [""])
         if s["more_steps"]:

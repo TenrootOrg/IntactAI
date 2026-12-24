@@ -6,14 +6,18 @@ const html=fs.readFileSync(root+'cases.html','utf8');
 const dom=new JSDOM(html,{url:'https://example.test/cases.html?view=analysis',pretendToBeVisual:true,runScripts:'outside-only'});
 const w=dom.window, $=s=>w.document.querySelector(s);
 const until=async(f,what)=>{ for(let i=0;i<200;i++){ if(f()) return; await new Promise(r=>setTimeout(r,5)); } assert.fail('timed out: '+what); };
-const posts=[], ups=[], stored=[]; let live=0, most=0, asked=0;
+const identified=[], posts=[], ups=[], stored=[]; let live=0, most=0, asked=0;
 w.HTMLElement.prototype.scrollIntoView=()=>{};
 w.confirm=()=>{ asked++; return true; };
 w.TextDecoder=TextDecoder;                                       // jsdom has none
 w.ActiveCase={get:()=>'a'};
 w.fetch=async(url,opt={})=>{
   let data={};
-  if(opt.method==='POST' && url.endsWith('/files')){
+  if(url.endsWith('/files/identify')){
+    const names=JSON.parse(opt.body.get('files')).map(f=>f.name); identified.push(...names);
+    data={files:names.map(n=>n.endsWith('.cap')?{kind:'skip',type:'network capture',why:'network capture: Intact does not read captures'}
+      :n.endsWith('.txt')?{kind:'skip',type:'text',why:'text or settings, not a log'}:{kind:n.endsWith('.zip')?'velociraptor':'log',type:'log'})};
+  } else if(opt.method==='POST' && url.endsWith('/files')){
     most=Math.max(most,++live); await new Promise(r=>setTimeout(r,10)); live--;
     const f=Object.fromEntries(opt.body.entries()); posts.push([url,f]);
     const name=f.file?f.file.name:f.file_name;
@@ -29,7 +33,7 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   "\nwindow.setCase=(id,model)=>{if(!$('#tabc'))document.body.insertAdjacentHTML('beforeend','<div id=tabc></div>');curInfo={case_id:id,name:'Sample',counts:{},case_files:[],model_window:{model}};sel=id;tab='data';renderData(curInfo);};"+
   "window.openForm=()=>{window._dtAdd=true;renderData(curInfo);};window.onToast=f=>{toast=f;};");
 const file=(name,body='a,b\n1,2\n',size)=>{ const f=new w.File([body],name); if(size) Object.defineProperty(f,'size',{value:size});
-  f.slice=()=>({arrayBuffer:async()=>new TextEncoder().encode(body).buffer}); return f; };
+  const real=f.slice.bind(f); f.slice=(a,b)=>Object.assign(real(a,b),{arrayBuffer:async()=>new TextEncoder().encode(body).buffer}); return f; };
 const pick=(files,desc='export from the customer')=>{
   w.openForm();
   Object.defineProperty($('#dtn-file'),'files',{value:files,configurable:true}); w.dtPicked(); $('#dtn-desc').value=desc; };
@@ -72,8 +76,23 @@ const reset=()=>{ posts.length=ups.length=stored.length=0; most=asked=0; };
   w.evSubmit('dtn',''); await new Promise(r=>setTimeout(r,20)); assert.equal(posts.length,0);
   $('#dtn-name').value='Firewall'; w.evSubmit('dtn',''); await until(()=>posts.length===1,'the single file');
   assert.equal(posts[0][1].name,'Firewall');
-  let said=''; w.onToast(m=>{said=m;});
-  w.dtDrop({preventDefault(){},dataTransfer:{items:[{webkitGetAsEntry:()=>({isDirectory:true})}],files:[file('dir')]}});
-  assert.ok(said.includes('folder'));
+  // a dropped folder: every subfolder is read, 100 entries at a time; the server says what
+  // each file is, and only what a reader knows is sent, named after its path
+  reset(); w.openForm(); let said=''; w.onToast(m=>{said=m;});
+  const leaf=(path,f)=>({isDirectory:false,fullPath:'/'+path,file:ok=>ok(f)});
+  const dir=(path,parts)=>({isDirectory:true,fullPath:'/'+path,createReader:()=>({readEntries:ok=>ok(parts.shift()||[])})});
+  const tree=()=>[{webkitGetAsEntry:()=>dir('case',[[leaf('case/a.csv',file('a.csv')),dir('case/sub',[[leaf('case/sub/a.csv',file('a.csv'))],[leaf('case/sub/x.cap',file('x.cap')),leaf('case/sub/h.zip',file('h.zip'))]])],[leaf('case/n.txt',file('n.txt'))]])}];
+  w.dtDrop({preventDefault(){},dataTransfer:{items:tree(),files:[]}});
+  await until(()=>w._dtDir&&!w._dtDir.busy,'the folder is examined');
+  assert.deepEqual(identified,['case/a.csv','case/n.txt','case/sub/a.csv','case/sub/x.cap','case/sub/h.zip']);
+  assert.ok($('#dtn-picked').textContent.includes('3 of 5 files')); assert.ok($('#dtn-picked').textContent.includes('network capture'));
+  w.evSubmit('dtn',''); assert.equal(posts.length,0,'a description is necessary'); assert.ok(said.includes('description'));
+  $('#dtn-desc').value='the customer folder'; w.evSubmit('dtn',''); await until(()=>w._dtQ===null&&posts.length===2,'the folder is sent');
+  assert.equal(asked,1); assert.deepEqual(posts.map(([,f])=>f.name),['case/a.csv','case/sub/a.csv']);
+  assert.deepEqual(ups.map(u=>[u[0],u[2].ext_name]),[['velociraptor','case/sub/h.zip']]);
+  assert.ok($('#dt-upload').textContent.includes('Not added: 2 file(s)'));
+  // too many files: nothing is sent
+  reset(); w._dtSkip=null; w.openForm(); await w.dtFolder(Array.from({length:501},(_,i)=>[file('f'+i+'.csv'),'big/f'+i+'.csv']));
+  $('#dtn-desc').value='x'; w.evSubmit('dtn',''); assert.ok(said.includes('501')); assert.equal(posts.length,0);
   console.log('many files: ok'); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

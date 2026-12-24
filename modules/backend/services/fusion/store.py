@@ -3575,7 +3575,7 @@ def _counts_from_graph_dict(fg) -> dict:
         lo, hi = keys.to_utc_dt(ts[0]), keys.to_utc_dt(ts[-1])
         if lo and hi:
             span_days = (hi - lo).days
-    return {"hosts": sum(1 for e in ents.values() if (e or {}).get("type") == "asset"),
+    return {"hosts": sum(1 for i, e in ents.items() if (e or {}).get("type") == "asset" and not i.startswith(LOG_SOURCE)),
             "entities": len(ents),
             "links": len(fg.get("relationships") or []),
             # Active findings only, the set the Risk tab counts: a False Positive /
@@ -4808,7 +4808,9 @@ def delete_scope(case_id, scope_id) -> dict:
 # 4: profile folders in paths name users too (120 -> 127).
 # 5: a name matches an account only on the machine where it was named.
 # 6: findings count active rows only, not False Positive / Known ones (E-032).
-_COUNTS_RULE = 6
+# 7: an external log file is no host: 22 added files read as "14 hosts", with 2 machines in them.
+_COUNTS_RULE = 7
+LOG_SOURCE = "asset:log_source:"
 
 
 def _active_hosts(g) -> int:
@@ -4823,7 +4825,7 @@ def _active_hosts(g) -> int:
     in through a surviving entity's stale `_assets` list.
     """
     from .correlate import _STRUCTURAL_TYPES
-    present = {e.id for e in g.entities.values() if e.type == "asset"}
+    present = {e.id for e in g.entities.values() if e.type == "asset" and not e.id.startswith(LOG_SOURCE)}
     hosts = set()
     for e in g.entities.values():
         if e.type in _STRUCTURAL_TYPES:

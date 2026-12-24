@@ -18,6 +18,16 @@ from .correlate import (in_window, finding_in_window, _assets_of, _host_label, _
                         _wm_new_activity)
 
 
+def _scope_count(assets, affected=None) -> str:
+    """"2 of 3 host(s) and 4 external log file(s)": a file that the analyst added is no host."""
+    def machines(xs):
+        return sum(not a.id.startswith("asset:log_source:") for a in xs)
+    n = machines(assets)
+    files = len(assets) - n
+    said = [f"{f'{machines(affected)} of ' if affected is not None else ''}{n} host(s)"] if n or not files else []
+    return " and ".join(said + ([f"{files} external log file(s)"] if files else []))
+
+
 def fmt_ts(v) -> str:
     """One display format for every timestamp: 'YYYY-MM-DDTHH:MM:SSZ' (second
     precision, trailing Z). Strips fractional/nanosecond tails so the timeline
@@ -3143,7 +3153,7 @@ def _exec_summary(graph, assets, findings, *, initial_access=None, window=None) 
     calm = _CALM.get() or verdict["level"] != "corroborated"
     bits.append(
         f"{'This review covered activity' if calm else 'This investigation correlated suspicious activity'} across "
-        f"**{len(affected) or len(assets)} of {len(assets)} host(s)** and surfaced "
+        f"**{_scope_count(assets, affected or assets)}** and surfaced "
         f"**{len(dets)} distinct detection(s)** ({len(crit)} critical, {len(high)} high"
         f"{', across ' + str(len(findings)) + ' Timeline rows' if len(findings) != len(dets) else ''})"
         + ('. ' if calm else ', ')
@@ -3226,7 +3236,7 @@ def narrative_md(graph, *, window=None, min_severity="informational",
     out: list[str] = [f"# Incident Case Report — {case_name}\n"]
     # "unknown" read as a claim that nothing showed the way in (Szechuan had an RDP logon
     # from a public address); the automatic estimate just did not pick one.
-    out.append(f"_Scope: {len(assets)} host(s) · window {win} · initial access ≈ "
+    out.append(f"_Scope: {_scope_count(assets)} · window {win} · initial access ≈ "
                f"{('`' + str(initial_access) + '`') if initial_access else 'not estimated automatically'} · severity ≥ {min_severity} · "
                f"{len(findings)} findings_\n")
     if _CALM.get():
@@ -3582,7 +3592,7 @@ def _situation_md(graph, assets, findings, *, window=None, min_severity="informa
     clean = [lbl for lbl, _, _ in _AREAS
              if not groups[lbl] and _AREA_NEEDS.get(lbl, "event logs") in kinds]
     out = ["## Current situation\n", status + (" " + "; ".join(notes) + "." if notes else "") + "\n",
-           f"**What was checked:** {len(assets)} host(s)"
+           f"**What was checked:** {_scope_count(assets)}"
            + (f"; {', '.join(kinds)}" if kinds else "") + span + ".\n"]
     if clean:
         out.append("**Nothing stood out in:** " + "; ".join(l[:1].lower() + l[1:] for l in clean) + ".\n")

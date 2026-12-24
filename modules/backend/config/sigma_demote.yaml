@@ -14,3 +14,4 @@ c977cb50-3dff-4a9f-b873-9290f56132f1: "AppX Located in Uncommon Directory Added 
 # match a routine activity outright -- Entra's own "Core Directory" writes it all day:
 1b45b0d1-773f-4f23-aedc-814b759563b1: "Application AppID Uri Configuration Changes -- every Update service principal / Update application (Elastic's sample tenant)"
 46530378-f9db-4af9-a9e5-889c177d3881: "Azure Device or Configuration Modified or Deleted -- every Update device (Elastic's sample tenant)"
+d29ada0f-af45-4f27-8f32-f7b77c3dbc4e: "HackTool - SysmonEnte Execution -- 13 benign hits (AD Web Services reads the Sysmon process on a healthy DC, 2026-12-24)"

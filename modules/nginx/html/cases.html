@@ -804,6 +804,7 @@ function openCase(id){
   // than anything remembered.
   let shown='';
   if(!(curInfo && curInfo.case_id===id)){
+    window._dtDir=window._dtSkip=null;                  // a folder selected for the other case
     const v=rememberedView(id);
     // SNAPSHOT BEFORE SHOWING IT. showCase MUTATES `info` — it folds the report
     // meta (customer/tlp/logo/master-prompt/altitude) onto it — so taking the
@@ -1550,8 +1551,8 @@ function patchReportStatus(info){
 // LOG DATA (a SIEM / firewall / EDR / IdP / proxy export) is the exception to "the
 // model never gets it": it is parsed into the case and fused like a collection
 // (services/fusion/external_logs.py); its "Use in analysis" switch takes it in or out.
-const EV_LOGTYPES=[['siem','SIEM export'],['firewall','Firewall'],['edr','EDR alerts'],['idp','Identity provider (Okta, Entra…)'],['proxy','Proxy / DNS'],['other','Other logs']];
-const EV_VIA={parser:'read by the parser',llm:"read by the case's model (each value checked against its line)",indicators:'kept as lines with an IP, account, hash or domain','velociraptor-hunt':'a Velociraptor hunt download, read host by host like the hunt'};
+const EV_LOGTYPES=[['siem','SIEM export'],['firewall','Firewall'],['edr','EDR alerts'],['idp','Identity provider (Okta, Entra…)'],['proxy','Proxy / DNS'],['cloud','Cloud audit log'],['windows','Windows event log'],['network','Network capture'],['forensic','Files from a machine'],['document','Document'],['other','Other logs']];
+const EV_VIA={parser:'read by the parser',reader:'read by the reader for this file type',thor:'read as a THOR report',llm:"read by the case's model (each value checked against its line)",indicators:'kept as lines with an IP, account, hash or domain','velociraptor-hunt':'a Velociraptor hunt download, read host by host like the hunt'};
 const EV_SOURCES=[['timeline','Timeline'],['timesketch','TimeSketch'],['kibana','Kibana'],['iris','IRIS'],['velociraptor','Velociraptor'],['memory','Volatile Memory'],['other','Other']];
 function _evSize(n){ n=+n||0; return n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?Math.round(n/1024)+' KB':n+' B'; }
 function _evList(){ return Array.isArray(curInfo&&curInfo.case_files)?curInfo.case_files.filter(x=>x&&x.id&&x.name):[]; }
@@ -1618,13 +1619,18 @@ function _evLog(x){
     :L.status==='failed'?`<span style="color:var(--crit)">${velo?'import failed':'Intact could not read the file'}: ${esc(L.error||'')}</span>`
     :L.status==='completed'&&velo?`${(+L.rows||0).toLocaleString()} row(s) from ${(+L.artifact_count||0).toLocaleString()} artifact(s) · imported into Velociraptor and fused`
     :L.status==='completed'&&notes?`${L.facts?`<b>${(+L.facts).toLocaleString()} fact(s)</b> from `:''}${(+L.lines||0).toLocaleString()} line(s)${L.facts?` · <span class="elink" onclick="dtFacts('${esc(x.id)}')">${window._dtOpen===x.id?'hide':'show'} facts</span>`:" · no model configured: kept as searchable text"}`
-    :L.status==='completed'?`${(+L.rows||0).toLocaleString()} row(s)${L.alerts?` · <b>${(+L.alerts).toLocaleString()} alert(s)</b>`:''} · ${esc(EV_VIA[L.via]||L.via||'')}${L.first_ts?` · ${esc(String(L.first_ts).slice(0,16))} → ${esc(String(L.last_ts||'').slice(0,16))}`:''}${L.leftover_lines?` · <span title="Lines that do not fit the file's structure. The model read them, or Intact kept them as text">${(+L.leftover_lines).toLocaleString()} other line(s) kept</span>`:''}${L.row_errors?` · <span style="color:var(--warn,#d29922)" title="The reader could not read some values in these rows. Intact kept the rows as text with their indicators">${(+L.row_errors).toLocaleString()} unreadable row(s) kept as text</span>`:''}${L.description&&L.description.text?` · <span class="elink" onclick="dtDesc('${esc(x.id)}')">${window._ddOpen===x.id?'hide':'show'} model description</span>${L.description.truncated?` <span style="color:var(--warn,#d29922)" title="The file is larger than the model's context window">(read ${(+L.description.lines_described||0).toLocaleString()} of ${(+L.description.lines_total||0).toLocaleString()} lines)</span>`:''}`:''}`
+    :L.status==='completed'?`${(+L.rows||0).toLocaleString()} row(s)${L.alerts?` · <b>${(+L.alerts).toLocaleString()} alert(s)</b>`:''} · ${esc(EV_VIA[L.via]||L.via||'')}${L.first_ts?` · ${esc(String(L.first_ts).slice(0,16))} → ${esc(String(L.last_ts||'').slice(0,16))}`:''}${L.leftover_lines?` · <span title="Lines that do not fit the file's structure. The model read them, or Intact kept them as text">${(+L.leftover_lines).toLocaleString()} other line(s) kept</span>`:''}${L.row_errors?` · <span style="color:var(--warn,#d29922)" title="The reader could not read some values in these rows. Intact kept the rows as text with their indicators">${(+L.row_errors).toLocaleString()} unreadable row(s) kept as text</span>`:''}${L.inside?` · ${(+L.inside).toLocaleString()} file(s) inside`:''}${L.description&&L.description.text?` · <span class="elink" onclick="dtDesc('${esc(x.id)}')">${window._ddOpen===x.id?'hide':'show'} model description</span>${L.description.truncated?` <span style="color:var(--warn,#d29922)" title="The file is larger than the model's context window">(read ${(+L.description.lines_described||0).toLocaleString()} of ${(+L.description.lines_total||0).toLocaleString()} lines)</span>`:''}`:''}`
     :'<span style="color:var(--muted)">not parsed</span>';
   return `<div style="font-size:12px;margin:3px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
     <span style="border:1px solid var(--bd);border-radius:10px;padding:0 7px;font-size:11px" title="${notes?"What the customer said. Intact condenses it into facts for chat and the report. It is never a detection":"Log data. Intact parses it into the case and fuses it like a collection"}">${notes?'Incident notes':velo?'Velociraptor offline collection':'Log data · '+esc(t)}</span><span>${st}</span>
     <label style="margin-left:auto;font-size:12px" title="${notes?'Selected: chat and the report read its facts. Not selected: Intact keeps it, but does not use it.':'Selected: the next Refusion fuses it and chat can search it. Not selected: Intact keeps it, but does not use it.'}"><input type="checkbox" style="width:auto" ${x.ai?'checked':''} onchange="evUseInAnalysis('${esc(x.id)}',this.checked)"/> Use in analysis</label></div>
     ${notes&&window._dtOpen===x.id?`<div id="dt-facts-${esc(x.id)}" style="font-size:12px;margin:4px 0 2px">${window._dtFacts&&window._dtFacts.id===x.id?_dtFactsHtml(window._dtFacts.facts):'<span style="color:var(--muted)">Intact gets the facts…</span>'}</div>`:''}
-    ${!notes&&window._ddOpen===x.id&&L.description&&L.description.text?`<div style="font-size:12px;margin:4px 0 2px;white-space:pre-wrap;border-left:2px solid var(--bd);padding-left:8px" title="The model wrote this from the file. Chat and the report read it">${esc(L.description.text)}</div>`:''}`;
+    ${!notes&&window._ddOpen===x.id&&L.description&&L.description.text?`<div style="font-size:12px;margin:4px 0 2px;white-space:pre-wrap;border-left:2px solid var(--bd);padding-left:8px" title="The model wrote this from the file. Chat and the report read it">${esc(L.description.text)}</div>`:''}${_evNotRead(L)}`;
+}
+// The files in an archive that no reader could open, by reason.
+function _evNotRead(L){
+  const by={}; (L.not_read||[]).forEach(f=>{ (by[f.why]=by[f.why]||[]).push(f.file); });
+  return L.not_read_count?`<details style="font-size:12px;margin:2px 0"><summary style="cursor:pointer">Not read: ${(+L.not_read_count).toLocaleString()} file(s)</summary>${_byReason(by)}</details>`:'';
 }
 function evUseInAnalysis(id, on){
   fetch('/api/cases/'+encodeURIComponent(curInfo.case_id)+'/files/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({ai:!!on})})
@@ -1694,23 +1700,24 @@ function _dtWindow(info){
 function renderData(info){
   const L=_dataList(), notes=L.filter(x=>x.data_type===EV_NOTES), logs=L.filter(x=>x.data_type!==EV_NOTES);
   const o=(k,l)=>`<option value="${k}">${l}</option>`;
-  $('#tabc').innerHTML=`<p class="ent-cap"><b>Log data</b> is a SIEM, firewall, EDR, identity-provider or proxy export of any vendor and format. Only its detections go to the Timeline, but chat can search each row. After you add log data, run <b>Refusion</b>. You can also add a <b>Velociraptor collection</b> zip or a <b>Velociraptor hunt download</b> (Full, or Summary in JSON or CSV).
+  $('#tabc').innerHTML=`<p class="ent-cap"><b>Log data</b> is a file of any type: an export of a security product, an event log, an archive, a database, a network capture, a document. Only its detections go to the Timeline, but chat can search each row. After you add log data, run <b>Refusion</b>. You can also add a <b>Velociraptor collection</b> zip or a <b>Velociraptor hunt download</b> (Full, or Summary in JSON or CSV).
     <b>Incident notes</b> are the customer's own account: a chat, interview notes, an e-mail thread. The case's model condenses them into short facts. Chat and the report read these facts as <i>reported, not verified</i>, never as a detection.</p>
-    <div class="row" data-needs="write" style="gap:8px;margin:6px 0"><button ${window._dtQ?'disabled title="Intact still adds files"':''} onclick="window._dtAdd=!window._dtAdd;window._dtFail=null;renderData(curInfo)">${window._dtAdd?'Close':'+ Add external data'}</button>
+    <div class="row" data-needs="write" style="gap:8px;margin:6px 0"><button ${window._dtQ?'disabled title="Intact still adds files"':''} onclick="window._dtAdd=!window._dtAdd;window._dtFail=window._dtDir=window._dtSkip=null;renderData(curInfo)">${window._dtAdd?'Close':'+ Add external data'}</button>
       <span style="color:var(--muted);font-size:12px">${L.length} file(s) · any size. Keep the page open until the upload is complete</span></div>
     ${_dtWindow(info)}
     <div id="dt-upload">${_dtUpHtml()}</div>
     ${window._dtAdd?`<div class="cfgcol" style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;max-width:640px" ondragover="event.preventDefault()" ondrop="dtDrop(event)">
-      <label>Files <span style="color:var(--muted);font-weight:400">— one or more; you can also drag them here</span></label><input type="file" id="dtn-file" multiple onchange="dtPicked()"/><div id="dtn-picked" style="font-size:11px;color:var(--muted);max-height:90px;overflow:auto"></div>
+      <label>Files <span style="color:var(--muted);font-weight:400">— one or more; you can also drag files or folders here</span></label><div class="row" style="gap:8px"><input type="file" id="dtn-file" multiple onchange="dtPicked()" style="flex:1"/><button type="button" class="ghost" onclick="document.getElementById('dtn-dir').click()" title="Intact also examines all its subfolders.">Select a folder</button><input type="file" id="dtn-dir" webkitdirectory multiple style="display:none" onchange="dtFolder([...this.files].map(f=>[f,f.webkitRelativePath||f.name]));this.value=''"/></div><div id="dtn-picked" style="font-size:11px;color:var(--muted);max-height:220px;overflow:auto"></div>
       <div class="velo-org-slot" data-style="case" data-hint="Intact imports a Velociraptor offline collection into this org."></div>
-      <label>What is it</label><select id="dtn-dtype">${o('auto','Log data — any kind: detect it automatically')}${EV_LOGTYPES.map(([k,l])=>o(k,'Log data — '+l)).join('')}${o(EV_NOTES,"Incident notes — the customer's account (chat, interview notes, e-mails)")}</select>
-      <div class="cfghint">Intact reads log data in any format (CSV, JSON, CEF, syslog…); the type only gives a name to its findings. Intact imports a Velociraptor offline collection (.zip, any size) into Velociraptor. If it has a password, use Velociraptor → Offline collection → Import. Notes: text files (.txt, .md, .eml, a chat export).</div>
+      <label>What is it</label><select id="dtn-dtype" onchange="dtPicked()">${o('auto','Log data — any kind: detect it automatically')}${EV_LOGTYPES.map(([k,l])=>o(k,'Log data — '+l)).join('')}${o(EV_NOTES,"Incident notes — the customer's account (chat, interview notes, e-mails)")}</select>
+      <div class="cfghint">Intact finds the type of each file and opens archives. The type that you select only gives a name to the findings. Disk images and memory dumps have their own pages. Intact imports a Velociraptor offline collection (.zip, any size) into Velociraptor. If it has a password, use Velociraptor → Offline collection → Import. Notes: text files (.txt, .md, .eml, a chat export).</div>
       <label>Name <span style="color:var(--crit)">*</span> <span style="color:var(--muted);font-weight:400">— for more than one file, Intact uses each file name</span></label><input id="dtn-name" maxlength="200" placeholder="e.g. FortiGate export Oct 1–3 / Call with the customer's IT"/>
       <label>Description <span style="color:var(--crit)">*</span></label><textarea id="dtn-desc" maxlength="1000" style="min-height:44px" placeholder="where it came from and what it covers"></textarea>
       <div class="row" style="margin-top:6px"><button onclick="evSubmit('dtn','')">Add</button></div></div>`:''}
     ${logs.length?`<h4 style="margin:14px 0 2px;text-transform:none">Log data <span style="color:var(--muted);font-weight:400">· ${logs.length}</span></h4>`+logs.map(_evItem).join(''):''}
     ${notes.length?`<h4 style="margin:14px 0 2px;text-transform:none">Incident notes <span style="color:var(--muted);font-weight:400">· ${notes.length}</span></h4>`+notes.map(_evItem).join(''):''}
     ${L.length?'':'<div class="empty">No external data added yet.</div>'}`;
+  if(window._dtAdd&&window._dtDir) dtPicked();             // the folder is still selected: show it again
   _evFollow();
 }
 function renderEvidence(info){
@@ -1771,11 +1778,17 @@ function _evRefresh(fn){
 function evSubmit(pre, findingId){
   const v=k=>(document.getElementById(pre+'-'+k)||{}).value||'';
   if(pre==='dtn'){
-    const files=[...(document.getElementById('dtn-file')||{}).files||[]];
-    if(files.length>1){
+    const files=[...(document.getElementById('dtn-file')||{}).files||[]], dir=window._dtDir;
+    if(dir&&dir.busy){ toast('Intact examines the files in the folder. Wait until it is complete.'); return; }
+    const sent=dir?dir.files.filter(f=>_dtTakes(f,v('dtype'))):[];
+    if(dir&&!sent.length&&!files.length){ toast('Intact found no files to add in this folder.'); return; }
+    if(sent.length>DT_MAX){ toast(`This folder has ${sent.length.toLocaleString()} files to add. The maximum is ${DT_MAX}. Select a smaller folder.`, 6000); return; }
+    if(files.length+sent.length>1||sent.length){
       if(!v('desc').trim()){ toast('Enter a description.'); return; }
       if(window._dtUp||window._dtQ){ toast('The upload of a different file is in progress. Wait until it is complete.'); return; }
-      _dtAddMany(files, v('dtype'), v('desc').trim()); return;
+      if(sent.length && !confirm(`Add ${sent.length.toLocaleString()} file(s) (${_evSize(sent.reduce((n,f)=>n+f.size,0))}) from the folder to this case?`)) return;
+      window._dtSkip=dir?dir.files.filter(f=>!sent.includes(f)):null; window._dtDir=null;
+      _dtAddMany([...files,...sent], v('dtype'), v('desc').trim()); return;
     }
   }
   const fe=document.getElementById(pre+'-file'), file=(fe&&fe.files&&fe.files[0])||(pre==='evn'&&window._evPasted)||null;
@@ -1792,25 +1805,73 @@ function evSubmit(pre, findingId){
 // Several files chosen or dropped at once (ClickUp: "the system support upload only 1
 // file at a time"): each is added exactly as it would be alone, one after the other.
 function dtPicked(){
-  const files=[...$('#dtn-file').files], many=files.length>1, n=$('#dtn-name');
-  n.disabled=many;
-  $('#dtn-picked').innerHTML=many?`<b>${files.length} files</b> · `+files.map(f=>esc(f.name)).join(', '):'';
+  const files=[...$('#dtn-file').files], many=files.length>1, n=$('#dtn-name'), dir=window._dtDir;
+  n.disabled=many||!!dir&&(dir.busy||dir.files.some(f=>_dtTakes(f,$('#dtn-dtype').value)));
+  $('#dtn-picked').innerHTML=(many?`<b>${files.length} files</b> · `+files.map(f=>esc(f.name)).join(', '):'')+(dir?_dtDirHtml(dir):'');
 }
 function dtDrop(e){
   e.preventDefault();
-  // A folder arrives as one unreadable "file": say so instead of failing on it.
-  if([...e.dataTransfer.items||[]].some(i=>((i.webkitGetAsEntry&&i.webkitGetAsEntry())||{}).isDirectory)){
-    toast('You cannot add a folder. Open it and drag the files in it.', 6000); return; }
+  // Read before anything waits: the browser empties the list when this function returns.
+  const entries=[...e.dataTransfer.items||[]].map(i=>i.webkitGetAsEntry&&i.webkitGetAsEntry()).filter(Boolean);
+  if(entries.some(x=>x.isDirectory)){ _dtWalk(entries).then(dtFolder,err=>toast('Intact cannot read the folder: '+(err&&err.message||err), 6000)); return; }
   if(!e.dataTransfer.files.length) return;
   $('#dtn-file').files=e.dataTransfer.files; dtPicked();
+}
+// Every file below the dropped folders: [[File, "folder/sub/name"], …].
+async function _dtWalk(entries){
+  const out=[], todo=[...entries];
+  while(todo.length){
+    const x=todo.shift();
+    if(!x.isDirectory){ out.push([await new Promise((ok,no)=>x.file(ok,no)), x.fullPath.replace(/^\//,'')]); continue; }
+    const rd=x.createReader();
+    // One call gives 100 entries at most; an empty answer is the end.
+    for(let got;(got=await new Promise((ok,no)=>rd.readEntries(ok,no))).length;) todo.push(...got);
+  }
+  return out;
+}
+const DT_MAX=500;
+// The server says what each file is from its first bytes (services/fusion/file_types.py),
+// so only what a reader knows is sent.
+async function dtFolder(list){
+  if(!list.length){ toast('This folder has no files.'); return; }
+  const cid=curInfo.case_id, dir=window._dtDir={busy:true,done:0,files:list.map(([f,path])=>{ f._path=path; return f; })};
+  const draw=()=>{ if(window._dtDir===dir && $('#dtn-picked')) dtPicked(); };
+  draw();
+  try{
+    for(let i=0;i<dir.files.length;i+=40){
+      const part=dir.files.slice(i,i+40), fd=new FormData();
+      fd.append('files',JSON.stringify(part.map(f=>({name:f._path,size:f.size}))));
+      part.forEach((f,k)=>{ fd.append('head'+k,f.slice(0,65536)); if(/\.zip$/i.test(f.name)) fd.append('tail'+k,f.slice(Math.max(0,f.size-262144))); });
+      const got=(await fetch('/api/cases/'+encodeURIComponent(cid)+'/files/identify',{method:'POST',body:fd}).then(_evJson)).files;
+      part.forEach((f,k)=>{ f._is=got[k]; });
+      if(window._dtDir!==dir) return;                       // closed, or a different folder
+      dir.done=i+part.length; draw();
+    }
+    dir.busy=false; draw();
+  }catch(e){ if(window._dtDir===dir){ window._dtDir=null; if($('#dtn-picked')) dtPicked(); } toast('Intact cannot examine the folder: '+e.message, 6000); }
+}
+function _dtTakes(f, dtype){ return dtype===EV_NOTES?['text','log'].includes(f._is.type):f._is.kind!=='skip'; }
+function _dtDirHtml(dir){
+  if(dir.busy) return `<div>Intact examines the files: ${dir.done.toLocaleString()} of ${dir.files.length.toLocaleString()}</div>`;
+  const dt=$('#dtn-dtype').value, take=dir.files.filter(f=>_dtTakes(f,dt));
+  return `<div><b>${take.length.toLocaleString()} of ${dir.files.length.toLocaleString()} files</b> to add · ${_evSize(take.reduce((n,f)=>n+f.size,0))}</div>`+_dtSkipHtml(dir.files.filter(f=>!take.includes(f)));
+}
+// The files that stay out, by reason.
+function _dtSkipHtml(files){
+  const by={}; files.forEach(f=>{ const y=f._is.why||'not the selected type'; (by[y]=by[y]||[]).push(f._path); });
+  return files.length?`<details><summary style="cursor:pointer">Not added: ${files.length.toLocaleString()} file(s)</summary>${_byReason(by)}</details>`:'';
+}
+function _byReason(by){
+  return Object.entries(by).sort((a,b)=>b[1].length-a[1].length)
+    .map(([y,n])=>`<div title="${esc(n.slice(0,50).join('\n'))}"><b>${n.length.toLocaleString()}</b> · ${esc(y)} — ${esc(n.slice(0,3).join(', '))}${n.length>3?'…':''}</div>`).join('');
 }
 async function _dtAddMany(files, dtype, desc){
   const cid=curInfo.case_id, jobs=[], bad=[];
   window._dtQ={n:0,total:files.length}; window._dtAdd=false; window._dtFail=null; renderData(curInfo);
-  const note=(f,why)=>bad.push({name:f.name,why});
+  const note=(f,why)=>bad.push({name:f._path||f.name,why});
   // Every question first, so nothing waits for an answer half-way.
   for(const f of files){
-    const velo=dtype!==EV_NOTES && /\.zip$/i.test(f.name) && await _isVeloZip(f);
+    const velo=dtype!==EV_NOTES && (f._is?f._is.kind==='velociraptor':/\.zip$/i.test(f.name) && await _isVeloZip(f));
     if(!velo && f.size>EV_CHUNKED && (curInfo.model_window||{}).model && !confirm(_evBigWarning(f, dtype))) note(f,'you did not confirm the upload');
     else jobs.push({f,velo});
   }
@@ -1818,9 +1879,9 @@ async function _dtAddMany(files, dtype, desc){
   for(const {f,velo} of jobs){
     // The uploader sends to the case that is open: never put the rest in another one.
     if(!curInfo||curInfo.case_id!==cid){ note(f,'not sent: you opened a different case'); continue; }
-    window._dtQ.n++; window._dtQ.file=f.name; _dtDraw();
+    window._dtQ.n++; window._dtQ.file=f._path||f.name; _dtDraw();
     const why=await new Promise(done=>{
-      const name=f.name.slice(0,200);
+      const name=(f._path||f.name).slice(-200);             // the end of a long path says which file
       if(velo){ _dtVeloUpload(f, name, desc, done); return; }
       const fd=new FormData(); fd.append('name',name); fd.append('description',desc); fd.append('data_type',dtype);
       const post=fd=>fetch('/api/cases/'+encodeURIComponent(cid)+'/files',{method:'POST',body:fd}).then(_evJson).then(()=>done(''),e=>done(e.message));
@@ -1863,7 +1924,7 @@ function _dtVeloUpload(file, name, desc, done=()=>{}){
 function _dtUpHtml(){
   const u=window._dtUp, q=window._dtQ, bad=window._dtFail;
   const head=(q?`<div class="agnote" style="max-width:640px">Upload of file ${q.n||1} of ${q.total} in progress${q.file?`: <b>${esc(q.file)}</b>`:''}. Keep this page open.</div>`:'')
-    +(bad?`<div class="agnote" style="max-width:640px;border-color:var(--crit)"><b>Not added:</b>${bad.map(b=>`<div>${esc(b.name)} — ${esc(b.why)}</div>`).join('')}</div>`:'');
+    +(bad?`<div class="agnote" style="max-width:640px;border-color:var(--crit)"><b>Not added:</b>${bad.map(b=>`<div>${esc(b.name)} — ${esc(b.why)}</div>`).join('')}</div>`:'')+(window._dtSkip&&window._dtSkip.length?`<div class="agnote" style="max-width:640px">${_dtSkipHtml(window._dtSkip)}</div>`:'');
   if(!u) return head;
   return head+`<div class="agnote" style="max-width:640px">Upload of <b>${esc(u.file)}</b> ${esc(u.what||'as a Velociraptor offline collection')} in progress — ${(+u.pct||0).toFixed(1)}% · ${esc(u.line)}
     <div style="height:4px;background:var(--bd);border-radius:2px;margin-top:4px"><div style="height:4px;width:${(+u.pct||0)}%;background:var(--ok);border-radius:2px"></div></div></div>`;

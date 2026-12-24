@@ -199,7 +199,8 @@ def with_log_status(items) -> list:
         x["log"] = {"status": run.get("status") or "missing", "error": run.get("error") or "",
                     **{k: det.get(k) for k in ("format", "via", "rows", "alerts", "first_ts", "last_ts",
                                                "data_type", "leftover_lines", "row_errors", "facts", "lines",
-                                               "description", "artifact_count")}}
+                                               "description", "artifact_count", "inside", "not_read",
+                                               "not_read_count")}}
     return items
 
 

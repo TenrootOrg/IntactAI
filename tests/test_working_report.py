@@ -14,7 +14,7 @@ for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import schema, store, working_report as wr  # noqa: E402
+from services.fusion import it_questions, schema, store, working_report as wr  # noqa: E402
 
 
 def graph():
@@ -58,6 +58,20 @@ class Build(unittest.TestCase):
 
     def build(self, d):
         return wr.build("c1", d, graph(), stories())
+
+    def test_an_added_file_is_not_a_computer(self):
+        g, st = graph(), stories()
+        lab = "Collected files log: evidence.zip"
+        g.upsert(schema.Entity(id="asset:log_source:r1", type="asset", label=lab))
+        g.findings[0].title = "Collected files: Password spray on " + lab
+        st["stories"][0]["hosts"] = [lab, lab]
+        st["stories"][0]["steps"][0].update(hosts=[lab], title=g.findings[0].title)
+        md = wr.build("c1", {}, g, st)["md"]
+        self.assertIn("Very likely an intrusion in 1 external log file(s)", md)
+        self.assertIn("Computers: — · External log files: " + lab, md)
+        self.assertNotIn("compromised (story 1)", md)
+        self.assertNotIn("packed or sent out", md.split("### Story 2")[0])
+        self.assertEqual("Password spray", it_questions.detection_name("Password spray on Windows event log: a b.evtx (+1 related)"))
 
     def test_the_seven_sections_with_how_sure_each_step_is(self):
         out = self.build({"name": "KESTREL"})

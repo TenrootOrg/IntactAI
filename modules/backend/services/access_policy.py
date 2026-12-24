@@ -127,6 +127,7 @@ POLICY = {
     "case.create_case": OPERATOR,
     "case.update_case": OPERATOR,
     "case.upload_case_file": OPERATOR,
+    "case.identify_case_files": OPERATOR,
     # One-shot uploads (routes/upload_routes.py upload_direct): the same role as the
     # chunked path's nginx gate (TOOLS "uploads"); each purpose's own checks still run.
     "uploads.upload_direct": OPERATOR,

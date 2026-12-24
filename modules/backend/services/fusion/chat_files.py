@@ -4,13 +4,15 @@ put where the case already keeps that kind of thing, with no form to fill.
   velociraptor  an offline collection / Full hunt zip -> case_files.add with a
                 data_type, which recognises it and imports it like
                 Velociraptor -> Offline collection -> Import;
-  log           a SIEM / firewall / EDR / IdP / proxy export -> case_files.add
-                with its data_type, parsed into a case run (external_logs.start);
+  log           a SIEM / firewall / EDR / IdP / proxy export, or any other file that
+                file_readers opens (an event log, an archive, a capture, a document)
+                -> case_files.add with its data_type, parsed into a case run
+                (external_logs.start);
   notes         an e-mail or the customer's own account -> case_files.add with
                 data_type "notes": the same incident notes store._reported()
                 hands the model as reported, not evidence;
-  file          pictures, PDFs, office documents, anything else -> case_files.add
-                as plain evidence, linked to a host / Timeline row it names.
+  file          pictures, and what no reader opens -> case_files.add as plain
+                evidence, linked to a host / Timeline row it names.
 
 Nothing here writes a file or a run itself: every limit case_files.add enforces
 (100 MB, empty file, names, a Closed case refusing log runs, a Timeline row that
@@ -23,7 +25,8 @@ import json
 import os
 import re
 
-from . import case_files, external_logs
+from . import case_files, external_logs, file_types
+from .file_readers import is_secret
 
 HEAD = 64 * 1024
 MAX_FILES = 20                 # one chat message; more is a bulk import, not a chat turn
@@ -130,11 +133,20 @@ def _header_fields(text) -> list:
 
 def _text(head) -> str | None:
     """The head as text, or None when it is binary."""
-    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return head.decode("utf-16", "replace")
+    enc = external_logs.encoding_of(head)
+    if enc.startswith("utf-16"):
+        return head.decode(enc, "replace")
     if b"\x00" in head[:4096]:
-        return None
-    return head.decode("utf-8", "replace")
+        # A few NULs in a text (a log cut by a crash, a field padded by the device) are no program.
+        clean = head[:4096].replace(b"\x00", b"")
+        if len(clean) < 0.95 * len(head[:4096]) or re.search(rb"[\x01-\x08\x0e-\x1a\x1c-\x1f]", clean):
+            return None
+        try:
+            clean[:-4].decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        head = head.replace(b"\x00", b" ")
+    return head.decode(enc, "replace")
 
 
 def classify(file_name, head_bytes) -> tuple:
@@ -225,6 +237,21 @@ def _rewound(head, stream):
         return _Rest(head, stream), False
 
 
+def _size_tail(body, path=None) -> tuple:
+    """(size, last bytes) of the file: some types are known only by their end."""
+    from .file_readers import ends
+    if path:
+        return os.path.getsize(path), ends(path)[1]
+    size = body.seek(0, 2)
+    body.seek(max(size - (1 << 18), 0))
+    tail = body.read()
+    body.seek(0)
+    return size, tail
+
+
+_WRITTEN = re.compile(r"\.(txt|text|md|eml|html?)$", re.I)
+
+
 class _Case:
     """Hosts and Timeline rows of the case, read once and only when a file needs them."""
 
@@ -298,18 +325,32 @@ def _one(case_id, name, stream, ctx, user, note, src_path=None) -> dict:
             body.seek(0)
             kind, data_type = ("log", "auto") if external_logs.hunt_results(body) is not None else ("file", "")
         body.seek(0)
-    label = (f"log export ({external_logs.DATA_TYPES[data_type]})" if data_type in external_logs.DATA_TYPES
+    # Whatever is left goes to the reader for its type, like a file added on the External data tab.
+    reader = why = ""
+    if kind in ("file", "notes") and not case_files.picture_mime(name):
+        size, tail = _size_tail(body, src_path) if seekable or src_path else (None, b"")
+        known = file_types.identify(name, len(head) if size is None else size, head, tail)
+        # Notes are what a person wrote, and a model reads them: a private key, a script or a
+        # settings file is none.
+        written = known["type"] == "e-mail" or known["type"] in ("text", "log", "empty file") and _WRITTEN.search(str(name)) \
+            and not is_secret(_text(head) or "")
+        if known["kind"] == "log" and not (kind == "notes" and written):
+            kind, data_type, reader = "log", "auto", known["type"]
+        elif kind == "file":
+            why = known.get("why") or ""
+    label = (f"file ({reader})" if reader else
+             f"log export ({external_logs.DATA_TYPES[data_type]})" if data_type in external_logs.DATA_TYPES
              else "log export") if kind == "log" else _WHAT[kind]
     by = f" by {user}" if user and user != "system" else ""
     desc = f"{label[:1].upper()}{label[1:]}, dropped into the case chat{by}" \
            + (f" (type {'detected from its fields' if data_type not in ('auto', '') else 'read from its rows'})"
-              if kind == "log" else "") + (f". Message: {note.strip()}" if note and note.strip() else "")
+              if kind == "log" and not reader else "") + (f". Message: {note.strip()}" if note and note.strip() else "")
     picture = kind == "file" and case_files.picture_mime(name)
     title = os.path.splitext(os.path.basename(str(name)))[0] or "file"
     if picture and note.strip():
         title = " ".join(note.strip().splitlines()[0].split())[:100]
         desc = f"Submitted{by}: {note.strip()}"
-    link = ctx.links(f"{note if picture else ''}\n{name}\n{(_text(head) or '')[:20000]}") if kind == "file" else {}
+    link = ctx.links(f"{note if picture else ''}\n{name}\n{(_text(head) or '')[:20000]}") if kind == "file" or reader else {}
     res = case_files.add(case_id, body, name, name=title,
                          description=desc[:1000], source="other", source_other="Case chat",
                          data_type=data_type, src_path=src_path, **link)
@@ -327,14 +368,12 @@ def _one(case_id, name, stream, ctx, user, note, src_path=None) -> dict:
         out["run_id"] = res["run_id"]
     out["detail"] = {
         "velociraptor": f"importing into Velociraptor, then fused into the case (run {res.get('run_id')})",
-        "log": f"parsing as {external_logs.DATA_TYPES.get(data_type, 'log data (type from its rows)')}; "
+        "log": f"parsing as {reader or external_logs.DATA_TYPES.get(data_type, 'log data (type from its rows)')}; "
                f"its rows join the analysis when the run ends (run {res.get('run_id')})",
         "notes": "read as the customer's account: reported facts for the chat and report, not evidence",
         "file": "kept as evidence" + (f", linked to {res.get('finding_title') or res.get('host')}"
                                       if res.get("finding_id") or res.get("host") else "")
-                + ("; NOT analysed: the case does not parse .evtx files -- collect that host's event logs "
-                   "with Velociraptor (or upload them to a Timesketch timeline) to have them read"
-                   if str(out.get("name") or "").lower().endswith(".evtx") else ""),
+                + (f"; NOT analysed: {why}" if why else ""),
     }[out["kind"]]
     return out
 

@@ -223,10 +223,23 @@ class Intake(unittest.TestCase):
         self.assertEqual((r["kind"], r["data_type"]), ("velociraptor", "velociraptor"))
         self.assertEqual(self.call("c.zip")["data"], z)
 
-    def test_plain_zip_stays_a_file(self):
-        r = chat_files.intake("case1", [("shots.zip", io.BytesIO(plain_zip()))])["files"][0]
-        self.assertEqual(r["kind"], "file")
-        self.assertEqual(self.call("shots.zip")["data_type"], "")
+    def test_a_file_with_a_reader_is_read_and_the_rest_says_why_not(self):
+        for name, data, label in (("shots.zip", plain_zip(), "archive"), ("Security.evtx", b"ElfFile\0" + b"\0" * 90, "Windows event log"),
+                                  ("a.pcap", b"\xd4\xc3\xb2\xa1" + b"\0" * 90, "network capture")):
+            with self.subTest(name):
+                r = chat_files.intake("case1", [(name, io.BytesIO(data))])["files"][0]
+                self.assertEqual((r["kind"], self.call(name)["data_type"]), ("log", "auto"))
+                self.assertIn(label, r["detail"])
+        # Text, but nobody's account of the incident: it never becomes notes, which a model reads.
+        for name, data in (("server.key", b"-----BEGIN " b"PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n"),
+                           ("run.ps1", b"Get-Process | Out-File p.txt\n"), ("app.yaml", b"db:\n  host: db1\n"),
+                           (".bash_history", b"whoami\nuname -a\n")):
+            with self.subTest(name):
+                r = chat_files.intake("case1", [(name, io.BytesIO(data))])["files"][0]
+                self.assertEqual("log", r["kind"])
+        r = chat_files.intake("case1", [("disk.e01", io.BytesIO(b"EVF\x09" + b"\0" * 90))])["files"][0]
+        self.assertEqual("file", r["kind"])
+        self.assertIn("NOT analysed: disk image", r["detail"])
 
     def test_unseekable_stream_keeps_every_byte(self):
         data = EDR_JSONL * 5000                                     # well past the 64 KB head

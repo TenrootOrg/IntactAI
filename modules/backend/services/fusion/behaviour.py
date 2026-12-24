@@ -37,6 +37,8 @@ DEFAULTS = {
     "inbound-remote-admin": {"ports": [3389, 5900, 5985, 5986, 445, 135, 139, 23], "severity": "medium"},
     "outbound-flood": {"connections": 1000, "window_s": 60, "severity": "high"},
     "c2-retry": {"attempts": 200, "window_s": 3600, "failed_share": 0.5, "severity": "medium"},
+    "cloud-launch-storm": {"attempts": 50, "window_s": 3600, "refused_share": 0.5, "severity": "medium",
+                           "regions": 3, "severity_with_regions": "high"},
     "web-scan": {"paths": 50, "window_s": 600, "severity": "medium"},
     "web-login-brute-force": {"posts": 20, "window_s": 600, "severity": "medium"},
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},
@@ -127,8 +129,13 @@ def _windows_event(raw):
         any(raw.get(k) for k in ("Channel", "Provider", "SourceName", "ProviderName"))
 
 
-def auth_event(r):
-    """(ts, user, src_ip, outcome, mfa) when the row is an authentication, else None."""
+# A file or a sheet that says what its rows are: "signins.csv", "Failed logons.xlsx".
+_ABOUT_AUTH = re.compile(r"(?i)(?<![a-z])(sign|log|failed)[ _-]?(in|on)s?(?![a-z])|authentications?(?![a-z])")
+
+
+def auth_event(r, is_auth=False):
+    """(ts, user, src_ip, outcome, mfa) when the row is an authentication, else None.
+    `is_auth`: the file's name says that its rows are sign-ins."""
     n, raw = r.get("n") or {}, r.get("raw") or {}
     ts = n.get("ts")
     if not ts:
@@ -154,6 +161,8 @@ def auth_event(r):
         src = n.get("src_ip") or raw.get("IpAddress")
         src = None if str(src) in ("-", "::1", "127.0.0.1", "") else src
         return ts, str(user).lower(), src, outcome, False
+    if str(raw.get("eventSource") or "signin.").endswith(".amazonaws.com") and "signin." not in raw["eventSource"]:
+        return None                                      # CloudTrail: a refused API call is no failed sign-in
     user, src = n.get("user") or (n.get("users") or [None])[0], n.get("src_ip")
     text = _outcome_text(n, raw)
     phrase = False                     # user + source read from a sign-in phrase in free text
@@ -182,7 +191,7 @@ def auth_event(r):
     # A sign-in has to SAY it is one. A user, a failure word and an address are
     # not enough: a proxy line "TCP_DENIED/407 ... someone@hotmail.com" is a
     # normal authentication challenge, and 36 of them read as a brute force.
-    if not (phrase or _AUTH.search(text) or _MFA_AUTH.search(text) or _entra_outcome(raw) is not None):
+    if not (is_auth or phrase or _AUTH.search(text) or _MFA_AUTH.search(text) or _entra_outcome(raw) is not None):
         return None
     return ts, str(user).lower(), src, outcome, bool(_MFA.search(text))
 
@@ -430,6 +439,35 @@ def c2_retry(flows, p, flood_pairs=()):
                             {"src_ip": src, "dst_ip": dst, "dst_port": port},
                             f"{src} tried {dst}:{port} {len(win):,} times within {p['window_s'] // 60} min, "
                             f"{failed:,} without an answer"))
+    return out
+
+
+_LAUNCH = {"RunInstances", "CreateFleet", "RequestSpotInstances", "RequestSpotFleet"}
+
+
+def cloud_launch_storm(rows, p):
+    """One AWS identity that asks for machines again and again while AWS mostly refuses:
+    stolen keys used for cryptocurrency mining meet the quotas of the account. A scaling
+    group of the customer meets a quota too, but there an AWS service makes the call."""
+    groups: dict = {}
+    for i, r in enumerate(rows):
+        raw, n = r.get("raw") or {}, r["n"]
+        if raw.get("eventName") in _LAUNCH and not str(raw.get("userIdentity.invokedBy") or "").endswith(".amazonaws.com"):
+            t = _t(n.get("ts"))
+            if t and n.get("user"):
+                groups.setdefault((n["user"], n.get("src_ip")), []).append((t, (n["ts"], raw, i)))
+    out = []
+    for (user, src), items in groups.items():
+        win = max(_windows(items, p["window_s"]), key=len)
+        refused = sum(1 for _, (_, raw, _) in win if raw.get("errorCode"))
+        if len(win) < p["attempts"] or refused < p["refused_share"] * len(win):
+            continue
+        regions = {raw.get("awsRegion") for _, (_, raw, _) in win} - {None}
+        out.append(_row("cloud-launch-storm", "Mass start of cloud machines, mostly refused",
+                        p["severity_with_regions"] if len(regions) >= p["regions"] else p["severity"],
+                        [(ts, i) for _, (ts, _, i) in win], {"user": user, "src_ip": src},
+                        f"{user} asked for new cloud machines {len(win):,} times within {p['window_s'] // 60} min in "
+                        f"{len(regions) or 1} region(s), {refused:,} refused"))
     return out
 
 
@@ -882,14 +920,15 @@ def suspicious_burst(rows, p):
     return out
 
 
-def run(rows, params=None, log=None) -> list:
+def run(rows, params=None, log=None, about="") -> list:
     """Every behaviour rule over the normalized rows -> detection rows to append."""
     log = log or (lambda m, l="info": None)
     ps = {k: {**v, **((params or {}).get(k) or {})} for k, v in DEFAULTS.items()}
     off = {k for k, v in ((params or {}).items()) if isinstance(v, dict) and v.get("enabled") is False}
     auth = []
+    is_auth = bool(_ABOUT_AUTH.search(about))
     for i, r in enumerate(rows):
-        a = auth_event(r)
+        a = auth_event(r, is_auth)
         if a:
             auth.append((*a, i))
     flows = list(_flows(rows))
@@ -910,6 +949,7 @@ def run(rows, params=None, log=None) -> list:
                            ("c2-retry", lambda f, p: c2_retry(f, p, {(x["n"].get("src_ip"), x["n"].get("dst_ip"))
                                                                      for x in found if x["raw"]["behaviour"] ==
                                                                      "outbound-flood"}), flows),
+                           ("cloud-launch-storm", cloud_launch_storm, rows),
                            ("web-scan", web_scan, rows), ("web-login-brute-force", web_login_brute_force, rows),
                            ("dns-ptr-sweep", dns_ptr_sweep, rows),
                            ("suspicious-burst", suspicious_burst, rows),

@@ -180,9 +180,14 @@ _WHO = {"user": ("The person who uses the account {user}, or their manager",
                        "ההנהלה, או מי שיודע מי משתמש בחשבון הזה")}
 
 
+# "... on Collected files log: evidence.zip": the file that was added, not a host. Its name
+# says nothing about the detection (a password spray in a .zip read as "Files were packed").
+_ON_LOG_FILE = re.compile(r"\s+on [\w /]+ log: .*$")
+
+
 def category(title, mitre=()) -> tuple:
     """The CATEGORIES entry a detection is about, or None."""
-    low = (title or "").lower()
+    low = _ON_LOG_FILE.sub("", title or "").lower()
     tech = [str(t).upper() for t in mitre or ()]
     for c in CATEGORIES:
         if re.search(c[1], low) or any(t.startswith(c[2]) for t in tech if c[2]):
@@ -346,7 +351,7 @@ def detection_name(title) -> str:
     for _ in range(3):                  # "(+N related)" and " on HOST" come in either order
         # " on HOST" only: story._TAIL takes everything after the first " on ", and
         # "Known tool on disk: pythonw.exe on WS-034" came out as "Known tool"
-        t = re.sub(r"\s*\(\+\d+ related\)\s*$", "", t).strip()
+        t = _ON_LOG_FILE.sub("", re.sub(r"\s*\(\+\d+ related\)\s*$", "", t)).strip()
         t = re.sub(r"\s+on\s+[^\s()]+(?:\s*\(logged as [^)]*\))?$", "", t).strip()
         t = _RULE_NOISE.sub("", t).strip()
     return t

@@ -20,6 +20,7 @@ from __future__ import annotations
 import csv
 import gzip
 import io
+import contextlib
 import json
 import os
 import re
@@ -28,7 +29,10 @@ import threading
 from . import keys
 
 DATA_TYPES = {"siem": "SIEM", "firewall": "Firewall", "edr": "EDR", "idp": "Identity provider",
-              "proxy": "Proxy / DNS", "other": "Logs", "notes": "Incident notes"}
+              "proxy": "Proxy / DNS", "cloud": "Cloud audit log", "other": "Logs", "notes": "Incident notes",
+              # What file_readers opens: event log files, artifacts, captures, documents.
+              "windows": "Windows event log", "forensic": "Collected files", "network": "Network capture",
+              "document": "Document"}
 # Not log data: what the customer SAYS happened (a chat with the victim, interview
 # notes, an e-mail thread). Never a detection; its facts reach the model as reported.
 NOTES = "notes"
@@ -112,8 +116,11 @@ _VAGUE = {"name", "type", "id", "value", "ip", "source", "status", "time", "port
 _IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 _HASH = re.compile(r"\b(?:[a-fA-F0-9]{64}|[a-fA-F0-9]{40}|[a-fA-F0-9]{32})\b")
 _UPN = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b")
-_DOMUSER = re.compile(r"\b([A-Za-z][A-Za-z0-9_.-]{0,40})\\([A-Za-z0-9_.$-]{1,64})\b")
-_FQDN = re.compile(r"\b(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}\b")
+_FILE_NAME = re.compile(r"\.(exe|dll|ps1|bat|cmd|vbs|js|lnk|txt|log|sys|tmp|zip|msi|dat|ini|xml|json|docx?|xlsx?|pdf)$", re.I)
+# (Not a piece of a path: "C:\\Windows\\System32" and "$env:TEMP\\p.exe" name no account.)
+_DOMUSER = re.compile(r"(?<![\\/\w:.%$}-])([A-Za-z][A-Za-z0-9_.-]{0,40})\\([A-Za-z0-9_.$-]{1,64})(?![\w\\])")
+# (Not a piece of a web path: "http://203.0.113.5/x.sh" names no domain.)
+_FQDN = re.compile(r"(?<![^/]/)(?<![\w-]\.)\b(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}\b")
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?")
 _HMS = re.compile(r"\b\d{1,2}:\d{2}:\d{2}\b")
 _URL = re.compile(r"^[a-z][a-z0-9+.-]{1,10}://\S+$", re.I)
@@ -135,7 +142,7 @@ MAX_ROWS = 2_000_000           # rows kept per file; the rest is said, not silen
 _TFMTS = ("%Y/%m/%d %H:%M:%S", "%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p",
           "%m/%d/%Y, %I:%M:%S %p", "%m/%d/%Y %I:%M %p", "%b %d %Y %H:%M:%S", "%b %d, %Y, %I:%M:%S %p",
           "%b %d, %Y %I:%M:%S %p", "%b %d, %Y %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%a %b %d %H:%M:%S %Y",
-          "%d.%m.%Y %H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S")
+          "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S")
 
 
 def _ts(v) -> str | None:
@@ -160,10 +167,11 @@ def _ts(v) -> str | None:
             return None
         return _dt.datetime.fromtimestamp(n, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     t = re.sub(r"(?<!\s)\s*\b(GMT|UTC|Z)\s*$", "", s.replace(" ", " ")).strip()
-    iso = re.match(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$",
+    iso = re.match(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})?$",
                    s.strip())
     if iso:
         off = iso.group(4) or ""
+        off = "Z" if off in ("UTC", "GMT") else off
         if off and off != "Z" and ":" not in off:
             off = off[:3] + ":" + off[3:]
         try:
@@ -208,7 +216,7 @@ def hunt_results(path):
     try:
         with zipfile.ZipFile(path) as zf:
             names = zf.namelist()
-    except (zipfile.BadZipFile, OSError):
+    except (zipfile.BadZipFile, OSError, ValueError):      # ValueError: a name in it is no text
         return None
     if "hunt_info.json" not in names:
         return None
@@ -338,22 +346,231 @@ def _ingest_hunt(run_id, path, entries, data_type, log) -> dict:
                      "hosts": len(hosts), "artifacts": counts, "mapped": mapped}}
 
 
-def read_text(path) -> str:
-    """The file as text: gzip by its magic bytes, UTF-16 by its BOM, else UTF-8
-    with undecodable bytes replaced (a log is evidence, never refused for one)."""
+def encoding_of(head) -> str:
+    """The encoding of a file from its first bytes: UTF-16 by its BOM or its NULs, UTF-8, else
+    the Windows code page its letters fit (an old program's Hebrew or Russian text)."""
+    if head[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return "utf-16"
+    even, odd = head[:4096:2], head[1:4096:2]
+    if len(odd) > 8 and max(even.count(0) / len(even), odd.count(0) / len(odd)) > 0.7 \
+            and min(even.count(0) / len(even), odd.count(0) / len(odd)) < 0.1:
+        return "utf-16-le" if odd.count(0) > even.count(0) else "utf-16-be"
+    high = sum(b >= 0x80 for b in head)
+    # (A character of several bytes that is cut at the end of `head` is one bad character.)
+    if not high or head.decode("utf-8", "replace").count("\ufffd") <= max(1, high // 10):
+        return "utf-8-sig"
+    # shortcut: Hebrew, Russian, Arabic and Western code pages only, told apart by the letters
+    # they use; other languages show wrong letters, their times and addresses are still read.
+    runs = b"".join(re.findall(rb"[\xc0-\xff]{2,}", head))
+    if len(runs) * 2 < high:
+        return "cp1252"                                    # single accented letters inside words
+    upper, last = sum(b < 0xE0 for b in runs) / len(runs), sum(b > 0xFA for b in runs) / len(runs)
+    return "cp1255" if upper < .02 and last < .01 else "cp1256" if upper > .4 else "cp1251"
+
+
+def read_text(path, limit=None) -> str:
+    """The file as text: gzip by its magic bytes, its encoding from its first bytes, and
+    undecodable bytes replaced (a log is evidence, never refused for one)."""
     with open(path, "rb") as f:
         head = f.read(2)
     opener = gzip.open if head == b"\x1f\x8b" else open
     with opener(path, "rb") as f:
-        data = f.read()
-    text = data.decode("utf-16", "replace") if data[:2] in (b"\xff\xfe", b"\xfe\xff") \
-        else data.decode("utf-8-sig", "replace")
+        limit = limit or TEXT_MAX
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        from .file_readers import Unreadable
+        raise Unreadable(f"it has more than {limit >> 20} MB of text: divide it, then add the parts")
+    text = data.decode(encoding_of(data[:1 << 20]), "replace")
     # auditd's enriched format puts \x1d (group separator) before the interpreted fields
     # (UID="root"); str.splitlines() breaks a line there, so every record became two.
     return text.translate(_SEPARATORS)
 
 
-_SEPARATORS = {0x1c: " ", 0x1d: " ", 0x1e: " "}
+TEXT_MAX = 256 << 20            # read whole: a 5 MB .gz can hold 2 GB
+# (A NUL too: a log cut by a crash, a field the device padded. One in a JSON string refused the line.)
+_SEPARATORS = {0: " ", 0x1c: " ", 0x1d: " ", 0x1e: " "}
+
+
+# A log is parsed in memory, at many times the size of its text. A 700 MB .ndjson.gz is
+# more than 10 GB of text: read whole, it took the backend down. A larger file is read
+# in pieces of this size, each parsed, checked and written before the next.
+PIECE_CHARS = 64 * 1024 * 1024
+_JSON_LIST = re.compile(r'"[^"]{1,80}"\s*:\s*\[(?=\s*\{)')      # the document's first list of objects
+
+
+def pieces(path, size=None):
+    """The file's text, whole when it fits in `size` characters, else in pieces that
+    each read like a file of their own: cut between records, the column header
+    repeated. shortcut: a pattern whose events fall in two pieces (a burst across the
+    cut) is counted per piece; keep the rules' state between pieces if that matters."""
+    size = size or PIECE_CHARS
+    from . import file_readers as fr
+    limit = None
+    with open(path, "rb") as f:
+        opener = gzip.open if f.read(2) == b"\x1f\x8b" else open
+        if opener is gzip.open:
+            limit = max(fr.BOMB_FROM, fr.BOMB_RATIO * os.path.getsize(path))
+            f.seek(-4, 2)
+            if int.from_bytes(f.read(4), "little") > limit:        # the size gzip wrote at the end
+                raise fr.Unreadable(fr.BOMB)
+    with opener(path, "rb") as raw:
+        enc = encoding_of(raw.read(1 << 20))
+    with opener(path, "rb") as raw:
+        with io.TextIOWrapper(raw, encoding=enc, errors="replace", newline="") as f:
+            total = 0
+
+            def more():
+                nonlocal total
+                got = f.read(size)
+                total += len(got)
+                if limit and total > limit:
+                    raise fr.Unreadable(fr.BOMB)
+                return got.translate(_SEPARATORS)
+            buf = more()
+            if len(buf) < size:
+                yield buf
+                return
+            yield from (_json_pieces if _one_json_document(buf) else _line_pieces)(buf, more, size)
+
+
+def _one_json_document(buf) -> bool:
+    s = buf[:1 << 20].lstrip()
+    if s[:1] == "[":
+        # "[2026-12-07 10:00:00] text" is a log line, not a list.
+        return s[1:].lstrip()[:1] in "[{"
+    if s[:1] != "{":
+        return False
+    # Any whole record on a line of its own: JSON lines. The first may be cut or broken.
+    return not any(_guard(_json_line, ln) for ln in buf.lstrip().split("\n", 20)[:20])
+
+
+def _json_line(ln):
+    ln = ln.strip()
+    if not ln.startswith("{"):
+        return None
+    try:
+        return json.loads(ln)
+    except ValueError:
+        # Cisco eStreamer writes an empty number as a bare dash ("Impact":-).
+        return json.loads(re.sub(r'(":\s*)-(\s*[,}])', r"\1null\2", ln))
+
+
+def _json_pieces(buf, more, size):
+    """One JSON document, as lists of its records: a top-level list, or the list an
+    API envelope holds ({"value": [...]}, {"hits": {"hits": [...]}})."""
+    too_big = ValueError("this is one JSON document that is too large to read at once, and its list of records "
+                         "was not found: export it as JSON lines (one record per line)")
+    pos = len(buf) - len(buf.lstrip())
+    if buf[pos] == "[":
+        pos += 1
+    else:
+        m = _JSON_LIST.search(buf, 0, 1 << 20)
+        if not m:
+            raise too_big
+        pos = m.end()
+    dec, gap, seen = json.JSONDecoder(), re.compile(r"[\s,]*"), 0
+    while True:
+        recs = []
+        while True:
+            pos = gap.match(buf, pos).end()
+            if buf[pos:pos + 1] == "]":
+                if recs:
+                    yield "[" + ",".join(recs) + "]"
+                # What follows the records is small (totals, a next-page link). A large rest
+                # holds more records: its next list is read too.
+                seen, rest = seen + pos, buf[pos + 1:] + more()
+                if len(rest) <= max(1 << 16, seen // 10):
+                    return
+                while not (m := _JSON_LIST.search(rest)):
+                    nxt = more()
+                    if not nxt:
+                        return
+                    seen, rest = seen + len(rest), rest[-200:] + nxt
+                buf, pos, recs = rest, m.end(), []
+                continue
+            try:
+                end = dec.raw_decode(buf, pos)[1]
+            except (ValueError, RecursionError):
+                break                                       # cut inside this record
+            recs.append(buf[pos:end])
+            pos = end
+        if len(buf) - pos > 4 * size:                       # one record larger than several pieces
+            raise too_big
+        if recs:
+            yield "[" + ",".join(recs) + "]"
+        nxt = more()
+        if not nxt:
+            if buf[pos:].strip():
+                raise ValueError("the JSON ends in the middle of a record: the export is not complete")
+            return
+        seen += pos
+        buf, pos = buf[pos:] + nxt, 0
+
+
+def _line_pieces(buf, more, size):
+    lines = buf[:1 << 20].splitlines()[:400]
+    header = [ln for ln in lines if ln.startswith("#")]
+    fmt, rows, _ = read("\n".join(lines[:-1]))
+    csvish = fmt in ("csv", "tsv")
+    if (csvish or fmt == "space") and rows and not all(_UNNAMED.fullmatch(str(c)) for c in rows[0]):
+        header += [ln for ln in lines if ln.strip() and not ln.startswith("#")][:1]
+    while True:
+        cut = _record_end(buf, fmt, csvish)
+        if cut <= 0:
+            raise ValueError("this file has a single line too large to read: it is not a log this reader knows")
+        yield buf[:cut]
+        header = _header_after(buf[:cut], header, csvish)
+        head = "".join(h + "\n" for h in header)
+        buf = buf[cut:]
+        nxt = more()
+        if len(nxt) < size:
+            if (buf + nxt).strip() and (fmt != "xml" or "<Event" in (buf + nxt).replace("</Events", "")):
+                yield head + buf + nxt
+            return
+        buf = head + buf + nxt
+
+
+_FIELDS_LINE = re.compile(r"^#\s*fields:?\s[^\r\n]*", re.I | re.M)
+_MAYBE_HEADER = re.compile(r"^(?![^\n]*\d[-:/.]\d)[^\n]+$", re.M)       # a data row has a time or an address
+_WINTEXT_START = re.compile(r"^\d{1,2}/\d{1,2}/\d{4} \d{1,2}:\d{2}:\d{2}(?: [AP]M)?\r?\n(?=(?:LogName|EventCode)=)", re.M)
+
+
+def _header_after(piece, header, csvish) -> list:
+    """The header in force at the end of a piece: a file may name its columns again
+    half-way (a product update, two exports in one file), and `_delimited` follows it."""
+    if any(_FIELDS_LINE.match(h) for h in header):
+        new = _FIELDS_LINE.findall(piece)
+        return [h for h in header if not _FIELDS_LINE.match(h)] + new[-1:]
+    if csvish and header and not header[-1].startswith("#"):
+        delim = max(",\t;|", key=header[-1].count)
+        for ln in reversed(_MAYBE_HEADER.findall(piece)):
+            ln = ln.rstrip("\r")
+            if ln.count(delim) and _guard(lambda x: _is_header(next(csv.reader([x], delimiter=delim))), ln):
+                return header[:-1] + [ln]
+    return header
+
+
+def _record_end(buf, fmt, csvish) -> int:
+    """Where the last complete record of `buf` ends."""
+    if fmt == "xml":
+        return buf.rfind("</Event>") + len("</Event>")
+    if fmt == "wineventlog-text":                           # a time line, then "LogName="
+        # Back from the end: the last record is close to it, except when one is huge.
+        for back in (1 << 20, len(buf)):
+            at = [m.start() for m in _WINTEXT_START.finditer(buf, max(0, len(buf) - back))]
+            if at and at[-1] > 0:
+                return at[-1]
+    cut = end = buf.rfind("\n")
+    if csvish:                                              # a quoted cell may hold line breaks
+        odd = buf.count('"', 0, cut) % 2
+        for _ in range(1000):
+            if not odd or cut <= 0:
+                break
+            prev = buf.rfind("\n", 0, cut)
+            odd = (odd + buf.count('"', max(prev, 0), cut)) % 2
+            cut = prev
+        cut = cut if cut > 0 and not odd else end
+    return cut + 1
 
 
 _PAIR_NAME = ("name", "key", "Name", "Key")
@@ -830,11 +1047,14 @@ def _layout_rows(lines):
         if sum(1 for ln in sample if lo["rx"].match(ln)) < 0.8 * len(sample):
             continue
         rows, left = [], []
-        cols = lo["columns"]
+        cols = lo.get("columns")
         for ln in lines[:MAX_ROWS]:
             m = lo["rx"].match(ln)
             if not m:
                 left.append(ln)
+                continue
+            if not cols:                                   # the line's own named parts
+                rows.append({k: v for k, v in m.groupdict().items() if v not in (None, "", "-")})
                 continue
             body = m.group("csv") if "csv" in lo["rx"].groupindex else ln
             try:
@@ -921,14 +1141,7 @@ def read(text) -> tuple[str, list, list]:
         return sum(1 for ln in sample if _guard(fn, ln)) / len(sample)
 
     def _json_obj(ln):
-        ln = ln.strip()
-        if not ln.startswith("{"):
-            return None
-        try:
-            o = json.loads(ln)
-        except ValueError:
-            # Cisco eStreamer writes an empty number as a bare dash ("Impact":-).
-            o = json.loads(re.sub(r'(":\s*)-(\s*[,}])', r"\1null\2", ln))
+        o = _json_line(ln)
         return _flat(_splunk_export(o)) if isinstance(o, dict) else None
 
     def by_line(fn):
@@ -995,6 +1208,9 @@ def _shape(v) -> str | None:
         return None
 
 
+_CODE_NAME = re.compile(r"\.[A-Z][a-z]+[A-Z][A-Za-z]*$")      # an error code ("Client.RequestLimitExceeded"), no web site
+
+
 def _shape_of(v) -> str | None:
     s = str(v).strip().strip('"')
     if not s or len(s) > 300:
@@ -1013,7 +1229,7 @@ def _shape_of(v) -> str | None:
         return "user"
     if s.lower() in _SEV_WORDS:
         return "severity"
-    if keys.classify_indicator(s.rstrip(".")) == "domain":
+    if keys.classify_indicator(s.rstrip(".")) == "domain" and not _CODE_NAME.search(s):
         return "domain"
     return None
 
@@ -1175,9 +1391,29 @@ def detect_columns(rows, sample=300) -> dict:
         if nums and len(nums) == len(vals.get(out["severity"], [])):
             del out["severity"]
             alt.pop("severity", None)
+    # The name a client ASKED for (HTTP Host, DNS query, TLS server name) is a site, not
+    # the machine the row is about: as a host, each visited site became a machine of the case.
+    if "host" in out and _asked_name(out["host"], leaves):
+        out.setdefault("domain", out["host"])
+        out["host"] = next((c for c in alt.pop("host", []) if not _asked_name(c, leaves)), None)
+        if out["host"] is None:
+            del out["host"]
+    elif "host" in alt:
+        alt["host"] = [c for c in alt["host"] if not _asked_name(c, leaves)]
+        if not alt["host"]:
+            del alt["host"]
     if alt:
         out["_alt"] = alt
     return out
+
+
+def _asked_name(col, leaves) -> bool:
+    path = str(col).lower().split(".")
+    leaf = _norm_name(path[-1])
+    return (any(p in ("http", "tls", "ssl", "dns", "url") for p in path[:-1])
+            or leaf in ("query", "queryname", "servername", "sni", "rrname", "cshost")
+            or leaf == "host" and len(path) == 1 and bool(leaves & {"uri", "csuri", "requesturi"})
+            and bool(leaves & {"method", "httpmethod", "csmethod"}))
 
 
 def guess_type(rows) -> str:
@@ -1189,7 +1425,8 @@ def guess_type(rows) -> str:
     score = {"edr": 0, "idp": 0, "proxy": 0, "firewall": 0}
     for r in rows[:5000]:
         n = r.get("n") or {}
-        if n.get("hash") or n.get("process") or n.get("cmdline") or n.get("hashes"):
+        # (In a line of text, "process" is only the program that wrote the line.)
+        if n.get("hash") or n.get("cmdline") or n.get("hashes") or (n.get("process") and set(r.get("raw") or ()) != {"line", "text"}):
             score["edr"] += 1
         elif n.get("url") or n.get("domain"):
             score["proxy"] += 1
@@ -1338,7 +1575,8 @@ def rules() -> dict:
         beh.setdefault(k, {})["enabled"] = False
     layouts = []
     for lo in (local.get("layouts") or []) + (shipped.get("layouts") or []):
-        if not isinstance(lo, dict) or lo.get("id") in off or not lo.get("line") or not lo.get("columns"):
+        if not isinstance(lo, dict) or lo.get("id") in off or not lo.get("line") \
+                or not (lo.get("columns") or "(?P<" in lo["line"]):
             continue
         try:
             layouts.append({**lo, "rx": re.compile(lo["line"])})
@@ -1393,7 +1631,7 @@ def _and_holds(rule, raw) -> bool:
     return True
 
 
-def normalize(rows, mapping, stats=None) -> list:
+def normalize(rows, mapping, stats=None, scales=None) -> list:
     """[{"n": {field: value}, "raw": row}] -- `n` holds only fields that have a value.
     Indicators inside free text (the message, _raw, a nested JSON list) are added
     as the list fields, so a SIEM export whose substance sits in _raw still joins.
@@ -1407,7 +1645,11 @@ def normalize(rows, mapping, stats=None) -> list:
     scale = 0
     sc = mapping.get("severity")
     if sc:
-        scale = _sev_scale(sc, [r.get(sc) for r in rows[:2000] if r.get(sc) not in (None, "")])
+        scale = (scales or {}).get(sc)
+        if scale is None:
+            scale = _sev_scale(sc, [r.get(sc) for r in rows[:2000] if r.get(sc) not in (None, "")])
+        if scales is not None and scale:
+            scales[sc] = scale                             # a later piece of the file reads "6" the same way
     # W3C / IIS / FortiGate split the moment into a "date" and a "time" column.
     tcol = next((k for k in (rows[0] if rows else {}) if _norm_name(k) == "time"), None) \
         if _norm_name(mapping.get("ts", "")) == "date" else None
@@ -1518,7 +1760,9 @@ def _norm_row(r, mapping, alt, scale, tcol, mapped):
     # A "domain" that is no public domain is a host name (CEF dhost is either).
     if n.get("domain") and keys.classify_indicator(n["domain"]) != "domain":
         d = n.pop("domain")
-        n.setdefault("host", d)
+        # A name somebody asked for is no machine of this row.
+        if not _asked_name(mapping.get("domain"), {_norm_name(str(k).rsplit(".", 1)[-1]) for k in r}):
+            n.setdefault("host", d)
     # A stated severity with no rule column: name the finding by what said so
     # ("riskLevelDuringSignIn: high"), never by a neighbouring column.
     if n.get("severity") and not n.get("rule") and mapping.get("severity"):
@@ -1545,7 +1789,7 @@ def _norm_row(r, mapping, alt, scale, tcol, mapped):
 # -- free text --------------------------------------------------------------------
 def indicators(text) -> dict:
     """Every IP, account, hash and domain in a piece of text."""
-    users = {f"{d}\\{u}" for d, u in _DOMUSER.findall(text)} | set(_UPN.findall(text))
+    users = {f"{d}\\{u}" for d, u in _DOMUSER.findall(text) if not _FILE_NAME.search(u)} | set(_UPN.findall(text))
     hashes = set(h.lower() for h in _HASH.findall(text))
     doms = {d.lower() for d in _FQDN.findall(text)
             if keys.classify_indicator(d) == "domain" and not any(d.lower() in u.lower() for u in users)}
@@ -1571,12 +1815,18 @@ def _yearless(mon, day, hms, now=None):
     return None
 
 
+# Who wrote a syslog line, right after its time: "Oct  1 10:05:00 web1 sshd[812]: ...".
+_SYSLOG_WHO = re.compile(r"^(?:<\d+>)?(?:1 )?(?:[A-Z][a-z]{2}\s+\d{1,2}(?: \d{4})? \d{2}:\d{2}:\d{2}|"
+                         r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\s+"
+                         r"(?!\d+(?:\.\d+){3}\s)([A-Za-z0-9][\w.-]{0,62})\s+"
+                         r"(?:<[\w.]+>\s+)?(?:([\w./@-]{1,48})(?:\[\d+\]:?|:)\s|%[A-Z][\w-]+[:\s]|([\w./-]{1,48}) (?:\d+|-) \S+ )")
+
+
 def _line_ts(line):
     m = _ISO.search(line)
     if m:
         return _ts(m.group(0))
-    m = _SYSLOG_TS.match(line.strip())
-    return _yearless(*m.groups()) if m else None
+    return _syslog_ts(line.strip()[:60])
 
 
 def indicator_rows(lines) -> list:
@@ -1594,6 +1844,11 @@ def indicator_rows(lines) -> list:
         t = _line_ts(ln)
         if t:
             n["ts"] = t
+        who = _SYSLOG_WHO.match(ln)
+        if who:
+            n["host"] = who[1]
+            if who[2] or who[3]:
+                n["process"] = who[2] or who[3]
         out.append({"n": n, "raw": {"line": i + 1, "text": ln[:4000]}})
         if len(out) >= MAX_ROWS:
             break
@@ -1943,6 +2198,18 @@ def sigma_event(raw):
         return {"_text": text, "text": text, **_asa_fields(text)}
     more = rule_fields(raw)
     row = {**raw, **more} if more else raw
+    # A command from a shell history or a script, in the fields the rules read. For the
+    # match only: the row keeps what the file says.
+    if raw.get("powershell_command"):
+        return {**row, "EventID": 4104, "Channel": "Microsoft-Windows-PowerShell/Operational",
+                "Provider_Name": "Microsoft-Windows-PowerShell", "ScriptBlockText": raw["powershell_command"]}
+    if raw.get("shell_command"):
+        cmd = raw["shell_command"]
+        prog = re.sub(r"^(?:sudo|nohup|time|exec|start|call|@)\s+(?:-\S+\s+)*", "", cmd).split()
+        prog = prog[0].strip("\"'(") if prog else ""
+        win = "\\" in prog or re.search(r"\.(exe|bat|cmd)\b|\s/[a-z]\b", cmd, re.I)
+        exe = prog if re.search(r"[\\/]", prog) else (f"C:\\{prog}" + ("" if "." in prog else ".exe") if win else f"/{prog}")
+        return {**row, "Image": exe, "CommandLine": cmd}
     if "eventName" in row and "eventSource" in row:
         # CloudTrail: the request's facts (port open to the internet, policy granting "*",
         # role trusting another account ...) as intact.* fields the AWS rules read.
@@ -2397,51 +2664,377 @@ def thor_rows(text):
     return out, {"findings": kept, "other_lines": other}
 
 
-def ingest(case_id, run_id, path, data_type, log) -> dict:
+def ingest(case_id, run_id, path, data_type, log, name="") -> dict:
     """Parse one attached file into rows and write them where fusion reads a run's
     rows (downloads/<run>/raw_results.json). Returns the summary kept on the run.
 
     Whatever part of a file can be read is used: rows the structure reader took
     are normalized (a row that breaks is counted and kept as text); lines it could
     not take, and a file it could not read at all, go to the model or are kept as
-    indicator lines."""
-    import os
-    import zipfile
+    indicator lines. A file larger than PIECE_CHARS goes through piece by piece.
+    Anything that is not a text log goes through file_readers: an archive gives the
+    rows of every file in it."""
+    import shutil
+    from services import raw_results
+    from services.workflow_service import is_cancelled
     hunt = hunt_results(path)
     if hunt is not None:
         return _ingest_hunt(run_id, path, hunt, data_type, log)
-    if zipfile.is_zipfile(path):
-        raise ValueError("this is a zip, not log data. A Velociraptor collection or hunt download is "
-                         "read as it is; anything else: unzip it and add the log files (a spreadsheet: "
-                         "save it as CSV)")
-    text = read_text(path)
     if data_type == NOTES:
-        out, facts, summary = _ingest_notes(case_id, run_id, text, log)
+        out, facts, summary = _ingest_notes(case_id, run_id, read_text(path), log)
         summary.update(data_type=NOTES, rows=len(out), alerts=0, row_errors=0,
                        first_ts=None, last_ts=None)
         _write(run_id, {artifact_name(NOTES): out, FACTS_KEY: facts})
         return summary
-    thor = thor_rows(text)
+    w, summary, no, unsaved = None, {}, 0, 0
+    work = os.path.join(downloads_dir(run_id), "inside")
+    os.makedirs(work, exist_ok=True)
+    try:
+        for out, s in _batches(case_id, run_id, path, name, work, log):
+            no += 1
+            if is_cancelled(run_id):
+                raise ValueError("stopped")
+            if w is None:
+                summary = s
+                if data_type not in DATA_TYPES:            # "auto": the analyst left it to us
+                    data_type = s.get("data_type") or guess_type(out)
+                    log(f"this looks like {DATA_TYPES[data_type]} data", "info")
+                w = raw_results.Writer(os.path.join(downloads_dir(run_id), raw_results.FILE_NAME))
+                w.start(artifact_name(data_type))
+            else:
+                _add_summary(summary, s)
+            if no > 1:
+                _room(run_id)
+            base = w.counts[artifact_name(data_type)]
+            for r in out:
+                raw = r.get("raw")
+                if isinstance(raw, dict) and raw.get("example_rows"):
+                    raw["example_rows"] = [i + base for i in raw["example_rows"]] if base < MAX_ROWS else []
+                if base < MAX_ROWS or r["n"].get("severity") in ("low", "medium", "high", "critical"):
+                    w.row(r)
+                else:
+                    unsaved += 1
+            out = None                                     # freed before the next batch is parsed
+        w.close()
+    except BaseException:
+        if w is not None:
+            w.abort()
+        raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        with contextlib.suppress(OSError):                 # a run with no rows leaves no folder
+            os.rmdir(downloads_dir(run_id))
+    if unsaved:
+        summary["rows_not_kept"] = unsaved
+        log(f"the detection rules read all {summary['rows']:,} row(s). {unsaved:,} row(s) with no detection, after "
+            f"the first {MAX_ROWS:,}, are not kept: chat cannot search them", "warning")
+    summary["data_type"] = data_type
+    return summary
+
+
+# What the rows of each file_readers type are called; the rest are "Collected files".
+_KIND_TYPE = {"Windows event log": "windows", "network capture": "network",
+              **dict.fromkeys(("text", "PDF document", "rich text", "Office document", "e-mail", "mailbox", "picture"), "document")}
+_NOT_READ_SHOWN = 200                                       # names kept on the run; the log has the count
+
+
+class _Machines:
+    """Which machine the files of one folder came from, when a file does not say it itself."""
+
+    def __init__(self):
+        self.registry, self.logs = {}, {}
+
+    def saw(self, root, name, rows):
+        """An event log's rows: the newest event has the name the machine had last."""
+        if "forwardedevents" in name.lower():              # the events of other machines
+            return
+        new = max(((r["n"]["ts"], r["n"]["host"], r["raw"].get("Channel")) for r in rows
+                   if r["n"].get("ts") and r["n"].get("host")), default=None)
+        if new:
+            of = self.logs.setdefault(root, {})
+            of[name] = max(new, of.get(name, new))
+
+    def name(self, root):
+        of = self.logs.get(root)
+        if not of:
+            return self.registry.get(root)
+        # Two logs of one channel with two names, or a file named after its machine beside
+        # another machine's: a folder with the logs of several machines.
+        by_channel: dict = {}
+        named = False
+        for name, (_, host, channel) in of.items():
+            short = host.split(".")[0].lower()
+            by_channel.setdefault(channel, set()).add(short)
+            named = named or short in os.path.basename(name).lower()
+        mixed = any(len(h) > 1 for h in by_channel.values()) or named and len(set().union(*by_channel.values())) > 1
+        return self.registry.get(root) if mixed else max(of.values())[1]
+
+
+def _batches(case_id, run_id, path, name, work, log):
+    """(rows, summary) of a file, a batch at a time: a log's pieces, or what file_readers
+    finds in it."""
+    from .file_readers import Helper
+    with contextlib.closing(Helper()) as helper:
+        yield from _file_batches(case_id, run_id, path, name, work, log, helper)
+
+
+def _file_batches(case_id, run_id, path, name, work, log, helper):
+    from services.workflow_service import is_cancelled
+    from . import file_readers as fr
+    machines, inside, not_read, kinds = _Machines(), 0, [], {}
+    first = True
+    for part in fr.parts(path, name or "file", work, helper=helper, stopped=lambda: is_cancelled(run_id),
+                         room=lambda n: _room(run_id, n)):
+        alone = part.depth == 0
+        inside += not alone
+        kinds[part.kind] = kinds.get(part.kind, 0) + 1
+        root = fr.root_of(part.name)
+        if part.kind == "Windows registry file" and not machines.name(root):
+            machines.registry[root] = fr.computer_name(part.path, part.name)
+        # Where the rows came from, when they do not say it themselves: another file of the
+        # same folder named the machine, and a profile folder names the account.
+        known = {"host": machines.name(root), "user": fr.owner_of(part.name)} if part.kind != "log" else {}
+        rows = alerts = 0
+        sets, no = {}, 0
+        say = log if alone else (lambda msg, level="info": None)
+        ids = fr.hashes(part.path) if part.path and not (alone and part.kind == "log") else {}
+
+        def read(batch, key=None, use_model=False):
+            cols = sets.setdefault(key, {})
+            out, s = _read_piece(case_id, run_id, batch, say, use_model=use_model, known=cols, quiet=part.quiet or key in fr.QUIET_SETS,
+                                 where=known, about=f"{part.name} {key or ''}")
+            if part.kind == "script":                      # found, not seen running
+                for r in out:
+                    if r["n"].get("severity") in ("high", "critical"):
+                        r["n"]["severity"] = "medium"
+            if part.kind == "spreadsheet or document":       # a log saved as a workbook, or a letter
+                table = key not in (*fr.QUIET_SETS, "macro", "active content")
+                s["data_type"] = {"other": "document"}.get(guess_type(out), guess_type(out)) if table else "document"
+            s.setdefault("data_type", _KIND_TYPE.get(part.kind) or (None if part.kind == "log" else "forensic"))
+            if not alone:
+                s["data_type"] = "forensic"
+                for r in out:
+                    if isinstance(r.get("raw"), dict):
+                        r["raw"] = {**r["raw"], "_file": part.name}
+            if key and len(sets) > 1:
+                for r in out:
+                    if isinstance(r.get("raw"), dict):
+                        r["raw"].setdefault("_table", key)
+            if part.kind == "Windows event log":
+                machines.saw(root, part.name, out)
+            return out, s
+
+        why = part.note
+        try:
+            if part.sets is not None:
+                for key, chunk in part.batches():
+                    out, s = read((part.kind, chunk), key)
+                    rows, alerts = rows + s["rows"], alerts + s["alerts"]
+                    yield out, s
+                    if is_cancelled(run_id):
+                        raise ValueError("stopped")
+            elif part.kind in ("log", "text"):
+                for text in (pieces if part.kind == "log" else fr.readable)(part.path):
+                    no += 1
+                    if no == 2:
+                        log(f"a large file: it is read in pieces of {PIECE_CHARS // (1 << 20)} million characters. "
+                            f"The detection rules read every row", "info")
+                    # The model reads the start of a file only: one description, not one per piece.
+                    out, s = read(text, use_model=alone and no == 1 and fr.for_model(part.name, text))
+                    rows, alerts = rows + s["rows"], alerts + s["alerts"]
+                    yield out, s
+                    if no > 1:
+                        log(f"piece {no}: {rows:,} row(s) read so far, {alerts:,} alert(s)", "info")
+            if part.sets is not None and alone and not rows:
+                raise fr.Damaged("no records were found in it")
+        except Exception as e:                             # noqa: BLE001 -- one file, not the whole archive
+            if is_cancelled(run_id) or getattr(e, "errno", None) == 28 or isinstance(e, MemoryError):
+                raise
+            why = str(e)[:300] if isinstance(e, ValueError) and str(e) else \
+                f"the file is damaged or not complete ({type(e).__name__})"
+            if not rows and not isinstance(e, fr.Unreadable) or isinstance(e, fr.Damaged):
+                # A damaged file still holds readable text.
+                quiet, part.quiet = part.quiet, True
+                for key, chunk in fr.Part(part.name, part.kind, part.path, sets=helper.rows("binary file", part.path, part.name)).batches():
+                    out, s = read((part.kind, chunk), "readable text")
+                    rows += s["rows"]
+                    yield out, s
+                part.quiet = quiet
+        if why:
+            not_read.append({"file": part.name, "why": why})
+        if ids or why:
+            # The file itself: its hashes meet the case's, and chat finds it by name.
+            size = os.path.getsize(part.path) if part.path and os.path.exists(part.path) else None
+            f = {"file": part.name, "type": part.kind, "size": size, **ids, **({"note": why} if why else {})}
+            n = {"message": f"file {part.name}", **({"hash": ids["sha256"], "hashes": [ids["md5"], ids["sha1"]]} if ids else {}),
+                 **{k: v for k, v in known.items() if v}}
+            yield [{"n": n, "raw": f}], {"format": part.kind, "via": "reader", "rows": 1, "alerts": 0, "row_errors": 0,
+                                         "data_type": _KIND_TYPE.get(part.kind, "forensic") if alone else "forensic"}
+        if not alone or why:
+            log(f"{part.name}: {part.kind}, {rows:,} row(s)" + (f", {alerts:,} alert(s)" if alerts else "")
+                + (f" — {why}" if why else ""), "warning" if why else "info")
+        first = False
+    if first:
+        raise ValueError("there are no files in it")
+    if inside or not_read:
+        yield [], {"rows": 0, "alerts": 0, "inside": inside, "kinds": kinds, "not_read_count": len(not_read),
+                   "not_read": not_read[:_NOT_READ_SHOWN]}
+
+
+def _room(run_id, need=0):
+    """The rows are kept as text on the disk Elasticsearch shares: it goes read-only at 95%."""
+    import shutil
+    du = shutil.disk_usage(downloads_dir(run_id))
+    if du.free - need < max(2 << 30, du.total // 20):
+        raise ValueError(f"the appliance has only {du.free / 1e9:.1f} GB of free disk space, and 5% is kept so the "
+                         f"search engine can still write: free disk space, or add a smaller part of the log")
+
+
+def _add_summary(total, s):
+    """A later piece's numbers into the file's summary."""
+    total.update({k: s[k] for k in ("inside", "kinds", "not_read", "not_read_count") if k in s})
+    for k in ("rows", "alerts", "row_errors", "behaviour", "leftover_lines"):
+        if s.get(k):
+            total[k] = total.get(k, 0) + s[k]
+    for part in ("sigma", "thor"):
+        for k, v in (s.get(part) or {}).items():
+            if k != "rules" and isinstance(v, int):
+                total.setdefault(part, {})[k] = (total.get(part) or {}).get(k, 0) + v
+    for k, pick in (("first_ts", min), ("last_ts", max)):
+        total[k] = pick(filter(None, (total.get(k), s.get(k))), default=None)
+
+
+def _same_columns(rows, mapping, known) -> dict:
+    """A later piece's column mapping: what the pieces before it settled, for every
+    column it still has, then what only this piece shows."""
+    have = {c for r in _spread(rows, 300) for c in r}
+    out = {f: c for f, c in mapping.items() if f != "_alt"}
+    out.update({f: c for f, c in known.items() if f != "_alt" and c in have})
+    alt = {f: list(dict.fromkeys([*(known.get("_alt") or {}).get(f, []), *(mapping.get("_alt") or {}).get(f, [])]))
+           for f in {**(known.get("_alt") or {}), **(mapping.get("_alt") or {})}}
+    alt = {f: [c for c in cs if c != out.get(f)] for f, cs in alt.items()}
+    if any(alt.values()):
+        out["_alt"] = {f: cs for f, cs in alt.items() if cs}
+    return out
+
+
+_TEXT_COLS = ("autostart", "text", "body", "links", "link", "arguments", "shell_command", "powershell_command", "value_data",
+              "message", "received", "tab_url", "description")
+
+
+# Events whose TargetUserName is a group, not a person.
+_GROUP_EVENTS = {*range(4727, 4736), 4737, *range(4754, 4759), 4764, 4799}
+_NOT_A_DOMAIN = {"", "-", "nt authority", "nt service", "builtin", "window manager", "font driver host", "iis apppool",
+                 "nt virtual machine", "workgroup"}
+
+
+def _aws_who(raw) -> str | None:
+    """Who made a CloudTrail request: an IAM user, the person of an SSO session, a role, or root."""
+    kind, arn = (str(raw.get(f"userIdentity.{k}") or "") for k in ("type", "arn"))
+    if kind == "Root" or arn.endswith(":root") and kind != "AWSAccount":
+        return "aws-root"                                  # "root" alone is the Linux account elsewhere
+    if kind == "FederatedUser" or ":assumed-role/AWSReservedSSO_" in arn:
+        return arn.rsplit("/", 1)[-1] or None
+    return raw.get("userIdentity.userName") or raw.get("userIdentity.sessionContext.sessionIssuer.userName") or None
+
+
+def _event_who(n, raw):
+    """The machine and the person of one Windows event: the event's own fields say it, a
+    guess by column name made machines of driver names and people of groups."""
+    n["host"] = raw.get("Computer") or n.get("host")
+    here = str(n["host"] or "").split(".")[0].lower()
+    sides = ("Subject",) if raw.get("EventID") in _GROUP_EVENTS else ("Target", "Subject")
+    for side in sides:
+        u, d = str(raw.get(f"{side}UserName") or "").strip(), str(raw.get(f"{side}DomainName") or "").strip()
+        if u in ("", "-") or u.endswith("$") or d.lower() in _NOT_A_DOMAIN - {"", "-", "workgroup"}:
+            continue
+        # A local account keeps its bare name: the row's machine says whose it is.
+        n["user"] = u if "@" in u or d.lower() in _NOT_A_DOMAIN or d.split(".")[0].lower() == here else f"{d}\\{u}"
+        return
+    u = str(n.get("user") or "")
+    if any(f"{x}UserName" in raw for x in ("Target", "Subject")) and not u.endswith("$") \
+            or u.split("\\")[0].lower() in _NOT_A_DOMAIN - {"-"}:
+        n.pop("user", None)
+
+
+def _stopped_by_shutdown(rows):
+    """A security service that stops in the minute of a shutdown (1074, 6006) stops with
+    every other service: low, not a sign that somebody turned the defence off."""
+    from datetime import datetime
+
+    def code(r):
+        return str(r["raw"].get("EventID") or r["raw"].get("EventCode") or "") if isinstance(r["raw"], dict) else ""
+
+    def when(r):
+        try:
+            return datetime.fromisoformat(str(r["n"].get("ts"))[:19]).timestamp()
+        except ValueError:
+            return None
+    def host(r):
+        return str(r["n"].get("host") or "").split(".")[0].lower()
+    stops = [r for r in rows if r["n"].get("detected_by") == ["security-service-stopped"] and code(r) == "7036"]
+    downs = {(host(r), when(r)) for r in rows if code(r) in ("1074", "6006")} if stops else ()
+    for r in stops:
+        at = when(r)
+        if at and any(h == host(r) and t and abs(t - at) <= 60 for h, t in downs):
+            r["n"]["severity"] = "low"
+
+
+def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=False, where=None,
+                about="") -> tuple[list, dict]:
+    """(rows, summary) of a file's text, or of one piece of it, or of (type, rows) from
+    file_readers. `known` carries the columns and the severity scale from piece to piece;
+    `quiet` rows are never judged by a rule; `where` is the machine and the account of
+    rows that name none; `about` is the file's (and the sheet's) name."""
+    given = isinstance(text, tuple)
+    thor = None if given else thor_rows(text)
     if thor is not None:
         out, st = thor
-        if data_type not in DATA_TYPES:
-            data_type = "edr"
         tss = sorted(r["n"]["ts"] for r in out if r["n"].get("ts"))
         log(f"THOR scan log: {st['findings']:,} Alert/Warning line(s) read as detections; "
             f"{st['other_lines']:,} other line(s) (Info, notices) left out", "info")
-        summary = {"format": "thor-json", "via": "thor", "data_type": data_type, "rows": len(out),
-                   "alerts": len(out), "row_errors": 0, "thor": st,
-                   "first_ts": tss[0] if tss else None, "last_ts": tss[-1] if tss else None}
-        _write(run_id, {artifact_name(data_type): out})
-        return summary
-    fmt, rows, left = read(text)
+        return out, {"format": "thor-json", "via": "thor", "data_type": "edr", "rows": len(out),
+                     "alerts": len(out), "row_errors": 0, "thor": st,
+                     "first_ts": tss[0] if tss else None, "last_ts": tss[-1] if tss else None}
+    fmt, rows, left = (*text, []) if given else read(text)
     mapping = detect_columns(rows) if rows else {}
+    known = {} if known is None else known
+    if rows:
+        mapping = known["mapping"] = _same_columns(rows, mapping, known["mapping"]) if known.get("mapping") else mapping
     summary = {"format": fmt or "text", "mapping": {f: c for f, c in mapping.items() if f != "_alt"}}
     stats: dict = {}
-    out = normalize(rows, mapping, stats) if rows else []
+    if fmt == "Windows event log" and rows and "Computer" in rows[0]:
+        mapping.update(host="Computer", ts="TimeCreated")
+        for f in ("host", "ts"):
+            (mapping.get("_alt") or {}).pop(f, None)
+    cloudtrail = not given and bool(rows) and all(
+        {"eventTime", "eventSource", "eventName", "userIdentity.type"} <= r.keys() for r in rows[:20])
+    if cloudtrail:
+        # Its columns are always the same. Read by their names, the account a request is ABOUT
+        # became the one who made it, and an API's address a web site somebody visited.
+        mapping = known["mapping"] = {"ts": "eventTime", "src_ip": "sourceIPAddress", "rule": "eventName", "message": "errorMessage"}
+        summary.update(mapping=mapping, data_type="cloud")
+    out = normalize(rows, mapping, stats, known.setdefault("scales", {})) if rows else []
+    for r in out if cloudtrail else ():
+        who = _aws_who(r["raw"])
+        if who:
+            r["n"]["user"] = who
     model = None
-    if out and recognized(out):
-        summary["via"] = "parser"
+    for r in out if given else ():
+        raw = r["raw"]
+        if fmt == "Windows event log" and raw.get("Computer"):
+            _event_who(r["n"], raw)
+        texts = [str(raw[k]) for k in _TEXT_COLS if raw.get(k)]
+        if texts:                                          # free text in a column: what it names joins the case
+            found = indicators("\n".join(texts))
+            for k, v in found.items():
+                if v and not r["n"].get(k):
+                    r["n"][k] = v[:200]
+            r["n"].setdefault("message", texts[0][:2000])
+    for r in out if where else ():
+        r["n"].update({k: v for k, v in where.items() if v and not r["n"].get(k)})
+    if out and (given or cloudtrail or recognized(out)):
+        summary["via"] = "reader" if given else "parser"
         log(f"read {len(out):,} {fmt.upper()} row(s); columns: "
             + ", ".join(f"{f}={c}" for f, c in summary["mapping"].items())
             + ("; also from " + ", ".join(f"{f}={'/'.join(c)}" for f, c in mapping["_alt"].items())
@@ -2450,7 +3043,7 @@ def ingest(case_id, run_id, path, data_type, log) -> dict:
             log(f"{stats['row_errors']:,} row(s) had values the reader could not take — kept as text "
                 f"with their indicators", "warning")
         if left:
-            model = _model(case_id, run_id, log)
+            model = _model(case_id, run_id, log) if use_model else None
             extra, how, st = _free_text(left, model, log, f"{len(left):,} line(s) did not fit the "
                                         f"{fmt.upper()} structure")
             out += extra
@@ -2460,7 +3053,7 @@ def ingest(case_id, run_id, path, data_type, log) -> dict:
     else:
         why = (f"{fmt.upper()} rows with no time or no host/user/IP column" if rows
                else "no known structure")
-        model = _model(case_id, run_id, log)
+        model = _model(case_id, run_id, log) if use_model else None
         out, summary["via"], st = _free_text(text.splitlines(), model, log, why)
         if st:
             summary["llm"] = st
@@ -2481,6 +3074,15 @@ def ingest(case_id, run_id, path, data_type, log) -> dict:
                         + "; chat and the report read it with the rest of the case", "info")
             except Exception as e:                         # noqa: BLE001 -- the rows are kept either way
                 log(f"the model could not describe the file ({e})", "warning")
+    if quiet:
+        for r in out:
+            r["n"].pop("severity", None)
+            r["n"].pop("rule", None)
+        tss = sorted(r["n"]["ts"] for r in out if r["n"].get("ts"))
+        summary.update(rows=len(out), first_ts=tss[0] if tss else None, last_ts=tss[-1] if tss else None, alerts=0,
+                       row_errors=stats.get("row_errors", 0))
+        return out, summary
+    _stopped_by_shutdown(out)
     summary["sigma"] = {k: v for k, v in sigma_pass(out, log).items() if k != "titles"}
     try:
         corr = correlation_pass(out, log)
@@ -2490,19 +3092,14 @@ def ingest(case_id, run_id, path, data_type, log) -> dict:
     out += corr
     summary["sigma"]["correlations"] = len(corr)
     from . import behaviour
-    found = behaviour.run(out, rules().get("behaviour"), log)
+    found = behaviour.run(out, rules().get("behaviour"), log, about=about)
     out += found
     summary["behaviour"] = len(found)
-    if data_type not in DATA_TYPES:                    # "auto": the analyst left it to us
-        data_type = guess_type(out)
-        log(f"this looks like {DATA_TYPES[data_type]} data", "info")
-    summary["data_type"] = data_type
     tss = sorted(r["n"]["ts"] for r in out if r["n"].get("ts"))
     summary.update(rows=len(out), first_ts=tss[0] if tss else None, last_ts=tss[-1] if tss else None,
                    alerts=sum(1 for r in out if r["n"].get("severity") in ("medium", "high", "critical")),
                    row_errors=stats.get("row_errors", 0))
-    _write(run_id, {artifact_name(data_type): out})
-    return summary
+    return out, summary
 
 
 def _write(run_id, data):
@@ -2519,11 +3116,19 @@ def _write(run_id, data):
 _READERS = threading.BoundedSemaphore(2)
 
 
+def _path_name(item) -> str:
+    """The file's name, with its folders when it was added from one: they name the
+    machine and the account an artifact belongs to."""
+    name, base = str(item.get("name") or ""), str(item.get("file_name") or "")
+    return name if "/" in name and name.endswith(base[-40:]) else base
+
+
 def start(case_id, item, data_type) -> str:
     """Create the case run for an attached log and parse it in the background. The
     run is case work like a collection: it fuses, shows in the case and arms the
     case's auto-fuse switch when it ends."""
-    from services.workflow_service import add_log_to_run, create_automation_run, update_run_status
+    from services.workflow_service import (add_log_to_run, create_automation_run, is_cancelled,
+                                           register_cancel_event, unregister_cancel, update_run_status)
     from . import case_files
     label = DATA_TYPES.get(data_type, "Log data")
     rid = create_automation_run(RUN_TYPE, f"{label}: {item['name']}", case_id=case_id, details={
@@ -2535,17 +3140,23 @@ def start(case_id, item, data_type) -> str:
         add_log_to_run(rid, msg, level)
 
     def work():
+        register_cancel_event(rid)                         # Stop ends a large file between two pieces
         try:
             update_run_status(rid, "running", progress=5)
             with _READERS:
-                s = ingest(case_id, rid, path, data_type, log)
+                s = ingest(case_id, rid, path, data_type, log, _path_name(item))
             update_run_status(rid, "completed", progress=100, details=s)
             log(f"done — {s['facts']:,} fact(s) from {s['lines']:,} line(s); chat and the report read them "
                 f"as the customer's account" if data_type == NOTES else
                 f"done — {s['rows']:,} row(s), {s['alerts']:,} alert(s); Refusion adds them to the case", "success")
         except Exception as e:                             # noqa: BLE001
+            if is_cancelled(rid):
+                log("stopped: no rows of this file were kept", "warning")
+                return
             log(f"could not read the file: {e}", "error")
             update_run_status(rid, "failed", error=str(e))
+        finally:
+            unregister_cancel(rid)
     threading.Thread(target=work, daemon=True, name=f"extlog-{rid}").start()
     return rid
 

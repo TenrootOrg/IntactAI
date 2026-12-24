@@ -64,6 +64,23 @@ def _wild(pat: str, cased=False, pre=False, post=False):
     return re.compile("".join(out), 0 if cased else re.I | re.S)
 
 
+def _longest_piece(pat: str) -> str:
+    """The longest text between a value's wildcards, lower-cased: without it in a text the
+    value cannot match, and `in` answers that 100 times faster than the regex."""
+    parts, i = [""], 0
+    while i < len(pat):
+        if pat[i] == "\\" and i + 1 < len(pat) and pat[i + 1] in "*?\\":
+            parts[-1] += pat[i + 1]
+            i += 2
+            continue
+        if pat[i] in "*?":
+            parts.append("")
+        else:
+            parts[-1] += pat[i]
+        i += 1
+    return max(parts, key=len).lower()
+
+
 def _has_wild(s: str) -> bool:
     # Read escapes in pairs, as _wild() does: USBSTOR\\* is a backslash and THEN a
     # wildcard (a look-behind took the star for escaped and matched it literally).
@@ -181,6 +198,9 @@ def _matcher(mods, value):
             return False
         sv = str(v) if not isinstance(v, bool) else ("true" if v else "false")
         return any(t(sv) for t in tests)
+    if len(tests) == 1:                                    # nearly every value: no generator per test
+        only = tests[0]
+        return lambda v: v is not None and only(str(v) if not isinstance(v, bool) else ("true" if v else "false"))
     return test
 
 
@@ -276,12 +296,11 @@ def _search(body):
         if any(isinstance(k, (dict, list)) for k in kws):
             raise Unsupported("mixed keyword list")
         lits = [_unescape(str(k)).lower() for k in kws if not _has_wild(str(k))]
-        wild = [_wild(str(k), pre=True, post=True).pattern for k in kws if _has_wild(str(k))]
-        rx = re.compile("|".join(f"(?:{w})" for w in wild), re.I | re.S) if wild else None
+        wild = [(_longest_piece(str(k)), _wild(str(k)).search) for k in kws if _has_wild(str(k))]
 
-        def kw(ev, lits=lits, rx=rx):
+        def kw(ev, lits=lits, wild=wild):
             for t in ev.texts_lower():
-                if any(k in t for k in lits) or (rx is not None and rx.fullmatch(t)):
+                if any(k in t for k in lits) or any(p in t and rx(t) for p, rx in wild):
                     return True
             return False
         return kw
@@ -395,6 +414,24 @@ def _required_names(det, conds):
     return None
 
 
+def _reads(body) -> set | None:
+    """The fields a named search looks at, or None when it reads the whole row (keywords)."""
+    if isinstance(body, dict):
+        out = set()
+        for spec, vals in body.items():
+            field, *mods = str(spec).split("|")
+            if not field:
+                return None
+            out.add(field)
+            if "fieldref" in [m.lower() for m in mods]:
+                out |= {str(v) for v in (vals if isinstance(vals, list) else [vals])}
+        return out
+    if isinstance(body, list) and body and all(isinstance(x, dict) for x in body):
+        parts = [_reads(x) for x in body]
+        return None if None in parts else set().union(*parts)
+    return None
+
+
 def compile_rule(doc):
     """A parsed rule YAML -> compiled rule dict, or raise Unsupported."""
     det = doc.get("detection") or {}
@@ -404,6 +441,7 @@ def compile_rule(doc):
     conds = cond if isinstance(cond, list) else [cond]
     searches = {k: _search(v) for k, v in det.items() if k not in ("condition", "timeframe")}
     trees = [_condition(str(c), searches) for c in conds]
+    reads = [_reads(v) for k, v in det.items() if k not in ("condition", "timeframe")]
     ls = doc.get("logsource") or {}
     tags = [str(t) for t in doc.get("tags") or []]
     return {"id": str(doc.get("id") or doc.get("title")), "title": str(doc.get("title") or "Sigma rule"),
@@ -415,6 +453,7 @@ def compile_rule(doc):
             "mitre": sorted({t.split(".", 1)[1].upper() for t in tags if re.match(r"attack\.t\d{4}", t)}),
             "searches": searches, "trees": trees,
             "names": _required_names(det, conds),
+            "reads": None if None in reads else frozenset().union(*reads),
             # False: a low signal normal systems also raise -- context only, never
             # counted toward a "burst of suspicious activity" (behaviour.py).
             "burst": doc.get("x-intact-burst") is not False}
@@ -426,6 +465,8 @@ def load(dirs=RULE_DIRS, min_level=MIN_LEVEL) -> dict:
     A file may hold several YAML documents: a correlation rule ships beside the
     base rule it counts."""
     import yaml
+    # The C parser when the image has it: the same documents, 20 s faster on the first file.
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     present = [d for d in dirs if os.path.isdir(d)]
     key = tuple((d, os.path.getmtime(d)) for d in present)
     if key == _CACHE["key"]:
@@ -449,7 +490,7 @@ def load(dirs=RULE_DIRS, min_level=MIN_LEVEL) -> dict:
                     continue
                 try:
                     with open(os.path.join(root, fn)) as fh:
-                        docs = [x for x in yaml.safe_load_all(fh) if isinstance(x, dict)]
+                        docs = [x for x in yaml.load_all(fh, Loader=loader) if isinstance(x, dict)]
                 except Exception:                          # noqa: BLE001
                     skipped["unreadable"] = skipped.get("unreadable", 0) + 1
                     continue
@@ -581,7 +622,7 @@ def correlate(items, correlations=None, max_members=50) -> list:
         if t is None:
             continue
         ev = Event(row)
-        profs = _profiles_cached(ev)
+        profs = profiles(ev)
         if profs:
             events.append((t, i, ev, profs))
     events.sort(key=lambda e: e[0])
@@ -717,7 +758,7 @@ ALIASES = {
 class Event:
     """A row with Sigma's field lookup: exact name, case-insensitive name, dotted
     suffix ("Image" finds "Event.EventData.Image"), then the taxonomy aliases."""
-    __slots__ = ("row", "_low", "_last", "_texts", "_ltexts", "_ef")
+    __slots__ = ("row", "_low", "_last", "_texts", "_ltexts", "_ef", "_got")
 
     def __init__(self, row):
         self.row = row
@@ -726,6 +767,7 @@ class Event:
         self._texts = None
         self._ltexts = None
         self._ef = False                    # edr(): not worked out yet
+        self._got = {}
 
     def _index(self):
         self._low, self._last = {}, {}
@@ -754,8 +796,17 @@ class Event:
                     self._last.setdefault(".".join(parts[i:]), v)
 
     def get(self, field):
+        # Hundreds of rules ask for the same few fields: each is looked up once per row
+        # (an auditd row cost 11 ms, most of it here).
         if field in self.row:
             return self.row[field]
+        try:
+            return self._got[field]
+        except KeyError:
+            v = self._got[field] = self._find(field)
+            return v
+
+    def _find(self, field):
         if self._low is None:
             self._index()
         f = str(field).lower().replace(" ", "")
@@ -971,8 +1022,8 @@ def profiles(row) -> set:
                or "").lower()                         # NXLog, PowerShell, Winlogbeat names for the provider
     if eid not in (None, "") and (chan or prov):
         try:
-            eid = int(str(eid).strip())
-        except ValueError:
+            eid = int(float(str(eid).strip()))             # "4688.0": a number column with a gap in it
+        except (ValueError, OverflowError):
             eid = None
         # Sysmon for Linux shares the event IDs, on channel "Linux-Sysmon/Operational":
         # profiled as Windows, no Linux Sigma rule ever ran on it (2026-10-15).
@@ -987,7 +1038,8 @@ def profiles(row) -> set:
                 out.add((osname, cat, "sysmon"))
                 if cat in _REGISTRY:
                     out.add(("windows", "registry_event", "sysmon"))
-                if eid == 12:                          # Sysmon 12 = a key or value added OR deleted
+                # Sysmon 12 is a key or value added OR deleted; its EventType says which.
+                if eid == 12 and "create" not in str(ev.get("EventType") or "").lower():
                     out.add(("windows", "registry_delete", "sysmon"))
                 if cat == "dns_query":                 # a DNS query: the generic DNS rules apply too
                     out.add((None, "dns", None))
@@ -1027,8 +1079,7 @@ def profiles(row) -> set:
         win = "\\" in str(proc) or str(proc).lower().endswith(".exe") or ".exe" in str(cmd).lower()
         out.add(("windows" if win else "linux", "process_creation", None))
     # osquery process events: macOS EndpointSecurity (es_process_events) or the Linux
-    # audit / eBPF tables. Profiles are cached per row SHAPE, so this must not turn on a
-    # value: exec, fork and exit rows share one shape (an exit row only repeats the path).
+    # audit / eBPF tables. Exec, fork and exit rows count alike (an exit row only repeats the path).
     oq = str(ev.get("name") or "")
     if oq in ("es_process_events", "process_events", "bpf_process_events") and _has(ev, "columns.path"):
         out.add(("macos" if oq.startswith("es_") else "linux", "process_creation", None))
@@ -1136,9 +1187,8 @@ def profiles(row) -> set:
         # fingerprint text matches, so other lines stay quiet.
         out.update(_APP_LOGS)
         out.update(_DEVICE_INDICATORS)
-        # ESXi syslog too. Not decided by the line's content: profiles are cached per
-        # row SHAPE and every free-text row has one shape. The ESXi rules match
-        # ESXi-only text (esxcli ..., vob.user.ssh.enabled), so other lines stay quiet.
+        # ESXi syslog too. The ESXi rules match ESXi-only text (esxcli ...,
+        # vob.user.ssh.enabled), so other lines stay quiet.
         out.add(("esxi", None, None))
     if str(ev.row.get("@odata.type") or "").endswith(("AlertIncident", "AlertConfiguration")):
         # Entra ID PIM alerts (Graph /identityGovernance/roleManagementAlerts): 7 high
@@ -1216,9 +1266,6 @@ def _applies(rule, profs) -> bool:
     return False
 
 
-_PROF_CACHE: dict = {}
-
-
 def _audit_status(kw):
     """A Windows Security event's Keywords -> "success" / "failure": the text an export
     writes ("Audit Success") or the raw mask (0x8020000000000000: bit 53 success, 52 failure)."""
@@ -1241,53 +1288,48 @@ def _edr_family(ev) -> bool:
     return not_a_process(ev.own)
 
 
-def _edr_sig(ev):
-    view = ev.edr()
-    return (view["category"], view["os"]) if view else None
-
-
-def _profiles_cached(ev):
-    """profiles() depends on which columns a row has, plus a few values (the
-    Windows event id / channel / provider and the URL's form): rows of one export
-    share the answer, so it is worked out once per such signature."""
-    row = ev.row
-    urls = tuple(str(ev.get(n) or "")[:12].find("://") >= 0 for n in ("c-uri", "url"))
-    sig = (tuple(row), ev.get("EventID"), ev.get("EventCode"), ev.get("Channel"), ev.get("LogName"),
-           ev.get("Provider"), ev.get("SourceName"), urls,
-           bool(re.match(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d+)?/", str(ev.get("url") or ""))),
-           str(ev.get("Image") or ev.get("FileName") or "")[-4:].lower() == ".exe",
-           str(row.get("@odata.type") or "")[-20:],          # a Graph object's kind (PIM alert or not)
-           _edr_sig(ev))                                     # an EDR file event: its kind and OS
-    got = _PROF_CACHE.get(sig)
-    if got is None:
-        if len(_PROF_CACHE) > 20000:
-            _PROF_CACHE.clear()
-        got = _PROF_CACHE[sig] = profiles(ev)
-    return got
-
-
 def evaluate(row, rules=None, _cache=None) -> list:
     """The rules (level >= medium) that match one row, best first."""
     rules = load()["rules"] if rules is None else rules
     ev = Event(row)
-    profs = _profiles_cached(ev)
+    # Worked out for each row: a memory per set of columns gave a macOS row the answer of a
+    # Linux one with the same columns, so its rules did not run (it saves 0.08 ms a row).
+    profs = profiles(ev)
     if not profs:
         return []
     key = tuple(sorted(map(str, profs)))
     cache = _cache if _cache is not None else {}
     todo = cache.get(key)
     if todo is None:
-        todo = cache[key] = [r for r in rules if _applies(r, profs)]
+        mine = list(enumerate(r for r in rules if _applies(r, profs)))
+        by_field = [x for x in mine if x[1].get("reads") is not None]
+        todo = cache[key] = (by_field, [x for x in mine if x[1].get("reads") is None],
+                             sorted(set().union({"eventName"}, *(r["reads"] for _, r in by_field))), {})
+    by_field, by_text, fields, seen = todo
+    # Rules that read fields give the same answer for the same values, and a log repeats
+    # itself: an audit log ran 340 rules on each of 4,440 lines, at 130 lines a second.
+    sig = tuple(v if type(v) in (str, int, type(None)) else (type(v), repr(v)) for v in map(ev.get, fields))
+    hits = seen.get(sig)
+    if hits is None:
+        if len(seen) >= 50_000:
+            seen.clear()
+        hits = seen[sig] = _matching(by_field, ev)
+    if by_text:
+        hits = sorted(hits + _matching(by_text, ev), key=lambda x: x[0])
+    return [r for _, r in sorted(hits, key=lambda x: -LEVELS.get(x[1]["level"], 0))]
+
+
+def _matching(rules, ev) -> list:
     hits = []
     name = ev.get("eventName")
     name = str(name).lower() if name is not None else None
-    for r in todo:
+    for i, r in rules:
         if r.get("names") is not None and name not in r["names"]:
             continue                                # it requires another eventName (_required_names)
         try:
             res = _Lazy(r["searches"], ev)          # a search runs only if the condition asks
             if any(t(res) for t in r["trees"]):
-                hits.append(r)
+                hits.append((i, r))
         except Exception:                                  # noqa: BLE001 -- one odd value, not the file
             continue
-    return sorted(hits, key=lambda r: -LEVELS.get(r["level"], 0))
+    return hits
