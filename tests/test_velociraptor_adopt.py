@@ -637,7 +637,7 @@ class TestTheOperatorCanFindIt(unittest.TestCase):
         # endpoint. An operator who thinks it might will not use it during an
         # incident.
         panel = read(PANEL).lower()
-        self.assertTrue("nothing is collected from the endpoint" in panel
+        self.assertTrue("intact collects nothing from the machine" in panel
                         or "no collection is started" in panel)
 
     def test_it_hands_off_to_the_workflows_tab(self):

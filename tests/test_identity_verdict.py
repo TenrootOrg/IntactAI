@@ -165,7 +165,7 @@ console.log(_entHosts(rows,_hostPeople(people),{rows}));"""
         self.assertNotIn("Deep-dive now", out)
         self.assertIn('<span class="vchip c">compromised</span>', out)
         self.assertIn("Also seen:", out)                              # people without findings on one line
-        self.assertIn("Why it ranks #1", out)
+        self.assertIn("Reason for rank #1", out)
         self.assertIn("· Likely", out)
         self.assertIn(">escalate<", out)
         self.assertIn("<b>1</b> crit", out)

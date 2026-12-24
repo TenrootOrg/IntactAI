@@ -131,9 +131,9 @@ const unauth = skew => [200, { mode: 'login', authenticated: false, server_time:
     await p.submit('submitBtn');
     assert.ok(p.shown('clockWarn'), 'the clock warning shows at 120 s skew');
     const t = p.$('clockWarn').textContent;
-    assert.ok(t.includes("This computer's clock and the appliance's clock differ by 2 minutes"), t);
-    assert.ok(t.includes("codes may be refused. Ask an administrator to check the appliance's time."), t);
-    assert.ok(/Appliance time: .+\./.test(t), 'the appliance time is shown: ' + t);
+    assert.ok(t.includes("The clock of this computer and the clock of the Intact server differ by 2 minutes"), t);
+    assert.ok(t.includes("Intact can refuse your codes. Tell an administrator to make sure that the time of the Intact server is correct."), t);
+    assert.ok(/Intact server time: .+\./.test(t), 'the appliance time is shown: ' + t);
   }
 
   // --- mfa_expired -> back to the password ----------------------------------------
@@ -213,7 +213,7 @@ const unauth = skew => [200, { mode: 'login', authenticated: false, server_time:
     assert.strictEqual(p.$('mfaSecret').textContent, 'JBSW Y3DP EHPK 3PXP', 'the secret in groups of 4');
     assert.strictEqual(p.$('mfaAccount').textContent, 'alice');
     assert.ok(p.shown('clockWarn'), 'the clock warning shows on the setup screen at 120 s skew');
-    assert.ok(/offline/.test(p.$('setupStep').textContent) && /Aegis/.test(p.$('setupStep').textContent));
+    assert.ok(/without internet/.test(p.$('setupStep').textContent) && /Aegis/.test(p.$('setupStep').textContent));
 
     p.$('confirmCode').value = '111111';
     await p.submit('confirmBtn');
@@ -298,7 +298,7 @@ const unauth = skew => [200, { mode: 'login', authenticated: false, server_time:
   {
     const g = await dash({ user: 'olga', role: 'operator', role_label: 'Operator', mfa_enabled: false, mfa_required: false },
                          () => [403, { error: 'mfa_enroll_required', message: 'Set up two-step login first.' }]);
-    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step login', 'API tokens', 'Log out'], 'off: the setup link');
+    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step login', 'API tokens', 'Sign out'], 'off: the setup link');
     assert.strictEqual(g.d.querySelector('a[href="/login.html?mfa=setup"]').textContent, 'Two-step login');
     await g.w.fetch('/api/cases');
     await sleep(30);
@@ -306,7 +306,7 @@ const unauth = skew => [200, { mode: 'login', authenticated: false, server_time:
   }
   {
     const g = await dash({ user: 'root', role: 'superadmin', role_label: 'Super-admin', mfa_enabled: true, mfa_required: true });
-    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step login: on', 'API tokens', 'Log out'], 'required: no Turn off');
+    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step login: on', 'API tokens', 'Sign out'], 'required: no Turn off');
   }
   {
     let reauthed = false;
@@ -322,7 +322,7 @@ const unauth = skew => [200, { mode: 'login', authenticated: false, server_time:
         if (url === '/api/auth/mfa/disable') return b.code === '222222' ? [200, { success: true }] : [401, { error: 'invalid_code' }];
         return [404, {}];
       });
-    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step login: on', 'Turn off two-step login', 'API tokens', 'Log out']);
+    assert.deepStrictEqual(g.items(), ['Change password', 'Two-step login: on', 'Turn off two-step login', 'API tokens', 'Sign out']);
 
     const done = g.w.fetch('/api/thing', { method: 'POST' });
     await sleep(30);

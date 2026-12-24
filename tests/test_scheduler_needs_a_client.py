@@ -34,7 +34,7 @@ class ScheduleNeedsAClient(unittest.TestCase):
         save = js[js.index("    // Validation"):]
         self.assertIn("if (!envWide && clientIds.length === 0)", save)
         self.assertIn("schedulerClientManager.totalClients === 0 ? SCHEDULE_NO_CLIENTS", save)
-        self.assertIn("No Velociraptor clients exist yet, online or offline.", js)
+        self.assertIn("No Velociraptor machines exist yet, online or offline.", js)
 
 
 if __name__ == "__main__":

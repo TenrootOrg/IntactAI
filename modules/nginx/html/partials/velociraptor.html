@@ -15,7 +15,7 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-yellow-200">Velociraptor is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">The Velociraptor server container exists but isn't running. Hunts and collections will fail until it's started. Run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code> on the host, or use <span class="text-yellow-200">Settings → System Maintenance</span> to restart it.</p>
+                        <p class="text-sm text-yellow-100/80 mt-1">The Velociraptor server container does not run. Until you start it, hunts and collections fail. Run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code> on the Intact server.</p>
                     </div>
                 </div>
 
@@ -53,7 +53,7 @@
                             Hunt
                         </button>
                     </div>
-                    <p class="text-gray-400 mb-6 text-sm" x-text="forensicsMode === 'raw' ? 'Run artifact hunts and collect raw data from clients' : 'Collect artifacts from clients (new or existing collection) — analysis happens at the case level'"></p>
+                    <p class="text-gray-400 mb-6 text-sm" x-text="forensicsMode === 'raw' ? 'Run artifact hunts and collect raw data from the machines' : 'Collect artifacts from the machines (new or existing collection). The analysis is in the case.'"></p>
                     <!-- Collection Section -->
                     <div class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-4">
                         <!-- Raw mode title -->
@@ -95,9 +95,9 @@
                             <!-- Clients picker (Collection mode) -->
                             <div x-show="forensicsMode === 'ai'">
                                 <div class="flex items-center justify-between mb-2">
-                                    <label class="block text-sm font-medium text-gray-300">Clients</label>
+                                    <label class="block text-sm font-medium text-gray-300">Machines</label>
                                     <div class="flex gap-2">
-                                        <button type="button" onclick="forensicsClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Reload the client list from Velociraptor">↻ Refresh</button>
+                                        <button type="button" onclick="forensicsClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">↻ Refresh</button>
                                         <button onclick="selectAllForensicsClients(true)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">Select All</button>
                                         <button onclick="selectAllForensicsClients(false)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">None</button>
                                     </div>
@@ -106,7 +106,7 @@
                                     oninput="filterForensicsClients(this.value)"
                                     class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white mb-2 focus:border-blue-500 focus:outline-none">
                                 <div id="forensics-client-list" class="bg-gray-900 border border-gray-700 rounded-lg p-3 max-h-96 overflow-y-auto space-y-2">
-                                    <p class="text-sm text-gray-500">Loading clients...</p>
+                                    <p class="text-sm text-gray-500">Intact gets the machine list…</p>
                                 </div>
                             </div>
 
@@ -117,8 +117,8 @@
                                      clients. Populated from /api/velociraptor/labels. -->
                                 <div>
                                     <label class="block text-sm font-medium text-gray-300 mb-1">
-                                        Target labels
-                                        <span class="text-xs text-gray-500 font-normal">— optional; none = all clients</span>
+                                        By label
+                                        <span class="text-xs text-gray-500 font-normal">— optional. No label = entire fleet</span>
                                     </label>
                                     <!-- Single-line dropdown: shows the selection summary; click to
                                          reveal a checkbox list of labels. No selection = all clients. -->
@@ -126,7 +126,7 @@
                                         <button type="button" id="forensics-hunt-labels-btn"
                                                 onclick="toggleForensicsLabelsDropdown(event)"
                                                 class="w-full flex items-center justify-between bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white text-left focus:border-blue-500 focus:outline-none">
-                                            <span id="forensics-hunt-labels-summary" class="truncate">All clients</span>
+                                            <span id="forensics-hunt-labels-summary" class="truncate">Entire fleet</span>
                                             <svg class="w-4 h-4 text-gray-400 flex-shrink-0 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
                                             </svg>
@@ -136,7 +136,7 @@
                                         </div>
                                     </div>
                                     <p id="forensics-hunt-labels-empty" class="text-xs text-gray-500 mt-1 hidden">
-                                        No client labels found — the hunt will run on <strong>all clients</strong>.
+                                        No labels found. The hunt runs on the <strong>entire fleet</strong>.
                                     </p>
                                 </div>
                                 <!-- One hunt per artifact (raw-mode only). Default: false = one
@@ -149,9 +149,9 @@
                                     <input type="checkbox" id="forensics-per-artifact-toggle"
                                            class="mt-0.5 w-4 h-4 rounded border-gray-700 bg-gray-800 text-blue-600 focus:ring-blue-500">
                                     <span>
-                                        <strong>Dispatch one hunt per artifact</strong>
+                                        <strong>Run one hunt for each artifact</strong>
                                         <span class="block text-xs text-gray-500 mt-0.5">
-                                            Creates N separate Velociraptor hunts + N workflow rows (one per artifact in the blueprint) instead of one bundled hunt. Easier to cancel / re-run / monitor a single artifact.
+                                            Intact creates one Velociraptor hunt and one workflow row for each artifact in the blueprint, not one hunt for all. You can stop, monitor or run again each artifact separately.
                                         </span>
                                     </span>
                                 </label>
@@ -170,7 +170,7 @@
                                             <input type="number" id="forensics-collection-time" value="30" placeholder="30" min="1" max="1440"
                                                 class="w-24 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                             <span class="text-sm text-gray-400">minutes</span>
-                                            <span class="text-xs text-gray-500 ml-2">(how long to let the hunt collect before it's finalized)</span>
+                                            <span class="text-xs text-gray-500 ml-2">(how long the hunt collects data before Intact closes it)</span>
                                         </div>
                                     </div>
                                 </div>
@@ -192,7 +192,7 @@
 
                 <!-- ==================== OFFLINE COLLECTORS TAB ==================== -->
                 <div x-show="forensicsTab === 'offline'" class="max-w-3xl">
-                    <p class="text-gray-400 mb-6 text-sm">Generate standalone collectors for air-gapped or offline systems, then import results for analysis</p>
+                    <p class="text-gray-400 mb-6 text-sm">Generate a standalone collector for air-gapped or offline machines. Then import the results for analysis.</p>
 
                     <!-- Generate/Import Sub-tabs -->
                     <div class="flex gap-1 mb-4">
@@ -207,12 +207,12 @@
                     <!-- Generate Tab -->
                     <div id="offline-tab-generate" class="offline-tab-content">
                         <div class="bg-gray-800 rounded-lg p-6 border border-gray-700">
-                            <p class="text-sm text-gray-400 mb-4">Generate a standalone executable that collects forensic artifacts without requiring network connectivity.</p>
+                            <p class="text-sm text-gray-400 mb-4">Generate a standalone executable file. It collects forensic artifacts without a network connection.</p>
                             <div class="space-y-4">
                                 <div>
                                     <label class="block text-sm font-medium text-gray-300 mb-2">Select Blueprint</label>
                                     <select id="offline-gen-config" class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-3 text-sm focus:border-blue-500 focus:outline-none">
-                                        <option value="">Loading blueprints...</option>
+                                        <option value="">Intact gets the blueprint list…</option>
                                     </select>
                                 </div>
                                 <!-- Target build: one flat radio group, grouped
@@ -275,7 +275,7 @@
                                                 <input type="radio" name="offline-gen-target" value="darwin:standard"
                                                        class="text-blue-600 bg-gray-800 border-gray-600 focus:ring-blue-500">
                                                 <span class="text-gray-300">Modern</span>
-                                                <span class="text-xs text-gray-500">(Intel x86_64 — Velociraptor doesn't ship a darwin-arm64 yet)</span>
+                                                <span class="text-xs text-gray-500">(Intel x86_64 — Velociraptor has no darwin-arm64 build yet)</span>
                                             </label>
                                         </div>
                                     </div>
@@ -289,7 +289,7 @@
                                     <svg class="w-4 h-4 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                                     </svg>
-                                    <span>Artifacts that don't apply to the selected OS are removed automatically before building (e.g. Windows-only artifacts are dropped for a Linux or macOS target, and replaced with the matching OS triage set). The collector run log lists exactly what was removed.</span>
+                                    <span>Before Intact builds the collector, it automatically removes artifacts that do not apply to the selected OS. For example, for a Linux or macOS target, it replaces Windows-only artifacts with the triage set for that OS. The run log of the collector shows exactly what Intact removed.</span>
                                 </div>
 
                                 <!-- No-progress watchdog (optional, per build) -->
@@ -297,7 +297,7 @@
                                     <label class="block text-sm font-medium text-gray-300 mb-1">No-progress timeout <span class="text-xs text-gray-500 font-normal">(seconds, optional)</span></label>
                                     <input type="number" id="offline-progress-timeout" min="60" max="86400" placeholder="1800 (default)"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
-                                    <p class="text-xs text-gray-500 mt-1">A single artifact that produces no output for this long is terminated, so one stuck artifact (e.g. a glob wedged on a dead mount) can't hang the whole collection. Blank = 1800s (30 min).</p>
+                                    <p class="text-xs text-gray-500 mt-1">If an artifact gives no output for this time, the collector stops it. One blocked artifact (for example, a file search on a dead mount) then cannot block the full collection. Empty = 1800 s (30 min).</p>
                                 </div>
 
                                 <!-- Container encryption (optional, opt-in) -->
@@ -306,15 +306,15 @@
                                     <select id="offline-enc-scheme" onchange="onOfflineEncSchemeChange(this.value)"
                                             class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
                                         <option value="none">None — unencrypted ZIP (default)</option>
-                                        <option value="password">Password — one shared secret locks &amp; unlocks (portable across servers)</option>
-                                        <option value="x509">X509 — this server's certificate; auto-decrypts on import (no password)</option>
+                                        <option value="password">Password — one password encrypts &amp; decrypts (you can import on any server)</option>
+                                        <option value="x509">X509 — certificate of this Intact server; automatic decryption on import (no password)</option>
                                     </select>
 
                                     <!-- Password field -->
                                     <div id="offline-enc-password-wrap" class="hidden">
                                         <input type="password" id="offline-enc-password" placeholder="Encryption password"
                                                class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
-                                        <p class="text-xs text-gray-500 mt-1">You'll need this same password at import. Portable: import on any server with the password.</p>
+                                        <p class="text-xs text-gray-500 mt-1">The same password is necessary for the import. With the password, you can import on any server.</p>
                                     </div>
 
                                     <!-- Scheme explainer -->
@@ -337,9 +337,9 @@
 
                     <!-- Import Tab -->
                     <div id="offline-tab-import" class="offline-tab-content hidden">
-                        <div class="velo-org-slot mb-4" data-hint="The collection is imported into this org."></div>
+                        <div class="velo-org-slot mb-4" data-hint="Intact imports the collection into this org."></div>
                         <div class="bg-gray-800 rounded-lg p-6 border border-gray-700">
-                            <p class="text-sm text-gray-400 mb-4">Upload the ZIP file generated by the offline collector. Results will be imported into Velociraptor.</p>
+                            <p class="text-sm text-gray-400 mb-4">Upload the ZIP file from the offline collector. Intact imports the results into Velociraptor.</p>
                             <div class="space-y-4">
                                 <div id="offline-dropzone" class="border-2 border-dashed border-gray-600 rounded-lg p-8 text-center hover:border-blue-500 transition-colors cursor-pointer">
                                     <input type="file" id="offline-import-file" accept=".zip" class="hidden" onchange="handleOfflineFileSelect(event)">
@@ -347,15 +347,15 @@
                                         <svg class="mx-auto h-12 w-12 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
                                         </svg>
-                                        <p id="offline-dropzone-text" class="text-sm font-medium">Click to select ZIP file or drag & drop</p>
-                                        <p class="text-xs text-gray-500 mt-1">Any file size supported (resumable upload)</p>
+                                        <p id="offline-dropzone-text" class="text-sm font-medium">Click to select a ZIP file, or drag it here</p>
+                                        <p class="text-xs text-gray-500 mt-1">All file sizes. Keep this page open until the upload is completed.</p>
                                     </div>
                                 </div>
                                 <!-- Optional decryption password (only for encrypted collections) -->
                                 <div class="mb-1">
                                     <input type="password" id="offline-import-password" placeholder="Decryption password (only if the collection is encrypted)"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
-                                    <p class="text-xs text-gray-500 mt-1">Leave blank for unencrypted collections. For X509/PGP, enter the session password recovered with your private key.</p>
+                                    <p class="text-xs text-gray-500 mt-1">If the collection is not encrypted, leave this field empty. For X509/PGP, enter the session password that you recovered with your private key.</p>
                                 </div>
                                 <!-- Upload Progress -->
                                 <div id="offline-upload-progress" class="hidden">
@@ -390,23 +390,23 @@
                   server, not in an air-gapped ZIP.
                 -->
                 <div x-show="forensicsTab === 'adopt'" class="max-w-3xl">
-                    <p class="text-gray-400 mb-6 text-sm">Pull a collection that already ran on the Velociraptor server into this case &mdash; including one an investigator launched by hand in the Velociraptor GUI.</p>
+                    <p class="text-gray-400 mb-6 text-sm">Add a collection that already ran on the Velociraptor server to this case. It can also be a collection that an investigator started in the Velociraptor GUI.</p>
 
                     <div class="bg-gray-800 rounded-lg p-6 border border-gray-700">
                         <div class="space-y-4">
-                            <div class="velo-org-slot" data-hint="A flow or hunt id is looked up in this org (a workflow id uses the org it ran in)."></div>
+                            <div class="velo-org-slot" data-hint="Intact looks for a flow ID or hunt ID in this org. For a workflow ID, it uses the org of that workflow."></div>
                             <div>
                                 <label class="block text-sm font-medium text-gray-300 mb-1">Flow ID, Hunt ID or Workflow ID</label>
                                 <input type="text" id="adopt-id" placeholder="F.CVJ8K2M4NQ1P0, H.CVJ8K2M4NQ1P0 or velociraptor_collection_1789045831972"
                                        class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm font-mono focus:border-blue-500 focus:outline-none"
                                        @keydown.enter="adoptVelociraptorId()">
-                                <p class="text-xs text-gray-500 mt-1">Copy a flow or hunt id from the Velociraptor GUI, or a workflow id from the Workflows page. A hunt pulls every client that reported; a flow pulls one host; a workflow pulls whatever that run collected from Velociraptor.</p>
+                                <p class="text-xs text-gray-500 mt-1">Copy a flow ID or hunt ID from the Velociraptor GUI, or a workflow ID from the Workflows page. A hunt adds all machines that reported. A flow adds one machine. A workflow adds all data that it collected from Velociraptor.</p>
                             </div>
 
                             <div class="bg-gray-900 border border-gray-700 rounded-lg p-3">
                                 <p class="text-xs text-gray-400">
-                                    Only artifacts fusion has mappers for are read &mdash; anything else in the collection is skipped and never enters the case graph.
-                                    Nothing is collected from the endpoint. Once the data lands, the case report refreshes on its own.
+                                    Intact reads only the artifacts that fusion has mappers for. It ignores all other artifacts, and they do not go into the case graph.
+                                    Intact collects nothing from the machine. When the data is in the case, the case report refreshes automatically.
                                 </p>
                             </div>
 

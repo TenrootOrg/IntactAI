@@ -189,8 +189,8 @@ const shown = (win, el) => {
   check((store.blueprints || []).length > 0, `blueprints loaded from the backend (${(store.blueprints || []).length})`);
 
   console.log('\n-- the four tabs --');
-  for (const [label, want] of [['Acquire from endpoint', 'acquire'], ['Use a kept image', 'reuse'],
-                               ['Upload a dump', 'upload'], ['Pull from another case', 'adopt']]) {
+  for (const [label, want] of [['Acquire from machine', 'acquire'], ['Use a kept image', 'reuse'],
+                               ['Upload an image', 'upload'], ['Copy from another case', 'adopt']]) {
     const b = byText(label);
     check(!!b, `the "${label}" tab button exists`);
     if (!b) continue;
@@ -231,7 +231,7 @@ const shown = (win, el) => {
   if (store.symLib) {
     await sleep(200);
     const txt = (doc.querySelector('[x-show="memoryTab === \'symbols\'"]') || doc.body).textContent;
-    check(/On this appliance/.test(txt), 'the "On this appliance" card is shown');
+    check(/On the Intact server/.test(txt), 'the "On this appliance" card is shown');
     check(store.symLib.packs.every(p => p.dated) && (!store.symLib.packs.length || /pack last updated/.test(txt)),
           `each pack shows the date of its last update (${store.symLib.packs.map(p => p.name + ' ' + p.dated).join(', ') || 'no pack'})`);
     check(/per-kernel table/.test(txt), 'the per-kernel count is shown');
@@ -247,7 +247,7 @@ const shown = (win, el) => {
   check(!!curated && !!yaraOnly && !!allPlug,
         `found the three blueprint shapes (curated=${curated} yara-only=${yaraOnly} all=${allPlug})`);
 
-  byText('Acquire from endpoint').click(); await sleep(200);
+  byText('Acquire from machine').click(); await sleep(200);
   store.selectedClient = 'C.testonly0000000';
 
   for (const [bpId, yara, wantMode] of [[curated, true, 'layered'], [curated, false, 'plugin'],
@@ -300,7 +300,7 @@ const shown = (win, el) => {
   }
 
   console.log('\n-- upload: hands off to Workflows and shows nothing here --');
-  byText('Upload a dump').click();
+  byText('Upload an image').click();
   await sleep(300);
   store.setUploadFile(new win.File([new Uint8Array(4096)], 'PhysicalMemory.raw',
                                    { type: 'application/octet-stream' }));
@@ -329,7 +329,7 @@ const shown = (win, el) => {
         `no upload UI state is left on the memory page (${leftovers.join(', ') || 'none'})`);
 
   console.log('\n-- pull from another case --');
-  byText('Pull from another case').click();
+  byText('Copy from another case').click();
   await sleep(300);
   store.adoptId = 'memory_1790012609712';
   await sleep(50);

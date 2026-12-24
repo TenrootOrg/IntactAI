@@ -144,7 +144,7 @@ console.log(JSON.stringify([
         finally:
             os.unlink(t.name)
         self.assertIn("could not use the AI model: The key was rejected.", out[0])
-        self.assertIn("Your AI report below was kept", out[0])
+        self.assertIn("Intact kept your AI report below", out[0])
         self.assertEqual(out[1], "", "another timeframe's note is not shown here")
         self.assertEqual(out[2], "")
 

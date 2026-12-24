@@ -89,7 +89,7 @@ function page(confirmAnswer = true) {
     await p.api.onForensicsBlueprintChange('bp1');
     await p.api.startForensicsCollection('raw');
     assert.strictEqual(p.confirms.length, 1);
-    assert.ok(/ALL clients/.test(p.confirms[0]), p.confirms[0]);
+    assert.ok(/ENTIRE FLEET/.test(p.confirms[0]), p.confirms[0]);
     assert.strictEqual(p.sent.length, 0, 'cancelled hunt must not be sent');
     const q = page(true);
     await q.api.onForensicsBlueprintChange('bp1');

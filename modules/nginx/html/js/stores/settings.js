@@ -244,15 +244,15 @@ document.addEventListener('alpine:init', () => {
                     this.offlineModels = d.models || [];
                     this.offlineBase = d.base || '';
                     if (!this.offlineModels.length) {
-                        this.offlineModelsError = 'That server has no models installed yet.';
+                        this.offlineModelsError = 'That server has no models.';
                     }
                 } else {
                     this.offlineModels = [];
-                    this.offlineModelsError = (d && d.error) || 'Could not list models.';
+                    this.offlineModelsError = (d && d.error) || 'Intact could not get the list of models.';
                 }
             } catch (e) {
                 this.offlineModels = [];
-                this.offlineModelsError = 'Could not reach the backend: ' + e.message;
+                this.offlineModelsError = 'The browser could not connect to Intact: ' + e.message;
             }
             this.offlineModelsLoading = false;
         },
@@ -304,7 +304,7 @@ document.addEventListener('alpine:init', () => {
                 if (!r.ok) return '';
                 const list = (await r.json()).models || [];
                 if (!list.length || list.some(m => m.id === id || m.canonical_id === id)) return '';
-                return '"' + id + '" is not a model name — pick one from the list under the Model field. Closest: '
+                return '"' + id + '" is not a model name. Select one from the list under the Model field. Closest: '
                        + list.slice(0, 3).map(m => m.id).join(', ') + (list.length > 3 ? ', …' : '');
             } catch (e) { return ''; }
         },
@@ -372,9 +372,9 @@ document.addEventListener('alpine:init', () => {
         // (a Linux client downloads ~3x a Windows one), 1 min to 4 h, and says it.
         veloWaveText() {
             const n = this.veloUpgrade.eligible || 0;
-            if (!n) return 'No client can be upgraded from here right now.';
+            if (!n) return 'There is no client to upgrade from here now.';
             const min = Math.round((this.veloUpgrade.spread_seconds || Math.min(4 * 3600, Math.max(60, 2 * n))) / 60);
-            return n.toLocaleString() + ' client(s); downloads spread over ~' + min + ' min.';
+            return n.toLocaleString() + ' client(s). Intact divides the downloads over ~' + min + ' min.';
         },
 
 
@@ -391,35 +391,35 @@ document.addEventListener('alpine:init', () => {
                 // The pilot is optional: it is the cheap way to catch a bad package on
                 // one machine, not a lock on the fleet. Without one, say so once.
                 if (!this.veloUpgrade.pilot_passed) {
-                    if (!confirm('No pilot has passed for ' + ver + ' yet. A bad package would then reach every client at once. Upgrade all ' + who + ' anyway?')) return;
+                    if (!confirm('No pilot completed correctly for ' + ver + ' yet. Without a pilot, a bad package goes to every client at the same time. Upgrade all ' + who + ' without a pilot?')) return;
                     body.without_pilot = true;
                 }
             }
             if (!confirm('Upgrade the Velociraptor client on ' + who + ' to ' + ver + '? Each client restarts during the upgrade.'
-                         + (stage === 'rest' ? ' Followed in Settings → Actions for 24 hours, checked once an hour.' : ''))) return;
+                         + (stage === 'rest' ? ' Intact follows it in Settings → Actions for 24 hours, with one check each hour.' : ''))) return;
             const r = await fetch('/api/velociraptor/clients/upgrade', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
             });
             const d = await r.json().catch(() => ({}));
             if (!r.ok) return (this.veloAction = { ok: false, text: (stage === 'pilot' ? 'Pilot' : 'Upgrade') + ' not started: ' + (d.error || 'HTTP ' + r.status) });
-            this.veloAction = { ok: true, text: (stage === 'pilot' ? 'Pilot' : 'Upgrade') + ' started — follow it in Settings → Actions.' };
+            this.veloAction = { ok: true, text: (stage === 'pilot' ? 'Pilot' : 'Upgrade') + ' started. See Settings → Actions.' };
             setTimeout(() => window.ActiveCase.gotoSystemWorkflows(), 600);
         },
 
 
         async refreshVeloClientInfo() {
             // A hunt on the whole fleet from one small link (QA C-093 / F-067): ask first.
-            if (!confirm('Ask every Velociraptor client to report again?\n\nThis starts a Generic.Client.Info hunt on ALL clients ' +
-                         '(read-only; it stays open for days so offline clients answer when next seen).')) return;
+            if (!confirm('Ask every Velociraptor client to report again?\n\nThis starts a Generic.Client.Info hunt on the ENTIRE FLEET. ' +
+                         'The hunt only reads data. It stays open for days, thus offline clients answer when they connect again.')) return;
             this.veloRefreshing = true;
             try {
                 const r = await fetch('/api/velociraptor/clients/refresh-info', { method: 'POST' });
                 const d = await r.json().catch(() => ({}));
                 this.veloRefreshMsg = r.ok
-                    ? { ok: true, text: 'Asked — online clients answer within minutes, offline ones when next seen (' + d.open_days + ' days). The page updates by itself.' }
-                    : { ok: false, text: 'Could not ask: ' + (d.error || 'HTTP ' + r.status) };
+                    ? { ok: true, text: 'Intact asked the clients. Online clients answer in a few minutes, offline clients when they connect again (' + d.open_days + ' days). The page updates automatically.' }
+                    : { ok: false, text: 'Intact could not ask the clients: ' + (d.error || 'HTTP ' + r.status) };
             } catch (e) {
-                this.veloRefreshMsg = { ok: false, text: 'Could not ask: ' + e.message };
+                this.veloRefreshMsg = { ok: false, text: 'Intact could not ask the clients: ' + e.message };
             }
             this.veloRefreshing = false;
         },
@@ -467,12 +467,12 @@ document.addEventListener('alpine:init', () => {
             if (d.provider === 'openrouter' && key && !masked)
                 return { ok: true, text: 'Save makes this the OpenRouter key of the whole system.' };
             if (d.provider !== 'openrouter' && key)
-                return { ok: true, text: 'Using the key entered here' + (masked ? ' (ends in ' + key.slice(-4) + ').' : '.') };
+                return { ok: true, text: 'Intact uses the key entered here' + (masked ? ' (ends in ' + key.slice(-4) + ').' : '.') };
             if (d.provider === 'azure-openai' && (d.azure_endpoint || '') !== (this._loadedDecision.azure_endpoint || ''))
-                return { ok: false, text: 'A saved key works only with its own endpoint. Enter the key of this one, or save to check.' };
-            if (saved === 'entra') return { ok: true, text: 'Using your saved Azure Entra ID sign-in.' };
+                return { ok: false, text: 'A saved key works only with its own endpoint. Enter the key of this endpoint, or save to test it.' };
+            if (saved === 'entra') return { ok: true, text: 'Intact uses your saved Azure Entra ID sign-in.' };
             // A key of four characters or fewer is masked whole: no ending to show.
-            if (saved) return { ok: true, text: `Using your saved ${label} key` + (saved.endsWith('•') ? '.' : ` (ends in ${saved.slice(-4)}).`) };
+            if (saved) return { ok: true, text: `Intact uses your saved ${label} key` + (saved.endsWith('•') ? '.' : ` (ends in ${saved.slice(-4)}).`) };
             return { ok: false, text: `No ${label} API key is saved. Enter one here.` };
         },
 
@@ -481,8 +481,8 @@ document.addEventListener('alpine:init', () => {
             try {
                 const r = await fetch('/api/config/decision_model/refresh', { method: 'POST' });
                 const d = await r.json().catch(() => ({}));
-                if (d.success) this.showMessage('Decision-model catalog updated — ' + d.model_count + ' models from OpenRouter', 'success');
-                else this.showMessage('Decision-model catalog not updated (the previous list is kept): ' + (d.error || 'HTTP ' + r.status), 'error');
+                if (d.success) this.showMessage('Decision-model catalog updated: ' + d.model_count + ' models from OpenRouter', 'success');
+                else this.showMessage('Decision-model catalog not updated (Intact keeps the previous list): ' + (d.error || 'HTTP ' + r.status), 'error');
             } catch (e) {
                 this.showMessage('Decision-model catalog not updated: ' + e.message, 'error');
             }
@@ -494,9 +494,9 @@ document.addEventListener('alpine:init', () => {
         decisionWhyInactive() {
             const a = this.config.agentic, d = a.decision_model;
             const shared = (p) => a.llm_mode === 'online' && a.online_llm.provider === p && a.online_llm.api_key;
-            if (d.mode !== 'online') return d.url ? '' : 'Offline mode needs the URL of a decision-model server on your network.';
-            if (d.provider === 'azure-openai' && !(d.azure_endpoint || a.online_llm.azure_endpoint)) return 'Needs the https:// endpoint of your Azure OpenAI resource.';
-            if (d.provider === 'azure-openai' && !d.model) return 'Needs the name of your GPT-6 Luna deployment in Azure.';
+            if (d.mode !== 'online') return d.url ? '' : 'Enter the URL of a decision-model server on your network.';
+            if (d.provider === 'azure-openai' && !(d.azure_endpoint || a.online_llm.azure_endpoint)) return 'Enter the https:// endpoint of your Azure OpenAI resource.';
+            if (d.provider === 'azure-openai' && !d.model) return 'Enter the name of your GPT-6 Luna deployment in Azure.';
             return d.api_key || shared(d.provider) || !this.decisionCatalog.saved_keys || this.decisionCatalog.saved_keys[d.provider]
                 ? '' : `No ${this.decisionLabel()} API key is saved. Enter one here.`;
         },
@@ -505,8 +505,8 @@ document.addEventListener('alpine:init', () => {
         decisionDisclosure() {
             const d = this.config.agentic.decision_model;
             if (d.mode !== 'online') return 'Masked case data stays on your network (the server above).';
-            if (d.provider !== 'openrouter') return `Masked case data is sent to ${this.decisionLabel()}.`;
-            return 'Masked case data is sent to OpenRouter and the model\'s vendor (TypeSafe for Jev, Cloudflare for Clef).';
+            if (d.provider !== 'openrouter') return `Intact sends masked case data to ${this.decisionLabel()}.`;
+            return 'Intact sends masked case data to OpenRouter and to the vendor of the model (TypeSafe for Jev, Cloudflare for Clef).';
         },
 
         // One made-up question to what is ON SCREEN (saved or not) -- no case data.
@@ -523,7 +523,7 @@ document.addEventListener('alpine:init', () => {
                 // OpenRouter's own words are an 80-character link; they stay as the tooltip.
                 if (/key limit exceeded/i.test(d.error || '')) {
                     d.detail = d.error;
-                    d.error = 'Your OpenRouter key has reached its spending limit. Raise the limit at openrouter.ai, or use another key.';
+                    d.error = 'Your OpenRouter key is at its spending limit. Increase the limit at openrouter.ai, or use a different key.';
                 }
                 this.decisionTestResult = d;
             } catch (e) {
@@ -666,7 +666,7 @@ document.addEventListener('alpine:init', () => {
                     // done whether or not this works.
                     if (this._CATALOGS[provider]) await this._refreshCatalog(provider);
                 } else {
-                    this.showMessage('Failed to save Agentic config', 'error');
+                    this.showMessage('Intact could not save the Agentic configuration', 'error');
                 }
             } catch (e) {
                 this.showMessage('Error: ' + e.message, 'error');
@@ -707,7 +707,7 @@ document.addEventListener('alpine:init', () => {
                     const r = await fetch('/api/config/ollama-cloud/models?limit=1',
                                           { headers: { 'X-LLM-Api-Key': encodeURIComponent(key) } });
                     const d = await r.json();
-                    out = d.error || !d.total ? { error: d.error || 'it lists no models' } : { count: d.total };
+                    out = d.error || !d.total ? { error: d.error || 'it has no models' } : { count: d.total };
                 } catch (e) { out = { error: e.message }; }
             } else {
                 // The vendors' own lists carry no prices: OpenRouter's public list does, so
@@ -724,13 +724,13 @@ document.addEventListener('alpine:init', () => {
         async updateCatalog(provider = this.config.agentic.online_llm.provider, key) {
             const entry = this._CATALOGS[provider];
             if (!entry) {
-                this.showMessage('This provider has no model list to fetch: type the name as it is in your own account.', 'info');
+                this.showMessage('This provider has no model list. Type the name as it is in your own account.', 'info');
                 return;
             }
             this.updatingCatalog = true;
             const res = await this._refreshCatalog(provider, key);
             if (res.error) {
-                this.showMessage(entry[0] + ' catalog not updated, the previous list is kept: '
+                this.showMessage(entry[0] + ' catalog not updated (Intact keeps the previous list): '
                     + (res.error === 'no API key' ? 'enter the API key first.' : res.error), 'error');
                 this.updatingCatalog = false;
                 return;
@@ -741,12 +741,12 @@ document.addEventListener('alpine:init', () => {
             let testing = '';
             // Paid: one call per model on the OpenRouter key, so ask (QA F-056, decision 6).
             if (provider === 'openrouter' &&
-                confirm('Also test the big vendors\' OpenRouter models now?\n\nOne paid 1-token call per model on your OpenRouter key ' +
-                        '(it runs in Settings → Actions). The model picker then marks which ones answer.')) {
+                confirm('Also test the OpenRouter models of the large vendors now?\n\nIntact makes one paid 1-token call for each model with your OpenRouter key ' +
+                        '(see Settings → Actions). Then the model list shows which models answer.')) {
                 try {
                     const t = await fetch('/api/maintenance/test-openrouter-models', { method: 'POST' });
                     const td = await t.json().catch(() => ({}));
-                    testing = td.success ? '  ·  testing ' + td.models + ' models in Settings → Actions'
+                    testing = td.success ? '  ·  test of ' + td.models + ' models started, see Settings → Actions'
                                          : '  ·  models not tested: ' + (td.error || 'HTTP ' + t.status);
                 } catch (e) { testing = '  ·  models not tested: ' + e.message; }
             }
@@ -845,7 +845,7 @@ document.addEventListener('alpine:init', () => {
                 if (response.ok) {
                     window.currentConfig = this.config;
                     this.unsaved.timesketch = false;
-                    this.showMessage('Timesketch settings saved - containers restarting...', 'success');
+                    this.showMessage('Timesketch settings saved. The containers restart…', 'success');
                     if (this.config.timesketch.llm_mode === 'openrouter') this.config.timesketch.openrouter_key_pending = false;
                     if (this.config.timesketch.llm_mode === 'google') this.config.timesketch.google_ai_key_pending = false;
                     // Same fire-and-forget catalog refresh saveAgentic() does, so
@@ -864,7 +864,7 @@ document.addEventListener('alpine:init', () => {
                         window.ActiveCase.gotoSystemWorkflows();
                     }, 1000);
                 } else {
-                    this.showMessage('Failed to save Timesketch config', 'error');
+                    this.showMessage('Intact could not save the Timesketch configuration', 'error');
                 }
             } catch (e) {
                 this.showMessage('Error: ' + e.message, 'error');
@@ -916,7 +916,7 @@ document.addEventListener('alpine:init', () => {
                     try { const r = await fetch('/api/config/cloud');
                           if (r.ok) Object.assign(this.config.cloud, this._cloudDates(await r.json())); } catch (e) { /* dates only */ }
                 } else {
-                    this.showMessage('Failed to save Cloud config', 'error');
+                    this.showMessage('Intact could not save the Cloud configuration', 'error');
                 }
             } catch (e) {
                 this.showMessage('Error: ' + e.message, 'error');
@@ -985,18 +985,18 @@ document.addEventListener('alpine:init', () => {
 
         async generateSupportBundle() {
             this.saving = true;
-            this.showMessage('Support bundle workflow starting...', 'info');
+            this.showMessage('Intact starts the support bundle…', 'info');
             try {
                 const response = await fetch('/api/support-bundle/prepare', { method: 'POST' });
                 const result = await response.json();
                 if (response.ok && result.success) {
-                    this.showMessage('Bundle generation started - redirecting to Workflows', 'success');
+                    this.showMessage('Support bundle started. See Settings → Actions.', 'success');
                     setTimeout(() => { window.ActiveCase.gotoSystemWorkflows(); }, 500);
                 } else {
-                    this.showMessage('Bundle start failed: ' + (result.error || 'Unknown error'), 'error');
+                    this.showMessage('The support bundle did not start: ' + (result.error || 'unknown error'), 'error');
                 }
             } catch (e) {
-                this.showMessage('Bundle start error: ' + e.message, 'error');
+                this.showMessage('The support bundle did not start: ' + e.message, 'error');
             } finally {
                 this.saving = false;
             }
@@ -1035,7 +1035,7 @@ document.addEventListener('alpine:init', () => {
                     for (const s of this.purgeSections) this.purgeSelected[s.id] = false;
                 }
             } catch (e) {
-                this.purgeError = 'Scan failed: ' + e.message;
+                this.purgeError = 'Intact could not calculate the sizes: ' + e.message;
             } finally {
                 this.purgeScanning = false;
             }
@@ -1106,11 +1106,11 @@ document.addEventListener('alpine:init', () => {
                 .filter(s => this.purgeSelected[s.id])
                 .map(s => s.id);
             if (!ids.length) {
-                this.purgeError = 'Pick at least one section.';
+                this.purgeError = 'Select at least one section.';
                 return;
             }
             const total = this.purgeSelectedTotalLabel();
-            if (!confirm(`Purge ${ids.length} section(s) — frees ~${total}. This cannot be undone. Continue?`)) return;
+            if (!confirm(`Purge ${ids.length} section(s)? This deletes the data and frees ~${total}. You cannot undo this.`)) return;
 
             this.purgeRunning = true;
             this.purgeError = '';
@@ -1122,11 +1122,11 @@ document.addEventListener('alpine:init', () => {
                 });
                 const j = await r.json();
                 if (!r.ok || !j.run_id) throw new Error(j.error || `HTTP ${r.status}`);
-                this.showMessage(`Purging ${ids.length} section(s) — redirecting to Workflows`, 'info');
+                this.showMessage(`Purge of ${ids.length} section(s) started. See Settings → Actions.`, 'info');
                 this.purgeModalOpen = false;
                 setTimeout(() => { window.ActiveCase.gotoSystemWorkflows(); }, 500);
             } catch (e) {
-                this.purgeError = 'Purge error: ' + e.message;
+                this.purgeError = 'The purge did not start: ' + e.message;
             } finally {
                 this.purgeRunning = false;
             }
@@ -1189,10 +1189,10 @@ document.addEventListener('alpine:init', () => {
                 if (d && d.success) {
                     this.uploadedPackages = d.packages || [];
                 } else {
-                    this.showMessage('List packages failed: ' + (d.error || 'unknown'), 'error');
+                    this.showMessage('Intact could not list the packages: ' + (d.error || 'unknown'), 'error');
                 }
             } catch (e) {
-                this.showMessage('List packages request failed: ' + e.message, 'error');
+                this.showMessage('Intact could not list the packages: ' + e.message, 'error');
             }
             this.loadingPackages = false;
         },
@@ -1225,7 +1225,7 @@ document.addEventListener('alpine:init', () => {
                 if (d && (d.success || d.manifest)) {
                     this.applyManifest = d.manifest || d;
                 } else {
-                    this.showMessage('Manifest read failed: ' + (d.error || 'unknown'), 'error');
+                    this.showMessage('Intact could not read the manifest: ' + (d.error || 'unknown'), 'error');
                 }
                 try {
                     const cur = await currentRes.json();
@@ -1249,7 +1249,7 @@ document.addEventListener('alpine:init', () => {
                     }
                 }
             } catch (e) {
-                this.showMessage('Manifest request failed: ' + e.message, 'error');
+                this.showMessage('Intact could not read the manifest: ' + e.message, 'error');
             }
             this.loadingApplyInfo = false;
         },
@@ -1343,7 +1343,7 @@ document.addEventListener('alpine:init', () => {
         async applyUploadedPackage() {
             if (!this.applyPackage) return;
             if (!this.applySelectedModules.length) {
-                this.showMessage('Tick at least one module to apply', 'error');
+                this.showMessage('Select at least one module to apply', 'error');
                 return;
             }
             this.applying = true;
@@ -1395,7 +1395,7 @@ document.addEventListener('alpine:init', () => {
                     const rj = await rr.json();
                     if (rj && rj.success) uploadRunId = rj.run_id;
                 } catch (_) { /* best-effort — hook still creates the run */ }
-                this.showMessage('Uploading package… (progress shows in Workflows)', 'info');
+                this.showMessage('The upload of the package started. See Settings → Actions.', 'info');
                 this.closeApplyPackageModal();
                 window.ActiveCase.gotoSystemWorkflows();
                 this.applying = false;
@@ -1450,7 +1450,7 @@ document.addEventListener('alpine:init', () => {
                         if (failed) break;
                     }
                     if (failed || !uploadedPaths.length) {
-                        if (!failed) this.showMessage('Upload succeeded but no ID returned', 'error');
+                        if (!failed) this.showMessage('Upload completed, but the server gave no ID. Upload the file again.', 'error');
                         return;
                     }
                     try {
@@ -1481,7 +1481,7 @@ document.addEventListener('alpine:init', () => {
                         });
                         const d = await r.json();
                         if (r.ok && d.success) {
-                            this.showMessage('Apply started — see Workflows for progress', 'success');
+                            this.showMessage('Apply started. See Settings → Actions.', 'success');
                         } else {
                             this.showMessage('Apply failed: ' + (d.error || 'unknown'), 'error');
                         }
@@ -1513,7 +1513,7 @@ document.addEventListener('alpine:init', () => {
                 const d = await r.json();
                 if (r.ok && d.success) {
                     this.closeApplyPackageModal();
-                    this.showMessage('Apply started — check Workflows for progress', 'success');
+                    this.showMessage('Apply started. See Settings → Actions.', 'success');
                     setTimeout(() => { window.ActiveCase.gotoSystemWorkflows(); }, 500);
                 } else {
                     this.showMessage('Apply failed: ' + (d.error || 'unknown'), 'error');
@@ -1604,9 +1604,9 @@ document.addEventListener('alpine:init', () => {
                 // so one throw fixes the message everywhere at once.
                 if (r.status === 502 || r.status === 503 || r.status === 504) {
                     throw new Error(
-                        `the backend is not responding (HTTP ${r.status}). `
-                        + 'This is a local problem, not a GitHub or network one — '
-                        + 'check `docker ps` and `docker logs intact_backend`.');
+                        `the backend does not answer (HTTP ${r.status}). `
+                        + 'This is a local error, not an error of GitHub or the network. '
+                        + 'Examine `docker ps` and `docker logs intact_backend`.');
                 }
                 return r;
             } finally {
@@ -1775,22 +1775,22 @@ document.addEventListener('alpine:init', () => {
                     if (d.stale) {
                         const mins = Math.round((d.stale_age_s || 0) / 60);
                         this.showTopToast(
-                            'Showing the last known release list'
+                            'This is the last known release list'
                             + (mins ? ` (${mins} min old)` : '')
-                            + '. ' + (d.error || 'Could not refresh from GitHub.'),
+                            + '. ' + (d.error || 'Intact could not refresh it from GitHub.'),
                             'error');
                     }
                 } else if (d && d.offline) {
-                    this.showTopToast('No internet connection — cannot reach GitHub to list '
-                                    + 'releases. Reconnect and press refresh.', 'error');
+                    this.showTopToast('Intact has no internet and cannot get the list of releases from GitHub. '
+                                    + 'Connect it to the internet and click refresh.', 'error');
                 } else {
-                    this.showTopToast('Could not fetch releases: ' + (d.error || 'unknown'), 'error');
+                    this.showTopToast('Intact could not get the releases: ' + (d.error || 'unknown'), 'error');
                 }
             } catch (e) {
                 if (seq !== this._refsSeq) return;
                 const msg = e.name === 'AbortError'
-                    ? 'Fetch releases timed out after 60s — GitHub may be slow; try again in a minute.'
-                    : 'Fetch releases failed: ' + e.message;
+                    ? 'Intact did not get the releases in 60 s. GitHub can be slow. Try again in one minute.'
+                    : 'Intact could not get the releases: ' + e.message;
                 this.showTopToast(msg, 'error');
             }
             this.fetchingRefs = false;
@@ -1837,18 +1837,18 @@ document.addEventListener('alpine:init', () => {
             if (row.action !== 'noop') return row.current === row.target ? 'refresh' : 'upgrade';
             const failed = this.upgradeFailure(row);
             if (this.optedInReinstall.includes(row.module)) return failed ? 'retry' : 'reinstall';
-            return failed ? 'failed last time — tick to retry' : '(no change)';
+            return failed ? 'failed last time: select to retry' : '(no change)';
         },
         upgradeRowTitle(row) {
             if (row.action !== 'noop' && row.current === row.target)
-                return 'Same version: its image carries files that belong to Intact, so every upgrade applies it again. It restarts and clients reconnect.';
+                return 'Same version: its image contains files that belong to Intact, thus every upgrade applies it again. It restarts and clients connect again.';
             const failed = this.upgradeFailure(row);
-            return failed ? 'Its last upgrade failed: ' + failed + '. It runs as it did before; tick it to download its package and try again.' : '';
+            return failed ? 'Its last upgrade failed: ' + failed + '. It runs as before. Select it to download its package and try again.' : '';
         },
 
         async computeUpgradePlan() {
             if (!this.selectedRef) {
-                this.showTopToast('Pick a release first', 'error');
+                this.showTopToast('Select a release first', 'error');
                 return;
             }
             const ref = this.selectedRef;
@@ -1870,13 +1870,13 @@ document.addEventListener('alpine:init', () => {
                     this.upgradePlan = d.plan;
                     this.loadUpgradeFailures();
                 } else {
-                    this.showTopToast('Plan failed: ' + (d.error || 'unknown'), 'error');
+                    this.showTopToast('Intact could not make the plan: ' + (d.error || 'unknown'), 'error');
                 }
             } catch (e) {
                 if (this.selectedRef !== ref) return;
                 const msg = e.name === 'AbortError'
-                    ? 'Plan compute timed out after 60s — GitHub may be slow; try again.'
-                    : 'Plan request failed: ' + e.message;
+                    ? 'Intact did not make the plan in 60 s. GitHub can be slow. Try again.'
+                    : 'Intact could not make the plan: ' + e.message;
                 this.showTopToast(msg, 'error');
             }
             this.computingPlan = false;
@@ -1917,11 +1917,11 @@ document.addEventListener('alpine:init', () => {
         async startTrackUpgrade() {
             const isOnline = this.prepareModalMode === 'online';
             if (isOnline && !this.upgradePlan) {
-                this.showMessage('Compute a plan first', 'error');
+                this.showMessage('Select a release and wait for its plan', 'error');
                 return;
             }
             if (!isOnline && !this.selectedRef) {
-                this.showMessage('Pick a release first', 'error');
+                this.showMessage('Select a release first', 'error');
                 return;
             }
             // Zero ticks is intentionally allowed: the backend always
@@ -1931,8 +1931,8 @@ document.addEventListener('alpine:init', () => {
             // platform-code-only refresh for an air-gap target.
             const endpoint = isOnline ? '/api/upgrade/online' : '/api/upgrade/prepare';
             const successMsg = isOnline
-                ? 'Online upgrade started — check Workflows for progress'
-                : 'Package preparation started — check Workflows for progress';
+                ? 'Online upgrade started. See Settings → Actions.'
+                : 'Package preparation started. See Settings → Actions.';
             const body = isOnline
                 ? {target: this.selectedRef, opted_in_optional: this.optedInOptional,
                    opted_in_reinstall: this.optedInReinstall}
@@ -1954,7 +1954,7 @@ document.addEventListener('alpine:init', () => {
                     this.showMessage('Upgrade request failed: ' + (d.error || 'unknown'), 'error');
                 }
             } catch (e) {
-                this.showMessage('Upgrade request error: ' + e.message, 'error');
+                this.showMessage('Upgrade request failed: ' + e.message, 'error');
             }
             this.prepareLoading = false;
         },
@@ -1986,9 +1986,9 @@ document.addEventListener('alpine:init', () => {
             const quota = await this.fetchGithubQuota();
             if (quota && quota.success && quota.remaining <= 10) {
                 this.showTopToast(
-                    `GitHub quota low: ${quota.remaining}/${quota.limit} calls left ` +
-                    `(resets ${quota.reset_hm}). The upgrade flow needs ~2 more.` +
-                    (quota.authed ? '' : ' Set GITHUB_TOKEN in modules/backend/.env to raise the cap.'),
+                    `The GitHub quota is low: ${quota.remaining}/${quota.limit} calls available ` +
+                    `(resets ${quota.reset_hm}). The upgrade uses ~2 more.` +
+                    (quota.authed ? '' : ' To increase the limit, set GITHUB_TOKEN in modules/backend/.env.'),
                     'error'
                 );
             }
@@ -2068,15 +2068,15 @@ document.addEventListener('alpine:init', () => {
                         // reclaimable_ok: clearing the leftovers alone would
                         // be enough, so name that rather than "free disk".
                         const advice = pf.reclaimable_ok && stale.length
-                            ? `Removing what is already there would free ${gb(pf.leftover_bytes)} and be enough:\n  `
+                            ? `If you remove these old files, ${gb(pf.leftover_bytes)} becomes free, which is sufficient:\n  `
                               + stale.map(l => `${l.name} — ${gb(l.size_bytes)} (${l.kind})`).join('\n  ')
-                            : 'Free disk space on the appliance and try again.';
+                            : 'Make free disk space on the Intact server and try again.';
                         this.showMessage(
-                            `Not enough space: this ${gb(totalBytes)} package needs about `
-                            + `${gb(pf.needed_bytes)} free (the upload plus unpacking it), `
+                            `Not enough space: this ${gb(totalBytes)} package needs approximately `
+                            + `${gb(pf.needed_bytes)} free (the upload and the unpacked files), `
                             + `but only ${gb(pf.free_bytes)} is available.`, 'error');
                         alert(
-                            `Not enough disk space on the appliance\n\n`
+                            `Not enough disk space on the Intact server\n\n`
                             + `Package        ${gb(totalBytes)}\n`
                             + `Needs about    ${gb(pf.needed_bytes)}  (upload + unpack)\n`
                             + `Free now       ${gb(pf.free_bytes)}\n\n`
@@ -2085,8 +2085,8 @@ document.addEventListener('alpine:init', () => {
                     }
                     if (stale.length) {
                         this.showMessage(
-                            `Note: ${stale.length} leftover file(s) using ${gb(pf.leftover_bytes)} `
-                            + `in the package folders. ${gb(pf.free_bytes)} free — enough to continue.`,
+                            `Note: ${stale.length} old file(s) use ${gb(pf.leftover_bytes)} `
+                            + `in the package folders. ${gb(pf.free_bytes)} is free, which is sufficient.`,
                             'info');
                     }
                 }
@@ -2108,7 +2108,7 @@ document.addEventListener('alpine:init', () => {
             // ordering). 5 MB is a generous margin that covers
             // alignment, headers, and any pre-manifest entries. Costs
             // ~0.5 s on a typical link.
-            this.showMessage('Reading manifest from local file…', 'info');
+            this.showMessage('Intact reads the manifest from the local file…', 'info');
             const slice = file.slice(0, 5 * 1024 * 1024);
             let peek = null;
             try {
@@ -2120,7 +2120,7 @@ document.addEventListener('alpine:init', () => {
                 peek = await resp.json();
             } catch (e) {
                 console.error('peek-manifest request failed:', e);
-                this.showMessage('Manifest peek failed: ' + e.message, 'error');
+                this.showMessage('Intact could not read the manifest: ' + e.message, 'error');
                 return;
             }
             if (!peek || !peek.success) {
@@ -2128,9 +2128,9 @@ document.addEventListener('alpine:init', () => {
                 // can still upload + review post-upload, but warn them
                 // the upload will run with no preview.
                 if (!confirm(
-                    'Could not preview the manifest from the first 5 MB of this tarball ' +
-                    '(likely a package built before the new ordering). Upload the FULL file ' +
-                    'now and review afterwards?'
+                    'Intact could not read the manifest from the first 5 MB of this package ' +
+                    '(possibly an older package with a different file order). Upload the FULL file ' +
+                    'now and review it after the upload?'
                 )) return;
                 return this._legacyUploadThenReview(file);
             }
@@ -2182,7 +2182,7 @@ document.addEventListener('alpine:init', () => {
         // manifest.json in the first 5 MB. Uploads first, opens the
         // modal on tus success (matches the previous behavior).
         _legacyUploadThenReview(file) {
-            this.showMessage(`Uploading ${file.name}...`, 'info');
+            this.showMessage(`Upload of ${file.name} in progress…`, 'info');
             const upload = new tus.Upload(file, {
                 endpoint: '/api/uploads/',
                 retryDelays: [0, 1000, 3000, 5000],
@@ -2201,7 +2201,7 @@ document.addEventListener('alpine:init', () => {
                     const parts = (upload.url || '').split('/').filter(Boolean);
                     const uploadId = parts.length ? parts[parts.length - 1] : null;
                     if (!uploadId) {
-                        this.showMessage('Upload succeeded but no ID returned', 'error');
+                        this.showMessage('Upload completed, but the server gave no ID. Upload the file again.', 'error');
                         return;
                     }
                     this.openApplyPackageModal({
@@ -2236,7 +2236,7 @@ document.addEventListener('alpine:init', () => {
         CLI_VENDORS: {
             'codex-subscription': {
                 name: 'Codex', home: '~/.codex', logout: 'codex logout',
-                where: "the credential is read from that user's",
+                where: "Intact reads the sign-in of that user from",
                 docs: 'https://developers.openai.com/codex/cli/',
                 install: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh\n' +
                          'export PATH="$HOME/.local/bin:$PATH"\n' +
@@ -2244,7 +2244,7 @@ document.addEventListener('alpine:init', () => {
                 login: 'export PATH="$HOME/.local/bin:$PATH" && codex login --device-auth' },
             'claude-subscription': {
                 name: 'Claude Code', home: '~/.local/share/claude',
-                where: "Claude Code is read from that user's",
+                where: "Intact reads Claude Code of that user from",
                 logout: 'sudo ./scripts/connect_claude.sh --disconnect',
                 docs: 'https://code.claude.com/docs/en/setup',
                 // The token goes in the field below the command (cliSaveToken). The
@@ -2290,10 +2290,10 @@ document.addEventListener('alpine:init', () => {
         },
 
         cliStatusText() {
-            if (!this.cli.installed) return 'Not found on this system';
+            if (!this.cli.installed) return 'Not found on the Intact server';
             if (this.cli.expired) return 'Sign-in expired';
             if (this.cli.authenticated) return 'Ready' + (this.cli.version ? ' · ' + this.cli.version : '');
-            return 'Found — not signed in';
+            return 'Found, not signed in';
         },
 
         // The one-liners an operator runs on the host. Kept here rather than in
@@ -2321,7 +2321,7 @@ document.addEventListener('alpine:init', () => {
         // and the operator's browser is on another machine, so it never completes.
         cliInstallCommands() { return this._cliDir(this.cliVendor().install); },
         cliLoginCommand() { return this._cliDir(this.cliVendor().login); },
-        _cliDir(cmd) { return cmd.split('{dir}').join(this.cli.host_path || '<the appliance directory>'); },
+        _cliDir(cmd) { return cmd.split('{dir}').join(this.cli.host_path || '<the Intact folder>'); },
         cliDocsUrl() { return this.cliVendor().docs; },
 
         async cliRefresh() {
@@ -2378,8 +2378,8 @@ document.addEventListener('alpine:init', () => {
                 await this.cliRefresh();
                 const n = this.cliVendor().name;
                 this.showMessage(this.cli.installed
-                    ? (this.cli.authenticated ? n + ' is ready' : n + ' found — not signed in')
-                    : n + ' still not visible to the appliance', 
+                    ? (this.cli.authenticated ? n + ' is ready' : n + ' found, not signed in')
+                    : 'Intact cannot find ' + n + ' yet', 
                     this.cli.authenticated ? 'success' : 'info');
             } finally { this.cliBusy = false; }
         },
@@ -2387,7 +2387,7 @@ document.addEventListener('alpine:init', () => {
         cliCopy(text, what) {
             navigator.clipboard.writeText(text)
                 .then(() => this.showMessage((what || 'Copied') + ' copied', 'success'))
-                .catch(() => this.showMessage('Could not copy — select it manually', 'error'));
+                .catch(() => this.showMessage('The copy failed. Select the text and copy it manually.', 'error'));
         },
 
         // Test runs as a `settings` workflow so its full log — the exact failure,
@@ -2403,7 +2403,7 @@ document.addEventListener('alpine:init', () => {
                 });
                 const d = await r.json();
                 if (r.ok && d.success) {
-                    this.showMessage(label + ' started — follow it in Actions', 'success');
+                    this.showMessage(label + ' started. See Settings → Actions.', 'success');
                     window.ActiveCase.gotoSystemWorkflows();
                 } else {
                     this.showMessage(label + ' could not start: ' + (d.error || 'unknown error'), 'error');
@@ -2428,7 +2428,7 @@ document.addEventListener('alpine:init', () => {
                     body: JSON.stringify({ provider: this.config.agentic.online_llm.provider, token })
                 });
                 const d = await r.json().catch(() => ({}));
-                if (r.ok && d.success) this.showMessage('Token saved — press Test connection to prove it works', 'success');
+                if (r.ok && d.success) this.showMessage('Token saved. Click Test connection to make sure that it works.', 'success');
                 else this.showMessage(d.error || ('Token not saved (HTTP ' + r.status + ')'), 'error');
             } catch (e) {
                 this.showMessage('Token not saved: ' + e.message, 'error');
@@ -2440,7 +2440,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         async cliForgetToken() {
-            if (!confirm('Remove the stored Claude token? Case Analysis stops using the Claude subscription.')) return;
+            if (!confirm('Remove the saved Claude token? Then Case Analysis does not use the Claude subscription.')) return;
             this.cliBusy = true;
             try {
                 const r = await fetch('/api/agentic/cli/token', { method: 'DELETE' });

@@ -65,7 +65,7 @@ class Page(unittest.TestCase):
         # empty only because the provider was switched must not be sent.
         self.assertFalse(out["openrouter_none"][3])
         # Before the server's answer arrives the page must not say "no key" (2026-12-24).
-        self.assertEqual(["Using your saved OpenRouter key (ends in or99).", "", ""], out["loading"])
+        self.assertEqual(["Intact uses your saved OpenRouter key (ends in or99).", "", ""], out["loading"])
 
 
 if __name__ == "__main__":

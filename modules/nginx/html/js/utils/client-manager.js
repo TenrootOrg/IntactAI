@@ -109,7 +109,7 @@ class ClientManager {
         try {
             const data = await this._reload();
             if (data === null) {
-                container.innerHTML = '<p class="text-sm text-red-400">Failed to load clients</p>';
+                container.innerHTML = '<p class="text-sm text-red-400">Error: the machine list is not available</p>';
             }
         } catch (error) {
             container.innerHTML = `<p class="text-sm text-red-400">Error: ${escapeHtml(error.message)}</p>`;
@@ -145,7 +145,7 @@ class ClientManager {
     /** [[client_id, hostname], ...] for every client matching `params`. */
     async _ids(params) {
         const data = await this._get({ ...params, ids: '1' });
-        if (!data || !Array.isArray(data.ids)) throw new Error('the server did not return the client ids');
+        if (!data || !Array.isArray(data.ids)) throw new Error('the Intact server did not return the client IDs');
         for (const [id, hostname] of data.ids) {
             if (!this._known.has(id)) this._known.set(id, { client_id: id, hostname });
         }
@@ -235,11 +235,11 @@ class ClientManager {
         // The button lives in the module's header beside Select All / None, so it
         // is visible before the list has loaded. Show progress ON it.
         const label = button ? button.textContent : null;
-        if (button) { button.disabled = true; button.textContent = 'Refreshing…'; }
+        if (button) { button.disabled = true; button.textContent = 'In progress…'; }
         this._renderFacetBar();
         try {
             const data = await this._reload(true);
-            if (data === null) throw new Error('the server did not return the client list');
+            if (data === null) throw new Error('the Intact server did not return the machine list');
             if (this.selected.size) {
                 // The fleet the live query just cached: every id, not one page.
                 const ids = new Set(await this._ids({}));
@@ -248,7 +248,7 @@ class ClientManager {
                 if (this.selected.size !== before) { this.render(); this._fireChange(); }
             }
         } catch (error) {
-            this._refreshError = 'Refresh failed — showing the previous list';
+            this._refreshError = 'Refresh failed. This is the previous list.';
         } finally {
             this._refreshing = false;
             this._renderFacetBar();
@@ -271,11 +271,11 @@ class ClientManager {
         if (this.totalClients === 0) {
             container.innerHTML = this.emptyNote
                 ? `<p class="text-sm" style="color:#f87171">${escapeHtml(this.emptyNote)}</p>`
-                : '<p class="text-sm text-gray-500">No clients found</p>';
+                : '<p class="text-sm text-gray-500">No machines found</p>';
             return;
         }
         if (this._filtered === 0 || this._items.length === 0) {
-            container.innerHTML = '<p class="text-sm text-gray-500">No clients match the current filter</p>';
+            container.innerHTML = '<p class="text-sm text-gray-500">No machines match the current filter</p>';
             return;
         }
 
@@ -342,7 +342,7 @@ class ClientManager {
         const notListed = this._filtered - this._items.length;
         if (notListed > 0) {
             const next = Math.min(notListed, ClientManager.RENDER_PAGE);
-            html += `<button type="button" data-act="show-more" class="w-full text-xs text-blue-400 hover:text-blue-300 py-2">Show ${next} more (${notListed} not listed — narrow the filter, or use Select all matching)</button>`;
+            html += `<button type="button" data-act="show-more" class="w-full text-xs text-blue-400 hover:text-blue-300 py-2">Show ${next} more (${notListed} not listed. Filter more, or use Select all matching)</button>`;
         }
 
         container.innerHTML = html;
@@ -540,7 +540,7 @@ class ClientManager {
      *  fleet one click away. */
     confirmMany(action) {
         if (this.selected.size <= ClientManager.CONFIRM_ABOVE) return true;
-        return window.confirm(`${action} on ${this.describeSelected()}?\n\nCancel to change the selection.`);
+        return window.confirm(`${action} on ${this.describeSelected()}?\n\nTo change the selection, select Cancel.`);
     }
 
     /** "N clients (first 10: a, b, …)" -- a dialog that listed every hostname
@@ -548,7 +548,7 @@ class ClientManager {
     describeSelected(max = 10) {
         const ids = this.getSelected();
         const names = ids.slice(0, max).map(id => (this.getClient(id) || {}).hostname || id);
-        const head = `${ids.length} client${ids.length === 1 ? '' : 's'}`;
+        const head = `${ids.length} machine${ids.length === 1 ? '' : 's'}`;
         if (ids.length <= max) return `${head} (${names.join(', ')})`;
         return `${head} (first ${max}: ${names.join(', ')}, …)`;
     }
@@ -608,6 +608,6 @@ window.confirmOtherModule = async function (starting) {
     return window.confirm(
         `${name[other]} is already running.\n\n`
         + `IMPORTANT: make sure the Intact server has enough free storage for both.${free}\n\n`
-        + `VolWeb and Timesketch both use a lot of RAM and storage, and running them at the same time is slower.\n\n`
+        + `VolWeb and Timesketch both use much RAM and storage. If they run at the same time, they are slower.\n\n`
         + `Start ${name[starting]} anyway?`);
 };

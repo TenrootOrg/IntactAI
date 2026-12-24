@@ -25,7 +25,7 @@ const clients = [
   { client_id: 'C.on', hostname: 'ONLINE-PC', os: 'windows', labels: [], last_seen_at: now },
   { client_id: 'C.off', hostname: 'OFFLINE-PC', os: 'windows', labels: [], last_seen_at: 1 },
 ];
-const NOTE = 'Offline now: the scheduled run will not work for this client unless it is online when the schedule runs.';
+const NOTE = 'Offline now. The schedule does not work for this machine, unless the machine is online when the schedule runs.';
 
 (async () => {
   // the scheduler's settings (js/scheduler.js)
@@ -40,11 +40,11 @@ const NOTE = 'Offline now: the scheduled run will not work for this client unles
   assert(!other.includes('Offline now'), 'no note without the option');
 
   // no clients at all: the scheduler says why nothing can be picked, in red
-  const EMPTY = 'No Velociraptor clients exist yet';
+  const EMPTY = 'No Velociraptor machines exist yet';
   const none = await build({ onlineOnly: false, offlineNote: NOTE, emptyNote: EMPTY + ', online or offline.' }, []);
   assert(none.includes(EMPTY) && none.includes('color:#f87171'), 'empty fleet: a red explanation');
   const noneDefault = await build({}, []);
-  assert(noneDefault.includes('No clients found') && !noneDefault.includes(EMPTY), 'other pickers keep their text');
+  assert(noneDefault.includes('No machines found') && !noneDefault.includes(EMPTY), 'other pickers keep their text');
 
   // and the scheduler really is built with those settings
   const sj = fs.readFileSync(path.join(process.argv[2], 'modules/nginx/html/js/scheduler.js'), 'utf8');

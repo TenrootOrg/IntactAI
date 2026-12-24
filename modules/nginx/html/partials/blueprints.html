@@ -2,7 +2,7 @@
                 <div class="flex items-center justify-between mb-6">
                     <div>
                         <h2 class="text-3xl font-bold text-white mb-2">Blueprints</h2>
-                        <p class="text-gray-400">Manage the collections used by Velociraptor, Timesketch and Volatile Memory</p>
+                        <p class="text-gray-400">Manage the collections that Velociraptor, Timesketch and Volatile Memory use</p>
                     </div>
                     <div class="flex items-center gap-3">
                         <label for="blueprint-type-filter" class="text-sm text-gray-400">Filter:</label>
@@ -21,7 +21,7 @@
                 </div>
 
                 <div id="blueprints-list" class="space-y-4">
-                    <p class="text-gray-500">Loading blueprints...</p>
+                    <p class="text-gray-500">Intact gets the blueprint list…</p>
                 </div>
 
                 <!-- New/Edit Blueprint Modal -->
@@ -46,7 +46,7 @@
                             </svg>
                             <div>
                                 <p class="font-semibold text-red-200">Velociraptor is not installed</p>
-                                <p class="text-sm mt-1 text-red-100/80">Hunt-based blueprints (Velociraptor, Agentic) dispatch their artifacts via the Velociraptor server. With Velociraptor absent on this host the artifact list can't be populated and saving this blueprint won't make it runnable. Install Velociraptor via <span style="color:#ffffff; font-weight:600;">Settings → Online Upgrade</span>, then come back to edit. Timesketch / Memory blueprints are unaffected.</p>
+                                <p class="text-sm mt-1 text-red-100/80">Hunt blueprints (Velociraptor, Agentic) run their artifacts through the Velociraptor server. Without Velociraptor on the Intact server, the artifact list is empty. You can save this blueprint, but it cannot run. Install Velociraptor in <span style="color:#ffffff; font-weight:600;">Settings → General → Online Upgrade</span>. Then edit the blueprint here. Timesketch and Memory blueprints are not affected.</p>
                             </div>
                         </div>
 
@@ -91,15 +91,15 @@
                                     <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">Flow resource limits</p>
                                     <div class="grid grid-cols-3 gap-3">
                                         <div>
-                                            <label for="blueprint-flow-max-rows" class="block text-sm font-medium text-gray-300 mb-1" title="Hard cap on rows the hunt may collect across all clients">Max Rows</label>
+                                            <label for="blueprint-flow-max-rows" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum number of rows that the hunt collects from all machines together">Max Rows</label>
                                             <input type="number" id="blueprint-flow-max-rows" value="10000000" min="1000" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                         </div>
                                         <div>
-                                            <label for="blueprint-flow-max-logs" class="block text-sm font-medium text-gray-300 mb-1" title="Hard cap on log lines (saved on blueprint; current Velociraptor hunt() VQL ignores it)">Max Logs</label>
+                                            <label for="blueprint-flow-max-logs" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum number of log lines. The blueprint keeps this value, but hunt() VQL in the current Velociraptor version ignores it.">Max Logs</label>
                                             <input type="number" id="blueprint-flow-max-logs" value="1000000" min="1000" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                         </div>
                                         <div>
-                                            <label for="blueprint-flow-max-upload-mb" class="block text-sm font-medium text-gray-300 mb-1" title="Hard cap on uploaded bytes per flow, in megabytes (50 GiB = 51200)">Max Upload (MB)</label>
+                                            <label for="blueprint-flow-max-upload-mb" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum upload size for each flow, in megabytes (50 GiB = 51200)">Max Upload (MB)</label>
                                             <input type="number" id="blueprint-flow-max-upload-mb" value="51200" min="100" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                         </div>
                                     </div>
@@ -163,15 +163,15 @@
                                 <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">Flow resource limits</p>
                                 <div class="grid grid-cols-3 gap-3">
                                     <div>
-                                        <label for="blueprint-ts-flow-max-rows" class="block text-sm font-medium text-gray-300 mb-1" title="Hard cap on rows the collection may emit">Max Rows</label>
+                                        <label for="blueprint-ts-flow-max-rows" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum number of rows that the collection returns">Max Rows</label>
                                         <input type="number" id="blueprint-ts-flow-max-rows" value="10000000" min="1000" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                     <div>
-                                        <label for="blueprint-ts-flow-max-logs" class="block text-sm font-medium text-gray-300 mb-1" title="Hard cap on log lines (kept for forward-compat; current Velociraptor collect_client ignores it)">Max Logs</label>
+                                        <label for="blueprint-ts-flow-max-logs" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum number of log lines. The blueprint keeps this value for later versions. collect_client in the current Velociraptor version ignores it.">Max Logs</label>
                                         <input type="number" id="blueprint-ts-flow-max-logs" value="1000000" min="1000" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                     <div>
-                                        <label for="blueprint-ts-flow-max-upload-mb" class="block text-sm font-medium text-gray-300 mb-1" title="Hard cap on uploaded bytes per flow (50 GiB = 51200 MB)">Max Upload (MB)</label>
+                                        <label for="blueprint-ts-flow-max-upload-mb" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum upload size for each flow (50 GiB = 51200 MB)">Max Upload (MB)</label>
                                         <input type="number" id="blueprint-ts-flow-max-upload-mb" value="51200" min="100" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                 </div>
@@ -182,19 +182,19 @@
                                 <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">KAPE artifact parameters</p>
                                 <div class="grid grid-cols-3 gap-3">
                                     <div>
-                                        <label for="blueprint-ts-kape-max-file-size" class="block text-sm font-medium text-gray-300 mb-1" title="Per-file collection size cap, in BYTES. Default 10 GiB = 10737418240. Files over this are skipped entirely.">MaxFileSize (bytes)</label>
+                                        <label for="blueprint-ts-kape-max-file-size" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum size of each collected file, in BYTES. Default 10 GiB = 10737418240. The collection ignores larger files.">MaxFileSize (bytes)</label>
                                         <input type="number" id="blueprint-ts-kape-max-file-size" value="10737418240" min="1048576" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                     <div>
-                                        <label for="blueprint-ts-kape-max-hash-size" class="block text-sm font-medium text-gray-300 mb-1" title="Per-file hash size cap, in BYTES. 0 = endpoint-side hashing DISABLED (matches plaso_hasher: none for fast triage).">MaxHashSize (bytes)</label>
+                                        <label for="blueprint-ts-kape-max-hash-size" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum size of a file to hash, in BYTES. 0 = the machine calculates NO hashes (same as plaso_hasher: none, for fast triage).">MaxHashSize (bytes)</label>
                                         <input type="number" id="blueprint-ts-kape-max-hash-size" value="0" min="0" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                     <div>
-                                        <label for="blueprint-ts-kape-collection-policy" class="block text-sm font-medium text-gray-300 mb-1" title="Filter applied by the kape collection artifact. ExcludeSigned drops validly-signed binaries — typical 5–20× collection size reduction.">Collection Policy</label>
+                                        <label for="blueprint-ts-kape-collection-policy" class="block text-sm font-medium text-gray-300 mb-1" title="Filter that the KAPE collection artifact uses. ExcludeSigned ignores binaries with a valid signature. The collection is then usually 5–20 times smaller.">Collection Policy</label>
                                         <select id="blueprint-ts-kape-collection-policy" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                             <option value="ExcludeSigned">ExcludeSigned (Recommended)</option>
-                                            <option value="HashOnly">HashOnly (hash, don't collect)</option>
-                                            <option value="AllFiles">AllFiles (collect everything)</option>
+                                            <option value="HashOnly">HashOnly (hash, no file)</option>
+                                            <option value="AllFiles">AllFiles (collect all files)</option>
                                         </select>
                                     </div>
                                 </div>
@@ -214,8 +214,8 @@
                                                class="w-4 h-4 rounded border-gray-600 bg-gray-800 text-purple-600 focus:ring-purple-500"
                                                onchange="onMemoryAllPluginsToggle()">
                                         <div>
-                                            <div class="text-sm font-medium text-gray-300">Use every plugin VolWeb advertises (resolve at run time)</div>
-                                            <div class="text-xs text-gray-500">Same as the &quot;All plugins (deep dive)&quot; default. Picks include HollowProcesses (12+ min by itself) and bootkey-dependent plugins. The individual checkboxes below are ignored when this is on.</div>
+                                            <div class="text-sm font-medium text-gray-300">Use all plugins that VolWeb lists at run time</div>
+                                            <div class="text-xs text-gray-500">Same as the &quot;All plugins (deep dive)&quot; default. This includes HollowProcesses (12 minutes or more alone) and plugins that use the bootkey. If you select this, Intact ignores the checkboxes below.</div>
                                         </div>
                                     </label>
                                 </div>
@@ -225,29 +225,29 @@
                                         Plugins (<span id="blueprint-memory-plugin-count">0</span> selected / <span id="blueprint-memory-plugin-total">0</span> total)
                                     </label>
                                     <div class="flex gap-2">
-                                        <button onclick="toggleAllMemoryPlugins(true)" class="text-xs bg-purple-700 hover:bg-purple-600 px-2 py-1 rounded">Check All</button>
-                                        <button onclick="toggleAllMemoryPlugins(false)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">Uncheck All</button>
+                                        <button onclick="toggleAllMemoryPlugins(true)" class="text-xs bg-purple-700 hover:bg-purple-600 px-2 py-1 rounded">Select All</button>
+                                        <button onclick="toggleAllMemoryPlugins(false)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">Deselect All</button>
                                     </div>
                                 </div>
                                 <input type="text" id="blueprint-memory-plugin-search"
                                        oninput="filterMemoryPluginList()"
-                                       placeholder="Filter by name (e.g. registry, netscan, hollow)..."
+                                       placeholder="Filter by name (for example registry, netscan, hollow)"
                                        class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-purple-500 focus:outline-none mb-2">
                                 <div id="blueprint-memory-plugin-list"
                                      class="max-h-72 overflow-y-auto bg-gray-900 border border-gray-700 rounded p-2 space-y-2">
-                                    <p class="text-gray-500 text-sm">Loading plugins…</p>
+                                    <p class="text-gray-500 text-sm">Intact gets the plugin list…</p>
                                 </div>
                                 <p class="text-xs text-gray-500 mt-1">
-                                    Selecting nothing = empty plugin set. Pair an empty blueprint with the &quot;Include YARA&quot; checkbox in the Memory page for YARA-only triage.
+                                    If you select nothing, the plugin set is empty. For YARA-only triage, use an empty blueprint and select &quot;Include YARA&quot; on the Memory page.
                                 </p>
 
                                 <div class="grid grid-cols-2 gap-3 mt-3">
                                     <div>
-                                        <label for="blueprint-memory-cpu" class="block text-sm font-medium text-gray-300 mb-1" title="CPU usage cap on the target host during memory acquisition (Velociraptor side, percentage)">CPU Limit (%)</label>
+                                        <label for="blueprint-memory-cpu" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum CPU use on the machine during memory acquisition (Velociraptor limit, in percent)">CPU Limit (%)</label>
                                         <input type="number" id="blueprint-memory-cpu" value="50" min="10" max="100" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                     <div>
-                                        <label for="blueprint-memory-max-bytes" class="block text-sm font-medium text-gray-300 mb-1" title="Velociraptor max_bytes cap on the memory acquisition VQL. 64 GiB default — covers any realistic Windows server RAM size.">Max Bytes (acquisition cap)</label>
+                                        <label for="blueprint-memory-max-bytes" class="block text-sm font-medium text-gray-300 mb-1" title="Velociraptor max_bytes limit for the memory acquisition VQL. The 64 GiB default is sufficient for all usual Windows server RAM sizes.">Max Bytes (acquisition limit)</label>
                                         <input type="number" id="blueprint-memory-max-bytes" value="68719476736" min="1073741824" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                 </div>
@@ -272,14 +272,14 @@
                                                    class="rounded bg-gray-800 border-gray-600">
                                             Selected only
                                         </label>
-                                        <button onclick="toggleAllBlueprintArtifacts(true)" class="text-xs bg-blue-700 hover:bg-blue-600 px-2 py-1 rounded">Check All</button>
-                                        <button onclick="toggleAllBlueprintArtifacts(false)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">Uncheck All</button>
+                                        <button onclick="toggleAllBlueprintArtifacts(true)" class="text-xs bg-blue-700 hover:bg-blue-600 px-2 py-1 rounded">Select All</button>
+                                        <button onclick="toggleAllBlueprintArtifacts(false)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">Deselect All</button>
                                     </div>
                                 </div>
                                 <!-- Search box -->
                                 <div class="mb-2">
                                     <input type="text" id="blueprint-artifact-search"
-                                        placeholder="Search artifacts... (e.g., Windows.EventLogs, DetectRaptor)"
+                                        placeholder="Search artifacts (for example Windows.EventLogs, DetectRaptor)"
                                         oninput="filterBlueprintArtifacts()"
                                         class="w-full px-3 py-2 bg-gray-900 border border-gray-600 rounded-lg text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:ring-1 focus:ring-blue-500">
                                 </div>

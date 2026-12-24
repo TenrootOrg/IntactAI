@@ -17,7 +17,7 @@ async function loadSchedulerJobs() {
     try {
         const response = await fetch('/api/scheduler/jobs');
         if (!response.ok) {
-            listContainer.innerHTML = '<p class="text-red-400 text-sm">Failed to load scheduled jobs</p>';
+            listContainer.innerHTML = '<p class="text-red-400 text-sm">Failed to load the schedules</p>';
             return;
         }
 
@@ -153,8 +153,8 @@ function renderScheduleCard(job) {
                     <span title="Next Run">Next: ${nextRunText}</span>
                     <span title="Last Run">Last: ${lastRunText}</span>
                     <span title="Run Count">Runs: ${job.run_count || 0}</span>
-                    <span title="Clients">${clientCount} client(s)</span>
-                    <span title="Runs are filed in this case">Case: ${escapeHtml(scheduleCaseName(job.case_id))}</span>
+                    <span title="Machines">${clientCount} machine(s)</span>
+                    <span title="Intact puts the workflows in this case">Case: ${escapeHtml(scheduleCaseName(job.case_id))}</span>
                     ${job.updated_by ? `<span title="Last saved by">edited by ${escapeHtml(job.updated_by)}</span>` : ''}
                 </div>
             </div>
@@ -179,12 +179,12 @@ function renderScheduleCard(job) {
 // A schedule targets clients for LATER runs, so offline ones are listed too (QA
 // 2026-11-08: with every client offline the picker showed none, and nothing could
 // be scheduled). Each offline row says, in red, what that means for the run.
-const SCHEDULE_NO_CLIENTS = 'No Velociraptor clients exist yet, online or offline. This schedule type runs on '
-    + 'the clients you pick, so it cannot be saved: enroll a client first, or schedule a Velociraptor Hunt '
-    + '(it reaches every client, including ones enrolled later).';
+const SCHEDULE_NO_CLIENTS = 'No Velociraptor machines exist yet, online or offline. This type of schedule runs on '
+    + 'the machines that you select, so you cannot save it. Enroll a machine first, or schedule a Velociraptor Hunt. '
+    + 'A hunt runs on the entire fleet, also on machines that you enroll later.';
 const schedulerClientManager = new ClientManager('schedule-client-list', 'schedule-client-cb', {
     onlineOnly: false,
-    offlineNote: 'Offline now: the scheduled run will not work for this client unless it is online when the schedule runs.',
+    offlineNote: 'Offline now. The schedule does not work for this machine, unless the machine is online when the schedule runs.',
     emptyNote: SCHEDULE_NO_CLIENTS,
     // Its clients are in the org of the case the schedule files its runs in.
     caseId: () => (document.getElementById('schedule-case') || {}).value || '',
@@ -248,7 +248,7 @@ async function onScheduleBlueprintTypeChange() {
     try {
         const response = await fetch(url);
         if (!response.ok) {
-            select.innerHTML = '<option value="">Failed to load</option>';
+            select.innerHTML = '<option value="">Failed to load the blueprints</option>';
             return;
         }
         const data = await response.json();
@@ -259,14 +259,14 @@ async function onScheduleBlueprintTypeChange() {
                 const name = escapeHtml(bp.name);
                 const label = n ? `${name} (${n} artifacts)` : name;  // memory/aws bps have no artifacts
                 return `<option value="${escapeHtml(bp.id)}">${label}</option>`;
-            }).join('') || '<option value="">No blueprints available</option>';
+            }).join('') || '<option value="">No blueprints</option>';
         // Default to the first blueprint (no "-- Select --" placeholder).
         if (blueprints.length) select.value = blueprints[0].id;
         _scheduleBlueprints = blueprints;
         resetScheduleCpu();
 
     } catch (error) {
-        select.innerHTML = '<option value="">Error loading blueprints</option>';
+        select.innerHTML = '<option value="">Failed to load the blueprints</option>';
     }
 }
 
@@ -302,7 +302,7 @@ function stopUtcClock() {
 // Show modal for new schedule
 function showNewScheduleModal() {
     document.getElementById('schedule-modal').classList.remove('hidden');
-    document.getElementById('schedule-modal-title').textContent = 'New Scheduled Job';
+    document.getElementById('schedule-modal-title').textContent = 'New Schedule';
     document.getElementById('schedule-edit-id').value = '';
     document.getElementById('schedule-name').value = '';
     document.getElementById('schedule-description').value = '';
@@ -351,7 +351,7 @@ async function editSchedule(jobId) {
     try {
         const response = await fetch(`/api/scheduler/jobs/${jobId}`);
         if (!response.ok) {
-            alert('Failed to load job details');
+            alert('Failed to load the schedule');
             return;
         }
 
@@ -359,7 +359,7 @@ async function editSchedule(jobId) {
         _scheduleEditVersion = Number(job.version) || 0;
 
         document.getElementById('schedule-modal').classList.remove('hidden');
-        document.getElementById('schedule-modal-title').textContent = 'Edit Scheduled Job';
+        document.getElementById('schedule-modal-title').textContent = 'Edit Schedule';
         // Start UTC clock
         startUtcClock();
         document.getElementById('schedule-edit-id').value = job.id;
@@ -403,7 +403,7 @@ async function editSchedule(jobId) {
         setV('schedule-cpu', opts.cpu_limit);
 
     } catch (error) {
-        alert('Error loading job: ' + error.message);
+        alert('Failed to load the schedule: ' + error.message);
     }
 }
 
@@ -479,24 +479,24 @@ async function saveScheduleFromModal() {
 
     // Validation
     if (!name) {
-        alert('Please enter a job name');
+        alert('Type a name for the schedule.');
         return;
     }
     if (!blueprintId) {
-        alert('Please select a blueprint');
+        alert('Select a blueprint.');
         return;
     }
     // Client selection required only for client-targeted types.
     if (!envWide && clientIds.length === 0) {
         alert(schedulerClientManager.totalClients === 0 ? SCHEDULE_NO_CLIENTS
-              : 'Please select at least one client (online or offline).');
+              : 'Select at least one machine (online or offline).');
         return;
     }
-    if (!envWide && !schedulerClientManager.confirmMany('Schedule this job')) return;
+    if (!envWide && !schedulerClientManager.confirmMany('Save this schedule to run')) return;
     // A new schedule starting in the past is accepted (it runs at the next
     // occurrence), but say so: 2020-01-01 was taken without a word (B-070).
     if (!editId && startDate < new Date().toISOString().slice(0, 10)
-        && !window.confirm(`The start date ${startDate} is in the past. The schedule will first run at the next ${runTime} UTC on its interval. Save anyway?`)) return;
+        && !window.confirm(`The start date ${startDate} is in the past. The first run is at the next ${runTime} UTC of its interval. Save the schedule?`)) return;
 
     // Build payload
     const payload = {
@@ -565,7 +565,7 @@ async function toggleSchedule(jobId, enabled) {
             await loadSchedulerJobs();
         } else {
             const data = await response.json();
-            alert('Error: ' + (data.error || 'Failed to toggle'));
+            alert('Error: ' + (data.error || 'Failed to change the schedule'));
         }
 
     } catch (error) {
@@ -575,7 +575,7 @@ async function toggleSchedule(jobId, enabled) {
 
 // Run schedule immediately
 async function runScheduleNow(jobId) {
-    if (!confirm('Run this scheduled job now?')) return;
+    if (!confirm('Run this schedule now?')) return;
 
     try {
         const response = await fetch(`/api/scheduler/jobs/${jobId}/run`, {
@@ -585,10 +585,10 @@ async function runScheduleNow(jobId) {
         const data = await response.json();
 
         if (response.ok) {
-            alert('Job triggered successfully');
+            alert('The workflow started.');
             await loadSchedulerJobs();
         } else {
-            alert('Error: ' + (data.error || 'Failed to trigger'));
+            alert('Error: ' + (data.error || 'The workflow did not start'));
         }
 
     } catch (error) {
@@ -598,7 +598,7 @@ async function runScheduleNow(jobId) {
 
 // Delete schedule
 async function deleteSchedule(jobId, version) {
-    if (!confirm('Are you sure you want to delete this scheduled job?')) return;
+    if (!confirm('Delete this schedule?')) return;
 
     try {
         const response = await fetch(`/api/scheduler/jobs/${jobId}`, {

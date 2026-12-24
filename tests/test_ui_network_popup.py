@@ -75,7 +75,7 @@ class NetworkPopup(unittest.TestCase):
 
     def test_after_save_points_at_actions_and_new_url(self):
         card = _card()
-        self.assertIn("Running - follow it in Settings -> Actions", card)
+        self.assertIn("In progress. See Settings -> Actions", card)
         self.assertIn("'https://' + ip + '/'", card)
         self.assertIn("open it in a moment", card)
         self.assertIn("$dispatch('show-system-actions')", card)

@@ -37,15 +37,15 @@ assert(/No budget set\./.test(_aiCostHtml({ calls: 1, cost_usd: 0.1, estimated_u
 // Case Management: each case's cost on its card (the list carries ai_cost_usd)
 assert.strictEqual(_aiCostChip({}), '', 'the Analysis header has no list cost: no chip');
 const chip = (c, b) => _aiCostChip({ ai_cost_usd: c, ai_budget_usd: b }).replace(/<[^>]+>/g, '');
-assert.strictEqual(chip(0.43), '· AI spend $0.430', 'no budget: the spend alone');
-assert.strictEqual(chip(0), '· AI spend $0.00', 'zero reads as $0.00, not $0.0000');
-assert.strictEqual(chip(1, 5), '· AI spend $1.00 / $5.00');
+assert.strictEqual(chip(0.43), '· AI cost $0.430', 'no budget: the spend alone');
+assert.strictEqual(chip(0), '· AI cost $0.00', 'zero reads as $0.00, not $0.0000');
+assert.strictEqual(chip(1, 5), '· AI cost $1.00 / $5.00');
 assert(/width:20%;background:var\(--ok\)/.test(_aiCostChip({ ai_cost_usd: 1, ai_budget_usd: 5 })), 'bar 20%, green');
 assert(/var\(--high\)/.test(_aiCostChip({ ai_cost_usd: 4, ai_budget_usd: 5 })), 'amber from 80%');
 assert(/width:100%;background:var\(--crit\)/.test(_aiCostChip({ ai_cost_usd: 7, ai_budget_usd: 5 })), 'red, bar capped');
 
 // the Analysis header: the same item, a click opens the breakdown in Configuration
-assert(/onclick="setTab\('config'\)"/.test(_aiCostChip({ ai_cost_usd: 1 }, true)) && /Click for the breakdown/.test(_aiCostChip({ ai_cost_usd: 1 }, true)));
+assert(/onclick="setTab\('config'\)"/.test(_aiCostChip({ ai_cost_usd: 1 }, true)) && /Click to see the details/.test(_aiCostChip({ ai_cost_usd: 1 }, true)));
 assert(!/onclick/.test(_aiCostChip({ ai_cost_usd: 1 })), 'not a link on the Case Management card');
 // it is refreshed after a chat answer and while a report is being written
 assert(/done\(content(, acts)?\);\s*loadAiCost\(id\);/.test(html), 'after a chat answer');   // acts: its cards

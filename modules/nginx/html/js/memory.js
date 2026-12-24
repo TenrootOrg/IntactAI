@@ -178,7 +178,7 @@ document.addEventListener('alpine:init', () => {
             const how = { upload: 'uploaded', velociraptor: 'acquired', migrated: 'kept from before' }[d.source] || '';
             const o = d.origin;
             const from = o && (o.client_name || o.run_id) ? `from ${o.client_name || o.run_id}` : 'origin unknown';
-            const dup = d.also_arrived ? `uploaded ${d.also_arrived + 1}× — stored once` : '';
+            const dup = d.also_arrived ? `uploaded ${d.also_arrived + 1} times, one copy kept` : '';
             return [size, [how, when].filter(Boolean).join(' '), from, dup].filter(Boolean).join(' · ');
         },
 
@@ -188,9 +188,9 @@ document.addEventListener('alpine:init', () => {
             try {
                 const r = await fetch('/api/memory/symbols');
                 const j = await r.json().catch(() => ({}));
-                if (!r.ok || j.error) { this.symLibErr = j.error || ('Could not read the library (HTTP ' + r.status + ').'); }
+                if (!r.ok || j.error) { this.symLibErr = j.error || ('Intact could not read the library (HTTP ' + r.status + ').'); }
                 else this.symLib = j;
-            } catch (e) { this.symLibErr = 'Could not reach the appliance: ' + (e && e.message || e); }
+            } catch (e) { this.symLibErr = 'No connection to the Intact server: ' + (e && e.message || e); }
             this.symLibLoading = false;
         },
         symDate(iso) {
@@ -206,13 +206,13 @@ document.addEventListener('alpine:init', () => {
         },
         symIndexLabel() {
             const st = this.symIndexState();
-            if (st === 'building') return 'building in the background — the next memory analysis may wait for it';
-            if (st === 'missing') return 'not built yet — the first memory analysis will build it (can take ~10 min with a full pack)';
+            if (st === 'building') return 'build in progress in the background. The next memory analysis can wait for it';
+            if (st === 'missing') return 'not built yet. The first memory analysis builds it (this can take ~10 min with a full pack)';
             if (st === 'ready') {
                 const b = Object.values(this.symLib.index).map(x => x.built).filter(Boolean).sort().pop();
                 return 'ready' + (b ? ' (built ' + this.symDate(b) + ')' : '');
             }
-            return 'unknown — VolWeb workers not reachable';
+            return 'unknown. No connection to the VolWeb workers';
         },
         /** Add a symbol file to the library — through the SAME resumable (tus)
          *  uploader every other upload uses, purpose 'memory_symbols'.
@@ -226,9 +226,9 @@ document.addEventListener('alpine:init', () => {
          *  the page hands off to Settings → Actions, where that run is. */
         uploadSymbol(input) {
             const f = input && input.files && input.files[0];
-            if (!f) { this.symMsgOk = false; this.symMsg = 'Choose a file first.'; return; }
+            if (!f) { this.symMsgOk = false; this.symMsg = 'Select a file first.'; return; }
             if (typeof tus === 'undefined' || typeof TusUploader === 'undefined') {
-                this.symMsgOk = false; this.symMsg = 'Upload component not loaded — reload the page.'; return;
+                this.symMsgOk = false; this.symMsg = 'The upload component is not available. Reload the page.'; return;
             }
             this.symUploading = true; this.symMsg = '';
             const uploader = new TusUploader({
@@ -238,7 +238,7 @@ document.addEventListener('alpine:init', () => {
                 onProgress: () => {},          // the run carries the progress (see startUpload)
                 onSuccess: () => {
                     this.symUploading = false; this.symMsgOk = true;
-                    this.symMsg = 'Uploaded — it is being checked and added. Follow it in Settings → Actions.';
+                    this.symMsg = 'Upload completed. Intact now examines the file and adds it. See the progress in Settings → Actions.';
                     this.loadSymbols();
                 },
                 onError: (error) => {
@@ -250,14 +250,14 @@ document.addEventListener('alpine:init', () => {
                 // started" and leave for Settings, its refusal left behind (C-074).
                 onAccepted: () => {
                     this.symMsgOk = true;
-                    this.symMsg = 'Upload started — follow it in Settings → Actions.';
+                    this.symMsg = 'Upload started. See the progress in Settings → Actions.';
                     setTimeout(() => { try { window.ActiveCase.gotoSystemWorkflows(); } catch (e) { /* stay here */ } }, 600);
                 },
             });
             uploader.upload(f);
             input.value = '';
             this.symMsgOk = true;
-            this.symMsg = 'Sending…';
+            this.symMsg = 'Upload in progress…';
         },
 
         async removeDump(d) {
@@ -266,20 +266,20 @@ document.addEventListener('alpine:init', () => {
             const o = d.origin || {};
             const active = (window.ActiveCase && window.ActiveCase.get()) || '';
             const owner = o.case_id ? `Kept by case "${o.case_name || o.case_id}"`
-                                       + (o.case_id === active ? ' (the active case).' : ' — NOT the active case; only an Admin can remove it.')
-                                    : 'The case that kept it is not known; only an Admin can remove it.';
-            if (!confirm(`Delete ${d.name} (${this.dumpLabel(d)})?\n\n${owner}\n\nThe image is removed from the appliance. `
-                         + 'Analyses already done keep their results.')) return;
+                                       + (o.case_id === active ? ' (the active case).' : ' (NOT the active case). Only an Admin can delete it.')
+                                    : 'The case that kept it is not known. Only an Admin can delete it.';
+            if (!confirm(`Delete ${d.name} (${this.dumpLabel(d)})?\n\n${owner}\n\nIntact deletes the image from the Intact server. `
+                         + 'Completed analyses keep their results.')) return;
             try {
                 const r = await fetch('/api/memory/dumps/' + encodeURIComponent(d.name), { method: 'DELETE' });
                 const j = await r.json().catch(() => ({}));
-                if (!r.ok) { alert(j.error || ('Could not delete the image (HTTP ' + r.status + ').')); return; }
-            } catch (e) { alert('Could not reach the appliance: ' + (e && e.message || e)); return; }
+                if (!r.ok) { alert(j.error || ('Intact could not delete the image (HTTP ' + r.status + ').')); return; }
+            } catch (e) { alert('No connection to the Intact server: ' + (e && e.message || e)); return; }
             await this.loadDumps();
         },
 
         async startReuse() {
-            if (!this.selectedDump) { this.reuseStatus = 'pick an image first'; return; }
+            if (!this.selectedDump) { this.reuseStatus = 'Select an image first.'; return; }
             this.dispatching = true;
             if (!await confirmOtherModule('memory')) { this.dispatching = false; return; }
             this.reuseStatus = '';
@@ -299,7 +299,7 @@ document.addEventListener('alpine:init', () => {
                     this.reuseStatus = j.error || `HTTP ${r.status}`;
                     return;
                 }
-                this.reuseStatus = `started: ${j.run_id}`;
+                this.reuseStatus = `Started: ${j.run_id}`;
                 if (Alpine.store('app')?.switchTab) Alpine.store('app').switchTab('workflows');
             } catch (e) {
                 this.reuseStatus = String(e);
@@ -313,7 +313,7 @@ document.addEventListener('alpine:init', () => {
         // --------------------------------------------------------------
         async adoptRun() {
             const ident = (this.adoptId || '').trim();
-            if (!ident) { this.adoptFailed = true; this.adoptStatus = 'paste a workflow id first'; return; }
+            if (!ident) { this.adoptFailed = true; this.adoptStatus = 'Enter a workflow ID first.'; return; }
             this.adopting = true;
             this.adoptFailed = false;
             this.adoptStatus = '';
@@ -329,7 +329,7 @@ document.addEventListener('alpine:init', () => {
                     this.adoptStatus = j.error || `HTTP ${r.status}`;
                     return;
                 }
-                this.adoptStatus = `pulled ${j.plugin_rows} plugin rows and ${j.yara_hits} YARA hits. Opening Workflows…`;
+                this.adoptStatus = `Copied ${j.plugin_rows} plugin rows and ${j.yara_hits} YARA hits. Workflows opens now.`;
                 this.adoptId = '';
                 setTimeout(() => {
                     if (Alpine.store('app')?.switchTab) Alpine.store('app').switchTab('workflows');
@@ -346,19 +346,19 @@ document.addEventListener('alpine:init', () => {
         // Dispatch
         // --------------------------------------------------------------
         async startRun() {
-            if (!this.selectedClient) { this.lastStatus = 'pick a client first'; return; }
+            if (!this.selectedClient) { this.lastStatus = 'Select a machine first.'; return; }
             const cpu = (this.cpuLimit === null || this.cpuLimit === '') ? this.blueprintCpu() : Number(this.cpuLimit);
             if (!Number.isInteger(cpu) || cpu < 1 || cpu > 100) {
-                this.lastStatus = 'CPU (%) must be a whole number between 1 and 100';
+                this.lastStatus = 'CPU (%) must be a whole number between 1 and 100.';
                 return;
             }
             // Out-of-range timeouts were dropped (-5) or sent as typed (999999) past the
             // field's own 60..86400 (C-065): refuse them like the CPU.
-            for (const [v, what] of [[this.acquireTimeoutS, 'Acquire timeout'], [this.pluginTimeoutS, 'Plugin timeout'],
-                                     [this.yarascanTimeoutS, 'YARA scan timeout']]) {
+            for (const [v, what] of [[this.acquireTimeoutS, 'Acquisition timeout'], [this.pluginTimeoutS, 'Plugin timeout'],
+                                     [this.yarascanTimeoutS, 'YARA timeout']]) {
                 if (v === null || v === undefined || v === '') continue;
                 if (!Number.isInteger(Number(v)) || Number(v) < 60 || Number(v) > 86400) {
-                    this.lastStatus = `${what} must be a whole number of seconds between 60 and 86400 (or empty for the default)`;
+                    this.lastStatus = `${what} must be a whole number of seconds between 60 and 86400 (or empty for the default).`;
                     return;
                 }
             }
@@ -366,7 +366,7 @@ document.addEventListener('alpine:init', () => {
             // Windows.Memory.Acquisition runs on Windows only: a Linux client was sent
             // the flow without a word and the run came back empty (C-064).
             if (c.os && !/windows/i.test(c.os)) {
-                this.lastStatus = `${c.hostname || this.selectedClient} runs ${c.os}: memory acquisition is Windows-only. Upload an image taken on that host instead.`;
+                this.lastStatus = `${c.hostname || this.selectedClient} runs ${c.os}. Memory acquisition is Windows-only. Upload an image from that machine.`;
                 return;
             }
             this.dispatching = true;
@@ -403,13 +403,13 @@ document.addEventListener('alpine:init', () => {
                     return;
                 }
                 this.currentRunId = j.run_id;
-                this.lastStatus = `started: ${j.run_id}`;
+                this.lastStatus = `Started: ${j.run_id}`;
                 // Run status lives on the Workflows page like every other
                 // module; switchTab('workflows') reloads it.
                 if (Alpine.store('app')?.switchTab) {
                     Alpine.store('app').switchTab('workflows');
                 }
-                if (j.warning) alert(`The run has started.\n\n${j.warning}.`);
+                if (j.warning) alert(`The workflow started.\n\n${j.warning}.`);
             } catch (e) {
                 this.lastStatus = String(e);
             } finally {
@@ -421,7 +421,7 @@ document.addEventListener('alpine:init', () => {
             if (!this.currentRunId) return;
             try {
                 await fetch(`/api/memory/run/${this.currentRunId}/stop`, { method: 'POST' });
-                this.lastStatus = 'stop requested';
+                this.lastStatus = 'Stop requested.';
             } catch (e) { this.lastStatus = String(e); }
         },
 
@@ -457,7 +457,7 @@ document.addEventListener('alpine:init', () => {
         async startUpload() {
             if (!this.uploadFile) return;                 // the button is disabled anyway
             if (typeof tus === 'undefined' || typeof TusUploader === 'undefined') {
-                alert('Upload component not loaded — reload the page.');
+                alert('The upload component is not available. Reload the page.');
                 return;
             }
             this.uploading = true;

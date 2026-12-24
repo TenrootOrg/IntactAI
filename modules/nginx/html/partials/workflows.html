@@ -1,13 +1,13 @@
             <div x-show="$store.app.currentTab === 'workflows'" x-transition class="tab-panel">
                 <div class="mb-6">
-                    <h2 class="text-3xl font-bold text-white">Workflow Runs</h2>
+                    <h2 class="text-3xl font-bold text-white">Workflows</h2>
                     <!-- Subtitle + controls share the same row, vertically
                          centred. Subtitle gets `flex-1 min-w-0` so it
                          truncates / wraps before pushing the controls off. -->
                     <div class="flex flex-wrap items-center justify-between gap-4 mt-2">
-                        <p class="text-gray-400 flex-1 min-w-0">View all workflow executions with status, dates, and logs. Reporting is done per case in Case Analysis.</p>
+                        <p class="text-gray-400 flex-1 min-w-0">See all workflows with their status, dates and logs. For the report of a case, use Case Analysis.</p>
                         <div class="flex flex-wrap items-center gap-3 shrink-0">
-                            <input type="search" id="workflows-search" aria-label="Search runs by name, run ID or blueprint"
+                            <input type="search" id="workflows-search" aria-label="Search workflows by name, ID or blueprint"
                                    placeholder="Search name, ID, blueprint"
                                    x-model="$store.workflows.searchText"
                                    @input="$store.workflows.onSearchInput()"
@@ -64,13 +64,13 @@
                             </thead>
                             <tbody class="divide-y divide-gray-700 text-sm">
                                 <template x-if="$store.workflows.loading">
-                                    <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">Loading workflows...</td></tr>
+                                    <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">Intact gets the workflow list…</td></tr>
                                 </template>
                                 <template x-if="!$store.workflows.loading && $store.workflows.runs.length === 0 && !$store.workflows.typeFilter && !$store.workflows.searchText.trim()">
-                                    <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">No workflow runs yet. Start a Timesketch import or hunt to see them here.</td></tr>
+                                    <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">No workflows yet. Start a Timesketch import or run a hunt to see it here.</td></tr>
                                 </template>
                                 <template x-if="!$store.workflows.loading && $store.workflows.runs.length === 0 && ($store.workflows.typeFilter || $store.workflows.searchText.trim())">
-                                    <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">No workflows match the selected filter.</td></tr>
+                                    <tr><td colspan="6" class="px-6 py-8 text-center text-gray-400">No workflows match the filter or the search.</td></tr>
                                 </template>
                                 <template x-for="run in $store.workflows.runs" :key="run.id">
                                     <tr class="hover:bg-gray-700/40 transition-colors">
@@ -78,8 +78,8 @@
                                             <span :class="$store.workflows.getTypeColor(run.type) + ' inline-block text-center px-3 py-1 rounded-full text-xs font-semibold uppercase'" x-text="(run.type || 'system').replace(/_/g, ' ')"></span>
                                         </td>
                                         <td class="px-4 py-4">
-                                            <div class="font-medium text-white" x-text="run.name || 'Unnamed'"></div>
-                                            <div class="text-xs text-gray-400 mt-1 break-all" x-text="'ID: ' + (run.id || 'N/A')"></div>
+                                            <div class="font-medium text-white" x-text="run.name || 'No name'"></div>
+                                            <div class="text-xs text-gray-400 mt-1 break-all" x-text="'ID: ' + (run.id || 'not available')"></div>
                                             <div x-show="run.details?.blueprint || run.details?.blueprint_id" class="text-xs text-purple-400 mt-1" x-text="'Blueprint: ' + (run.details?.blueprint || run.details?.blueprint_id || '')"></div>
                                         </td>
                                         <td class="px-4 py-4">
@@ -88,7 +88,7 @@
                                                  "this finished green but had errors logged"). On FAILED runs the status pill
                                                  already conveys errors; a separate chip is redundant noise. -->
                                             <template x-if="(run.error_count || 0) > 0 && run.status === 'completed'">
-                                                <span class="ml-1.5 text-[10px] font-medium text-red-400" :title="run.error_count + ' error-level log entr' + (run.error_count === 1 ? 'y' : 'ies') + ' recorded during this run'"
+                                                <span class="ml-1.5 text-[10px] font-medium text-red-400" :title="run.error_count + ' error line' + (run.error_count === 1 ? '' : 's') + ' in the log of this workflow'"
                                                       x-text="'(' + run.error_count + ' err)'"></span>
                                             </template>
                                         </td>
@@ -125,13 +125,13 @@
                                                     </a>
                                                 </template>
                                                 <template x-if="(run.type === 'velociraptor_offline_collector' || run.type === 'offline_collector') && !['running','pending'].includes(run.status)">
-                                                    <button data-needs="write" @click.stop="$store.workflows.deleteCollector(run.id)" class="bg-red-600 hover:bg-red-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" title="Delete this collector's file and run">
+                                                    <button data-needs="write" @click.stop="$store.workflows.deleteCollector(run.id)" class="bg-red-600 hover:bg-red-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" title="Delete the file and the workflow of this collector">
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
                                                         Delete
                                                     </button>
                                                 </template>
                                                 <template x-if="run.type === 'prepare_package' && run.status === 'completed'">
-                                                    <button @click="$store.workflows.downloadPackage(run.id)" class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" title="Download Upgrade Package (expires after 24h)">
+                                                    <button @click="$store.workflows.downloadPackage(run.id)" class="bg-blue-600 hover:bg-blue-700 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1 text-white" title="Download the upgrade package (it expires after 24 hours)">
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
                                                         Package
                                                     </button>
@@ -171,7 +171,7 @@
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
                                                         </svg>
-                                                        <span x-text="$store.workflows.rerunning === run.id ? 'Starting…' : 'Rerun'"></span>
+                                                        <span x-text="$store.workflows.rerunning === run.id ? 'In progress…' : 'Rerun'"></span>
                                                     </button>
                                                 </template>
                                                 <!-- Re-collect: fetch results the Velociraptor SERVER
@@ -184,13 +184,13 @@
                                                 <template x-if="['completed','failed','cancelled'].includes(run.status) &amp;&amp; ['velociraptor_collection','velociraptor_upload','velociraptor_hunt','velociraptor_offline_import','velociraptor_adopt'].includes(run.type)">
                                                     <button data-needs="write" @click.stop="$store.workflows.recollect(run.id)"
                                                             :disabled="$store.workflows.recollecting === run.id"
-                                                            title="Ask Velociraptor for results it already has — no new collection, the endpoint is not touched. Use after a collection ran out of time, or while a hunt is still reporting."
+                                                            title="Get the results that Velociraptor already has. This does not start a new collection, and nothing runs on the machine. Use it after a collection timeout, or while machines still send results for a hunt."
                                                             style="color:#fff;background-color:#0f766e;"
                                                             class="hover:bg-teal-700 disabled:opacity-50 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1">
                                                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"></path>
                                                         </svg>
-                                                        <span x-text="$store.workflows.recollecting === run.id ? 'Fetching…' : 'Fetch results'"></span>
+                                                        <span x-text="$store.workflows.recollecting === run.id ? 'In progress…' : 'Fetch results'"></span>
                                                     </button>
                                                 </template>
                                                 <button @click.stop="$store.workflows.viewLogs(run.id)" style="color:#fff;background-color:#475569;" class="hover:bg-slate-600 px-3 py-2 rounded-lg text-xs font-medium flex items-center gap-1">
@@ -211,7 +211,7 @@
                          workspace can hold thousands of runs. -->
                     <div x-show="$store.workflows.total > $store.workflows.runs.length"
                          class="flex items-center justify-between gap-3 px-6 py-3 border-t border-gray-700 text-sm text-gray-400">
-                        <span x-text="'Showing ' + $store.workflows.runs.length + ' of ' + $store.workflows.total + ' runs'"></span>
+                        <span x-text="$store.workflows.runs.length + ' of ' + $store.workflows.total + ' workflows'"></span>
                         <button @click="$store.workflows.showMore()" style="color:#fff;background-color:#475569;"
                                 class="hover:bg-slate-600 px-3 py-2 rounded-lg text-xs font-medium">Show more</button>
                     </div>

@@ -17,7 +17,7 @@
           const d = await r.json().catch(() => ({}));
           if (!r.ok) { this.err = d.error || d.message || ('Error ' + r.status); return; }
           this.tools = d.tools || {}; this.running = !!d.running; this.airgapped = !!d.airgapped;
-        } catch (e) { this.err = 'Could not reach the backend.'; }
+        } catch (e) { this.err = 'The browser could not connect to Intact.'; }
       },
 
       async start(mode) {
@@ -30,7 +30,7 @@
           const d = await r.json().catch(() => ({}));
           if (!r.ok) this.err = d.error || d.message || ('Error ' + r.status);
           else { this.running = true; Alpine.store('workflows').viewLogs(d.run_id, { follow: true }); }
-        } catch (e) { this.err = 'Could not reach the backend.'; }
+        } catch (e) { this.err = 'The browser could not connect to Intact.'; }
         this.busy = false;
       },
 
@@ -39,7 +39,7 @@
         const g = (this.tools || {})[kind];
         if (!g) return this.tools ? 'Unknown: Velociraptor did not answer' : '';
         if (!g.here) return 'Not downloaded';
-        return (this.complete(kind) ? 'On this box' : g.here + ' of ' + g.total + ' on this box')
+        return (this.complete(kind) ? 'On the Intact server' : g.here + ' of ' + g.total + ' on the Intact server')
           + ' \u00b7 updated ' + new Date(g.updated_at * 1000).toLocaleDateString();
       }
     };

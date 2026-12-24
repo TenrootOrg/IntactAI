@@ -133,7 +133,7 @@ document.addEventListener('alpine:init', () => {
                 const specRes = await fetch(`/api/dashboard/automation/${runId}/rerun-spec`);
                 const spec = await specRes.json();
                 if (!spec || !spec.supported) {
-                    alert(spec?.reason || spec?.error || 'This run cannot be relaunched.');
+                    alert(spec?.reason || spec?.error || 'Intact cannot run this workflow again.');
                     return;
                 }
                 if (spec.endpoint === '/api/memory/run' && !await confirmOtherModule('memory')) return;
@@ -175,7 +175,7 @@ document.addEventListener('alpine:init', () => {
                                         { method: 'POST' });
                 const d = await res.json();
                 if (!res.ok || d.error) {
-                    alert(d.error || `Re-collect failed (${res.status})`);
+                    alert(d.error || `Fetch results failed (${res.status})`);
                     return;
                 }
                 // The fetch runs in the background and logs into this same run,
@@ -183,7 +183,7 @@ document.addEventListener('alpine:init', () => {
                 // button that looks like it did nothing.
                 this.viewLogs(runId, { follow: true });
             } catch (e) {
-                alert('Re-collect failed: ' + e.message);
+                alert('Fetch results failed: ' + e.message);
             } finally {
                 this.recollecting = null;
             }
@@ -398,7 +398,7 @@ document.addEventListener('alpine:init', () => {
         // Generated offline collectors only (C-038): the server removes the
         // ZIP and the run, and refuses one that is still being generated.
         async deleteCollector(runId) {
-            if (!confirm('Delete this offline collector? Its file is removed from the server and the run leaves this list. Copies already downloaded keep working.')) return;
+            if (!confirm('Delete this offline collector? Intact deletes its file from the Intact server and removes the workflow from this list. Downloaded copies continue to operate.')) return;
             try {
                 const response = await fetch(`/api/dashboard/automation/${runId}`, { method: 'DELETE' });
                 if (!response.ok) {
@@ -408,12 +408,12 @@ document.addEventListener('alpine:init', () => {
                 }
                 await this.load();
             } catch (e) {
-                alert('Error deleting collector: ' + e.message);
+                alert('Failed to delete: ' + e.message);
             }
         },
 
         async stopWorkflow(runId) {
-            if (!confirm('Stop this workflow? Running operations will be cancelled.')) return;
+            if (!confirm('Stop this workflow? Intact also stops the operations that are in progress.')) return;
             try {
                 // Stop the UPLOAD too, when this run still has one streaming.
                 // Stopping only the row leaves the browser sending chunks: the
@@ -439,7 +439,7 @@ document.addEventListener('alpine:init', () => {
                     alert('Failed to stop: ' + (data.error || 'Unknown error'));
                 }
             } catch (e) {
-                alert('Error stopping workflow: ' + e.message);
+                alert('Failed to stop: ' + e.message);
             }
         },
 

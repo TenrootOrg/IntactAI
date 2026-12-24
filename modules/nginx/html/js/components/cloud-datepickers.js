@@ -76,7 +76,7 @@ const _CLOUD_TW_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
 function cloudTimeFilter(prefix) {
     const v = id => ((document.getElementById(prefix + id) || {}).value || '').trim().replace(/Z$/, '');
     const start = v('-tw-start'), end = v('-tw-end');
-    if (!start) return { error: 'Pick the start of the time window.' };
+    if (!start) return { error: 'Select the start of the time window.' };
     if (!_CLOUD_TW_RE.test(start)) return { error: 'The start "' + start + '" is not a date and time (YYYY-MM-DDTHH:MM).' };
     if (end && !_CLOUD_TW_RE.test(end)) return { error: 'The end "' + end + '" is not a date and time (YYYY-MM-DDTHH:MM).' };
     const z = s => (s.length === 16 ? s + ':00' : s) + 'Z';

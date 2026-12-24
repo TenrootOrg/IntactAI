@@ -15,9 +15,9 @@
     <link rel="stylesheet" href="vendor/flatpickr/dark.css">
     <script src="vendor/flatpickr/flatpickr.min.js"></script>
     <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-    <script src="js/active-case.js?v=23"></script>
+    <script src="js/active-case.js?v=24"></script>
     <!-- Role-based hiding + the 403 toast / re-auth prompt the fetch hook uses -->
-    <script src="js/access.js?v=4"></script>
+    <script src="js/access.js?v=5"></script>
 </head>
 <body class="bg-gray-900 text-white" x-data x-cloak>
     <!-- Load splash — covers the brief window while partials inject + Alpine
@@ -89,7 +89,7 @@
                     </div>
                     <button @click="$store.app.toggleSidebar()"
                             class="w-8 h-8 bg-gray-700 hover:bg-red-600 border border-gray-600 hover:border-red-500 rounded flex items-center justify-center transition-colors flex-shrink-0"
-                            title="Collapse sidebar">
+                            title="Hide the sidebar">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7"></path>
                         </svg>
@@ -102,7 +102,7 @@
                     </div>
                     <button @click="$store.app.toggleSidebar()"
                             class="w-10 h-8 bg-gray-700 hover:bg-red-600 border border-gray-600 hover:border-red-500 rounded flex items-center justify-center transition-colors"
-                            title="Expand sidebar">
+                            title="Show the sidebar">
                         <svg class="w-4 h-4 rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7"></path>
                         </svg>
@@ -343,7 +343,7 @@
                     <!-- API tokens are not in this menu (2026-12-06): they are for wiring up a
                          SIEM/SOAR or script, an Admin job, so they live in Settings -> Security only. -->
                     <button type="button" role="menuitem" @click="IntactAccess.logout()"
-                            class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Log out</button>
+                            class="block w-full text-left px-3 py-2 text-sm text-gray-200 hover:bg-gray-700">Sign out</button>
                 </div>
             </div>
 
@@ -386,11 +386,11 @@
                  x-init="fetch('/api/security/default-passwords').then(r => r.ok ? r.json() : {}).then(d => { mods = (d && d.modules) || []; rotated = (d && d.rotated) || [] }).catch(() => {})">
                 <div x-show="mods.length" x-cloak role="alert"
                      class="mb-5 px-3 py-2 rounded-lg bg-red-950 border border-red-500 text-red-100 text-sm font-medium">
-                    Default password still in use: <span x-text="mods.join(', ')"></span>. Change them with: <code>sudo scripts/apply-passwords.sh</code>
+                    These services use a default password: <span x-text="mods.join(', ')"></span>. To change the passwords, run: <code>sudo scripts/apply-passwords.sh</code>
                 </div>
                 <div x-show="rotated.length" x-cloak role="status"
                      class="mb-5 px-3 py-2 rounded-lg bg-yellow-900 border border-yellow-500 text-yellow-100 text-sm font-medium">
-                    Passwords were changed for: <span x-text="rotated.join(', ')"></span>. View them with: <code>sudo scripts/show-credentials.sh</code>
+                    New passwords for: <span x-text="rotated.join(', ')"></span>. To see them, run: <code>sudo scripts/show-credentials.sh</code>
                 </div>
             </div>
 
@@ -436,7 +436,7 @@
             <div id="schedule-modal" class="hidden fixed inset-0 bg-black/90 backdrop-blur-sm flex items-center justify-center z-50">
                 <div class="rounded-xl border border-gray-700 w-full max-w-2xl max-h-[90vh] overflow-y-auto" style="background:#161b22;">
                     <div class="p-6 border-b border-gray-700 flex items-center justify-between">
-                        <h3 id="schedule-modal-title" class="text-xl font-semibold text-white">New Scheduled Job</h3>
+                        <h3 id="schedule-modal-title" class="text-xl font-semibold text-white">New Schedule</h3>
                         <button onclick="closeScheduleModal()" class="text-gray-400 hover:text-white">
                             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
@@ -448,21 +448,21 @@
 
                         <!-- Job Name -->
                         <div>
-                            <label class="block text-sm text-gray-400 mb-1">Job Name</label>
+                            <label class="block text-sm text-gray-400 mb-1">Name</label>
                             <input type="text" id="schedule-name" placeholder="e.g., Weekly Security Scan" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                         </div>
 
                         <!-- Description -->
                         <div>
                             <label class="block text-sm text-gray-400 mb-1">Description (optional)</label>
-                            <input type="text" id="schedule-description" placeholder="Brief description of this scheduled job" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
+                            <input type="text" id="schedule-description" placeholder="Short description of this schedule" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                         </div>
 
                         <!-- Case: a scheduled run has no browser of its own, so the case is chosen here -->
                         <div>
                             <label class="block text-sm text-gray-400 mb-1">Case</label>
                             <select id="schedule-case" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2"></select>
-                            <p class="text-xs text-gray-500 mt-1">Every run of this schedule is filed in this case and runs in its Velociraptor org.</p>
+                            <p class="text-xs text-gray-500 mt-1">Intact puts all workflows of this schedule in this case. They run in the Velociraptor org of the case.</p>
                         </div>
 
                         <!-- Blueprint Selection -->
@@ -480,7 +480,7 @@
                             <div>
                                 <label class="block text-sm text-gray-400 mb-1">Blueprint</label>
                                 <select id="schedule-blueprint-select" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
-                                    <option value="">-- Select Blueprint --</option>
+                                    <option value="">-- Select a blueprint --</option>
                                 </select>
                             </div>
                         </div>
@@ -507,17 +507,17 @@
                                 </div>
                             </div>
                             <div>
-                                <label class="block text-sm text-gray-400 mb-1">Starting On</label>
+                                <label class="block text-sm text-gray-400 mb-1">Start date</label>
                                 <input type="date" id="schedule-start-date" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                             </div>
                         </div>
                         <div class="grid grid-cols-2 gap-4">
                             <div>
-                                <label class="block text-sm text-gray-400 mb-1">At (time of day)</label>
+                                <label class="block text-sm text-gray-400 mb-1">Time of day</label>
                                 <input type="time" id="schedule-run-time" value="02:00" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                             </div>
                             <div class="flex items-end">
-                                <p class="text-xs text-gray-500 mb-2">Runs at the start date/time, then repeats every interval.</p>
+                                <p class="text-xs text-gray-500 mb-2">The schedule runs at the start date and time. Then it runs again after each interval.</p>
                             </div>
                         </div>
 
@@ -537,9 +537,9 @@
                         <!-- Client Selection (hidden for env-wide types: Velociraptor Hunt) -->
                         <div id="schedule-client-section">
                             <div class="flex items-center justify-between mb-2">
-                                <label class="block text-sm font-medium text-gray-300">Target Clients</label>
+                                <label class="block text-sm font-medium text-gray-300">Machines</label>
                                 <div class="flex gap-2">
-                                    <button type="button" onclick="schedulerClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Reload the client list from Velociraptor">↻ Refresh</button>
+                                    <button type="button" onclick="schedulerClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">↻ Refresh</button>
                                     <button onclick="selectAllScheduleClients(true)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">Select All</button>
                                     <button onclick="selectAllScheduleClients(false)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">None</button>
                                 </div>
@@ -548,7 +548,7 @@
                                 oninput="filterScheduleClients(this.value)"
                                 class="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white mb-2 focus:border-blue-500 focus:outline-none">
                             <div id="schedule-client-list" class="bg-gray-800 border border-gray-700 rounded-lg p-3 max-h-48 overflow-y-auto space-y-2">
-                                <p class="text-sm text-gray-500">Loading clients...</p>
+                                <p class="text-sm text-gray-500">Intact gets the machine list…</p>
                             </div>
                         </div>
 
@@ -556,7 +556,7 @@
                              collection setting; the sketch is the schedule's case's. -->
                         <div id="schedule-timesketch-options" class="hidden space-y-4 border-t border-gray-700 pt-4">
                             <div class="text-sm text-gray-400">Timesketch Options</div>
-                            <p class="text-xs text-gray-500">Timelines go into the sketch named after the case this schedule files its runs in.</p>
+                            <p class="text-xs text-gray-500">Intact puts the timelines in the sketch of the case that you select above. The sketch has the name of the case.</p>
                         </div>
 
                         <!-- Memory options -->
@@ -564,15 +564,15 @@
                             <div class="text-sm text-gray-400">Volatile Memory Options</div>
                             <label class="flex items-center gap-2 text-sm text-gray-300">
                                 <input type="checkbox" id="schedule-memory-yara" checked class="rounded bg-gray-800 border-gray-600">
-                                Include YARA scan (adds a yarascan layer to the run)
+                                Include a YARA scan (adds a yarascan layer to the workflow)
                             </label>
                             <div>
                                 <label class="block text-sm text-gray-400 mb-1">Case name</label>
-                                <input type="text" id="schedule-memory-case" placeholder="Defaults to the job name" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
+                                <input type="text" id="schedule-memory-case" placeholder="Default: the name of the schedule" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                             </div>
                             <div class="grid grid-cols-3 gap-3">
                                 <div>
-                                    <label class="block text-xs text-gray-400 mb-1">Acquire timeout (s)</label>
+                                    <label class="block text-xs text-gray-400 mb-1">Acquisition timeout (s)</label>
                                     <input type="number" id="schedule-memory-acq-timeout" min="0" placeholder="5400" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-3 py-2 text-sm">
                                 </div>
                                 <div>
@@ -584,7 +584,7 @@
                                     <input type="number" id="schedule-memory-yara-timeout" min="0" placeholder="3600" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-3 py-2 text-sm">
                                 </div>
                             </div>
-                            <p class="text-xs text-gray-500">Timeouts: leave blank to use the blueprint / defaults.</p>
+                            <p class="text-xs text-gray-500">If a timeout is empty, Intact uses the value of the blueprint or the default value.</p>
                         </div>
 
                         <!-- Velociraptor Collector options -->
@@ -593,7 +593,7 @@
                             <div>
                                 <label class="block text-sm text-gray-400 mb-1">Collection window (minutes)</label>
                                 <input type="number" id="schedule-collector-minutes" min="1" max="1440" value="30" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
-                                <p class="text-xs text-gray-500 mt-1">How long to keep the collection open per client (1–1440).</p>
+                                <p class="text-xs text-gray-500 mt-1">The time that the collection stays open for each machine (1–1440).</p>
                             </div>
                         </div>
 
@@ -601,9 +601,9 @@
                         <div id="schedule-hunt-options" class="hidden space-y-4 border-t border-gray-700 pt-4">
                             <div class="text-sm text-gray-400">Hunt Options</div>
                             <div>
-                                <label class="block text-sm text-gray-400 mb-1">Target labels (optional)</label>
-                                <input type="text" id="schedule-hunt-labels" placeholder="e.g. servers, dmz — comma separated; blank = all clients" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
-                                <p class="text-xs text-gray-500 mt-1">Scope the hunt to Velociraptor client labels. Blank runs on every enrolled client.</p>
+                                <label class="block text-sm text-gray-400 mb-1">By label (optional)</label>
+                                <input type="text" id="schedule-hunt-labels" placeholder="e.g. servers, dmz (put a comma between labels)" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
+                                <p class="text-xs text-gray-500 mt-1">The hunt runs only on machines with these Velociraptor labels. If this field is empty, it runs on the entire fleet.</p>
                             </div>
                         </div>
 
@@ -625,7 +625,7 @@
                             </div>
                             <div>
                                 <label class="block text-sm text-gray-400 mb-1">Regions (optional)</label>
-                                <input type="text" id="schedule-aws-regions" placeholder="e.g. us-east-1, eu-west-1 — blank = configured default" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
+                                <input type="text" id="schedule-aws-regions" placeholder="e.g. us-east-1, eu-west-1 (empty = configured default)" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                             </div>
                         </div>
                     </div>
@@ -650,37 +650,37 @@
     <!-- JavaScript - Alpine app + module-specific scripts -->
     <script src="js/api-client.js"></script>
     <!-- App stores (split from the former monolithic app.js) -->
-    <script src="js/stores/app.js?v=15"></script>
+    <script src="js/stores/app.js?v=16"></script>
     <script src="js/stores/services.js?v=7"></script>
-    <script src="js/stores/workflows.js?v=17"></script>
-    <script src="js/stores/settings.js?v=97"></script>
+    <script src="js/stores/workflows.js?v=18"></script>
+    <script src="js/stores/settings.js?v=98"></script>
     <script src="js/legacy/handlers.js?v=1"></script>
-    <script src="js/velociraptor.js?v=13"></script>
-    <script src="js/blueprints.js?v=9"></script>
+    <script src="js/velociraptor.js?v=14"></script>
+    <script src="js/blueprints.js?v=10"></script>
     <!-- Shared client picker — must load BEFORE any module that instantiates
          ClientManager at script scope (blueprints-forensics, scheduler, ...). -->
-    <script src="js/utils/client-manager.js?v=13"></script>
-    <script src="js/blueprints-forensics.js?v=14"></script>
+    <script src="js/utils/client-manager.js?v=14"></script>
+    <script src="js/blueprints-forensics.js?v=15"></script>
     <!-- tus resumable upload protocol (local) -->
     <script src="vendor/tus/tus.min.js"></script>
-    <script src="js/upload.js?v=10"></script>
-    <script src="js/timesketch.js?v=14"></script>
+    <script src="js/upload.js?v=11"></script>
+    <script src="js/timesketch.js?v=15"></script>
     <!-- Must load before the stores/partials that call TabReset.arm(). -->
     <script src="js/components/tab-reset.js?v=1"></script>
-    <script src="js/memory.js?v=31"></script>
-    <script src="js/scheduler.js?v=16"></script>
+    <script src="js/memory.js?v=32"></script>
+    <script src="js/scheduler.js?v=17"></script>
     <!-- Extracted inline helpers (Phase C): downloads copy/availability,
          active-case bar, AWS/Azure flatpickr pickers. -->
-    <script src="js/components/downloads.js?v=1"></script>
-    <script src="js/components/workspace-bar.js?v=9"></script>
-    <script src="js/components/cloud-datepickers.js?v=9"></script>
+    <script src="js/components/downloads.js?v=2"></script>
+    <script src="js/components/workspace-bar.js?v=10"></script>
+    <script src="js/components/cloud-datepickers.js?v=10"></script>
     <!-- MUST be last: injects partials/*.html then starts Alpine over the full DOM. -->
-    <script src="js/components/users-card.js?v=7"></script>
-    <script src="js/components/api-tokens.js?v=3"></script>
-    <script src="js/components/security-panel.js?v=15"></script>
-    <script src="js/components/velo-tools.js?v=2"></script>
+    <script src="js/components/users-card.js?v=8"></script>
+    <script src="js/components/api-tokens.js?v=4"></script>
+    <script src="js/components/security-panel.js?v=16"></script>
+    <script src="js/components/velo-tools.js?v=3"></script>
     <script src="js/components/upgrade-lock.js?v=1"></script>
-    <script src="js/bootstrap/partial-loader.js?v=425"></script>
+    <script src="js/bootstrap/partial-loader.js?v=426"></script>
 
     <!-- Locked while an upgrade is being applied (js/components/upgrade-lock.js). Before the
          log viewer: same z-index, so the upgrade's log opens on top of it. -->
@@ -689,9 +689,9 @@
         <div class="bg-gray-800 rounded-lg border border-gray-700 p-6 max-w-md w-full text-center">
             <div x-show="$store.upgradeLock.state === 'locked'" class="spinner" style="margin:0 auto 16px"></div>
             <h2 id="upgrade-lock-title" class="text-2xl font-bold text-white mb-4"
-                x-text="$store.upgradeLock.state === 'ended' ? 'The upgrade has ended' : 'Intact is being upgraded'"></h2>
+                x-text="$store.upgradeLock.state === 'ended' ? 'The upgrade ended' : 'Upgrade of Intact in progress'"></h2>
             <p class="text-gray-400 text-sm mb-4"
-               x-text="$store.upgradeLock.state === 'ended' ? 'Check the log for its result, then continue.' : 'Nothing can be changed until it finishes. You may be asked to sign in again on the way.'"></p>
+               x-text="$store.upgradeLock.state === 'ended' ? 'Read the result in the log. Then continue.' : 'You cannot change anything until the upgrade finishes. It is possible that you must sign in again during the upgrade.'"></p>
             <p x-show="$store.upgradeLock.state === 'locked' && $store.upgradeLock.name" class="text-gray-300 text-sm mb-4"
                x-text="$store.upgradeLock.name + ' — ' + $store.upgradeLock.progress + '%'"></p>
             <div class="flex justify-center gap-4">
@@ -723,7 +723,7 @@
                         :title="$store.workflows.selectedRun?.name || 'Workflow Logs'"
                         x-text="$store.workflows.selectedRun?.name || 'Workflow Logs'"></h3>
                     <p class="text-gray-400 text-sm mt-1"
-                       x-text="($store.workflows.selectedRun?.type || 'unknown').toUpperCase() + ' | ' + ($store.workflows.selectedRun?.status || 'unknown').toUpperCase() + (['cancelled', 'failed'].includes($store.workflows.selectedRun?.status) ? '' : ' | ' + ($store.workflows.selectedRun?.is_system_log ? 'live — last ' + ($store.workflows.selectedRun?.logs || []).length + ' lines' : ($store.workflows.selectedRun?.progress || 0) + '% Complete'))"></p>
+                       x-text="($store.workflows.selectedRun?.type || 'unknown').toUpperCase() + ' | ' + ($store.workflows.selectedRun?.status || 'unknown').toUpperCase() + (['cancelled', 'failed'].includes($store.workflows.selectedRun?.status) ? '' : ' | ' + ($store.workflows.selectedRun?.is_system_log ? 'live — last ' + ($store.workflows.selectedRun?.logs || []).length + ' lines' : ($store.workflows.selectedRun?.progress || 0) + '% completed'))"></p>
                 </div>
                 <div class="flex items-center gap-4 flex-shrink-0">
                     <button @click="$store.workflows.toggleAutoScroll()"
@@ -763,16 +763,16 @@
                 <div class="font-mono text-sm space-y-2">
                     <p class="text-gray-500 text-xs mb-1">All times in UTC+00:00</p>
                     <template x-if="!$store.workflows.selectedRun?.is_system_log && $store.workflows.selectedRun?.truncated">
-                        <p class="text-gray-500 text-xs mb-1">Showing the latest lines only — Download Log has the whole log.</p>
+                        <p class="text-gray-500 text-xs mb-1">This window shows only the latest lines. To get the full log, use Download Log.</p>
                     </template>
                     <template x-if="$store.workflows.selectedRun?.fetchError">
-                        <p class="text-red-400">Could not load this workflow: <span x-text="$store.workflows.selectedRun.fetchError"></span></p>
+                        <p class="text-red-400">Cannot open this log: <span x-text="$store.workflows.selectedRun.fetchError"></span></p>
                     </template>
                     <template x-if="$store.workflows.selectedRun?.reconnecting">
-                        <p class="text-yellow-400">Reconnecting… (the backend restarts during an upgrade — this log will resume automatically)</p>
+                        <p class="text-yellow-400">No connection to Intact. Intact restarts during an upgrade. This log continues automatically.</p>
                     </template>
                     <template x-if="!$store.workflows.selectedRun?.fetchError && (!$store.workflows.selectedRun?.logs || $store.workflows.selectedRun?.logs.length === 0)">
-                        <p class="text-gray-400">No logs available yet.</p>
+                        <p class="text-gray-400">No log lines yet.</p>
                     </template>
                     <template x-for="(log, i) in ($store.workflows.selectedRun?.logs || [])" :key="i">
                         <div class="flex gap-4 py-1">

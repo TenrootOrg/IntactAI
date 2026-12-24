@@ -329,7 +329,7 @@ console.log(JSON.stringify([page, open, nomodel]));""")
         self.assertNotIn("Staging activity", page)                     # shown on click
         self.assertIn("Staging activity (L1-L40)", opened)
         self.assertIn("hide model description", opened)
-        self.assertIn("No model configured", nomodel)
+        self.assertIn("No model is configured", nomodel)
 
     def test_a_velociraptor_collection_shows_as_one(self):
         out = self.run_js("""
@@ -339,7 +339,7 @@ curInfo={case_id:'c1', case_files:[it('0123456789c1',{status:'completed',rows:12
 renderData(curInfo); console.log(JSON.stringify(OUT));""")
         self.assertEqual(3, out.count("Velociraptor offline collection</span>"))
         self.assertIn("1,200 row(s) from 7 artifact(s) · imported into Velociraptor", out)
-        self.assertIn("importing into Velociraptor…", out)
+        self.assertIn("import into Velociraptor in progress…", out)
         self.assertIn("import failed: not a collection", out)
         self.assertNotIn("Log data ·", out)
 
@@ -348,7 +348,7 @@ renderData(curInfo); console.log(JSON.stringify(OUT));""")
 const it={id:'0123456789d1',name:'HOST2',description:'d',file_name:'Collection-HOST2.zip',size:3e9,sha256:'',kind:'other',ai:true,host:'',time:'',source:'velociraptor',source_other:'',finding_id:'',data_type:'velociraptor',stored:false,log:{status:'running'}};
 curInfo={case_id:'c1', case_files:[it]}; window._dtUp={file:'Collection-HOST2.zip',pct:42.5,line:'1.2 GB of 3 GB'};
 renderData(curInfo); console.log(JSON.stringify(OUT));""")
-        self.assertIn("no copy is kept here", out)
+        self.assertIn("Intact keeps no copy here", out)
         self.assertNotIn("/api/cases/c1/files/0123456789d1", out)
         self.assertNotIn("SHA-256", out)
         self.assertIn("42.5% · 1.2 GB of 3 GB", out)
@@ -374,13 +374,13 @@ console.log(JSON.stringify([log, notes, sub]));""")
         log, notes, sub = out  # AI off: no warning at all (_evPost skips it)
         self.assertIn("about 91,750,400 tokens", log)
         self.assertIn("338 × the context window of gpt-x (272,000 tokens)", log)
-        self.assertIn("at most 918,000 characters (~229,500 tokens, 1 window(s))", log)
-        self.assertIn("recognised log data is parsed with no model", log)
-        self.assertIn("at most about $0.29", log)
+        self.assertIn("a maximum of 918,000 characters (~229,500 tokens, 1 window(s))", log)
+        self.assertIn("Intact parses recognised log data with no model", log)
+        self.assertIn("a maximum of approximately $0.29", log)
         self.assertIn("memory", log)
-        self.assertIn("at most 240,000 characters", notes)
+        self.assertIn("a maximum of 240,000 characters", notes)
         self.assertNotIn("memory", notes)
-        self.assertIn("billed to your codex subscription", sub)
+        self.assertIn("your codex subscription pays for it", sub)
 
     def test_log_data_shows_how_it_was_read_and_its_switch(self):
         out = self.run_js("""
@@ -397,8 +397,8 @@ console.log(JSON.stringify([page, form, _evFields('evn',{},true,false), ev]));""
         self.assertIn("1,200 row(s)", page)
         self.assertIn("<b>3 alert(s)</b>", page)
         self.assertIn("each value checked against its line", page)
-        self.assertIn("reading the file…", page)
-        self.assertIn("could not be read: empty file", page)
+        self.assertIn("Intact reads the file…", page)
+        self.assertIn("Intact could not read the file: empty file", page)
         self.assertEqual(4, page.count("Use in analysis</label>"))
         self.assertIn("Log data · Identity provider (Okta, Entra…)", page, "an auto item shows the type found")
         self.assertIn("2 other line(s) kept", page)

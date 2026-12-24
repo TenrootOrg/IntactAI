@@ -45,9 +45,9 @@
           ]);
           if (f.ok) { this.cfg = Object.assign(this.cfg, f.d.config || {}); this.st = f.d.status || null; }
           if (a.ok) this.alerts = a.d.alerts || [];
-          if (!f.ok || !a.ok) this.err = (f.d.message || a.d.message || 'Could not load the security settings.');
+          if (!f.ok || !a.ok) this.err = (f.d.message || a.d.message || 'Intact could not load the security settings.');
         } catch (e) {
-          this.err = 'Could not reach the backend.';
+          this.err = 'The browser could not connect to Intact.';
         }
       },
 
@@ -64,29 +64,29 @@
           const r = await api('/api/security/audit-forward', 'PUT', this.form());
           if (r.ok) { this.cfg = Object.assign(this.cfg, r.d.config); this.st = r.d.status; this.say('Saved.', true); }
           else if (!(r.status === 403 && r.d.error === 'forbidden')) this.say(r.d.message || ('Error ' + r.status), false);
-        } catch (e) { this.say('Could not reach the backend.', false); }
+        } catch (e) { this.say('The browser could not connect to Intact.', false); }
         this.busy = false;
       },
 
       async test() {
-        this.busy = true; this.say('Sending a test message…', true);
+        this.busy = true; this.say('In progress…', true);
         try {
           const r = await api('/api/security/audit-forward/test', 'POST', this.form());
           this.say(r.d.message || (r.ok ? 'Sent.' : 'Error ' + r.status), r.ok);
-        } catch (e) { this.say('Could not reach the backend.', false); }
+        } catch (e) { this.say('The browser could not connect to Intact.', false); }
         this.busy = false;
       },
 
       statusLine() {
         const s = this.st;
-        if (!this.cfg.enabled) return 'Forwarding is off. The audit log stays on this box only.';
+        if (!this.cfg.enabled) return 'Forwarding is off. The audit log stays only on the Intact server.';
         if (!s) return '';
-        const tail = ' ' + s.queued + ' waiting, ' + s.dropped + ' dropped since the backend started.';
+        const tail = ' Not sent yet: ' + s.queued + '. Lost since the backend started: ' + s.dropped + '.';
         // ISO times in UTC compare as strings.
         if (s.last_error && (!s.last_success || s.last_error_at > s.last_success))
-          return 'Not reaching the server: ' + s.last_error + ' (' + when(s.last_error_at) + ').' + tail;
-        if (s.last_success) return 'Working. Last sent ' + when(s.last_success) + '.' + tail;
-        return 'Nothing sent yet.' + tail;
+          return 'Intact could not send to the server: ' + s.last_error + ' (' + when(s.last_error_at) + ').' + tail;
+        if (s.last_success) return 'Forwarding operates correctly. Last message: ' + when(s.last_success) + '.' + tail;
+        return 'Intact sent no message yet.' + tail;
       },
       failing() {
         const s = this.st;
@@ -101,7 +101,7 @@
         try {
           const r = await api('/api/security/alerts/' + encodeURIComponent(a.id) + '/ack', 'POST', {});
           if (!r.ok && !(r.status === 403 && r.d.error === 'forbidden')) this.err = r.d.message || ('Error ' + r.status);
-        } catch (e) { this.err = 'Could not reach the backend.'; }
+        } catch (e) { this.err = 'The browser could not connect to Intact.'; }
         this.busy = false;
         window.dispatchEvent(new CustomEvent('security-alerts-changed'));
         this.load();
@@ -130,12 +130,12 @@
       async load() {
         try {
           const r = await api('/api/directory-login');
-          if (!r.ok) return this.say(r.d.message || 'Could not load the directory settings.', false);
+          if (!r.ok) return this.say(r.d.message || 'Intact could not load the directory settings.', false);
           this.cfg = Object.assign(this.cfg, r.d.config || {});
           this.serversText = (this.cfg.servers || []).join('\n');
           this.mappable = r.d.mappable || [];
           this.available = r.d.available !== false;
-        } catch (e) { this.say('Could not reach the backend.', false); }
+        } catch (e) { this.say('The browser could not connect to Intact.', false); }
       },
 
       // Mirror the server's rules to avoid dead controls: a group may get only a role
@@ -176,17 +176,17 @@
             this.cfg = Object.assign(this.cfg, r.d.config); this.caPem = '';
             this.say('Saved.', true);
           } else if (!(r.status === 403 && r.d.error === 'forbidden')) this.say(r.d.message || ('Error ' + r.status), false);
-        } catch (e) { this.say('Could not reach the backend.', false); }
+        } catch (e) { this.say('The browser could not connect to Intact.', false); }
         this.busy = false;
       },
 
       async test() {
-        this.busy = true; this.say('Testing…', true);
+        this.busy = true; this.say('In progress…', true);
         try {
           const body = Object.assign(this.form(), { username: this.testUser.trim(), password: this.testPw });
           const r = await api('/api/directory-login/test', 'POST', body);
           this.say(r.d.message || (r.ok ? 'OK.' : 'Error ' + r.status), r.ok);
-        } catch (e) { this.say('Could not reach the backend.', false); }
+        } catch (e) { this.say('The browser could not connect to Intact.', false); }
         this.testPw = '';
         this.busy = false;
       },
@@ -410,7 +410,7 @@
             if (first && typeof r.d.chain_ok === 'boolean') this.chainOk = r.d.chain_ok;
             this.open = {};
           } else this.err = r.d.message || ('Error ' + r.status);
-        } catch (e) { this.err = 'Could not reach the backend.'; }
+        } catch (e) { this.err = 'The browser could not connect to Intact.'; }
         this.busy = false;
       },
 

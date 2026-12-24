@@ -15,12 +15,12 @@ async function runArtifact(artifactId) {
     const veloUrl = window.VeloOrg ? window.VeloOrg.guiUrl(hash)      // in the top-bar org
         : `https://${window.baseHost}/velociraptor/app/index.html${hash}`;
 
-    if (confirm(`This will open Velociraptor to create a hunt for ${artifactName}.\n\nContinue?`)) {
+    if (confirm(`Intact opens Velociraptor to create a hunt for ${artifactName}.\n\nContinue?`)) {
         window.open(veloUrl, '_blank');
 
         const statusEl = document.getElementById(`${artifactId}-status`);
         statusEl.classList.remove('hidden');
-        statusEl.innerHTML = '<span class="text-blue-400">→ Opening Velociraptor hunt creation...</span>';
+        statusEl.innerHTML = '<span class="text-blue-400">→ Velociraptor opens the page for the new hunt.</span>';
     }
 }
 
@@ -39,13 +39,13 @@ function updateBestPracticeCount() {
 async function runBestPracticeHunts() {
     const blueprintId = document.getElementById('bestpractice-blueprint-select').value;
     if (!blueprintId) {
-        alert('Please select a blueprint first');
+        alert('Select a blueprint first.');
         return;
     }
 
     const blueprint = await getBlueprintById(blueprintId, 'velociraptor');
     if (!blueprint || !blueprint.artifacts || blueprint.artifacts.length === 0) {
-        alert('Selected blueprint has no artifacts');
+        alert('The selected blueprint has no artifacts.');
         return;
     }
 
@@ -60,7 +60,7 @@ async function runBestPracticeHunts() {
 
     const statusDiv = document.getElementById('bestpractice-status');
     statusDiv.classList.remove('hidden');
-    statusDiv.innerHTML = '<span class="text-yellow-400">Starting hunts...</span>';
+    statusDiv.innerHTML = '<span class="text-yellow-400">Intact starts the hunts…</span>';
 
     try {
         const response = await fetch('/api/velociraptor/bestpractice', {
@@ -78,7 +78,7 @@ async function runBestPracticeHunts() {
         const data = await response.json();
         if (response.ok) {
             const huntId = escapeHtml(data.hunt_id || '');
-            statusDiv.innerHTML = `<span class="text-green-400">Bulk hunt created${huntId ? ': ' + huntId : ''} (${artifacts.length} artifacts). Redirecting to workflows...</span>`;
+            statusDiv.innerHTML = `<span class="text-green-400">Bulk hunt created${huntId ? ': ' + huntId : ''} (${artifacts.length} artifacts). Workflows opens now.</span>`;
 
             setTimeout(() => {
                 switchTab('workflows');
@@ -96,7 +96,7 @@ async function runBestPracticeHunts() {
 async function showBestPracticeStatus() {
     const statusDiv = document.getElementById('bestpractice-status');
     statusDiv.classList.remove('hidden');
-    statusDiv.innerHTML = '<span class="text-gray-400">Loading status...</span>';
+    statusDiv.innerHTML = '<span class="text-gray-400">Intact gets the hunt list…</span>';
 
     try {
         const response = await fetch('/api/velociraptor/hunts/status');
@@ -183,8 +183,8 @@ function onOfflineEncSchemeChange(scheme) {
     const expl = document.getElementById('offline-enc-explain');
     const explText = document.getElementById('offline-enc-explain-text');
     const explain = {
-        password: "Symmetric: one secret encrypts and decrypts. Simplest and fully portable — import on any server by supplying the same password. The password is a shared secret, so protect it.",
-        x509: "Asymmetric, integrated: uses THIS server's certificate (the CA managed in data/velociraptor). The server auto-decrypts on import — no password, nothing to manage. To import on a DIFFERENT server, copy data/velociraptor (the CA) to it, or use Password for full portability."
+        password: "Symmetric: one password encrypts and decrypts. This is the simplest option. You can import on any server with the same password. All persons who import use this password, so protect it.",
+        x509: "Asymmetric: uses the certificate of THIS Intact server (the CA in data/velociraptor). The server decrypts automatically on import. No password is necessary. To import on a DIFFERENT server, copy data/velociraptor (the CA) to it, or use Password."
     };
     if (pwWrap) pwWrap.classList.toggle('hidden', scheme !== 'password');
     if (expl && explText) {
@@ -203,7 +203,7 @@ async function generateOfflineCollector() {
     const [os, variant] = targetVal.split(':');
 
     if (!configId) {
-        alert('Please select a configuration');
+        alert('Select a blueprint.');
         return;
     }
 
@@ -212,7 +212,7 @@ async function generateOfflineCollector() {
     const variantTag = variant === 'standard'
         ? ''
         : ` <span class="text-${variant === 'legacy' ? 'purple' : 'orange'}-400">(${variant})</span>`;
-    statusEl.innerHTML = `<span class="text-yellow-400">Starting collector generation for ${os}...</span>${variantTag}`;
+    statusEl.innerHTML = `<span class="text-yellow-400">Collector generation for ${os} in progress...</span>${variantTag}`;
 
     try {
         // Always use the install.sh-bundled binary (source=offline). The
@@ -232,7 +232,7 @@ async function generateOfflineCollector() {
         if (ptRaw) {
             const pt = parseInt(ptRaw, 10);
             if (isNaN(pt) || pt < 60 || pt > 86400) {
-                alert('No-progress timeout must be between 60 and 86400 seconds (or blank for the default).');
+                alert('No-progress timeout must be between 60 and 86400 seconds (or empty for the default).');
                 statusEl.classList.add('hidden'); return;
             }
             body.progress_timeout = pt;
@@ -259,7 +259,7 @@ async function generateOfflineCollector() {
 
         const data = await response.json();
         if (response.ok && data.success) {
-            statusEl.innerHTML = `<span class="text-green-400">✓ Generation started!</span><br><span class="text-gray-400">View Workflows tab for progress. Click the workflow to see the download link when ready.</span>`;
+            statusEl.innerHTML = `<span class="text-green-400">✓ Generation started.</span><br><span class="text-gray-400">See the progress in Workflows. When the workflow is completed, click it to see the download link.</span>`;
             // Switch to workflows view after a longer delay
             setTimeout(() => {
                 Alpine.store('app').switchTab('workflows');
@@ -277,7 +277,7 @@ function handleOfflineFileSelect(event) {
     const file = event.target.files[0];
     if (file) {
         if (!file.name.toLowerCase().endsWith('.zip')) {
-            alert('Please select a ZIP file');
+            alert('Select a ZIP file.');
             return;
         }
         selectedImportFile = file;
@@ -339,7 +339,7 @@ function initOfflineImportDropzone() {
 // Import offline collector results using tus protocol
 function importOfflineResults() {
     if (!selectedImportFile) {
-        alert('Please select a file to import');
+        alert('Select a file to import.');
         return;
     }
 
@@ -402,7 +402,7 @@ function resetOfflineImport() {
     if (progressDiv) progressDiv.classList.add('hidden');
     if (progressBar) progressBar.style.width = '0%';
     if (importBtn) importBtn.disabled = false;
-    if (dropzoneText) dropzoneText.textContent = 'Click to select ZIP file or drag & drop';
+    if (dropzoneText) dropzoneText.textContent = 'Click to select a ZIP file, or drag it here';
     if (fileInput) fileInput.value = '';
 }
 
@@ -432,12 +432,12 @@ async function adoptVelociraptorId() {
     statusDiv.classList.remove('hidden');
 
     if (!ident) {
-        statusDiv.innerHTML = '<span class="text-red-400">Enter a flow id, hunt id or workflow id.</span>';
+        statusDiv.innerHTML = '<span class="text-red-400">Enter a flow ID, hunt ID or workflow ID.</span>';
         return;
     }
 
     btn.disabled = true;
-    statusDiv.innerHTML = '<span class="text-yellow-400">Starting…</span>';
+    statusDiv.innerHTML = '<span class="text-yellow-400">Start in progress…</span>';
 
     try {
         const response = await fetch('/api/velociraptor/adopt', {
@@ -454,11 +454,11 @@ async function adoptVelociraptorId() {
                 // A workflow id: one adopt run per flow (or the hunt) it collected.
                 const n = data.runs.length;
                 const already = (data.skipped || []).length;
-                msg = `Pulling ${n} collection${n === 1 ? '' : 's'} from ${escapeHtml(data.from_run || ident)} into the case`
-                    + (already ? ` (${already} already here)` : '') + '. Opening Workflows…';
+                msg = `Intact adds ${n} collection${n === 1 ? '' : 's'} from ${escapeHtml(data.from_run || ident)} to the case`
+                    + (already ? ` (${already} already there)` : '') + '. Workflows opens now.';
             } else {
                 const kind = data.kind === 'hunt' ? 'Hunt' : 'Flow';
-                msg = `${kind} ${escapeHtml(data.id || ident)} added to the case. Opening Workflows…`;
+                msg = `${kind} ${escapeHtml(data.id || ident)} added to the case. Workflows opens now.`;
             }
             statusDiv.innerHTML = `<span class="text-green-400">${msg}</span>`;
             idInput.value = '';

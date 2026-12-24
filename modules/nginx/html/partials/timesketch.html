@@ -14,7 +14,7 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-yellow-200">TimeSketch is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">The TimeSketch container is not running, so sketch creation and timeline ingest will fail. Start it with <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_timesketch_web</code>.</p>
+                        <p class="text-sm text-yellow-100/80 mt-1">The TimeSketch container does not run. Intact cannot create sketches or import timelines. To start the container, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_timesketch_web</code>.</p>
                     </div>
                 </div>
                 <div x-show="$store.services.statuses['velociraptor'] === 'stopped'"
@@ -24,7 +24,7 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-yellow-200">Velociraptor is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">KAPE collection dispatches the <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">Windows.KapeFiles.Targets</code> Velociraptor artifact, so this page can't collect anything until the Velociraptor server is running. Start it with <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code>.</p>
+                        <p class="text-sm text-yellow-100/80 mt-1">The KAPE collection uses the <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">Windows.KapeFiles.Targets</code> Velociraptor artifact. This page cannot collect data until the Velociraptor server runs. To start the server, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code>.</p>
                     </div>
                 </div>
                 <!-- Velociraptor entirely absent: TimeSketch nav-item stays
@@ -39,7 +39,7 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-red-200">Velociraptor is not installed</p>
-                        <p class="text-sm mt-1 text-red-100/80">KAPE collection dispatches the <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">Windows.KapeFiles.Targets</code> Velociraptor artifact — this workflow cannot run on a host without Velociraptor. Install it via <span style="color:#ffffff; font-weight:600;">Settings → Online Upgrade</span> (or enable <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">modules.velociraptor.enabled: true</code> in config.yaml and re-run install.sh).</p>
+                        <p class="text-sm mt-1 text-red-100/80">The KAPE collection uses the <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">Windows.KapeFiles.Targets</code> Velociraptor artifact. This workflow cannot run without Velociraptor. To install Velociraptor, use <span style="color:#ffffff; font-weight:600;">Settings → General → Online Upgrade</span>. As an alternative, set <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">modules.velociraptor.enabled: true</code> in config.yaml and run install.sh again.</p>
                     </div>
                 </div>
 
@@ -61,7 +61,7 @@
                         <input type="radio" name="ts-mode" value="automation" checked onchange="toggleTimesketchMode()">
                         <input type="radio" name="ts-mode" value="upload" onchange="toggleTimesketchMode()">
                     </div>
-                    <p id="ts-mode-desc" class="text-gray-400 mb-6 text-sm">Run a triage collection on clients and import it into TimeSketch as a timeline</p>
+                    <p id="ts-mode-desc" class="text-gray-400 mb-6 text-sm">Run a triage collection on machines and import it into TimeSketch as a timeline</p>
 
                     <div class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-4">
                         <div class="space-y-4">
@@ -69,9 +69,9 @@
                             <div>
                                 <label class="block text-sm font-medium text-gray-300 mb-1">Blueprint</label>
                                 <select id="timesketch-blueprint-select" onchange="onTimesketchBlueprintChange()" class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
-                                    <option value="">Loading blueprints...</option>
+                                    <option value="">Intact gets the blueprint list…</option>
                                 </select>
-                                <p class="text-xs text-gray-500 mt-1">Select a blueprint to configure triage target and Plaso processing settings</p>
+                                <p class="text-xs text-gray-500 mt-1">Select a blueprint. It sets the triage target and the Plaso configuration.</p>
                                 <div id="timesketch-blueprint-info" class="mt-2 bg-gray-900 rounded-lg p-3 border border-gray-700 text-xs text-gray-400 hidden">
                                     <span id="ts-blueprint-kape" class="inline-block bg-gray-800 px-2 py-1 rounded mr-2"></span>
                                     <span id="ts-blueprint-plaso" class="inline-block bg-gray-800 px-2 py-1 rounded"></span>
@@ -97,9 +97,9 @@
                                 <!-- Clients -->
                                 <div>
                                     <div class="flex items-center justify-between mb-2">
-                                        <label class="block text-sm font-medium text-gray-300">Clients</label>
+                                        <label class="block text-sm font-medium text-gray-300">Machines</label>
                                         <div class="flex gap-2">
-                                            <button type="button" onclick="timesketchClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Reload the client list from Velociraptor">↻ Refresh</button>
+                                            <button type="button" onclick="timesketchClientManager.refresh(this)" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded disabled:opacity-60" title="Get the machine list from Velociraptor again">↻ Refresh</button>
                                             <button onclick="selectAllTimeSketchClients()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">Select All</button>
                                             <button onclick="deselectAllTimeSketchClients()" class="text-xs bg-gray-700 hover:bg-gray-600 px-2 py-1 rounded">None</button>
                                         </div>
@@ -108,7 +108,7 @@
                                         oninput="filterTimesketchClients(this.value)"
                                         class="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white mb-2 focus:border-blue-500 focus:outline-none">
                                     <div id="timesketch-client-list" class="bg-gray-900 border border-gray-700 rounded-lg p-3 max-h-96 overflow-y-auto space-y-2">
-                                        <p class="text-sm text-gray-500">Loading clients...</p>
+                                        <p class="text-sm text-gray-500">Intact gets the machine list…</p>
                                     </div>
                                 </div>
 
@@ -116,7 +116,7 @@
                                 <div>
                                     <label class="block text-sm font-medium text-gray-300 mb-1">Sketch</label>
                                     <p class="text-sm text-white"><span class="ts-case-sketch">the active case</span></p>
-                                    <p class="text-xs text-gray-500 mt-1">Every timeline of this case goes into the sketch named after it. It is created by the first import and renamed with the case.</p>
+                                    <p class="text-xs text-gray-500 mt-1">Intact puts all timelines of this case in one sketch with the name of the case. The first import creates the sketch. If you rename the case, the sketch gets the new name.</p>
                                 </div>
 
                                 <button onclick="runTimeSketchWorkflow()" class="w-full mt-4 px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700">
@@ -136,8 +136,8 @@
                                         <svg class="w-12 h-12 mx-auto mb-3 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
                                         </svg>
-                                        <p id="ts-dropzone-text" class="text-gray-400">Drag & drop ZIP file or click to browse</p>
-                                        <p class="text-xs text-gray-500 mt-2">Supports: Velociraptor offline collection, triage output (any size, resumable)</p>
+                                        <p id="ts-dropzone-text" class="text-gray-400">Click to select a ZIP file, or drag it here</p>
+                                        <p class="text-xs text-gray-500 mt-2">Velociraptor offline collection or triage output (all sizes; keep this page open until the upload is completed)</p>
                                     </div>
 
                                     <!-- Upload Progress -->
@@ -157,7 +157,7 @@
                                 <div>
                                     <label class="block text-sm font-medium text-gray-300 mb-1">Sketch</label>
                                     <p class="text-sm text-white"><span class="ts-case-sketch">the active case</span></p>
-                                    <p class="text-xs text-gray-500 mt-1">Every timeline of this case goes into the sketch named after it. The timeline is named from the hostname in the collection.</p>
+                                    <p class="text-xs text-gray-500 mt-1">Intact puts all timelines of this case in one sketch with the name of the case. The name of the timeline is the hostname in the collection.</p>
                                 </div>
 
                                 <button id="ts-upload-btn" onclick="uploadKapeToTimesketch()" class="w-full mt-4 px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700">

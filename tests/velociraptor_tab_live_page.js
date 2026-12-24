@@ -67,7 +67,7 @@ const check = (name, ok, got) => { console.log((ok ? 'ok   ' : 'FAIL ') + name +
   check('upgradeable count', cols[1].startsWith(`Upgradeable ${sm.eligible}`), cols[1]);
   // Offline-collection imports are counted apart from agents that did not report.
   check('version unknown counts agents only; imports apart', cols[2].startsWith(`Version unknown ${sm.counts.unknown} ` +
-        (sm.counts.imported ? `+ ${sm.counts.imported} offline collections (no agent)` : 'agents that have not reported yet')), cols[2]);
+        (sm.counts.imported ? `+ ${sm.counts.imported} offline collections (no agent)` : 'agents that did not report yet')), cols[2]);
   check('table shows one page, unknown versions collapsed', rows() === Math.min(50, sm.total - sm.counts.unknown)
         && $$('tbody tr').every(r => !/unknown/.test(r.textContent)), rows());
   if (sm.counts.unknown) {
@@ -132,7 +132,7 @@ const check = (name, ok, got) => { console.log((ok ? 'ok   ' : 'FAIL ') + name +
   check('"ask clients to report again" in the Version unknown column', !!ask && !!ask.closest('div[title]') && /Version unknown/.test(ask.closest('div[title]').textContent), '');
   await st.refreshVeloClientInfo(); await sleep(100);          // the driver refuses the POST: the reason shows inline
   const res = ask.parentElement.querySelector('div[x-show*="veloRefreshMsg"]');
-  check('... its result shows right under it', !!res && res.style.display !== 'none' && /^Could not ask/.test(res.textContent.trim()), res && res.outerHTML.slice(0, 160));
+  check('... its result shows right under it', !!res && res.style.display !== 'none' && /^Intact could not ask/.test(res.textContent.trim()), res && res.outerHTML.slice(0, 160));
   st.veloRefreshMsg = null;
   // the page refreshes itself every 30 s while the tab is open
   const before = net.filter(n => n.includes('/clients/versions')).length;
@@ -142,12 +142,12 @@ const check = (name, ok, got) => { console.log((ok ? 'ok   ' : 'FAIL ') + name +
   const realRunning = st.veloUpgrade.running;
   st.veloUpgrade = { ...st.veloUpgrade, running: { stage: 'rest', started: '2026-10-12T10:00:00', watch_until: 1791900000, total: 4, upgraded: 3, failed: 0 } };
   await waitFor(() => text().includes('Client upgrade in progress'));
-  check('in-progress notice: "3 of 4 upgraded so far", "no need to start it again"', text().includes('Client upgrade in progress — all clients: 3 of 4 upgraded so far') && text().includes('No need to start it again'), '');
+  check('in-progress notice: "3 of 4 upgraded so far", "no need to start it again"', text().includes('Client upgrade in progress — all clients: 3 of 4 upgraded so far') && text().includes('Do not start it again'), '');
   const bAll = $$('button').find(b => b.textContent.trim().startsWith('Upgrade all ('));
   check('Upgrade all / pilot greyed while it runs', bAll.disabled && $$('button').find(b => b.textContent.trim() === 'Upgrade pilot').disabled && /in progress/.test(bAll.title), bAll.title);
   st.veloUpgrade = { ...st.veloUpgrade, running: { ...st.veloUpgrade.running, upgraded: 4 } };
   await waitFor(() => text().includes('Client upgrade: all 4 upgraded'));
-  check('all done: "all 4 upgraded — the run closes at its next hourly check"', text().includes('Client upgrade: all 4 upgraded — the run closes at its next hourly check'), '');
+  check('all done: "all 4 upgraded — the run closes at its next hourly check"', text().includes('Client upgrade: all 4 upgraded. The run closes at its next hourly check'), '');
   st.veloUpgrade = { ...st.veloUpgrade, running: realRunning };
   check('no "Prepare packages" button or rebuild switch (the run builds them)', !$$('button').some(b => /Prepare packages/.test(b.textContent)) && !/Rebuild automatically/.test(text()), '');
   check('pager hidden for one page', st.velo.pages > 1 || $$('button').filter(b => /Prev/.test(b.textContent)).every(b => b.parentElement.style.display === 'none'), '');

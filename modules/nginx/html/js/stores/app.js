@@ -157,7 +157,7 @@ document.addEventListener('alpine:init', () => {
             if (!tabs.length) return true;
             const names = tabs.map(t => ({ agentic: 'Agentic', timesketch: 'Timesketch', cloud: 'Cloud' }[t] || t));
             if (!confirm('You have unsaved changes on Settings → ' + names.join(', ') +
-                         '.\n\nLeave without saving? They will be lost.')) return false;
+                         '.\n\nIf you leave, you lose these changes. Leave this page?')) return false;
             s.discardUnsaved();
             return true;
         },

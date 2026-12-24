@@ -98,7 +98,7 @@ let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
   apiImpl = () => Promise.resolve({error: 'busy', busy: true});
   await doRefusion('A');
   check('a busy rescan (409) is still not a failure', lastToast(),
-        'This case is already being re-fused. Please try again shortly.');
+        'A Refusion of this case is already in progress. Try again later.');
   apiImpl = () => Promise.resolve({status: 'rescanned', entities: 3});
   await doRefusion('A');
   check('a good rescan still says complete', lastToast(),
@@ -116,7 +116,7 @@ let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
   toasts = [];
   await doRefusion('A');
   check('a gateway timeout says still running, then complete from the Log',
-        [toasts.some(t => t.startsWith('Refusion is still running on the server')), lastToast()],
+        [toasts.some(t => t.startsWith('Refusion is still in progress on the server')), lastToast()],
         [true, 'Refusion complete. Data, risk and timeline are up to date.']);
   rows = [old]; apiImpl = gateway(rows, {ts: '2026-12-17T08:31:00Z', action: 'Refusion failed', status: 'error',
                                           detail: 'failed during mapping — MemoryError'});
@@ -132,11 +132,11 @@ let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
   apiImpl = () => Promise.resolve({error: 'synthesis failed'});
   regenReport('A', false); await flush();
   check('a failed report POST shows the failed toast', lastToast(),
-        'Report generation could not be started. Please try again.');
+        'Intact could not start the report generation. Try again.');
   apiImpl = () => Promise.resolve({error: 'already', busy: true});
   regenReport('A', false); await flush();
   check('a busy report POST says one is already running', lastToast(),
-        'A report is already being generated. It will appear here when it is ready.');
+        'A report generation is already in progress. The report will show here when it is ready.');
 
   // ---- F2: poll tick ----
   curInfo = {case_id: 'P', report_written_at: '2026-11-01T00:00:00'};
@@ -147,7 +147,7 @@ let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
         [refreshed, toasts], [[], []]);
   apiImpl = () => Promise.resolve({report_written_at: '2026-11-02T00:00:00'});
   intervals[intervals.length - 1](); await flush();
-  check('a real new report on a tick still refreshes', refreshed, ['The report has been updated.']);
+  check('a real new report on a tick still refreshes', refreshed, ['The report is updated.']);
 
   // ---- F9: chat turn stays in its case ----
   const server = {A: [{role:'user', content:'old A q'}, {role:'assistant', content:'old A a'}],
@@ -179,7 +179,7 @@ let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
   $('#q').value = 'QB';
   ask('B');
   check('asking in B while A is in flight says why instead of doing nothing',
-        [posts, /another case/.test(lastToast())], [1, true]);
+        [posts, /different case/.test(lastToast())], [1, true]);
 
   server.A.push({role:'user', content:'QA'}, {role:'assistant', content:'ANS A'});
   resolveA({ok: true, status: 200, text: async () => JSON.stringify({answer: 'ANS A'})});
@@ -199,7 +199,7 @@ let _acts = {}, _actsCase = null, _actFollow = {}, _actBusy = {};
   resolveA({ok: true, status: 200, text: async () => JSON.stringify({answer: 'ANS A2'})});
   await flush(); await flush();
   check('an answer with the chat tab not drawn is kept, not turned into a fake network error',
-        [shape().slice(-2), shape().some(s => /Could not reach/.test(s))],
+        [shape().slice(-2), shape().some(s => /could not connect/.test(s))],
         [['user:QA2', 'assistant:ANS A2'], false]);
 
   // A slow GET for A must not overwrite B, opened after it.

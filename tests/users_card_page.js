@@ -103,9 +103,9 @@ const type = (w, el, value) => { el.value = value; el.dispatchEvent(new w.Event(
                          'role change offers only grantable roles');
   assert.ok(/one-time password pending/.test(ad.row('carol').textContent));
   assert.deepStrictEqual([...ad.card.querySelectorAll('thead th')].map(t => t.textContent.trim()),
-                         ['Name', 'Role', 'Status', 'MFA', 'Tool accounts', 'Last login', '']);
+                         ['Name', 'Role', 'Status', 'MFA', 'Tool accounts', 'Last sign-in', '']);
   assert.strictEqual(ad.mfa('root'), 'On');
-  assert.strictEqual(ad.mfa('bob'), 'Off · required', 'an Admin without two-step login: required');
+  assert.strictEqual(ad.mfa('bob'), 'Off · must be on', 'an Admin without two-step login: required');
   assert.strictEqual(ad.mfa('carol'), 'On');
   assert.strictEqual(ad.mfa('dave'), 'Off', 'a Read-only user: no hint');
   assert.ok(/Disabled/.test(ad.row('dave').textContent));
@@ -137,7 +137,7 @@ const type = (w, el, value) => { el.value = value; el.dispatchEvent(new w.Event(
   assert.ok(ad.shown(otp.closest('[role=dialog]')), 'the one-time password dialog is open');
   assert.strictEqual(otp.textContent, TEMP);
   assert.strictEqual(ad.d.getElementById('otp-note').textContent,
-                     'Give this to eve. It works for 24 hours, and only to choose their own password.');
+                     'Give this password to eve. It works for 24 hours, and only to set a new password.');
   [...otp.closest('[role=dialog]').querySelectorAll('button')].find(b => b.textContent.trim() === 'Done').click();
   await sleep(30);
   assert.ok(!ad.d.body.textContent.includes(TEMP), 'the one-time password is gone once closed');

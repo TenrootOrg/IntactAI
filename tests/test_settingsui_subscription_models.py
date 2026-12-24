@@ -91,7 +91,7 @@ class SubscriptionModels(unittest.TestCase):
         self.assertNotIn("{dir}", c["install"] + c["login"])
 
     def test_codex_keeps_its_wording(self):
-        self.assertEqual(self.got["codex-subscription"]["where"], "the credential is read from that user's")
+        self.assertEqual(self.got["codex-subscription"]["where"], "Intact reads the sign-in of that user from")
         self.assertNotIn("connect_claude", self.got["codex-subscription"]["install"])
 
 

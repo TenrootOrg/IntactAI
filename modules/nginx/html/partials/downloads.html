@@ -6,7 +6,7 @@
                      for. Root's files are pre-built; another org's are repacked with its
                      client config when you click (a few seconds). -->
                 <div class="velo-org-slot max-w-3xl mb-6"
-                     data-hint="Every installer below enrols the host into this org. For an org other than root it is built when you click (a few seconds)."></div>
+                     data-hint="Each installer on this page enrolls the machine into this org. For an org other than root, Intact builds the installer when you click (a few seconds)."></div>
 
                 <!-- ========================================================
                      STANDARD VERSIONS — modern pre-built binaries for
@@ -20,7 +20,7 @@
                      ======================================================== -->
                 <div class="max-w-3xl mb-3">
                     <h3 class="text-xl font-semibold text-white">Modern versions</h3>
-                    <p class="text-sm mt-1 text-gray-400">Modern Windows / Linux endpoints — use these by default.</p>
+                    <p class="text-sm mt-1 text-gray-400">For modern Windows / Linux machines. Use these by default.</p>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8 max-w-3xl">
                     <!-- Windows -->
@@ -69,7 +69,7 @@
                      ======================================================== -->
                 <div class="max-w-3xl mb-3">
                     <h3 class="text-xl font-semibold text-white">Other Downloads</h3>
-                    <p class="text-sm mt-1 text-gray-400">Use one of these when the modern build won't run — old OS or unusual libc. Buttons grey out when the bundled binary isn't present (re-run <code class="px-1 rounded" style="background-color:#374151; color:#e5e7eb;">install.sh</code> to fetch).</p>
+                    <p class="text-sm mt-1 text-gray-400">If the modern build does not run (old OS or unusual libc), use one of these. A button is gray when its binary is not available (run <code class="px-1 rounded" style="background-color:#374151; color:#e5e7eb;">install.sh</code> again to get it).</p>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8 max-w-3xl">
                     <!-- Windows Legacy (Server 2008 R2 / Win 7) -->
@@ -86,7 +86,7 @@
                             </div>
                         </div>
                         <p class="text-xs mb-3" style="line-height:1.45; color:#cbd5e1;">
-                            Pinned older Velociraptor release that still supports the TLS / Win32 API surface available on Win 7 / Server 2008 R2 / 2012. The modern EXE loads but crashes on first phone-home on these hosts.
+                            A fixed, older Velociraptor release that supports the TLS / Win32 API of Win 7 / Server 2008 R2 / 2012. On these machines, the modern EXE starts, but it crashes when it first connects to the server.
                         </p>
                         <a href="/api/clients/download/windows-legacy-exe"
                            id="dl-legacy-btn"
@@ -105,11 +105,11 @@
                             </div>
                             <div>
                                 <h3 class="text-xl font-semibold text-white">Linux Legacy</h3>
-                                <p class="text-sm" style="color:#9ca3af;">For old-glibc distros</p>
+                                <p class="text-sm" style="color:#9ca3af;">For distributions with old glibc</p>
                             </div>
                         </div>
                         <p class="text-xs mb-3" style="line-height:1.45; color:#cbd5e1;">
-                            For hosts whose glibc is older than 2.28 — CentOS 7, RHEL 7, Ubuntu 16.04, Debian 9. The modern binary throws <code class="px-1 rounded" style="background-color:#0f172a; color:#fbbf24;">GLIBC_2.28 not found</code> on load there.
+                            For machines with glibc older than 2.28: CentOS 7, RHEL 7, Ubuntu 16.04, Debian 9. There, the modern binary fails with <code class="px-1 rounded" style="background-color:#0f172a; color:#fbbf24;">GLIBC_2.28 not found</code> when it starts.
                         </p>
                         <a href="/api/clients/download/linux-legacy"
                            id="dl-legacy-linux-btn"
@@ -128,11 +128,11 @@
                             </div>
                             <div>
                                 <h3 class="text-xl font-semibold text-white">Linux (musl)</h3>
-                                <p class="text-sm" style="color:#9ca3af;">Statically linked, no libc deps</p>
+                                <p class="text-sm" style="color:#9ca3af;">Static build, no libc necessary</p>
                             </div>
                         </div>
                         <p class="text-xs mb-3" style="line-height:1.45; color:#cbd5e1;">
-                            Statically linked against musl libc — zero glibc dependency, runs on <em>any</em> Linux x86_64 including Alpine containers, Sophos UTM, BusyBox appliances and other minimal environments where neither the modern nor the legacy glibc build can load.
+                            A static build with musl libc. It does not use glibc and runs on <em>any</em> Linux x86_64 system. Examples are Alpine containers, Sophos UTM, BusyBox appliances and other minimal systems where the modern and legacy glibc builds cannot start.
                         </p>
                         <a href="/api/clients/download/linux-musl"
                            id="dl-musl-btn"
@@ -145,7 +145,7 @@
                 <div class="bg-gray-800 rounded-lg p-6 border border-gray-700 max-w-3xl">
                     <h3 class="text-xl font-semibold text-white mb-2">Installation</h3>
                     <!-- The names the Download buttons save (client_routes / _org_named); a non-root org adds -<org>. -->
-                    <p class="text-gray-400 text-xs mb-4">Run from the folder the file was downloaded to. A file downloaded for an organization other than root ends in <span class="font-mono">-&lt;org&gt;</span>: use that name.</p>
+                    <p class="text-gray-400 text-xs mb-4">Run the command from the folder of the downloaded file. For an organization other than root, the file name ends in <span class="font-mono">-&lt;org&gt;</span>: use that name.</p>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
                         <div class="flex flex-col">
                             <h4 class="text-lg font-semibold text-blue-400 mb-2">Windows</h4>
@@ -168,7 +168,7 @@
                                 </div>
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
-                                        <p class="text-blue-300 text-xs font-semibold">Uninstall</p>
+                                        <p class="text-blue-300 text-xs font-semibold">Remove</p>
                                         <p class="text-gray-400 text-xs truncate font-mono">msiexec /x velociraptor-client-windows.msi /qn</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">
@@ -209,7 +209,7 @@
                                 </div>
                                 <div class="flex items-center justify-between gap-3">
                                     <div class="min-w-0">
-                                        <p class="text-orange-300 text-xs font-semibold">Uninstall</p>
+                                        <p class="text-orange-300 text-xs font-semibold">Remove</p>
                                         <p class="text-gray-400 text-xs truncate font-mono">disable + remove unit + remove binary</p>
                                     </div>
                                     <div class="shrink-0 flex items-center gap-1.5">

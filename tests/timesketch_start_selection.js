@@ -62,7 +62,7 @@ const api = require('./fake_clients_api.js').fakeClientsApi(fleet);
   assert.strictEqual(clients.length, 100, `sent ${clients.length} clients, want the 100 selected`);
   assert.deepStrictEqual(clients[0], { client_id: 'C.0000', client_name: 'HOST-0000' });
   assert.strictEqual(asked.length, 1, 'one question, not two');
-  assert.ok(/for 100 client\(s\)/.test(asked[0]) && /100 clients \(first 10: HOST-0000, /.test(asked[0]), asked[0]);
+  assert.ok(/for 100 machine\(s\)/.test(asked[0]) && /100 machines \(first 10: HOST-0000, /.test(asked[0]), asked[0]);
   assert.ok(!asked[0].includes('HOST-0010'), 'the question lists more than 10 hosts');
   assert.ok(/Plaso Parser: win7/.test(asked[0]), 'the settings are still in the question');
   console.log('ok');

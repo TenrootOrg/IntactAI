@@ -182,10 +182,10 @@ console.log(JSON.stringify([reportHistoryHtml({case_id:'c1', report_history:H}, 
             self.assertIn('/reports/0123456789ab/download?fmt=%s" target="_blank">%s</a>' % (f, l), out[0])
         self.assertNotIn(">MD</a>", out[0])
         self.assertIn(">Final</span>", out[0])                            # an old stage report keeps it
-        self.assertIn("Viewing the report of 2026-09-30 10:12 UTC — the current report", out[1])
-        self.assertIn("● Viewing", out[1])
+        self.assertIn("This is the report of 2026-09-30 10:12 UTC — the current report", out[1])
+        self.assertIn("● Shown", out[1])
         self.assertIn(">View</button>", out[1])
-        self.assertIn("Viewing the <b>Final</b> report of 2026-09-28 08:00 UTC — not the current one", out[2])
+        self.assertIn("This is the <b>Final</b> report of 2026-09-28 08:00 UTC — not the current one", out[2])
         # AI or offline, said on every row (2026-11-22: "template report" in grey was missed)
         rows = out[0].split('class="erow"')[1:]
         self.assertIn(">AI report (LLM)</span>", rows[0])

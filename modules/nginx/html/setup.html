@@ -17,9 +17,9 @@
       <img src="img/tenroot-logo.png" alt="TenRoot" style="width:140px;height:auto;opacity:.9">
       <h1 style="margin-top:16px;font-size:20px;font-weight:600">Create the Super-admin account</h1>
       <p style="margin-top:8px;font-size:13px;color:#9ca3af;line-height:1.5">
-        The Super-admin runs the appliance and adds the other users in
-        Settings → Users. If this box already has users, this resets only the
-        Super-admin; every other account stays as it is.
+        The Super-admin controls Intact and adds the other users in
+        Settings → Users. If Intact already has users, this page resets only the
+        Super-admin. All other accounts stay as they are.
       </p>
     </div>
 
@@ -30,9 +30,9 @@
          box (QA). Say where it comes from, or the operator is stuck here. -->
     <div style="margin-bottom:16px;padding:12px 14px;border-radius:8px;background:#3a2d12;
                 border:1px solid #92400e;font-size:12px;color:#fcd34d;line-height:1.6">
-      Setup needs the one-time <strong>setup token</strong>. It was printed at the end of
-      the install. Lost it? On the appliance, run
-      <code style="color:#fde68a">sudo scripts/reset-login.sh</code> for a new one.
+      For the setup, a one-time <strong>setup token</strong> is necessary. The installer showed it at the end of
+      the installation. If you do not have it, get a new token. On the Intact server, run
+      <code style="color:#fde68a">sudo scripts/reset-login.sh</code>.
     </div>
 
     <form id="setupForm" style="background:#111827;border:1px solid #1f2937;border-radius:10px;padding:20px">
@@ -58,8 +58,8 @@
 
       <!-- Same text as auth_service.PASSWORD_RULE: /api/auth/status only sends
            it to a signed-in session, and nobody is signed in here yet. -->
-      <p style="font-size:11px;color:#6b7280;margin-top:8px">At least 15 characters; any characters,
-        spaces included. A passphrase of a few words works well.</p>
+      <p style="font-size:11px;color:#6b7280;margin-top:8px">At least 15 characters. You can use all characters,
+        also spaces. A phrase of a few words is a good password.</p>
 
       <div id="error" style="display:none;color:#f87171;font-size:13px;margin:10px 0"></div>
 
@@ -72,10 +72,10 @@
 
     <div style="margin-top:18px;padding:12px 14px;border-radius:8px;background:#111827;
                 border:1px solid #1f2937;font-size:12px;color:#9ca3af;line-height:1.6">
-      <strong style="color:#d1d5db">Keep this password somewhere safe.</strong><br>
-      It is stored only as a hash and cannot be recovered. If you lose it, run
-      <code style="color:#93c5fd">sudo scripts/reset-login.sh</code> on the appliance
-      to get this page back with a new setup token.
+      <strong style="color:#d1d5db">Keep this password in a safe location.</strong><br>
+      Intact saves only a hash of it, and nobody can recover it. If you lose it, run
+      <code style="color:#93c5fd">sudo scripts/reset-login.sh</code> on the Intact server
+      to get this page again, with a new setup token.
     </div>
 
   </div>
@@ -102,19 +102,19 @@
       if (s.mode === 'login') { location.replace('/login.html'); return; }
       if (s.mode === 'error') {
         form.style.display = 'none';
-        show(notice, s.message || 'The appliance cannot tell whether it has been set up. Check the backend log.');
+        show(notice, s.message || 'Intact does not know if its setup is completed. Examine the backend log.');
       }
     })
     .catch(function () {
       form.style.display = 'none';
-      show(notice, 'Cannot reach the Intact.AI backend. It may still be starting up; reload in a moment.');
+      show(notice, 'The browser could not connect to Intact. It is possible that Intact is not fully started. Reload the page in a moment.');
     });
 
   form.addEventListener('submit', function (ev) {
     ev.preventDefault();
     hide(errorBox);
     btn.disabled = true;
-    btn.textContent = 'Creating…';
+    btn.textContent = 'In progress…';
 
     fetch('/api/auth/setup', {
       method: 'POST',
@@ -144,7 +144,7 @@
       .catch(function () {
         btn.disabled = false;
         btn.textContent = 'Create Super-admin and sign in';
-        show(errorBox, 'Could not reach the backend. Try again in a moment.');
+        show(errorBox, 'The browser could not connect to Intact. Try again in a moment.');
       });
   });
 })();

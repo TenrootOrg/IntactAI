@@ -111,7 +111,7 @@ const settle = () => sleep(20);
   assert.ok(new RegExp(`${N} selected \\(${N - ONLINE} not in this view\\)`).test(bar.textContent),
             'offline clients selected without a word: ' + bar.textContent);
   assert.strictEqual(cm.confirmMany('Start the collection'), false);
-  assert.ok(new RegExp(`on ${N} clients \\(first 10: HOST-`).test(asked[0]) && !/C\.\d{5},/.test(asked[0]),
+  assert.ok(new RegExp(`on ${N} machines \\(first 10: HOST-`).test(asked[0]) && !/C\.\d{5},/.test(asked[0]),
             'question: ' + asked[0]);
   assert.ok(asked[0].length < 300, `question is ${asked[0].length} chars`);
   await click(doc.querySelector('[onclick*="selectAllForensicsClients(false)"]'));

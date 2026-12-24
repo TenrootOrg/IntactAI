@@ -64,7 +64,7 @@ const mine = (canWrite) => { _chatThreads = [{user: 'ana', can_write: canWrite, 
   let m = $('#msgs').innerHTML;
   check('both cards under their answer, with Apply and Reject',
         [has(m, 'act-a1'), has(m, 'act-a2'), (m.match(/>Apply</g) || []).length, (m.match(/>Reject</g) || []).length], [true, true, 2, 2]);
-  check('the preview and why are shown', [has(m, 'high 64 → critical 92'), has(m, 'Why: ransom note')], [true, true]);
+  check('the preview and why are shown', [has(m, 'high 64 → critical 92'), has(m, 'Reason: ransom note')], [true, true]);
   check('a hunt is labelled Hunt, a change Change', [has(m, '>Hunt<'), has(m, '>Change<')], [true, true]);
   check('titles are escaped', [has(m, '&lt;QuickWins&gt;'), has(m, '<QuickWins>')], [true, false]);
   check('no Apply all when one of the two is a hunt (approved on its own)', has(m, 'Apply all'), false);

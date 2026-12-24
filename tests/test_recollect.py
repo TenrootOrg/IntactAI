@@ -318,7 +318,7 @@ class TestTheButtonSaysWhatItDoes(unittest.TestCase):
     def test_it_says_the_endpoint_is_not_touched(self):
         html = read(HTML)
         seg = html[html.index("recollect(run.id)") - 1200:html.index("recollect(run.id)") + 900]
-        self.assertIn("endpoint is not touched", seg)
+        self.assertIn("nothing runs on the machine", seg)
 
     def test_it_is_only_offered_on_velociraptor_runs(self):
         html = read(HTML)

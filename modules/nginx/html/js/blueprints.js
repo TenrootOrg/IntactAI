@@ -131,7 +131,7 @@ async function populateBlueprintDropdown(selectId, defaultValue, type) {
         select.innerHTML = '<option value="">-- Select Blueprint --</option>' +
             blueprints.map(bp => {
                 const badge = bp.is_default ? '' : ' (Custom)';
-                const kape = escapeHtml(bp.settings?.kape_target || 'N/A');
+                const kape = escapeHtml(bp.settings?.kape_target || 'no triage target');
                 return `<option value="${escapeHtml(bp.id)}" ${defaultValue === bp.id ? 'selected' : ''}>${escapeHtml(bp.name)}${badge} [${kape}]</option>`;
             }).join('');
     } else {
@@ -345,7 +345,7 @@ function renderBlueprintCard(bp) {
 // Defaults are re-synced from YAML on every backend start, so an edit to one
 // reverted silently on the next restart (QA D9). The backend now refuses it;
 // the card offers Duplicate instead, which opens the create form pre-filled.
-const DEFAULT_BLUEPRINT_READONLY_HINT = 'Default blueprints cannot be edited - duplicate it to make your own';
+const DEFAULT_BLUEPRINT_READONLY_HINT = 'You cannot edit a default blueprint. Duplicate it to make your own.';
 
 // Track which type is being edited in the modal
 window.currentBlueprintEditType = 'velociraptor';
@@ -584,11 +584,11 @@ async function populateMemoryPluginCheckboxes(selectedPlugins) {
         allToggle.checked = false;
     }
 
-    container.innerHTML = '<p class="text-gray-500 text-sm">Loading plugins…</p>';
+    container.innerHTML = '<p class="text-gray-500 text-sm">Intact gets the plugin list…</p>';
     const groups = await loadMemoryPluginCatalog();
 
     if (!groups.length) {
-        container.innerHTML = '<p class="text-red-400 text-sm">Failed to load plugin catalog.</p>';
+        container.innerHTML = '<p class="text-red-400 text-sm">Error: the plugin catalog is not available.</p>';
         return;
     }
 
@@ -672,7 +672,7 @@ async function populateModalArtifacts(selectedArtifacts) {
     const selectedSet = new Set(selectedArtifacts);
 
     // Show loading state
-    container.innerHTML = '<p class="text-gray-400 text-sm">Loading artifacts from Velociraptor...</p>';
+    container.innerHTML = '<p class="text-gray-400 text-sm">Intact gets the artifact list from Velociraptor…</p>';
 
     // Load artifacts dynamically from Velociraptor
     const artifacts = await loadAvailableArtifacts();
@@ -744,11 +744,11 @@ function filterBlueprintArtifacts() {
             container.appendChild(noResultsEl);
         }
         if (searchTerm !== '' && selectedOnly) {
-            noResultsEl.textContent = `No selected artifacts matching "${searchTerm}"`;
+            noResultsEl.textContent = `No selected artifacts match "${searchTerm}"`;
         } else if (selectedOnly) {
             noResultsEl.textContent = 'Nothing selected yet.';
         } else {
-            noResultsEl.textContent = `No artifacts matching "${searchTerm}"`;
+            noResultsEl.textContent = `No artifacts match "${searchTerm}"`;
         }
     } else if (noResultsEl) {
         noResultsEl.remove();
@@ -783,14 +783,14 @@ async function saveBlueprintFromModal() {
     const description = document.getElementById('blueprint-description').value.trim();
     const type = window.currentBlueprintEditType;
 
-    if (!name) { alert('Please enter a blueprint name.'); return; }
+    if (!name) { alert('Enter a blueprint name.'); return; }
     // The number inputs declare min/max but nothing enforced them, and
     // parseInt(...) || default turned 0 into the default (GUI audit D-014/D-027).
     const badField = Array.from(document.querySelectorAll('#blueprint-modal input[type="number"]'))
         .find(el => !el.closest('.hidden') && !el.checkValidity());
     if (badField) {
         const label = document.querySelector(`label[for="${badField.id}"]`)?.textContent.trim() || badField.id;
-        alert(`${label}: ${badField.validationMessage || 'value out of range'}`);
+        alert(`${label}: ${badField.validationMessage || 'the value is out of range'}`);
         return;
     }
     // A field's number, its default when empty. Anything else goes to the server
@@ -855,7 +855,7 @@ async function saveBlueprintFromModal() {
         data = { name, description, settings };
     } else {
         const artifacts = Array.from(document.querySelectorAll('.blueprint-artifact-cb:checked')).map(cb => cb.value);
-        if (artifacts.length === 0) { alert('Please select at least one artifact.'); return; }
+        if (artifacts.length === 0) { alert('Select at least one artifact.'); return; }
         settings = {
             hunt_expiry: num('blueprint-expiry', 120),
             timeout: num('blueprint-timeout', 3600),
@@ -899,7 +899,7 @@ async function saveBlueprintFromModal() {
             clearAllBlueprintCaches();
             renderBlueprintsList();
         } else {
-            alert('Error: ' + (result.error || 'Failed to save'));
+            alert('Error: ' + (result.error || 'Intact could not save the blueprint'));
         }
     } catch (error) {
         alert('Error: ' + error.message);
@@ -909,7 +909,7 @@ async function saveBlueprintFromModal() {
 }
 
 async function deleteBlueprintById(blueprintId, type) {
-    if (!confirm('Are you sure you want to delete this blueprint?')) return;
+    if (!confirm('Delete this blueprint?')) return;
 
     try {
         const shown = allBlueprintsCache.find(bp => bp.id === blueprintId);
@@ -932,7 +932,7 @@ async function deleteBlueprintById(blueprintId, type) {
             clearAllBlueprintCaches();
             renderBlueprintsList();
         } else {
-            alert('Error: ' + (data.error || 'Cannot delete blueprint'));
+            alert('Error: ' + (data.error || 'Intact could not delete the blueprint'));
         }
     } catch (error) {
         alert('Error: ' + error.message);

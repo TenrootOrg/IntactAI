@@ -36,7 +36,7 @@ window.usersCard = function () {
       try {
         const r = await fetch('/api/users', { credentials: 'same-origin' });
         const d = await r.json().catch(() => ({}));
-        if (!r.ok) { this.err = d.message || 'Could not load the users.'; return; }
+        if (!r.ok) { this.err = d.message || 'Intact could not load the users.'; return; }
         this.users = d.users || [];
         this.roles = d.roles || [];
         this.me = d.me || '';
@@ -48,7 +48,7 @@ window.usersCard = function () {
           this.addRole = g.length ? g[g.length - 1].role : '';   // the highest role you may give
         }
       } catch (e) {
-        this.err = 'Could not reach the backend.';
+        this.err = 'The browser could not connect to Intact.';
       } finally {
         this.loading = false;
       }
@@ -87,7 +87,7 @@ window.usersCard = function () {
         const r = await fetch('/api/users/sign-in-locks/clear', {
           method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ kind: l.kind, address: l.address, user: l.user }) });
-        if (!r.ok) { const d = await r.json().catch(() => ({})); this.err = d.message || d.error || 'Could not unlock.'; }
+        if (!r.ok) { const d = await r.json().catch(() => ({})); this.err = d.message || d.error || 'Intact could not remove this lock.'; }
       } finally {
         this.busy = false;
         this.loadLocks();
@@ -141,7 +141,7 @@ window.usersCard = function () {
         if (!(r.status === 403 && d.error === 'forbidden')) this.err = d.message || ('Error ' + r.status);
         return null;
       } catch (e) {
-        this.err = 'Could not reach the backend.';
+        this.err = 'The browser could not connect to Intact.';
         return null;
       } finally {
         this.busy = false;
@@ -173,13 +173,13 @@ window.usersCard = function () {
     },
 
     async setEnabled(u, enabled) {
-      if (!enabled && !confirm('Disable ' + u.username + '?\n\nThey are signed out at once and cannot sign in until an Admin enables them again.')) return;
+      if (!enabled && !confirm('Disable ' + u.username + '?\n\nIntact signs them out immediately. They cannot sign in until an Admin enables them again.')) return;
       await this.send('/api/users/' + encodeURIComponent(u.username), 'PATCH', { enabled });
       this.load();
     },
 
     async reset(u) {
-      if (!confirm('Reset the password of ' + u.username + '?\n\nTheir current password stops working. You get a one-time password to give them.')) return;
+      if (!confirm('Reset the password of ' + u.username + '?\n\nTheir current password will not work. You get a one-time password to give them.')) return;
       const d = await this.send('/api/users/' + encodeURIComponent(u.username) + '/reset-password', 'POST', {});
       if (!d) return;
       this.showOtp(d);
@@ -187,7 +187,7 @@ window.usersCard = function () {
     },
 
     async resetMfa(u) {
-      if (!confirm('Reset two-step login for ' + u.username + '?\n\nTheir authenticator app and recovery codes stop working here. If their role requires two-step login, they must set it up again at their next sign-in.')) return;
+      if (!confirm('Reset two-step login for ' + u.username + '?\n\nTheir authenticator app and recovery codes will not work here. If two-step login is necessary for their role, they must set it up again at their next sign-in.')) return;
       await this.send('/api/users/' + encodeURIComponent(u.username) + '/reset-mfa', 'POST', {});
       this.load();
     },
@@ -195,7 +195,7 @@ window.usersCard = function () {
     async transfer() {
       const to = this.transferTo;
       if (!to || !this.transferPw) return;
-      if (!confirm('Make ' + to + ' the Super-admin?\n\nYou become an Admin: no more upgrades, restores, data moves or Portainer for you. Only ' + to + ' can hand it back.')) return;
+      if (!confirm('Make ' + to + ' the Super-admin?\n\nYou become an Admin. Then you cannot do upgrades, restores or data moves, or use Portainer. Only ' + to + ' can give the role back.')) return;
       const d = await this.send('/api/users/transfer-superadmin', 'POST', { to, current_password: this.transferPw });
       this.transferPw = '';
       if (d) location.reload();   // the role changed: every page must redraw for it

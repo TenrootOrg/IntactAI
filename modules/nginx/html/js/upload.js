@@ -61,13 +61,13 @@ class TusUploader {
      */
     upload(file) {
         if (!file) {
-            this.onError(new Error('No file provided'));
+            this.onError(new Error('No file is selected'));
             return null;
         }
 
         // Check if tus library is loaded
         if (typeof tus === 'undefined' && this.purpose === 'upgrade_package') {
-            this.onError(new Error('tus library not loaded. Include tus-js-client before upload.js'));
+            this.onError(new Error('The tus library is not available. Include tus-js-client before upload.js'));
             return null;
         }
 
@@ -79,8 +79,8 @@ class TusUploader {
         // BEFORE wasting time uploading a (possibly large) collection ZIP.
         if (this.systemGuard && window.ActiveCase && window.ActiveCase.blockIfSystem) {
             window.ActiveCase.blockIfSystem(
-                'This import runs against an investigation case, not System. ' +
-                'Switch to or create an investigation case first, then re-import.'
+                'You can import only into an investigation case, not into System. ' +
+                'Select or create an investigation case first. Then import again.'
             ).then((blocked) => { if (blocked) this.onCancel(); else this._beginUpload(file); });
             return null;
         }
@@ -289,7 +289,7 @@ class TusUploader {
         };
         xhr.onerror = () => {
             done();
-            this.onError(new Error('The connection dropped during the upload: send the file again.'));
+            this.onError(new Error('The connection stopped during the upload. Upload the file again.'));
         };
         xhr.onabort = () => done();
         // Ask first, with no body: a refusal (wrong file type, no disk space, closed
@@ -307,9 +307,9 @@ class TusUploader {
                     return;
                 }
                 done();
-                this.onError(new Error(d.error || d.message || ('Upload refused (HTTP ' + r.status + ')')));
+                this.onError(new Error(d.error || d.message || ('Intact refused the upload (HTTP ' + r.status + ')')));
             })
-            .catch(() => { done(); this.onError(new Error('Could not reach the server: try again.')); });
+            .catch(() => { done(); this.onError(new Error('No connection to the Intact server. Try again.')); });
         return xhr;
     }
 
@@ -413,7 +413,7 @@ class TusUploader {
      */
     _formatETA(seconds) {
         if (!isFinite(seconds) || seconds < 0) {
-            return 'calculating...';
+            return 'unknown time';
         }
 
         if (seconds < 60) {

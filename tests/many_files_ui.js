@@ -65,7 +65,7 @@ const reset=()=>{ posts.length=ups.length=stored.length=0; most=asked=0; };
   reset(); w.setCase('a',null); pick([file('one.csv'),file('two.csv'),file('three.csv')]); w.evSubmit('dtn','');
   await until(()=>posts.length===1,'the first file'); w.setCase('b',null); await until(()=>w._dtQ===null,'the stop');
   assert.ok(posts.every(([u])=>u==='/api/cases/a/files')); assert.ok(posts.length<3);
-  assert.ok(w._dtFail.at(-1).why.includes('another case'));
+  assert.ok(w._dtFail.at(-1).why.includes('different case'));
 
   // one file still needs its own name; a folder is refused with what to do
   reset(); w._dtFail=null; w.setCase('a',null); pick([file('one.csv')]); assert.ok(!$('#dtn-name').disabled);

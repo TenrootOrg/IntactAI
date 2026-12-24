@@ -140,7 +140,7 @@ class FailedModulesAreNotCalledNoChange(unittest.TestCase):
         got = json.loads(r.stdout.strip().splitlines()[-1])
         self.assertEqual({"volweb": "start volweb (rc=1); restored to 3.16.0"}, got["failed"],
                          "the newest word on a module stands, and being left out of a run says nothing")
-        self.assertEqual(["failed last time — tick to retry", "(no change)", "refresh", "upgrade"], got["labels"])
+        self.assertEqual(["failed last time: select to retry", "(no change)", "refresh", "upgrade"], got["labels"])
         self.assertIn("start volweb (rc=1)", got["title"])
         self.assertEqual("(no change)", got["moved"], "it has been upgraded since, outside the dashboard")
         self.assertEqual(["retry", "reinstall"], got["ticked"])

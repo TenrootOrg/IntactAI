@@ -33,12 +33,12 @@ for (const elapsed of [null, undefined, 0, 1, 42, 125, 600, 86400, NaN, 'x'])
     }
 
 // ...and says the right thing.
-check(/starting…/.test(genStatusHtml(null, 'narrative', null)),
-  'with no elapsed figure yet the banner should say "starting…"');
-check(/just started/.test(genStatusHtml(20, 'narrative', 20)),
-  '20s in, the banner should say "just started"');
-check(/running 10 min/.test(genStatusHtml(600, 'narrative', 600)),
-  '600s in, the banner should say "running 10 min"');
+check(/it starts now/.test(genStatusHtml(null, 'narrative', null)),
+  'with no elapsed figure yet the banner should say "it starts now"');
+check(/less than 1 min/.test(genStatusHtml(20, 'narrative', 20)),
+  '20s in, the banner should say "less than 1 min"');
+check(/— 10 min/.test(genStatusHtml(600, 'narrative', 600)),
+  '600s in, the banner should say "10 min"');
 check(/Report ready/.test(genStatusHtml(600, 'checklist', 30)),
   'the checklist phase means the report is already readable — say so');
 check(!/NaN|undefined|Infinity/.test(genStatusHtml(NaN, 'narrative', NaN)),

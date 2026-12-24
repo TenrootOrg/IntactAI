@@ -104,7 +104,7 @@ function updateForensicsLabelsSummary() {
     const el = document.getElementById('forensics-hunt-labels-summary');
     if (!el) return;
     const n = _forensicsSelectedLabels.size;
-    el.textContent = n === 0 ? 'All clients'
+    el.textContent = n === 0 ? 'Entire fleet'
         : n === 1 ? Array.from(_forensicsSelectedLabels)[0]
         : `${n} labels selected`;
 }
@@ -230,7 +230,7 @@ let _forensicsStarting = false;
 // restyle would silently turn a Collection click into an all-clients hunt.
 async function startForensicsCollection(mode) {
     if (mode !== 'ai' && mode !== 'raw') {
-        alert('Pick Collection or Hunt first');
+        alert('Select Collection or Hunt first.');
         return;
     }
     if (_forensicsStarting) return;
@@ -249,7 +249,7 @@ async function _startForensics(isAiMode) {
 
     const blueprintId = document.getElementById('forensics-blueprint-select')?.value;
     if (!blueprintId) {
-        alert('Please select a blueprint');
+        alert('Select a blueprint.');
         return;
     }
 
@@ -257,7 +257,7 @@ async function _startForensics(isAiMode) {
     if (isAiMode) {
         const selectedClients = forensicsClientManager.getSelected();
         if (selectedClients.length === 0) {
-            alert('Please select at least one client');
+            alert('Select at least one machine.');
             return;
         }
         if (!forensicsClientManager.confirmMany('Start the collection')) return;
@@ -289,13 +289,13 @@ async function _startForensics(isAiMode) {
         const sel = document.getElementById('forensics-blueprint-select');
         const bpLabel = sel?.options?.[sel.selectedIndex]?.textContent || blueprintId;
         const total = forensicsClientManager.totalClients;
-        const who = total ? `ALL ${total} clients` : 'ALL clients';
-        if (!window.confirm(`Run the hunt "${bpLabel}" on ${who} of this Velociraptor org (no target label is picked)?\n\nCancel to pick labels first.`)) return;
+        const who = total ? `the ENTIRE FLEET (${total} machines)` : 'the ENTIRE FLEET';
+        if (!window.confirm(`Run the hunt "${bpLabel}" on ${who} of this Velociraptor org? No label is selected.\n\nTo select labels first, select Cancel.`)) return;
     }
 
     const statusEl = document.getElementById('forensics-status');
     statusEl?.classList.remove('hidden');
-    statusEl.textContent = 'Starting collection...';
+    statusEl.textContent = 'Intact starts the collection…';
 
     // Get blueprint details
     const blueprint = await getBlueprintById(blueprintId, 'forensics');
@@ -326,7 +326,7 @@ async function _startForensics(isAiMode) {
 
             const data = await response.json();
             if (response.ok) {
-                statusEl.innerHTML = `<span class="text-green-400">Collection started! Run ID: ${escapeHtml(data.run_id)}</span><br>Redirecting to Workflows...`;
+                statusEl.innerHTML = `<span class="text-green-400">Collection started. Workflow ID: ${escapeHtml(data.run_id)}</span><br>Workflows opens now.`;
                 // Redirect to workflows tab after short delay
                 setTimeout(() => {
                     if (window.Alpine && Alpine.store('app')) {
@@ -362,8 +362,8 @@ async function _startForensics(isAiMode) {
                 // Bulk path returns {run_id}; per-artifact path returns
                 // {run_ids: [...]}. Render either flavour cleanly.
                 const ids = data.run_ids || (data.run_id ? [data.run_id] : []);
-                const idsDisplay = ids.length > 1 ? `${ids.length} separate hunts dispatched` : `Run ID: ${escapeHtml(ids[0] || '?')}`;
-                statusEl.innerHTML = `<span class="text-green-400">Hunt started! ${idsDisplay}</span><br>Redirecting to Workflows...`;
+                const idsDisplay = ids.length > 1 ? `${ids.length} separate hunts.` : `Workflow ID: ${escapeHtml(ids[0] || '?')}`;
+                statusEl.innerHTML = `<span class="text-green-400">Hunt started. ${idsDisplay}</span><br>Workflows opens now.`;
                 // Redirect to workflows tab after short delay
                 setTimeout(() => {
                     if (window.Alpine && Alpine.store('app')) {

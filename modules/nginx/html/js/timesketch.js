@@ -31,7 +31,7 @@ async function loadTimesketchBlueprintsDropdown() {
         window.timesketchBlueprintsCache = blueprints || [];
 
         if (window.timesketchBlueprintsCache.length === 0) {
-            select.innerHTML = '<option value="">No blueprints available</option>';
+            select.innerHTML = '<option value="">No blueprints</option>';
             return;
         }
 
@@ -45,7 +45,7 @@ async function loadTimesketchBlueprintsDropdown() {
         }
     } catch (error) {
         console.error('Error loading timesketch blueprints:', error);
-        select.innerHTML = '<option value="">Error loading blueprints</option>';
+        select.innerHTML = '<option value="">Failed to load the blueprints</option>';
     }
 }
 
@@ -79,13 +79,13 @@ function onTimesketchBlueprintChange() {
 
     if (isUpload) {
         kapeSpan.classList.add('hidden');
-        if (descP) descP.textContent = 'Select a blueprint to configure Plaso processing settings';
+        if (descP) descP.textContent = 'Select a blueprint. It sets the Plaso configuration.';
     } else {
         kapeSpan.classList.remove('hidden');
-        kapeSpan.textContent = `Triage: ${blueprint.settings.kape_target || 'N/A'}`;
-        if (descP) descP.textContent = 'Select a blueprint to configure triage target and Plaso processing settings';
+        kapeSpan.textContent = `Triage: ${blueprint.settings.kape_target || 'not set'}`;
+        if (descP) descP.textContent = 'Select a blueprint. It sets the triage target and the Plaso configuration.';
     }
-    plasoSpan.textContent = `Plaso: ${blueprint.settings.plaso_parser || 'N/A'}`;
+    plasoSpan.textContent = `Plaso: ${blueprint.settings.plaso_parser || 'not set'}`;
     // CPU applies to the collection, so Upload mode has none. A mode switch keeps
     // the operator's value; only a different blueprint resets it.
     document.getElementById('ts-run-settings')?.classList.toggle('hidden', isUpload);
@@ -178,14 +178,14 @@ async function runTimeSketchWorkflow() {
     const clientIds = timesketchClientManager.getSelected();
 
     if (clientIds.length === 0) {
-        alert('Please select at least one client');
+        alert('Select at least one machine.');
         return;
     }
 
     // Get blueprint settings
     const blueprintSettings = getTimesketchBlueprintSettings();
     if (!blueprintSettings) {
-        alert('Please select a blueprint');
+        alert('Select a blueprint.');
         return;
     }
 
@@ -221,7 +221,7 @@ async function runTimeSketchWorkflow() {
     // This dialog always asks, so it is the confirmMany guard too. It names the
     // count and the first 10 hosts: listing all 1,000 (~15 KB) pushed the
     // settings below off-screen.
-    if (!confirm(`Start triage collection and TimeSketch import for ${clientIds.length} client(s)?\n\nBlueprint: ${blueprintName}\nClients: ${timesketchClientManager.describeSelected()}\nTriage Target: ${kapeTarget}\nPlaso Parser: ${plasoParser}\nCollection Timeout: ${timeoutSeconds}s\nCPU Limit: ${cpuLimit}%\nSketch: ${sketchName} (the case's; created on the first import)`)) {
+    if (!confirm(`Start triage collection and TimeSketch import for ${clientIds.length} machine(s)?\n\nBlueprint: ${blueprintName}\nMachines: ${timesketchClientManager.describeSelected()}\nTriage Target: ${kapeTarget}\nPlaso Parser: ${plasoParser}\nCollection Timeout: ${timeoutSeconds}s\nCPU Limit: ${cpuLimit}%\nSketch: ${sketchName} (sketch of the case; the first import creates it)`)) {
         return;
     }
 
@@ -258,15 +258,15 @@ async function runTimeSketchWorkflow() {
 
         const result = await response.json();
         if (!response.ok) {
-            alert(`Failed to start workflow: ${result.error || 'Unknown error'}`);
+            alert(`The workflow did not start: ${result.error || 'Unknown error'}`);
             return;
         }
 
         switchTab('workflows');
-        if (result.warning) alert(`The run has started.\n\n${result.warning}.`);
+        if (result.warning) alert(`The workflow started.\n\n${result.warning}.`);
 
     } catch (error) {
-        alert(`Error starting workflow: ${error.message}`);
+        alert(`The workflow did not start: ${error.message}`);
     }
 }
 
@@ -282,8 +282,8 @@ let tsSelectedFile = null;
 const _TS_TAB_ON = ['border-b-2', 'border-blue-500', 'text-blue-400'];
 const _TS_TAB_OFF = ['text-gray-400', 'hover:text-gray-200'];
 const _TS_MODE_DESC = {
-    automation: 'Run a triage collection on clients and import it into TimeSketch as a timeline',
-    upload: 'Import a triage or Velociraptor collection you already have as a timeline',
+    automation: 'Run a triage collection on machines and import it into TimeSketch as a timeline',
+    upload: 'Import a triage collection or Velociraptor collection that you already have as a timeline',
 };
 
 function setTimesketchMode(mode) {
@@ -371,7 +371,7 @@ function handleTimesketchFileSelect(file) {
     const dropzoneText = document.getElementById('ts-dropzone-text');
 
     if (!file.name.toLowerCase().endsWith('.zip')) {
-        alert('Please select a ZIP file');
+        alert('Select a ZIP file.');
         return;
     }
 
@@ -396,14 +396,14 @@ function handleTimesketchFileSelect(file) {
 // Upload triage file using tus protocol
 async function uploadKapeToTimesketch() {
     if (!tsSelectedFile) {
-        alert('Please select a triage collection file');
+        alert('Select a triage collection file.');
         return;
     }
 
     // Get blueprint settings
     const blueprintSettings = getTimesketchBlueprintSettings();
     if (!blueprintSettings) {
-        alert('Please select a blueprint');
+        alert('Select a blueprint.');
         return;
     }
 
@@ -474,6 +474,6 @@ function resetTimesketchUpload() {
     }
     progressDiv.classList.add('hidden');
     progressBar.style.width = '0%';
-    dropzoneText.textContent = 'Drag & drop ZIP file or click to browse';
+    dropzoneText.textContent = 'Click to select a ZIP file, or drag it here';
     if (fileInput) fileInput.value = '';
 }

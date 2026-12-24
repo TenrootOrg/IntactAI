@@ -1,7 +1,7 @@
             <div x-show="$store.app.currentTab === 'dashboard'" x-transition class="tab-panel">
                 <div class="mb-8">
                     <h2 class="text-3xl font-bold text-white">Dashboard</h2>
-                    <p class="text-gray-400 mt-1 text-sm">Real-time system overview and security operations status</p>
+                    <p class="text-gray-400 mt-1 text-sm">Status of Intact and its services in real time</p>
                 </div>
 
                 <!-- Data disk filling up (80% warning, 90% critical): running out mid-collection
@@ -12,17 +12,17 @@
                      x-init="get(); setInterval(() => get(), 300000)"
                      x-show="d && (d.level === 'warning' || d.level === 'critical')" class="mb-6 rounded-lg px-4 py-3 text-sm border"
                      :class="d && d.level === 'critical' ? 'bg-red-900/40 border-red-700 text-red-200' : 'bg-yellow-900/30 border-yellow-700 text-yellow-200'">
-                    <span x-text="d ? ('Data disk ' + d.pct + '% full. ' + (d.level === 'critical' ? 'Collections and uploads may fail soon. ' : '')) : ''"></span>
-                    <span data-needs="host">Purge old data or move it to a bigger drive in
+                    <span x-text="d ? ('The data disk is ' + d.pct + '% full. ' + (d.level === 'critical' ? 'Collections and uploads can fail soon. ' : '')) : ''"></span>
+                    <span data-needs="host">Purge old data, or move it to a larger drive, in
                         <button @click="$store.app.switchTab('settings')" class="underline">Settings → General → Data storage</button>.</span>
-                    <span x-show="d && document.documentElement.getAttribute('data-can-host') === '0'">Tell the Super-admin: they can purge old data or move it to a bigger drive.</span>
+                    <span x-show="d && document.documentElement.getAttribute('data-can-host') === '0'">Tell the Super-admin to purge old data or to move it to a larger drive.</span>
                 </div>
 
                 <!-- Unacknowledged security alerts, Admins and up (js/components/security-panel.js):
                      the count is polled every 60 s, only while this browser tab is visible. -->
                 <div x-data="securityBanner()" x-show="allowed && count > 0" x-cloak data-needs="settings"
                      class="mb-6 rounded-lg px-4 py-3 text-sm border bg-red-900/30 border-red-700 text-red-200" role="status">
-                    <span x-text="text()"></span> — review in
+                    <span x-text="text()"></span>. See
                     <button type="button" @click="open()" class="underline">Settings → Security</button>.
                 </div>
 
@@ -93,20 +93,20 @@
                      !important overrides that. -->
                 <div x-show="$store.services.installedCount > 0" class="mb-6">
                     <h3 class="text-2xl font-bold mb-2 text-white">Security Services</h3>
-                    <p class="text-sm text-gray-400">Integrated security and incident response platform modules</p>
+                    <p class="text-sm text-gray-400">Modules for security and incident response</p>
                 </div>
 
                 <!-- Empty state — shown when zero modules deployed. Points the
                      operator to where they actually install modules instead of
                      leaving them staring at a sea of red dots. -->
-                <div x-show="!$store.services.loaded" class="bg-gray-800 rounded-lg p-12 border border-gray-700 text-center text-gray-400">Loading services…</div>
+                <div x-show="!$store.services.loaded" class="bg-gray-800 rounded-lg p-12 border border-gray-700 text-center text-gray-400">Intact gets the service list…</div>
                 <div x-show="$store.services.loaded && $store.services.installedCount === 0"
                      class="bg-gray-800 rounded-lg p-12 border border-gray-700 text-center">
                     <svg class="w-16 h-16 mx-auto mb-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"></path>
                     </svg>
                     <h3 class="text-xl font-semibold text-white mb-2">No services installed</h3>
-                    <p class="text-gray-400 text-sm mb-6">Enable modules in <code class="bg-gray-700 px-2 py-1 rounded text-blue-300">config.yaml</code> and re-run <code class="bg-gray-700 px-2 py-1 rounded text-blue-300">install.sh</code>, or use <span class="text-blue-300">Settings → Online Upgrade</span> / <span class="text-blue-300">Import Upgrade Package</span> to add modules without a full re-install.</p>
+                    <p class="text-gray-400 text-sm mb-6">To add modules, enable them in <code class="bg-gray-700 px-2 py-1 rounded text-blue-300">config.yaml</code> and run <code class="bg-gray-700 px-2 py-1 rounded text-blue-300">install.sh</code> again. You can also use <span class="text-blue-300">Settings → General → Online Upgrade</span> / <span class="text-blue-300">Import Upgrade Package</span>. Then a full installation is not necessary.</p>
                     <button data-needs="settings" @click="$store.app.switchTab('settings')"
                             class="bg-blue-600 hover:bg-blue-700 px-6 py-2.5 rounded-lg font-medium transition-colors">
                         Open Settings
@@ -127,7 +127,7 @@
                                 </div>
                                 <div>
                                     <h3 class="text-lg font-semibold">Velociraptor</h3>
-                                    <p class="text-sm text-gray-400">Endpoint Visibility & Forensics</p>
+                                    <p class="text-sm text-gray-400">Machine Visibility & Forensics</p>
                                 </div>
                             </div>
                             <div :class="$store.services.getStatusClass('velociraptor')"></div>
@@ -193,7 +193,7 @@
                             <div :class="$store.services.getStatusClass('iris')"></div>
                         </div>
                         <!-- IRIS has no single sign-on with Intact (G-049): say so before the click. -->
-                        <p class="text-xs text-gray-400 mb-2">IRIS uses its own login, not your Intact account.</p>
+                        <p class="text-xs text-gray-400 mb-2">Sign in with your IRIS account, not with your Intact account.</p>
                         <button data-needs="tool:iris" onclick="openService('iris')" class="w-full bg-blue-600 hover:bg-blue-700 py-2.5 rounded-lg font-medium transition-all shadow hover:shadow-lg">
                             Open IRIS
                         </button>
@@ -255,7 +255,7 @@
                      services above and are not in their Total/Online counts. -->
                 <div x-show="$store.services.staticInstalledCount > 0" class="mt-10">
                     <h3 class="text-2xl font-bold mb-2 text-white">Static Modules</h3>
-                    <p class="text-sm text-gray-400 mb-4">Run by the platform when needed — no web console.</p>
+                    <p class="text-sm text-gray-400 mb-4">Intact runs these modules when necessary. They have no web console.</p>
                     <div class="grid gap-6" style="grid-template-columns:repeat(auto-fill,minmax(max(min(18rem,100%),calc((100% - 3rem) / 3)),1fr))">
                         <!-- AWS CloudTrail (aws_sigma) — native SIGMA-based
                              detection over CloudTrail. Same on-demand pattern as
@@ -318,7 +318,7 @@
                                     </div>
                                 </div>
                                 <div :class="$store.services.getStatusClass('plaso')"
-                                     :title="$store.services.statuses['plaso'] === 'stopped' ? 'enabled, but its image is not on this box' : 'image on this box'"></div>
+                                     :title="$store.services.statuses['plaso'] === 'stopped' ? 'Enabled, but its image is not on the Intact server' : 'The image is on the Intact server'"></div>
                             </div>
                             <button disabled class="w-full bg-gray-700 text-gray-400 py-2.5 rounded-lg font-medium cursor-not-allowed">
                                 No console
@@ -336,11 +336,11 @@
                                     </div>
                                     <div>
                                         <h3 class="text-lg font-semibold">Presidio</h3>
-                                        <p class="text-sm text-gray-400">PII Detection for Case Analysis masking</p>
+                                        <p class="text-sm text-gray-400">PII Detection to mask data in Case Analysis</p>
                                     </div>
                                 </div>
                                 <div :class="$store.services.getStatusClass('presidio')"
-                                     :title="$store.services.statuses['presidio'] === 'stopped' ? 'enabled, but its image is not on this box' : 'image on this box'"></div>
+                                     :title="$store.services.statuses['presidio'] === 'stopped' ? 'Enabled, but its image is not on the Intact server' : 'The image is on the Intact server'"></div>
                             </div>
                             <button disabled class="w-full bg-gray-700 text-gray-400 py-2.5 rounded-lg font-medium cursor-not-allowed">
                                 No console

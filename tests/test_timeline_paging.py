@@ -52,7 +52,7 @@ console.log(JSON.stringify(out));""")
         finally:
             os.unlink(t.name)
         self.assertEqual(first, 300)
-        self.assertIn("showing 300 of 700", first_more)
+        self.assertIn("300 of 700 shown", first_more)
         self.assertTrue(prepared, "the next page is built before it is needed")
         self.assertEqual(second, 600)
         self.assertEqual(repaint, 600, "a repaint keeps what was on screen")

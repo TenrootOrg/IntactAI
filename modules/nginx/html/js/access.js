@@ -107,9 +107,9 @@
       box.querySelector('button[type=submit]').textContent = o.button || 'Continue';
       var clock = box.querySelector('.reauth-clock');
       if (clock && Math.abs(A.clockSkew || 0) > 60) {
-        clock.textContent = "This computer's clock and the appliance's clock differ by " +
-          Math.round(Math.abs(A.clockSkew) / 60) + " minute(s) - codes may be refused. " +
-          "Ask an administrator to check the appliance's time.";
+        clock.textContent = "The clock of this computer and the clock of the Intact server differ by " +
+          Math.round(Math.abs(A.clockSkew) / 60) + " minute(s). Intact can refuse your codes. " +
+          "Tell an administrator to make sure that the time of the Intact server is correct.";
         clock.style.display = 'block';
       }
       var form = box.querySelector('form'), input = box.querySelector('input[type=password]'),
@@ -134,14 +134,14 @@
           return r.json().catch(function () { return {}; }).then(function (b) {
             if (r.ok && b.success) { done(true); return; }
             var wrongCode = b.error === 'invalid_code' && code;
-            err.textContent = b.message || (wrongCode ? 'The code is not right.' : 'Password is incorrect.');
+            err.textContent = b.message || (wrongCode ? 'The code is not right.' : 'The password is incorrect.');
             err.style.display = 'block';
             var again = wrongCode ? code : input;
             again.value = '';
             again.focus();
           });
         }).catch(function () {
-          err.textContent = 'Could not reach the backend. Try again in a moment.';
+          err.textContent = 'The browser could not connect to Intact. Try again in a moment.';
           err.style.display = 'block';
         });
       });
@@ -169,7 +169,7 @@
     return ask({
       id: 'mfa-off-dialog', url: '/api/auth/mfa/disable', code: true, button: 'Turn off',
       title: 'Turn off two-step login',
-      text: 'Enter your password and a code from your authenticator app (or one of your recovery codes). After this, signing in needs only your password.'
+      text: 'Enter your password and a code from your authenticator app (or one of your recovery codes). After this, you need only your password to sign in.'
     }).then(function (ok) { if (ok) location.reload(); return ok; });
   };
 

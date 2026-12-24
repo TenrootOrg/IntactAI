@@ -100,7 +100,7 @@ async function build(opts = {}) {
     t.faults.push({ delay: 30 });
     const button = { textContent: '↻ Refresh', disabled: false };
     const a = t.m.refresh(button), b = t.m.refresh(button);
-    assert.strictEqual(button.textContent, 'Refreshing…', 'the button says it is working');
+    assert.strictEqual(button.textContent, 'In progress…', 'the button says it is working');
     assert.strictEqual(button.disabled, true, 'the button is disabled while working');
     await Promise.all([a, b]);
     assert.strictEqual(t.calls(), 2, 'one load + one refresh, not two refreshes');

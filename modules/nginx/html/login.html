@@ -58,7 +58,7 @@
     <form id="changeForm" style="display:none;background:#111827;border:1px solid #1f2937;border-radius:10px;padding:20px">
       <div id="mustChange" style="margin-bottom:14px;padding:10px 12px;border-radius:6px;background:#3b1d1d;
                   border:1px solid #7f1d1d;font-size:13px;line-height:1.5">
-        You signed in with a one-time or publicly known password. Choose your own password to continue.
+        You signed in with a one-time password or a publicly known password. To continue, set your own password.
       </div>
       <label for="current" style="display:block;font-size:12px;color:#9ca3af;margin-bottom:6px">Current password (or the one-time password)</label>
       <input id="current" type="password" autocomplete="current-password"
@@ -73,8 +73,8 @@
              style="width:100%;padding:10px 12px;margin-bottom:6px;border-radius:6px;
                     background:#0d1117;border:1px solid #374151;color:#fff">
       <!-- Default text; replaced by /api/auth/status password_rule once signed in. -->
-      <div id="pwRule" style="font-size:12px;color:#9ca3af;margin-top:6px">At least 15 characters; any
-        characters, spaces included. A passphrase of a few words works well.</div>
+      <div id="pwRule" style="font-size:12px;color:#9ca3af;margin-top:6px">At least 15 characters. You can use
+        all characters, also spaces. A phrase of a few words is a good password.</div>
       <div id="changeError" style="display:none;color:#f87171;font-size:13px;margin:10px 0"></div>
       <button id="changeBtn" type="submit"
               style="width:100%;margin-top:14px;padding:11px;border-radius:6px;border:none;
@@ -93,7 +93,7 @@
                       background:#0d1117;border:1px solid #374151;color:#fff">
       </div>
       <div id="mfaRecBox" style="display:none">
-        <label for="recoveryCode" style="display:block;font-size:12px;color:#9ca3af;margin-bottom:6px">Recovery code (each one works once)</label>
+        <label for="recoveryCode" style="display:block;font-size:12px;color:#9ca3af;margin-bottom:6px">Recovery code (you can use each code one time)</label>
         <input id="recoveryCode" type="text" autocomplete="off" spellcheck="false"
                style="width:100%;padding:10px 12px;margin-bottom:6px;border-radius:6px;
                       background:#0d1117;border:1px solid #374151;color:#fff">
@@ -114,12 +114,12 @@
         Your role requires two-step login. Set it up to continue.
       </div>
       <div id="setupStep">
-        <p style="color:#d1d5db;margin-bottom:12px">Scan this code with an authenticator app, then type the 6-digit
-          code it shows. Any authenticator app works, fully offline: Google Authenticator, Microsoft Authenticator,
-          FreeOTP, Aegis. Hardware keys and desktop TOTP tools work too.</p>
+        <p style="color:#d1d5db;margin-bottom:12px">Scan this code with an authenticator app. Then type the 6-digit
+          code that the app shows. You can use any authenticator app, also without internet: Google Authenticator,
+          Microsoft Authenticator, FreeOTP, Aegis. You can also use a hardware key or a desktop TOTP tool.</p>
         <div id="qr" style="display:flex;justify-content:center;margin-bottom:12px"></div>
         <div style="color:#9ca3af">Account: <span id="mfaAccount" style="color:#d1d5db"></span></div>
-        <div style="color:#9ca3af;margin-top:8px">Cannot scan? Enter this key by hand (time-based):</div>
+        <div style="color:#9ca3af;margin-top:8px">If you cannot scan the code, type this key in the app (time-based):</div>
         <div style="display:flex;align-items:center;gap:8px;margin-top:4px">
           <code id="mfaSecret" style="flex:1;color:#93c5fd;font-size:14px;word-break:break-all"></code>
           <button id="copySecret" type="button"
@@ -144,8 +144,8 @@
       <!-- Shown once, right after confirm: the backend keeps only hashes. -->
       <div id="codesStep" style="display:none">
         <strong style="color:#d1d5db">Two-step login is on. Save your recovery codes.</strong>
-        <p style="color:#9ca3af;margin:6px 0 10px">If you lose your authenticator, each code signs you in once.
-          They are shown only now.</p>
+        <p style="color:#9ca3af;margin:6px 0 10px">If you lose your authenticator app, sign in with a recovery code. You can use each
+          code one time. Intact shows the codes only now.</p>
         <pre id="recoveryCodes" style="padding:10px 12px;border-radius:6px;background:#0d1117;border:1px solid #374151;
              color:#93c5fd;font-size:14px;line-height:1.7;white-space:pre-wrap"></pre>
         <div style="display:flex;gap:8px;margin-top:10px">
@@ -155,25 +155,25 @@
                   style="padding:5px 10px;border-radius:6px;background:#374151;color:#fff;border:none;cursor:pointer">Download as .txt</button>
         </div>
         <label style="display:flex;align-items:center;gap:8px;margin-top:14px;color:#d1d5db">
-          <input id="savedCodes" type="checkbox"> I have saved these codes
+          <input id="savedCodes" type="checkbox"> I saved these codes
         </label>
         <button id="codesDone" type="button" disabled
                 style="width:100%;margin-top:14px;padding:11px;border-radius:6px;border:none;
                        background:#2563eb;color:#fff;font-weight:600;cursor:pointer;opacity:.5">Continue</button>
       </div>
       <a id="setupCancel" href="/" style="display:none;margin-top:12px;text-align:center;font-size:13px;color:#93c5fd">Cancel</a>
-      <a id="setupLogout" href="#" style="display:none;margin-top:12px;text-align:center;font-size:13px;color:#93c5fd">Log out</a>
+      <a id="setupLogout" href="#" style="display:none;margin-top:12px;text-align:center;font-size:13px;color:#93c5fd">Sign out</a>
     </div>
 
     <!-- Shown ALWAYS, not only while locked out. Passwords are only stored as
          hashes, so the way out has to be visible before you need it. -->
     <div style="margin-top:18px;padding:12px 14px;border-radius:8px;background:#111827;
                 border:1px solid #1f2937;font-size:12px;color:#9ca3af;line-height:1.6">
-      <strong style="color:#d1d5db">Forgotten your password, or locked out?</strong><br>
-      Ask an Admin to reset it: you get a one-time password to choose a new one.
-      For the Super-admin: on the appliance, run <code style="color:#93c5fd">sudo scripts/reset-login.sh</code>
-      (in the Intact.AI directory). It prints a one-time setup token; reload this page and
-      enter it to choose new Super-admin credentials. Other users are not changed. No restart needed.
+      <strong style="color:#d1d5db">If you forgot your password, or if you are locked out</strong><br>
+      Tell an Admin to reset your password. You get a one-time password, and then you set a new password.
+      For the Super-admin: on the Intact server, run <code style="color:#93c5fd">sudo scripts/reset-login.sh</code>
+      (in the Intact.AI directory). The script shows a one-time setup token. Reload this page and enter the
+      token to set a new Super-admin username and password. Other users do not change. A restart is not necessary.
     </div>
 
   </div>
@@ -256,11 +256,11 @@
         cbtn.disabled = false;
         if (res.status === 200 && res.body.success) { finish(); return; }
         if (res.status === 401 && res.body.error === 'unauthenticated') { location.replace('/login.html'); return; }
-        show(changeErr, res.body.message || 'The password was not changed.');
+        show(changeErr, res.body.message || 'The password did not change.');
       })
       .catch(function () {
         cbtn.disabled = false;
-        show(changeErr, 'Could not reach the backend. Try again in a moment.');
+        show(changeErr, 'The browser could not connect to Intact. Try again in a moment.');
       });
   });
 
@@ -268,14 +268,14 @@
   // /velociraptor/ and uploads, or the frontend's fetch interceptor) or from
   // /api/auth/status when the cookie is still present but stale.
   var REASONS = {
-    expired: 'Your session expired, so you have been signed out. Sign in again to continue.',
-    credentials_changed: 'The password was changed, so all existing sessions were signed out.',
-    upgraded: 'Intact.AI was upgraded, so everyone signs in again. Use the same username and password as before.',
-    disabled: 'Your account was disabled, so you have been signed out. Ask an Admin if you need access again.',
-    logged_out: 'You have been signed out.',
+    expired: 'Your session expired, and Intact signed you out. Sign in again to continue.',
+    credentials_changed: 'The password changed, and Intact signed out all sessions.',
+    upgraded: 'The upgrade of Intact is completed. All users must sign in again. Use the same username and password as before.',
+    disabled: 'Your account is disabled, and Intact signed you out. If you need access again, speak to an Admin.',
+    logged_out: 'You are signed out.',
     // The session ended elsewhere (another tab signed out): js/active-case.js
     // sends it instead of "none" when the page had been signed in (QA A-166).
-    signed_out: 'You have been signed out. Sign in again to continue.',
+    signed_out: 'You are signed out. Sign in again to continue.',
     none: ''
   };
 
@@ -315,9 +315,9 @@
     var paint = function () {
       if (remaining <= 0) { renderLock(0); return; }
       show(lockbox,
-        '<strong>Too many failed attempts.</strong><br>Locked for another ' +
-        humanize(remaining) + '. This clears on its own — or reset the ' +
-        'credentials using the steps below.');
+        '<strong>Too many failed attempts.</strong><br>Sign-in is locked for ' +
+        humanize(remaining) + '. The lock ends automatically. You can also reset ' +
+        'the password with the steps below.');
       remaining -= 1;
     };
     paint();
@@ -335,14 +335,14 @@
     if (s.authenticated && !afterSignIn && !s.mfa_enabled && /[?&]mfa=setup(&|$)/.test(location.search)) { showSetup(s, false); return; }
     if (s.authenticated)    { location.replace('/' + nextHash()); return; }
     if (s.mode === 'error') {
-      show(notice, s.message || 'config.yaml could not be read on the appliance.');
+      show(notice, s.message || 'Intact cannot read config.yaml on the Intact server.');
       return;
     }
     var reason = reasonFromQuery() || s.session_state || '';
     // Own keys only: ?reason=constructor showed "function Object() { [native code] }" (QA A-015).
     if (Object.prototype.hasOwnProperty.call(REASONS, reason) && REASONS[reason]) show(notice, REASONS[reason]);
     // Without this the setup page bounced here and the expiry was never said.
-    if (s.setup_token_expired) show(notice, 'A login reset was started but its setup token expired \u2014 run <code>sudo scripts/reset-login.sh</code> again on the appliance.');
+    if (s.setup_token_expired) show(notice, 'A login reset started, but its setup token expired. On the Intact server, run <code>sudo scripts/reset-login.sh</code> again.');
     if (s.locked) renderLock(s.lock_remaining_seconds);
   }
   // Signed in: the dashboard, unless something must be done first. A full
@@ -354,7 +354,7 @@
 
   status().then(function (s) { route(s, false); })
     .catch(function () {
-      show(notice, 'Cannot reach the Intact.AI backend. It may still be starting up.');
+      show(notice, 'The browser could not connect to Intact. It is possible that Intact is not fully started. Reload the page in a moment.');
     });
 
   var clockBox = document.getElementById('clockWarn');
@@ -365,9 +365,9 @@
     var skew = Math.abs(Date.now() / 1000 - s.server_time);
     if (skew <= 60) { hide(clockBox); return; }
     var mins = Math.max(1, Math.round(skew / 60));
-    clockBox.textContent = "This computer's clock and the appliance's clock differ by " + mins +
-      (mins === 1 ? ' minute' : ' minutes') + " \u2014 codes may be refused. Ask an administrator to check " +
-      "the appliance's time. Appliance time: " + new Date(s.server_time * 1000).toLocaleString() + '.';
+    clockBox.textContent = "The clock of this computer and the clock of the Intact server differ by " + mins +
+      (mins === 1 ? ' minute' : ' minutes') + ". Intact can refuse your codes. Tell an administrator to make sure that " +
+      "the time of the Intact server is correct. Intact server time: " + new Date(s.server_time * 1000).toLocaleString() + '.';
     clockBox.style.display = 'block';
   }
 
@@ -427,20 +427,20 @@
           screen(form, 'Sign in to Intact.AI');
           hide(clockBox);
           btn.disabled = false;
-          show(errorBox, res.body.message || 'That took too long. Sign in again.');
+          show(errorBox, res.body.message || 'The time for this step ended. Sign in again.');
           document.getElementById('password').value = '';
           document.getElementById('password').focus();
           return;
         }
         // invalid_code, locked, too_fast: stay on this step and say why.
-        show(mfaErr, res.body.message || 'That code was not accepted.');
+        show(mfaErr, res.body.message || 'Intact did not accept this code. Try again.');
         var input = useRecovery ? recCode : mfaCode;
         input.value = '';
         input.focus();
       })
       .catch(function () {
         mbtn.disabled = false;
-        show(mfaErr, 'Could not reach the backend. Try again in a moment.');
+        show(mfaErr, 'The browser could not connect to Intact. Try again in a moment.');
       });
   });
 
@@ -457,7 +457,7 @@
     clockCheck(s);
     post('/api/auth/mfa/setup', {}).then(function (res) {
       if (!(res.status === 200 && res.body.success)) {
-        show(setupErr, res.body.message || 'Two-step login could not be set up. Reload the page to try again.');
+        show(setupErr, res.body.message || 'The setup of two-step login failed. Reload the page to try again.');
         return;
       }
       secret = String(res.body.secret || '');
@@ -473,11 +473,11 @@
         // createSvgTag paints its own white background and 4-module quiet zone.
         qrEl.innerHTML = q.createSvgTag({ cellSize: 4, margin: 16, title: 'QR code for your authenticator app' });
       } catch (e) {
-        qrEl.textContent = 'The QR code could not be drawn. Enter the key below by hand.';
+        qrEl.textContent = 'The QR code is not available. Type the key below in the app.';
       }
       document.getElementById('confirmPassword').focus();
     }).catch(function () {
-      show(setupErr, 'Could not reach the backend. Try again in a moment.');
+      show(setupErr, 'The browser could not connect to Intact. Try again in a moment.');
     });
   }
   document.getElementById('copySecret').addEventListener('click', function () {
@@ -493,13 +493,13 @@
       .then(function (res) {
         cbtn.disabled = false;
         if (res.status === 200 && res.body.success) { pw.value = ''; showCodes(res.body.recovery_codes || []); return; }
-        show(setupErr, res.body.message || 'That code was not accepted. Wait for the next one and try again.');
+        show(setupErr, res.body.message || 'Intact did not accept this code. Wait for the next code and try again.');
         input.value = '';
         input.focus();
       })
       .catch(function () {
         cbtn.disabled = false;
-        show(setupErr, 'Could not reach the backend. Try again in a moment.');
+        show(setupErr, 'The browser could not connect to Intact. Try again in a moment.');
       });
   });
   function showCodes(list) {
@@ -522,7 +522,7 @@
   });
   document.getElementById('downloadCodes').addEventListener('click', function () {
     var text = 'Intact.AI recovery codes for ' + account + '\nCreated ' + new Date().toLocaleString() +
-               '\nEach code signs you in once, instead of a code from the app.\n\n' + codes.join('\n') + '\n';
+               '\nYou can use each code one time to sign in, instead of a code from the app.\n\n' + codes.join('\n') + '\n';
     var a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     a.download = 'intact-recovery-codes.txt';
@@ -552,7 +552,7 @@
     ev.preventDefault();
     hide(errorBox);
     btn.disabled = true;
-    btn.textContent = 'Signing in…';
+    btn.textContent = 'In progress…';
 
     fetch('/api/auth/login', {
       method: 'POST',
@@ -578,7 +578,7 @@
           renderLock(res.body.lock_remaining_seconds || 0);
           return;
         }
-        var msg = res.body.message || 'Sign in failed.';
+        var msg = res.body.message || 'Sign-in failed.';
         if (typeof res.body.attempts_before_lock === 'number') {
           msg += ' ' + res.body.attempts_before_lock +
                  (res.body.attempts_before_lock === 1
@@ -594,7 +594,7 @@
       .catch(function () {
         btn.disabled = false;
         btn.textContent = 'Sign in';
-        show(errorBox, 'Could not reach the backend. Try again in a moment.');
+        show(errorBox, 'The browser could not connect to Intact. Try again in a moment.');
       });
   });
 })();

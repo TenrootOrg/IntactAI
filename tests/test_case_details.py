@@ -180,9 +180,9 @@ console.log(JSON.stringify([
         self.assertIn('<option value="OFM5G" selected>Acme (OFM5G)</option>', out[7])
         self.assertIn("org: Acme<", out[8])                             # by name (8d051425)
         self.assertIn('value="DELETED" selected>DELETED (not in Velociraptor now)', out[9])  # kept, said
-        self.assertIn("AI spend", out[10])                              # the list card: cost and budget
+        self.assertIn("AI cost", out[10])                              # the list card: cost and budget
         self.assertIn("$0.430</span> / $5.00", out[10])
-        self.assertNotIn("AI spend", out[0])                            # the Analysis header: none
+        self.assertNotIn("AI cost", out[0])                            # the Analysis header: none
         self.assertIn('id="cdf-aibudget" type="number" min="0" step="0.5" style="max-width:160px" value="5"', out[11])
         self.assertIn("Spent so far: $1.24.", out[11])
         self.assertIn('style="max-width:160px" value=""', out[5])      # empty = no limit

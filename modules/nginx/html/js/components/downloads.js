@@ -118,7 +118,7 @@ if (!window.toggleCmd) {
                 if (!ready) {
                     btn.classList.add('opacity-50', 'cursor-not-allowed');
                     btn.removeAttribute('href');
-                    btn.title = 'Bundled binary not present — re-run install.sh.';
+                    btn.title = 'The file is not available. Run install.sh again.';
                 }
             };
             grey(document.getElementById('dl-legacy-btn'), s.binaries?.['windows-amd64']?.available);

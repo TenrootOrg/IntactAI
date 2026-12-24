@@ -30,7 +30,7 @@ async function picker(n) {
   big.cm.setOsFacet('Linux');                                  // hide the Windows half
   assert.strictEqual(big.cm.getSelected().length, 12, 'hidden selected clients dropped');
   assert.strictEqual(big.cm.confirmMany('Start the collection'), false, 'cancel must stop the run');
-  assert.ok(/on 12 clients \(first 10: HOST-0,/.test(big.asked[0] || ''), 'the question names the count: ' + big.asked[0]);
+  assert.ok(/on 12 machines \(first 10: HOST-0,/.test(big.asked[0] || ''), 'the question names the count: ' + big.asked[0]);
   const listed = (big.asked[0].match(/first 10: (.*?), …\)/) || [])[1] || '';
   assert.strictEqual(listed.split(', ').length, 10, 'the question lists only the first 10 hosts: ' + big.asked[0]);
 

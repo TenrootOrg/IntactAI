@@ -68,7 +68,7 @@ function context(values) {
   const card = bp => vm.runInContext('renderBlueprintCard(' + JSON.stringify(bp) + ')', b);
   const def = card({ id: 'velo_default', name: 'Velo', is_default: true, _type: 'velociraptor', _actualType: 'velociraptor' });
   assert.ok(!/>Edit</.test(def) && !/>Delete</.test(def), 'default card offers Edit/Delete');
-  assert.ok(/>Duplicate</.test(def) && /cannot be edited/.test(def), 'default card lacks Duplicate + hint');
+  assert.ok(/>Duplicate</.test(def) && /cannot edit a default blueprint/.test(def), 'default card lacks Duplicate + hint');
   const cus = card({ id: 'custom_1', name: 'Mine', is_default: false, _type: 'velociraptor', _actualType: 'velociraptor' });
   assert.ok(/>Edit</.test(cus) && />Delete</.test(cus), 'custom card lost Edit/Delete');
 
