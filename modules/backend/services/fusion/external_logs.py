@@ -2556,6 +2556,7 @@ def search(case_id, query, lo=None, hi=None, limit=15) -> dict:
     `query`, optionally inside [lo, hi]. Reads the rows themselves, not the graph:
     the graph keeps only what met the case, the question may be about the rest.
     ponytail: a linear scan per question; an index if 2M-row logs make chat slow."""
+    from services import raw_results
     from services.workflow_service import get_automation_runs_by_case
     from . import store
     terms = [t for t in str(query or "").lower().split() if t]
@@ -2569,7 +2570,8 @@ def search(case_id, query, lo=None, hi=None, limit=15) -> dict:
         files.append(det.get("file_name") or run.get("run_id"))
         data = store._agentic_collected_data(run["run_id"], det) or {}
         for rows in data.values():
-            for i, r in enumerate(rows if isinstance(rows, list) else []):
+            # A fuse rewrites the file so its rows stream from disk (raw_results.Rows, not a list).
+            for i, r in enumerate(rows if isinstance(rows, (list, raw_results.Rows)) else []):
                 n = (r or {}).get("n") or {}
                 if lo or hi:
                     t = keys.to_utc_dt(n.get("ts"))

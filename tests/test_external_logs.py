@@ -423,6 +423,11 @@ class IngestAndSearch(unittest.TestCase):
             from services.fusion import keys
             r = X.search("c", "ws01", lo=keys.to_utc_dt("2026-10-01T10:05:30Z"))
             self.assertEqual(1, r["total_matches"], "the time window applies")
+            from services import raw_results
+            fp = os.path.join(self.tmp, "external_log_1", "raw_results.json")
+            self.assertTrue(raw_results.ensure_streamed(fp))         # what a fuse does to the file
+            with mock.patch.object(store, "_agentic_collected_data", lambda *a: raw_results.open_payload(fp)):
+                self.assertEqual(1, X.search("c", "sekurlsa ws01")["total_matches"], "still found after a fuse")
             runs[0]["details"]["use_in_analysis"] = False
             self.assertEqual(0, X.search("c", "ws01")["total_matches"], "a switched-off log is not searched")
 
