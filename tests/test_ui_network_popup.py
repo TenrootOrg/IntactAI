@@ -1,9 +1,9 @@
-"""Settings -> General -> Network card: the "Change IP / ports" popup.
+"""Settings -> General -> Network card: the "Change IP" popup.
 
 Static checks only (no browser): the card must keep talking to the endpoints the
-backend serves, offer a field for every public port change_ip.sh applies, and
-warn before the agent port moves -- a silent agent_port change strands every
-deployed Velociraptor agent.
+backend serves, show every public port, and offer no field to change one (ports
+are changed in config.yaml + change_ip.sh: a wrong agent_port strands every
+deployed Velociraptor agent).
 """
 
 import os
@@ -40,7 +40,7 @@ class NetworkPopup(unittest.TestCase):
         s = _read(SETTINGS)
         self.assertLess(s.index("<h4 class=\"text-white font-medium\">Data storage</h4>"),
                         s.index("<!-- Network (config.yaml"))
-        self.assertIn("Change IP / ports", _card())
+        self.assertIn(">Change IP</button>", _card())
 
     def test_xdata_has_no_double_quote(self):
         # A double quote ends the attribute early and Alpine silently drops the card.
@@ -53,24 +53,20 @@ class NetworkPopup(unittest.TestCase):
         self.assertIn("fetch('/api/system/network')", xd)
         self.assertRegex(xd, r"fetch\('/api/system/network', \{ method: 'POST'")
 
-    def test_every_port_has_a_field(self):
+    def test_every_port_is_shown_and_none_can_be_changed(self):
         xd = _xdata(_card())
         for k in PORT_KEYS:
-            self.assertIn("['%s', " % k, xd, "no popup field for %s" % k)
+            self.assertIn("['%s', " % k, xd, "port of %s not shown" % k)
         card = _card()
         self.assertIn('x-model="form.ip"', card)
-        self.assertIn('x-model="form.ports[f[0]]"', card)
-
-    def test_agent_port_warning_and_extra_confirm(self):
-        card = _card()
-        self.assertIn('x-show="agentChanged()"', card)
-        self.assertIn("bg-red-900", card)
-        # Its own confirm, before the generic one.
-        self.assertRegex(_xdata(card), r"if \(this\.agentChanged\(\) && !confirm\(")
+        self.assertIn('x-text="port(f[0])"', card)
+        self.assertNotIn("form.ports", card)
+        # The server keeps the current ports when the request has none.
+        self.assertIn("JSON.stringify({ ip: ip })", xd)
 
     def test_client_validation(self):
         xd = _xdata(_card())
-        for msg in ("65535", "belong to the dashboard", "cannot share port", "Nothing changed"):
+        for msg in ("Enter the IP address", "Nothing changed"):
             self.assertIn(msg, xd)
 
     def test_after_save_points_at_actions_and_new_url(self):

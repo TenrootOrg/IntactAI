@@ -286,14 +286,16 @@ One run applies whatever changed: the IP, the ports (the
 says so and leaves the containers alone. Intact restarts its services and is
 offline for a few minutes.
 
-**From Settings.** Settings → General → **Network** → **Change IP / ports**.
-Enter the new IP and ports and press Save. Intact writes them into
+**From Settings (IP only).** Settings → General → **Network** → **Change IP**.
+Enter the new IP and press Save. Intact writes it into
 `config.yaml` and runs `scripts/change_ip.sh` on the host. The run and its
 log are in **Settings → Actions**. If the IP changed, open Intact at
 `https://NEW_IP/` once it is back.
 
-**From a shell.** Edit the port keys in `config.yaml` if you are changing
-ports, then from the `intact` folder:
+**From a shell (IP and ports).** The default ports are correct for most
+installations. Change one only if another program on the server uses it, a
+firewall blocks it, or a security policy does not permit it. Edit the port keys
+in `config.yaml`, then from the `intact` folder:
 
 ```bash
 sudo bash scripts/change_ip.sh 192.168.120.11   # new IP (and any port changes)
