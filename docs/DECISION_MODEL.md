@@ -65,11 +65,12 @@ the AI model block. **Test** sends one made-up yes/no question to what is on scr
 |---|---|---|
 | `enabled` | `false` | Master switch |
 | `mode` | `""` | `online` / `offline`. `""` (every box saved before 2026-10-11) follows the AI model's `llm_mode`, so an offline box never starts calling a cloud |
-| `provider` | `openrouter` | Online only: `openrouter` or `openai` (a saved `custom`, offered for one day, reads as `openrouter`). Offline is always the `local` provider |
+| `provider` | `openrouter` | Online only: `openrouter`, `openai`, `azure-openai`, `gemini` (Google's API, not Vertex) or `ollama-cloud` (a saved `custom`, offered for one day, reads as `openrouter`). Offline is always the `local` provider |
 | `model` | `jev-latest` | Empty or a model of another provider = this provider's default |
 | `url` | `""` | `local` only: the full endpoint of a Jev-compatible server on your network |
 | `context_tokens` | `0` | Tokens one call may carry. 0 = the known model's budget, else 6,000 |
-| `api_key` | `""` | The provider's key. Empty = the AI model's key while that runs on the same provider (OpenRouter, or OpenAI *API* — not the Codex subscription). Optional for local |
+| `azure_endpoint` | `""` | `azure-openai` only: the resource. Empty = the AI model's. `model` is then the name of a GPT-6 Luna deployment |
+| `api_key` | `""` | The provider's key. Empty = the key saved for that provider, whichever provider the AI model runs on (an API key, not a subscription); for Azure also the Entra ID sign-in, and only for the endpoint it was saved with. Optional for local |
 | `min_confidence` | `0.8` | Minimum confidence for a suggestion to be shown (chips, notice, chat verdicts) |
 | `uses.<name>` | `true` | Per-feature switch (names in the table below) |
 
@@ -99,9 +100,16 @@ the AI model block. **Test** sends one made-up yes/no question to what is on scr
   A model id without a vendor prefix gets `typesafe/` added. 401 bodies: `User not found.` / `No cookie auth credentials found`.
 - OpenAI wire (from its docs): `{model, input, questions:[{type: predicate|choice|score, name, instructions, choices|levels}]}` →
   `answers` array by `name`; usage in tokens only. Translated in `_openai_body` / `_openai_answers`.
+- **Direct providers added 2026-12-24, from the vendors' documentation, not called live (no keys)**:
+  Azure OpenAI `POST {resource}/openai/v1/decisions` (OpenAI's wire, `api-key` header or an Entra ID token);
+  Google `POST generativelanguage.googleapis.com/v1beta/decisions` (Jev's wire, but `input` for `state` and
+  `true_description` / `false_description` for a yes/no question's criteria); Ollama Cloud
+  `POST ollama.com/v1/systemone` (Jev's wire). Anthropic, Amazon Bedrock and Vertex AI: none found.
+  The confidence thresholds were measured on Jev; another model's probabilities need their own check.
 - **Discovery**: `GET openrouter.ai/api/v1/models?output_modalities=decisions` lists every decision model
   OpenRouter serves (plain `/models` lists chat models only). Settings → **Update catalog** stores it in
-  `data/decision_models.json`; hand-checked `decision_model.MODELS` win where both name a model (listed
+  `data/decision_models.json` (public list: no key, no cost, and no model is tested: Save tests the one picked);
+  until the first update a box offers the release's copy, `config/decision_models.json`; hand-checked `decision_model.MODELS` win where both name a model (listed
   context is the vendor's word — Clef lists 64k and cuts at 16k). Budget for a listed model = 3/8 of its
   window, at most 24k. Any id can still be typed.
 

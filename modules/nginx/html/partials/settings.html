@@ -2057,33 +2057,41 @@
                                 <div class="grid grid-cols-3 gap-3">
                                     <div>
                                         <label class="block text-xs text-gray-400 mb-1">Provider</label>
-                                        <select x-model="$store.settings.config.agentic.decision_model.provider" @change="$store.settings.config.agentic.decision_model.model = ''"
+                                        <select x-model="$store.settings.config.agentic.decision_model.provider" @change="$store.settings.decisionProviderChanged()"
                                                 class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                             <option value="openrouter">OpenRouter (API)</option>
                                             <option value="openai">OpenAI (API)</option>
+                                            <option value="azure-openai">Azure OpenAI / Foundry (API)</option>
+                                            <option value="gemini">Google (API)</option>
+                                            <option value="ollama-cloud">Ollama Cloud (API)</option>
                                         </select>
+                                        <div class="text-[11px] text-gray-500 mt-1">Anthropic, Amazon Bedrock and Google Vertex AI are not listed: we found no decision model there.</div>
                                     </div>
                                     <div>
                                         <!-- Free text with the known models as suggestions: any model
                                              the provider serves can be typed. -->
-                                        <label class="block text-xs text-gray-400 mb-1">Model</label>
+                                        <label class="block text-xs text-gray-400 mb-1" x-text="$store.settings.config.agentic.decision_model.provider === 'azure-openai' ? 'Deployment name (GPT-6 Luna)' : 'Model'">Model</label>
                                         <input type="text" x-model="$store.settings.config.agentic.decision_model.model" list="decision-models"
                                                :placeholder="($store.settings.decisionCatalog.providers[$store.settings.config.agentic.decision_model.provider] || {}).model || 'model id'"
                                                class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                         <datalist id="decision-models">
-                                            <template x-for="m in $store.settings.decisionModelsSorted()" :key="m.model">
-                                                <option :value="m.model" x-text="$store.settings.decisionProbeMark(m) + m.note + (m.probe && !m.probe.ok ? ' — ' + m.probe.why : '')"></option>
+                                            <template x-for="m in $store.settings.decisionModels()" :key="m.model">
+                                                <option :value="m.model" x-text="m.note"></option>
                                             </template>
                                         </datalist>
-                                        <!-- The last Update catalog's test of the model typed here -->
-                                        <div x-show="$store.settings.decisionProbeOf()" class="text-[11px] mt-1"
-                                             :class="($store.settings.decisionProbeOf() || {}).ok ? 'text-green-400' : 'text-yellow-400'"
-                                             x-text="$store.settings.decisionProbeText()"></div>
+                                        <div x-show="$store.settings.config.agentic.decision_model.provider === 'openrouter'" class="text-[11px] text-gray-500 mt-1">OpenRouter's list. We checked only Jev and Clef.</div>
                                     </div>
                                     <div>
-                                        <label class="block text-xs text-gray-400 mb-1">API key <span class="text-gray-500">(empty = the AI model's key, same provider)</span></label>
+                                        <label class="block text-xs text-gray-400 mb-1">API key <span class="text-gray-500">(empty = your saved key)</span></label>
                                         <input type="password" autocomplete="off" x-model="$store.settings.config.agentic.decision_model.api_key"
-                                               :placeholder="{openrouter: 'sk-or-…', openai: 'sk-…'}[$store.settings.config.agentic.decision_model.provider]"
+                                               :placeholder="{openrouter: 'sk-or-…', openai: 'sk-…'}[$store.settings.config.agentic.decision_model.provider] || ''"
+                                               class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
+                                        <div class="text-[11px] mt-1" :class="$store.settings.decisionKeyStatus().ok ? 'text-green-400' : 'text-yellow-400'"
+                                             x-text="$store.settings.decisionKeyStatus().text"></div>
+                                    </div>
+                                    <div x-show="$store.settings.config.agentic.decision_model.provider === 'azure-openai'" class="col-span-2">
+                                        <label class="block text-xs text-gray-400 mb-1">Azure endpoint <span class="text-gray-500">(empty = the AI model's)</span></label>
+                                        <input type="text" x-model="$store.settings.config.agentic.decision_model.azure_endpoint" :placeholder="$store.settings.config.agentic.online_llm.azure_endpoint || 'https://your-resource.openai.azure.com'"
                                                class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                     </div>
                                 </div>
@@ -2123,9 +2131,9 @@
                                     title="Asks the decision model one made-up question (no case data) and shows how long it took to answer.">
                                 <span x-text="$store.settings.decisionTesting ? 'Testing…' : 'Test connection'"></span>
                             </button>
-                            <button @click="$store.settings.updateDecisionCatalog()" :disabled="$store.settings.updatingDecisionCatalog"
+                            <button x-show="$store.settings.config.agentic.decision_model.mode === 'online' && $store.settings.config.agentic.decision_model.provider === 'openrouter'" @click="$store.settings.updateDecisionCatalog()" :disabled="$store.settings.updatingDecisionCatalog"
                                     class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
-                                    title="Fetch the decision models OpenRouter serves now (names, context, price) as suggestions for Model. The existing list is kept if the fetch fails or returns nothing.">
+                                    title="Brings the list of decision models OpenRouter serves now. It costs nothing and tests nothing: Save tests the model you picked.">
                                 <span x-text="$store.settings.updatingDecisionCatalog ? 'Updating…' : 'Update catalog'"></span>
                             </button>
                             <button @click="$store.settings.saveDecisionModel()" :disabled="$store.settings.saving || $store.settings.decisionTesting" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"

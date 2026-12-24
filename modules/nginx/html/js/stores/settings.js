@@ -17,7 +17,7 @@ document.addEventListener('alpine:init', () => {
                 ollama_context_size: 65536,
                 ollama_timeout: 600,
                 // The decision model — must match DEFAULTS in services/fusion/decision_model.py
-                decision_model: { enabled: false, mode: '', provider: 'openrouter', model: 'jev-latest', url: '', context_tokens: 0, min_confidence: 0.2, api_key: '', uses: { disposition: true, relevance: true, grounding: true, identity: true, chat_intent: true, injection: true, chat_confidence: true, scopes: true, compromise: true, report: true } }
+                decision_model: { enabled: false, mode: '', provider: 'openrouter', model: 'jev-latest', url: '', azure_endpoint: '', context_tokens: 0, min_confidence: 0.2, api_key: '', uses: { disposition: true, relevance: true, grounding: true, identity: true, chat_intent: true, injection: true, chat_confidence: true, scopes: true, compromise: true, report: true } }
             },
             timesketch: {
                 // OpenRouter by default, like Agentic: the two share one key
@@ -162,8 +162,9 @@ document.addEventListener('alpine:init', () => {
                     const dmc = this.config.agentic.decision_model;
                     if (!dmc.mode) dmc.mode = this.config.agentic.llm_mode === 'online' ? 'online' : 'offline';
                     // 'custom' existed briefly (2026-10-11): the backend reads it as OpenRouter.
-                    if (!['openrouter', 'openai'].includes(dmc.provider)) dmc.provider = 'openrouter';
+                    if (dmc.provider === 'custom') dmc.provider = 'openrouter';
                     this._savedDecisionKey = dmc.api_key || '';
+                    this._loadedDecision = { ...dmc };
                     this.loadDecisionCatalog();
                 }
 
@@ -430,35 +431,46 @@ document.addEventListener('alpine:init', () => {
             } catch (e) { /* suggestions only: typing a model still works */ }
         },
 
-        // The last Update catalog's test of each model (decision_model.probe_catalog).
+        // The last catalog test of an OpenRouter model, for the AI model pickers.
         decisionProbeMark(m) {
             const p = m && m.probe;
             if (!p) return '';
             return p.ok ? '✅ ' : (p.kind === 'policy' ? '⚠️ ' : '⛔ ');
         },
-        // The picker's list for the chosen provider: works, then refused by the data
-        // policy, then failed, then never tested -- each group in catalog order.
-        decisionModelsSorted() {
+        decisionModels() {
             const prov = this.config.agentic.decision_model.provider;
-            const rank = (m) => !m.probe ? 3 : m.probe.ok ? 0 : (m.probe.kind === 'policy' ? 1 : 2);
-            return (this.decisionCatalog.models || [])
-                .map((m, i) => [m, i]).filter(([m]) => m.provider === prov)
-                .sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([m]) => m);
+            return (this.decisionCatalog.models || []).filter(m => m.provider === prov);
         },
-        decisionProbeOf() {
-            const d = this.config.agentic.decision_model;
-            const m = (this.decisionCatalog.models || []).find(x => x.provider === d.provider && x.model === (d.model || '').trim());
-            return m && m.probe ? m.probe : null;
+        decisionLabel() {
+            const p = this.config.agentic.decision_model.provider;
+            return ((this.decisionCatalog.providers || {})[p] || {}).label || p;
         },
-        decisionProbeText() {
-            const p = this.decisionProbeOf();
-            if (!p) return '';
-            const when = p.at ? ' (catalog test ' + p.at.replace('T', ' ').replace('Z', ' UTC') + ')' : '';
-            if (p.ok) return '✅ Answered the last catalog test' + when;
-            const what = p.kind === 'policy' ? '⚠️ Refused by your OpenRouter data policy — change it at openrouter.ai/settings/privacy, or pick another model'
-                       : p.kind === 'not_served' ? '⛔ Not served by OpenRouter right now — pick another model'
-                       : '⛔ Did not answer the last catalog test';
-            return what + ': ' + p.why + when;
+        // Picking another provider: its own model and key. The old provider's key never
+        // stays in the box; OpenRouter's is the box's one shared key, so that one is shown.
+        _loadedDecision: {},
+        decisionProviderChanged() {
+            const d = this.config.agentic.decision_model, was = this._loadedDecision;
+            const back = d.provider === was.provider;
+            d.model = back ? was.model : '';
+            d.api_key = this._savedDecisionKey = back ? was.api_key
+                : (d.provider === 'openrouter' && (this.decisionCatalog.saved_keys || {}).openrouter) || '';
+            this.decisionTestResult = null;
+        },
+        // Is there a key for the chosen provider, and which one is used.
+        decisionKeyStatus() {
+            const d = this.config.agentic.decision_model, label = this.decisionLabel();
+            const key = d.api_key || '', masked = key.startsWith('••••');
+            const saved = (this.decisionCatalog.saved_keys || {})[d.provider] || '';
+            if (d.provider === 'openrouter' && key && !masked)
+                return { ok: true, text: 'Save makes this the OpenRouter key of the whole system.' };
+            if (d.provider !== 'openrouter' && key)
+                return { ok: true, text: 'Using the key entered here' + (masked ? ' (ends in ' + key.slice(-4) + ').' : '.') };
+            if (d.provider === 'azure-openai' && (d.azure_endpoint || '') !== (this._loadedDecision.azure_endpoint || ''))
+                return { ok: false, text: 'A saved key works only with its own endpoint. Enter the key of this one, or save to check.' };
+            if (saved === 'entra') return { ok: true, text: 'Using your saved Azure Entra ID sign-in.' };
+            // A key of four characters or fewer is masked whole: no ending to show.
+            if (saved) return { ok: true, text: `Using your saved ${label} key` + (saved.endsWith('•') ? '.' : ` (ends in ${saved.slice(-4)}).`) };
+            return { ok: false, text: `No ${label} API key is saved. Enter one here.` };
         },
 
         async updateDecisionCatalog() {
@@ -466,14 +478,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 const r = await fetch('/api/config/decision_model/refresh', { method: 'POST' });
                 const d = await r.json().catch(() => ({}));
-                const p = d.probes || {};
-                const tested = Object.keys(p).length
-                    ? ' — tested: ' + (p.ok || 0) + ' work' +
-                      (p.policy ? ', ' + p.policy + ' refused by your OpenRouter data policy' : '') +
-                      (p.not_served ? ', ' + p.not_served + ' not served by OpenRouter' : '') +
-                      (p.other ? ', ' + p.other + ' failed otherwise' : '')
-                    : '';
-                if (d.success) this.showMessage('Decision-model catalog updated — ' + d.model_count + ' models from OpenRouter' + tested, 'success');
+                if (d.success) this.showMessage('Decision-model catalog updated — ' + d.model_count + ' models from OpenRouter', 'success');
                 else this.showMessage('Decision-model catalog not updated (the previous list is kept): ' + (d.error || 'HTTP ' + r.status), 'error');
             } catch (e) {
                 this.showMessage('Decision-model catalog not updated: ' + e.message, 'error');
@@ -487,15 +492,17 @@ document.addEventListener('alpine:init', () => {
             const a = this.config.agentic, d = a.decision_model;
             const shared = (p) => a.llm_mode === 'online' && a.online_llm.provider === p && a.online_llm.api_key;
             if (d.mode !== 'online') return d.url ? '' : 'Offline mode needs the URL of a decision-model server on your network.';
-            const label = d.provider === 'openai' ? 'OpenAI' : 'OpenRouter';
-            return d.api_key || shared(d.provider) ? '' : `Needs an ${label} API key here (or ${label} as the AI model's provider, in Online mode).`;
+            if (d.provider === 'azure-openai' && !(d.azure_endpoint || a.online_llm.azure_endpoint)) return 'Needs the https:// endpoint of your Azure OpenAI resource.';
+            if (d.provider === 'azure-openai' && !d.model) return 'Needs the name of your GPT-6 Luna deployment in Azure.';
+            return d.api_key || shared(d.provider) || (this.decisionCatalog.saved_keys || {})[d.provider]
+                ? '' : `No ${this.decisionLabel()} API key is saved. Enter one here.`;
         },
 
         // Where masked case data goes -- said plainly, per provider.
         decisionDisclosure() {
             const d = this.config.agentic.decision_model;
             if (d.mode !== 'online') return 'Masked case data stays on your network (the server above).';
-            if (d.provider === 'openai') return 'Masked case data is sent to OpenAI.';
+            if (d.provider !== 'openrouter') return `Masked case data is sent to ${this.decisionLabel()}.`;
             return 'Masked case data is sent to OpenRouter and the model\'s vendor (TypeSafe for Jev, Cloudflare for Clef).';
         },
 
@@ -609,7 +616,7 @@ document.addEventListener('alpine:init', () => {
         _savedDecisionKey: '',
         _agenticToSave() {
             const a = { ...this.config.agentic }, dm = a.decision_model;
-            if (dm && !dm.api_key && !this._savedDecisionKey) {
+            if (dm && dm.provider === 'openrouter' && !dm.api_key && !this._savedDecisionKey) {
                 const { api_key, ...rest } = dm;
                 a.decision_model = rest;
             }
@@ -631,6 +638,8 @@ document.addEventListener('alpine:init', () => {
                     window.currentConfig = this.config;
                     this.unsaved.agentic = false;
                     this._savedDecisionKey = this.config.agentic.decision_model.api_key || '';
+                    this._loadedDecision = { ...this.config.agentic.decision_model };
+                    this.loadDecisionCatalog();          // which saved key the box uses now
                     this.showMessage('Agentic settings saved', 'success');
                     // The shared OpenRouter key is in force here now; Timesketch
                     // may now be behind it (its tab says so).

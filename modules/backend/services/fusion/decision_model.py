@@ -4,10 +4,10 @@ A decision model does not write text. It takes a `state` (any JSON) plus named
 questions, each a yes/no ("noul"), pick-one ("choice") or ordered "score", and
 returns a typed answer with probabilities. The operator picks where it runs
 (Settings → Agentic → Decision model): OpenRouter (default: TypeSafe's Jev,
-`jev-latest`; also every other decision model it serves), OpenAI's Decisions API,
-or -- in Offline mode -- a Jev-compatible server on the local network. Each has its own
-key; empty uses the AI model's key while that runs on the same provider, so a box
-whose chat runs on Claude or a Codex subscription can still use it. (This module was services/fusion/jev.py; the
+`jev-latest`; also every other decision model it serves), OpenAI, Azure OpenAI, Google
+or Ollama Cloud directly, or -- in Offline mode -- a Jev-compatible server on the local
+network. Each has its own key; empty uses the key saved for that provider, whichever
+provider the AI model runs on. (This module was services/fusion/jev.py; the
 feature was renamed to the generic "decision model" in 2026-10, when other
 vendors began serving the same kind of model.)
 
@@ -20,6 +20,7 @@ Masked case data leaves the box when this is on — the Settings block says so.
 """
 import json
 import logging
+import os
 import threading
 
 import requests
@@ -37,7 +38,10 @@ def _warn(fmt, *args):
 
 # Where each provider is and how it is spoken to. "jev" is the wire TypeSafe defined
 # and OpenRouter (every decision model it serves) and a local server accept; "openai" is OpenAI's own
-# Decisions API (different field names, translated below). `cloud` providers are
+# Decisions API (different field names, translated below), which Azure OpenAI serves
+# too; "gemini" is Google's, nearly the jev one. Their ids are the AI model's provider
+# ids, so its saved key is found by the same name. Anthropic, Amazon Bedrock and Vertex
+# AI had no such API on 2026-12-24. `cloud` providers are
 # off in Offline mode; "local" is the only one allowed there and must resolve to a
 # private address. Contracts observed 2026-10-11, see docs/DECISION_MODEL.md.
 PROVIDERS = {
@@ -45,6 +49,14 @@ PROVIDERS = {
                    "model": "jev-latest", "timeout": 15, "label": "OpenRouter"},
     "openai": {"url": "https://api.openai.com/v1/decisions", "wire": "openai", "cloud": True,
                "model": "gpt-6-luna", "timeout": 15, "label": "OpenAI"},
+    # url and model are the operator's own: the resource endpoint and the deployment
+    # name. GPT-6 Luna is the only model behind it, hence its budget and price.
+    "azure-openai": {"url": "", "wire": "openai", "cloud": True, "model": "", "timeout": 15,
+                     "label": "Azure OpenAI", "budget": 24000, "price_per_m": 0.10},
+    "gemini": {"url": "https://generativelanguage.googleapis.com/v1beta/decisions", "wire": "gemini",
+               "cloud": True, "model": "gemini-decision-2", "timeout": 15, "label": "Google"},
+    "ollama-cloud": {"url": "https://ollama.com/v1/systemone", "wire": "jev", "cloud": True,
+                     "model": "clef:27b", "timeout": 15, "label": "Ollama Cloud"},
     "local": {"url": "", "wire": "jev", "cloud": False, "model": "", "timeout": 60, "label": "Local server"},
 }
 URL = PROVIDERS["openrouter"]["url"]
@@ -61,13 +73,19 @@ MODELS = [
     {"provider": "openrouter", "model": "cloudflare/clef-flash", "budget": 12000, "cut_at": 16384,
      "note": "Cloudflare Clef Flash — cheapest, ~1.2 s a call"},
     {"provider": "openai", "model": "gpt-6-luna", "budget": 24000,
-     "note": "OpenAI Decisions API (beta) — needs an OpenAI API key; not yet tested live"},
+     "price_per_m": 0.10, "note": "OpenAI Decisions API — not yet tested live"},
+    {"provider": "gemini", "model": "gemini-decision-2", "budget": 24000, "price_per_m": 0.10,
+     "note": "Google Gemini Decision 2 — not yet tested live"},
+    {"provider": "gemini", "model": "gemini-decision-1", "budget": 24000, "price_per_m": 0.10,
+     "note": "Google Gemini Decision 1 — not yet tested live"},
+    {"provider": "ollama-cloud", "model": "clef:27b", "budget": 12000,
+     "note": "Cloudflare Clef — needs a paid Ollama plan or credits; not yet tested live"},
+    {"provider": "ollama-cloud", "model": "clef-2:35b-a3b", "budget": 12000,
+     "note": "Cloudflare Clef 2 — needs a paid Ollama plan or credits; not yet tested live"},
     # Conformance pass 2026-10-11 (docs/DECISION_MODEL.md): same wire, but limits or
-    # answers that differ. `max_questions`: refused 40 questions in one call.
+    # answers that differ. `max_questions`: refused more questions in one call.
     # `avoid`: wrong too often on obvious cases -- left out of the suggestions
     # (it can still be typed).
-    {"provider": "openrouter", "model": "togethercomputer/tev1-4b-experimental", "budget": 12288,
-     "max_questions": 32, "note": "Together Tev1 4B (experimental) — at most 32 questions a call"},
     {"provider": "openrouter", "model": "upstage/solar-decide-flash", "budget": 24000,
      "avoid": "21 of 40 obvious cases right", "note": "Upstage Solar Decide Flash"},
     {"provider": "openrouter", "model": "upstage/solar-decide", "budget": 24000,
@@ -80,6 +98,9 @@ MAX_QUESTIONS = 50             # per call, unless the model says fewer
 # context is really a silent 16k cut on OpenRouter's provider).
 CATALOG_URL = "https://openrouter.ai/api/v1/models?output_modalities=decisions"
 CATALOG_PATH = "/app/data/decision_models.json"
+# What a box offers until its first Update catalog: that same list, as of the release.
+SHIPPED_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                            "config", "decision_models.json")
 _store = []
 
 
@@ -90,18 +111,17 @@ def _catalog_store():
     return _store[0]
 
 
-def refresh_catalog(cfg=None) -> dict:
-    """Fetch OpenRouter's decision models into CATALOG_PATH (kept if the fetch is empty)."""
-    cfg = _cfg() if cfg is None else cfg
-    key = _key({**cfg, "decision_model": {**(cfg.get("decision_model") or {}), "mode": "online",
-                                          "provider": "openrouter"}})
-    r = requests.get(CATALOG_URL, timeout=30, allow_redirects=False,
-                     headers={"Authorization": f"Bearer {key}"} if key else {})
+def refresh_catalog() -> dict:
+    """Fetch OpenRouter's decision models into CATALOG_PATH (kept if the fetch is empty).
+    A public list: no key, no cost. It only brings the names -- Save tests the model that
+    was picked. (Until 2026-12-24 this also made a paid call to every model.)"""
+    r = requests.get(CATALOG_URL, timeout=30, allow_redirects=False)
     r.raise_for_status()
     rows = []
     for m in r.json().get("data") or []:
         mid = m.get("id") or ""
-        if not mid or mid.startswith("~"):          # "~typesafe/jev-latest" = our jev-latest alias
+        # "~typesafe/jev-latest" = our jev-latest alias; an expiry date = being retired.
+        if not mid or mid.startswith("~") or m.get("expiration_date"):
             continue
         try:
             price = float((m.get("pricing") or {}).get("prompt") or 0) * 1e6
@@ -109,82 +129,24 @@ def refresh_catalog(cfg=None) -> dict:
             price = 0.0
         rows.append({"provider": "openrouter", "model": mid, "name": m.get("name") or mid,
                      "context": int(m.get("context_length") or 0), "price_per_m": round(price, 4)})
-    out = _catalog_store().write(rows)
-    out["probes"] = probe_catalog(key)
-    return out
+    return _catalog_store().write(rows)
 
 
-# Update catalog also TRIES every model: OpenRouter lists models this account cannot use
-# (refused by its zero-data-retention policy) and models with no endpoint at all, and
-# the picker offered all 21 alike -- one was saved, and every fuse after got nothing.
-PROBES_PATH = "/app/data/decision_model_probes.json"
-_PROBE_STATE = {"finding": {"title": "Credential dumping", "host": "WS1", "severity": "high",
-                            "details": "Mimikatz dumped credentials from LSASS on WS1."}}
-_PROBE_Q = {"q0": {"type": "noul", "instructions": "Is state.finding attacker activity?",
-                   "criteria": {"true": "Attacker activity.", "false": "Benign."}}}
-
-
-def probe_model(model, key) -> dict:
-    """One made-up question to one OpenRouter model, no case data, never a pause.
-    {"ok", "kind": ok | policy | not_served | other, "why"}."""
-    def post(as_text):
-        return requests.post(PROVIDERS["openrouter"]["url"], timeout=30, allow_redirects=False,
-                             headers={"Authorization": f"Bearer {key}"} if key else {},
-                             json={"model": model, "questions": _PROBE_Q,
-                                   "state": {"text": json.dumps(_PROBE_STATE)} if as_text else _PROBE_STATE})
+def _shipped() -> list:
     try:
-        as_text = model in _TEXT_STATE
-        r = post(as_text)
-        if r.status_code == 400 and not as_text and any(w in r.text for w in _TEXT_ONLY):
-            _TEXT_STATE.add(model)
-            r = post(True)
-        if r.status_code == 200:
-            if isinstance((((r.json() or {}).get("answers") or {}).get("q0") or {}).get("noul"), (int, float)):
-                return {"ok": True, "kind": "ok", "why": ""}
-            return {"ok": False, "kind": "other", "why": "answered, but not in the expected shape"}
-        why = _reason(r)
-        kind = ("policy" if ("data policy" in why or "ZDR" in why) else
-                "not_served" if r.status_code == 404 else "other")
-        return {"ok": False, "kind": kind, "why": why}
-    except Exception as e:  # noqa: BLE001 -- a probe result, never an error
-        return {"ok": False, "kind": "other", "why": f"unreachable ({type(e).__name__})"}
-
-
-def probe_catalog(key) -> dict:
-    """Probe every OpenRouter model of the catalog (6 at a time); store and count."""
-    from concurrent.futures import ThreadPoolExecutor
-    from datetime import datetime, timezone
-    models = sorted({m["model"] for m in catalog() if m.get("provider") == "openrouter"})
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        results = dict(zip(models, pool.map(lambda m: probe_model(m, key), models)))
-    at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for v in results.values():
-        v["at"] = at
-    try:
-        with open(PROBES_PATH, "w") as f:
-            json.dump(results, f)
-    except OSError as e:
-        _warn("decision model: probe results not saved: %s", e)
-    counts = {}
-    for v in results.values():
-        counts[v["kind"]] = counts.get(v["kind"], 0) + 1
-    return counts
-
-
-def _probes() -> dict:
-    try:
-        with open(PROBES_PATH) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+        with open(SHIPPED_PATH) as f:
+            return json.load(f)["models"]
+    except (OSError, ValueError, KeyError):
+        return []
 
 
 def catalog() -> list:
-    """Known models: the hand-checked MODELS, then whatever the last Update catalog listed."""
+    """Known models: the hand-checked MODELS, then whatever the last Update catalog
+    listed (the release's own list before the first one)."""
     out = list(MODELS)
     have = {(r["provider"], r["model"]) for r in out}
     try:
-        listed = _catalog_store().load()
+        listed = _catalog_store().load() or _shipped()
     except Exception:  # noqa: BLE001 -- suggestions only
         listed = []
     for m in listed:
@@ -197,9 +159,7 @@ def catalog() -> list:
         note = f"{m.get('name')} — {ctx // 1000}k context, ${m.get('price_per_m', 0):g}/M input" if ctx \
             else f"{m.get('name')} — ${m.get('price_per_m', 0):g}/M input"
         out.append({"provider": m.get("provider"), "model": m.get("model"), "budget": budget, "note": note})
-    probes = _probes()               # the last Update catalog's test of each model
-    return [{**m, "probe": probes[m["model"]]} if m.get("provider") == "openrouter" and m["model"] in probes
-            else m for m in out]
+    return out
 
 
 USES = ("disposition", "relevance", "grounding", "identity", "chat_intent", "injection",
@@ -209,10 +169,10 @@ DEFAULTS = {"enabled": False,
             # choice existed: an offline box must not start calling a cloud).
             "mode": "", "provider": "openrouter", "model": "jev-latest",
             "url": "",                 # local only
+            "azure_endpoint": "",      # Azure OpenAI only; empty = the AI model's
             "context_tokens": 0,       # 0 = the known model's budget, else UNKNOWN_BUDGET
             "min_confidence": 0.2,
-            # The decision model's own key. Empty = the AI model's key while that runs
-            # on the same provider (OpenRouter, or OpenAI with an API key).
+            # The decision model's own key. Empty = the key saved for that provider.
             "api_key": "",
             "uses": {u: True for u in USES}}
 MAX_TOKENS = 24000             # Jev's budget, the default
@@ -246,8 +206,9 @@ def model_name(cfg) -> str:
     s, p = settings(cfg), provider(cfg)
     m = (s.get("model") or "").strip()
     # The model saved for another provider means nothing here (jev-latest is not an
-    # OpenAI model): fall back to this provider's own default.
-    if m and any(r["model"] == m and r["provider"] != p for r in catalog()):
+    # OpenAI model): fall back to this provider's own default. An Azure deployment has
+    # whatever name the operator gave it, "gpt-6-luna" included.
+    if m and p != "azure-openai" and any(r["model"] == m and r["provider"] != p for r in catalog()):
         m = ""
     return m or PROVIDERS[p]["model"]
 
@@ -269,13 +230,36 @@ def context_tokens(cfg=None) -> int:
         own = int(settings(cfg).get("context_tokens") or 0)
     except (TypeError, ValueError):
         own = 0
-    return own if own > 0 else _known(cfg).get("budget") or UNKNOWN_BUDGET
+    return own if own > 0 else (_known(cfg).get("budget") or PROVIDERS[provider(cfg)].get("budget")
+                                or UNKNOWN_BUDGET)
 
 
 def current_by(cfg=None) -> str:
     """The provider/model a cache was written by -- caches from another one are not shown."""
     cfg = _cfg() if cfg is None else cfg
     return f"{provider(cfg)}/{model_name(cfg)}"
+
+
+def _azure(cfg) -> dict:
+    """{azure_endpoint, + the credential that belongs to it} for services/azure_openai.py:
+    the key typed here, else the AI model's Azure sign-in, else the key kept for Azure
+    while the AI model runs on another provider. A saved credential goes only to the
+    resource it was saved for."""
+    from services import azure_openai, llm_keys
+    s, online = settings(cfg), cfg.get("online_llm") or {}
+    try:
+        kept = llm_keys.saved("azure-openai")
+    except Exception:                      # noqa: BLE001 -- no secret store: no kept key
+        kept = {}
+    at = {"azure_endpoint": (s.get("azure_endpoint") or online.get("azure_endpoint")
+                             or kept.get("azure_endpoint") or "").strip()}
+    if s.get("api_key"):
+        return {**at, "api_key": s["api_key"]}
+    # online_llm.api_key is the SELECTED provider's; the Entra ID fields are Azure's own.
+    if online.get("provider") == "azure-openai" or azure_openai.auth_mode(online) == "entra":
+        if azure_openai.configured(online) and azure_openai.same_resource(at, online):
+            return {**online, **at}
+    return {**at, "api_key": kept.get("api_key")} if azure_openai.same_resource(at, kept) else at
 
 
 def _key(cfg):
@@ -285,6 +269,14 @@ def _key(cfg):
     own = s.get("api_key") or ""
     if p == "local":
         return own if (s.get("url") or "").strip() else None
+    if own and s.get("key_typed"):         # Settings' Test: the key on screen, not saved yet
+        return own
+    if p == "azure-openai":
+        from services import azure_openai
+        az = _azure(cfg)
+        if not (_url(cfg) and model_name(cfg) and azure_openai.configured(az)):
+            return None                    # Entra ID: the secret stands for it, _headers gets the token
+        return az["azure_client_secret"] if azure_openai.auth_mode(az) == "entra" else az["api_key"]
     if p == "openrouter":                  # one OpenRouter key for the whole box (services/openrouter_key.py)
         try:
             from services import openrouter_key
@@ -297,13 +289,49 @@ def _key(cfg):
         return own
     online = cfg.get("online_llm") or {}
     if str(cfg.get("llm_mode", "online")).lower() == "online" and (online.get("provider") or "").lower() == p:
-        return online.get("api_key") or None        # OpenAI *Subscription* is a different provider id
-    return None
+        if online.get("api_key"):          # OpenAI *Subscription* is a different provider id
+            return online["api_key"]
+    if p == "openrouter":
+        return None
+    from services.llm_catalogs.base import get_provider_api_key
+    return get_provider_api_key(p)
+
+
+def _headers(cfg, key) -> dict:
+    p = provider(cfg)
+    if p == "gemini":
+        return {"x-goog-api-key": key}
+    if p == "azure-openai":
+        from services import azure_openai
+        az = _azure(cfg)
+        if azure_openai.auth_mode(az) == "key":
+            return {"api-key": key}
+        key = azure_openai.credential(az)
+    return {"Authorization": f"Bearer {key}"} if key else {}
 
 
 def _url(cfg) -> str:
     p = provider(cfg)
+    if p == "azure-openai":
+        from services import azure_openai
+        base = azure_openai.route_url(_azure(cfg))
+        return base + "decisions" if base else ""
     return PROVIDERS[p]["url"] or (settings(cfg).get("url") or "").strip()
+
+
+def saved_keys(cfg=None) -> dict:
+    """{provider: masked key | "entra"} an EMPTY key box would use, for Settings to say so."""
+    from services.openrouter_key import mask
+    cfg = _cfg() if cfg is None else cfg
+    out = {}
+    for p in (k for k, v in PROVIDERS.items() if v["cloud"]):
+        c = {**cfg, "decision_model": {**(cfg.get("decision_model") or {}), "mode": "online", "provider": p,
+                                       "api_key": "", "model": "any"}}
+        key = _key(c)
+        if key:
+            entra = p == "azure-openai" and _azure(c).get("azure_auth") == "entra"
+            out[p] = "entra" if entra else mask(key)
+    return out
 
 
 def enabled(use, cfg=None) -> bool:
@@ -321,7 +349,11 @@ def why_inactive(cfg=None) -> str:
     if p == "local":
         return "Offline mode needs the URL of a decision-model server on your network."
     label = PROVIDERS[p]["label"]
-    return f"Needs an {label} API key here (or {label} as the AI model's provider, in Online mode)."
+    if p == "azure-openai" and not _url(cfg):
+        return "Needs the https:// endpoint of your Azure OpenAI resource."
+    if p == "azure-openai" and not model_name(cfg):
+        return "Needs the name of your GPT-6 Luna deployment in Azure."
+    return f"No {label} API key is saved. Enter one here."
 
 
 def min_confidence() -> float:
@@ -449,13 +481,26 @@ def _openai_answers(body):
     return out
 
 
-def _cost(body, model):
+def _gemini_body(model, state, questions):
+    """Jev-shaped questions -> Google's: the state is `input`, as text, and a yes/no
+    question names its criteria differently. The answers come back Jev-shaped."""
+    qs = {}
+    for qid, q in questions.items():
+        crit = q.get("criteria") or {}
+        if q.get("type") == "noul" and crit:
+            q = {**q, "criteria": {f"{k}_description": v for k, v in crit.items()}}
+        qs[qid] = q
+    return {"model": model, "input": json.dumps(state), "questions": qs}
+
+
+def _cost(body, cfg):
     u = body.get("usage") or {}
     if u.get("cost") is not None:
         return u["cost"]
-    if model.startswith("gpt-6-luna"):          # tokens only; $0.10 per million input (beta price)
-        return (u.get("input_tokens") or 0) * 0.10 / 1e6
-    return 0.0
+    # Only OpenRouter reports the cost; elsewhere input tokens at the known price
+    # (none of them bills output for a decision). 0 = no price known.
+    price = _known(cfg).get("price_per_m") or PROVIDERS[provider(cfg)].get("price_per_m") or 0
+    return (u.get("input_tokens") or 0) * price / 1e6
 
 
 def ask(state, questions, *, run_id=None, cfg=None):
@@ -509,10 +554,16 @@ def _call(state, questions, *, run_id=None, cfg=None):
             return None, False
     try:
         body = (_openai_body(model, state, questions) if row["wire"] == "openai"
+                else _gemini_body(model, state, questions) if row["wire"] == "gemini"
                 else {"model": model, "questions": questions,
                       "state": {"text": json.dumps(state)} if model in _TEXT_STATE else state})
     except ValueError as e:
         _warn("decision model: %s", e)
+        return None, False
+    try:
+        headers = _headers(cfg, key)
+    except Exception as e:  # noqa: BLE001 -- Entra ID refused or is unreachable, in its own words
+        _trip(str(e))
         return None, False
     try:
         # A 5xx is the provider's own hiccup, not an outage: retried ONCE. Seen
@@ -523,7 +574,7 @@ def _call(state, questions, *, run_id=None, cfg=None):
         # a cloud endpoint that moved should fail loudly, not follow blindly.
         def _post():
             return requests.post(url, timeout=row["timeout"], allow_redirects=False,
-                                 headers={"Authorization": f"Bearer {key}"} if key else {}, json=body)
+                                 headers=headers, json=body)
         for attempt in (0, 1):
             r = _post()
             if (r.status_code == 400 and row["wire"] == "jev" and model not in _TEXT_STATE
@@ -569,13 +620,15 @@ def _call(state, questions, *, run_id=None, cfg=None):
         _trip(f"unreachable ({type(e).__name__})")
         return None, False
     _down["until"] = 0.0                         # answered: not down
+    if row["wire"] == "gemini":
+        body["usage"] = {"input_tokens": (body.get("usage") or {}).get("total_input_tokens") or 0}
     u = body.get("usage") or {}
     cut = _known(cfg).get("cut_at")
     if cut and (u.get("input_tokens") or 0) >= cut:
         _warn("decision model: %s read only %s tokens of the request -- split and asked again", model, cut)
         return None, True
     if run_id:
-        cost = _cost(body, model)
+        cost = _cost(body, cfg)
         try:
             from services import llm_usage
             llm_usage.record(run_id, provider=p, model=body.get("model") or model,

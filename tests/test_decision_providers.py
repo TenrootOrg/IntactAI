@@ -81,6 +81,9 @@ class Choice(unittest.TestCase):
 class Wire(unittest.TestCase):
     def setUp(self):
         dm._down.update(until=0.0, fp=None, why="")
+        from services import openrouter_key                     # not the key of the box running this
+        p = mock.patch.object(openrouter_key, "get", return_value="")
+        p.start(); self.addCleanup(p.stop)
 
     def test_openrouter_jev_wire_and_no_redirects(self):
         body = {"model": "typesafe/jev-1.13-20260917", "answers": {"q1": {"type": "noul", "noul": 0.93}},
@@ -123,6 +126,91 @@ class Wire(unittest.TestCase):
         with mock.patch.object(dm.requests, "post", return_value=_Resp({"answers": {"q1": {"noul": 0.5}}})) as post:
             dm.ask({}, {"q1": NOUL}, cfg=c)
         self.assertEqual(post.call_args[0][0], "https://openrouter.ai/api/v1/systemone")
+
+
+def _saved(**keys):
+    """The keys the box has saved for its AI providers."""
+    from services import llm_keys
+    from services.llm_catalogs import base
+    return (mock.patch.object(base, "get_provider_api_key", lambda p: keys.get(p.replace("-", "_"))),
+            mock.patch.object(llm_keys, "saved", lambda p: keys.get(p.replace("-", "_") + "_kept") or {}))
+
+
+class DirectProviders(unittest.TestCase):
+    """Azure OpenAI, Google and Ollama Cloud, and the saved key behind an empty box (QA
+    2026-12-24). Shapes are from the vendors' documentation -- no key was there to call them."""
+    AZ = "https://acme.openai.azure.com"
+
+    def setUp(self):
+        dm._down.update(until=0.0, fp=None, why="")
+
+    def ask(self, c, reply, **keys):
+        a, b = _saved(**keys)
+        with a, b, mock.patch.object(dm.requests, "post", return_value=_Resp(reply)) as post:
+            ans = dm.ask({"a": 1}, {"n": NOUL, "c": CHOICE}, cfg=c)
+        return ans, post
+
+    def test_an_empty_box_uses_the_saved_key_whatever_the_ai_model_runs_on(self):
+        a, b = _saved(openai="sk-oa", gemini="g")
+        with a, b:
+            self.assertEqual(dm._key(cfg(mode="online", provider="openai")), "sk-oa")     # chat is Claude
+            self.assertEqual(dm._key(cfg(mode="online", provider="openai", api_key="own")), "own")
+            self.assertIsNone(dm._key(cfg(mode="online", provider="ollama-cloud")))
+            got = dm.saved_keys(cfg(mode="online", provider="openai", api_key="own"))
+        self.assertTrue(got["openai"].startswith("••••"))
+        self.assertNotIn("ollama-cloud", got)
+        self.assertNotIn("sk-oa", str({k: v for k, v in got.items() if k != "openai"}))
+
+    def test_google(self):
+        noul = {"type": "noul", "noul": 0.97, "confidence": 0.97}
+        ans, post = self.ask(cfg(mode="online", provider="gemini"),
+                             {"answers": {"n": noul}, "usage": {"total_input_tokens": 100}}, gemini="g-key")
+        self.assertEqual(ans, {"n": noul})
+        self.assertEqual(post.call_args[0][0], "https://generativelanguage.googleapis.com/v1beta/decisions")
+        self.assertEqual(post.call_args[1]["headers"], {"x-goog-api-key": "g-key"})
+        sent = post.call_args[1]["json"]
+        self.assertEqual((sent["model"], sent["input"]), ("gemini-decision-2", '{"a": 1}'))
+        self.assertEqual(sent["questions"]["n"]["criteria"],
+                         {"true_description": "Attacker activity.", "false_description": "Benign."})
+        self.assertEqual(sent["questions"]["c"], CHOICE)
+
+    def test_ollama_cloud(self):
+        ans, post = self.ask(cfg(mode="online", provider="ollama-cloud"),
+                             {"answers": {"n": {"type": "noul", "noul": 0.2}}}, ollama_cloud="o-key")
+        self.assertEqual(ans["n"]["noul"], 0.2)
+        self.assertEqual(post.call_args[0][0], "https://ollama.com/v1/systemone")
+        self.assertEqual(post.call_args[1]["headers"], {"Authorization": "Bearer o-key"})
+        self.assertEqual(post.call_args[1]["json"]["model"], "clef:27b")
+
+    def test_azure_sends_a_saved_key_only_to_its_own_resource(self):
+        kept = {"api_key": "az-key", "azure_endpoint": self.AZ}
+        reply = {"answers": [{"type": "predicate", "name": "n", "probability": 0.9}], "usage": {"input_tokens": 1}}
+        c = cfg(mode="online", provider="azure-openai", model="gpt-6-luna")       # a deployment of that name
+        ans, post = self.ask(c, reply, azure_openai_kept=kept)
+        self.assertEqual(ans["n"]["noul"], 0.9)
+        self.assertEqual(post.call_args[0][0], self.AZ + "/openai/v1/decisions")
+        self.assertEqual(post.call_args[1]["headers"], {"api-key": "az-key"})
+        self.assertEqual(post.call_args[1]["json"]["model"], "gpt-6-luna")
+        ans, post = self.ask(cfg(mode="online", provider="azure-openai", model="d",
+                                 azure_endpoint="https://other.example"), reply, azure_openai_kept=kept)
+        self.assertIsNone(ans)
+        post.assert_not_called()
+
+    def test_azure_entra_sign_in(self):
+        from services import azure_openai
+        c = cfg(mode="online", provider="azure-openai", model="d")
+        c["online_llm"].update(azure_auth="entra", azure_endpoint=self.AZ, azure_tenant_id="t",
+                               azure_client_id="i", azure_client_secret="s")
+        with mock.patch.object(azure_openai, "entra_token", return_value="tok"):
+            _, post = self.ask(c, {"answers": []})
+            self.assertEqual(post.call_args[1]["headers"], {"Authorization": "Bearer tok"})
+            a, b = _saved()
+            with a, b:
+                self.assertEqual(dm.saved_keys(c)["azure-openai"], "entra")
+        with mock.patch.object(azure_openai, "entra_token", side_effect=azure_openai.EntraRefused("AADSTS7000215")):
+            ans, post = self.ask(c, {"answers": []})
+            self.assertIsNone(ans); post.assert_not_called()
+            self.assertIn("AADSTS7000215", dm.unavailable(c))
 
 
 class Local(unittest.TestCase):
@@ -185,7 +273,10 @@ class Conformance(unittest.TestCase):
         dm._down.update(until=0.0, fp=None, why="")
 
     def test_batches_respect_the_models_question_limit(self):
-        c = cfg(api_key="k", model="togethercomputer/tev1-4b-experimental")
+        limited = {"provider": "openrouter", "model": "v/at-most-32", "budget": 12288, "max_questions": 32}
+        patcher = mock.patch.object(dm, "MODELS", dm.MODELS + [limited])
+        patcher.start(); self.addCleanup(patcher.stop)
+        c = cfg(api_key="k", model="v/at-most-32")
         self.assertEqual(dm.max_questions(c), 32)
         self.assertEqual(dm.max_questions(cfg(api_key="k")), dm.MAX_QUESTIONS)
         sizes = []
@@ -224,7 +315,7 @@ class Conformance(unittest.TestCase):
         app.register_blueprint(cr.config_bp)
         got = {m["model"] for m in app.test_client().get("/api/config/decision_model/models").get_json()["models"]}
         self.assertFalse(got & avoid)
-        self.assertIn("togethercomputer/tev1-4b-experimental", got)
+        self.assertIn("typesafe/jev-1.16", got)                 # the release's list, before any Update catalog
 
 
 class CachesFollowTheModel(unittest.TestCase):
@@ -268,16 +359,18 @@ class Catalog(unittest.TestCase):
         self.assertEqual(by[("openrouter", "respan/span-01")]["budget"], dm.UNKNOWN_BUDGET)
         self.assertEqual(sum(k == ("openrouter", "cloudflare/clef") for k in by), 1)
 
-    def test_refresh_skips_aliases_and_reads_the_price(self):
+    def test_refresh_only_brings_the_list(self):
         body = {"data": [{"id": "~typesafe/jev-latest", "name": "Jev Latest", "context_length": 64000},
                          {"id": "liquid/d1", "name": "LiquidAI: d1", "context_length": 65536,
-                          "pricing": {"prompt": "0.00000004"}}]}
+                          "pricing": {"prompt": "0.00000004"}},
+                         {"id": "v/retiring", "expiration_date": "2026-12-28"}]}
         store = mock.Mock(write=mock.Mock(side_effect=lambda rows: {"success": True, "rows": rows}))
         resp = mock.Mock(json=lambda: body, raise_for_status=lambda: None)
         with mock.patch.object(dm, "_catalog_store", return_value=store), \
-             mock.patch.object(dm, "probe_catalog", return_value={}), \
+             mock.patch.object(dm.requests, "post") as post, \
              mock.patch.object(dm.requests, "get", return_value=resp, create=True) as get:
-            rows = dm.refresh_catalog(cfg(api_key="sk-or"))["rows"]    # probing: test_decision_catalog_probe
+            rows = dm.refresh_catalog()["rows"]
+        post.assert_not_called()                                # a paid call per model until 2026-12-24
         self.assertIn("output_modalities=decisions", get.call_args[0][0])
         self.assertEqual(rows, [{"provider": "openrouter", "model": "liquid/d1", "name": "LiquidAI: d1",
                                  "context": 65536, "price_per_m": 0.04}])
@@ -309,6 +402,26 @@ class KeyGuard(unittest.TestCase):
              mock.patch.object(ok, "_sync_timesketch"):
             self.assertEqual(app.test_client().put("/api/config", json=body).status_code, 200)
         return saved["agentic"]["decision_model"]
+
+    def test_test_connection_uses_the_key_on_screen_and_explains_a_401(self):
+        # It tested the SAVED OpenRouter key while a new one was typed, and OpenRouter's
+        # "Missing Authentication header" for another vendor's key read as "none sent".
+        try:
+            import flask
+            from routes import config_routes as cr
+        except ImportError as e:
+            self.skipTest(f"no flask here: {e}")
+        from services import openrouter_key as ok
+        app = flask.Flask(__name__)
+        app.register_blueprint(cr.config_bp)
+        bad = _Resp({"error": {"message": "Missing Authentication header"}}, status=401, text="x")
+        with mock.patch.object(cr, "load_frontend_config", return_value={"agentic": {}}), \
+             mock.patch.object(ok, "get", return_value="sk-or-SAVED"), \
+             mock.patch.object(dm.requests, "post", return_value=bad) as post:
+            out = app.test_client().post("/api/config/decision_model/test", json={"agentic": {"decision_model": {
+                "enabled": True, "mode": "online", "provider": "openrouter", "api_key": "TYPED"}}}).get_json()
+        self.assertEqual(post.call_args[1]["headers"], {"Authorization": "Bearer TYPED"})
+        self.assertIn("OpenRouter keys start with sk-or-", out["error"])
 
     def test_switching_provider_does_not_carry_the_key(self):
         stored = {"enabled": True, "provider": "openrouter", "mode": "online", "api_key": "sk-or-real"}

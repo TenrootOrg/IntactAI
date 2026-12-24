@@ -637,6 +637,7 @@ def decision_models():
     from services.fusion import decision_model as dm
     return jsonify({"providers": {k: {"label": v["label"], "model": v["model"], "cloud": v["cloud"]}
                                   for k, v in dm.PROVIDERS.items()},
+                    "saved_keys": dm.saved_keys(),     # masked; what an empty key box uses
                     # a model that failed the conformance check is not suggested (it can be typed)
                     "models": [m for m in dm.catalog() if not m.get("avoid")]})
 
@@ -669,11 +670,15 @@ def test_decision_model():
     dmc = agentic.setdefault('decision_model', {})
     if str(dmc.get('api_key') or '').startswith(_API_KEY_MASK_PREFIX):
         dmc['api_key'] = _stored_decision_key(dmc, agentic)
+    else:                                    # without it the saved OpenRouter key was tested instead
+        dmc['key_typed'] = True
     if isinstance((agentic.get('online_llm') or {}).get('api_key'), str) and \
             agentic['online_llm']['api_key'].startswith(_API_KEY_MASK_PREFIX):
         agentic['online_llm'] = {**agentic['online_llm'],
                                  'api_key': _stored_online_key(agentic['online_llm'],
                                                                (_load_config().get('agentic') or {}).get('online_llm'))}
+    agentic['online_llm'] = _keep_azure_secret(dict(agentic.get('online_llm') or {}),
+                                               (_load_config().get('agentic') or {}).get('online_llm'))
     p = dm.provider(agentic)
     info = {"provider": p, "model": dm.model_name(agentic), "cloud": dm.PROVIDERS[p]["cloud"]}
     why = dm.why_inactive(agentic)
@@ -684,6 +689,7 @@ def test_decision_model():
     # Shaped like a real call (a structured finding), not like the one shape every
     # model accepts: a plain {"text": ...} passed on a model that refused every
     # finding of every fuse, so Test said "works" while nothing did.
+    dm._last.refused = False
     ans, _ = dm._call({"finding": {"title": "Credential dumping", "host": "WS1", "severity": "high",
                                    "details": "Mimikatz dumped credentials from LSASS on WS1."}},
                       {"q0": {"type": "noul", "instructions": "Is state.finding attacker activity?",
@@ -691,8 +697,14 @@ def test_decision_model():
     ms = int((_time.time() - started) * 1000)
     a = (ans or {}).get("q0") or {}
     if not isinstance(a.get("noul"), (int, float)):
-        return jsonify({**info, "success": False, "elapsed_ms": ms,
-                        "error": dm.unavailable(agentic) or "no usable answer (see the backend log)"})
+        why = (dm.unavailable(agentic) or (getattr(dm._last, 'refused_why', '') if dm._last.refused else '')
+               or "no usable answer (see the backend log)")
+        # OpenRouter answers a key of another vendor with "Missing Authentication header",
+        # which reads as if none was sent (QA 2026-12-24).
+        if why.startswith("HTTP 401"):
+            hint = " OpenRouter keys start with sk-or-." if p == 'openrouter' else ""
+            why = f"{dm.PROVIDERS[p]['label']} did not accept this API key.{hint} ({why})"
+        return jsonify({**info, "success": False, "elapsed_ms": ms, "error": why})
     return jsonify({**info, "success": True, "elapsed_ms": ms, "p": round(float(a["noul"]), 2)})
 
 
