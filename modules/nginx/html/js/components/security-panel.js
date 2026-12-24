@@ -306,7 +306,7 @@
           : this.scope === 'labels' ? os + ' machines with the label ' + this.labels.join(' or ') : 'the entire fleet (' + os + ')';
         const text = action === 'enable'
           ? 'Enable Sysmon on ' + who + '?\n\nIf a machine has Sysmon, Intact replaces its configuration.'
-            + (systems.includes('windows') && !this.st.sysmon.ready ? '\n\nThe Sysmon file is not available. The installation will fail on each machine that does not have Sysmon in Windows, for example Windows 10 and Windows Server 2022.' : '')
+            + (systems.includes('windows') && !this.st.sysmon.ready ? '\n\nThe Sysmon file is not available. The installation will fail on machines without Sysmon in Windows, for example Windows 10 and Windows Server 2022.' : '')
           : 'Disable Sysmon on ' + who + '?\n\nIntact removes Sysmon, also if a different team installed it. On Windows, Intact first saves the Sysmon event log in C:\\ProgramData.';
         if (!confirm(text)) return;
         this.busy = true; this.say('In progress.', true);

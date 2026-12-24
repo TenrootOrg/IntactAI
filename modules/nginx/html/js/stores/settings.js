@@ -396,7 +396,7 @@ document.addEventListener('alpine:init', () => {
                 }
             }
             if (!confirm('Upgrade the Velociraptor client on ' + who + ' to ' + ver + '? Each client restarts during the upgrade.'
-                         + (stage === 'rest' ? ' Intact follows it in Settings → Actions for 24 hours, with one check each hour.' : ''))) return;
+                         + (stage === 'rest' ? ' Intact follows it in Settings → Actions for 24 hours.' : ''))) return;
             const r = await fetch('/api/velociraptor/clients/upgrade', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
             });
@@ -410,13 +410,13 @@ document.addEventListener('alpine:init', () => {
         async refreshVeloClientInfo() {
             // A hunt on the whole fleet from one small link (QA C-093 / F-067): ask first.
             if (!confirm('Ask every Velociraptor client to report again?\n\nThis starts a Generic.Client.Info hunt on the ENTIRE FLEET. ' +
-                         'The hunt only reads data. It stays open for days, thus offline clients answer when they connect again.')) return;
+                         'It only reads data, and stays open for days for the offline clients.')) return;
             this.veloRefreshing = true;
             try {
                 const r = await fetch('/api/velociraptor/clients/refresh-info', { method: 'POST' });
                 const d = await r.json().catch(() => ({}));
                 this.veloRefreshMsg = r.ok
-                    ? { ok: true, text: 'Intact asked the clients. Online clients answer in a few minutes, offline clients when they connect again (' + d.open_days + ' days). The page updates automatically.' }
+                    ? { ok: true, text: 'Intact asked the clients. Online clients answer in a few minutes, offline clients when they connect again (' + d.open_days + ' days).' }
                     : { ok: false, text: 'Intact could not ask the clients: ' + (d.error || 'HTTP ' + r.status) };
             } catch (e) {
                 this.veloRefreshMsg = { ok: false, text: 'Intact could not ask the clients: ' + e.message };
@@ -1605,7 +1605,7 @@ document.addEventListener('alpine:init', () => {
                 if (r.status === 502 || r.status === 503 || r.status === 504) {
                     throw new Error(
                         `the backend does not answer (HTTP ${r.status}). `
-                        + 'This is a local error, not an error of GitHub or the network. '
+                        + 'This is a local error, not a GitHub error. '
                         + 'Examine `docker ps` and `docker logs intact_backend`.');
                 }
                 return r;
@@ -1781,7 +1781,7 @@ document.addEventListener('alpine:init', () => {
                             'error');
                     }
                 } else if (d && d.offline) {
-                    this.showTopToast('Intact has no internet and cannot get the list of releases from GitHub. '
+                    this.showTopToast('Intact has no internet and cannot get the releases from GitHub. '
                                     + 'Connect it to the internet and click refresh.', 'error');
                 } else {
                     this.showTopToast('Intact could not get the releases: ' + (d.error || 'unknown'), 'error');
@@ -1789,7 +1789,7 @@ document.addEventListener('alpine:init', () => {
             } catch (e) {
                 if (seq !== this._refsSeq) return;
                 const msg = e.name === 'AbortError'
-                    ? 'Intact did not get the releases in 60 s. GitHub can be slow. Try again in one minute.'
+                    ? 'Intact did not get the releases in 60 s. Try again in one minute.'
                     : 'Intact could not get the releases: ' + e.message;
                 this.showTopToast(msg, 'error');
             }
@@ -1841,9 +1841,9 @@ document.addEventListener('alpine:init', () => {
         },
         upgradeRowTitle(row) {
             if (row.action !== 'noop' && row.current === row.target)
-                return 'Same version: its image contains files that belong to Intact, thus every upgrade applies it again. It restarts and clients connect again.';
+                return 'Same version, but every upgrade applies this module again. It restarts and clients connect again.';
             const failed = this.upgradeFailure(row);
-            return failed ? 'Its last upgrade failed: ' + failed + '. It runs as before. Select it to download its package and try again.' : '';
+            return failed ? 'Its last upgrade failed: ' + failed + '. It runs as before. Select it to try again.' : '';
         },
 
         async computeUpgradePlan() {
@@ -1875,7 +1875,7 @@ document.addEventListener('alpine:init', () => {
             } catch (e) {
                 if (this.selectedRef !== ref) return;
                 const msg = e.name === 'AbortError'
-                    ? 'Intact did not make the plan in 60 s. GitHub can be slow. Try again.'
+                    ? 'Intact did not make the plan in 60 s. Try again.'
                     : 'Intact could not make the plan: ' + e.message;
                 this.showTopToast(msg, 'error');
             }
@@ -2073,7 +2073,7 @@ document.addEventListener('alpine:init', () => {
                             : 'Make free disk space on the Intact server and try again.';
                         this.showMessage(
                             `Not enough space: this ${gb(totalBytes)} package needs approximately `
-                            + `${gb(pf.needed_bytes)} free (the upload and the unpacked files), `
+                            + `${gb(pf.needed_bytes)} free, `
                             + `but only ${gb(pf.free_bytes)} is available.`, 'error');
                         alert(
                             `Not enough disk space on the Intact server\n\n`
@@ -2128,8 +2128,8 @@ document.addEventListener('alpine:init', () => {
                 // can still upload + review post-upload, but warn them
                 // the upload will run with no preview.
                 if (!confirm(
-                    'Intact could not read the manifest from the first 5 MB of this package ' +
-                    '(possibly an older package with a different file order). Upload the FULL file ' +
+                    'Intact could not read the manifest from the start of this package ' +
+                    '(possibly an older package). Upload the FULL file ' +
                     'now and review it after the upload?'
                 )) return;
                 return this._legacyUploadThenReview(file);

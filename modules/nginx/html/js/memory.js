@@ -238,7 +238,7 @@ document.addEventListener('alpine:init', () => {
                 onProgress: () => {},          // the run carries the progress (see startUpload)
                 onSuccess: () => {
                     this.symUploading = false; this.symMsgOk = true;
-                    this.symMsg = 'Upload completed. Intact now examines the file and adds it. See the progress in Settings → Actions.';
+                    this.symMsg = 'Upload completed. Intact now examines and adds the file. See the progress in Settings → Actions.';
                     this.loadSymbols();
                 },
                 onError: (error) => {

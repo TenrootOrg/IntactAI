@@ -25,7 +25,7 @@ async function renderTopWorkspace(bar) {
         `<span style="font-size:12px;color:#8b949e">Case:</span>
          <a href="#cases" id="ws-link" style="color:#58a6ff;font-weight:600">${active && active.restricted ? '<span title="Restricted: only the users on its list and the Super-admin can see this case">🔒 </span>' : ''}${escWs(name)}</a>
          <span style="font-size:12px;color:#8b949e;margin-left:8px">Org:</span>
-         <a href="#cases" id="ws-org-link" style="color:#58a6ff;font-weight:600" title="The Velociraptor org of the case. All work of this case in Velociraptor runs there. To change it, edit the case.">${escWs(org)}</a>`;
+         <a href="#cases" id="ws-org-link" style="color:#58a6ff;font-weight:600" title="All work of this case in Velociraptor runs in this org. To change it, edit the case.">${escWs(org)}</a>`;
     if (window.VeloOrg) window.VeloOrg.nameOf(org).then(n => {
         const a = bar.querySelector('#ws-org-link'); if (a) a.textContent = n;
     });

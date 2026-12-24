@@ -15,7 +15,7 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-yellow-200">Velociraptor is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">The Velociraptor server container does not run. Until you start it, hunts and collections fail. Run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code> on the Intact server.</p>
+                        <p class="text-sm text-yellow-100/80 mt-1">Hunts and collections fail until the Velociraptor server container runs. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code> on the Intact server.</p>
                     </div>
                 </div>
 
@@ -151,7 +151,7 @@
                                     <span>
                                         <strong>Run one hunt for each artifact</strong>
                                         <span class="block text-xs text-gray-500 mt-0.5">
-                                            Intact creates one Velociraptor hunt and one workflow row for each artifact in the blueprint, not one hunt for all. You can stop, monitor or run again each artifact separately.
+                                            Each artifact in the blueprint gets its own hunt and workflow row. You can stop, monitor or run again each one separately.
                                         </span>
                                     </span>
                                 </label>
@@ -289,7 +289,7 @@
                                     <svg class="w-4 h-4 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
                                     </svg>
-                                    <span>Before Intact builds the collector, it automatically removes artifacts that do not apply to the selected OS. For example, for a Linux or macOS target, it replaces Windows-only artifacts with the triage set for that OS. The run log of the collector shows exactly what Intact removed.</span>
+                                    <span>Intact removes artifacts that do not apply to the selected OS. For Linux or macOS, it replaces Windows-only artifacts with the triage set for that OS. The run log shows what Intact removed.</span>
                                 </div>
 
                                 <!-- No-progress watchdog (optional, per build) -->
@@ -297,7 +297,7 @@
                                     <label class="block text-sm font-medium text-gray-300 mb-1">No-progress timeout <span class="text-xs text-gray-500 font-normal">(seconds, optional)</span></label>
                                     <input type="number" id="offline-progress-timeout" min="60" max="86400" placeholder="1800 (default)"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
-                                    <p class="text-xs text-gray-500 mt-1">If an artifact gives no output for this time, the collector stops it. One blocked artifact (for example, a file search on a dead mount) then cannot block the full collection. Empty = 1800 s (30 min).</p>
+                                    <p class="text-xs text-gray-500 mt-1">If an artifact gives no output for this time, the collector stops it, so that it cannot block the full collection. Empty = 1800 s (30 min).</p>
                                 </div>
 
                                 <!-- Container encryption (optional, opt-in) -->
@@ -314,7 +314,7 @@
                                     <div id="offline-enc-password-wrap" class="hidden">
                                         <input type="password" id="offline-enc-password" placeholder="Encryption password"
                                                class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm focus:border-blue-500 focus:outline-none">
-                                        <p class="text-xs text-gray-500 mt-1">The same password is necessary for the import. With the password, you can import on any server.</p>
+                                        <p class="text-xs text-gray-500 mt-1">You must enter this password for the import. You can import on any server.</p>
                                     </div>
 
                                     <!-- Scheme explainer -->
@@ -390,7 +390,7 @@
                   server, not in an air-gapped ZIP.
                 -->
                 <div x-show="forensicsTab === 'adopt'" class="max-w-3xl">
-                    <p class="text-gray-400 mb-6 text-sm">Add a collection that already ran on the Velociraptor server to this case. It can also be a collection that an investigator started in the Velociraptor GUI.</p>
+                    <p class="text-gray-400 mb-6 text-sm">Add a collection that already ran on the Velociraptor server to this case, also if it started in the Velociraptor GUI.</p>
 
                     <div class="bg-gray-800 rounded-lg p-6 border border-gray-700">
                         <div class="space-y-4">
@@ -400,13 +400,13 @@
                                 <input type="text" id="adopt-id" placeholder="F.CVJ8K2M4NQ1P0, H.CVJ8K2M4NQ1P0 or velociraptor_collection_1789045831972"
                                        class="w-full bg-gray-900 text-white border border-gray-700 rounded-lg p-2 text-sm font-mono focus:border-blue-500 focus:outline-none"
                                        @keydown.enter="adoptVelociraptorId()">
-                                <p class="text-xs text-gray-500 mt-1">Copy a flow ID or hunt ID from the Velociraptor GUI, or a workflow ID from the Workflows page. A hunt adds all machines that reported. A flow adds one machine. A workflow adds all data that it collected from Velociraptor.</p>
+                                <p class="text-xs text-gray-500 mt-1">Copy a flow ID or hunt ID from the Velociraptor GUI, or a workflow ID from the Workflows page. A hunt adds all machines that reported, a flow one machine, and a workflow all its data from Velociraptor.</p>
                             </div>
 
                             <div class="bg-gray-900 border border-gray-700 rounded-lg p-3">
                                 <p class="text-xs text-gray-400">
-                                    Intact reads only the artifacts that fusion has mappers for. It ignores all other artifacts, and they do not go into the case graph.
-                                    Intact collects nothing from the machine. When the data is in the case, the case report refreshes automatically.
+                                    Intact reads only the artifacts that fusion has mappers for, and ignores all others.
+                                    Intact collects nothing from the machine. The case report refreshes automatically.
                                 </p>
                             </div>
 

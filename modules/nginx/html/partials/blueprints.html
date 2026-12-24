@@ -46,7 +46,7 @@
                             </svg>
                             <div>
                                 <p class="font-semibold text-red-200">Velociraptor is not installed</p>
-                                <p class="text-sm mt-1 text-red-100/80">Hunt blueprints (Velociraptor, Agentic) run their artifacts through the Velociraptor server. Without Velociraptor on the Intact server, the artifact list is empty. You can save this blueprint, but it cannot run. Install Velociraptor in <span style="color:#ffffff; font-weight:600;">Settings → General → Online Upgrade</span>. Then edit the blueprint here. Timesketch and Memory blueprints are not affected.</p>
+                                <p class="text-sm mt-1 text-red-100/80">Hunt blueprints (Velociraptor, Agentic) cannot run without Velociraptor, and the artifact list is empty. You can still save this blueprint. Install Velociraptor in <span style="color:#ffffff; font-weight:600;">Settings → General → Online Upgrade</span>, then edit the blueprint here.</p>
                             </div>
                         </div>
 
@@ -95,7 +95,7 @@
                                             <input type="number" id="blueprint-flow-max-rows" value="10000000" min="1000" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                         </div>
                                         <div>
-                                            <label for="blueprint-flow-max-logs" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum number of log lines. The blueprint keeps this value, but hunt() VQL in the current Velociraptor version ignores it.">Max Logs</label>
+                                            <label for="blueprint-flow-max-logs" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum number of log lines. The current Velociraptor version ignores this value for hunts.">Max Logs</label>
                                             <input type="number" id="blueprint-flow-max-logs" value="1000000" min="1000" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                         </div>
                                         <div>
@@ -167,7 +167,7 @@
                                         <input type="number" id="blueprint-ts-flow-max-rows" value="10000000" min="1000" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                     <div>
-                                        <label for="blueprint-ts-flow-max-logs" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum number of log lines. The blueprint keeps this value for later versions. collect_client in the current Velociraptor version ignores it.">Max Logs</label>
+                                        <label for="blueprint-ts-flow-max-logs" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum number of log lines. The current Velociraptor version ignores this value for collections.">Max Logs</label>
                                         <input type="number" id="blueprint-ts-flow-max-logs" value="1000000" min="1000" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                     <div>
@@ -182,15 +182,15 @@
                                 <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">KAPE artifact parameters</p>
                                 <div class="grid grid-cols-3 gap-3">
                                     <div>
-                                        <label for="blueprint-ts-kape-max-file-size" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum size of each collected file, in BYTES. Default 10 GiB = 10737418240. The collection ignores larger files.">MaxFileSize (bytes)</label>
+                                        <label for="blueprint-ts-kape-max-file-size" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum file size, in BYTES (default 10 GiB = 10737418240). The collection ignores larger files.">MaxFileSize (bytes)</label>
                                         <input type="number" id="blueprint-ts-kape-max-file-size" value="10737418240" min="1048576" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                     <div>
-                                        <label for="blueprint-ts-kape-max-hash-size" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum size of a file to hash, in BYTES. 0 = the machine calculates NO hashes (same as plaso_hasher: none, for fast triage).">MaxHashSize (bytes)</label>
+                                        <label for="blueprint-ts-kape-max-hash-size" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum size of a file to hash, in BYTES. 0 = the machine calculates NO hashes (fast triage).">MaxHashSize (bytes)</label>
                                         <input type="number" id="blueprint-ts-kape-max-hash-size" value="0" min="0" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                     <div>
-                                        <label for="blueprint-ts-kape-collection-policy" class="block text-sm font-medium text-gray-300 mb-1" title="Filter that the KAPE collection artifact uses. ExcludeSigned ignores binaries with a valid signature. The collection is then usually 5–20 times smaller.">Collection Policy</label>
+                                        <label for="blueprint-ts-kape-collection-policy" class="block text-sm font-medium text-gray-300 mb-1" title="ExcludeSigned ignores binaries with a valid signature. The collection is then usually 5–20 times smaller.">Collection Policy</label>
                                         <select id="blueprint-ts-kape-collection-policy" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                             <option value="ExcludeSigned">ExcludeSigned (Recommended)</option>
                                             <option value="HashOnly">HashOnly (hash, no file)</option>
@@ -215,7 +215,7 @@
                                                onchange="onMemoryAllPluginsToggle()">
                                         <div>
                                             <div class="text-sm font-medium text-gray-300">Use all plugins that VolWeb lists at run time</div>
-                                            <div class="text-xs text-gray-500">Same as the &quot;All plugins (deep dive)&quot; default. This includes HollowProcesses (12 minutes or more alone) and plugins that use the bootkey. If you select this, Intact ignores the checkboxes below.</div>
+                                            <div class="text-xs text-gray-500">Includes HollowProcesses (12 minutes or more alone) and plugins that use the bootkey. Intact then ignores the checkboxes below.</div>
                                         </div>
                                     </label>
                                 </div>
@@ -238,16 +238,16 @@
                                     <p class="text-gray-500 text-sm">Intact gets the plugin list…</p>
                                 </div>
                                 <p class="text-xs text-gray-500 mt-1">
-                                    If you select nothing, the plugin set is empty. For YARA-only triage, use an empty blueprint and select &quot;Include YARA&quot; on the Memory page.
+                                    For YARA-only triage, select no plugins here. Then select &quot;Include YARA&quot; on the Memory page.
                                 </p>
 
                                 <div class="grid grid-cols-2 gap-3 mt-3">
                                     <div>
-                                        <label for="blueprint-memory-cpu" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum CPU use on the machine during memory acquisition (Velociraptor limit, in percent)">CPU Limit (%)</label>
+                                        <label for="blueprint-memory-cpu" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum CPU use on the machine during memory acquisition (in percent)">CPU Limit (%)</label>
                                         <input type="number" id="blueprint-memory-cpu" value="50" min="10" max="100" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                     <div>
-                                        <label for="blueprint-memory-max-bytes" class="block text-sm font-medium text-gray-300 mb-1" title="Velociraptor max_bytes limit for the memory acquisition VQL. The 64 GiB default is sufficient for all usual Windows server RAM sizes.">Max Bytes (acquisition limit)</label>
+                                        <label for="blueprint-memory-max-bytes" class="block text-sm font-medium text-gray-300 mb-1" title="Maximum size of the memory acquisition. The 64 GiB default is sufficient for all usual Windows servers.">Max Bytes (acquisition limit)</label>
                                         <input type="number" id="blueprint-memory-max-bytes" value="68719476736" min="1073741824" class="w-full bg-gray-900 border border-gray-600 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
                                     </div>
                                 </div>

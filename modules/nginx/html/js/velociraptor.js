@@ -183,8 +183,8 @@ function onOfflineEncSchemeChange(scheme) {
     const expl = document.getElementById('offline-enc-explain');
     const explText = document.getElementById('offline-enc-explain-text');
     const explain = {
-        password: "Symmetric: one password encrypts and decrypts. This is the simplest option. You can import on any server with the same password. All persons who import use this password, so protect it.",
-        x509: "Asymmetric: uses the certificate of THIS Intact server (the CA in data/velociraptor). The server decrypts automatically on import. No password is necessary. To import on a DIFFERENT server, copy data/velociraptor (the CA) to it, or use Password."
+        password: "Symmetric: one password encrypts and decrypts, and you can import on any server. All persons who import use this password, so protect it.",
+        x509: "Asymmetric: uses the certificate of THIS Intact server, which decrypts on import without a password. To import on a DIFFERENT server, copy data/velociraptor (the CA) to it, or use Password."
     };
     if (pwWrap) pwWrap.classList.toggle('hidden', scheme !== 'password');
     if (expl && explText) {
@@ -259,7 +259,7 @@ async function generateOfflineCollector() {
 
         const data = await response.json();
         if (response.ok && data.success) {
-            statusEl.innerHTML = `<span class="text-green-400">✓ Generation started.</span><br><span class="text-gray-400">See the progress in Workflows. When the workflow is completed, click it to see the download link.</span>`;
+            statusEl.innerHTML = `<span class="text-green-400">✓ Generation started.</span><br><span class="text-gray-400">See the progress in Workflows. Click the completed workflow to see the download link.</span>`;
             // Switch to workflows view after a longer delay
             setTimeout(() => {
                 Alpine.store('app').switchTab('workflows');

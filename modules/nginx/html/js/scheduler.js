@@ -179,12 +179,12 @@ function renderScheduleCard(job) {
 // A schedule targets clients for LATER runs, so offline ones are listed too (QA
 // 2026-11-08: with every client offline the picker showed none, and nothing could
 // be scheduled). Each offline row says, in red, what that means for the run.
-const SCHEDULE_NO_CLIENTS = 'No Velociraptor machines exist yet, online or offline. This type of schedule runs on '
-    + 'the machines that you select, so you cannot save it. Enroll a machine first, or schedule a Velociraptor Hunt. '
+const SCHEDULE_NO_CLIENTS = 'No Velociraptor machines exist yet, online or offline. '
+    + 'You cannot save this type of schedule. Enroll a machine first, or schedule a Velociraptor Hunt. '
     + 'A hunt runs on the entire fleet, also on machines that you enroll later.';
 const schedulerClientManager = new ClientManager('schedule-client-list', 'schedule-client-cb', {
     onlineOnly: false,
-    offlineNote: 'Offline now. The schedule does not work for this machine, unless the machine is online when the schedule runs.',
+    offlineNote: 'Offline now. The schedule works for this machine only if it is online when the schedule runs.',
     emptyNote: SCHEDULE_NO_CLIENTS,
     // Its clients are in the org of the case the schedule files its runs in.
     caseId: () => (document.getElementById('schedule-case') || {}).value || '',

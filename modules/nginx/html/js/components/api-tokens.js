@@ -62,9 +62,9 @@
     card.appendChild(title);
     card.appendChild(el('div', 'color:#9ca3af;font-size:13px;margin-bottom:12px',
       'With a token, a script uses the dashboard API as you. Send it as "Authorization: Bearer <token>". ' +
-      'A read token can only read. A write token can do what your role can, but it cannot manage users, ' +
-      'passwords, two-step login or tokens. A token does not work after it expires, after you revoke it, ' +
-      'or after your role or password changes.'));
+      'A write token can do what your role can, but it cannot manage users, ' +
+      'passwords, two-step login or tokens. A token stops when it expires, when you revoke it, ' +
+      'or when your role or password changes.'));
 
     var err = el('div', 'display:none;color:#f87171;font-size:13px;margin-bottom:8px');
     var shown = el('div', 'display:none;border:1px solid #b45309;background:#2a1f0a;border-radius:8px;padding:10px;margin-bottom:12px');

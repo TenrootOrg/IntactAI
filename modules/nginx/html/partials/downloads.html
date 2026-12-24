@@ -6,7 +6,7 @@
                      for. Root's files are pre-built; another org's are repacked with its
                      client config when you click (a few seconds). -->
                 <div class="velo-org-slot max-w-3xl mb-6"
-                     data-hint="Each installer on this page enrolls the machine into this org. For an org other than root, Intact builds the installer when you click (a few seconds)."></div>
+                     data-hint="Each installer here enrolls the machine into this org. For an org other than root, the build of the installer takes a few seconds."></div>
 
                 <!-- ========================================================
                      STANDARD VERSIONS — modern pre-built binaries for
@@ -69,7 +69,7 @@
                      ======================================================== -->
                 <div class="max-w-3xl mb-3">
                     <h3 class="text-xl font-semibold text-white">Other Downloads</h3>
-                    <p class="text-sm mt-1 text-gray-400">If the modern build does not run (old OS or unusual libc), use one of these. A button is gray when its binary is not available (run <code class="px-1 rounded" style="background-color:#374151; color:#e5e7eb;">install.sh</code> again to get it).</p>
+                    <p class="text-sm mt-1 text-gray-400">If the modern build does not run (old OS or unusual libc), use one of these. If a button is gray, run <code class="px-1 rounded" style="background-color:#374151; color:#e5e7eb;">install.sh</code> again to get its binary.</p>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8 max-w-3xl">
                     <!-- Windows Legacy (Server 2008 R2 / Win 7) -->
@@ -86,7 +86,7 @@
                             </div>
                         </div>
                         <p class="text-xs mb-3" style="line-height:1.45; color:#cbd5e1;">
-                            A fixed, older Velociraptor release that supports the TLS / Win32 API of Win 7 / Server 2008 R2 / 2012. On these machines, the modern EXE starts, but it crashes when it first connects to the server.
+                            An older Velociraptor release for Win 7 / Server 2008 R2 / 2012. There, the modern EXE starts, but it crashes when it first connects to the server.
                         </p>
                         <a href="/api/clients/download/windows-legacy-exe"
                            id="dl-legacy-btn"
@@ -132,7 +132,7 @@
                             </div>
                         </div>
                         <p class="text-xs mb-3" style="line-height:1.45; color:#cbd5e1;">
-                            A static build with musl libc. It does not use glibc and runs on <em>any</em> Linux x86_64 system. Examples are Alpine containers, Sophos UTM, BusyBox appliances and other minimal systems where the modern and legacy glibc builds cannot start.
+                            A static build (musl libc) that runs on <em>any</em> Linux x86_64 system. Use it where the modern and legacy builds cannot start, for example on Alpine, Sophos UTM or BusyBox.
                         </p>
                         <a href="/api/clients/download/linux-musl"
                            id="dl-musl-btn"
@@ -145,7 +145,7 @@
                 <div class="bg-gray-800 rounded-lg p-6 border border-gray-700 max-w-3xl">
                     <h3 class="text-xl font-semibold text-white mb-2">Installation</h3>
                     <!-- The names the Download buttons save (client_routes / _org_named); a non-root org adds -<org>. -->
-                    <p class="text-gray-400 text-xs mb-4">Run the command from the folder of the downloaded file. For an organization other than root, the file name ends in <span class="font-mono">-&lt;org&gt;</span>: use that name.</p>
+                    <p class="text-gray-400 text-xs mb-4">Run the command from the download folder. For an org other than root, the file name ends in <span class="font-mono">-&lt;org&gt;</span>: use that name.</p>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
                         <div class="flex flex-col">
                             <h4 class="text-lg font-semibold text-blue-400 mb-2">Windows</h4>

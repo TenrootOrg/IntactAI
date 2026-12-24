@@ -15,9 +15,9 @@
     <link rel="stylesheet" href="vendor/flatpickr/dark.css">
     <script src="vendor/flatpickr/flatpickr.min.js"></script>
     <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-    <script src="js/active-case.js?v=24"></script>
+    <script src="js/active-case.js?v=25"></script>
     <!-- Role-based hiding + the 403 toast / re-auth prompt the fetch hook uses -->
-    <script src="js/access.js?v=5"></script>
+    <script src="js/access.js?v=6"></script>
 </head>
 <body class="bg-gray-900 text-white" x-data x-cloak>
     <!-- Load splash — covers the brief window while partials inject + Alpine
@@ -462,7 +462,7 @@
                         <div>
                             <label class="block text-sm text-gray-400 mb-1">Case</label>
                             <select id="schedule-case" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2"></select>
-                            <p class="text-xs text-gray-500 mt-1">Intact puts all workflows of this schedule in this case. They run in the Velociraptor org of the case.</p>
+                            <p class="text-xs text-gray-500 mt-1">All workflows of this schedule go into this case and run in its Velociraptor org.</p>
                         </div>
 
                         <!-- Blueprint Selection -->
@@ -517,7 +517,7 @@
                                 <input type="time" id="schedule-run-time" value="02:00" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
                             </div>
                             <div class="flex items-end">
-                                <p class="text-xs text-gray-500 mb-2">The schedule runs at the start date and time. Then it runs again after each interval.</p>
+                                <p class="text-xs text-gray-500 mb-2">The schedule runs at the start date and time, then again after each interval.</p>
                             </div>
                         </div>
 
@@ -556,7 +556,7 @@
                              collection setting; the sketch is the schedule's case's. -->
                         <div id="schedule-timesketch-options" class="hidden space-y-4 border-t border-gray-700 pt-4">
                             <div class="text-sm text-gray-400">Timesketch Options</div>
-                            <p class="text-xs text-gray-500">Intact puts the timelines in the sketch of the case that you select above. The sketch has the name of the case.</p>
+                            <p class="text-xs text-gray-500">The timelines go into the sketch of the case that you select above.</p>
                         </div>
 
                         <!-- Memory options -->
@@ -584,7 +584,7 @@
                                     <input type="number" id="schedule-memory-yara-timeout" min="0" placeholder="3600" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-3 py-2 text-sm">
                                 </div>
                             </div>
-                            <p class="text-xs text-gray-500">If a timeout is empty, Intact uses the value of the blueprint or the default value.</p>
+                            <p class="text-xs text-gray-500">If a timeout is empty, Intact uses the blueprint value or the default.</p>
                         </div>
 
                         <!-- Velociraptor Collector options -->
@@ -603,7 +603,7 @@
                             <div>
                                 <label class="block text-sm text-gray-400 mb-1">By label (optional)</label>
                                 <input type="text" id="schedule-hunt-labels" placeholder="e.g. servers, dmz (put a comma between labels)" class="w-full bg-gray-800 text-white border border-gray-700 rounded-lg px-4 py-2">
-                                <p class="text-xs text-gray-500 mt-1">The hunt runs only on machines with these Velociraptor labels. If this field is empty, it runs on the entire fleet.</p>
+                                <p class="text-xs text-gray-500 mt-1">The hunt runs only on machines with these Velociraptor labels. Empty = the entire fleet.</p>
                             </div>
                         </div>
 
@@ -652,35 +652,35 @@
     <!-- App stores (split from the former monolithic app.js) -->
     <script src="js/stores/app.js?v=16"></script>
     <script src="js/stores/services.js?v=7"></script>
-    <script src="js/stores/workflows.js?v=18"></script>
-    <script src="js/stores/settings.js?v=98"></script>
+    <script src="js/stores/workflows.js?v=19"></script>
+    <script src="js/stores/settings.js?v=99"></script>
     <script src="js/legacy/handlers.js?v=1"></script>
-    <script src="js/velociraptor.js?v=14"></script>
+    <script src="js/velociraptor.js?v=15"></script>
     <script src="js/blueprints.js?v=10"></script>
     <!-- Shared client picker — must load BEFORE any module that instantiates
          ClientManager at script scope (blueprints-forensics, scheduler, ...). -->
-    <script src="js/utils/client-manager.js?v=14"></script>
+    <script src="js/utils/client-manager.js?v=15"></script>
     <script src="js/blueprints-forensics.js?v=15"></script>
     <!-- tus resumable upload protocol (local) -->
     <script src="vendor/tus/tus.min.js"></script>
-    <script src="js/upload.js?v=11"></script>
+    <script src="js/upload.js?v=12"></script>
     <script src="js/timesketch.js?v=15"></script>
     <!-- Must load before the stores/partials that call TabReset.arm(). -->
     <script src="js/components/tab-reset.js?v=1"></script>
-    <script src="js/memory.js?v=32"></script>
-    <script src="js/scheduler.js?v=17"></script>
+    <script src="js/memory.js?v=33"></script>
+    <script src="js/scheduler.js?v=18"></script>
     <!-- Extracted inline helpers (Phase C): downloads copy/availability,
          active-case bar, AWS/Azure flatpickr pickers. -->
     <script src="js/components/downloads.js?v=2"></script>
-    <script src="js/components/workspace-bar.js?v=10"></script>
+    <script src="js/components/workspace-bar.js?v=11"></script>
     <script src="js/components/cloud-datepickers.js?v=10"></script>
     <!-- MUST be last: injects partials/*.html then starts Alpine over the full DOM. -->
-    <script src="js/components/users-card.js?v=8"></script>
-    <script src="js/components/api-tokens.js?v=4"></script>
-    <script src="js/components/security-panel.js?v=16"></script>
+    <script src="js/components/users-card.js?v=9"></script>
+    <script src="js/components/api-tokens.js?v=5"></script>
+    <script src="js/components/security-panel.js?v=17"></script>
     <script src="js/components/velo-tools.js?v=3"></script>
     <script src="js/components/upgrade-lock.js?v=1"></script>
-    <script src="js/bootstrap/partial-loader.js?v=426"></script>
+    <script src="js/bootstrap/partial-loader.js?v=427"></script>
 
     <!-- Locked while an upgrade is being applied (js/components/upgrade-lock.js). Before the
          log viewer: same z-index, so the upgrade's log opens on top of it. -->
@@ -691,7 +691,7 @@
             <h2 id="upgrade-lock-title" class="text-2xl font-bold text-white mb-4"
                 x-text="$store.upgradeLock.state === 'ended' ? 'The upgrade ended' : 'Upgrade of Intact in progress'"></h2>
             <p class="text-gray-400 text-sm mb-4"
-               x-text="$store.upgradeLock.state === 'ended' ? 'Read the result in the log. Then continue.' : 'You cannot change anything until the upgrade finishes. It is possible that you must sign in again during the upgrade.'"></p>
+               x-text="$store.upgradeLock.state === 'ended' ? 'Read the result in the log. Then continue.' : 'You cannot change anything until the upgrade finishes. It is possible that you must sign in again.'"></p>
             <p x-show="$store.upgradeLock.state === 'locked' && $store.upgradeLock.name" class="text-gray-300 text-sm mb-4"
                x-text="$store.upgradeLock.name + ' — ' + $store.upgradeLock.progress + '%'"></p>
             <div class="flex justify-center gap-4">

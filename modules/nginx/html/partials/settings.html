@@ -57,7 +57,7 @@
                         <div class="flex items-center justify-between mb-4">
                             <div>
                                 <h3 class="text-lg font-semibold text-white">System Actions</h3>
-                                <p class="text-sm text-gray-400">This list shows maintenance, upgrades, package preparation and import, support bundles, and case export and import. It also shows relevance scores of the decision model, uploads of memory symbol tables, purges, and saved settings.</p>
+                                <p class="text-sm text-gray-400">This list shows maintenance, upgrades, packages, support bundles, case export and import, decision-model scores, uploads of memory symbol tables, purges and saved settings.</p>
                             </div>
                             <button @click="$store.settings.loadActions()" class="px-3 py-1.5 text-sm bg-gray-700 hover:bg-gray-600 text-gray-200 rounded">↻ Refresh</button>
                         </div>
@@ -152,7 +152,7 @@
                         <div class="flex items-center justify-between mb-4">
                             <div>
                                 <h3 class="text-lg font-semibold text-white">Users</h3>
-                                <p class="text-gray-400 text-sm">This section controls who can sign in and the role of each user. A new user gets a one-time password.</p>
+                                <p class="text-gray-400 text-sm">Control who can sign in and with which role. A new user gets a one-time password.</p>
                             </div>
                             <button type="button" @click="load()" class="bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded text-sm">Refresh</button>
                         </div>
@@ -270,7 +270,7 @@
                         <!-- Sign-in locks (2026-11-30): who or which address is locked or slowed, and Unlock -->
                         <div x-show="locks.length" x-cloak class="mt-5 p-4 bg-gray-900 rounded-lg border border-gray-700">
                             <h4 class="text-white font-medium">Sign-in locks</h4>
-                            <p class="text-gray-400 text-sm mb-3">Failed sign-ins in the last 15 minutes. After 10 failures from one address, Intact locks the name at that address. After 30 failures from one address, Intact locks the address. After 20 failures of a name from all addresses together, Intact slows the name (one try each 30 s).</p>
+                            <p class="text-gray-400 text-sm mb-3">Failed sign-ins in the last 15 minutes. At one address, Intact locks a name after 10 failures, and the address itself after 30. After 20 failures of a name from all addresses together, Intact permits one try each 30 s for that name.</p>
                             <table class="w-full text-sm">
                                 <thead>
                                     <tr class="text-left text-xs text-gray-400 border-b border-gray-700">
@@ -483,7 +483,7 @@
                             <div class="flex items-center justify-between gap-4">
                                 <div>
                                     <h3 class="text-lg font-semibold text-white">API tokens (SIEM / SOAR)</h3>
-                                    <p class="text-gray-400 text-sm">Use a token for a SOAR, a ticketing system or a script that calls the dashboard API. A token has the rights of the Admin who made it, or is Read-only. It expires. Intact shows it only one time.</p>
+                                    <p class="text-gray-400 text-sm">A SOAR or a script uses a token to call the dashboard API. A token has the rights of the Admin who made it, or is Read-only. It expires, and Intact shows it only one time.</p>
                                 </div>
                                 <button type="button" @click="IntactApiTokens.open()" class="bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded text-sm text-white whitespace-nowrap shrink-0">Manage tokens</button>
                             </div>
@@ -496,13 +496,13 @@
                             <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
                                 <div>
                                     <h3 class="text-lg font-semibold text-white">Audit log</h3>
-                                    <p class="text-gray-400 text-sm">This log shows every change in the dashboard, every sign-in, and every download of evidence, reports or exports. Each line shows who, what, on what, when, from where and the result. The newest line is first.</p>
+                                    <p class="text-gray-400 text-sm">This log shows every change, every sign-in, and every download of evidence, reports or exports. The newest line is first.</p>
                                 </div>
                                 <div class="flex items-center gap-2">
                                     <span x-show="chainOk === true" class="text-xs text-green-400 border border-green-700 rounded px-2 py-0.5"
-                                          title="Every line has a correct link to the line before it. No line was changed or removed.">Integrity OK</span>
+                                          title="No line was changed or removed.">Integrity OK</span>
                                     <span x-show="chainOk === false" class="text-xs text-red-400 border border-red-700 rounded px-2 py-0.5"
-                                          title="A line does not have a correct link to the line before it. The log was changed, or a log file does not exist.">Integrity FAILED</span>
+                                          title="The log was changed, or a log file does not exist.">Integrity FAILED</span>
                                     <button type="button" @click="load(true)" :disabled="busy" class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-3 py-1.5 rounded text-sm">Refresh</button>
                                     <button type="button" @click="exportCsv()" class="bg-gray-700 hover:bg-gray-600 px-3 py-1.5 rounded text-sm">Export CSV</button>
                                 </div>
@@ -601,7 +601,7 @@
                             <div class="flex items-center justify-between mb-4">
                                 <div>
                                     <h3 class="text-lg font-semibold text-white">Security alerts</h3>
-                                    <p class="text-gray-400 text-sm">Intact makes these alerts from the audit log: repeated failed sign-ins, lockouts, new Admins, two-step login set to off, and refused requests. The newest alert is first.</p>
+                                    <p class="text-gray-400 text-sm">Alerts from the audit log: repeated failed sign-ins, lockouts, new Admins, two-step login set to off, and refused requests.</p>
                                 </div>
                                 <label class="flex items-center gap-2 text-sm text-gray-300 whitespace-nowrap">
                                     <input type="checkbox" x-model="unackedOnly" @change="load()" class="w-4 h-4 rounded bg-gray-700 border-gray-600 text-blue-500 cursor-pointer">
@@ -652,7 +652,7 @@
                         <div class="flex items-center justify-between mb-4">
                             <div>
                                 <h3 class="text-lg font-semibold text-white">Logs</h3>
-                                <p class="text-sm text-gray-400">The container log of each service. Intact masks passwords, keys and tokens, as in a support bundle. A log updates only while it is open.</p>
+                                <p class="text-sm text-gray-400">The container log of each service. Intact masks passwords, keys and tokens. A log updates only while it is open.</p>
                             </div>
                             <button @click="$store.settings.loadSystemLogs()" class="px-3 py-1.5 text-sm bg-gray-700 hover:bg-gray-600 text-gray-200 rounded">↻ Refresh</button>
                         </div>
@@ -703,7 +703,7 @@
                             <div data-needs="host" class="flex items-center justify-between p-4 bg-gray-900 rounded-lg border border-gray-700">
                                 <div>
                                     <h4 class="text-white font-medium">Generate Support Bundle</h4>
-                                    <p class="text-gray-400 text-sm">Intact collects docker logs, nginx access and error files, all workflows, and compose configurations in one ZIP file for support. The file does not include case reports, chat or fused graphs. Intact removes passwords, keys and tokens from it.</p>
+                                    <p class="text-gray-400 text-sm">One ZIP file for support, with logs, workflows and compose configurations. It does not include case reports, chat or fused graphs, and Intact removes passwords, keys and tokens.</p>
                                 </div>
                                 <button @click="$store.settings.generateSupportBundle()" :disabled="$store.settings.saving" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm flex items-center justify-center gap-2 w-44">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -747,7 +747,7 @@
                                         this.note = '';
                                         if (!chk.ok) { this.busy = false; this.err = chk.reason || 'Intact cannot use this disk.'; return; }
                                         const mins = Math.max(2, Math.ceil(chk.used_bytes / 2147483648) + 1);
-                                        if (!force && !confirm('Move all the data of Intact (' + this.gb(chk.used_bytes) + ') to ' + this.place(to).toLowerCase().replace('disk at', 'the disk at') + '?\n\nIntact is offline for approximately ' + mins + ' minutes while it copies the data. Then it starts again automatically.\nIntact keeps a backup of the current location until you delete it.')) { this.busy = false; return; }
+                                        if (!force && !confirm('Move all the data of Intact (' + this.gb(chk.used_bytes) + ') to ' + this.place(to).toLowerCase().replace('disk at', 'the disk at') + '?\n\nIntact is offline for approximately ' + mins + ' minutes, then it starts again.\nIt keeps a backup of the current location until you delete it.')) { this.busy = false; return; }
                                         const r = await fetch('/api/system/data-location/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: to, force: !!force }) });
                                         const d = await r.json().catch(() => ({}));
                                         this.busy = false;
@@ -761,7 +761,7 @@
                                     async undo(force) {
                                         const st = (this.info || {}).status || {};
                                         const where = st.undo_path ? 'the disk at ' + st.undo_path : 'the system disk';
-                                        if (!force && !confirm('Undo the move and go back to ' + where + '?\n\nIntact goes back to the backup, as it was before the move. All data that you added after the move (cases, collections, uploads) will NOT be there.\n\nIntact restarts (approximately one minute). It keeps the copy at the current location as a backup until you delete it.')) return;
+                                        if (!force && !confirm('Undo the move and go back to ' + where + '?\n\nIntact goes back to the backup from before the move. Data that you added after the move (cases, collections, uploads) will NOT be there.\n\nIntact restarts (approximately one minute). It keeps the current copy as a backup until you delete it.')) return;
                                         this.busy = true; this.err = '';
                                         const r = await fetch('/api/system/data-location/undo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: !!force }) });
                                         const d = await r.json().catch(() => ({}));
@@ -775,7 +775,7 @@
                                     },
                                     async deleteBackup() {
                                         const canUndo = !!(((this.info || {}).status || {}).undo_root_backup);
-                                        if (!confirm('Delete the backup?\n\nIt is a full copy of the data from the other location, for use after an error.' + (canUndo ? ' Without it, you cannot undo the move.' : '') + ' Make sure that Intact operates correctly before you delete it.')) return;
+                                        if (!confirm('Delete the backup?\n\nIt is a full copy of the data from the other location.' + (canUndo ? ' Without it, you cannot undo the move.' : '') + ' First make sure that Intact operates correctly.')) return;
                                         const r = await fetch('/api/system/data-location/cleanup', { method: 'POST' });
                                         const d = await r.json().catch(() => ({}));
                                         this.note = r.ok ? 'Intact deletes the backup…' : ''; this.err = r.ok ? '' : (d.error || 'Error ' + r.status);
@@ -889,7 +889,7 @@
                                         if (this.err) return;
                                         // Agents in the field have the old port baked in and go silent on
                                         // a move, so this one needs its own, explicit yes.
-                                        if (this.agentChanged() && !confirm('Change the Velociraptor agent port to ' + this.form.ports.velociraptor_agent + '?\n\nAgents that are installed on machines keep the old port. They will STOP reporting until you install them again with the new installers.')) return;
+                                        if (this.agentChanged() && !confirm('Change the Velociraptor agent port to ' + this.form.ports.velociraptor_agent + '?\n\nInstalled agents keep the old port. They will STOP reporting until you install them again with the new installers.')) return;
                                         if (!confirm('Save the new network settings?\n\nIntact restarts its services and is offline for a few minutes.')) return;
                                         const ports = {};
                                         this.fields.forEach(f => { ports[f[0]] = parseInt(this.form.ports[f[0]], 10); });
@@ -944,7 +944,7 @@
                                                     </template>
                                                 </div>
                                                 <div x-show="agentChanged()" class="rounded px-3 py-2 bg-red-900/30 text-red-200 border border-red-700">
-                                                    If you change the Velociraptor agent port, every agent that is installed on a machine disconnects. The agents keep the old port and do not report until you install them again with the new installers.
+                                                    If you change the Velociraptor agent port, every installed agent disconnects. The agents do not report until you install them again with the new installers.
                                                 </div>
                                                 <p class="text-xs text-gray-400">Intact restarts its services and is offline for a few minutes. The dashboard stays on port 443.</p>
                                                 <p x-show="err" class="text-xs text-red-400" x-text="err"></p>
@@ -972,7 +972,7 @@
                             <div data-needs="host" class="flex items-center justify-between p-4 bg-gray-900 rounded-lg border border-gray-700">
                                 <div>
                                     <h4 class="text-white font-medium">Online Upgrade</h4>
-                                    <p class="text-gray-400 text-sm">If Intact has internet, download and apply modules in one workflow. This makes no package file.</p>
+                                    <p class="text-gray-400 text-sm">If Intact has internet, download and apply modules in one workflow.</p>
                                 </div>
                                 <button @click="$store.settings.openOnlineUpgradeModal()" class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm flex items-center justify-center gap-2 w-44">
                                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -1005,7 +1005,7 @@
                                 <div class="flex items-center justify-between mb-3">
                                     <div>
                                         <h4 class="text-white font-medium">Import Upgrade Package</h4>
-                                        <p class="text-gray-400 text-sm">Upload the release bundle, or select all its module files at the same time. Then select the modules to apply.</p>
+                                        <p class="text-gray-400 text-sm">Upload the release bundle or all its module files together. Then select the modules to apply.</p>
                                     </div>
                                     <input type="file" id="upgrade-package-input" accept=".tar,.tar.gz,.tgz" multiple class="hidden" @change="$store.settings.importUpgradePackage($event)">
                                     <button @click="document.getElementById('upgrade-package-input').click()" class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm flex items-center justify-center gap-2 w-44">
@@ -1147,7 +1147,7 @@
                                 <div class="flex items-center justify-between">
                                     <div>
                                         <h4 class="text-red-400 font-medium">System Purge</h4>
-                                        <p class="text-gray-400 text-sm">Delete old module data to get free disk space. Intact shows the size of each section, then you select the sections.</p>
+                                        <p class="text-gray-400 text-sm">Delete old module data to get free disk space. You select the sections.</p>
                                     </div>
                                     <button @click="$store.settings.openPurgeModal()"
                                             class="bg-red-600 hover:bg-red-700 px-4 py-2 rounded text-sm flex items-center justify-center gap-2 w-44">
@@ -1178,7 +1178,7 @@
                                     <div style="padding: 1rem 2.5rem;" class="border-b border-gray-700 flex items-center justify-between">
                                         <div>
                                             <h3 class="text-lg font-semibold text-red-400">System Purge — select sections</h3>
-                                            <p class="text-xs text-gray-500">Select the sections that you want to delete. Intact deletes nothing until you click Purge selected.</p>
+                                            <p class="text-xs text-gray-500">Intact deletes nothing until you click Purge selected.</p>
                                         </div>
                                         <button @click="$store.settings.purgeModalOpen = false"
                                                 class="text-gray-500 hover:text-gray-300 text-2xl leading-none">×</button>
@@ -1309,11 +1309,11 @@
                                     <input type="text" x-model="$store.settings.config.agentic.offline_llm.url"
                                            @change="$store.settings.loadOfflineModels()"
                                            :placeholder="$store.settings.config.agentic.offline_llm.provider === 'openai-compatible' ? 'http://litellm-host:4000 (paste the address your server shows)' : 'http://ollama-host:11434'"
-                                           title="The address of the LLM server as the INTACT BACKEND sees it, not as your browser sees it. 'localhost' does not work: in the backend container it is the backend itself. For a server on the same docker network, use the container name (e.g. http://intact_ollama:11434). For other servers, use the LAN IP. For OpenAI-compatible servers, include the /v1 suffix."
+                                           title="The address of the LLM server as the INTACT BACKEND sees it, not your browser. 'localhost' does not work. For a server on the same docker network, use the container name (e.g. http://intact_ollama:11434). For other servers, use the LAN IP."
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                     <p x-show="/^https?:\/\/(localhost|127\.0\.0\.1)/i.test($store.settings.config.agentic.offline_llm.url || '')"
                                        x-transition class="text-[11px] text-yellow-600 mt-1">
-                                        In the backend container, "localhost" is the backend itself. Use the
+                                        "localhost" does not work here. Use the
                                         container name or the LAN IP of the server.
                                     </p>
                                     <!-- The address as the platform showed it is enough (with or without
@@ -1483,7 +1483,7 @@
                                         <option value="haiku">Claude Haiku (newest)</option>
                                     </datalist>
                                     <p class="text-[11px] text-gray-500 mt-1"
-                                       x-text="$store.settings.config.agentic.online_llm.provider === 'claude-subscription' ? 'sonnet, opus and haiku are always the latest version of each. You can also type a full model ID.' : $store.settings.config.agentic.online_llm.provider === 'vertex' ? 'The name in Vertex AI → Model Garden (publisher/model).' : $store.settings.config.agentic.online_llm.provider === 'bedrock' ? 'Use the inference profile ID (us. / eu. / global.) from Bedrock → Cross-region inference. Newer models do not work with their bare ID.' : 'Use a model whose Bedrock model card shows Chat Completions (e.g. gpt-oss, Qwen3, DeepSeek V3).'"></p>
+                                       x-text="$store.settings.config.agentic.online_llm.provider === 'claude-subscription' ? 'sonnet, opus and haiku are always the latest versions. You can also type a full model ID.' : $store.settings.config.agentic.online_llm.provider === 'vertex' ? 'The name in Vertex AI → Model Garden (publisher/model).' : $store.settings.config.agentic.online_llm.provider === 'bedrock' ? 'Use the inference profile ID (us. / eu. / global.) from Bedrock → Cross-region inference. Newer models do not work with their bare ID.' : 'Use a model whose Bedrock model card shows Chat Completions (e.g. gpt-oss, Qwen3, DeepSeek V3).'"></p>
                                 </div>
                                 <div x-show="!['azure-openai', 'bedrock', 'bedrock-openai', 'vertex', 'claude-subscription'].includes($store.settings.config.agentic.online_llm.provider)">
                                     <label class="block text-xs text-gray-400 mb-1">Model</label>
@@ -1692,7 +1692,7 @@
                                     </p>
                                 </div>
                                 <div x-show="$store.settings.isSubscription()" class="text-xs text-gray-500 self-end pb-1.5">
-                                    No API key is necessary. This provider signs in with your
+                                    No API key is necessary: this provider uses your
                                     own subscription. If the model is empty, Intact uses your
                                     plan default.
                                 </div>
@@ -1708,7 +1708,7 @@
                                     <input type="text" x-model="$store.settings.config.agentic.online_llm.azure_endpoint"
                                            class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
                                            placeholder="https://my-resource.openai.azure.com/ or …services.ai.azure.com/" autocomplete="off">
-                                    <p class="text-[11px] text-gray-500 mt-1">See Keys and Endpoint in the Azure portal, or use the Foundry project endpoint. Models that Azure sells directly (e.g. DeepSeek, Grok) also work.</p>
+                                    <p class="text-[11px] text-gray-500 mt-1">See Keys and Endpoint in the Azure portal, or use the Foundry project endpoint. Models that Azure sells directly (e.g. DeepSeek) also work.</p>
                                 </div>
                                 <div>
                                     <label class="block text-xs text-gray-400 mb-1">Model behind the deployment</label>
@@ -1771,7 +1771,7 @@
                                 </div>
                                 <div x-show="$store.settings.config.agentic.online_llm.provider === 'bedrock'" class="col-span-2 text-[11px] text-gray-500 self-end pb-1.5">
                                     The IAM identity must have bedrock:InvokeModel on the model (and the inference profile).
-                                    If you use the instance role on EC2, set the instance metadata hop limit to 2. If not, the container cannot get the metadata.
+                                    If you use the EC2 instance role, set the instance metadata hop limit to 2.
                                 </div>
                             </div>
                             <template x-if="$store.settings.config.agentic.online_llm.provider === 'bedrock' && $store.settings.config.agentic.online_llm.bedrock_auth !== 'default'">
@@ -1793,7 +1793,7 @@
                                             <input type="password" x-model="$store.settings.config.agentic.online_llm.bedrock_session_token"
                                                    class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm"
                                                    autocomplete="new-password">
-                                            <p class="text-[11px] text-gray-500 mt-1">Only for temporary (ASIA...) keys. These keys expire. Then AI calls fail until you save new keys.</p>
+                                            <p class="text-[11px] text-gray-500 mt-1">Only for temporary (ASIA...) keys. When they expire, AI calls fail until you save new keys.</p>
                                         </div>
                                     </div>
                             </template>
@@ -1886,7 +1886,7 @@
                                      x-transition class="bg-gray-900 border border-yellow-800 rounded p-3">
                                     <div class="text-xs text-yellow-300 mb-2">
                                         <span x-text="$store.settings.cli.expired
-                                            ? 'Your ' + $store.settings.cliVendor().name + ' sign-in expired. The provider refused the last call. Sign in again on the Intact server:'
+                                            ? 'Your ' + $store.settings.cliVendor().name + ' sign-in expired. Sign in again on the Intact server:'
                                             : $store.settings.cliVendor().name + ' is installed, but no user is signed in. Run this command on the Intact server:'"></span>
                                     </div>
                                     <div class="flex items-start gap-2">
@@ -1907,7 +1907,7 @@
                                                     :disabled="$store.settings.cliBusy || !$store.settings.cliTokenInput"
                                                     class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-3 py-1.5 rounded text-sm font-medium">Save token</button>
                                         </div>
-                                        <p class="text-[11px] text-gray-500 mt-1">Intact saves the token encrypted on the Intact server and does not show it again. You can revoke it at claude.ai/settings/claude-code.</p>
+                                        <p class="text-[11px] text-gray-500 mt-1">Intact saves the token encrypted and does not show it again. You can revoke it at claude.ai/settings/claude-code.</p>
                                     </div>
                                     <button @click="$store.settings.cliRecheck()"
                                             :disabled="$store.settings.cliBusy"
@@ -1965,7 +1965,7 @@
                                     @click="$store.settings.testLlmConnection()"
                                     :disabled="$store.settings.llmTesting"
                                     class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
-                                    title="Sends a 1-token prompt to the model to test the key, the URL, the model ID and the response format. The cost is almost zero.">
+                                    title="Sends a 1-token prompt to test the key, the URL and the model ID. The cost is almost zero.">
                                 <span x-text="$store.settings.llmTesting ? 'In progress…' : 'Test connection'"></span>
                             </button>
                             <template x-if="$store.settings.llmTestResult">
@@ -1996,11 +1996,11 @@
                                  update and said the same thing the banner already said. -->
                             <button @click="$store.settings.updateCatalog()" :disabled="$store.settings.updatingCatalog"
                                     class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
-                                    title="Gets the current model list, prices and context windows for the selected provider. If this fails or gives no models, Intact keeps the current catalog.">
+                                    title="Gets the current models and prices of the selected provider. If this fails, Intact keeps the current catalog.">
                                 <span x-text="$store.settings.updatingCatalog ? 'In progress…' : 'Update catalog'"></span>
                             </button>
                             <button @click="$store.settings.saveLlmSettings()" :disabled="$store.settings.saving || $store.settings.llmTesting" class="bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
-                                    title="Saves, then makes one small test call to the AI model (a few tokens on your account). If the model does not answer, Intact shows the reason.">
+                                    title="Saves, then makes one small test call to the AI model (a few tokens on your account).">
                                 <span x-text="$store.settings.llmTesting ? 'In progress…' : ($store.settings.saving ? 'In progress…' : 'Save (makes a test call)')"></span>
                             </button>
                         </div>
@@ -2008,7 +2008,7 @@
 
                     <div class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                         <h3 class="text-lg font-semibold text-white">Decision model</h3>
-                        <p class="text-xs text-gray-500 mb-4">This model gives quick suggestions with a confidence score, next to the decisions of the analyst. It never writes text and never makes a decision. Its configuration is separate from the AI model above.</p>
+                        <p class="text-xs text-gray-500 mb-4">This model gives quick suggestions with a confidence score. It never writes text or makes a decision. Its configuration is separate from the AI model above.</p>
                         <!-- Suggestions only — nothing is ever set on the model's word.
                              Same layout as the AI model block: Mode, then provider / model /
                              key. Mode "" (every box saved before this existed) follows the AI
@@ -2035,7 +2035,7 @@
                                     <div>
                                         <label class="block text-xs text-gray-400 mb-1">Server URL</label>
                                         <input type="text" x-model="$store.settings.config.agentic.decision_model.url" placeholder="http://decision-host:8080/v1/systemone"
-                                               title="The full endpoint, as the INTACT BACKEND sees it. The server must use the Jev request format and have a private address. Intact refuses a public address."
+                                               title="The full endpoint, as the INTACT BACKEND sees it. The server must use the Jev request format. Intact refuses a public address."
                                                class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                     </div>
                                     <div>
@@ -2044,7 +2044,7 @@
                                                class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                     </div>
                                     <div>
-                                        <label class="block text-xs text-gray-400 mb-1" title="The maximum number of tokens in one call. 0 = 6,000, a safe size for a model that nobody measured.">Context (tokens)</label>
+                                        <label class="block text-xs text-gray-400 mb-1" title="The maximum number of tokens in one call. 0 = 6,000, a safe size.">Context (tokens)</label>
                                         <input type="number" x-model.number="$store.settings.config.agentic.decision_model.context_tokens" min="0" max="1000000" step="1000"
                                                class="w-full bg-gray-900 text-white border border-gray-700 rounded px-2 py-1.5 text-sm">
                                     </div>
@@ -2065,7 +2065,7 @@
                                             <option value="gemini">Google (API)</option>
                                             <option value="ollama-cloud">Ollama Cloud (API)</option>
                                         </select>
-                                        <div class="text-[11px] text-gray-500 mt-1">This list does not include Anthropic, Amazon Bedrock and Google Vertex AI. We found no decision model there.</div>
+                                        <div class="text-[11px] text-gray-500 mt-1">We found no decision model at Anthropic, Amazon Bedrock and Google Vertex AI.</div>
                                     </div>
                                     <div>
                                         <!-- Free text with the known models as suggestions: any model
@@ -2106,9 +2106,9 @@
                                 <label class="flex items-center gap-2"><input type="checkbox" x-model="$store.settings.config.agentic.decision_model.uses.chat_intent" class="w-4 h-4 rounded bg-gray-700 border-gray-600">Understand chat verdicts</label>
                                 <label class="flex items-center gap-2"><input type="checkbox" x-model="$store.settings.config.agentic.decision_model.uses.chat_confidence" class="w-4 h-4 rounded bg-gray-700 border-gray-600">Estimate in chat how likely an account/host is malicious</label>
                                 <label class="flex items-center gap-2"><input type="checkbox" x-model="$store.settings.config.agentic.decision_model.uses.compromise" class="w-4 h-4 rounded bg-gray-700 border-gray-600">Estimate on each person how likely they are compromised</label>
-                                <label class="flex items-center gap-2" title="After a fuse, the report waits for the decision model (a maximum of 90 seconds). The report model gets its verdict suggestions and compromise estimates as automated estimates, never as verdicts. Your own verdicts always have priority. If this is off, the report and the decision model stay independent."><input type="checkbox" x-model="$store.settings.config.agentic.decision_model.uses.report" class="w-4 h-4 rounded bg-gray-700 border-gray-600">Give the report the decision model's estimates (the report waits for it)</label>
+                                <label class="flex items-center gap-2" title="After a fuse, the report waits a maximum of 90 seconds for the decision model. The report model gets its suggestions as estimates, never as verdicts. Your own verdicts always have priority."><input type="checkbox" x-model="$store.settings.config.agentic.decision_model.uses.report" class="w-4 h-4 rounded bg-gray-700 border-gray-600">Give the report the decision model's estimates (the report waits for it)</label>
                                 <label class="flex items-center gap-2"><input type="checkbox" x-model="$store.settings.config.agentic.decision_model.uses.grounding" class="w-4 h-4 rounded bg-gray-700 border-gray-600">Check report claims against evidence</label>
-                                <label class="flex items-center gap-2" title="A built-in pattern check always runs and uses no network. The decision model adds a check for injections in different words."><input type="checkbox" x-model="$store.settings.config.agentic.decision_model.uses.injection" class="w-4 h-4 rounded bg-gray-700 border-gray-600">Detect injected instructions in evidence</label>
+                                <label class="flex items-center gap-2" title="A built-in pattern check always runs. The decision model also finds injections in different words."><input type="checkbox" x-model="$store.settings.config.agentic.decision_model.uses.injection" class="w-4 h-4 rounded bg-gray-700 border-gray-600">Detect injected instructions in evidence</label>
                                 <label class="flex items-center gap-2">Show suggestions from
                                     <input type="number" x-model.number="$store.settings.config.agentic.decision_model.min_confidence" min="0.1" max="0.99" step="0.05"
                                            class="w-16 bg-gray-900 text-white border border-gray-700 rounded px-1 py-0.5 text-xs"> confidence</label>
@@ -2128,16 +2128,16 @@
                             </span>
                             <button type="button" @click="$store.settings.testDecisionModel()" :disabled="$store.settings.decisionTesting"
                                     class="shrink-0 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
-                                    title="Sends one test question (no case data) to the decision model and shows the time of the answer.">
+                                    title="Sends one test question (no case data) to the decision model.">
                                 <span x-text="$store.settings.decisionTesting ? 'In progress…' : 'Test connection'"></span>
                             </button>
                             <button x-show="$store.settings.config.agentic.decision_model.mode === 'online' && $store.settings.config.agentic.decision_model.provider === 'openrouter'" @click="$store.settings.updateDecisionCatalog()" :disabled="$store.settings.updatingDecisionCatalog"
                                     class="shrink-0 bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
-                                    title="Gets the list of decision models that OpenRouter has now. It has no cost and tests nothing. Save tests the model that you selected.">
+                                    title="Gets the current decision models from OpenRouter. This has no cost and tests nothing.">
                                 <span x-text="$store.settings.updatingDecisionCatalog ? 'In progress…' : 'Update catalog'"></span>
                             </button>
                             <button @click="$store.settings.saveDecisionModel()" :disabled="$store.settings.saving || $store.settings.decisionTesting" class="shrink-0 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-800 px-4 py-2 rounded text-sm font-medium"
-                                    title="Saves, then makes one small test call to the decision model (when it is on). If the model does not answer, Intact shows the reason.">
+                                    title="Saves, then makes one small test call to the decision model (when it is on).">
                                 <span x-text="$store.settings.decisionTesting ? 'In progress…' : ($store.settings.saving ? 'In progress…' : ($store.settings.config.agentic.decision_model.enabled ? 'Save (makes a test call)' : 'Save Decision Model Settings'))"></span>
                             </button>
                         </div>
@@ -2527,7 +2527,7 @@
 
                         <p class="text-xs text-gray-500 mt-4">Note: Timesketch uses these settings only after its container restarts.</p>
                         <p x-show="['openrouter','litellm'].includes($store.settings.config.timesketch.llm_mode)" x-transition class="text-xs text-gray-500 mt-1">
-                            OpenRouter and LiteLLM are add-on providers from IntactAI. Intact installs them in the Timesketch container when it starts.
+                            OpenRouter and LiteLLM are add-on providers from IntactAI.
                         </p>
                         </fieldset>
 
@@ -2539,7 +2539,7 @@
                                     @click="$store.settings.testTimesketchLlm()"
                                     :disabled="$store.settings.tsLlmTesting"
                                     class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
-                                    title="Sends a 1-token prompt to the OpenRouter model on the screen to test the key and the model ID. The cost is almost zero.">
+                                    title="Sends a 1-token prompt to test the key and the model ID. The cost is almost zero.">
                                 <span x-text="$store.settings.tsLlmTesting ? 'In progress…' : 'Test connection'"></span>
                             </button>
                             <template x-if="$store.settings.tsLlmTestResult && $store.settings.config.timesketch.llm_mode === 'openrouter'">
@@ -2556,7 +2556,7 @@
                                         : $store.settings.updateCatalog('openrouter')"
                                     :disabled="$store.settings.updatingCatalog"
                                     class="bg-gray-700 hover:bg-gray-600 disabled:opacity-50 px-4 py-2 rounded text-sm font-medium mr-2"
-                                    title="Gets the current model list of the selected provider (the same catalog as Settings → Agentic). If this fails or gives no models, Intact keeps the current catalog.">
+                                    title="Gets the current model list of the selected provider. If this fails, Intact keeps the current catalog.">
                                 <span x-text="$store.settings.updatingCatalog ? 'In progress…' : 'Update catalog'"></span>
                             </button>
                             <!-- Saving restarts the Timesketch containers: Super-admin only
@@ -2579,7 +2579,7 @@
                          x-init="setInterval(() => { if (settingsTab === 'velociraptor' && $store.app.currentTab === 'settings' && !document.hidden && !$store.settings.veloLoading) $store.settings.loadVelociraptor() }, 30000)"
                          class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                         <h3 class="text-lg font-semibold text-white mb-1">Velociraptor clients</h3>
-                        <p class="text-xs text-gray-500 mb-4" x-show="$store.settings.velo" x-text="$store.settings.velo ? 'Server ' + $store.settings.velo.summary.server_version + ' · ' + $store.settings.velo.summary.counts.online + ' of ' + $store.settings.velo.summary.total + ' online · upgrade the clients here: first a pilot, then all other clients' : ''"></p>
+                        <p class="text-xs text-gray-500 mb-4" x-show="$store.settings.velo" x-text="$store.settings.velo ? 'Server ' + $store.settings.velo.summary.server_version + ' · ' + $store.settings.velo.summary.counts.online + ' of ' + $store.settings.velo.summary.total + ' online · upgrade a pilot first, then all other clients' : ''"></p>
                         <p x-show="$store.settings.veloError" class="text-sm text-red-400 mb-3" x-text="$store.settings.veloError"></p>
 
                         <template x-if="$store.settings.velo">
@@ -2594,14 +2594,14 @@
                                                  : 'Client upgrade in progress — ' + (($store.settings.veloUpgrade.running||{}).stage === 'pilot' ? 'pilot' : 'all clients') + ': ' + (($store.settings.veloUpgrade.running||{}).upgraded || 0) + ' of ' + (($store.settings.veloUpgrade.running||{}).total || 0) + ' upgraded so far' + (($store.settings.veloUpgrade.running||{}).failed ? ', ' + $store.settings.veloUpgrade.running.failed + ' failed' : '')"></div>
                                     <div class="text-xs text-gray-300 mt-1">
                                         <span x-text="'Started ' + ($store.settings.veloUpgrade.running ? new Date($store.settings.veloUpgrade.running.started).toLocaleString() : '') + '. Intact follows it until ' + ($store.settings.veloUpgrade.running && $store.settings.veloUpgrade.running.watch_until ? new Date($store.settings.veloUpgrade.running.watch_until * 1000).toLocaleString() : '') + ' (' + (($store.settings.veloUpgrade.running||{}).stage === 'pilot' ? '15 min' : '24 h, one check each hour') + ').'"></span>
-                                        Do not start it again. Wait until it completes, then decide about the remaining clients.
+                                        Do not start it again. When it completes, decide about the remaining clients.
                                         <button @click="window.ActiveCase.gotoSystemWorkflows()" class="text-blue-400 hover:text-blue-300 underline">Progress in Settings → Actions</button>
                                     </div>
                                 </div>
                                 <div x-show="$store.settings.velo.summary.counts.behind && !$store.settings.veloUpgrade.running" class="mb-4 rounded border border-yellow-700 bg-yellow-900/30 px-4 py-3 text-sm">
                                     <div class="text-yellow-300 font-medium"
                                          x-text="'Server ' + $store.settings.velo.summary.server_version + ' — ' + $store.settings.velo.summary.counts.behind.toLocaleString() + ' client(s) with an older version. You can upgrade ' + ($store.settings.veloUpgrade.eligible || 0).toLocaleString() + ' here'"></div>
-                                    <div class="text-xs text-gray-300 mt-1">Start with <b>Upgrade pilot</b> below. As its first step, Intact builds the packages for this version and makes sure that they are correct.</div>
+                                    <div class="text-xs text-gray-300 mt-1">Start with <b>Upgrade pilot</b> below. Intact builds the packages first.</div>
                                 </div>
 
                                 <!-- Summary, try-out 3 (2026-10-12): one card, three columns, each number once.
@@ -2628,13 +2628,13 @@
                                              :title="$store.settings.velo.summary.not_upgradable.filter(g => g.key !== 'unknown_version').map(g => g.label + ': ' + g.n).join('\n')"
                                              x-text="'+ ' + $store.settings.velo.summary.not_upgradable.filter(g => g.key !== 'unknown_version').reduce((t, g) => t + g.n, 0) + ' cannot upgrade here'"></div>
                                     </div>
-                                    <div class="px-6 py-4 border-l border-gray-700" title="Agents that did not report a version yet. They report after 'ask clients to report again' or after their next restart. Intact counts imports of offline collections (no agent runs there) separately. They are not part of the fleet.">
+                                    <div class="px-6 py-4 border-l border-gray-700" title="Agents that did not report a version yet. They report after 'ask clients to report again' or after their next restart. Offline collections have no agent and are not part of the fleet.">
                                         <div class="text-xs uppercase tracking-wide text-gray-500">Version unknown</div>
                                         <div class="text-3xl font-bold leading-none mt-2 text-gray-400" x-text="$store.settings.velo.summary.counts.unknown.toLocaleString()"></div>
                                         <div class="text-xs text-gray-500 mt-1"
                                              x-text="$store.settings.velo.summary.counts.imported ? '+ ' + $store.settings.velo.summary.counts.imported.toLocaleString() + ' offline collections (no agent)' : 'agents that did not report yet'"></div>
                                         <button @click="$store.settings.refreshVeloClientInfo()" :disabled="$store.settings.veloRefreshing"
-                                                title="Starts a Generic.Client.Info hunt: every client reports its version again. Offline clients answer when they connect again (the hunt stays open for 7 days). Clients also report automatically when they restart."
+                                                title="Starts a Generic.Client.Info hunt on every client. Offline clients answer when they connect again (the hunt stays open for 7 days)."
                                                 class="text-xs text-blue-400 hover:text-blue-300 disabled:opacity-50 mt-2"
                                                 x-text="$store.settings.veloRefreshing ? 'in progress…' : 'ask clients to report again'"></button>
                                         <div x-show="$store.settings.veloRefreshMsg" class="text-xs mt-1"
@@ -2725,7 +2725,7 @@
                                             <p x-show="!$store.settings.veloUpgrade.eligible_online" class="text-xs text-gray-500 mt-2">There is no online client to upgrade now.</p>
                                         </div>
                                         <div class="bg-gray-900 rounded p-3">
-                                            <div class="text-gray-300 font-medium mb-2">2. Upgrade all <span class="text-xs text-gray-500">— all other clients with an older version, in every Velociraptor org, in one run. Each client gets a package with the configuration of its org. Intact follows the run for 24 h, with one check each hour.</span></div>
+                                            <div class="text-gray-300 font-medium mb-2">2. Upgrade all <span class="text-xs text-gray-500">— all other clients with an older version, in every Velociraptor org, in one run. Intact follows the run for 24 h, with one check each hour.</span></div>
                                             <div class="flex items-center gap-2 mt-2">
                                                 <span class="text-xs text-gray-500" x-text="$store.settings.veloWaveText()"></span>
                                                 <button @click="$store.settings.startVeloUpgrade('rest')" class="ml-auto bg-blue-600 hover:bg-blue-700 disabled:opacity-50 px-3 py-1 rounded text-white"
@@ -2738,7 +2738,7 @@
                                     <p x-show="$store.settings.veloAction" class="text-sm mt-3"
                                        :class="($store.settings.veloAction||{}).ok ? 'text-green-400' : 'text-red-400'"
                                        x-text="($store.settings.veloAction||{}).text"></p>
-                                    <p class="text-xs text-gray-500 mt-2">Intact upgrades only clients that report an older version. It never upgrades a client with a newer or unknown version. Upgrade these by hand: Windows older than 10 / Server 2016, Linux with a glibc that is too old or with only musl, and macOS. Settings → Actions shows the results, the failures and the hourly "N of M upgraded".</p>
+                                    <p class="text-xs text-gray-500 mt-2">Intact upgrades only clients that report an older version, never a newer or unknown one. Upgrade these by hand: Windows older than 10 / Server 2016, Linux with an old glibc or only musl, and macOS. See the results in Settings → Actions.</p>
                                 </div>
                             </div>
                         </template>
@@ -2751,7 +2751,7 @@
                          x-init="setInterval(() => { if (running && settingsTab === 'velociraptor' && !document.hidden) load() }, 5000)"
                          x-transition id="velociraptor-tools" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                         <h3 class="text-lg font-semibold text-white mb-1">Third-party tools</h3>
-                        <p class="text-xs text-gray-500 mb-4">Some hunts run these programs and rule files on the machines (Autoruns, Hayabusa, Sigcheck…). The machines get them from the Intact server.</p>
+                        <p class="text-xs text-gray-500 mb-4">Some hunts use these programs and rule files (Autoruns, Hayabusa, Sigcheck…). The machines get them from the Intact server.</p>
                         <p x-show="err" class="text-sm text-red-400 mb-3" x-text="err"></p>
                         <div class="p-3 bg-gray-900 rounded-lg border border-gray-700">
                             <template x-for="g in [['default', 'Default tools'], ['additional', 'Additional tools']]" :key="g[0]">
@@ -2783,7 +2783,7 @@
                     <div x-show="settingsTab === 'velociraptor' && $store.services.has('velociraptor')" data-needs="settings"
                          x-data="nextronCard()" x-transition id="velociraptor-inventory" class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                         <h3 class="text-lg font-semibold text-white mb-1">Sysmon</h3>
-                        <p class="text-xs text-gray-400 mb-4">Sysmon is a Microsoft tool. It records process, network, file and registry events on a machine. Velociraptor installs it and removes it.</p>
+                        <p class="text-xs text-gray-400 mb-4">Sysmon is a Microsoft tool that records process, network, file and registry events on a machine. Velociraptor installs and removes it.</p>
 
                         <template x-if="st">
                         <div class="space-y-4">
@@ -2819,7 +2819,7 @@
                                 <div class="text-sm font-semibold text-white mb-1">2. Configuration for Windows</div>
                                 <p x-show="!st.config.custom" class="text-xs text-gray-300">Intact uses the Neo configuration by default: <a href="https://github.com/Neo23x0/sysmon-config" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Neo23x0/sysmon-config</a>.</p>
                                 <p x-show="st.config.custom" class="text-xs text-gray-300" x-text="'Intact uses your configuration: ' + st.config.name"></p>
-                                <p class="text-xs text-gray-400 mt-1">You can upload a different configuration (.xml). Intact examines it, then tests it on one machine before it installs it on the other machines.</p>
+                                <p class="text-xs text-gray-400 mt-1">You can upload a different configuration (.xml). Intact tests it on one machine before it installs it on the others.</p>
                                 <div class="flex gap-2 mt-2">
                                     <input type="file" accept=".xml" x-ref="sysmonConfig" @change="uploadConfig()" class="hidden" aria-label="Sysmon configuration file">
                                     <button @click="$refs.sysmonConfig.click()" :disabled="busy" class="bg-gray-600 hover:bg-gray-500 px-3 py-1.5 rounded text-xs font-medium text-white disabled:opacity-50">Upload configuration</button>
@@ -2835,7 +2835,7 @@
                                 </div>
                                 <p class="text-xs text-gray-400 mt-1"><span class="text-gray-300">No upload is necessary for:</span> Linux, and Windows 11 or Windows Server 2025 with current updates. These Windows versions include Sysmon.</p>
                                 <p class="text-xs text-gray-400 mt-1"><span class="text-gray-300">This file is necessary for:</span> Windows 10, Windows Server 2022, earlier versions, and a Windows 11 or Windows Server 2025 without current updates.</p>
-                                <p class="text-xs text-gray-400 mt-1">One file is sufficient for all Windows versions. Intact uses it only on machines that do not have Sysmon in Windows.</p>
+                                <p class="text-xs text-gray-400 mt-1">One file is sufficient for all Windows versions.</p>
                                 <p class="text-xs text-gray-400 mt-1">The Microsoft license does not let us include this file in Intact. When you use it, you accept the <a href="https://learn.microsoft.com/en-us/sysinternals/license-terms" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Microsoft license terms</a>.</p>
                                 <p x-show="st.sysmon.ready" class="text-xs text-gray-300 mt-1">Intact has this file. To replace it, upload a different version.</p>
                                 <p x-show="!st.online && !st.sysmon.ready" class="text-xs text-gray-300 mt-1">Intact has no internet. Download <a href="https://learn.microsoft.com/en-us/sysinternals/downloads/sysmon" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:text-blue-300 hover:underline">Sysmon.zip</a> from Microsoft on a different computer. Then upload it here.</p>
@@ -2893,7 +2893,7 @@
                          @input="$store.settings.markUnsaved('cloud')" @change="$store.settings.markUnsaved('cloud')"
                          x-transition class="bg-gray-800 rounded-lg p-5 border border-gray-700">
                         <h3 class="text-lg font-semibold text-white mb-2">Cloud Provider Configuration</h3>
-                        <p class="text-gray-400 text-sm mb-4">Configure the keys and secrets of your cloud provider for threat hunting and incident response (Security Hub, Sentinel, Chronicle, etc.)</p>
+                        <p class="text-gray-400 text-sm mb-4">Configure the keys and secrets of your cloud provider for threat hunting and incident response.</p>
 
                         <!-- Provider Selection -->
                         <div class="mb-4">
@@ -3013,7 +3013,7 @@
 
                             <p class="text-xs text-gray-500 mt-2">
 
-                                Intact saves them encrypted on the Intact server. The encryption key is a separate file that only Intact can read (data/state/backend). It is never in the database, an export, a backup download or a support bundle.
+                                Intact saves them encrypted. Only Intact can read the encryption key, which is never in the database, an export, a backup download or a support bundle.
 
                             </p>
 
@@ -3048,8 +3048,8 @@
                         </div>
                         <p class="text-gray-400 text-sm mb-4"
                            x-text="$store.settings.prepareModalMode === 'online'
-                                   ? 'Select modules to download and apply now (this makes no package file):'
-                                   : 'Download the prebuilt offline package of a release. Intact builds nothing here. You select the modules when you import the package.'"></p>
+                                   ? 'Select modules to download and apply now:'
+                                   : 'Download the prebuilt offline package of a release. You select the modules when you import it.'"></p>
 
                         <!-- Scroll wrapper — flex-1 + overflow-y-auto means
                              when content overflows the modal's 90vh budget,
@@ -3082,7 +3082,7 @@
                                 <span x-show="$store.settings.githubQuota && $store.settings.githubQuota.remaining > 10">
                                     GitHub API: <span class="font-mono" x-text="($store.settings.githubQuota?.remaining || 0) + '/' + ($store.settings.githubQuota?.limit || 60)"></span> calls available
                                     (resets <span class="font-mono" x-text="$store.settings.githubQuota?.reset_hm || ''"></span><span x-show="$store.settings.githubQuota && !$store.settings.githubQuota.authed"> — no token, maximum 60 calls each hour</span>).
-                                    If the cache is empty, a request can take up to one minute.
+                                    A request can take up to one minute.
                                 </span>
                                 <span x-show="$store.settings.githubQuota && $store.settings.githubQuota.remaining <= 10">
                                     ⚠ The GitHub quota is low: <span class="font-mono" x-text="($store.settings.githubQuota?.remaining || 0) + '/' + ($store.settings.githubQuota?.limit || 60)"></span> calls available
@@ -3099,10 +3099,10 @@
                                             create a token at
                                             <a href="https://github.com/settings/tokens/new" target="_blank" rel="noopener"
                                                class="text-blue-400 hover:underline font-mono">github.com/settings/tokens/new</a>
-                                            with <span class="text-gray-300">no scope selected</span>. Intact only reads a
-                                            public repository. Thus a token without scopes is sufficient, and a leak of the token does no damage. Put it in
+                                            with <span class="text-gray-300">no scope selected</span>. Such a token is
+                                            sufficient, and a leak of it does no damage. Put it in
                                             <span class="font-mono">config.yaml</span> under
-                                            <span class="font-mono">options.github_token</span>. Intact uses it immediately, without a restart.
+                                            <span class="font-mono">options.github_token</span>. No restart is necessary.
                                         </span>
                                     </template>
                                 </span>
@@ -3158,7 +3158,7 @@
                                     <p class="text-amber-400/90 text-xs mt-2">
                                         <span x-show="$store.settings.installedIsPublished()">
                                             There is no upgrade: Intact already has the newest
-                                            published release. New releases show here after their publication.
+                                            published release.
                                         </span>
                                         <span x-show="!$store.settings.installedIsPublished()">
                                             There is no upgrade.
@@ -3166,15 +3166,15 @@
                                             is not a published release and is newer than all releases on GitHub
                                             (newest published:
                                             <span class="font-mono" x-text="$store.settings.newestPublishedRef() || 'none'"></span>).
-                                            An online upgrade only goes to a newer release. To apply a package
+                                            To apply a package
                                             from a different computer, use Import Package.
                                         </span>
                                     </p>
                                 </template>
                                 <p class="text-gray-500 text-xs mt-2">
-                                    Intact got the releases when you opened this window. The backend keeps the list for 30 minutes. The refresh button uses a GitHub call only if the list is older.
+                                    Intact keeps the release list for 30 minutes. The refresh button uses a GitHub call only if the list is older.
                                     <span x-show="$store.settings.prepareModalMode === 'online' && $store.settings.currentIntactVersion">
-                                        This list shows <span class="font-mono text-gray-400" x-text="$store.settings.currentIntactVersion"></span> and every newer release. You can go directly to each of them. To apply a fix or to add a module that you did not install, select the current release again. To prevent a downgrade, Intact hides older releases and their variants (e.g. <span class="font-mono">-old-modules</span>).
+                                        This list shows <span class="font-mono text-gray-400" x-text="$store.settings.currentIntactVersion"></span> and every newer release. You can go directly to each of them. To apply a fix or add a module, select the current release again. Intact hides older releases and their variants (e.g. <span class="font-mono">-old-modules</span>).
                                     </span>
                                 </p>
                             </div>
@@ -3202,7 +3202,7 @@
                             <div x-show="$store.settings.prepareModalMode === 'prepare' && $store.settings.selectedRef" class="bg-gray-900 rounded border border-blue-700/50 p-3">
                                 <label class="text-gray-300 text-xs uppercase tracking-wide block mb-2">3. Prebuilt package</label>
                                 <div class="text-xs text-gray-300 bg-blue-900/30 border border-blue-700/40 rounded p-2">
-                                    This release has a <span class="text-blue-400">prebuilt package</span> (<span class="font-mono" x-text="$store.settings.selectedRefPackageMb + ' MB'"></span>). CI built it from the code of the release. Intact <span class="text-blue-400">downloads</span> it as one <span class="font-mono">.tar.gz</span> and makes sure that its checksum is correct. Intact builds nothing on the Intact server. The package includes every module of the release. You select the modules to install when you import it.
+                                    This release has a <span class="text-blue-400">prebuilt package</span> (<span class="font-mono" x-text="$store.settings.selectedRefPackageMb + ' MB'"></span>). Intact <span class="text-blue-400">downloads</span> it as one <span class="font-mono">.tar.gz</span> and makes sure that its checksum is correct. It includes every module. You select the modules to install when you import it.
                                 </div>
 
                             </div>
@@ -3305,11 +3305,11 @@
                             </div>
                             <div x-show="open" x-cloak>
                             <p class="text-gray-500 text-xs mb-2">
-                                Prepare only <em>downloads</em> the CI-built package and makes sure that its hash is correct. Thus this
-                                script does all the work. It runs on any computer, without Intact.AI.
-                                <span class="text-gray-400">No GitHub token is necessary</span>: the releases are public.
-                                The variable <span class="font-mono">GITHUB_TOKEN</span> is optional. It only increases the
-                                API rate limit from 60 to 5000 calls each hour.
+                                This script <em>downloads</em> the prebuilt package and makes sure that its hash is correct.
+                                It runs on any computer, without Intact.AI.
+                                <span class="text-gray-400">No GitHub token is necessary</span>.
+                                The optional variable <span class="font-mono">GITHUB_TOKEN</span> increases the
+                                limit from 60 to 5000 calls each hour.
                                 The computer must have <span class="font-mono">curl</span>, <span class="font-mono">python3</span> and
                                 <span class="font-mono">tar</span> (bash — Linux/macOS, or WSL/Git Bash on Windows).
                                 <span x-show="!$store.settings.selectedRef" class="text-yellow-500">Select a release above to fill in the tag.</span>
@@ -3332,7 +3332,7 @@
                         <!-- Warning -->
                         <div x-show="!$store.settings.prepareLoading" class="bg-yellow-900/30 border border-yellow-700/50 rounded p-3 mt-4">
                             <p class="text-yellow-400 text-xs">
-                                <strong>Note:</strong> Intact downloads the prebuilt package of the selected release and makes sure that its checksum is correct. It builds nothing here. Several minutes and a few GB of free space are necessary.
+                                <strong>Note:</strong> Several minutes and a few GB of free space are necessary.
                             </p>
                         </div>
 

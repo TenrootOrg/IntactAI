@@ -608,6 +608,6 @@ window.confirmOtherModule = async function (starting) {
     return window.confirm(
         `${name[other]} is already running.\n\n`
         + `IMPORTANT: make sure the Intact server has enough free storage for both.${free}\n\n`
-        + `VolWeb and Timesketch both use much RAM and storage. If they run at the same time, they are slower.\n\n`
+        + `Both use much RAM and storage. If they run at the same time, they are slower.\n\n`
         + `Start ${name[starting]} anyway?`);
 };

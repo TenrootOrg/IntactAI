@@ -391,10 +391,10 @@
   .pilotDialog .against ul{margin:4px 0;padding-inline-start:18px}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-<script src="js/pilot.js?v=13"></script>
-<script src="js/active-case.js?v=24"></script>
+<script src="js/pilot.js?v=14"></script>
+<script src="js/active-case.js?v=25"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
-<script src="js/access.js?v=5"></script>
+<script src="js/access.js?v=6"></script>
 <!-- set embed + view mode before body renders (no flash) -->
 <script>(function(){var q=new URLSearchParams(location.search);
   if(q.get('embed')==='1')document.documentElement.classList.add('embed');
@@ -405,7 +405,7 @@
 <script src="vendor/flatpickr/flatpickr.min.js"></script>
 <!-- resumable chunked upload, for importing a case bundle (multi-GB) -->
 <script src="vendor/tus/tus.min.js"></script>
-<script src="js/upload.js?v=11"></script>
+<script src="js/upload.js?v=12"></script>
 </head>
 <body>
 <header class="casePageHeader">
@@ -426,14 +426,14 @@
         <label>Name</label><input id="cname" maxlength="100" required/>
         <label>Owner</label><input id="cowner" maxlength="100" placeholder="who leads this case"/>
         <label>Mode</label><select id="cmode"><option value="ir" selected>IR — incident response</option><option value="threat_hunting">Threat Hunting — routine check</option></select>
-        <div class="cfghint">In IR mode, Intact reads all data as a possible compromise. Threat Hunting mode is for a routine check of a healthy environment. The findings and severities are the same, but the words are calm: what Intact saw, where, and who to ask about it.</div>
+        <div class="cfghint">In IR mode, Intact reads all data as a possible compromise. Threat Hunting mode is for a routine check: the findings and severities are the same, but the words are calm.</div>
         <label>Velociraptor org</label><select id="corg"></select>
-        <div class="cfghint">All work of this case in Velociraptor (clients, hunts, collections, imports) runs in this org. To change the org later, edit the case.</div>
+        <div class="cfghint">All work of this case in Velociraptor runs in this org. To change the org later, edit the case.</div>
         <label>Collect from <span style="color:var(--muted)">(optional)</span></label><input id="ccollect" type="date" style="max-width:180px"/>
-        <div class="cfghint">Intact does not collect event logs that are older than this date (Hayabusa, Evtx, MFT, Amcache, Linux journal). It also does not read them from uploads (Hayabusa, Evtx, account usage). Intact always keeps the inventory (services, files, accounts). Empty = no limit.</div>
+        <div class="cfghint">Intact does not collect event data from before this date (event logs, MFT, Amcache, Linux journal), and does not read older event logs from uploads. It always keeps the inventory (services, files, accounts). Empty = no limit.</div>
         <label>Description <span style="color:var(--muted)">(optional)</span></label><textarea id="cdesc" maxlength="2000" style="min-height:60px" placeholder="what this case is about"></textarea>
         <label style="display:flex;gap:6px;align-items:center;margin-top:8px"><input id="cauto" type="checkbox" checked style="width:auto"/> Auto report</label>
-        <div class="cfghint">If a model is configured, Intact writes the AI report each time this case gets new data. This spends tokens. To write reports only when you ask, clear this checkbox. You can change this later in the case's Configuration.</div>
+        <div class="cfghint">If a model is configured, Intact writes the AI report each time this case gets new data. This spends tokens. You can change this later in Configuration.</div>
         <div id="ncerr" style="color:var(--crit,#f85149);font-size:12px;margin-top:8px;min-height:1em"></div>
         <div class="row" style="margin-top:8px;gap:8px;justify-content:flex-end">
           <button type="button" class="ghost" onclick="closeNewCase()">Cancel</button>
@@ -441,10 +441,10 @@
         </div>
       </form>
     </dialog>
-    <p data-needs="write" style="color:var(--muted);font-size:11px;margin-top:8px">While this case is active, Intact tags the workflows that you start (Agentic, Volatile Memory, cloud…) to it. To fuse their data, open the case.</p>
+    <p data-needs="write" style="color:var(--muted);font-size:11px;margin-top:8px">Intact tags the workflows that you start to the active case. To fuse their data, open the case.</p>
     <div class="casesbar"><h2>Cases</h2>
       <input id="casefind" type="search" placeholder="Filter cases…" oninput="filterCases()" aria-label="Filter cases"/>
-      <button data-needs="write" class="ghost" style="font-size:11px;padding:4px 10px" onclick="document.getElementById('case-import-file').click()" title="Import a case that a different Intact server exported. See the progress on the Workflows page">⬆ Import</button>
+      <button data-needs="write" class="ghost" style="font-size:11px;padding:4px 10px" onclick="document.getElementById('case-import-file').click()" title="Import a case that a different Intact server exported">⬆ Import</button>
     </div>
     <input id="case-import-file" type="file" accept=".zip" style="display:none" onchange="importWorkspace(event)"/>
     <div id="caselist"></div>
@@ -613,7 +613,7 @@ function createWorkspace(){
 function delWorkspace(id, name, ev){
   if(ev) ev.stopPropagation();
   // Says everything store.delete_case removes, and what it leaves (QA F-028).
-  if(!confirm(`Delete case "${name}"? You cannot undo this.\n\nIntact deletes from the Intact server: all workflows of the case and their collected data, the fused graph and baseline, the attached evidence and external data, the report history, the export bundles and export/import rows, and its entries in the cross-case knowledge base.\n\nIntact does not delete: the Timesketch sketch, the Velociraptor collections and the Velociraptor org. They stay in those tools.`)) return;
+  if(!confirm(`Delete case "${name}"? You cannot undo this.\n\nIntact deletes: all workflows of the case and their collected data, the fused graph and baseline, the evidence and external data, the report history, the export bundles and export/import rows, and its entries in the cross-case knowledge base.\n\nIntact does not delete: the Timesketch sketch, the Velociraptor collections and the Velociraptor org.`)) return;
   fetch('/api/cases/'+id,{method:'DELETE'}).then(async r=>{
     const d=await r.json().catch(()=>({}));
     if(r.status===409){toast('You cannot delete the Default case.');return;}
@@ -643,7 +643,7 @@ function activateWorkspace(id, ev){ if(ev) ev.stopPropagation();
 // Cases page meant a second, worse copy of it, and one that lost its state on
 // every list refresh.
 function expBtn(id){
-  return `<button data-needs="write" class="ghost" style="font-size:11px;padding:3px 8px" onclick="exportWorkspace('${id}',event)" title="Export this case as a portable bundle. See the progress and download it on the Workflows page">Export</button>`;
+  return `<button data-needs="write" class="ghost" style="font-size:11px;padding:3px 8px" onclick="exportWorkspace('${id}',event)" title="Export this case as a portable bundle. Download it on the Workflows page">Export</button>`;
 }
 // The Workflows tab lives in the dashboard around this iframe (same origin).
 function gotoWorkflows(){
@@ -911,14 +911,14 @@ function costBadge(ce){
   // blank setting is whatever the plan picks.
   if(ce.subscription){
     const m = ce.model || 'plan default';
-    return `<span class="stat" title="Your ${esc(ce.provider||'')} subscription pays for this. There is no price per token, thus there is no price per report. Model: ${esc(m)}. ~${((ce.output_tokens)||0).toLocaleString()} output tokens per report. The distilled payload has ${(((ce.after&&ce.after.input_tokens))||0).toLocaleString()} input tokens. The raw rows have ${(((ce.before&&ce.before.input_tokens))||0).toLocaleString()}.">
+    return `<span class="stat" title="Your ${esc(ce.provider||'')} subscription pays for this, so there is no price per report. Model: ${esc(m)}. ~${((ce.output_tokens)||0).toLocaleString()} output tokens per report. Input tokens: ${(((ce.after&&ce.after.input_tokens))||0).toLocaleString()} distilled, ${(((ce.before&&ce.before.input_tokens))||0).toLocaleString()} raw.">
       <b style="color:var(--ok,#3fb950)">subscription</b> /report <span style="color:var(--muted)">(${esc(m)})</span></span>`;
   }
   if(!ce.model) return `<span class="stat" title="No LLM model is configured for fusion. To see a price, set Settings ▸ Agentic ▸ model"><b style="color:var(--muted)">—</b> cost/report <span style="color:var(--muted)">(no model)</span></span>`;
   const after=(ce.after&&ce.after.usd)||0, before=(ce.before&&ce.before.usd)||0;
   if(!(before>0||after>0)) return `<span class="stat" title="The model catalog has no price for ${esc(ce.model)}"><b style="color:var(--muted)">—</b> cost/report <span style="color:var(--muted)">(${esc(ce.model)})</span></span>`;
   const sim = (ce.mode!=='real') ? ' if live' : '';
-  return `<span class="stat" title="Cost of one report (LLM) with ${esc(ce.model)}: one call per phase and one synthesis call. The INPUT context (raw or distilled) causes almost all of the cost. The output tokens are the same for the two: ~${(ce.output_tokens||0).toLocaleString()}. BEFORE = the raw rows (${((ce.before&&ce.before.input_tokens)||0).toLocaleString()} in). AFTER = the distilled fusion payload (${((ce.after&&ce.after.input_tokens)||0).toLocaleString()} in). To change the cost, adjust 'Entity limit' and 'Identity limit'.">
+  return `<span class="stat" title="Cost of one report with ${esc(ce.model)}. BEFORE = the raw rows (${((ce.before&&ce.before.input_tokens)||0).toLocaleString()} input tokens). AFTER = the distilled payload (${((ce.after&&ce.after.input_tokens)||0).toLocaleString()} input tokens). Output for the two: ~${(ce.output_tokens||0).toLocaleString()} tokens. To change the cost, adjust 'Entity limit' and 'Identity limit'.">
     <span style="color:var(--muted)">${_usd(before)}</span> → <b style="color:var(--warn,#d29922)">${_usd(after)}</b> /report${sim} <span style="color:var(--muted)">(${esc(ce.model)})</span></span>`;
 }
 function render(info,md,g){
@@ -1180,8 +1180,8 @@ function caseAccessHtml(a){                          // pure (tested)
   const rootOrg=(a.velo_org||'root')==='root';
   return `<label style="display:flex;gap:6px;align-items:center;font-weight:600">`
     +`<input type="checkbox" id="cdf-restricted" ${on?'checked':''} ${ro?'disabled':''} onchange="cdAccToggle(this)"/> 🔒 Restricted</label>`
-    +`<div class="cfghint">Only the users that you select below and the Super-admin can see this case, its workflows, its report and its files. This applies here, in Velociraptor (the case's org) and in Timesketch (the case's sketch; Admins still see its name there, but not its events). <b>Also visible to everyone in Kibana and VolWeb</b>: Intact cannot restrict those tools for one case.`
-    +(rootOrg?` This case uses the root Velociraptor org, and all cases share that org. Thus Velociraptor cannot restrict the case. Give the case its own org.`:'')+`</div>`
+    +`<div class="cfghint">Only the users that you select below and the Super-admin can see this case and its data. This applies here, in Velociraptor and in Timesketch (Admins still see the sketch name there, but not its events). <b>Also visible to everyone in Kibana and VolWeb</b>: Intact cannot restrict those tools.`
+    +(rootOrg?` Velociraptor cannot restrict this case, because it uses the shared root Velociraptor org. Give the case its own org.`:'')+`</div>`
     +`<div id="cdf-acc-list" style="${on?'':'display:none'};max-height:180px;overflow:auto">${people}</div>`
     +(ro?`<div class="cfghint">Only the case's creator, a person on its list or an Admin can change who sees it.</div>`
         :`<div class="row" style="gap:6px;margin-top:6px"><button onclick="saveCaseAccess('${jsa(a.case_id)}')">Save access</button></div>`);
@@ -1216,10 +1216,10 @@ function caseEditForm(c){
       <label>Mode</label><select id="cdf-mode">${o('ir','IR — incident response',val('cdf-mode', i.case_mode==='threat_hunting'?'threat_hunting':'ir'))}${o('threat_hunting','Threat Hunting — routine check',val('cdf-mode', i.case_mode==='threat_hunting'?'threat_hunting':'ir'))}</select>
       <label>Owner</label><input id="cdf-owner" value="${esc(val('cdf-owner', typeof i.case_owner==='string'?i.case_owner:''))}" maxlength="100" placeholder="who leads this case"/>
       <label>Velociraptor org</label><select id="cdf-org" data-was="${esc(i.velo_org||'root')}">${orgOptionsHtml(val('cdf-org', i.velo_org||'root'))}</select>
-      <label>AI budget (USD)</label><input id="cdf-aibudget" type="number" min="0" step="0.5" style="max-width:160px" value="${esc(val('cdf-aibudget', i.ai_budget_usd??''))}" placeholder="no limit" title="When this case's AI calls reach this cost, Intact makes no new AI calls for it until you increase the budget"/>
+      <label>AI budget (USD)</label><input id="cdf-aibudget" type="number" min="0" step="0.5" style="max-width:160px" value="${esc(val('cdf-aibudget', i.ai_budget_usd??''))}" placeholder="no limit" title="At this cost, Intact makes no new AI calls for this case until you increase the budget"/>
       <div class="cfghint">Empty = no limit.${typeof i.ai_cost_usd==='number'?` Spent so far: ${_usd(i.ai_cost_usd)}.`:''}</div>
       <label>Collect from</label><input id="cdf-collect" type="date" style="max-width:180px" value="${esc(val('cdf-collect', typeof i.collect_from==='string'?i.collect_from:''))}"/>
-      <div class="cfghint">Collections, imports and Fetch of this case use data from this date on (event logs only). Empty = no limit. Data that is already in the case stays.</div>
+      <div class="cfghint">Collections, imports and Fetch use event logs from this date on. Empty = no limit. Data that is already in the case stays.</div>
       <label>Description <span style="color:var(--muted)">(optional)</span></label><textarea id="cdf-desc" maxlength="2000" style="min-height:48px" placeholder="what this case is about">${esc(val('cdf-desc', typeof i.case_description==='string'?i.case_description:''))}</textarea>
       <div class="row" style="gap:6px;margin-top:6px"><button onclick="saveCaseDetails('${esc(i.case_id||'')}')">Save</button><button class="ghost" onclick="cdEdit('${esc(i.case_id||'')}')">Cancel</button></div>
       ${builtin?'':`<div id="cdf-access" style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--bd)"></div>`}
@@ -1236,7 +1236,7 @@ function saveCaseDetails(id){
   const nm=document.getElementById('cdf-name'); if(nm && !nm.disabled) body.name=nm.value;
   const og=document.getElementById('cdf-org');
   if(og && og.value!==og.dataset.was){   // only when changed: an org deleted in Velociraptor since must not block a status save
-    if(!confirm(`Move this case to the Velociraptor org "${orgLabel(og.value)}"?\n\nNew clients, hunts, collections and imports of this case will run there. Data that is already collected stays in its old org and stays part of the case.`)) return;
+    if(!confirm(`Move this case to the Velociraptor org "${orgLabel(og.value)}"?\n\nNew work of this case in Velociraptor will run there. Data that is already collected stays in its old org and in the case.`)) return;
     body.velo_org=og.value;
   }
   fetch('/api/cases/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -1309,20 +1309,20 @@ function renderConfig(info){
         <h4>Scope</h4>
         <label>Mode</label>
         <select id="cf-mode">${opt('ir','IR — incident response',info.case_mode==='threat_hunting'?'threat_hunting':'ir')}${opt('threat_hunting','Threat Hunting — routine check',info.case_mode==='threat_hunting'?'threat_hunting':'ir')}</select>
-        <div class="cfghint">In IR mode, Intact reads all data as a possible compromise. Threat Hunting mode is for a routine check of a healthy environment. The findings and severities are the same, but the words are calm: what Intact saw, where, and who to ask about it. After you change it, click <b>Regenerate report</b> to get the new words.</div>
+        <div class="cfghint">In IR mode, Intact reads all data as a possible compromise. Threat Hunting mode is for a routine check: the findings and severities are the same, but the words are calm. After a change, click <b>Regenerate report</b>.</div>
         <label>Time window — start</label><input id="cf-start" value="${esc(tw.start||'')}" placeholder="select date + time…"/>
         <label>Time window — end <span style="color:var(--muted)">(empty = up to now)</span></label><input id="cf-end" value="${esc(tw.end||'')}" placeholder="empty = now / open"/>
-        <div class="cfghint">This is the time window that you see now. If you change it and click <b>Refusion</b>, it becomes a new scope and Intact selects that scope. The case keeps all its collected data, so your other scopes do not change. If you do not change it, Refusion applies only your other changes (hosts, severity, modules) to the case.</div>
+        <div class="cfghint">If you change the time window and click <b>Refusion</b>, it becomes a new scope. The collected data and your other scopes do not change.</div>
         <label>Min severity</label>
         <select id="cf-sev">${['informational','low','medium','high','critical'].map(s=>opt(s,s,info.min_severity||'informational')).join('')}</select>
         <label style="margin-top:8px">Entity limit <span style="color:var(--muted)">(graph size)</span></label>
-        <input id="cf-maxent" type="number" min="100" max="1000000" step="10000" value="${info.max_entities||500000}" placeholder="500000" title="Maximum number of entities in the fused graph that you see (Risk / Timeline / graph). Intact always keeps the findings, hosts, IOCs, accounts and vulnerabilities. It fills the rest of the limit with the entities that have the highest anomaly score. The LLM report uses only the top entities that fit the model context, so a large graph is never too large for the model. Default 500000."/>
+        <input id="cf-maxent" type="number" min="100" max="1000000" step="10000" value="${info.max_entities||500000}" placeholder="500000" title="Maximum number of entities in the fused graph. Intact always keeps the findings, hosts, IOCs, accounts and vulnerabilities, then adds the entities with the highest anomaly score. The LLM report uses only the top entities that fit the model context. Default 500000."/>
         <label style="margin-top:8px">Identity limit <span style="color:var(--muted)">(people in the LLM payload)</span></label>
-        <input id="cf-maxident" type="number" min="0" max="1000000" step="10" value="${info.max_identities??''}" placeholder="all (up to 500)" title="Maximum number of identity rows (people, clustered across hosts) in the LLM payload for the report &amp; chat. The anomaly score has no effect on this. Thus the model also sees a person whose account has no finding. This limit is independent of the Entity limit above (an identity costs ~27 tokens, much less than an entity row). Empty = a maximum of 500 people, which is sufficient for all usual cases — recommended. If the payload is too large for the model context, Intact removes the people with the lowest risk first. Set a lower limit only to send fewer people (for example, for privacy)."/>
+        <input id="cf-maxident" type="number" min="0" max="1000000" step="10" value="${info.max_identities??''}" placeholder="all (up to 500)" title="Maximum number of people (~27 tokens each) in the LLM payload for the report &amp; chat, also people with no finding. Empty = a maximum of 500, which is sufficient for all usual cases — recommended. If the payload is too large for the model, Intact removes the people with the lowest risk first. Set a lower limit only to send fewer people (for example, for privacy)."/>
         ${(info.cost_estimate&&info.cost_estimate.model)?`<div style="font-size:11px;color:var(--muted);margin:8px 0 3px">Model <b style="color:var(--tx,#e6edf3)">${esc(info.cost_estimate.model)}</b> — full context in, up to <b style="color:var(--tx,#e6edf3)">${(info.cost_estimate.model_max_output_tokens||0).toLocaleString()}</b> tokens out</div>`:`<div style="font-size:11px;color:var(--muted);margin:8px 0 3px">No model is set. Configure it in Settings ▸ Agentic</div>`}
         <div class="cfgstats" style="margin:6px 0 3px">${tokenBadge(info.token_ab)}${costBadge(info.cost_estimate)}</div>
         <label style="margin-top:8px">AI budget <span style="color:var(--muted)">(USD, this case)</span></label>
-        <input id="cf-aibudget" type="number" min="0" step="0.5" value="${info.ai_budget_usd??''}" placeholder="no limit" title="When the AI calls of this case reach this cost, Intact makes no more AI calls for it (reports, chat, the decision model) until you increase the budget. Empty = no limit. You can also edit this in Case Management."/>
+        <input id="cf-aibudget" type="number" min="0" step="0.5" value="${info.ai_budget_usd??''}" placeholder="no limit" title="At this cost, Intact makes no new AI calls for this case (reports, chat, the decision model) until you increase the budget. Empty = no limit."/>
         <div id="cf-aicost" class="cfghint">Intact gets the AI cost…</div>
         <label style="margin-top:8px">Modules <span style="color:var(--muted)">— the data that Intact fuses</span></label>
         <div class="modwarn">⚠ More modules can increase the cost very much. Some artifacts (e.g. full hunts) give very large output.</div>
@@ -1331,14 +1331,14 @@ function renderConfig(info){
             const badge=dis?'<span class="modbadge dis">disabled</span>':(m.default?'<span class="modbadge def">default</span>':'');
             return `<label class="modrow${dis?' dis':''}${on?' on':''}"><input type="checkbox" data-mod="${m.name}" ${on?'checked':''} ${dis?'disabled':''} onchange="_refusionGuard()"/> <span class="t">${esc(m.label)}</span>${badge}</label>`;}).join('')}
         </div>
-        <label style="margin-top:8px"><input type="checkbox" id="cf-mask" ${mk.enabled!==false?'checked':''} onchange="_maskNerSync()" style="width:auto"/> Mask <span class="info" title="Replaces identifying values with placeholders (Hostname1, Username2, ExternalIP3) in all data that goes to the AI model: the report payload and each chat question. This includes host names, user names, IP addresses, e-mail addresses, domains, GUIDs and credentials in the case. The answer comes back masked. Intact puts the real values back before you see it, so the report and chat that you read do not change. Mask never changes the case data. It controls only the data that leaves the Intact server. Use it if the AI model is a cloud provider that must not get the customer's names.">i</span></label>
+        <label style="margin-top:8px"><input type="checkbox" id="cf-mask" ${mk.enabled!==false?'checked':''} onchange="_maskNerSync()" style="width:auto"/> Mask <span class="info" title="Replaces identifying values with placeholders in all data that goes to the AI model: the report payload and each chat question. This includes host names, user names, IP addresses, e-mail addresses, domains, GUIDs and credentials. You still see the real values, and the case data does not change. Use it if the AI model is a cloud provider that must not get the customer's names.">i</span></label>
         <div class="cfghint">Hides host names, user names, IPs, e-mails, domains and credentials from the AI model (<code>Hostname1</code>, <code>Username2</code>, <code>ExternalIP3</code>); you still see the real values.</div>
-        <label id="cf-maskner-row" style="margin-top:6px;margin-left:16px${mk.enabled!==false?'':';opacity:.5'}" title="Presidio: a second pass (NER) that also hides the NAMES of persons and companies that the pattern masker cannot find. These names occur in free text (analyst notes, document bodies, PowerShell) and have no fixed shape. Thus a regex/field rule does not find them. It runs in the Presidio container. Intact starts the container only while it masks a report, and stops it when it is idle. Names come back as Person1, Org1. Intact puts the real values back before you see the report. This applies only when Mask is on."><input type="checkbox" id="cf-maskner" ${mk.ner!==false?'checked':''} ${mk.enabled!==false?'':'disabled'} style="width:auto"/> Presidio <span class="info" title="Presidio: a second pass (NER) that also hides the NAMES of persons and companies that the pattern masker cannot find. These names occur in free text (analyst notes, document bodies, PowerShell) and have no fixed shape. Thus a regex/field rule does not find them. It runs in the Presidio container. Intact starts the container only while it masks a report, and stops it when it is idle. Names come back as Person1, Org1. Intact puts the real values back before you see the report. This applies only when Mask is on.">i</span> <span style="color:var(--muted)">— also hide person &amp; company names (AI/NER)</span></label>
+        <label id="cf-maskner-row" style="margin-top:6px;margin-left:16px${mk.enabled!==false?'':';opacity:.5'}" title="Presidio: a second pass (NER) that also hides the NAMES of persons and companies in free text (analyst notes, documents, PowerShell). The pattern masker cannot find these names. You still see the real values. This applies only when Mask is on."><input type="checkbox" id="cf-maskner" ${mk.ner!==false?'checked':''} ${mk.enabled!==false?'':'disabled'} style="width:auto"/> Presidio <span class="info" title="Presidio: a second pass (NER) that also hides the NAMES of persons and companies in free text (analyst notes, documents, PowerShell). The pattern masker cannot find these names. You still see the real values. This applies only when Mask is on.">i</span> <span style="color:var(--muted)">— also hide person &amp; company names (AI/NER)</span></label>
         <label style="margin-top:6px">Custom patterns <span style="color:var(--muted)">— optional</span></label>
-        <textarea id="cf-maskpat" placeholder="one per line, e.g. ACME Corp" title="Your own values to mask, in addition to the automatic ones: the name of an organisation, a customer, a project or a person, or other data that you do not want to send. One per line. Plain text masks that exact value (ACME Corp). *.corp.local masks all values that match the wildcard. alice|bob masks each of the two names. /regex/ masks all text that the regular expression matches. Intact ignores an invalid line." style="min-height:38px">${esc((mk.patterns||[]).join('\n'))}</textarea>
-        <div class="cfghint">Other values that you want to hide (the organisation's name, a project, a person): <code>ACME Corp</code>, <code>*.corp.local</code>, <code>alice|bob</code>, <code>/regex/</code>.</div>
-        <label style="margin-top:8px" title="When this case gets a new collection or upload, Intact immediately writes a new report, but only if the new data changes the content of the case. Intact always adds the data to the graph, and this is free. A new report costs a full model run, so Intact does not write one for data that the case filters out. To spend no tokens automatically, clear this checkbox. The Analysis tab then tells you that the report is not current and shows the Regenerate button."><input type="checkbox" id="cf-autoreport" ${info.auto_report!==false?'checked':''} style="width:auto"/> Regenerate the report automatically when the case gets new data <span style="color:var(--muted)">(spends tokens)</span></label>
-        <div class="cfghint">Only if the new data changes this case. If the time window, the minimum severity or the host list filters out a collection, the report stays the same.</div>        <div style="font-size:11px;color:var(--muted);margin-top:8px">Chat always sends the full case graph; the report always shows the real command line, path &amp; hash for each high finding (masked if Mask is on).</div>
+        <textarea id="cf-maskpat" placeholder="one per line, e.g. ACME Corp" title="Your own values to mask, in addition to the automatic ones. One per line. Plain text masks that exact value (ACME Corp). *.corp.local masks all values that match the wildcard. alice|bob masks each name. /regex/ masks each match. Intact ignores an invalid line." style="min-height:38px">${esc((mk.patterns||[]).join('\n'))}</textarea>
+        <div class="cfghint">Other values to hide (an organisation, a project, a person): <code>ACME Corp</code>, <code>*.corp.local</code>, <code>alice|bob</code>, <code>/regex/</code>.</div>
+        <label style="margin-top:8px" title="Intact always adds new data to the graph, and this is free. A new report costs a full model run, so Intact writes one only if the new data changes the case. To spend no tokens automatically, clear this checkbox. The Analysis tab then tells you when the report is not current."><input type="checkbox" id="cf-autoreport" ${info.auto_report!==false?'checked':''} style="width:auto"/> Regenerate the report automatically when the case gets new data <span style="color:var(--muted)">(spends tokens)</span></label>
+        <div class="cfghint">Only if the new data changes this case. The time window, minimum severity and host list can filter it out.</div>        <div style="font-size:11px;color:var(--muted);margin-top:8px">Chat always sends the full case graph; the report always shows the real command line, path &amp; hash for each high finding (masked if Mask is on).</div>
       </div>
       <div class="cfgcol">
         <h4>Hosts (include) <span style="text-transform:none;font-weight:normal;color:var(--muted)">— this timeframe only</span></h4>
@@ -1352,7 +1352,7 @@ function renderConfig(info){
       </div>
       <div class="cfgcol">
         <h4>Report</h4>
-        <label>Type <span class="info" title="Automatic examines the case. If there is more than one large burst of activity, on more than one host, the report is a segmented map. For all other cases, it is one explicit narrative.&#10;&#10;Macro always makes the segmented map, also for a short or quiet time window. It makes one model call per phase, in parallel, then a synthesis pass.&#10;&#10;Scope always makes one explicit narrative of all activity in the time window, with evidence for each finding. Use it with a time window to examine one period.">i</span></label>
+        <label>Type <span class="info" title="Automatic: a segmented map if there is more than one large burst of activity, on more than one host. If not, one explicit narrative.&#10;&#10;Macro: always the segmented map. It makes one model call per phase, then a synthesis pass.&#10;&#10;Scope: always one explicit narrative of the time window, with evidence for each finding.">i</span></label>
         <select id="cf-alt">${opt('auto','Automatic (decide from the data)',alt)}${opt('macro','Macro — always segment into phases',alt)}${opt('focused','Scope — one explicit narrative',alt)}</select>
         <label>Customer</label><input id="cf-cust" value="${esc(info.customer_name||'')}" placeholder="Acme Corp"/>
         <label>TLP</label>
@@ -1361,16 +1361,16 @@ function renderConfig(info){
       </div>
       <div class="cfgcol">
         <h4>Steering</h4>
-        <label>Master-prompt <span class="info" title="Tell the model in plain language 'what to remove / what to focus on'. Click Refusion to save it and to apply it to the report. Use ⤵ to make a draft from your Chat.">i</span> ${info.master_prompt_by?`<span style="font-weight:400">changed ${whoAt(info.master_prompt_by, info.master_prompt_at, 'Changed')}</span>`:''}</label>
+        <label>Master-prompt <span class="info" title="Tell the model in plain language 'what to remove / what to focus on'. Click Refusion to save it and apply it to the report.">i</span> ${info.master_prompt_by?`<span style="font-weight:400">changed ${whoAt(info.master_prompt_by, info.master_prompt_at, 'Changed')}</span>`:''}</label>
         <textarea id="cf-mp" placeholder="e.g. ignore the backup host noise; focus on lateral movement" style="min-height:120px">${esc(info.master_prompt||'')}</textarea>
         <button data-needs="write" class="ghost" style="font-size:11px;align-self:flex-start" onclick="synthFromChat('${info.case_id}')">⤵ Draft from chat</button>
-        <label style="margin-top:14px">Autopilot decisions <span class="info" title="Review each one: when autopilot finds sufficient evidence, it prepares the decision with pictures of the records. Nothing changes until you select attack, false positive or expected, or ask the organisation. Apply automatically: autopilot applies the decisions that it is sure of and adds the evidence to the case. You can undo each change.">i</span></label>
+        <label style="margin-top:14px">Autopilot decisions <span class="info" title="Review each one: autopilot prepares the decision with pictures of the records. Nothing changes until you select attack, false positive or expected, or ask the organisation. Apply automatically: autopilot applies the decisions that it is sure of and adds the evidence. You can undo each change.">i</span></label>
         <select id="cf-apdec" data-needs="write" onchange="event.stopPropagation();setApDecisions('${info.case_id}',this.value)">${opt('review','Review each one (recommended)',info.autopilot_decisions||'review')}${opt('auto','Apply automatically',info.autopilot_decisions||'review')}</select>
       </div>
     </div>
     </fieldset>
     <div class="cfgactions" data-needs="write">
-      <button id="cf-refusion" onclick="doRefusion('${info.case_id}')" style="background:var(--info);border-color:var(--info);color:#0d1117" title="Saves your configuration first, then fuses the deterministic graph again (hosts, entities, links, findings, risk &amp; timeline). If an AI model is configured, Intact then writes the AI report again. This spends tokens and can take some minutes.">🔄 Refusion</button>
+      <button id="cf-refusion" onclick="doRefusion('${info.case_id}')" style="background:var(--info);border-color:var(--info);color:#0d1117" title="Saves your configuration, then fuses the case again (findings, risk &amp; timeline). If an AI model is configured, Intact also writes the AI report again. This spends tokens and can take some minutes.">🔄 Refusion</button>
       <div id="cf-refusion-hint" style="color:var(--med);font-size:12px;margin-top:6px;display:none">Select at least one host to run Refusion.</div>
       <div id="cf-refusion-pending" style="color:var(--med);font-size:12px;margin-top:6px;display:${info.refusion_needed?'':'none'}">Saved settings are not applied yet. Click Refusion to apply them.</div>
     </div>`;
@@ -1455,7 +1455,7 @@ function _regenFix(fix){
 // connected, with "a model is reachable now" in between: three lines, two stories.
 function airGapBanner(ag){
   if(!ag || !ag.airgap) return '';
-  if(ag.offline) return `<div class="agnote">📝 Offline report — written from the case evidence, without an AI model. When the Intact server can connect to an AI model, click <b>Regenerate report</b> to write it again.</div>`;
+  if(ag.offline) return `<div class="agnote">📝 Offline report — written from the case evidence, without an AI model. When an AI model is available, click <b>Regenerate report</b>.</div>`;
   return `<div class="agbanner">
       <div class="agtitle">📝 Offline report — written from the case evidence, without an AI model</div>
       <div class="agdetail">${esc(ag.problem)}</div>
@@ -1496,10 +1496,10 @@ function behindNote(info){
   // report on screen did not change.
   const kept=info.report_ai_kept;
   if(kept && kept.scope===info.active_scope && (window._md||'').trim())
-    return `<div class="agnote">The last report run could not use the AI model: ${esc(kept.reason||'')} Intact kept your AI report below and did not write an offline report over it. Correct the error, then click <b>Regenerate report</b>.</div>`;
+    return `<div class="agnote">The last report run could not use the AI model: ${esc(kept.reason||'')} Intact kept your AI report below. Correct the error, then click <b>Regenerate report</b>.</div>`;
   if(info.rules_behind) return rulesNote(info);
   if(info.refusion_needed)
-    return `<div class="agnote">Some saved settings (time window, severity, hosts or modules) are not applied yet. Go to <b>Configuration</b> and click <b>Refusion</b> to apply them.</div>`;
+    return `<div class="agnote">Some saved settings are not applied yet. Go to <b>Configuration</b> and click <b>Refusion</b>.</div>`;
   // The report was written by an EARLIER version of the analysis: what counts as a
   // finding changed since (e.g. one Timeline row per episode), so its numbers and
   // names no longer match the case. Say so with the numbers, before the vaguer notes.
@@ -1512,7 +1512,7 @@ function behindNote(info){
   // rewritten, because that spends a full model run. Say so where the operator
   // reads the report — this is the notice that replaces the automatic spend.
   if(info.report_stale && (window._md||'').trim())
-    return `<div class="agnote">This case has new data (${info.report_stale} workflow(s)). The data is in the graph, but not in this report yet. Click <b>Regenerate report</b> to include it.</div>`;
+    return `<div class="agnote">This case has new data (${info.report_stale} workflow(s)) that is not in this report yet. Click <b>Regenerate report</b> to include it.</div>`;
   if(info.report_dirty && (window._md||'').trim())
     return `<div class="agnote">This report is older than your latest changes (triage, Timeline, identities or settings). Click <b>Regenerate report</b> to update it.</div>`;
   return '';
@@ -1531,7 +1531,7 @@ function regenButtonHtml(info){
     return `<button data-needs="write" class="dlbtn" disabled title="Nothing to report yet: this case has no fused data">↻ Regenerate report</button>`;
   return info.report_generating
     ? `<button class="dlbtn" disabled title="${_genByOther(info)?'Report generation in progress, started by '+esc(_genByOther(info)):'A report generation is already in progress'}">⏳ In progress…</button>`
-    : `<button data-needs="write" class="dlbtn" onclick="regenReport('${id}')" title="Make the report again from the current state of the case. This applies your Timeline confirmations. Intact makes the first report automatically. In Configuration, you can set if it also makes a new report when the case gets new data.">↻ Regenerate report</button>`;
+    : `<button data-needs="write" class="dlbtn" onclick="regenReport('${id}')" title="Make the report again from the current state of the case, with your Timeline confirmations. In Configuration, you can set automatic reports for new data.">↻ Regenerate report</button>`;
 }
 // Overwrite both slots from `info`. Cheap (two small blocks), so it runs on every
 // poll tick rather than only on transitions that might be missed.
@@ -1616,7 +1616,7 @@ function _evLog(x){
   const busy=L.status==='running'||L.status==='pending', notes=dt===EV_NOTES, velo=dt===EV_VELO;
   const st=busy?`<span style="color:var(--muted)">${notes?'Intact condenses the notes…':velo?'import into Velociraptor in progress…':'Intact reads the file…'}</span>`
     :L.status==='failed'?`<span style="color:var(--crit)">${velo?'import failed':'Intact could not read the file'}: ${esc(L.error||'')}</span>`
-    :L.status==='completed'&&velo?`${(+L.rows||0).toLocaleString()} row(s) from ${(+L.artifact_count||0).toLocaleString()} artifact(s) · imported into Velociraptor and fused like Velociraptor → Offline collection → Import`
+    :L.status==='completed'&&velo?`${(+L.rows||0).toLocaleString()} row(s) from ${(+L.artifact_count||0).toLocaleString()} artifact(s) · imported into Velociraptor and fused`
     :L.status==='completed'&&notes?`${L.facts?`<b>${(+L.facts).toLocaleString()} fact(s)</b> from `:''}${(+L.lines||0).toLocaleString()} line(s)${L.facts?` · <span class="elink" onclick="dtFacts('${esc(x.id)}')">${window._dtOpen===x.id?'hide':'show'} facts</span>`:" · no model configured: kept as searchable text"}`
     :L.status==='completed'?`${(+L.rows||0).toLocaleString()} row(s)${L.alerts?` · <b>${(+L.alerts).toLocaleString()} alert(s)</b>`:''} · ${esc(EV_VIA[L.via]||L.via||'')}${L.first_ts?` · ${esc(String(L.first_ts).slice(0,16))} → ${esc(String(L.last_ts||'').slice(0,16))}`:''}${L.leftover_lines?` · <span title="Lines that do not fit the file's structure. The model read them, or Intact kept them as text">${(+L.leftover_lines).toLocaleString()} other line(s) kept</span>`:''}${L.row_errors?` · <span style="color:var(--warn,#d29922)" title="The reader could not read some values in these rows. Intact kept the rows as text with their indicators">${(+L.row_errors).toLocaleString()} unreadable row(s) kept as text</span>`:''}${L.description&&L.description.text?` · <span class="elink" onclick="dtDesc('${esc(x.id)}')">${window._ddOpen===x.id?'hide':'show'} model description</span>${L.description.truncated?` <span style="color:var(--warn,#d29922)" title="The file is larger than the model's context window">(read ${(+L.description.lines_described||0).toLocaleString()} of ${(+L.description.lines_total||0).toLocaleString()} lines)</span>`:''}`:''}`
     :'<span style="color:var(--muted)">not parsed</span>';
@@ -1624,7 +1624,7 @@ function _evLog(x){
     <span style="border:1px solid var(--bd);border-radius:10px;padding:0 7px;font-size:11px" title="${notes?"What the customer said. Intact condenses it into facts for chat and the report. It is never a detection":"Log data. Intact parses it into the case and fuses it like a collection"}">${notes?'Incident notes':velo?'Velociraptor offline collection':'Log data · '+esc(t)}</span><span>${st}</span>
     <label style="margin-left:auto;font-size:12px" title="${notes?'Selected: chat and the report read its facts. Not selected: Intact keeps it, but does not use it.':'Selected: the next Refusion fuses it and chat can search it. Not selected: Intact keeps it, but does not use it.'}"><input type="checkbox" style="width:auto" ${x.ai?'checked':''} onchange="evUseInAnalysis('${esc(x.id)}',this.checked)"/> Use in analysis</label></div>
     ${notes&&window._dtOpen===x.id?`<div id="dt-facts-${esc(x.id)}" style="font-size:12px;margin:4px 0 2px">${window._dtFacts&&window._dtFacts.id===x.id?_dtFactsHtml(window._dtFacts.facts):'<span style="color:var(--muted)">Intact gets the facts…</span>'}</div>`:''}
-    ${!notes&&window._ddOpen===x.id&&L.description&&L.description.text?`<div style="font-size:12px;margin:4px 0 2px;white-space:pre-wrap;border-left:2px solid var(--bd);padding-left:8px" title="The model wrote this from the file. Chat and the report read it with the rest of the case">${esc(L.description.text)}</div>`:''}`;
+    ${!notes&&window._ddOpen===x.id&&L.description&&L.description.text?`<div style="font-size:12px;margin:4px 0 2px;white-space:pre-wrap;border-left:2px solid var(--bd);padding-left:8px" title="The model wrote this from the file. Chat and the report read it">${esc(L.description.text)}</div>`:''}`;
 }
 function evUseInAnalysis(id, on){
   fetch('/api/cases/'+encodeURIComponent(curInfo.case_id)+'/files/'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({ai:!!on})})
@@ -1688,23 +1688,23 @@ function dtFacts(id){
 function dtDesc(id){ window._ddOpen=window._ddOpen===id?null:id; renderData(curInfo); }
 function _dtWindow(info){
   const W=info&&info.model_window;
-  if(!W||!W.model) return '<div class="cfghint">No model is configured. If the reader does not recognise a log file, Intact keeps it as searchable text without a description.</div>';
-  return `<div class="cfghint">Model <b>${esc(W.model)}</b> · context window ${W.context_tokens?'<b>'+(+W.context_tokens).toLocaleString()+' tokens</b>':'unknown'} · if the reader does not recognise a log file, this model gets the full file, up to ${(+W.budget_chars||0).toLocaleString()} characters. The model writes a description that chat and the report read with the rest of the case.</div>`;
+  if(!W||!W.model) return '<div class="cfghint">No model is configured. If the reader does not recognise a log file, Intact keeps it as searchable text.</div>';
+  return `<div class="cfghint">Model <b>${esc(W.model)}</b> · context window ${W.context_tokens?'<b>'+(+W.context_tokens).toLocaleString()+' tokens</b>':'unknown'} · if the reader does not recognise a log file, this model gets the file, up to ${(+W.budget_chars||0).toLocaleString()} characters, and describes it for chat and the report.</div>`;
 }
 function renderData(info){
   const L=_dataList(), notes=L.filter(x=>x.data_type===EV_NOTES), logs=L.filter(x=>x.data_type!==EV_NOTES);
   const o=(k,l)=>`<option value="${k}">${l}</option>`;
-  $('#tabc').innerHTML=`<p class="ent-cap">What the analysis reads in addition to the collections. <b>Log data</b> is a SIEM, firewall, EDR, identity-provider or proxy export of any vendor and format. Intact reads it into the case. Only its detections go to the Timeline. Intact joins the hosts, accounts and addresses that are in the log data and also in the case. Chat can search each row. After you add log data, run <b>Refusion</b>. Intact imports a <b>Velociraptor collection</b> zip or a Full <b>Velociraptor hunt download</b> into Velociraptor. It reads a Summary hunt download (JSON or CSV) host by host like the hunt, with no model.
-    <b>Incident notes</b> are the customer's own account: a chat with them, interview notes, an e-mail thread. The case's model condenses them into short facts (impact, what they did, what they saw), each with its line. Chat and the report read these facts as <i>reported, not verified</i>, never as a detection. The report lists the two types under <b>External data</b>.</p>
+  $('#tabc').innerHTML=`<p class="ent-cap"><b>Log data</b> is a SIEM, firewall, EDR, identity-provider or proxy export of any vendor and format. Only its detections go to the Timeline, but chat can search each row. After you add log data, run <b>Refusion</b>. You can also add a <b>Velociraptor collection</b> zip or a <b>Velociraptor hunt download</b> (Full, or Summary in JSON or CSV).
+    <b>Incident notes</b> are the customer's own account: a chat, interview notes, an e-mail thread. The case's model condenses them into short facts. Chat and the report read these facts as <i>reported, not verified</i>, never as a detection.</p>
     <div class="row" data-needs="write" style="gap:8px;margin:6px 0"><button ${window._dtQ?'disabled title="Intact still adds files"':''} onclick="window._dtAdd=!window._dtAdd;window._dtFail=null;renderData(curInfo)">${window._dtAdd?'Close':'+ Add external data'}</button>
-      <span style="color:var(--muted);font-size:12px">${L.length} file(s) · any size, sent in one upload. Keep the page open until it is complete</span></div>
+      <span style="color:var(--muted);font-size:12px">${L.length} file(s) · any size. Keep the page open until the upload is complete</span></div>
     ${_dtWindow(info)}
     <div id="dt-upload">${_dtUpHtml()}</div>
     ${window._dtAdd?`<div class="cfgcol" style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;max-width:640px" ondragover="event.preventDefault()" ondrop="dtDrop(event)">
       <label>Files <span style="color:var(--muted);font-weight:400">— one or more; you can also drag them here</span></label><input type="file" id="dtn-file" multiple onchange="dtPicked()"/><div id="dtn-picked" style="font-size:11px;color:var(--muted);max-height:90px;overflow:auto"></div>
       <div class="velo-org-slot" data-style="case" data-hint="Intact imports a Velociraptor offline collection into this org."></div>
       <label>What is it</label><select id="dtn-dtype">${o('auto','Log data — any kind: detect it automatically')}${EV_LOGTYPES.map(([k,l])=>o(k,'Log data — '+l)).join('')}${o(EV_NOTES,"Incident notes — the customer's account (chat, interview notes, e-mails)")}</select>
-      <div class="cfghint">Intact reads log data in any format (CSV, JSON, CEF, syslog…); the type only gives a name to its findings. Intact recognises a Velociraptor offline collection (.zip, any size) and imports it like Velociraptor → Offline collection → Import. If the collection has a password, use that page. Notes: text files (.txt, .md, .eml, a chat export).</div>
+      <div class="cfghint">Intact reads log data in any format (CSV, JSON, CEF, syslog…); the type only gives a name to its findings. Intact imports a Velociraptor offline collection (.zip, any size) into Velociraptor. If it has a password, use Velociraptor → Offline collection → Import. Notes: text files (.txt, .md, .eml, a chat export).</div>
       <label>Name <span style="color:var(--crit)">*</span> <span style="color:var(--muted);font-weight:400">— for more than one file, Intact uses each file name</span></label><input id="dtn-name" maxlength="200" placeholder="e.g. FortiGate export Oct 1–3 / Call with the customer's IT"/>
       <label>Description <span style="color:var(--crit)">*</span></label><textarea id="dtn-desc" maxlength="1000" style="min-height:44px" placeholder="where it came from and what it covers"></textarea>
       <div class="row" style="margin-top:6px"><button onclick="evSubmit('dtn','')">Add</button></div></div>`:''}
@@ -1724,11 +1724,11 @@ function renderEvidence(info){
       +groups[h].sort((a,b)=>String(a.time||'').localeCompare(String(b.time||''))).map(_evItem).join('')).join('');
   const fl=f?((all.flatMap(_evLinks).find(l=>l.finding_id===f))||{}).finding_title||'this event':'';
   $('#tabc').innerHTML=`<datalist id="ev-hosts">${(window._evHosts||[]).map(h=>`<option value="${esc(h)}">`).join('')}</datalist>
-    <p class="ent-cap">Evidence for this case: screenshots, e-mails, logs, exports from TimeSketch, Kibana or IRIS. To link evidence to a Timeline event and its host, open the event → <b>📎 Attach evidence</b>. You can also add evidence here. The report includes it (with its pictures, also in the PDF and HTML) only when <b>Include evidence in the report</b> is on, on the Analysis tab${info.include_evidence?' (<span style="color:#3fb950">on</span>)':' (off)'}.
-    Log exports and the customer's own account (a chat, interview notes) are not evidence. Add them on the <span class="elink" onclick="setTab('data')">External data</span> tab.</p>
+    <p class="ent-cap">Evidence for this case: screenshots, e-mails, logs, exports from TimeSketch, Kibana or IRIS. To link evidence to a Timeline event, open the event → <b>📎 Attach evidence</b>. The report includes evidence only when <b>Include evidence in the report</b> is on, on the Analysis tab${info.include_evidence?' (<span style="color:#3fb950">on</span>)':' (off)'}.
+    Add log exports and the customer's own account (a chat, interview notes) on the <span class="elink" onclick="setTab('data')">External data</span> tab.</p>
     ${f?`<div class="agnote">Evidence for: <b>${esc(fl)}</b> · <span class="elink" onclick="window._evFilter='';renderEvidence(curInfo)">show all</span></div>`:''}
     <div class="row" data-needs="write" style="gap:8px;margin:6px 0"><button onclick="window._evAdd=!window._evAdd;renderEvidence(curInfo)">${window._evAdd?'Close':'+ Add evidence'}</button>
-      <span style="color:var(--muted);font-size:12px">${all.length} item(s) · any size, sent in one upload. Keep the page open until it is complete</span></div>
+      <span style="color:var(--muted);font-size:12px">${all.length} item(s) · any size. Keep the page open until the upload is complete</span></div>
     <div id="dt-upload">${_dtUpHtml()}</div>
     ${window._evAdd?`<div class="cfgcol" data-needs="write" style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;max-width:640px">${_evFields('evn',{},true,false)}
       <div class="row" style="margin-top:6px"><button onclick="evSubmit('evn','')">Add</button></div></div>`:''}
@@ -1858,7 +1858,7 @@ function _dtVeloUpload(file, name, desc, done=()=>{}){
     onSuccess:()=>{ window._dtUp=null; toast('Upload completed. The import into Velociraptor and the case is in progress.'); _dtReload(cid); done(''); },
     onError:e=>{ window._dtUp=null; toast('Upload failed: '+(e&&e.message||e)); _dtReload(cid); done(String(e&&e.message||e)||'upload failed'); }
   }).upload(file);
-  toast('This is a Velociraptor offline collection. Intact uploads it through the Velociraptor import (no size limit). Keep this page open until the upload is complete.', 6000);
+  toast('This is a Velociraptor offline collection. Keep this page open until the upload is complete.', 6000);
 }
 function _dtUpHtml(){
   const u=window._dtUp, q=window._dtQ, bad=window._dtFail;
@@ -1910,7 +1910,7 @@ function _evSendChunked(fd, file, dtype, then, failed=()=>{}){
 function _evBigWarning(file, dtype){
   const W=(curInfo&&curInfo.model_window)||{}, tok=Math.round(file.size/4), n=x=>Math.round(x).toLocaleString();
   const notes=dtype===EV_NOTES;
-  const lines=[`${file.name} is ${_evSize(file.size)} — about ${n(tok)} tokens.`, 'Intact sends it in one upload, so its size has no limit.'];
+  const lines=[`${file.name} is ${_evSize(file.size)} — about ${n(tok)} tokens.`, 'There is no size limit.'];
   {
     const ctx=+W.context_tokens||0, maxc=+((W.model_max_chars||{})[notes?'notes':'log'])||0, mt=Math.round(maxc/4);
     lines.push(ctx?`That is ${n(Math.ceil(tok/ctx))} × the context window of ${W.model} (${n(ctx)} tokens).`:`The context window of ${W.model} is unknown.`);
@@ -1929,7 +1929,7 @@ function _evBigWarning(file, dtype){
 function _evSendForm(fd){
   fetch('/api/cases/'+encodeURIComponent(curInfo.case_id)+'/files',{method:'POST',body:fd}).then(_evJson)
     .then(item=>{ window._evAdd=false; window._evPasted=null; const box=$('#ev-attach'); if(box) box.innerHTML='<div class="agnote">Attached: <b>'+esc(item.name)+'</b></div>';
-      window._dtAdd=false; _evRefresh(L=>L.concat([item])); toast(item.data_type===EV_NOTES?'Notes added. Intact condenses them now. After that, chat and the report read them.':item.data_type===EV_VELO?'This is a Velociraptor offline collection. The import into Velociraptor and the case is in progress.':item.data_type?'Log data added. Intact reads it now. After that, run Refusion.':'Evidence added.'); if(item.data_type) _evFollow(); })
+      window._dtAdd=false; _evRefresh(L=>L.concat([item])); toast(item.data_type===EV_NOTES?'Notes added. Intact condenses them now for chat and the report.':item.data_type===EV_VELO?'This is a Velociraptor offline collection. The import into Velociraptor and the case is in progress.':item.data_type?'Log data added. Intact reads it now. After that, run Refusion.':'Evidence added.'); if(item.data_type) _evFollow(); })
     .catch(e=>toast('Not added: '+e.message));
 }
 function evPatch(id, body){
@@ -2059,9 +2059,9 @@ function renderReport(info){
     ${md.trim()?`<details class="expmenu"><summary class="dlbtn" title="Download this report">⬇ Export</summary>
       <div class="expitems" onclick="this.parentElement.open=false">${dl('/report/download/html','HTML')}${dl('/report/download','Markdown')}</div></details>`
       :'<button class="dlbtn" disabled title="No report yet">⬇ Export</button>'}
-    <label style="font-size:12px;white-space:nowrap" title="If this is on, the report gets an Evidence section with all items and their pictures (also in the HTML). The report does not send attached pictures to AI. Chat image review is optional. After you change this, regenerate the report."><input type="checkbox" style="width:auto" ${info.include_evidence?'checked':''} onchange="evToggleInclude('${esc(id)}',this.checked)"/> Include evidence in the report</label>
+    <label style="font-size:12px;white-space:nowrap" title="Adds an Evidence section with all items and their pictures to the report. The report does not send attached pictures to AI. Chat image review is optional. After you change this, regenerate the report."><input type="checkbox" style="width:auto" ${info.include_evidence?'checked':''} onchange="evToggleInclude('${esc(id)}',this.checked)"/> Include evidence in the report</label>
     <span style="color:var(--muted);font-size:11px;margin-left:auto">automatic on the first scan · regenerate to apply Timeline changes</span>
-  </div>${reportHistoryHtml(info, viewing)}<div id="zoomcards">${viewing?'':(_zoomHtml.id===id?_zoomHtml.html:'')}</div>${(_reportKind(md)||_reportModeBadge(md))?`<div style="margin:0 0 6px;display:flex;gap:6px">${_reportModeBadge(md)}${_reportKindBadge(_reportKind(md))}</div>`:''}<div class="md">${md.trim()?mdToHtml(mdBody):`<div class="empty">No report yet. ${_caseHasData(info)?'Click <b>Regenerate report</b> to write one.':'Collect from hosts, or add data on the External data tab. Intact writes the report after it fuses the data.'}</div>`}</div>`;
+  </div>${reportHistoryHtml(info, viewing)}<div id="zoomcards">${viewing?'':(_zoomHtml.id===id?_zoomHtml.html:'')}</div>${(_reportKind(md)||_reportModeBadge(md))?`<div style="margin:0 0 6px;display:flex;gap:6px">${_reportModeBadge(md)}${_reportKindBadge(_reportKind(md))}</div>`:''}<div class="md">${md.trim()?mdToHtml(mdBody):`<div class="empty">No report yet. ${_caseHasData(info)?'Click <b>Regenerate report</b> to write one.':'Collect from hosts, or add data on the External data tab. Intact then writes the report.'}</div>`}</div>`;
   clampEvidence($('#tabc'));
   loadZoomTargets(id);   // what fits no attack story: leads, routine rules
   // A page reload (or a tab switch back to Analysis) while a generation is
@@ -2161,7 +2161,7 @@ let _zoomLeads=[];
 function _ztLeads(id,total){
   if(!_zoomLeads.length) return '';
   return `<div class="zoomcard zt-rollup"><div class="zt-title">${esc((total||_zoomLeads.length)+' lead(s) — suspicious steps that link to no chain')}</div>
-    <div class="zt-meta" style="margin-top:6px">Each lead is alone: nothing links it to an attack story. The strongest leads are first. All of them are on the Timeline.</div>
+    <div class="zt-meta" style="margin-top:6px">The strongest leads are first. All of them are on the Timeline.</div>
     <details class="zt-rest"><summary>Show the ${_zoomLeads.length} strongest</summary><div class="zt-restlist">`
     +_zoomLeads.map((l,j)=>`<div class="zt-restrow">
         <span class="chip c-${esc(l.severity||'')}">${esc(l.severity||'')}</span>
@@ -2176,7 +2176,7 @@ function _ztRoutine(d){
   const rr=(d&&Array.isArray(d.routine))?d.routine:[]; const tot=(d&&d.routine_total)||{};
   if(!rr.length) return '';
   return `<div class="zoomcard zt-rollup"><div class="zt-title">${esc((tot.rules||rr.length)+' rule(s) set aside as routine — '+(tot.rows||0).toLocaleString()+' detection(s)')}</div>
-    <div class="zt-meta" style="margin-top:6px">These rules match across the fleet, each day on a host, or on a schedule, and contain nothing rare. Intact never sets aside a critical detection, a detection that you confirmed, an account that is active outside its usual hours, or a rare or new detection.</div>
+    <div class="zt-meta" style="margin-top:6px">These rules match across the fleet, each day on a host, or on a schedule. Intact never sets aside a critical, confirmed, rare or new detection, or an account that is active outside its usual hours.</div>
     <details class="zt-rest"><summary>Show the ${rr.length} rule(s), most severe first</summary><div class="zt-restlist">`
     +rr.map(r=>`<div class="zt-restrow">
         <span class="chip c-${esc(r.severity||'')}">${esc(r.severity||'')}</span>
@@ -2226,7 +2226,7 @@ function genStatusHtml(elapsedS, phase, phaseElapsedS, cid, by){
       : (pmins<1 ? 'less than 1 min' : `${pmins} min`) + ` · ${mins} min total`;
     return `<div class="agbanner agbanner-live">
       <div class="agtitle">✅ Report ready — confirmation checklist in progress (${esc(stepAge)})</div>
-      <div class="agdetail">The report below is complete and saved. It will not change. The checklist is a short last step and has no effect on the report.</div>
+      <div class="agdetail">The report below is complete and saved. The checklist has no effect on it.</div>
       <div class="agaction">You can read or download the report now.</div>
     </div>`;
   }
@@ -2234,14 +2234,14 @@ function genStatusHtml(elapsedS, phase, phaseElapsedS, cid, by){
   // a minute or two; beyond the per-call timeout something is wrong, and the Log
   // is where the backend's watchdog says what ("still waiting…", "written off").
   const slow = (minsRaw !== null && mins >= 10)
-    ? `<div class="agdetail" style="color:var(--warn,#d29922)">This takes longer than usual. The Log shows if the model still responds. If the model does not respond, Intact stops the report generation automatically and keeps the previous report.</div>`
+    ? `<div class="agdetail" style="color:var(--warn,#d29922)">This takes longer than usual. The Log shows if the model still responds. If it does not, Intact stops the report generation and keeps the previous report.</div>`
     : '';
   return `<div class="agbanner agbanner-live">
       <div class="agtitle">⏳ ${by?`Report generation in progress, started by ${esc(by)}`:'Report generation with the AI model in progress'} — ${esc(since)}</div>${slow}
-      <div class="agdetail">For a large case, Intact analyses each phase and then makes a summary. This usually takes one or two minutes.</div>
-      <div class="agaction">The report updates automatically when it is ready. You can continue to work in other tabs or cases.${cid?`
+      <div class="agdetail">This usually takes one or two minutes.</div>
+      <div class="agaction">The report updates automatically when it is ready. You can continue to work.${cid?`
         <button class="ghost" style="margin-left:10px;font-size:12px;padding:2px 10px" onclick="regenReport('${esc(cid)}',true)"
-          title="If this attempt does not continue, start a new report. Intact ignores the answer of this attempt if it arrives later. The previous report stays until the new one is ready.">Force regenerate</button>`:''}</div>
+          title="If this attempt does not continue, start a new report. The previous report stays until the new one is ready.">Force regenerate</button>`:''}</div>
     </div>`;
 }
 
@@ -2408,7 +2408,7 @@ function pollReportGen(id){
 function regenReport(id, force){
   // Force (the "Generating…" banner, 2026-10-05): stop waiting for an attempt
   // that looks stuck and start over. The operator decides; nothing does it for them.
-  if(force && !confirm('Ignore the report generation in progress and start a new one?\n\nIntact ignores its answer if it arrives later. The previous report stays until the new one is ready. The new attempt uses AI tokens again.')) return;
+  if(force && !confirm('Ignore the report generation in progress and start a new one?\n\nThe previous report stays until the new one is ready. The new attempt uses AI tokens again.')) return;
   // No toast before the answer: the server first checks it can reach the AI
   // provider, and on an air-gapped appliance it writes the report offline
   // instead. Saying "sending case data to the model" up front was untrue there
@@ -2495,7 +2495,7 @@ function _refusionGuard(){
   if(b){ b.disabled=none; b.style.opacity=none?'.5':''; b.style.cursor=none?'not-allowed':''; }
   if(hint){ hint.style.display=none?'':'none';
     const labels=asList(curInfo&&curInfo.modules_catalog).filter(m=>asList(curInfo.modules_with_runs).includes(m.name)).map(m=>m.label);
-    hint.textContent=noMod?'The selected modules have none of this case\u2019s workflows, so there is nothing to fuse. Select '+labels.join(' or ')+' to run Refusion.':'Select at least one host to run Refusion.'; }
+    hint.textContent=noMod?'The selected modules have none of this case\u2019s workflows. Select '+labels.join(' or ')+' to run Refusion.':'Select at least one host to run Refusion.'; }
 }
 // The Presidio (NER) second pass only makes sense WITH masking on: it hides the
 // free-text names the deterministic masker misses. So its checkbox is enabled
@@ -2599,7 +2599,7 @@ async function _followRefusion(id,mark){
   return {ok:null};
 }
 async function _refusionOutlived(id,mark,what){
-  toast(what+' is still in progress on the server, but this page does not wait for the reply. See the progress in the Log. This page refreshes when it ends.', 9000);
+  toast(what+' is still in progress on the server. See the progress in the Log. This page refreshes when it ends.', 9000);
   const end=await _followRefusion(id,mark);
   toast(end.ok===true ? (end.warn ? what+' complete, with warnings: see the Log.' : what+' complete. Data, risk and timeline are up to date.')
       : end.ok===false ? what+' failed: '+(end.detail||'see the Log for details.').slice(0,200)
@@ -2732,7 +2732,7 @@ function _tlTitle(r){
 }
 function _tlLoggedAs(r){
   const m = /\(logged as ([^)]+)\)$/.exec(r.title || '');
-  return m ? `<span class="sg-hint" style="border-style:solid;color:var(--muted)" title="The log has these events under this computer name. It is usually an earlier name of the same host, or the name of the image that the host came from.">logged as ${esc(m[1])}</span>` : '';
+  return m ? `<span class="sg-hint" style="border-style:solid;color:var(--muted)" title="The computer name in the log. It is usually an earlier name of this host, or the name of its source image.">logged as ${esc(m[1])}</span>` : '';
 }
 
 function renderTimeline(id){
@@ -2770,7 +2770,7 @@ function tlBuild(){
   const hostOpts=`<option value="">all hosts</option>`+hosts.map(h=>`<option ${f.host===h?'selected':''}>${esc(h)}</option>`).join('');
   const sevOpts=['informational','low','medium','high','critical'].map(s=>`<option value="${s}" ${f.sev===s?'selected':''}>${s}+</option>`).join('');
   $('#tabc').innerHTML=`
-    <p style="color:var(--muted);margin:2px 0 6px">One timeline of all observed events. Set each entry to <b>True Positive</b> (real threat, keep) · <b>False Positive</b> (detection error) · <b>Known</b> (real, but IT authorized it) · <b>Pending</b>. False Positive &amp; Known entries do not count in findings/risk, but they stay here and you can change them back. A verdict applies only to the activity that exists when you set it. A new occurrence opens the entry again (⟳). Use the source <span class="arti">artifact</span> + time to ask the IT team. Then filter out the validated entries.</p>
+    <p style="color:var(--muted);margin:2px 0 6px">Set each entry to <b>True Positive</b> (real threat) · <b>False Positive</b> (detection error) · <b>Known</b> (real, but IT authorized it) · <b>Pending</b>. False Positive &amp; Known entries do not count in findings/risk, but they stay here and you can change them back. A new occurrence opens the entry again (⟳). To ask the IT team, use the source <span class="arti">artifact</span> + time.</p>
     <div class="tlbar">
       ${statusChips}
       <span style="width:1px;height:18px;background:var(--bd)"></span>
@@ -2891,7 +2891,7 @@ function _tlRowHtml(r, supp, seg){
       <code style="white-space:nowrap">${esc(r.ts||'—')}${_tlUntil(r)}</code>
       <div class="tlmeta" style="cursor:pointer" title="${esc(tip)}" onclick="${act}">
         <span>${r.is_new?'<span class="tlnew" title="New, or has new activity, after the last review of this group">NEW</span> ':''}<strong>${esc(r.host||'-')}</strong> ${r.phase?`<span style="color:var(--muted)">[${esc(r.phase)}]</span>`:''} ${esc(_tlTitle(r))} ${det}</span>
-        <span class="l2">${arts}${_tlLoggedAs(r)}${_tlPartsToggle(r)}${r.reopened?'<span class="sg-hint" style="border-color:#d29922;color:#e3b341" title="There is a new occurrence after your last verdict. Set a verdict for this event again.">⟳ open again: new activity after your verdict</span>':''}${r.manual?'<span class="sg-hint" style="border-style:solid">manual</span>':''}${(r.hits||1)>1?`<span class="sg-hint" style="border-style:solid;color:var(--muted)" title="Hits in this episode. The detection stays one row until it has no activity for 4 hours">${Number(r.hits).toLocaleString()} hits</span>`:''}${_tlDecision(r)}${r.evidence?`<span class="sg-hint" style="border-style:solid;cursor:pointer" title="Evidence attached to this event. Click to see it" onclick="event.stopPropagation();evShowFor('${esc(r.finding_id)}')">📎 ${r.evidence}</span>`:''}${r.notes?`<span style="color:var(--muted);font-size:11px">— ${esc(r.notes)}</span>`:''}</span>
+        <span class="l2">${arts}${_tlLoggedAs(r)}${_tlPartsToggle(r)}${r.reopened?'<span class="sg-hint" style="border-color:#d29922;color:#e3b341" title="There is a new occurrence after your last verdict. Set the verdict again.">⟳ open again: new activity after your verdict</span>':''}${r.manual?'<span class="sg-hint" style="border-style:solid">manual</span>':''}${(r.hits||1)>1?`<span class="sg-hint" style="border-style:solid;color:var(--muted)" title="Hits in this episode. The detection stays one row until it has no activity for 4 hours">${Number(r.hits).toLocaleString()} hits</span>`:''}${_tlDecision(r)}${r.evidence?`<span class="sg-hint" style="border-style:solid;cursor:pointer" title="Evidence attached to this event. Click to see it" onclick="event.stopPropagation();evShowFor('${esc(r.finding_id)}')">📎 ${r.evidence}</span>`:''}${r.notes?`<span style="color:var(--muted);font-size:11px">— ${esc(r.notes)}</span>`:''}</span>
       </div>
       ${_tlSevChip(r.severity, _tlParts(r))}
       <span class="seg">${seg}${r.verdict_by?`<span style="display:block;text-align:right">${whoAt(r.verdict_by, r.verdict_at, 'Verdict')}</span>`:''}</span>
@@ -3053,7 +3053,7 @@ function openFindingDetail(fid){
       ${f.summary?`<p style="font-size:13px;margin:6px 0">${esc(f.summary)}</p>`:''}
       ${(f.mitre&&f.mitre.length)?`<div style="font-size:11px;color:var(--muted)">MITRE: ${f.mitre.map(esc).join(', ')}</div>`:''}
       ${(f.sources&&f.sources.length)?`<div style="font-size:11px;color:var(--muted)">source: ${f.sources.map(esc).join(', ')}</div>`:''}
-      <div style="margin-top:10px"><label class="dlbtn" style="font-size:12px;cursor:pointer" title="Select a screenshot, e-mail or log, or paste a picture with Ctrl+V. Intact attaches it to this event and its host, and makes its name from the event. Before it attaches a pasted picture, Intact asks you to confirm">📎 Attach evidence<input type="file" multiple style="display:none" onchange="evAttachFiles('${esc(f.id||fid)}',this.files);this.value=''"/></label><span style="color:var(--muted);font-size:11px;margin-left:8px">or paste a picture (Ctrl+V)</span>
+      <div style="margin-top:10px"><label class="dlbtn" style="font-size:12px;cursor:pointer" title="Select a screenshot, e-mail or log. Intact attaches it to this event and its host, and makes its name from the event">📎 Attach evidence<input type="file" multiple style="display:none" onchange="evAttachFiles('${esc(f.id||fid)}',this.files);this.value=''"/></label><span style="color:var(--muted);font-size:11px;margin-left:8px">or paste a picture (Ctrl+V)</span>
       ${navigator.mediaDevices?.getDisplayMedia?`<button class="ghost" data-needs="write" onclick="Pilot.capture()" title="Select your Velociraptor tab and see a preview of one still image">Capture tab</button>`:''}${_evLinkPicker(f.id||fid)}<div id="ev-attach"></div></div>
       <h4 style="margin:14px 0 4px;text-transform:none">Occurrences${more}</h4>
       ${occHtml}`;
@@ -3309,7 +3309,7 @@ function renderRisk(info){
   else $('#tabc').innerHTML='<div class="md">Intact gets the risk data…</div>';
   _entFetch(id).then(d=>{
     if(!tabIsStill('risk'))return;
-    if(!(((window._riskData||{}).rows)||[]).length){ $('#tabc').innerHTML='<div class="empty">No fused data yet. Collect from hosts, or add data on the External data tab. Intact fuses the data when it arrives.</div>'; return; }
+    if(!(((window._riskData||{}).rows)||[]).length){ $('#tabc').innerHTML='<div class="empty">No fused data yet. Collect from hosts, or add data on the External data tab.</div>'; return; }
     _idRender(id);
   }).catch(e=>{ if(tabIsStill('risk')) $('#tabc').innerHTML='<div class="empty">Intact could not get the risk data: '+esc(e.message||e)+'</div>'; });
 }
@@ -3340,7 +3340,7 @@ function _idRender(id){
   if(d.stale && view==='people') h+=`<div class="agnote">${d.stale} workflow(s) not fused yet. To see new uploads, run <b>Refusion</b>.</div>`;
   if(view==='people'){
     const dm=d.sort==='decision';
-    h+=`<p class="ent-cap">${dm?'<b>Compromise likelihood</b> is the decision model’s estimate, from each person’s findings, that an attacker controls the account (Likely ≥ 70%, Unlikely ≤ 30%). It is a second opinion; your verdict decides. Sorted by your verdict, then likelihood, then A–Z.':'Sorted A–Z.'} Click a person to see accounts, hosts, findings and link suggestions.</p>`;
+    h+=`<p class="ent-cap">${dm?'<b>Compromise likelihood</b> is the decision model’s estimate that an attacker controls the account (Likely ≥ 70%, Unlikely ≤ 30%). Your verdict decides. Sorted by your verdict, then likelihood, then A–Z.':'Sorted A–Z.'} Click a person to see the details.</p>`;
     h+=`<div class="pgrid phead${dm?'':' nodm'}"><span>Person</span><span>Severity</span><span>Detections</span><span>Seen on</span>${dm?'<span title="The decision model’s estimate, from this person’s findings, that an attacker controls the account">Compromise likelihood (decision model)</span>':''}<span>Your verdict</span></div>`;
     h+=shown.map(it=>idCard(id,it,dm)).join('') || `<p style="color:var(--muted)">${total?'no match.':'No identities yet.'}</p>`;
   } else {
@@ -3379,7 +3379,7 @@ function _hostStatusTags(r){
   const st=HOST_STATUS_LABEL[(r&&r.host_status)||''];
   const col={compromised:'var(--crit)',isolated:'#d29922',reimaged:'#58a6ff',clean:'#3fb950'}[(r&&r.host_status)||''];
   return (st?` · <span style="color:${col}">${st}</span>`:'')
-    +((r&&r.vr_isolated)?` · <span style="color:#d29922" title="Velociraptor has this host in quarantine (its Quarantine label). Intact reads this from Velociraptor. Release the host there.">⛔ Quarantine (Velociraptor)</span>`:'');
+    +((r&&r.vr_isolated)?` · <span style="color:#d29922" title="Velociraptor has this host in quarantine (its Quarantine label). Release the host there.">⛔ Quarantine (Velociraptor)</span>`:'');
 }
 function _hostStatusSelect(r){
   const cur=HOST_STATUS_LABEL[(r&&r.host_status)||'']?r.host_status:'';
@@ -3399,7 +3399,7 @@ function hostSetStatus(assetId, status){
    }).catch(e=>toast('Not saved: '+e));
 }
 function _entHosts(rows, ppl, d){
-  if(!((d.rows||[]).length)) return '<div class="empty">No fused data yet. Collect from hosts, or add data on the External data tab. Intact fuses the data when it arrives.</div>';
+  if(!((d.rows||[]).length)) return '<div class="empty">No fused data yet. Collect from hosts, or add data on the External data tab.</div>';
   const dm=(window._idData||{}).sort==='decision', open=window._hostExpand||{}, all=d.rows||[];
   const sevc={critical:'var(--crit)',high:'var(--high)',medium:'var(--med)',low:'var(--low)'};
   const head=`<div class="hgrid phead"><span>#</span><span>Host</span><span>Severity</span><span title="0–100, relative to the other hosts in this case">Risk</span><span title="Distinct detections by severity">Detections</span><span>Lead finding</span><span>Identities</span></div>`;
@@ -3432,7 +3432,7 @@ function _entHosts(rows, ppl, d){
     return `<div class="prow${comp.length?' v-compromised':''}">${row}${bodyH}</div>`;
   }).join('');
   return `${d.is_stale?'<div class="agnote">There are new collections that are not in this ranking yet. To include them, run <b>Refusion</b>.</div>':''}
-    <p class="ent-cap">Hosts in order of risk. Start at the top. Severity is the host’s most severe detection. Risk gives the order of hosts with the same severity (each distinct detection counts one time; cross-host detections count more). A red edge: an identity that you marked compromised was active there. Click a host to see the reason for its rank and its identities.</p>
+    <p class="ent-cap">Start at the top. Severity is the host’s most severe detection. Risk gives the order of hosts with the same severity (cross-host detections count more). A red edge: an identity that you marked compromised was active there. Click a host to see the reason for its rank.</p>
     ${head}${body||'<p style="color:var(--muted)">no match.</p>'}`;
 }
 function idSearch(v){ if(tab==='risk') window._hostQuery=v; else window._idQuery=v; window._idFocus=true; _idRender(window._idCase); }
@@ -3450,8 +3450,8 @@ function idCard(cid,it,dm){
   const nAcc=(it.accounts||[]).filter(a=>!a.disabled).length;
   const so=it.seen_on||[];
   const row=`<div class="pgrid${dm?'':' nodm'}" onclick="idToggle('${jsa(it.key)}')">
-     <div class="pname" style="min-width:0"><span style="color:var(--muted);display:inline-block;width:14px">${open?'▾':'▸'}</span><b>${esc(it.name||it.key)}</b>${it.local?`<span title="A local account from this host’s own account database (SAM). It exists only on this host" style="font-size:10px;border:1px solid var(--bd);color:var(--muted);border-radius:8px;padding:0 6px;margin-left:6px">local</span>`:''}${it.account_kind?bdg(it.account_kind):''}${buckets}${confb}
-       <div class="psub" style="padding-left:14px">${nAcc} account${nAcc===1?'':'s'}${sugN?` · <span style="color:var(--acc)">${sugN} link suggestion${sugN===1?'':'s'}</span>`:''}${it.detections?'':it.other_detection_count?` · <span style="color:var(--med)" title="Detection rules matched these accounts' activity, but no finding includes these detections. Open the card to see them">${it.other_detection_count} detection${it.other_detection_count===1?'':'s'}, none part of a finding</span>`:it.activity!==false?' · <span title="Active (processes, logons, commands), but these accounts have no detections">no findings</span>':' · <span title="Only in account lists (e.g. the host’s SAM). The account exists, but the collected data shows no activity">no activity — only listed in account data</span>'}</div></div>
+     <div class="pname" style="min-width:0"><span style="color:var(--muted);display:inline-block;width:14px">${open?'▾':'▸'}</span><b>${esc(it.name||it.key)}</b>${it.local?`<span title="A local account (SAM). It exists only on this host" style="font-size:10px;border:1px solid var(--bd);color:var(--muted);border-radius:8px;padding:0 6px;margin-left:6px">local</span>`:''}${it.account_kind?bdg(it.account_kind):''}${buckets}${confb}
+       <div class="psub" style="padding-left:14px">${nAcc} account${nAcc===1?'':'s'}${sugN?` · <span style="color:var(--acc)">${sugN} link suggestion${sugN===1?'':'s'}</span>`:''}${it.detections?'':it.other_detection_count?` · <span style="color:var(--med)" title="Detection rules matched these accounts' activity, but no finding includes these detections. Open the card to see them">${it.other_detection_count} detection${it.other_detection_count===1?'':'s'}, none part of a finding</span>`:it.activity!==false?' · <span title="Active (processes, logons, commands), but these accounts have no detections">no findings</span>':' · <span title="Only in account lists (e.g. the host’s SAM). The collected data shows no activity">no activity — only listed in account data</span>'}</div></div>
      <div>${it.worst?`<span class="chip c-${esc(it.worst)}">${esc(it.worst)}</span>`:'<span class="pcell">—</span>'}</div>
      <div class="pcell">${it.detections?`<b style="color:var(--tx)">${it.detections}</b>`:'—'}</div>
      <div class="pcell" title="${esc(so.join(', '))}">${so.length?esc(so.slice(0,3).join(', '))+(so.length>3?` +${so.length-3}`:''):'—'}</div>
@@ -3466,7 +3466,7 @@ function idCard(cid,it,dm){
         ? `<button class="ghost" title="Include in this person again" style="border:none;color:var(--ok);padding:0 4px;font-size:12px" onclick="event.stopPropagation();idInclude('${jsa(cid)}','${jsa(a.id)}')">↺</button>`
         : xbtn(`idSplit('${jsa(cid)}','${jsa(a.id)}')`)}</div>`).join('') || '<span style="color:var(--muted)">—</span>';
   const sugg=(it.suggestions||[]).map(s=>`<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:4px 0">
-      <span style="font-size:12px">possibly also <b>${esc(s.other)}</b> <span style="color:var(--muted);font-size:11px">· ${esc(s.reason||'')} · ${(typeof s.score==='number'?Math.round(s.score*100)+'% name match':s.score)}${s.ambiguous?' · <span style="color:var(--med)">ambiguous</span>':''}${typeof s.decision_p==='number'?` · <span style="color:#79c0ff" title="The decision model's estimate that both accounts are the same person. This is only a hint: you select Merge or Dismiss.">${Math.round(s.decision_p*100)}% same (decision model${s.decision_by?' · from '+esc(s.decision_by):''})</span>`:''}</span></span>
+      <span style="font-size:12px">possibly also <b>${esc(s.other)}</b> <span style="color:var(--muted);font-size:11px">· ${esc(s.reason||'')} · ${(typeof s.score==='number'?Math.round(s.score*100)+'% name match':s.score)}${s.ambiguous?' · <span style="color:var(--med)">ambiguous</span>':''}${typeof s.decision_p==='number'?` · <span style="color:#79c0ff" title="The decision model's estimate that both accounts are the same person. You decide: Merge or Dismiss.">${Math.round(s.decision_p*100)}% same (decision model${s.decision_by?' · from '+esc(s.decision_by):''})</span>`:''}</span></span>
       <span style="white-space:nowrap"><button class="ghost" style="border-color:var(--ok)" onclick="idSug('${jsa(cid)}','${jsa(s.id)}','confirmed')">Merge</button> <button class="ghost" style="border-color:var(--med)" onclick="idSug('${jsa(cid)}','${jsa(s.id)}','declined')">Dismiss</button></span></div>`).join('');
   const mfrom=(it.merged_from||[]).map(m=>`<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:3px 0">
       <span style="font-size:11px;color:var(--muted)">${m.auto?'⚙ auto-merged':'✓ merged'}: <b style="color:var(--tx)">${esc((m.names||[]).join(' + '))}</b> · ${esc(m.reason||'')}</span>
@@ -3499,7 +3499,7 @@ function _idDecision(it){
   const p=it&&it.decision_compromise; if(typeof p!=='number') return '<span class="pcell" title="This person has no findings, so Intact did not ask the decision model">—</span>';
   const pct=Math.round(p*100), col=p>=0.7?'var(--crit)':p<=0.3?'var(--ok)':'var(--med)';
   const word=p>=0.7?'Likely':p<=0.3?'Unlikely':'Possible';
-  return `<span title="The decision model's estimate, from this person's findings, that an attacker controls this person's account: ${pct}%. This is a second opinion; your verdict decides." style="white-space:nowrap"><span class="meter" style="width:48px"><i style="width:${pct}%;background:${col}"></i></span><b style="color:${col};font-size:12px">${pct}%</b> <span style="color:${col};font-size:11px">· ${word}</span>${it.decision_by?` <span style="color:var(--muted);font-size:10px" title="From ${esc(it.decision_by)}, the model selected before. The current model replaces this value after its next pass.">· from ${esc(it.decision_by)}</span>`:''}</span>`;
+  return `<span title="The decision model's estimate that an attacker controls this person's account: ${pct}%. Your verdict decides." style="white-space:nowrap"><span class="meter" style="width:48px"><i style="width:${pct}%;background:${col}"></i></span><b style="color:${col};font-size:12px">${pct}%</b> <span style="color:${col};font-size:11px">· ${word}</span>${it.decision_by?` <span style="color:var(--muted);font-size:10px" title="From ${esc(it.decision_by)}, the model selected before. The current model replaces this value after its next pass.">· from ${esc(it.decision_by)}</span>`:''}</span>`;
 }
 function idVerdict(cid,key,verdict){
   const it=(((window._idData||{}).identities)||[]).find(x=>x.key===key); if(!it) return;
@@ -3633,7 +3633,7 @@ function renderChat(id){
     <div class="chat"><div class="msgs" id="msgs"></div><div id="chatasking" class="chatasking"></div>
     <div id="caseQuestions"></div><div id="pilotExport" role="status"></div>
     <div id="draftFiles" data-needs="write"></div>
-    <div class="chatbar" data-needs="write"><button class="ghost" id="attachbtn" title="Attach files: collections, log exports, notes, e-mails, screenshots. Intact puts each file in the correct place. You can also drop them here or paste them with Ctrl+V." onclick="document.getElementById('chatfiles').click()">📎</button><input type="file" id="chatfiles" multiple style="display:none" onchange="chatSendFiles('${id}',this.files)"><div class="qwrap"><input id="q" dir="auto" autocomplete="off" placeholder="ask anything about this case — risk, attack path, a host/account/IP, what to do next…"/><div id="qghost" aria-hidden="true"></div></div>
+    <div class="chatbar" data-needs="write"><button class="ghost" id="attachbtn" title="Attach files: collections, log exports, notes, e-mails, screenshots. You can also drop them here or paste them with Ctrl+V." onclick="document.getElementById('chatfiles').click()">📎</button><input type="file" id="chatfiles" multiple style="display:none" onchange="chatSendFiles('${id}',this.files)"><div class="qwrap"><input id="q" dir="auto" autocomplete="off" placeholder="ask anything about this case — risk, attack path, a host/account/IP, what to do next…"/><div id="qghost" aria-hidden="true"></div></div>
     <button id="askbtn" onclick="ask('${id}')">Send</button>
 
     ${SHOW_INVESTIGATE ? `<button id="invbtn" class="ghost" onclick="investigateAsk('${id}')" title="Agentic search: the model reads the RAW evidence and gives evidence for each statement (slower: some model calls)">🔬 Investigate</button>` : ''}</div></div></div>`;
@@ -3779,7 +3779,7 @@ function _deepFollow(id, rid){
   let polls=0;                     // counted, not timed: no duration from the viewer's clock
   _deepPoll=setInterval(()=>{
     // The server always ends a run (done / failed); this is for a backend restart mid-run.
-    if(++polls>720){ _deepEnd(id,'⚠️ No answer after approximately 30 minutes. It is possible that the investigation stopped (for example, after a backend restart). Ask again.'); return; }
+    if(++polls>720){ _deepEnd(id,'⚠️ No answer after approximately 30 minutes. It is possible that the investigation stopped. Ask again.'); return; }
     api('/api/cases/'+id+'/deep/'+encodeURIComponent(rid)).then(p=>{
       if(_chatCase===id){ const i=chatHist.findIndex(m=>m.pending);
         if(i>=0){ chatHist[i].content=_deepProgressMd(p); drawMsgs(true); } }
@@ -3841,8 +3841,8 @@ function drawMsgs(keepScroll){const m=$('#msgs'); if(!m)return;
     return `<div class="msg ${x.role==='user'?'u':'a md'}" dir="auto">${who}${x.role==='user'?escape(x.content).replace(/^📎 (.+)$/gm,'<span style="display:inline-block;padding:2px 8px;margin:2px 0;border:1px solid rgba(255,255,255,.25);border-radius:6px">📎 $1</span>'):mdToHtml(x.content)}${links?`<div style="margin-top:6px">${links}</div>`:''}</div>`
       + (x.role==='user'?'':_actCards(x.actions));}).join('');
   if(!chatHist.length) m.innerHTML=`<div class="caseWelcome"><strong>Tell me what happened.</strong>
-    <p>Describe the case in your own words. Tell me what you saw, when it started, who or what is possibly involved, and what you did.</p>
-    <p>Include all that you know. You can attach files or paste screenshots here. If more detail is necessary, I will ask for it.</p></div>`;
+    <p>Tell me in your own words what you saw, when it started, who or what is possibly involved, and what you did.</p>
+    <p>You can attach files or paste screenshots here. If more detail is necessary, I will ask for it.</p></div>`;
   m.scrollTop=(keepScroll && !atEnd) ? top : m.scrollHeight;}
 
 // --- Case actions (services/fusion/actions.py) ---------------------------------
@@ -3906,7 +3906,7 @@ function actDecide(aid, decision){
   return _actPost(aid,'decide',{decision}).then(a=>{
     if(!a) return;
     toast(decision==='apply'
-      ? (a.kind==='collect'||a.kind==='hunt'||/^run_/.test(a.action)?'Started. When the results arrive, Intact attaches them to this case and analyses the case again.'
+      ? (a.kind==='collect'||a.kind==='hunt'||/^run_/.test(a.action)?'Started. When the results arrive, Intact adds them to this case.'
                                :'Applied. Intact analyses the case again with this change. To go back, click Undo.')
       : 'Rejected. Nothing changed.');
   }).catch(e=>{ toast('Not applied: '+e.message); loadActs(_chatCase); });

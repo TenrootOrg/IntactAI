@@ -58,7 +58,7 @@
     <form id="changeForm" style="display:none;background:#111827;border:1px solid #1f2937;border-radius:10px;padding:20px">
       <div id="mustChange" style="margin-bottom:14px;padding:10px 12px;border-radius:6px;background:#3b1d1d;
                   border:1px solid #7f1d1d;font-size:13px;line-height:1.5">
-        You signed in with a one-time password or a publicly known password. To continue, set your own password.
+        Your password is a one-time or publicly known password. To continue, set your own password.
       </div>
       <label for="current" style="display:block;font-size:12px;color:#9ca3af;margin-bottom:6px">Current password (or the one-time password)</label>
       <input id="current" type="password" autocomplete="current-password"
@@ -115,8 +115,8 @@
       </div>
       <div id="setupStep">
         <p style="color:#d1d5db;margin-bottom:12px">Scan this code with an authenticator app. Then type the 6-digit
-          code that the app shows. You can use any authenticator app, also without internet: Google Authenticator,
-          Microsoft Authenticator, FreeOTP, Aegis. You can also use a hardware key or a desktop TOTP tool.</p>
+          code that the app shows. You can use any authenticator app, also without internet,
+          for example Google Authenticator. You can also use a hardware key or a desktop TOTP tool.</p>
         <div id="qr" style="display:flex;justify-content:center;margin-bottom:12px"></div>
         <div style="color:#9ca3af">Account: <span id="mfaAccount" style="color:#d1d5db"></span></div>
         <div style="color:#9ca3af;margin-top:8px">If you cannot scan the code, type this key in the app (time-based):</div>
@@ -144,8 +144,8 @@
       <!-- Shown once, right after confirm: the backend keeps only hashes. -->
       <div id="codesStep" style="display:none">
         <strong style="color:#d1d5db">Two-step login is on. Save your recovery codes.</strong>
-        <p style="color:#9ca3af;margin:6px 0 10px">If you lose your authenticator app, sign in with a recovery code. You can use each
-          code one time. Intact shows the codes only now.</p>
+        <p style="color:#9ca3af;margin:6px 0 10px">If you lose your authenticator app, sign in with a recovery code. Each
+          code works one time. Intact shows the codes only now.</p>
         <pre id="recoveryCodes" style="padding:10px 12px;border-radius:6px;background:#0d1117;border:1px solid #374151;
              color:#93c5fd;font-size:14px;line-height:1.7;white-space:pre-wrap"></pre>
         <div style="display:flex;gap:8px;margin-top:10px">
@@ -170,10 +170,10 @@
     <div style="margin-top:18px;padding:12px 14px;border-radius:8px;background:#111827;
                 border:1px solid #1f2937;font-size:12px;color:#9ca3af;line-height:1.6">
       <strong style="color:#d1d5db">If you forgot your password, or if you are locked out</strong><br>
-      Tell an Admin to reset your password. You get a one-time password, and then you set a new password.
+      Tell an Admin to reset your password. You get a one-time password.
       For the Super-admin: on the Intact server, run <code style="color:#93c5fd">sudo scripts/reset-login.sh</code>
-      (in the Intact.AI directory). The script shows a one-time setup token. Reload this page and enter the
-      token to set a new Super-admin username and password. Other users do not change. A restart is not necessary.
+      in the Intact.AI directory. Then reload this page and enter the one-time setup token that the script shows.
+      You can then set a new Super-admin username and password. Other users do not change.
     </div>
 
   </div>
@@ -268,10 +268,10 @@
   // /velociraptor/ and uploads, or the frontend's fetch interceptor) or from
   // /api/auth/status when the cookie is still present but stale.
   var REASONS = {
-    expired: 'Your session expired, and Intact signed you out. Sign in again to continue.',
+    expired: 'Your session expired. Sign in again to continue.',
     credentials_changed: 'The password changed, and Intact signed out all sessions.',
-    upgraded: 'The upgrade of Intact is completed. All users must sign in again. Use the same username and password as before.',
-    disabled: 'Your account is disabled, and Intact signed you out. If you need access again, speak to an Admin.',
+    upgraded: 'The upgrade of Intact is completed. Sign in again with the same username and password.',
+    disabled: 'Your account is disabled. If you need access again, speak to an Admin.',
     logged_out: 'You are signed out.',
     // The session ended elsewhere (another tab signed out): js/active-case.js
     // sends it instead of "none" when the page had been signed in (QA A-166).
@@ -342,7 +342,7 @@
     // Own keys only: ?reason=constructor showed "function Object() { [native code] }" (QA A-015).
     if (Object.prototype.hasOwnProperty.call(REASONS, reason) && REASONS[reason]) show(notice, REASONS[reason]);
     // Without this the setup page bounced here and the expiry was never said.
-    if (s.setup_token_expired) show(notice, 'A login reset started, but its setup token expired. On the Intact server, run <code>sudo scripts/reset-login.sh</code> again.');
+    if (s.setup_token_expired) show(notice, 'The setup token of the login reset expired. On the Intact server, run <code>sudo scripts/reset-login.sh</code> again.');
     if (s.locked) renderLock(s.lock_remaining_seconds);
   }
   // Signed in: the dashboard, unless something must be done first. A full
@@ -354,7 +354,7 @@
 
   status().then(function (s) { route(s, false); })
     .catch(function () {
-      show(notice, 'The browser could not connect to Intact. It is possible that Intact is not fully started. Reload the page in a moment.');
+      show(notice, 'The browser could not connect to Intact. Reload the page in a moment.');
     });
 
   var clockBox = document.getElementById('clockWarn');
@@ -522,7 +522,7 @@
   });
   document.getElementById('downloadCodes').addEventListener('click', function () {
     var text = 'Intact.AI recovery codes for ' + account + '\nCreated ' + new Date().toLocaleString() +
-               '\nYou can use each code one time to sign in, instead of a code from the app.\n\n' + codes.join('\n') + '\n';
+               '\nEach code works one time, instead of a code from the app.\n\n' + codes.join('\n') + '\n';
     var a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     a.download = 'intact-recovery-codes.txt';

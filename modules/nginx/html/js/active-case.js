@@ -230,7 +230,7 @@
           // Couldn't resolve Default (or already there) — surface the message.
           _showWorkspaceBlocked(d.error ||
             'This action is for an investigation case, not for System. ' +
-            'First select or create an investigation case.');
+            'First select or create a case.');
           return resp;
         });
       }).catch(function () { return resp; });   // non-JSON 409 — pass through
@@ -251,7 +251,7 @@
       if (!def || get() !== def) return;
       _defaultWarnedAt = Date.now();
       window.dispatchEvent(new CustomEvent('show-toast', { detail: { type: 'warning', title: 'Filed in the Default case',
-        message: 'Intact put this workflow in the Default case. To use an investigation case, first select it in the top bar.' } }));
+        message: 'To use an investigation case, first select it in the top bar.' } }));
     }).catch(function () {});
   }
 
@@ -323,7 +323,7 @@
         // No Default to fall back to — block with the alert rather than run it in System.
         _showWorkspaceBlocked(msg ||
           'This action is for an investigation case, not for System. ' +
-          'First select or create an investigation case.');
+          'First select or create a case.');
         return true;
       }
     } catch (e) { /* on any error, don't block — fall through to the backend 409 */ }
@@ -378,7 +378,7 @@
          <option value="__new__" data-needs="write">+ New case…</option></select>
        ${opts.manageLink === false ? '' :
         '<a href="/cases.html" title="Manage cases" style="font-size:12px">Manage</a>'}
-       <span class="ac-org" style="font-size:12px;color:var(--muted,#8b949e)" title="The Velociraptor org of the case. All work of this case in Velociraptor runs there. To change it, edit the case.">Org <b style="color:inherit;font-weight:600">${escapeHtml((cases.find(c => c.case_id === id) || {}).velo_org || 'root')}</b></span>`;
+       <span class="ac-org" style="font-size:12px;color:var(--muted,#8b949e)" title="All work of this case in Velociraptor runs in this org. To change it, edit the case.">Org <b style="color:inherit;font-weight:600">${escapeHtml((cases.find(c => c.case_id === id) || {}).velo_org || 'root')}</b></span>`;
     if (window.VeloOrg) window.VeloOrg.nameOf((cases.find(c => c.case_id === id) || {}).velo_org)
       .then(n => { const b = el.querySelector('.ac-org b'); if (b) b.textContent = n; });
     const sel = el.querySelector('.ac-select');
@@ -536,7 +536,7 @@
     if (!el) return;
     el.dataset.mounted = '1';
     const name = await nameOf(get());
-    const hint = el.dataset.hint || 'Machines, hunts, collections and imports here use this org.';
+    const hint = el.dataset.hint || 'All work here uses this org.';
     const text = `Velociraptor org: <b>${esc(name)}</b> &mdash; the org of the active case. ${esc(hint)} To change the org, edit the case.`;
     el.innerHTML = el.dataset.style === 'case'            // Case Analysis (cases.html) styling
       ? `<div class="cfghint">${text}</div>`

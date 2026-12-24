@@ -76,7 +76,7 @@ const Pilot = (()=>{
           hint.append(check,` Send a copy of this image and message to ${_modelName(vision)} for visual analysis (the model must be able to read images). This shares all visible details with the model.`);
         }else{
           hint.textContent=curInfo.masking?.enabled?'The image stays local. Text masking cannot hide data in pictures.':
-            'The image stays local. For a visual review, these are necessary: one PNG, JPEG or WebP, a configured AI model, and masking off (masking does not work on pictures).';
+            'The image stays local. A visual review must have one PNG, JPEG or WebP, a configured AI model, and masking off (masking does not work on pictures).';
         }
         box.append(hint);
       }
@@ -122,7 +122,7 @@ const Pilot = (()=>{
       }
       for(const item of big){
         try{
-          if(here(id)) toast('Upload of '+item.file.name+' in parts is in progress. Keep this page open until the upload is completed.',5000);
+          if(here(id)) toast('Upload of '+item.file.name+' in parts is in progress. Keep this page open until it is completed.',5000);
           const uid=await chunked(item);
           const fd=new FormData();
           fd.append('upload_id',uid); fd.append('file_name',item.file.name);
@@ -267,7 +267,7 @@ const Pilot = (()=>{
         }catch(err){slot.textContent='Evidence is not available: '+err.message;}
       }
       box.innerHTML=`<div class="row"><b>Questions for the organisation</b>
-        <p>With an AI model, Intact reviews the full case and asks who did or approved specific activity. Large cases take several minutes and several AI requests. Intact saves the answers as notes. Without a model, Intact makes the questions from the Timeline, and Yes / No answers update it.</p>
+        <p>With an AI model, Intact reviews the full case and asks who did or approved specific activity. Large cases take several minutes and several AI requests. Without a model, the questions come from the Timeline, and Yes / No answers update it.</p>
         <button id="pilotAnswer" data-needs="write">Generate & answer here</button>
         <details><summary>Share or import</summary>
         <button class="ghost" id="pilotImport" data-needs="write">Import answers</button>

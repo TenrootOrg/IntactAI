@@ -398,7 +398,7 @@ document.addEventListener('alpine:init', () => {
         // Generated offline collectors only (C-038): the server removes the
         // ZIP and the run, and refuses one that is still being generated.
         async deleteCollector(runId) {
-            if (!confirm('Delete this offline collector? Intact deletes its file from the Intact server and removes the workflow from this list. Downloaded copies continue to operate.')) return;
+            if (!confirm('Delete this offline collector? Intact deletes its file and removes the workflow from this list. Downloaded copies continue to operate.')) return;
             try {
                 const response = await fetch(`/api/dashboard/automation/${runId}`, { method: 'DELETE' });
                 if (!response.ok) {

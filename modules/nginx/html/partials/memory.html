@@ -17,7 +17,7 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-yellow-200">VolWeb is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">The VolWeb backend container does not run. Until you start it, Volatility 3 plugins and YARA scans fail. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_volweb_backend</code>.</p>
+                        <p class="text-sm text-yellow-100/80 mt-1">Volatility 3 plugins and YARA scans fail until the VolWeb backend container runs. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_volweb_backend</code>.</p>
                     </div>
                 </div>
                 <div x-show="$store.services.statuses['velociraptor'] === 'stopped'"
@@ -27,7 +27,7 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-yellow-200">Velociraptor is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">Memory acquisition from a machine uses the <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">Windows.Memory.Acquisition</code> Velociraptor artifact. If the Velociraptor server does not run, you can still upload a memory image and analyze it. To start Velociraptor, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code>.</p>
+                        <p class="text-sm text-yellow-100/80 mt-1">Memory acquisition from a machine uses the <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">Windows.Memory.Acquisition</code> artifact, so Velociraptor must run. You can still upload a memory image. To start Velociraptor, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code>.</p>
                     </div>
                 </div>
                 <!-- Velociraptor not installed at all: same upload-path
@@ -43,17 +43,17 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-red-200">Velociraptor is not installed</p>
-                        <p class="text-sm mt-1 text-red-100/80">Memory acquisition from a machine uses the <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">Windows.Memory.Acquisition</code> Velociraptor artifact. It is not available on this Intact server. You can still upload a memory image. To use acquisition, install Velociraptor in <span style="color:#ffffff; font-weight:600;">Settings → General → Online Upgrade</span>.</p>
+                        <p class="text-sm mt-1 text-red-100/80">Memory acquisition from a machine uses the <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">Windows.Memory.Acquisition</code> artifact, so Velociraptor must be installed. You can still upload a memory image. To install Velociraptor, use <span style="color:#ffffff; font-weight:600;">Settings → General → Online Upgrade</span>.</p>
                     </div>
                 </div>
 
                 <div class="max-w-3xl">
                     <p class="text-gray-400 mb-6 text-sm">
-                        Acquire Windows physical memory with Velociraptor. Run Volatility 3 plugins
+                        Acquire Windows memory with Velociraptor, run Volatility 3 plugins
                         and YARA scans in
                         <a href="https://github.com/forensicxlab/VolWeb" target="_blank" rel="noreferrer"
                            class="text-blue-300 hover:text-blue-300 underline">VolWeb</a>,
-                        and extract the findings. Intact adds the findings to the case for analysis.
+                        and add the findings to the case.
                     </p>
 
                     <!-- Four ways to get memory into the case. They were stacked
@@ -137,7 +137,7 @@
                                     <input type="number" min="1" max="100" step="1" x-model.number="$store.memory.cpuLimit" :placeholder="'default ' + $store.memory.blueprintCpu()"
                                            class="w-full bg-gray-800 border border-gray-600 rounded px-2 py-1 text-white text-xs focus:border-blue-500 focus:outline-none"></label>
                             </div>
-                            <p class="text-[10px] text-gray-500 mt-1">An empty field uses the default that it shows. If the YARA timeout is empty, it increases with the image size (about 400 s for each GB).</p>
+                            <p class="text-[10px] text-gray-500 mt-1">An empty field uses the default that it shows. An empty YARA timeout increases with the image size (about 400 s for each GB).</p>
                             <div class="mt-1 text-right">
                                 <button type="button" @click="$store.memory.acquireTimeoutS = null; $store.memory.pluginTimeoutS = null; $store.memory.yarascanTimeoutS = null; $store.memory.cpuLimit = null"
                                         class="text-[11px] text-blue-400 hover:text-blue-300">Reset to blueprint defaults</button>
@@ -155,7 +155,7 @@
                                        class="w-4 h-4 rounded border-gray-600 bg-gray-900 text-blue-600 focus:ring-blue-500">
                                 <div>
                                     <div class="text-sm font-medium text-gray-300">Include YARA</div>
-                                    <div class="text-xs text-gray-500">Run yarascan in parallel with the plugins. It adds signature detection to the behavior data from the plugins.</div>
+                                    <div class="text-xs text-gray-500">Run yarascan in parallel with the plugins, for signature detection.</div>
                                 </div>
                             </label>
                         </div>
@@ -174,8 +174,8 @@
                              lie. Say so instead. -->
                         <div x-show="memoryTab === 'reuse'" class="mt-4 pt-4 border-t border-gray-700">
                             <div class="text-xs text-gray-500">
-                                The image that you select stays on the Intact server after this workflow. A new analysis
-                                does not delete it.
+                                The image that you select stays on the Intact server
+                                after the analysis.
                             </div>
                         </div>
 
@@ -188,8 +188,8 @@
                                     <div class="text-xs text-gray-500">
                                         The <code class="text-blue-300">.raw</code> file stays on the Intact server in
                                         <code class="text-blue-300">/data/memory_dumps</code>. You can analyze it again
-                                        without a new acquisition (~9&nbsp;GB for each machine). Intact keeps only this copy.
-                                        It always deletes the copy in Velociraptor, so the image is not stored twice.
+                                        without a new acquisition (~9&nbsp;GB for each machine).
+                                        Intact always deletes the copy in Velociraptor.
                                         To delete the image later, use Settings → General → System Purge.
                                     </div>
                                 </div>
@@ -246,9 +246,9 @@
                             <div>
                                 <label class="block text-sm font-medium text-gray-300">Kept memory images</label>
                                 <p class="text-xs text-gray-500 mt-1">
-                                    All kept images are in one folder (raw_memory). The file name shows the date of arrival. If you
-                                    upload the same image twice, Intact keeps one copy. A new analysis does not use a machine or
-                                    a new acquisition, and Intact keeps the image after it.
+                                    The file name shows the date of arrival. If you upload the same image twice,
+                                    Intact keeps one copy. A new analysis does not use the machine,
+                                    and Intact keeps the image after it.
                                 </p>
                             </div>
                             <button type="button" @click="$store.memory.loadDumps()"
@@ -260,8 +260,8 @@
                             <p x-show="$store.memory.dumpsLoading" class="text-sm text-gray-500">Search in progress…</p>
                             <p x-show="!$store.memory.dumpsLoading && $store.memory.dumps.length === 0"
                                class="text-sm text-gray-500">
-                                No kept images. Before you start a workflow, select <span class="text-gray-400">Keep the memory image after analysis</span>
-                                on the &quot;Acquire from machine&quot; or &quot;Upload an image&quot; tab. The image is then in this list.
+                                No kept images. To keep an image, select <span class="text-gray-400">Keep the memory image after analysis</span>
+                                on the &quot;Acquire from machine&quot; or &quot;Upload an image&quot; tab before you start.
                             </p>
                             <template x-for="d in $store.memory.dumps" :key="d.name">
                                 <label class="flex items-start gap-3 cursor-pointer p-2 rounded hover:bg-gray-800"
@@ -301,7 +301,7 @@
                             <label class="block text-sm font-medium text-gray-300">Symbol tables (air-gapped analysis)</label>
                             <p class="text-xs text-gray-400 mt-1">
                                 Volatility uses the symbol table of the exact Windows build of the image. If the Intact server is
-                                air-gapped, it cannot download the table. Upload it here.
+                                air-gapped, upload the table here.
                             </p>
                             <p class="text-xs text-gray-300 mt-3">
                                 <b>Full Windows pack:</b> on a computer with internet, download
@@ -309,8 +309,8 @@
                                 (840 MB, Volatility Foundation). Then upload the <code>.zip</code> file. Do not extract it.
                             </p>
                             <p class="text-[11px] text-gray-500 mt-2">
-                                The last update of this pack was in October 2019. It includes Windows builds up to that date. For a newer
-                                build, its own table is necessary. Upload its <code>.pdb</code> file from Microsoft or a <code>.json.xz</code> file.
+                                This pack includes Windows builds up to October 2019. For a newer
+                                build, upload its <code>.pdb</code> file from Microsoft or a <code>.json.xz</code> file.
                             </p>
                         </div>
 
@@ -368,7 +368,7 @@
                             <code class="text-blue-300">.bin</code>, <code class="text-blue-300">.mem</code>,
                             <code class="text-blue-300">.dmp</code>), a ZIP from Velociraptor
                             <em>Prepare Download</em> or an offline collector ZIP. Intact finds the
-                            <code class="text-blue-300">PhysicalMemory</code> file in the ZIP automatically.
+                            <code class="text-blue-300">PhysicalMemory</code> file in the ZIP.
                         </p>
                         <div class="flex items-center gap-3 bg-gray-900 border border-dashed border-gray-600 rounded px-4 py-4">
                             <input type="file"
@@ -380,13 +380,13 @@
                         </div>
 
                         <p class="text-xs text-gray-500 mt-3">
-                            Intact reads the machine name from the image, so you do not enter it. The findings go with the
+                            Intact reads the machine name from the image. The findings go with the
                             other evidence of that machine in the case.
                         </p>
                         <p class="text-xs text-gray-500 mt-2">
-                            Keep this page open until the upload is completed. If the connection stops, upload the file again. The workflow opens in
-                            <span class="text-gray-400">Workflows</span> before the upload starts. The progress, the logs
-                            and the errors are there.
+                            Keep this page open until the upload is completed. If the connection stops, upload the file again.
+                            <span class="text-gray-400">Workflows</span> opens automatically and shows the progress, the logs
+                            and the errors.
                         </p>
 
                         <div class="pt-4 mt-4 border-t border-gray-700">
@@ -405,9 +405,9 @@ Upload &amp; Analyze
                          image is reclaimed. -->
                     <div x-show="memoryTab === 'adopt'" class="bg-gray-800 rounded-lg p-6 border border-gray-700 mb-4">
                         <p class="text-xs text-gray-500 mb-3">
-                            Copy the findings of a memory workflow to this case: the Volatility plugin rows and the YARA hits
-                            for the analysis. Intact does not run the workflow again. The memory image and the VolWeb
-                            evidence stay with the original workflow. This case gets only a copy of the findings.
+                            Copy the findings of a memory workflow to this case: the Volatility plugin rows and the YARA hits.
+                            Intact does not run the workflow again. The memory image and the VolWeb
+                            evidence stay with the original workflow.
                         </p>
                         <label class="block text-sm font-medium text-gray-300 mb-2">Workflow ID</label>
                         <input type="text" x-model="$store.memory.adoptId"

@@ -19,7 +19,7 @@
       <p style="margin-top:8px;font-size:13px;color:#9ca3af;line-height:1.5">
         The Super-admin controls Intact and adds the other users in
         Settings → Users. If Intact already has users, this page resets only the
-        Super-admin. All other accounts stay as they are.
+        Super-admin.
       </p>
     </div>
 
@@ -30,8 +30,8 @@
          box (QA). Say where it comes from, or the operator is stuck here. -->
     <div style="margin-bottom:16px;padding:12px 14px;border-radius:8px;background:#3a2d12;
                 border:1px solid #92400e;font-size:12px;color:#fcd34d;line-height:1.6">
-      For the setup, a one-time <strong>setup token</strong> is necessary. The installer showed it at the end of
-      the installation. If you do not have it, get a new token. On the Intact server, run
+      Enter the one-time <strong>setup token</strong> that the installer showed at the end of
+      the installation. For a new token, run this command on the Intact server:
       <code style="color:#fde68a">sudo scripts/reset-login.sh</code>.
     </div>
 
@@ -73,9 +73,9 @@
     <div style="margin-top:18px;padding:12px 14px;border-radius:8px;background:#111827;
                 border:1px solid #1f2937;font-size:12px;color:#9ca3af;line-height:1.6">
       <strong style="color:#d1d5db">Keep this password in a safe location.</strong><br>
-      Intact saves only a hash of it, and nobody can recover it. If you lose it, run
+      Nobody can recover it. If you lose it, run
       <code style="color:#93c5fd">sudo scripts/reset-login.sh</code> on the Intact server
-      to get this page again, with a new setup token.
+      to get this page again with a new setup token.
     </div>
 
   </div>
@@ -107,7 +107,7 @@
     })
     .catch(function () {
       form.style.display = 'none';
-      show(notice, 'The browser could not connect to Intact. It is possible that Intact is not fully started. Reload the page in a moment.');
+      show(notice, 'The browser could not connect to Intact. Reload the page in a moment.');
     });
 
   form.addEventListener('submit', function (ev) {

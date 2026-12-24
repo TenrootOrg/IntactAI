@@ -107,7 +107,7 @@
                              // backend would reject; surface that here so the
                              // operator doesn't burn a click + redirect.
                              if (this.azureScopeMode === 'targeted' && targetUsers.length === 0 && targetIps.length === 0) {
-                                 alert('For a targeted hunt, at least one user or IP is necessary.\n\nFill in Target Users or Target IPs, or select Tenant-wide hunt.');
+                                 alert('For a targeted hunt, fill in Target Users or Target IPs. Or select Tenant-wide hunt.');
                                  this.azureRunning = false;
                                  return;
                              }
@@ -200,7 +200,7 @@
                  x-init="TabReset.arm($data, 'cloud-azure', { keep: ['azureBlueprints', 'azureStatus', 'azureRunning', 'customRules', 'customRulesUploading'] }); checkAzureStatus(); loadCustomRules()">
 
                 <h2 class="text-3xl font-bold text-white mb-2">Microsoft 365 Security Automation</h2>
-                <p class="text-gray-400 mb-6">Collect Microsoft 365 logs and run SIGMA detection rules. Intact adds the findings to the case for analysis.</p>
+                <p class="text-gray-400 mb-6">Collect Microsoft 365 logs, run SIGMA detection rules, and add the findings to the case.</p>
 
                 <!-- Status Banner -->
                 <div x-show="azureStatus" class="mb-6 p-3 rounded-lg"
@@ -227,8 +227,8 @@
                     </button>
                     <div x-show="customRulesOpen" x-transition class="p-4 pt-0 border-t border-gray-700">
                         <p class="text-sm text-gray-400 mb-3">
-                            Add your own SIGMA detection rules for Azure/M365 (YAML). Intact runs them together with
-                            the supplied rule pack. An update of the rule pack does not overwrite them.
+                            Add your own SIGMA detection rules for Azure/M365 (YAML). Intact runs them with
+                            the supplied rule pack. An update of the pack does not overwrite them.
                         </p>
                         <label class="inline-flex items-center gap-2 mb-4 px-3 py-2 bg-gray-900 border border-gray-600 rounded-lg cursor-pointer hover:border-blue-500 transition-colors">
                             <span class="text-sm text-white" x-text="customRulesUploading ? 'Upload in progress…' : 'Upload rule (.yml/.yaml)'"></span>
@@ -315,7 +315,7 @@
                             </div>
                             <template x-if="azureScopeMode === 'tenant_wide'">
                                 <div class="text-xs text-yellow-400 leading-relaxed">
-                                    ⚠️ On a busy tenant, a tenant-wide hunt can take 15-30 min and give 10x more events to analyze. Use it only for periodic baselines, or when you do not know the identity of the attacker.
+                                    ⚠️ On a busy tenant, this hunt can take 15-30 min and give 10x more events. Use it only for periodic baselines, or when you do not know the user or IP of the attacker.
                                 </div>
                             </template>
                         </div>
@@ -354,12 +354,12 @@
                             </select>
                             <template x-if="azureUalMode === 'light'">
                                 <div class="text-xs text-gray-400 leading-relaxed">
-                                    Collects only authentication (AzureActiveDirectory*), persistence (ExchangeAdmin, ApplicationAudit) and threat-intel record types. Does not collect PowerBI / Yammer / Sway / Stream / MicrosoftFlow records. Usually the dataset is 5-10× smaller and the collection is faster.
+                                    Collects only authentication (AzureActiveDirectory*), persistence (ExchangeAdmin, ApplicationAudit) and threat-intel records, not PowerBI / Yammer / Sway / Stream / MicrosoftFlow. The dataset is usually 5-10× smaller, and the collection is faster.
                                 </div>
                             </template>
                             <template x-if="azureUalMode === 'full'">
                                 <div class="text-xs text-yellow-400 leading-relaxed">
-                                    ⚠️ Full mode collects all record types. On a tenant with 1,000+ active users, this can take 30-60+ minutes and give many low-signal events to analyze.
+                                    ⚠️ Collects all record types. On a tenant with 1,000+ active users, this can take 30-60+ minutes and give many low-signal events.
                                 </div>
                             </template>
                         </div>
@@ -405,8 +405,8 @@
                         <!-- Static notice: upload ingests the logs into a run;
                              analysis happens at the case level. -->
                         <div class="bg-blue-900/30 border border-blue-700/50 rounded-lg px-4 py-3 text-sm text-blue-200">
-                            <span class="font-semibold">After the upload, Intact reads the logs and runs SIGMA detection.</span>
-                            Intact adds the findings to the case for analysis. See the progress in the
+                            <span class="font-semibold">After the upload, Intact runs SIGMA detection.</span>
+                            It adds the findings to the case. See the progress in the
                             <span class="text-blue-100 font-medium">Workflows</span> tab.
                         </div>
 

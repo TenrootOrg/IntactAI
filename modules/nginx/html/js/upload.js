@@ -79,8 +79,8 @@ class TusUploader {
         // BEFORE wasting time uploading a (possibly large) collection ZIP.
         if (this.systemGuard && window.ActiveCase && window.ActiveCase.blockIfSystem) {
             window.ActiveCase.blockIfSystem(
-                'You can import only into an investigation case, not into System. ' +
-                'Select or create an investigation case first. Then import again.'
+                'You cannot import into System. ' +
+                'Select or create an investigation case, then import again.'
             ).then((blocked) => { if (blocked) this.onCancel(); else this._beginUpload(file); });
             return null;
         }

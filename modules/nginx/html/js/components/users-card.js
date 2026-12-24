@@ -187,7 +187,7 @@ window.usersCard = function () {
     },
 
     async resetMfa(u) {
-      if (!confirm('Reset two-step login for ' + u.username + '?\n\nTheir authenticator app and recovery codes will not work here. If two-step login is necessary for their role, they must set it up again at their next sign-in.')) return;
+      if (!confirm('Reset two-step login for ' + u.username + '?\n\nTheir authenticator app and recovery codes will not work here. If two-step login is necessary for their role, they set it up again at their next sign-in.')) return;
       await this.send('/api/users/' + encodeURIComponent(u.username) + '/reset-mfa', 'POST', {});
       this.load();
     },

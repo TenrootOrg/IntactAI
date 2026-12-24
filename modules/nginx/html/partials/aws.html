@@ -130,7 +130,7 @@
                              // An entry below the field's min was sent as null and the blueprint's cap
                              // used without a word (C-082): refuse it here.
                              if (String(this.awsMaxEventsPerRegion).trim() !== '' && !(mepr >= 50)) {
-                                 alert('Max CloudTrail events per region must be a whole number of at least 50. If the field is empty, Intact uses the blueprint default.');
+                                 alert('Max CloudTrail events per region must be a whole number of at least 50 (or empty for the blueprint default).');
                                  this.awsRunning = false; return;
                              }
                              const r = await fetch('/api/aws/scan', {
@@ -198,7 +198,7 @@
                  x-init="TabReset.arm($data, 'cloud-aws', { keep: ['awsBlueprints', 'awsStatus', 'awsRunning', 'awsRegions', 'awsRegionList', 'awsRegionsLoaded', 'awsTimeWindowLoaded'] }); checkAwsStatus(); window.addEventListener('automation-tab-entered', e => e.detail === 'cloud-aws' && $nextTick(() => applyBlueprintDefaults()))">
 
                 <h2 class="text-3xl font-bold text-white mb-2">AWS Security Automation</h2>
-                <p class="text-gray-400 mb-6">Collect AWS events &amp; state (CloudTrail, IAM principals, GuardDuty, AccessAnalyzer) and run SIGMA detection. Intact adds the findings to the case for analysis.</p>
+                <p class="text-gray-400 mb-6">Collect AWS events &amp; state (CloudTrail, IAM principals, GuardDuty, AccessAnalyzer), run SIGMA detection, and add the findings to the case.</p>
 
                 <!-- Status Banner -->
                 <div x-show="awsStatus" class="mb-6 p-3 rounded-lg"
@@ -334,7 +334,7 @@
                         <div x-show="awsScopeMode === 'targeted'" class="p-3 bg-blue-900/20 border border-blue-700/40 rounded-lg space-y-2">
                             <div class="text-xs text-blue-300/90 flex items-start gap-2">
                                 <svg class="w-4 h-4 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                <span>This scan collects CloudTrail events only for the IAM principals in the list. It is fast and gives few events, also in a large account. Use it when you already know the compromised user (alert, leaked key).</span>
+                                <span>This fast scan collects CloudTrail events only for the IAM principals in the list. Use it when you already know the compromised user.</span>
                             </div>
                             <label class="block text-sm font-medium text-gray-300">Target IAM principal ARNs <span class="text-xs text-gray-500">(comma-separated)</span></label>
                             <input type="text" x-model="awsTargetPrincipals" placeholder="arn:aws:iam::123456789012:user/temp-user"
@@ -390,7 +390,7 @@
                                    accept=".json,.jsonl,.csv,.zip"
                                    class="w-full text-sm text-gray-300 file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:bg-orange-600 file:text-white hover:file:bg-orange-700">
                         </div>
-                        <p class="text-xs text-gray-500">After the upload, the analysis starts automatically and Intact opens the Workflows tab.</p>
+                        <p class="text-xs text-gray-500">After the upload, the analysis starts and Intact opens the Workflows tab.</p>
                     </div>
 
                     </div>

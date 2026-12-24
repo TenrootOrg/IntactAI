@@ -14,7 +14,7 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-yellow-200">TimeSketch is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">The TimeSketch container does not run. Intact cannot create sketches or import timelines. To start the container, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_timesketch_web</code>.</p>
+                        <p class="text-sm text-yellow-100/80 mt-1">Intact cannot create sketches or import timelines until the TimeSketch container runs. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_timesketch_web</code>.</p>
                     </div>
                 </div>
                 <div x-show="$store.services.statuses['velociraptor'] === 'stopped'"
@@ -24,7 +24,7 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-yellow-200">Velociraptor is installed but stopped</p>
-                        <p class="text-sm text-yellow-100/80 mt-1">The KAPE collection uses the <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">Windows.KapeFiles.Targets</code> Velociraptor artifact. This page cannot collect data until the Velociraptor server runs. To start the server, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code>.</p>
+                        <p class="text-sm text-yellow-100/80 mt-1">The KAPE collection uses the <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">Windows.KapeFiles.Targets</code> artifact, so the Velociraptor server must run. To start it, run <code class="bg-gray-800 px-1.5 py-0.5 rounded text-yellow-200">docker start intact_velociraptor</code>.</p>
                     </div>
                 </div>
                 <!-- Velociraptor entirely absent: TimeSketch nav-item stays
@@ -39,7 +39,7 @@
                     </svg>
                     <div>
                         <p class="font-semibold text-red-200">Velociraptor is not installed</p>
-                        <p class="text-sm mt-1 text-red-100/80">The KAPE collection uses the <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">Windows.KapeFiles.Targets</code> Velociraptor artifact. This workflow cannot run without Velociraptor. To install Velociraptor, use <span style="color:#ffffff; font-weight:600;">Settings → General → Online Upgrade</span>. As an alternative, set <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">modules.velociraptor.enabled: true</code> in config.yaml and run install.sh again.</p>
+                        <p class="text-sm mt-1 text-red-100/80">The KAPE collection uses the <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">Windows.KapeFiles.Targets</code> artifact, so Velociraptor must be installed. To install it, use <span style="color:#ffffff; font-weight:600;">Settings → General → Online Upgrade</span>. Or set <code class="px-1.5 py-0.5 rounded bg-gray-800 text-red-200">modules.velociraptor.enabled: true</code> in config.yaml and run install.sh again.</p>
                     </div>
                 </div>
 
@@ -116,7 +116,7 @@
                                 <div>
                                     <label class="block text-sm font-medium text-gray-300 mb-1">Sketch</label>
                                     <p class="text-sm text-white"><span class="ts-case-sketch">the active case</span></p>
-                                    <p class="text-xs text-gray-500 mt-1">Intact puts all timelines of this case in one sketch with the name of the case. The first import creates the sketch. If you rename the case, the sketch gets the new name.</p>
+                                    <p class="text-xs text-gray-500 mt-1">All timelines of this case go into one sketch with the name of the case.</p>
                                 </div>
 
                                 <button onclick="runTimeSketchWorkflow()" class="w-full mt-4 px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700">
@@ -157,7 +157,7 @@
                                 <div>
                                     <label class="block text-sm font-medium text-gray-300 mb-1">Sketch</label>
                                     <p class="text-sm text-white"><span class="ts-case-sketch">the active case</span></p>
-                                    <p class="text-xs text-gray-500 mt-1">Intact puts all timelines of this case in one sketch with the name of the case. The name of the timeline is the hostname in the collection.</p>
+                                    <p class="text-xs text-gray-500 mt-1">All timelines of this case go into one sketch with the name of the case. The name of the timeline is the hostname in the collection.</p>
                                 </div>
 
                                 <button id="ts-upload-btn" onclick="uploadKapeToTimesketch()" class="w-full mt-4 px-4 py-3 rounded-lg font-medium flex items-center justify-center gap-2 transition-colors bg-blue-600 hover:bg-blue-700">

@@ -25,7 +25,7 @@ const clients = [
   { client_id: 'C.on', hostname: 'ONLINE-PC', os: 'windows', labels: [], last_seen_at: now },
   { client_id: 'C.off', hostname: 'OFFLINE-PC', os: 'windows', labels: [], last_seen_at: 1 },
 ];
-const NOTE = 'Offline now. The schedule does not work for this machine, unless the machine is online when the schedule runs.';
+const NOTE = 'Offline now. The schedule works for this machine only if it is online when the schedule runs.';
 
 (async () => {
   // the scheduler's settings (js/scheduler.js)
