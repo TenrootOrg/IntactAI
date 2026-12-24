@@ -302,10 +302,10 @@
         if (this.scope === 'machines' && !ids.length) return this.say('Select a machine.', false);
         const os = systems.map(s => NAME[s]).join(' and ');
         const who = this.scope === 'machines' ? this.picker.describeSelected()
-          : 'all ' + os + ' machines' + (this.scope === 'labels' ? ' with the label ' + this.labels.join(' or ') : '');
+          : this.scope === 'labels' ? os + ' machines with the label ' + this.labels.join(' or ') : 'the entire fleet (' + os + ')';
         const text = action === 'enable'
           ? 'Enable Sysmon on ' + who + '?\n\nIf a machine has Sysmon, Intact replaces its configuration.'
-            + (systems.includes('windows') && !this.st.sysmon.ready ? '\n\nThe Sysmon file is not available. Windows 10, Windows Server 2022 and earlier versions will fail.' : '')
+            + (systems.includes('windows') && !this.st.sysmon.ready ? '\n\nThe Sysmon file is not available. The installation will fail on each machine that does not have Sysmon in Windows, for example Windows 10 and Windows Server 2022.' : '')
           : 'Disable Sysmon on ' + who + '?\n\nIntact removes Sysmon, also if a different team installed it. On Windows, Intact first saves the Sysmon event log in C:\\ProgramData.';
         if (!confirm(text)) return;
         this.busy = true; this.say('In progress.', true);

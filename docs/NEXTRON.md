@@ -11,21 +11,21 @@ artifacts `Custom.Intact.Windows.SysmonInstall` and `Custom.Intact.Linux.SysmonI
 |---|---|---|
 | Windows 11 24H2 and later, Windows Server 2025 | Part of Windows (feature `Sysmon`), if that Windows build has it | No |
 | Linux | Included in the backend image (`modules/backend/config/sysmon-linux/sources.txt`: fixed versions, sha256) | No |
-| Windows 10, Windows Server 2022 and earlier | `Sysmon.zip` from Microsoft | Only for the download |
+| Windows 10, Windows Server 2022 and earlier, and a Windows 11 or Server 2025 build without the feature | `Sysmon.zip` from Microsoft | Only for the download |
 
 The Microsoft licence does not let Intact include `Sysmon.zip`. Thus:
 
 - A new installation with internet downloads it from Microsoft (`scripts/run_maintenance.py`).
-- The card shows **Sysmon file for older Windows versions** only if the file is not on the server.
+- The card shows **Sysmon file for Windows** only if the file is not on the server.
   With internet, it has **Download from Microsoft**.
 - On a system with no internet, download `Sysmon.zip` on a different computer and upload it in the card.
 
 Intact examines each file: the signer of `sysmon64.exe` must be Microsoft.
 
-## Selection of machines
+## Select a scope
 
-All machines (default), machines with a label, or specific machines. The operating
-system filter applies to each of them. **All machines** also includes machines that
+**Entire fleet** (default), **By label**, or **Specific machines**. The operating
+system filter applies to each of them. **Entire fleet** also includes machines that
 connect in the next 7 days. For labels and specific machines, Intact adds the exact
 machines to the hunt when you click the button.
 
