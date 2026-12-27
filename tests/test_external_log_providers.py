@@ -175,7 +175,7 @@ class ProductChangesUnderUs(unittest.TestCase):
             return real(v)
         text = "\n".join(_j.dumps({"timestamp": f"2026-10-01T10:0{i}:00Z", "hostname": "WS01",
                                    "src_ip": "185.220.101.4"}) for i in range(6))
-        with mock.patch.object(X, "_ts", flaky):
+        with mock.patch.object(X, "_ts", flaky), mock.patch.dict(os.environ, INTACT_FUSION_RUST="0"):
             s, rows, logs = self._ingest(text)
         self.assertEqual((6, 1), (s["rows"], s["row_errors"]))
         self.assertEqual(["185.220.101.4"], rows[3]["n"]["ips"], "the broken row keeps its indicators")

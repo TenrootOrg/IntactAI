@@ -10,6 +10,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+os.environ["INTACT_FUSION_RUST"] = "0"                     # with the Rust reader there are no workers
 import _optional_deps  # noqa: F401,E402
 from services.fusion import external_logs as X, part_workers as W  # noqa: E402
 

@@ -1445,6 +1445,8 @@ def _asked_name(col, leaves) -> bool:
 def guess_type(rows) -> str:
     """The kind of log, from what its rows hold -- so the analyst does not have to
     say. Only labels depend on it ("EDR: ..."), never what is read or joined."""
+    if not isinstance(rows, list):                         # the Rust reader's rows
+        return rows.guess_type()
     if not rows:
         return "other"
     k = len(rows)
@@ -2796,7 +2798,12 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
             if no > 1:
                 _room(run_id)
             base = w.counts[artifact_name(data_type)]
-            for r in out:
+            at = None if isinstance(out, list) else 0
+            while at is not None:                          # the Rust reader's rows, a block at a time
+                lines, n, left_out, at = out.block(at, base, MAX_ROWS)
+                w.lines(lines, n)
+                unsaved += left_out
+            for r in out if isinstance(out, list) else ():
                 raw = r.get("raw")
                 if isinstance(raw, dict) and raw.get("example_rows"):
                     raw["example_rows"] = [i + base for i in raw["example_rows"]] if base < MAX_ROWS else []
@@ -2851,8 +2858,8 @@ class _Machines:
         """An event log's rows: the newest event has the name the machine had last."""
         if "forwardedevents" in name.lower():              # the events of other machines
             return
-        new = max(((r["n"]["ts"], r["n"]["host"], r["raw"].get("Channel")) for r in rows
-                   if r["n"].get("ts") and r["n"].get("host")), default=None)
+        new = rows.newest() if not isinstance(rows, list) else max(
+            ((r["n"]["ts"], r["n"]["host"], r["raw"].get("Channel")) for r in rows if r["n"].get("ts") and r["n"].get("host")), default=None)
         if new:
             of = self.logs.setdefault(root, {})
             of[name] = max(new, of.get(name, new))
@@ -2956,21 +2963,27 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
                                          quiet=part.quiet or key in fr.QUIET_SETS, where=known, about=f"{part.name} {key or ''}",
                                          window=None if key in fr.QUIET_SETS else limit)
             outside += s.get("outside_window", 0)
-            if part.kind == "script":                      # found, not seen running
+            ours = isinstance(out, list)                   # else the Rust reader's
+            if not ours:
+                if part.kind == "script":
+                    out.soften()
+                out.tag(None if alone else part.name, key if key and len(sets) > 1 else None)
+            elif part.kind == "script":                    # found, not seen running
                 for r in out:
                     if r["n"].get("severity") in ("high", "critical"):
                         r["n"]["severity"] = "medium"
             if part.kind == "spreadsheet or document":       # a log saved as a workbook, or a letter
                 table = key not in (*fr.QUIET_SETS, "macro", "active content")
-                s["data_type"] = {"other": "document"}.get(guess_type(out), guess_type(out)) if table else "document"
+                kind = guess_type(out) if table else "document"
+                s["data_type"] = "document" if kind == "other" else kind
             s.setdefault("data_type", _KIND_TYPE.get(part.kind) or (None if part.kind == "log" else "forensic"))
             if not alone:
                 s["data_type"] = "forensic"
-                for r in out:
+                for r in out if ours else ():
                     if isinstance(r.get("raw"), dict):
                         r["raw"] = {**r["raw"], "_file": part.name}
             if key and len(sets) > 1:
-                for r in out:
+                for r in out if ours else ():
                     if isinstance(r.get("raw"), dict):
                         r["raw"].setdefault("_table", key)
             if part.kind == "Windows event log":
@@ -3151,7 +3164,15 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
     rows that name none; `about` is the file's (and the sheet's) name; events outside
     `window` are left out."""
     given = isinstance(text, tuple)
-    from . import timeframe
+    from . import native, timeframe
+    known = {} if known is None else known
+    options = {"quiet": quiet, "where": where or {}, "about": about, "window": window or {}}
+    done = native.read_piece(text, log, known, model=use_model, **options)
+    if done == native.ASKS_MODEL:                          # some lines have no structure: is there a model to read them?
+        why: list = []
+        done = None if _model(case_id, run_id, lambda *a: why.append(a)) else native.read_piece(text, log, known, no_model=why, **options)
+    if done:
+        return done
     limit = timeframe.of(window)
     thor = None if given else thor_rows(text)
     if thor is not None:
@@ -3170,7 +3191,6 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
     if rows and "EventLog" in rows[0]:
         rows = _event_table(rows)
     mapping = detect_columns(rows) if rows else {}
-    known = {} if known is None else known
     if rows:
         have, own = {c for r in _spread(rows, 300) for c in r}, mapping
         mapping = known["mapping"] = _same_columns(have, own, known["mapping"]) if known.get("mapping") else own

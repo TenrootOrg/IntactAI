@@ -1004,7 +1004,7 @@ const M365_PRIV: &[(&str, &str)] = &[("dc890d15-9560-4a4c-9b7f-a736ec74ec40", "f
 lazy_re!(CONSENT_OFF, r#""BlockUserConsentForRiskyApps",\s*"Value":\s*"false""#, I);
 lazy_re!(TRUE, r"true", I);
 
-fn m365_persistence(rows: &Rows, fields: &(dyn Fn(&Row) -> Row + Sync)) -> Res<Vec<Item>> {
+fn m365_persistence(rows: &Rows, fields: &(dyn Fn(&Row) -> Res<Row> + Sync)) -> Res<Vec<Item>> {
     let mut out = Vec::new();
     for (i, (r, _)) in rows.iter().enumerate() {
         let raw = &r.raw;
@@ -1014,7 +1014,7 @@ fn m365_persistence(rows: &Rows, fields: &(dyn Fn(&Row) -> Row + Sync)) -> Res<V
             continue;
         }
         let mut changed: FxHashMap<String, String> = FxHashMap::default();
-        for (k, v) in fields(raw).iter() {
+        for (k, v) in fields(raw)?.iter() {
             if let Some((_, k)) = k.rsplit_once("odifiedProperties.") {
                 changed.insert(k.into(), v.to_text().into_owned());
             }
@@ -1221,7 +1221,7 @@ fn suspicious_burst(rows: &Rows, p: &P) -> Res<Vec<Item>> {
 
 /// `run`: every rule over the normalized rows -> (detection rows to append, [(message, level)]).
 /// `fields` is `rule_fields`: the fields inside a value.
-pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> Row + Sync)) -> (Vec<Item>, Vec<(String, &'static str)>) {
+pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> Res<Row> + Sync)) -> (Vec<Item>, Vec<(String, &'static str)>) {
     let mut off = Vec::new();
     let settings: FxHashMap<Str, P> = defaults().0.into_iter().map(|(k, v)| {
         let Val::Dict(mut p) = v else { unreachable!() };
@@ -1322,7 +1322,7 @@ mod bind {
                 Val::Dict(d) => Ok(d),
                 _ => Ok(Row::new()),
             }
-        }).unwrap_or_default();
+        }).map_err(|e| e.to_string());
         let (out, log) = py.detach(|| run(&rows, &params, about, &more));
         Ok((items_to(py, &out)?, log))
     }

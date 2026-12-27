@@ -85,10 +85,11 @@ class Case(unittest.TestCase):
         S.load(dirs=(S.AZURE_BUNDLED,))
         cls.loaded = dict(S._CACHE)
         cls._load, S.load = S.load, lambda *a, **k: cls.loaded
+        cls._dirs, S.RULE_DIRS = S.RULE_DIRS, (S.AZURE_BUNDLED,)   # for the Rust reader
 
     @classmethod
     def tearDownClass(cls):
-        S.load = cls._load
+        S.load, S.RULE_DIRS = cls._load, cls._dirs
         S._CACHE["key"] = None
 
     def found(self, *rows):

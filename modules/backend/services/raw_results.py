@@ -58,6 +58,13 @@ class Writer:
         self._first = False
         self.counts[self._cur] += 1
 
+    def lines(self, text, n):
+        """`n` rows that are text already, one on each line with a comma between them."""
+        if n:
+            self._f.write(("" if self._first else ",\n") + text)
+            self._first = False
+            self.counts[self._cur] += n
+
     def rows(self, artifact, rows):
         n = 0
         for r in rows:

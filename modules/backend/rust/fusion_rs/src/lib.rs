@@ -5,6 +5,7 @@ pub mod columns;
 pub mod json;
 pub mod keys;
 pub mod parse;
+pub mod piece;
 pub mod pyre;
 #[cfg(feature = "module")]
 pub mod py;
@@ -22,5 +23,6 @@ fn fusion_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     parse::register(m)?;
     columns::register(m)?;
     sigma::register(m)?;
+    piece::register(m)?;
     behaviour::register(m)
 }

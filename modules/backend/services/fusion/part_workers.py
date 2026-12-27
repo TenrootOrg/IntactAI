@@ -22,6 +22,7 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from . import native
 from .file_readers import Helper, python_of
 
 # One part: 0.55 GB at its peak (SecurityEvent, 11,400 wide rows), its text and its result
@@ -134,7 +135,7 @@ def side_by_side(texts, known, log, parts, **options):
     text = next(texts, None)
     if text is None:
         return
-    n = _take(parts - 1)
+    n = 0 if native.on() else _take(parts - 1)             # the Rust reader uses all cores for one part
     if not n:
         yield text, None
         for text in texts:
