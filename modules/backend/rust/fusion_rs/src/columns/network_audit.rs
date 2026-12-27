@@ -300,7 +300,6 @@ fn account_event(low: &Low) -> Row {
         set(&mut out, k, v);
     }
     place(&mut out, Some(&who));
-    set(&mut out, "intact.source", &who);
     set(&mut out, "intact.says", &lower(&low.words(AUDIT.iter())));
     out
 }
@@ -314,7 +313,7 @@ lazy_re!(DEVICE_LINE, concat!(r"%(?:ASA|FTD)-\d-\d{6}|%[A-Z][A-Z0-9_]+-\d-[A-Z0-
 const TEXT: [&str; 6] = ["_raw", "syslogmessage", "event.original", "message", "msg", "rawdata"];
 const FROM: &[&str] = &["remip", "remote_ip", "srcip", "src_ip", "src", "client_ip", "clientip", "event.clientip", "public_ip", "admin_ip", "sourceip",
     "actorip", "actoripaddress", "host_ip", "ui"];
-lazy_re!(FROM_TEXT, concat!(r#"(?:\bfrom:? |\bRemote_ip |\bClient_ip |\bremote_ip |\bfrom host |address="|\bIP[ =]+<?| - \[|\[Source: |remote address:? )"#,
+lazy_re!(FROM_TEXT, concat!(r#"(?:\bfrom:? |\bRemote_ip |\bClient_ip |\bremote_ip |\bfrom host |address="|\bIP[ =]+<?| - \[|\[Source: |remote address:? |\bssh-connection[ =]'?)"#,
     r#"(?:[\w-]+[:/])?"?(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])"#));
 const SAYS: &[&str] = &["description", "msg", "message", "additional_info", "details"];
 lazy_re!(ADDRESS, r"\d{1,3}(?:\.\d{1,3}){3}(?![\d.])|[0-9a-fA-F]*:[0-9a-fA-F:.]+");
@@ -322,6 +321,7 @@ lazy_re!(ADDRESS, r"\d{1,3}(?:\.\d{1,3}){3}(?![\d.])|[0-9a-fA-F]*:[0-9a-fA-F:.]+
 fn place(out: &mut Row, ip: Option<&str>) {
     if let Some(p) = ip.filter(|i| !i.is_empty()).and_then(public_ip) {
         set(out, "intact.from", if p { "internet" } else { "inside" });
+        set(out, "intact.source", ip.unwrap_or(""));
     }
 }
 
@@ -348,7 +348,7 @@ pub fn facts<'a>(cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Row {
     if let Some(ip) = low.get("true_client_ip").filter(|v| v.truthy()) {
         out.set("c-ip", ip.clone());                       // what the web rules count by
     }
-    let panos = if low.truthy("serial") || low.truthy("serial#") { low.get("type").map_or_else(String::new, |v| v.to_text().to_uppercase()) } else { String::new() };
+    let panos = if low.truthy("serial") || low.truthy("serial#") || low.has("future_use_1") { low.get("type").map_or_else(String::new, |v| v.to_text().to_uppercase()) } else { String::new() };
     let known = matches!(panos.as_str(), "SYSTEM" | "CONFIG" | "GLOBALPROTECT");
     if known || MARKS.iter().any(|m| m.iter().all(|k| low.get(k).is_some_and(|v| !v.blank()))) {
         let from = low.first(if panos == "CONFIG" { &["host"] } else { FROM });

@@ -78,7 +78,8 @@ _TEXT_AAA = re.compile(r"user\s*=\s*([A-Za-z0-9._@\\$-]{1,64})\s*:\s*user IP\s*=
 _TEXT_VPN = re.compile(r"\buser:?\s+[<'\[]?(?!agent\b|authentication\b|name\b|login\b|is\b)([A-Za-z0-9._@\\$-]{1,64})[>'\]]?.{0,200}?"
                        r"(?:\bclient_ip|\bIP|\bfrom:|\[Source:)\s+<?((?:\d{1,3}\.){3}\d{1,3})", re.I)
 # Cisco ASA 605004 / 605005: 'Login denied from 1.2.3.4/50123 to outside:5.6.7.8/https for user "admin"'
-_TEXT_ADMIN = re.compile(r'''\bfrom\s+((?:\d{1,3}\.){3}\d{1,3})(?:/\d+)? to \S+ for user "([^"]{1,64})"''', re.I)
+# Cisco Meraki: "Peer IP=1.2.3.4 Peer port=47992 AAA[9]: Authentication failed for user[jdoe]"
+_TEXT_ADMIN = re.compile(r'''(?:\bfrom\s+|\bPeer IP=)((?:\d{1,3}\.){3}\d{1,3})(?:/\d+)? .{1,100}? for user ?["\[]([^"\]]{1,64})["\]]''', re.I)
 # PAM: "authentication failure; logname= uid=0 ... rhost=1.2.3.4  user=root"
 _TEXT_PAM = re.compile(r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._@\\$-]{1,64}))?", re.I)
 # Where a row keeps the line of the device: free text, PAN-OS, a search result of Splunk, Sentinel, Elastic

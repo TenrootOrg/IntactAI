@@ -505,7 +505,7 @@ layouts:
                       stage, auth_method, tunnel_type, src_user, src_region, machine_name, public_ip, public_ipv6,
                       private_ip, private_ipv6, host_id, machine_serial, client_version, client_os, client_os_version,
                       repeat_count, reason, error, description, status, location, login_duration, connect_method,
-                      error_code, portal, sequence, action_flags]
+                      gp_code, portal, sequence, action_flags]
   - id: squid-native
     reason: "Squid access.log, native format (no header). Unnamed, no web rule could read its URL or method"
     line: '^\d{9,10}(\.\d{3})?\s+\d+ \S+ [A-Z_]+/\d{3} -?\d+ [A-Z_]+ \S+ \S+ [A-Z_]+/\S+ \S+\s*$'

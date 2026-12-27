@@ -143,7 +143,8 @@ MAX_ROWS = 2_000_000           # rows kept per file; the rest is said, not silen
 _TFMTS = ("%Y/%m/%d %H:%M:%S", "%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p",
           "%m/%d/%Y, %I:%M:%S %p", "%m/%d/%Y %I:%M %p", "%b %d %Y %H:%M:%S", "%b %d, %Y, %I:%M:%S %p",
           "%b %d, %Y %I:%M:%S %p", "%b %d, %Y %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%a %b %d %H:%M:%S %Y",
-          "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S")
+          "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S",
+          "%m/%d/%Y:%H:%M:%S", "%d/%m/%Y:%H:%M:%S")          # Citrix NetScaler
 
 
 def _ts(v) -> str | None:
@@ -1110,6 +1111,9 @@ def _syslog_ts(header):
     m = re.search(r"[A-Z][a-z]{2}\s+\d{1,2}\s+\d{4}\s+\d{2}:\d{2}:\d{2}", header)
     if m:
         return _ts(m.group(0))
+    m = re.match(r"(?:<\d+>)?1 (\d{10})\.\d+ \S", header.strip())       # Cisco Meraki: seconds in the time's place
+    if m:
+        return _ts(m.group(1))
     m = _SYSLOG_TS.match(header.strip())
     return _yearless(*m.groups()) if m else None
 
@@ -1521,9 +1525,10 @@ def recognized(rows) -> bool:
         return True
     if j >= 0.5 * k:
         return True
-    # A cloud audit log of what applications did names no user, host or address column.
+    # A cloud audit log of what applications did names no user, host or address column, nor does a firewall's
+    # system log: they are inside its message.
     head = rows[:50]
-    return sum(1 for r in head if isinstance(r.get("raw"), dict) and "intact.cloud" in sigma_event(r["raw"])) >= 0.5 * len(head)
+    return sum(1 for r in head if isinstance(r.get("raw"), dict) and {"intact.cloud", "intact.device"} & set(sigma_event(r["raw"]))) >= 0.5 * len(head)
 
 
 _UNNAMED = re.compile(r"c\d+|_line|syslog_header")

@@ -153,7 +153,7 @@ lazy_re!(MFA_AUTH, r"\b(mfa|2fa|multi.?factor|factor|push verification|verify pu
 lazy_re!(TEXT_AUTH, r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9._@\\$-]{1,64})(?:/[\w -]{1,64})?\s+from\s+((?:\d{1,3}\.){3}\d{1,3})", I);
 lazy_re!(TEXT_AAA, r"user\s*=\s*([A-Za-z0-9._@\\$-]{1,64})\s*:\s*user IP\s*=\s*((?:\d{1,3}\.){3}\d{1,3})", I);
 lazy_re!(TEXT_VPN, r"\buser:?\s+[<'\[]?(?!agent\b|authentication\b|name\b|login\b|is\b)([A-Za-z0-9._@\\$-]{1,64})[>'\]]?.{0,200}?(?:\bclient_ip|\bIP|\bfrom:|\[Source:)\s+<?((?:\d{1,3}\.){3}\d{1,3})", I);
-lazy_re!(TEXT_ADMIN, r#"\bfrom\s+((?:\d{1,3}\.){3}\d{1,3})(?:/\d+)? to \S+ for user "([^"]{1,64})""#, I);
+lazy_re!(TEXT_ADMIN, r#"(?:\bfrom\s+|\bPeer IP=)((?:\d{1,3}\.){3}\d{1,3})(?:/\d+)? .{1,100}? for user ?["\[]([^"\]]{1,64})["\]]"#, I);
 const LINE_KEYS: [&str; 6] = ["text", "_line", "_raw", "SyslogMessage", "event.original", "description"];
 lazy_re!(TEXT_PAM, r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._@\\$-]{1,64}))?", I);
 lazy_re!(ABOUT_AUTH, r"(?i)(?<![a-z])(sign|log|failed)[ _-]?(in|on)s?(?![a-z])|authentications?(?![a-z])");

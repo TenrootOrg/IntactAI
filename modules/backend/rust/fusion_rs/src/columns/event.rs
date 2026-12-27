@@ -456,11 +456,12 @@ pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
     if half(count(&|r| r.n.iter().any(|(k, _)| joins(k))), rows.len()) {
         return Ok(true);
     }
-    // A cloud audit log of what applications did names no user, host or address column.
+    // A cloud audit log of what applications did names no user, host or address column, nor does a firewall's system log.
     let top = &rows[..rows.len().min(50)];
     let mut n = 0;
     for r in top {
-        n += usize::from(sigma_event(&r.raw)?.has("intact.cloud"));
+        let ev = sigma_event(&r.raw)?;
+        n += usize::from(ev.has("intact.cloud") || ev.has("intact.device"));
     }
     Ok(half(n, top.len()))
 }
