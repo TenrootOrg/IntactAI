@@ -58,63 +58,59 @@ test_safe_config_keeps_the_essentials() {
     done
 }
 
-# One top-level server block of nginx.conf, picked by its listen line.
-_server_block() {
+# One location of nginx.conf with everything nested in it.
+_location() {
     python3 - "$1" "${NGX_DIR}/config/nginx.conf" <<'EOF'
 import sys
-needle, path = sys.argv[1], sys.argv[2]
-for block in open(path).read().split("\n    server {")[1:]:
-    if needle in block:
-        print(block)
+text = open(sys.argv[2]).read()
+start = text.find("\n        location " + sys.argv[1] + " {")
+print(text[start:text.index("\n        }\n", start)] if start >= 0 else "")
 EOF
 }
 
-# Every web tool is reached through this nginx, on its own port (its own
-# browser origin) and only behind the Intact login.
+# Every web tool is a path on 443, and only behind the Intact login and its role check
+# (the verify location hands $intact_tool to /api/auth/verify?tool=).
 test_every_proxied_tool_is_gated() {
-    local main
-    main="$(_server_block "listen 443 ssl")"
-    # Path-mounted tools would share the dashboard's origin (cookies, storage).
-    assert_not_contains "$main" "location /kibana/" "no /kibana/ path on 443"
-    assert_not_contains "$main" "location /portainer/" "no /portainer/ path on 443"
-
-    local port blk
-    for port in 5602 9444 8444 5443 8002; do
-        blk="$(_server_block "listen ${port} ssl")"
-        assert_contains "$blk" "location = /__intact_auth_verify" "${port} has its own verify location"
-        assert_contains "$blk" "internal;" "${port} verify location is internal"
-        assert_contains "$blk" "auth_request /__intact_auth_verify;" "${port} is gated"
-        assert_contains "$blk" 'return 302 https://$host/login.html?reason=expired;' "${port} redirects to the 443 login"
-    done
-    for port in 5602 9444 8444 5443; do
-        blk="$(_server_block "listen ${port} ssl")"
-        assert_contains "$blk" "Strict-Transport-Security" "${port} sends HSTS"
-        assert_contains "$blk" 'proxy_set_header Host $http_host;' "${port} passes Host with the port"
-    done
-    for port in 9444 8444 5443; do
-        assert_contains "$(_server_block "listen ${port} ssl")" 'proxy_set_header Upgrade $http_upgrade;' "${port} passes WebSocket upgrades"
+    local t tool blk n="${NGX_DIR}/config/nginx.conf"
+    assert_eq "$(grep -oE '^\s*listen [^; ]+' "$n" | tr -s ' ' | sort -u | tr '\n' ' ')" " listen 443  listen 80 " "no other port"
+    for t in kibana portainer iris timesketch volweb volweb/admin; do
+        tool="${t/\//_}"
+        blk="$(_location "/$t/")"
+        assert_contains "$blk" "set \$intact_tool ${tool};" "/$t/ says which tool it is"
+        assert_contains "$blk" "auth_request /api/auth/verify;" "/$t/ is gated"
+        assert_contains "$blk" "error_page 401 = @login_redirect;" "/$t/ sends the browser to the login"
+        assert_contains "$blk" "error_page 403 = @tool_forbidden;" "/$t/ refuses a role that may not"
+        assert_contains "$blk" 'proxy_set_header Cookie $intact_tool_cookie;' "/$t/ keeps the dashboard's cookie from the tool"
+        assert_contains "$blk" "proxy_cookie_path / /${t%%/*}/;" "/$t/ keeps the tool's cookies to its path"
+        [[ "$t" == volweb/admin ]] ||
+            assert_contains "$blk" 'proxy_set_header Upgrade $http_upgrade;' "/$t/ passes WebSocket upgrades"
+        assert_false grep -q "auth_request off" <<< "$blk"
     done
     # Signed in as the dashboard user: the tool's own credential, from the verify.
-    for port in 8444 8002; do
-        blk="$(_server_block "listen ${port} ssl")"
-        assert_contains "$blk" 'auth_request_set $intact_auth $upstream_http_x_intact_auth;' "${port} takes the user's tool credential"
-        assert_contains "$blk" 'proxy_set_header Authorization $intact_tool_authz;' "${port} injects it"
+    for t in iris volweb; do
+        blk="$(_location "/$t/")"
+        assert_contains "$blk" 'auth_request_set $intact_auth $upstream_http_x_intact_auth;' "/$t/ takes the user's tool credential"
+        assert_contains "$blk" 'proxy_set_header Authorization $intact_tool_authz;' "/$t/ injects it"
     done
-    assert_contains "$(_server_block "listen 5602 ssl")" 'proxy_pass https://$kibana_upstream$request_uri;' "5602 proxies Kibana at its root"
-    assert_contains "$(_server_block "listen 5602 ssl")" '"intact_kibana:5601"' "5602 proxies to Kibana"
-    assert_contains "$(_server_block "listen 9444 ssl")" 'proxy_pass https://$portainer_upstream$request_uri;' "9444 proxies Portainer at its root"
-    assert_contains "$(_server_block "listen 9444 ssl")" '"intact_portainer:9443"' "9444 proxies to Portainer"
-    assert_contains "$(_server_block "listen 8444 ssl")" '"intact_iris_nginx:8443"' "8444 proxies to IRIS"
-    assert_contains "$(_server_block "listen 5443 ssl")" '"intact_timesketch_nginx:5000"' "5443 proxies to Timesketch"
+    assert_contains "$(_location "/kibana/")" '"intact_kibana:5601"'
+    assert_contains "$(_location "/portainer/")" '"intact_portainer:9443"'
+    assert_contains "$(_location "/iris/")" '"intact_iris_nginx:8443"'
+    assert_contains "$(_location "/timesketch/")" '"intact_timesketch_nginx:5000"'
 
     # A literal hostname or upstream block would stop nginx starting when the
     # module is not installed.
-    assert_false grep -qE '^\s*upstream\s' "${NGX_DIR}/config/nginx.conf"
+    assert_false grep -qE '^\s*upstream\s' "$n"
 }
 
-# The fallback must not open what the main config gates: its VolWeb server
-# (8002) once had no auth_request, so a box whose nginx.conf failed `nginx -t`
-# served VolWeb's memory images to the LAN behind VolWeb's own login only.
+# The tools share the dashboard's origin, so a page taken out of evidence and opened here
+# could act as the signed-in user: it must be sandboxed, without scripts.
+test_files_from_evidence_are_sandboxed() {
+    assert_contains "$(_location /volweb/)" "sandbox allow-downloads"
+    assert_contains "$(_location /iris/)" "sandbox allow-downloads"
+    assert_not_contains "$(cat "${NGX_DIR}/config/nginx.conf")" "allow-scripts"
+}
+
+# The fallback must not open what the main config gates.
 test_safe_config_gates_every_https_server() {
     local out
     out="$(python3 - "${NGX_DIR}/config/nginx-safe.conf" <<'EOF'
@@ -126,23 +122,6 @@ for block in open(sys.argv[1]).read().split("\n    server {")[1:]:
 EOF
 )"
     assert_eq "$out" "" "every https server in nginx-safe.conf has auth_request"
-}
-
-# Kibana is back at its root: a leftover base path would make it write
-# /kibana/ links that nothing serves any more.
-test_kibana_has_no_base_path() {
-    assert_false grep -qE -- "- SERVER_(REWRITE)?BASEPATH=" ../modules/elk/docker-compose.yaml
-    assert_contains "$(cat ../modules/elk/docker-compose.yaml)" '"127.0.0.1:5601:5601"' "Kibana's own port stays box-only"
-}
-
-# Only the host side of each publish is configurable, defaulting to the
-# built-in port, so a box with no port keys in config.yaml or .env is unchanged.
-test_compose_publishes_configurable_host_ports() {
-    local c pub
-    c="$(cat "$COMPOSE")"
-    for pub in '"${VOLWEB_PORT:-8002}:8002"' '"80:80"' '"8080:8080"' '"443:443"'; do
-        assert_contains "$c" "$pub" "compose publishes $pub"
-    done
 }
 
 # proxy_intercept_errors in a backend location turned the backend's own

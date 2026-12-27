@@ -76,23 +76,20 @@ is internet → `import` back on the box) — see
 ## Services & Ports
 
 Every web UI sits behind the main nginx, which terminates TLS and asks for
-the Intact login before proxying. Access is `https://YOUR_IP` unless a port is
-listed. On `127.0.0.1` the ports 5000, 5601, 8443, 9200 and 9443 go to the
-modules directly, for on-box use only. On the network addresses, 5000, 5601,
-8443 and 9443 go to small nginx containers (`intact_port_*`) that ask for the
-Intact login. The backend starts them, and opens the ports again when the
-address of the server changes. `install.sh` starts containers only for enabled
-modules.
+the Intact login before proxying. A browser needs only `https://YOUR_IP`: each
+tool has its own path there. On `127.0.0.1` the ports 5000, 5601, 8443, 9200
+and 9443 go to the modules directly, for on-box use only. `install.sh` starts
+containers only for enabled modules.
 
 | Module | What it does | Access | Containers |
 |---|---|---|---|
 | **Dashboard** | Web UI — workflows, blueprints, reports, settings | `/` | `intact_backend`, `intact_tusd`, `intact_nginx` |
 | **Velociraptor** | Endpoint forensics + remote collection | `/velociraptor/` (proxied — not the upstream port) | `intact_velociraptor` |
-| **TimeSketch** | Timeline analysis — ingests Plaso super-timelines, pivots across hosts from one view | `:5000` | `intact_timesketch_web`, `_web_v3`, `_web_legacy`, `_worker`, `_nginx`, `_postgres`, `_redis`, `_opensearch` |
-| **ELK** | Searchable log store + Kibana. Indexes Velociraptor hunts and Sigma matches | `:5601` (Elasticsearch is box-only) | `intact_elasticsearch`, `intact_logstash`, `intact_kibana` |
-| **IRIS** | Case management — incidents, assignees, evidence chains, runbook progress | `:8443` | `intact_iris_app`, `_db`, `_worker`, `_rabbitmq`, `_nginx` |
-| **VolWeb** | Memory forensics (Volatility 3 + YARA) | `:8002` | `intact_volweb_frontend`, `_backend`, `_workers`, `_workers_yarascan`, `_postgresdb`, `_redis` |
-| **Portainer** | Container management — inspect, restart, tail logs | `:9443` | `intact_portainer`, `intact_portainer_agent` |
+| **TimeSketch** | Timeline analysis — ingests Plaso super-timelines, pivots across hosts from one view | `/timesketch/` | `intact_timesketch_web`, `_web_v3`, `_web_legacy`, `_worker`, `_nginx`, `_postgres`, `_redis`, `_opensearch` |
+| **ELK** | Searchable log store + Kibana. Indexes Velociraptor hunts and Sigma matches | `/kibana/` (Elasticsearch is box-only) | `intact_elasticsearch`, `intact_logstash`, `intact_kibana` |
+| **IRIS** | Case management — incidents, assignees, evidence chains, runbook progress | `/iris/` | `intact_iris_app`, `_db`, `_worker`, `_rabbitmq`, `_nginx` |
+| **VolWeb** | Memory forensics (Volatility 3 + YARA) | `/volweb/` | `intact_volweb_frontend`, `_backend`, `_workers`, `_workers_yarascan`, `_postgresdb`, `_redis` |
+| **Portainer** | Container management — inspect, restart, tail logs | `/portainer/` | `intact_portainer`, `intact_portainer_agent` |
 | **Case Analysis (Fusion)** | Correlates every host + module into one incident graph → fused report, advisory, timeline, Identities, and grounded chat | in Dashboard | — |
 | **Memory** | Remote acquisition (AVML / WinPmem), analysed in the VolWeb stack | in Dashboard | — |
 | **Cloud DFIR** | AWS **CloudTrail** and Microsoft 365 / Azure AD **(DFIR-O365RC)** collection + SIGMA detections | in Dashboard | in `intact_backend` |
@@ -105,32 +102,21 @@ modules.
 > you are not using.
 
 
-**Firewall.** `443` in from analysts (Dashboard, `/velociraptor/`, `/api/`) and
+**Firewall.** `443` in from analysts (the dashboard and every tool) and
 `8000` in from endpoint subnets — Velociraptor agents phone home on 8000, and if
 it is blocked they silently never appear in the Clients list. `80` redirects to
-HTTPS. The module ports above (5601, 9443, 8443, 5000, 8002) should be
-locked to the analyst subnet.
+HTTPS. No other port is open to the network.
 
-**Changing a port.** Each tool's public port lives under its module in
-`config.yaml`; a missing key means the default:
+**Changing the agent port.** Set `modules.velociraptor.agent_port` in
+`config.yaml` (default `8000`), then see
+[Changing the IP or the agent port after install](#changing-the-ip-or-the-agent-port-after-install).
+The other ports are fixed.
 
-| Tool | `config.yaml` key | Default |
-|---|---|---|
-| Kibana | `modules.elk.kibana_port` | `5601` |
-| Portainer | `modules.portainer.port` | `9443` |
-| IRIS | `modules.iris.port` | `8443` |
-| TimeSketch | `modules.timesketch.port` | `5000` |
-| VolWeb | `modules.volweb.port` | `8002` |
-| Velociraptor agents | `modules.velociraptor.agent_port` | `8000` |
-
-To change one on an installed box, see
-[Changing the IP or ports after install](#changing-the-ip-or-ports-after-install).
-The dashboard stays on `443`, and the box-only module ports are fixed. An
-upgrade keeps a port that you selected. The releases 20261116 to 20261217 used
-5602, 9444, 8444 and 5443: an upgrade moves those tools to the ports above, and
-the old numbers close. Update the firewall and the bookmarks. If another program
-on the server already uses one of these ports, that tool does not open: select a
-different port for it. These four ports are IPv4 only.
+**Upgrading from an earlier release.** The tools had their own ports (5601,
+9443, 8443, 5000 and 8002, or 5602, 9444, 8444 and 5443). An upgrade moves them
+to the paths above and closes those ports. Update the bookmarks and close the
+ports in the firewall. The keys `kibana_port` and `port` in `config.yaml` have
+no effect.
 
 `443` outbound is used during install and upgrade, and by enabled modules that
 call out (LLM providers, Microsoft Graph, AWS). It can be skipped entirely if
@@ -262,21 +248,20 @@ Notes:
 
 ## Scripts
 
-### Changing the IP or ports after install
+### Changing the IP or the agent port after install
 
-One run applies whatever changed: the IP, the ports (the
-[`config.yaml` keys above](#services--ports)), or both. If nothing changed it
-says so and leaves the containers alone. Intact restarts its services and is
-offline for a few minutes.
+One run applies whatever changed: the IP, the
+[agent port](#services--ports), or both. If nothing changed it says so and
+leaves the containers alone. Intact restarts its services and is offline for a
+few minutes.
 
-The default ports are correct for most
-installations. Change one only if another program on the server uses it, a
-firewall blocks it, or a security policy does not permit it. To change a
-port, edit its key in `config.yaml` first. Then, from the `intact` folder:
+Change the agent port only if another program on the server uses it, a firewall
+blocks it, or a security policy does not permit it. Edit its key in
+`config.yaml` first. Then, from the `intact` folder:
 
 ```bash
-sudo bash scripts/change_ip.sh 192.168.120.11   # new IP (and any port changes)
-sudo bash scripts/change_ip.sh                  # ports only: keeps the IP in config.yaml
+sudo bash scripts/change_ip.sh 192.168.120.11   # new IP (and a changed agent port)
+sudo bash scripts/change_ip.sh                  # agent port only: keeps the IP in config.yaml
 ```
 
 If the IP changed, open Intact at `https://NEW_IP/` once it is back.

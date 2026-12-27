@@ -1,20 +1,18 @@
 #!/bin/bash
-# Intact.AI — change the platform IP and/or the public ports after install.
+# Intact.AI — change the platform IP and/or the agent port after install.
 #
 # config.yaml is the single source of truth. `domain:` is the platform IP:
 # install.sh propagates it into modules/velociraptor/.env, the TLS certs (CN),
 # the Velociraptor client installers, and VolWeb's Django CSRF trusted origins
 # (modules/volweb/.env); every other module talks over Docker DNS and holds no
-# literal IP. The per-module public ports (modules.elk.kibana_port,
-# modules.{iris,portainer,timesketch,volweb}.port, modules.velociraptor.agent_port)
-# land in modules/nginx/.env and modules/velociraptor/.env.
+# literal IP. modules.velociraptor.agent_port lands in modules/velociraptor/.env.
 #
 # Usage: sudo bash scripts/change_ip.sh [NEW_IP] [-y|--yes] [--force]
 #
-# One shot: it compares NEW_IP (default: config.yaml domain) and the ports in
+# One shot: it compares NEW_IP (default: config.yaml domain) and the port in
 # config.yaml with what the box applies NOW (the .env files, not config.yaml,
 # because Settings writes config.yaml before it runs this) and does only what
-# differs: the IP pipeline, the ports, or both. Nothing differs -> it says so
+# differs: the IP pipeline, the port, or both. Nothing differs -> it says so
 # and touches no container.
 #
 # The IP pipeline re-derives from config.yaml (re-running the same install
@@ -41,7 +39,7 @@ usage() {
     cat <<EOF
 Usage: sudo bash scripts/change_ip.sh [NEW_IP] [-y|--yes] [--force]
 
-Apply a new platform IP and/or the public ports set in config.yaml, in one run.
+Apply a new platform IP and/or the agent port set in config.yaml, in one run.
 
 Arguments:
   NEW_IP        The new IPv4 address (default: config.yaml domain)
@@ -56,13 +54,12 @@ It applies only what differs from what the box runs now:
   IP changed:    config.yaml domain, module .env files, stray old-IP literals,
                  TLS certs (CN=NEW_IP), Velociraptor, backend, VolWeb, the
                  cert consumers, Velociraptor client installers
-  Ports changed: modules/nginx/.env + modules/velociraptor/.env, recreates
-                 intact_nginx; an agent_port change also patches Velociraptor
-                 and regenerates the client installers
+  Port changed:  modules/velociraptor/.env, patches Velociraptor and
+                 regenerates the client installers
   Nothing:       says so and exits 0 without touching a container
 
-Ports must be 1-65535, all different, and not 80/443/8080; an unusable one
-stops the run before anything is changed.
+The port must be 1-65535 and not one that Intact.AI uses itself; an unusable
+one stops the run before anything is changed.
 EOF
 }
 
@@ -110,8 +107,7 @@ _applied_ip() {
 _applied_ports() {
     local var def cur env
     while IFS='=' read -r var def; do
-        env="${SCRIPT_DIR}/modules/nginx/.env"
-        [[ "$var" == VELOX_AGENT_PORT ]] && env="${SCRIPT_DIR}/modules/velociraptor/.env"
+        env="${SCRIPT_DIR}/modules/velociraptor/.env"
         # No Velociraptor .env: nothing publishes the agent port, so it never differs.
         [[ -f "$env" ]] || def="$(public_port "$var")"
         cur="$(sed -n "s/^${var}=//p" "$env" 2>/dev/null | tail -1)"
@@ -126,8 +122,7 @@ _write_ports() {
     local var val env
     while IFS='=' read -r var val; do
         [[ -n "$var" ]] || continue
-        env="${SCRIPT_DIR}/modules/nginx/.env"
-        [[ "$var" == VELOX_AGENT_PORT ]] && env="${SCRIPT_DIR}/modules/velociraptor/.env"
+        env="${SCRIPT_DIR}/modules/velociraptor/.env"
         [[ -f "$env" ]] && UPDATE_ENV_ADD_ONLY=0 update_env_var "$env" "$var" "$val"
     done <<< "$1"
 }
@@ -364,7 +359,7 @@ change_ip_main() {
     if ! errs="$(config_public_ports 2>&1 >/dev/null)"; then
         log_error "config.yaml has an unusable public port; nothing was changed:"
         while IFS= read -r l; do log_error "  $l"; done <<< "$errs"
-        log_error "  Ports must be 1-65535, all different, and not 80/443/8080."
+        log_error "  The port must be 1-65535 and not one that Intact.AI uses itself."
         return 1
     fi
 
@@ -380,7 +375,7 @@ change_ip_main() {
     [[ "$old_ports" != "$new_ports" ]] && ports_changed=true
 
     if [[ "$ip_changed" == false && "$ports_changed" == false ]]; then
-        log_success "Nothing to change: the box already serves IP ${new_ip} and the ports in config.yaml."
+        log_success "Nothing to change: the box already serves IP ${new_ip} and the port in config.yaml."
         log_info "  To re-apply the IP pipeline anyway (repair), add --force."
         return 0
     fi
@@ -412,7 +407,7 @@ change_ip_main() {
             UPDATE_ENV_ADD_ONLY=0 update_env_var "${SCRIPT_DIR}/modules/velociraptor/.env" \
                 VELOX_SERVER_URL "https://${new_ip}:${new_agent}/"
         fi
-        log_success "Ports written to modules/nginx/.env and modules/velociraptor/.env"
+        log_success "Agent port written to modules/velociraptor/.env"
     fi
 
     if ! docker info >/dev/null 2>&1; then
@@ -422,34 +417,6 @@ change_ip_main() {
     fi
 
     [[ "$ip_changed" == true ]] && _apply_ip_containers "$old_ip" "$new_ip"
-
-    local rc=0
-    if [[ "$ports_changed" == true ]]; then
-        # A tool still holding the number VolWeb or the agents move to would keep
-        # intact_nginx, and the dashboard, from starting. The backend starts these again.
-        local held
-        held="$(docker ps -aq --filter 'name=^intact_port_' 2>/dev/null)"
-        # shellcheck disable=SC2086
-        [[ -z "$held" ]] || docker rm -f $held >/dev/null 2>&1 || true
-        # compose recreates intact_nginx only when VolWeb's port changed. The other
-        # tools' ports are the backend's (services/tool_ports.py): it reads
-        # config.yaml each minute.
-        if ( cd "${SCRIPT_DIR}/modules/nginx" && docker compose up -d --pull never ); then
-            log_success "intact_nginx is up with the configured ports"
-            log_info "  Kibana, IRIS, Portainer and Timesketch open on their ports within a minute"
-        else
-            # Usually a port already taken on the host; compose has then removed
-            # the old container and the dashboard is down. Bring it back on the
-            # old ports and keep the .env at those, so a re-run retries. The IP
-            # half below still runs: it is independent of the ports.
-            log_error "Recreating intact_nginx failed (a port in use?) -- check: docker logs intact_nginx"
-            _write_ports "$(grep -v '^VELOX_AGENT_PORT=' <<< "$old_ports")"
-            ( cd "${SCRIPT_DIR}/modules/nginx" && docker compose up -d --pull never ) \
-                && log_warn "  intact_nginx is back on the previous ports" \
-                || log_error "  intact_nginx is down -- check: docker logs intact_nginx"
-            rc=1
-        fi
-    fi
 
     # Reload every TLS cert consumer so it serves the freshly-rotated cert:
     # restarts each (clearing stale upstream DNS too), verifies it comes back
@@ -471,19 +438,15 @@ change_ip_main() {
     fi
 
     echo
-    if [[ "$rc" -ne 0 ]]; then
-        log_error "The module ports were NOT applied (above); everything else was. Fix the cause and re-run."
-        return "$rc"
-    fi
-    log_success "Applied: IP ${new_ip}$([[ "$ports_changed" == true ]] && echo ", ports from config.yaml")"
+    log_success "Applied: IP ${new_ip}$([[ "$ports_changed" == true ]] && echo ", agent port ${new_agent}")"
     echo
     echo "  Access:"
     echo "    Dashboard:   https://${new_ip}"
-    echo "    Kibana:      https://${new_ip}:$(public_port KIBANA_PORT)"
-    echo "    IRIS:        https://${new_ip}:$(public_port IRIS_PORT)"
-    echo "    Portainer:   https://${new_ip}:$(public_port PORTAINER_PORT)"
-    echo "    Timesketch:  https://${new_ip}:$(public_port TIMESKETCH_PORT)"
-    echo "    VolWeb:      https://${new_ip}:$(public_port VOLWEB_PORT)"
+    echo "    Kibana:      https://${new_ip}/kibana/"
+    echo "    IRIS:        https://${new_ip}/iris/"
+    echo "    Portainer:   https://${new_ip}/portainer/"
+    echo "    Timesketch:  https://${new_ip}/timesketch/"
+    echo "    VolWeb:      https://${new_ip}/volweb/"
     echo "    Agents:      https://${new_ip}:${new_agent}/"
     echo
     if [[ "$old_ip" != "$new_ip" ]]; then

@@ -110,26 +110,28 @@ LOOPBACK_ONLY = [
     (5044, "logstash beats input — no TLS, no auth, forgeable evidence"),
     (9600, "logstash monitoring"),
     (50000, "logstash tcp input"),
-    # Published to the LAN until every web UI moved behind nginx; from there it
-    # would bypass the Intact login. Kibana, IRIS, Portainer and Timesketch keep
-    # their port on 127.0.0.1 too, but the LAN side of it is gated (NGINX_GATED).
+    # Published to the LAN until every web UI moved behind nginx on 443; from there each
+    # one would bypass the Intact login. They keep their port on 127.0.0.1, where the
+    # install and upgrade probes call them.
     (9200, "Elasticsearch — every forensic document on the box"),
+    (5601, "Kibana — /kibana/ now"),
+    (8443, "IRIS — /iris/ now"),
+    (9443, "Portainer — the Docker socket, i.e. host root; /portainer/ now"),
+    (5000, "Timesketch — /timesketch/ now"),
+    (8002, "VolWeb — /volweb/ now"),
+    (8080, "the old plain-HTTP dashboard port"),
 ]
 
-# The nginx entry points for those services, as (module, config.yaml key,
-# default port, path, what). Each must send an unauthenticated browser to the
-# Intact login: an nginx 404 or a service's own login page here means the gate
-# is missing. The extra ports have to redirect to login.html on 443, since the
-# login page only lives there. Each tool sits at the root of its own port (its
-# own browser origin, apart from the dashboard); the operator picks the host
-# port per module in config.yaml, so read it there -- see _gated_entry_points.
+# The nginx entry points for those services, all on 443 (path, what). Each must send an
+# unauthenticated browser to the Intact login: an nginx 404 or a service's own login page
+# here means the gate is missing.
 NGINX_GATED = [
-    (None, None, 443, "/velociraptor/", "Velociraptor"),
-    ("elk", "kibana_port", 5601, "/", "Kibana"),
-    ("portainer", "port", 9443, "/", "Portainer"),
-    ("iris", "port", 8443, "/", "IRIS"),
-    ("timesketch", "port", 5000, "/", "Timesketch"),
-    ("volweb", "port", 8002, "/", "VolWeb"),
+    ("/velociraptor/", "Velociraptor"),
+    ("/kibana/", "Kibana"),
+    ("/portainer/", "Portainer"),
+    ("/iris/", "IRIS"),
+    ("/timesketch/", "Timesketch"),
+    ("/volweb/", "VolWeb"),
 ]
 
 # Services that must NOT be reachable from another container on the box. Each
@@ -745,21 +747,16 @@ def register(runner, cfg):
                        "every endpoint on the network")
 
         # --- and the nginx entry points must demand the Intact login --------
-        for port, path, what in _gated_entry_points(REPO_DIR):
-            url = f"https://{cfg.platform_host}:{port}{path}"
-            # The backend opens the tool ports up to a minute after it starts.
-            for _ in range(9):
-                if _tcp_open(cfg.platform_host, port):
-                    break
-                time.sleep(10)
+        for path, what in NGINX_GATED:
+            url = f"https://{cfg.platform_host}{path}"
             try:
                 r = c.s.get(url, timeout=15, allow_redirects=False)
                 code, loc = r.status_code, r.headers.get("Location", "")
             except Exception as exc:                          # noqa: BLE001
                 code, loc = f"error: {str(exc)[:60]}", ""
-            detail.setdefault("nginx_gated", {})[f"{port}{path}"] = \
+            detail.setdefault("nginx_gated", {})[path] = \
                 f"{code} {loc}".strip()
-            ctx.check(f"{what} ({port}{path}) sends an unauthenticated caller "
+            ctx.check(f"{what} ({path}) sends an unauthenticated caller "
                       f"to the Intact login",
                       _is_login_redirect(code, url, loc),
                       expected="302 -> login.html on 443",
@@ -1098,37 +1095,12 @@ def _peer_can_reach(target_container, port, timeout=6):
     return "REACHABLE_" in probe.out
 
 
-def _gated_entry_points(root):
-    """NGINX_GATED as (port, path, what), each port from root's config.yaml.
-
-    An absent key (every box whose config.yaml predates the per-module ports)
-    or one still at the number 20261116 to 20261217 shipped means the default.
-    """
-    former = {"kibana_port": 5602, "portainer": 9444, "iris": 8444, "timesketch": 5443}
-    try:
-        import yaml
-        with open(os.path.join(root, "config.yaml"), encoding="utf-8") as fh:
-            mods = (yaml.safe_load(fh) or {}).get("modules") or {}
-    except Exception:                                         # noqa: BLE001
-        mods = {}
-    out = []
-    for mod, key, default, path, what in NGINX_GATED:
-        spec = mods.get(mod) if mod else None
-        val = spec.get(key) if isinstance(spec, dict) else None
-        port = int(val) if str(val).isdigit() else default
-        if port == former.get(key, former.get(mod)):
-            port = default
-        out.append((port, path, what))
-    return out
-
-
 def _is_login_redirect(code, url, location):
     """True when `location` (as sent for `url`) lands on login.html on port 443."""
     from urllib.parse import urljoin, urlsplit
     if code not in (301, 302, 303, 307) or not location:
         return False
-    # Relative Location resolves against the request's port, so a bare
-    # "/login.html" from :8443 is the wrong-port bug, not a pass.
+    # A tool's own /iris/login or an address on another port is not the Intact login.
     target = urlsplit(urljoin(url, location))
     return target.path == "/login.html" and target.port in (None, 443)
 

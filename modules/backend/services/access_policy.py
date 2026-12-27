@@ -437,7 +437,6 @@ POLICY = {
     # Every role's page locks itself while an upgrade is being applied.
     "system.upgrade_lock_state": READONLY,
     # Tool tiles: Read-only opens no tool.
-    "system.get_service_ports": OPERATOR,
     # Tells whoever reads it which public default password still works.
     "security.get_default_passwords": ADMIN,
     "security.get_audit_forward": ADMIN,

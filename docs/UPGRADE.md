@@ -114,6 +114,19 @@ by `--only` is re-applied only when the package carries its image (an offline
 or Import package; an online `--only` run never downloaded it). `--skip` is
 hands-off: a skipped module is never touched.
 
+## The tools move to port 443
+
+Kibana, Portainer, IRIS, Timesketch and VolWeb open at `https://YOUR_IP/kibana/`,
+`/portainer/`, `/iris/`, `/timesketch/` and `/volweb/`. The upgrade does this by
+itself. The ports they had before close, so:
+
+* change the bookmarks. The buttons in the dashboard are correct already;
+* the firewall needs only `443` for people and `8000` for the Velociraptor agents;
+* `modules.elk.kibana_port` and `modules.<tool>.port` in `config.yaml` have no
+  effect, also when you had set your own number. They can stay in the file.
+
+If the upgrade of `intact` rolls back, the old ports come back with it.
+
 ## Reading the report
 
 ```

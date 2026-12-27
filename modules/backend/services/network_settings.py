@@ -1,4 +1,4 @@
-"""Network settings: the appliance's IP/domain and each tool's public port.
+"""Network settings: the appliance's IP/domain and the Velociraptor agents' port.
 
 Settings -> Network writes them into config.yaml and then runs
 scripts/change_ip.sh, which applies whatever differs from what is live. That
@@ -19,26 +19,16 @@ import yaml
 
 from services.proc import HOST_PATH
 
-# (reply key, config.yaml module, key, default). This table, FORMER and RESERVED must
-# stay identical to lib/config.sh:config_public_ports, which change_ip.sh validates
-# with: a port the dashboard accepts and the script refuses fails the run after
-# config.yaml was already written. tests/test_network_settings.py compares them.
-# The first four are published by services/tool_ports.py, the others by compose.
+# (reply key, config.yaml module, key, default). Everything a browser opens is on 443, the
+# tools under their paths (nginx.conf), so the agents' port is the only one left to choose.
+# This table and RESERVED must stay identical to lib/config.sh:config_public_ports, which
+# change_ip.sh validates with: a port the dashboard accepts and the script refuses fails the
+# run after config.yaml was already written. tests/test_network_settings.py compares them.
 PORTS = (
-    ("kibana", "elk", "kibana_port", 5601),
-    ("portainer", "portainer", "port", 9443),
-    ("iris", "iris", "port", 8443),
-    ("timesketch", "timesketch", "port", 5000),
-    ("volweb", "volweb", "port", 8002),
     ("velociraptor_agent", "velociraptor", "agent_port", 8000),
 )
-# What 20261116 to 20261217 shipped in config.yaml for these tools. Read as the default,
-# so a box that never chose a port gets the tool's own one; any other value was chosen.
-FORMER = {"kibana": 5602, "portainer": 9444, "iris": 8444, "timesketch": 5443}
-# Ports a public bind on every address collides with. The four tools are published per
-# address (tool_ports.py), so a port that a tool keeps on 127.0.0.1 is free for them.
-BOX_ONLY = (5601, 8443, 9443, 5000)
-RESERVED = {80: "the dashboard", 443: "the dashboard", 8080: "the dashboard",
+# Ports that collide with the dashboard or with one a module keeps on 127.0.0.1.
+RESERVED = {80: "the dashboard", 443: "the dashboard",
             9200: "Elasticsearch", 5601: "Kibana (box-only)", 5044: "Logstash",
             9600: "Logstash", 50000: "Logstash", 8443: "IRIS (box-only)",
             9443: "Portainer (box-only)", 5000: "Timesketch (box-only)",
@@ -90,7 +80,7 @@ def current():
     for key, mod, field, default in PORTS:
         raw = (mods.get(mod) or {}).get(field)
         port = _as_port(raw)
-        ports[key] = port if port and 1 <= port <= 65535 and port != FORMER.get(key) else default
+        ports[key] = port if port and 1 <= port <= 65535 else default
     return {"domain": str(cfg.get("domain") or "").strip(), "ports": ports}
 
 
@@ -118,15 +108,13 @@ def validate(domain, ports):
     given = ports if isinstance(ports, dict) else {}
     have = current()["ports"]
     out, seen = {}, {}
-    for key, mod, field, default in PORTS:
+    for key, mod, field, _default in PORTS:
         name = f"modules.{mod}.{field}"
         raw = given.get(key, have[key])
         port = _as_port(raw)
-        if port is not None and port == FORMER.get(key):
-            port = default
         if port is None or not 1 <= port <= 65535:
             errs.append(f"{name}: '{raw}' is not a port number (1-65535)")
-        elif port in RESERVED and not (key in FORMER and port in BOX_ONLY):
+        elif port in RESERVED:
             errs.append(f"{name}: {port} is already used by {RESERVED[port]}")
         elif port in seen:
             errs.append(f"{name}: {port} is also {seen[port]}")

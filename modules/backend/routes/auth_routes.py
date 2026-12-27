@@ -23,15 +23,18 @@ auth_bp = Blueprint('auth', __name__)
 # Timesketch keeps its own session after its header SSO signs a user in
 # (Phase 0, docs/PLAN_multi_user_accounts.md): left alone, the next person to
 # sign in to the dashboard in the same browser would land in Timesketch as the
-# previous one. Cookies are not isolated by port, so the dashboard expires them.
+# previous one, so the dashboard expires them. A tool's cookies live under its path
+# (nginx.conf); at "/" are the ones a release before that left in the browser.
 # Kibana's `sid` too: with no injected credential (an account not made yet)
 # Kibana would fall back to a form login left in this browser by someone else.
-TOOL_SESSION_COOKIES = ("timesketch_session", "remember_token", "sid")
+TOOL_SESSION_COOKIES = (("timesketch_session", "/timesketch/"), ("remember_token", "/timesketch/"),
+                        ("sid", "/kibana/"), ("session", "/iris/"))
 
 
 def _expire_tool_sessions(resp):
-    for name in TOOL_SESSION_COOKIES:
+    for name, tool_path in TOOL_SESSION_COOKIES:
         if hasattr(resp, "delete_cookie"):
+            resp.delete_cookie(name, path=tool_path)
             resp.delete_cookie(name, path="/")
     return resp
 
@@ -684,7 +687,7 @@ def auth_verify():
         return '', 403, who         # logged too: who tried a tool above their role
     # nginx injects this user's own credential into the tool request, so a
     # state change from another origin (a script on another port of the box,
-    # which is "same-site") would run as them. The tool's own pages are its own
+    # which is "same-site") would run as them. The tools' own pages are on this
     # origin and pass (Sec-Fetch-Site: same-origin).
     if auth.csrf_problem(request.headers.get('X-Original-Method') or 'GET', request.headers):
         auth.audit('denied', request, username_value=session.get('user'), reason='csrf_rejected',
@@ -730,11 +733,13 @@ def auth_tool_sso():
     if not nxt.startswith('/') or nxt.startswith('//') or '\\' in nxt:
         nxt = '/'
     resp = redirect(nxt)
+    # The path here, not in nginx: this reply can also carry a renewed intact_session, and a
+    # copy of that one under the tool's path would outlive a sign-out.
     for name, value in cookies.items():
-        resp.set_cookie(name, value, path='/', secure=True, httponly=True, samesite='Lax')
+        resp.set_cookie(name, value, path=f'/{tool}/', secure=True, httponly=True, samesite='Lax')
     # nginx sends IRIS's GET /login here only without this: a session the tool did
     # not keep shows its own form instead of looping through here.
-    resp.set_cookie(f'intact_sso_{tool}', '1', max_age=20, path='/', secure=True,
+    resp.set_cookie(f'intact_sso_{tool}', '1', max_age=20, path=f'/{tool}/', secure=True,
                     httponly=True, samesite='Lax')
     resp.headers['Cache-Control'] = 'no-store'
     return resp

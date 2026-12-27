@@ -97,12 +97,6 @@ def get_intact_version():
     return jsonify(version_payload(os.environ.get('INTACT_PATH', '/app/workdir'),
                                    os.environ.get('BACKEND_VERSION')))
 
-@system_bp.route('/api/system/service-ports', methods=['GET'])
-def get_service_ports():
-    """The public ports the dashboard tiles open, from config.yaml modules.*."""
-    from services import network_settings
-    return jsonify(network_settings.current()["ports"])
-
 @system_bp.route('/api/system/upgrade-lock', methods=['GET'])
 def upgrade_lock_state():
     """Is an upgrade being applied? Every page asks, and locks itself while one is.
