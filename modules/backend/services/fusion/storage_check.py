@@ -12,6 +12,9 @@ ROOT = "/data/downloads"                 # where the rows are kept; uploads are 
 # Rows are kept as text beside the record they came from: 1.0 to 1.63 times the log's own
 # size, measured on Windows, Sysmon and Entra ID exports (2026-12-27).
 STORED = 1.7
+# Intact keeps the first 2 million rows of a log (external_logs.MAX_ROWS) and those with a detection. 16 million rows,
+# 16 GB of text, took 5.4 GB (2026-12-27); the rest is for the largest file inside, which is unpacked while it is read.
+MOST = 12 * 10**9
 PACKED = 30                              # times larger when unpacked, where the file does not say it: .bz2, .xz, a .gz in a .zip
 HEAD, TAIL = 1 << 20, 256 << 10          # what a file is judged by: its first and last bytes
 _reading: dict = {}                      # run id -> bytes it will need: files added but not read yet
@@ -54,7 +57,7 @@ def needs(name, size, head, tail=b"") -> int:
         text = seen * total // len(files) if files else size * PACKED
     elif head.startswith((b"BZh", b"\xfd7zXZ")):
         text = size * PACKED
-    return int(size + text * (1 if what["kind"] == "velociraptor" else STORED))
+    return int(size + (text if what["kind"] == "velociraptor" else min(text * STORED, MOST)))
 
 
 def _ends(path) -> tuple:

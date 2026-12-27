@@ -2921,6 +2921,11 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
         summary["rows_not_kept"] = unsaved
         log(f"the detection rules read all {summary['rows']:,} row(s). {unsaved:,} row(s) with no detection, after "
             f"the first {MAX_ROWS:,}, are not kept: chat cannot search them", "warning")
+    if summary.get("copies"):
+        log(f"{summary['copies']:,} event(s) are in more than one file of the upload. Intact read each event one time", "info")
+    if summary.get("repeated_lines"):
+        log(f"{summary['repeated_lines']:,} row(s) only repeat a line of a program. The detection rules read all of them. "
+            "Intact kept the first 20 rows of each line, and the number of the others", "info")
     if summary.get("outside_window"):
         log(f"{summary['outside_window']:,} event(s) are outside the time window "
             f"({window.get('start') or 'open'} to {window.get('end') or 'now'}). Intact did not keep them", "warning")
@@ -2934,6 +2939,8 @@ _EVENT_KINDS = {"log", "text", "Windows event log", "Linux journal", "Linux logo
 # What the rows of each file_readers type are called; the rest are "Collected files".
 _KIND_TYPE = {"Windows event log": "windows", "network capture": "network",
               **dict.fromkeys(("text", "PDF document", "rich text", "Office document", "e-mail", "mailbox", "picture"), "document")}
+_THIN_FROM = 100_000                                        # a small log stays as it is
+_REPEATS_KEPT = 20_000
 _NOT_READ_SHOWN = 200                                       # names kept on the run; the log has the count
 
 
@@ -3016,12 +3023,15 @@ def _batches(case_id, run_id, path, name, work, log, window=None):
 
 def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
     from services.workflow_service import is_cancelled
-    from . import file_readers as fr
+    from . import file_readers as fr, native
     from .part_workers import side_by_side
     from .storage_check import text_of
     machines, inside, not_read, kinds = _Machines(), 0, [], {}
     first, files = True, {}
     _inside[run_id] = files
+    # An export often has its events twice (packed and unpacked), and a program's line a million times.
+    waste, numbers = native.waste(), itertools.count(1)
+    read_rows = copied = 0
     packed, seen, entry = {}, 0, None                      # sizes in the zip; those of the finished files; the file of the zip now read
 
     def progress(share):
@@ -3062,7 +3072,19 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
         rows = alerts = outside = 0
         source = "" if part.kind in ("log", "text") else f"Data type found: {part.kind}"
         limit = window if part.kind in _EVENT_KINDS else None
-        sets, no = {}, 0
+        sets, no, copies, number = {}, 0, 0, next(numbers)
+
+        def once(texts):
+            """The texts without the events that an earlier file has."""
+            nonlocal copies
+            for text in texts:
+                if waste:
+                    text, n = waste.cut(text, number)
+                    copies += n
+                    if n and not text.strip():
+                        continue
+                yield text
+
         say = log if alone else (lambda msg, level="info": None)
         ids = fr.hashes(part.path) if part.path and not (alone and part.kind == "log") else {}
 
@@ -3115,7 +3137,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
                 of = -(-text_size // PIECE_CHARS)
                 if of > 1:
                     log(f"{part.name}: {text_size / 1e6:,.0f} MB of text. Intact reads it in about {of:,} parts", "info")
-                texts = side_by_side((pieces if part.kind == "log" else fr.readable)(part.path), sets.setdefault(None, {}), say,
+                texts = side_by_side(once((pieces if part.kind == "log" else fr.readable)(part.path)), sets.setdefault(None, {}), say,
                                      of, quiet=part.quiet, where=known, about=f"{part.name} ", window=limit)
                 with contextlib.closing(texts):            # Stop ends its workers at once
                     for text, done in texts:
@@ -3128,6 +3150,9 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
                             source = source_of(out)
                             if source and (of > 1 or alone):
                                 log(f"{part.name}: {source}", "info")
+                        read_rows += s["rows"]
+                        if waste and part.kind == "log" and read_rows > _THIN_FROM and not isinstance(out, list):
+                            s["repeated_lines"] = waste.thin(out)
                         yield out, s
                         if of > 1:
                             log(f"{part.name.rpartition('/')[2]}: part {no:,} of about {max(no, of):,}, {rows:,} row(s), {alerts:,} alert(s)"
@@ -3160,12 +3185,22 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
             yield [{"n": n, "raw": f}], {"format": part.kind, "via": "reader", "rows": 1, "alerts": 0, "row_errors": 0,
                                          "data_type": _KIND_TYPE.get(part.kind, "forensic") if alone else "forensic"}
         if not alone or why:
-            log(f"{part.name}: {source or 'Data type not found'}. {rows:,} row(s)" + (f", {alerts:,} alert(s)" if alerts else "")
+            if copies and not rows:
+                source = "Intact read all its events before, from another file"
+            log(f"{part.name}: {source or 'Data type not found'}. {rows:,} row(s)" + (f", {copies:,} copies of events in another file" if copies else "") + (f", {alerts:,} alert(s)" if alerts else "")
                 + (f", {outside:,} outside the time window" if outside else "")
                 + (f" — {why}" if why else "") + ("" if alone else progress(1)), "warning" if why else "info")
         first = False
+        copied += copies
     if first:
         raise ValueError("there are no files in it")
+    repeats = waste.repeats() if waste else []
+    if repeats:
+        yield [{"n": {k: v for k, v in (("ts", a), ("host", host), ("message", f"{n:,} more rows with this line, until {b}: {text}")) if v},
+                "raw": {"repeated_line": text, "rows_not_kept": n, "first": a, "last": b}} for n, a, b, host, text in repeats[:_REPEATS_KEPT]], \
+            {"format": "text", "via": "parser", "rows": 0, "alerts": 0, "row_errors": 0}
+    if copied:
+        yield [], {"rows": 0, "alerts": 0, "copies": copied}
     if inside or not_read:
         yield [], {"rows": 0, "alerts": 0, "inside": inside, "kinds": kinds, "not_read_count": len(not_read),
                    "not_read": not_read[:_NOT_READ_SHOWN],
@@ -3185,7 +3220,7 @@ def _room(run_id, need=0):
 def _add_summary(total, s):
     """A later piece's numbers into the file's summary."""
     total.update({k: s[k] for k in ("inside", "kinds", "not_read", "not_read_count", "files") if k in s})
-    for k in ("rows", "alerts", "row_errors", "behaviour", "leftover_lines", "outside_window"):
+    for k in ("rows", "alerts", "row_errors", "behaviour", "leftover_lines", "outside_window", "copies", "repeated_lines"):
         if s.get(k):
             total[k] = total.get(k, 0) + s[k]
     for part in ("sigma", "thor"):

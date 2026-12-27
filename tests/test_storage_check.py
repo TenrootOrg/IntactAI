@@ -45,6 +45,9 @@ class Needs(unittest.TestCase):
             z.writestr("b.jsonl", LOG)
         self.near(S.needs("a.zip", len(b.getvalue()), *ends(b.getvalue())), len(b.getvalue()) + 2 * rows)
 
+    def test_a_very_large_log_takes_no_more_than_the_rows_that_are_kept(self):
+        self.assertEqual((40 << 30) + S.MOST, S.needs("a.jsonl", 40 << 30, *ends(LOG)))
+
     def test_the_end_of_a_gz_says_its_size_and_the_start_how_many_times_4_gb(self):
         head = gzip.compress(LOG)[:20_000]                 # packs about r times
         r = S.needs("a.jsonl.gz", 1 << 20, head) / (1 << 20) / S.STORED

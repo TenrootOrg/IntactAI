@@ -52,6 +52,11 @@ def readable(path):
     return lib._readable(str(path), x.read, _is_header)
 
 
+def waste():
+    """What one upload has already shown (waste.rs), or None: then each row is read and kept."""
+    return lib.Waste() if on() and hasattr(lib, "Waste") else None
+
+
 def read_piece(text, log, known, no_model=(), **options):
     """external_logs._read_piece: (rows, summary), None when Python has to read this piece, or
     ASKS_MODEL when `model` is set and it has lines without a structure. The rows are the library's

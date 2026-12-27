@@ -341,7 +341,7 @@ mod bind {
 
     /// The rows of one piece. As a list it gives copies: change them with the methods below.
     #[pyclass]
-    struct Rows(Vec<Item>);
+    pub struct Rows(pub Vec<Item>);
 
     #[pymethods]
     impl Rows {
@@ -477,4 +477,4 @@ mod bind {
     }
 }
 #[cfg(feature = "module")]
-pub use bind::register;
+pub use bind::{register, Rows};

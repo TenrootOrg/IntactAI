@@ -19,6 +19,7 @@ pub mod keys;
 pub mod model_py;
 pub mod parse;
 pub mod piece;
+pub mod waste;
 pub mod pyre;
 #[cfg(feature = "module")]
 pub mod py;
@@ -44,6 +45,7 @@ fn fusion_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     files::register(m)?;
     sigma::register(m)?;
     piece::register(m)?;
+    waste::register(m)?;
     fieldspec::register(m)?;
     details::register(m)?;
     secret_args::register(m)?;

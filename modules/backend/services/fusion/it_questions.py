@@ -54,7 +54,7 @@ _TEMPLATES = (
     (r"account created|new user|added to .*(group|admins)|user added",
      "Was this account change on {host} at {when} made by IT ({user})?"),
     (r"remote desktop|\brdp\b|logon|psexec|winrm|remote", "Ask {user} whether they connected to {host} remotely at {when}."),
-    (r"7z|7za|archive|rar|zip|upload|exfil|transfer|lolbin|file sharing",
+    (r"\b7za?\b|archive|\brar\b|zip|upload|exfil|transfer|lolbin|file sharing",
      "Ask {user} whether they packed or sent these files from {host} at {when}."),
     (r"mimikatz|lsass|credential|rubeus|kerberos|dump|replication",
      "Is a security or admin tool that reads passwords expected on {host} at {when} ({user})?"),
@@ -153,7 +153,8 @@ CATEGORIES = (
      ("An account was created or given more rights. IT does this every day; an attacker does it to keep "
       "a way back in.", "נוצר חשבון או שנוספו לו הרשאות. צוות IT עושה זאת כל יום; תוקף עושה זאת כדי "
       "להשאיר לעצמו דרך חזרה.")),
-    ("data_out", r"7z|7za|archive|\brar\b|zip|upload|exfil|transfer|cloud storage|file sharing|rclone",
+    # (A time that ends in "...7Z" is no archive program.)
+    ("data_out", r"\b7za?\b|archive|\brar\b|zip|upload|exfil|transfer|cloud storage|file sharing|rclone",
      ("T1560", "T1567", "T1041", "T1048"), True, "user",
      ("On {when}, did someone on your side pack or send files from {host}{acct}?",
       "האם מישהו אצלכם דחס או שלח קבצים מהמחשב {host}{acct}, ב-{when}?"),
