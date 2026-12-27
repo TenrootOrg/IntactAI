@@ -1,0 +1,272 @@
+# Rules for firewalls, VPN gateways, web gateways and web application firewalls beside the installed SigmaHQ
+# and Splunk ones (2026-12-27). Generic: no organisation, tool or actor name; a product name only where its
+# log format needs it.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see
+#     `references`: Microsoft Sentinel (MIT), Panther (Apache-2.0), Splunk (Apache-2.0). Its condition is
+#     written on the product's own export and on the intact.* fields of services/fusion/network_audit.py.
+#   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27).
+# Levels: one administrator action that is also ordinary work is medium; high is for an act that opens
+# the device or the network to everybody, switches off protection, or is a clear attack.
+---
+title: Cloudflare Account Member Added
+id: 55b662a8-88a9-55d9-ada7-14ee361ffbb4
+status: experimental
+description: Somebody new can sign in to the account that controls the web sites, their names and their protection.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+- attack.t1098.003
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: \bmember_?add\b|\badd_?member\b|\bcreate\b.*\bmembers?\b|\bpost \S*/accounts/[^/ ]+/members\b
+  condition: selection
+falsepositives:
+- A new colleague
+level: medium
+---
+title: Cloudflare API Token Created or Global Key Read
+id: 9c490ff3-b1f9-59a2-8c3f-09b6144a1afe
+status: experimental
+description: A token or the global key works without a password and a second factor.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.001
+- attack.t1528
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: \btoken_create\b|\bapi_?key_(created|view)\b|\brotate_api_key\b|\btoken_roll\b|\bcreate\b.*\b(api_)?tokens?\b(?!.*tunnel)|\bpost
+      \S*/(user|accounts/[^/ ]+)/tokens\b
+  condition: selection
+falsepositives:
+- A token for a deployment, made by its owner
+level: medium
+---
+title: Cloudflare Firewall Rule Removed
+id: fc4b0186-5fb2-510b-83eb-766e90304cdf
+status: experimental
+description: A rule or a rule set of the firewall in front of the web sites was removed.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: \b(delete|del|remove)\b.*(firewall|ruleset|\bwaf\b|rate_?limit|access[_/]rules)|(firewall|waf|ruleset|rate_?limit)\S*_(delete|del|remove)\b
+  condition: selection
+falsepositives:
+- Clean-up of old rules
+level: medium
+---
+title: Cloudflare Firewall Rule Changed
+id: 23dcac78-5467-5f2e-9abf-6c6896e74a4e
+status: experimental
+description: A rule of the firewall in front of the web sites was made or changed.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: \b(create|add|update|edit|put|patch)\b.*(firewall|ruleset|\bwaf\b|rate_?limit|access[_/]rules)|(firewall|waf|ruleset|rate_?limit)\S*_(create|add|update|edit)\b
+  condition: selection
+falsepositives:
+- Daily work on the rules
+level: low
+---
+title: Cloudflare Protection Switched Off
+id: 946a371b-a87d-550e-878f-39d4aa16e481
+status: experimental
+description: 'The web application firewall, the browser check or the security level of a site was switched off:
+  each request reaches the server.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: (change_setting|setting_update|settings/).*\b(waf|browser_check|security_level)\b
+  'off':
+  - newValue|re: (?i)^\W*(off|essentially_off)\W*$
+  - metadata.value|re: (?i)^(off|essentially_off)$
+  - resource.request.value|re: (?i)^(off|essentially_off)$
+  - ResourceRequest.value|re: (?i)^(off|essentially_off)$
+  condition: selection and off
+falsepositives:
+- A short test by the owner of the site
+level: high
+---
+title: Cloudflare Log Export Removed
+id: 9dc9087b-e44e-5c8b-9605-fc35f514e256
+status: experimental
+description: 'The job that sends the logs of the web sites to storage or a SIEM was removed: later requests leave
+  no record there.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: \bdelete\b.*\blogpush\b|\blogpush\b.*\bdelete\b|logpush\S*_(delete|del)\b
+  condition: selection
+falsepositives:
+- The job was replaced by another one
+level: high
+---
+title: Cloudflare Access Policy Changed
+id: dc38050b-68ad-5ab5-afa3-7861c5f6f4b0
+status: experimental
+description: The rule that says who can open an internal application was changed or removed.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556.009
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: \b(create|update|delete|put|patch|post)\b.*(/access/(apps|policies|groups|identity_providers)|\baccess[._
+      ](app|application|polic|group|identity))
+  condition: selection
+falsepositives:
+- A planned change of who can open the application
+level: medium
+---
+title: Cloudflare Tunnel Created
+id: 39a41225-6b6c-5a61-925a-60aaecd97e1a
+status: experimental
+description: A tunnel opens a way from the internet to a machine behind the firewall, without a rule on that firewall.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.command-and-control
+- attack.t1572
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: \b(create|post)\b.*(cfd_tunnel|\btunnels?\b|warp_connector)|tunnel_create\b
+  condition: selection
+falsepositives:
+- A tunnel for a service of the organisation
+level: medium
+---
+title: Cloudflare Worker Deployed
+id: 716971ba-59ae-5560-b3ea-d3fdb143ae89
+status: experimental
+description: Code that sees and can change each request of a site was deployed.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: \b(create|update|put|post|deploy)\b.*\bworkers?[/._ ]
+  condition: selection
+falsepositives:
+- Daily work of developers
+level: low
+---
+title: Cloudflare DNS Record Changed
+id: a6cc8dc4-d07e-5ed3-ba26-6d6a65001792
+status: experimental
+description: A name of the organisation was made, changed or removed.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.resource-development
+- attack.t1584.002
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: \brec_(add|set|del|edit)\b|dns_record_\w+|\b(create|update|delete|put|patch|post)\b.*dns[_.]records?
+  condition: selection
+falsepositives:
+- Daily work, also of programs that keep names up to date
+level: low
+---
+title: Cloudflare DNS Record Removed (counted event)
+id: 02b05558-7fb5-5745-8556-82da5beeed65
+name: cloudflare_dns_removed
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.edge: account
+    intact.ok: 'true'
+    intact.says|re: \brec_del\b|dns_record_delete|\bdelete\b.*dns[_.]records?
+  condition: selection
+level: low
+---
+title: Many Cloudflare DNS Records Removed
+id: 55298cdf-b528-50da-8e3c-095dac4a3bce
+status: experimental
+description: One account removed twenty or more names within an hour.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1531
+correlation:
+  type: event_count
+  rules:
+  - cloudflare_dns_removed
+  group-by:
+  - user
+  timespan: 1h
+  condition:
+    gte: 20
+falsepositives:
+- A domain was moved or a test environment was removed
+level: medium

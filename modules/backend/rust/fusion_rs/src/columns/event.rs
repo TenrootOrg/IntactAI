@@ -1,7 +1,7 @@
 //! A row as the rules see it: `sigma_event`, `rule_fields`, `_asa_fields`; who did it: `_aws_who`,
 //! `_event_who`, `_cloud_who`; and what a log is: `guess_type`, `recognized`.
 use super::text::is_mail;
-use super::{cloud_audit, cloudtrail, or_empty, Raised};
+use super::{cloud_audit, cloudtrail, network_audit, or_empty, Raised};
 use crate::pyre::I;
 use crate::value::{head, is_space, lower, strip, Item, Row, Str, Val};
 use crate::{json, lazy_re, ts};
@@ -126,7 +126,9 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
             // A line split on spaces has no field a rule can name: the line is its only form.
             if !raw.iter().all(|(k, _)| is_unnamed(k)) {
                 // Named fields AND a message: rules may read either.
-                return Ok(Event::More(Row(vec![("_text".into(), line.clone()), ("text".into(), line.clone())])));
+                let mut more = Row(vec![("_text".into(), line.clone()), ("text".into(), line.clone())]);
+                network(raw.iter(), &mut more);
+                return Ok(Event::More(more));
             }
             text = Some(line.clone());
         }
@@ -140,6 +142,7 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
         let Val::Str(s) = &t else { return Err(Raised) };
         let mut row = Row(vec![("_text".into(), t.clone()), ("text".into(), t.clone())]);
         asa_fields(s, &mut row);
+        network_audit::device_line(s, &mut row);
         return Ok(Event::Whole(row));
     }
     let mut more = rule_fields(raw)?;
@@ -173,15 +176,35 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
         return Ok(Event::Whole(row));
     }
     // Azure / Entra / Microsoft 365: intact.* fields
-    let facts = if more.iter().any(|(k, _)| raw.has(k)) {
-        cloud_audit::facts(&with(raw, more.clone()))
+    let mut facts = if more.iter().any(|(k, _)| raw.has(k)) {
+        let row = with(raw, more.clone());
+        let mut got = cloud_audit::facts(&row);
+        if got.is_empty() {
+            network(row.iter(), &mut got);
+        }
+        got
     } else {
         cloud_audit::facts_of(|| raw.iter().chain(more.iter()))
     };
+    if facts.is_empty() {
+        network(raw.iter().chain(more.iter()), &mut facts);
+    }
     for (k, v) in facts.0 {
         more.set(k, v);
     }
     Ok(Event::More(more))
+}
+
+/// `_network`: the facts of a firewall, VPN or web application firewall row, added to `out`; a line of the
+/// device kept in one column of a search result gets the fields of the plain line too.
+fn network<'a>(cells: impl Iterator<Item = (&'a Str, &'a Val)>, out: &mut Row) {
+    let got = network_audit::facts(cells);
+    if let Some(Val::Str(t)) = got.get("_text") {
+        asa_fields(t, out);
+    }
+    for (k, v) in got.0 {
+        out.set(k, v);
+    }
 }
 
 fn first<'a>(d: &'a Row, keys: &[&str]) -> Option<&'a Val> {

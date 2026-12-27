@@ -109,6 +109,11 @@ fn threat(ev: &Event) -> bool {
 
 pub fn profiles(ev: &Event) -> Profiles {
     let mut out = Profiles::default();
+    // Cloudflare's audit log has the method and path of an API call: read as a request of a web client
+    if ev.row.get("intact.edge").and_then(Val::as_str) == Some("account") {
+        add!(out, "network_device", -, -);
+        return out;
+    }
     let first = |l: &[&'static Name]| l.iter().find_map(|x| ev.get(x).filter(|v| v.truthy())).map_or(String::new(), |v| lower(&v.to_text()));
     let chan = first(&[n!("Channel"), n!("LogName"), n!("log_name")]);
     let id = or(or(ev.get(n!("EventID")), || ev.get(n!("EventCode"))), || if has!(ev, "LogName", "ProviderName") { ev.get(n!("Id")) } else { None });
@@ -227,8 +232,8 @@ pub fn profiles(ev: &Event) -> Profiles {
         add!(out, -, "dns", -);
     }
     if has!(ev, "src_ip", "srcip", "source.ip", "src", "sourceaddress", "source address", "srcaddr")
-        && has!(ev, "dst_ip", "dstip", "destination.ip", "dst", "destinationaddress", "destination address", "dstaddr")
-        && has!(ev, "dst_port", "dstport", "destination.port", "dpt", "action", "destination port") {
+        && has!(ev, "dst_ip", "dstip", "destination.ip", "dst", "destinationaddress", "destination address", "dstaddr", "dest_ip")
+        && has!(ev, "dst_port", "dstport", "destination.port", "dpt", "dest_port", "action", "destination port") {
         add!(out, -, "firewall", -);
     }
     if has!(ev, "_text") && out.is_empty() {
@@ -288,6 +293,10 @@ pub fn profiles(ev: &Event) -> Profiles {
     }
     if has!(ev, "_text") && has!(ev, "message_id") && ev.get(n!("_text")).is_some_and(|t| ASA.is_match(&t.to_text())) {
         add!(out, "cisco", -, "asa");
+    }
+    // config/sigma-network, facts from network_audit.rs
+    if ev.row.has("intact.device") || ev.row.has("intact.waf") {
+        add!(out, "network_device", -, -);
     }
     out
 }
@@ -379,7 +388,9 @@ fn web(ev: &Event, out: &mut Profiles) {
         && has!(ev, "c-useragent", "cs-host", "cs-method", "useragent", "user_agent", "method", "http.request.method")
         || urls.iter().any(|u| host_path(u)) && has!(ev, "dst_ip", "dstip", "destination.ip", "dst")
         || has!(ev, "url", "c-uri") && has!(ev, "urlcategory", "url_category", "urlclass", "urlsupercategory") {
-        add!(out, -, "proxy", -);
+        if !has!(ev, "httprequest.remoteip") {             // Google's load balancer: a server's log
+            add!(out, -, "proxy", -);
+        }
     }
     // HTTP seen on the wire: both ends of the request are in it.
     if has!(ev, "http.url", "uri") && has!(ev, "http.http_user_agent", "http.hostname", "user_agent", "host")

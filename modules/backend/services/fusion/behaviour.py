@@ -19,7 +19,7 @@ import ipaddress
 import re
 import statistics
 
-from . import keys
+from . import keys, web_behaviour
 
 DEFAULTS = {
     "brute-force": {"failures": 10, "window_s": 600, "success_within_s": 1800,
@@ -40,8 +40,7 @@ DEFAULTS = {
     "c2-retry": {"attempts": 200, "window_s": 3600, "failed_share": 0.5, "severity": "medium"},
     "cloud-launch-storm": {"attempts": 50, "window_s": 3600, "refused_share": 0.5, "severity": "medium",
                            "regions": 3, "severity_with_regions": "high"},
-    "web-scan": {"paths": 50, "window_s": 600, "severity": "medium"},
-    "web-login-brute-force": {"posts": 20, "window_s": 600, "severity": "medium"},
+    **web_behaviour.DEFAULTS,
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},
     # Splunk-style risk adding: low "anomaly" signals (whoami, a cron edit, a hidden
     # file) are noise alone; several DIFFERENT ones on one host within the hour are an
@@ -69,12 +68,21 @@ _AUTH = re.compile(r"\b(log ?(in|on)|sign.?in|auth|authenticat\w*|password|sessi
 # is also "git push".
 _MFA_AUTH = re.compile(r"\b(mfa|2fa|multi.?factor|factor|push verification|verify push|verification push|"
                        r"otp|authenticator|duo push)\b", re.I)
-_TEXT_AUTH = re.compile(r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9._@\\$-]{1,64})\s+from\s+"
+# "for jdoe/Active Directory from 1.2.3.4": an SSL VPN gateway names the realm after the user.
+_TEXT_AUTH = re.compile(r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9._@\\$-]{1,64})(?:/[\w -]{1,64})?\s+from\s+"
                         r"((?:\d{1,3}\.){3}\d{1,3})", re.I)
 # Cisco ASA 113005 / 113004: "AAA user authentication Rejected : ... : user = jdoe : user IP = 1.2.3.4"
 _TEXT_AAA = re.compile(r"user\s*=\s*([A-Za-z0-9._@\\$-]{1,64})\s*:\s*user IP\s*=\s*((?:\d{1,3}\.){3}\d{1,3})", re.I)
+# VPN gateways: "User jdoe - Client_ip 1.2.3.4", "User <jdoe> IP <1.2.3.4>",
+# "for user 'jdoe'. Reason: ... From: 1.2.3.4", "[user: admin] [Source: 1.2.3.4]"
+_TEXT_VPN = re.compile(r"\buser:?\s+[<'\[]?(?!agent\b|authentication\b|name\b|login\b|is\b)([A-Za-z0-9._@\\$-]{1,64})[>'\]]?.{0,200}?"
+                       r"(?:\bclient_ip|\bIP|\bfrom:|\[Source:)\s+<?((?:\d{1,3}\.){3}\d{1,3})", re.I)
+# Cisco ASA 605004 / 605005: 'Login denied from 1.2.3.4/50123 to outside:5.6.7.8/https for user "admin"'
+_TEXT_ADMIN = re.compile(r'''\bfrom\s+((?:\d{1,3}\.){3}\d{1,3})(?:/\d+)? to \S+ for user "([^"]{1,64})"''', re.I)
 # PAM: "authentication failure; logname= uid=0 ... rhost=1.2.3.4  user=root"
 _TEXT_PAM = re.compile(r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._@\\$-]{1,64}))?", re.I)
+# Where a row keeps the line of the device: free text, PAN-OS, a search result of Splunk, Sentinel, Elastic
+_LINE_KEYS = ("text", "_line", "_raw", "SyslogMessage", "event.original", "description")
 _IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
 _OUTCOME_KEYS = ("outcome", "result", "status", "resulttype", "errorcode", "action", "disposition",
                  "reason", "eventid", "eventtype", "type", "message", "displaymessage")
@@ -170,11 +178,13 @@ def auth_event(r, is_auth=False):
         return None                                      # CloudTrail: a refused API call is no failed sign-in
     user, src = n.get("user") or (n.get("users") or [None])[0], n.get("src_ip")
     phrase = False                     # user + source read from a sign-in phrase in free text
-    if (not user or not src) and isinstance(raw, dict) and (raw.get("text") or raw.get("_line")):
-        line = str(raw.get("text") or raw.get("_line"))
-        m = _TEXT_AUTH.search(line) or _TEXT_AAA.search(line)
-        if m:
-            user, src, phrase = user or m.group(1), src or m.group(2), True
+    line = next((str(raw[k]) for k in _LINE_KEYS if raw.get(k)), "") if isinstance(raw, dict) else ""
+    if (not user or not src) and line:
+        m = _TEXT_AUTH.search(line) or _TEXT_AAA.search(line) or _TEXT_VPN.search(line)
+        a = None if m else _TEXT_ADMIN.search(line)
+        if m or a:
+            # The address of the phrase, not the first one of the line: that is the gateway's own.
+            user, src, phrase = user or (m.group(1) if m else a.group(2)), m.group(2) if m else a.group(1), True
         else:
             m = _TEXT_PAM.search(line)
             if m:
@@ -187,7 +197,7 @@ def auth_event(r, is_auth=False):
     outcome = _entra_outcome(raw)
     if outcome == "step":
         return None
-    text = _outcome_text(n, raw)
+    text = _outcome_text(n, raw) + (" " + line if phrase else "")
     if outcome is None:
         if _FAIL.search(text):
             outcome = "fail"
@@ -544,7 +554,7 @@ def beaconing(flows, p):
     for f in flows:
         dest = f[4] if f[4] and keys.classify_indicator(f[4]) == "domain" else \
             f[2] if f[2] and keys.classify_indicator(f[2]) == "ip" else None
-        if dest:
+        if dest and not _public(f[1]):                     # a web visitor that is blocked at a regular pace is no beacon
             groups.setdefault((f[1], dest), []).append(f)
     for (src, dest), items in groups.items():
         if len(items) < p["connections"]:
@@ -565,50 +575,6 @@ def beaconing(flows, p):
                          "domain": dest if keys.classify_indicator(dest) == "domain" else None},
                         f"{len(ts)} connections from {src} to {dest} every ~{mean:.0f}s (jitter {jitter:.2f}) "
                         f"over {(ts[-1] - ts[0]) / 60:.0f} min"))
-    return out
-
-
-_LOGIN_PATH = re.compile(r"(log[_-]?in|log[_-]?on|sign[_-]?in|wp-login\.php|xmlrpc\.php|/auth\b|/session|"
-                         r"/token\b|j_security_check|owa/auth|/api/v\d+/login|/user/login|/account/login)", re.I)
-
-
-def _web(rows):
-    for i, r in enumerate(rows):
-        n = r.get("n") or {}
-        t = _t(n.get("ts"))
-        if t is not None and n.get("src_ip") and n.get("url") and n.get("http_status"):
-            yield t, n.get("src_ip"), str(n["url"]).split("?")[0], str(n.get("http_method") or "").upper(), \
-                str(n["http_status"]), n.get("ts"), i
-
-
-def web_scan(rows, p):
-    """One source asking for many different paths that do not exist (4xx): a
-    scanner walking a wordlist, not a visitor."""
-    out, groups = [], {}
-    for w in _web(rows):
-        if w[4].startswith("4"):
-            groups.setdefault(w[1], []).append(w)
-    for src, items in groups.items():
-        best = _densest(items, p["window_s"], lambda i: i[2], p["paths"])
-        if best:
-            out.append(_row("web-scan", "Web scanning", p["severity"], [(i[5], i[6]) for i in best[1]],
-                            {"src_ip": src}, f"{src} asked for {best[0]} different paths that returned 4xx"))
-    return out
-
-
-def web_login_brute_force(rows, p):
-    """One source posting to a login page over and over."""
-    out, groups = [], {}
-    for w in _web(rows):
-        if w[3] == "POST" and _LOGIN_PATH.search(w[2]):
-            groups.setdefault(w[1], []).append((w[0], w))
-    for src, items in groups.items():
-        for win in _windows(items, p["window_s"]):
-            if len(win) >= p["posts"]:
-                paths = sorted({w[1][2] for w in win})
-                out.append(_row("web-login-brute-force", "Web login brute force", p["severity"],
-                                [(w[1][5], w[1][6]) for w in win], {"src_ip": src, "url": paths[0]},
-                                f"{src} posted {len(win)} times to {', '.join(paths[:3])}"))
     return out
 
 
@@ -957,7 +923,6 @@ def run(rows, params=None, log=None, about="") -> list:
                                                                      for x in found if x["raw"]["behaviour"] ==
                                                                      "outbound-flood"}), flows),
                            ("cloud-launch-storm", cloud_launch_storm, rows),
-                           ("web-scan", web_scan, rows), ("web-login-brute-force", web_login_brute_force, rows),
                            ("dns-ptr-sweep", dns_ptr_sweep, rows),
                            ("suspicious-burst", suspicious_burst, rows),
                            ("ad-acl-change", ad_acl_change, rows),
@@ -974,6 +939,10 @@ def run(rows, params=None, log=None, about="") -> list:
             log(f"behaviour rule {name} failed: {e}", "warning")
             continue
         found += got
+    try:
+        found += web_behaviour.run(rows, ps, off)
+    except Exception as e:                                 # noqa: BLE001
+        log(f"behaviour rules for web logs failed: {e}", "warning")
     log(f"behaviour: {len(auth):,} sign-in row(s), {len(flows):,} connection row(s) checked — "
         f"{len(found)} pattern(s) found" + (": " + "; ".join(f["n"]["rule"] for f in found[:5]) if found else ""),
         "info")

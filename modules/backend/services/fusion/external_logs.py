@@ -68,13 +68,13 @@ _NAMES = {
             "machinename endpointname workstation computer endpoint dvchost sourcehost "
             "srchostname clienthostname hostidentifier compromisedentity location source",
     "user": "userprincipalname upn username user_name accountname targetusername subjectusername "
-            "user account suser duser deviceusername processuser actoralternateid actoremail "
+            "user account suser usr duser deviceusername processuser actoralternateid actoremail "
             "actorusername actorsusername useremailaddress principalemail threattargetusername "
             "originlogin csusername srcusername srcuser initiatedbyusername accountupn "
             "initiatingprocessaccountname targetuseruserid userid login loginname principal "
             "principalname email recipientaddress recipient actor source "
             "authorname",            # Atlassian (Bitbucket / Jira / Confluence) audit: author.name
-    "src_ip": "sourceip srcip src sourceaddress clientip cip callerip callersourceip ipaddress "
+    "src_ip": "trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress "
               "srcendpointip srcaddr sourceipaddress clientipaddress requestip principalip idorigh "
               "actionlocalip localaddressip4 devicelocalip deviceinternalip senderip fromip "
               "useripaddress originip ipaddr accessdeviceip threattargetipv4address localipaddress ip "
@@ -1341,8 +1341,10 @@ def _spread(rows, n):
 # and producer are products, its location is a region. Read as the event's own fields, "k8s.io" was
 # a site each controller connected to every 10 s ("Beaconing") and "us-central1" was a machine.
 _GCP_AUDIT = re.compile(r"(?:^|\.)protoPayload\.methodName$")
-_GCP_BODY = re.compile(r"(?:^|\.)(?:protoPayload\.(?:request|response|serviceData|resourceLocation|serviceName)|operation"
-                       r"|resource\.labels\.(?:location|zone|region))(?:\.|$)")
+_GCP_BODY = re.compile(r"(?:^|\.)(?:protoPayload\.(?:request|response|serviceData|resourceLocation|serviceName)|operation)(?:\.|$)")
+
+# An ID of 32 hex digits (Cloudflare's ruleId) is no hash of a file, a type ("dns.record") no web site.
+_NOT_BY_SHAPE = {"hash": re.compile(r"(?:Id|ID|_id|\.id|^id)s?$"), "domain": re.compile(r"[Tt]ype$")}
 
 
 def detect_columns(rows, sample=300) -> dict:
@@ -1383,6 +1385,7 @@ def detect_columns(rows, sample=300) -> dict:
     out, used = {}, set()
     if any(_GCP_AUDIT.search(str(k)) for k in cols):
         used |= {k for k in cols if _GCP_BODY.search(str(k))}
+    used |= {k for k in cols if str(k).endswith(("resource.labels.location", "resource.labels.zone", "resource.labels.region"))}
     # A "date" AND a "time" column (FortiGate, W3C/IIS): neither is a moment on its
     # own; the moment is date + time, joined in normalize().
     _d = next((k for k in cols if _norm_name(k) == "date"), None)
@@ -1417,6 +1420,8 @@ def detect_columns(rows, sample=300) -> dict:
         kinds = [_shape(v) for v in vals[k]]
         for kind in ("ip", "time", "user", "hash", "severity", "url", "domain"):
             if kinds.count(kind) >= 0.8 * len(kinds):
+                if kind in _NOT_BY_SHAPE and _NOT_BY_SHAPE[kind].search(str(k)):
+                    break
                 shapes.setdefault(kind, []).append(k)
                 break
     # "High" / "Medium" alone do not make a severity column: Sysmon's IntegrityLevel
@@ -1465,6 +1470,7 @@ def _asked_name(col, leaves) -> bool:
     leaf = _norm_name(path[-1])
     return (any(p in ("http", "tls", "ssl", "dns", "url") for p in path[:-1])
             or leaf in ("query", "queryname", "servername", "sni", "rrname", "cshost")
+            or leaf == "source" and bool(leaves & {"rayid", "rayname"})      # Cloudflare: the part of its firewall
             or leaf == "host" and len(path) == 1 and bool(leaves & {"uri", "csuri", "requesturi"})
             and bool(leaves & {"method", "httpmethod", "csmethod"}))
 
@@ -2300,9 +2306,18 @@ def _asa_fields(text):
     return out
 
 
+def _network(row):
+    """The facts of a firewall, VPN or web application firewall row; a line of the device kept in
+    one column of a search result gets the fields of the plain line too."""
+    from .network_audit import facts
+    got = facts(row)
+    return {**_asa_fields(got["_text"]), **got} if "_text" in got else got
+
+
 def sigma_event(raw):
     """The form of a row a Sigma rule is matched against: the row as the product
     wrote it, or -- for a free-text line -- its text."""
+    from .network_audit import device_line
     text = raw.get("text") if set(raw) <= {"line", "text"} else None
     # A line split on spaces (c1, c2, ... -- ESXi, appliance syslog) has no field a
     # rule can name: its only matchable form is the line itself.
@@ -2310,7 +2325,7 @@ def sigma_event(raw):
         if all(_UNNAMED.fullmatch(str(c)) for c in raw):
             text = raw["_line"]
         else:                           # named fields AND a message: rules may read either
-            return {**raw, "_text": raw["_line"], "text": raw["_line"]}
+            return {**raw, "_text": raw["_line"], "text": raw["_line"], **_network(raw)}
     if text is None and raw and all(re.fullmatch(r"c\d+", str(c)) for c in raw):
         # A header-less "CSV" that is really a text log: Log4j's default timestamp
         # (10:05:00,123) splits every Java log line at the millisecond comma into c1,
@@ -2318,7 +2333,7 @@ def sigma_event(raw):
         # JndiManager error never reached the JNDI rule). The line, rejoined, is its text.
         text = ",".join(str(v) for v in raw.values() if v is not None)
     if text is not None:
-        return {"_text": text, "text": text, **_asa_fields(text)}
+        return {"_text": text, "text": text, **_asa_fields(text), **device_line(text)}
     more = rule_fields(raw)
     row = {**raw, **more} if more else raw
     # A command from a shell history or a script, in the fields the rules read. For the
@@ -2347,6 +2362,7 @@ def sigma_event(raw):
         got = facts(row)                                   # Azure / Entra / Microsoft 365: intact.* fields
     except Exception:                                      # noqa: BLE001 -- the row as it was
         got = {}
+    got = got or _network(row)
     return {**row, **got} if got else row
 
 
@@ -2456,6 +2472,10 @@ def sigma_pass(out, log=None, events=None) -> dict:
             ev._texts = ev._ltexts = None                  # as large as the row itself, and all rows are kept
         except Exception:                                  # noqa: BLE001 -- one row, never the file
             continue
+        # A web application firewall judges each request, and the internet sends attacks all day: one
+        # upload gave 25,000 alerts. The row keeps its rule names; config/sigma-network counts them.
+        if sigma_eval.lowered(ev) == 4 and _SEV_RANK.get(r["n"].get("severity") or "", 0) >= 2:
+            r["n"]["severity"] = "low"
         if not hits:
             continue
         hit_rows += 1
@@ -3315,6 +3335,7 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
     `window` are left out."""
     given = isinstance(text, tuple)
     from . import native, timeframe
+    from .network_audit import web_row
     known = {} if known is None else known
     options = {"quiet": quiet, "where": where or {}, "about": about, "window": window or {}}
     done = native.read_piece(text, log, known, model=use_model, **options)
@@ -3340,6 +3361,8 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
     fmt, rows, left = (*text, []) if given else read(text)
     if rows and "EventLog" in rows[0]:
         rows = _event_table(rows)
+    for r in rows:
+        web_row(r)
     mapping = detect_columns(rows) if rows else {}
     if rows:
         have, own = {c for r in _spread(rows, 300) for c in r}, mapping

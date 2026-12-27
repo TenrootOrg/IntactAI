@@ -13,7 +13,7 @@ pub const FIELDS: [(&str, &str); 18] = [
         edgestarttimestamp eventgeneratedtime alarmdate receivetime received messagetime systemtime \
         timecreated utctime datetime date eventcreated receipttime rt devicereceipttime start starttime \
         firstseen logtime generatedtime occurred occured idtime timelocal timeiso8601 msg"),
-    ("src_ip", "sourceip srcip src sourceaddress clientip cip callerip callersourceip ipaddress srcendpointip \
+    ("src_ip", "trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress srcendpointip \
         srcaddr sourceipaddress clientipaddress requestip principalip idorigh actionlocalip localaddressip4 \
         devicelocalip deviceinternalip senderip fromip useripaddress originip ipaddr accessdeviceip \
         threattargetipv4address localipaddress ip srchost"),
@@ -25,7 +25,7 @@ pub const FIELDS: [(&str, &str); 18] = [
         risklevel severitylevel rulelevel cefseverity riskscore riskbasedpriority magnitude severityid \
         priority priorityid level sev"),
     ("user", "userprincipalname upn username user_name accountname targetusername subjectusername user account \
-        suser duser deviceusername processuser actoralternateid actoremail actorusername actorsusername \
+        suser usr duser deviceusername processuser actoralternateid actoremail actorusername actorsusername \
         useremailaddress principalemail threattargetusername originlogin csusername srcusername srcuser \
         initiatedbyusername accountupn initiatingprocessaccountname targetuseruserid userid login loginname \
         principal principalname email recipientaddress recipient actor source authorname"),
