@@ -12,6 +12,7 @@ use aho_corasick::AhoCorasick;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 /// Python ends a mask inside a mask inside ... with a RecursionError near this depth.
@@ -27,6 +28,8 @@ pub struct Txt {
     stems: OnceCell<FxHashMap<String, usize>>,
     hands: RefCell<FxHashMap<usize, Option<usize>>>,
     words: OnceCell<u32>,
+    cradle: OnceCell<Raises<Option<(String, bool)>>>,
+    runtime: OnceCell<Raises<Option<String>>>,
 }
 
 const EXEC_BODY: &str = r"\biex\b|invoke-expression|\.invoke\(|scriptblock\]::create\(|\.invokescript\(|\|\s*(?:powershell|pwsh)(?:\.exe)?\b";
@@ -50,8 +53,8 @@ const PRINT_WORD: &str = r"(?:echo|write-(?:output|host|verbose|information|warn
 static PRINTS: LazyLock<Re> = LazyLock::new(|| re(&format!(r"(?i)(?:^|[\s;|&({{]){PRINT_WORD}\s*\(?\s*$"), 0));
 static PRINT_FULL: LazyLock<Re> = LazyLock::new(|| re(PRINT_WORD, I));
 static PRINT_IN: LazyLock<Re> = LazyLock::new(|| re(&format!(r"(?i)(?:^|[\s(]){PRINT_WORD}\b"), 0));
-static RUNS_NEXT: LazyLock<Gated> = LazyLock::new(|| Gated::new(concat!(r"(?i)(?:\biex|invoke-expression|\]::create\(|\.invokescript\(|(?<!\S)-(?:c|command",
-    r"|argumentlist|scriptblock)|\bcmd(?:\.exe)?\s+/[ck]|(?<![\w$)\]])[&.])\s*\(?\s*$"), 0));
+static RUNS_NEXT: Gated = Gated::new(concat!(r"(?i)(?:\biex|invoke-expression|\]::create\(|\.invokescript\(|(?<!\S)-(?:c|command",
+    r"|argumentlist|scriptblock)|\bcmd(?:\.exe)?\s+/[ck]|(?<![\w$)\]])[&.])\s*\(?\s*$"));
 const SCRIPT_EXT: &str = r"\.(?:bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|hta)\b";
 static HANDS_ON: LazyLock<At> = LazyLock::new(|| At::new(&format!("{}{}", concat!(r"(?<!\|)\|(?!\|)\s*(?!out-(?:null|host|default)\b)\S",
     r#"|(?<![\d>&])>{1,2}\s*["']?(?:[^\s&|>]|(?<=[\d>])>)*"#), SCRIPT_EXT), I));
@@ -65,16 +68,16 @@ static FED: LazyLock<Re> = LazyLock::new(|| re(&format!(r"<\s*{FILE}"), 0));
 lazy_re!(SHELL, r"(?i)\b(?:cmd|powershell|pwsh)(?:\.exe)?\b");
 lazy_re!(PIPED_TO_SHELL, r"(?i)\|\s*(?:cmd|powershell|pwsh|iex|invoke-expression)\b");
 
-static EXEC_VAR: LazyLock<Gated> = LazyLock::new(|| Gated::new(concat!(r"(?i)(?:\biex|invoke-expression(?:\s+-\w+)?|\]::create\(|\.invokescript\(|(?<!\S)-(?:c|command",
+static EXEC_VAR: Gated = Gated::new(concat!(r"(?i)(?:\biex|invoke-expression(?:\s+-\w+)?|\]::create\(|\.invokescript\(|(?<!\S)-(?:c|command",
     r#"|argumentlist|scriptblock)|\bcmd(?:\.exe)?\s+/[ck]|(?<![\w$])&)\s*[("]?\s*\$(\w+)\b"#,
-    r"|\$(\w+)\s*\)?\s*\|\s*(?:iex|invoke-expression|(?:powershell|pwsh|cmd)(?:\.exe)?)\b"), 0));
+    r"|\$(\w+)\s*\)?\s*\|\s*(?:iex|invoke-expression|(?:powershell|pwsh|cmd)(?:\.exe)?)\b"));
 lazy_re!(ASSIGNS, r"\$(\w+)\s*=\s*$");
 lazy_re!(ASSIGNED, r"\$(\w+)\s*=\s*([^;\r\n]*)");
 lazy_re!(VAR, r"\$(\w+)");
 lazy_re!(RUNTIME, concat!(r"(?i)-bxor\b|\[char\]\s*\$|\[char\[\]\]\s*\$|frombase64string\(\s*\$|securestringtobstr",
     r#"|ptrtostring|\[array\]::reverse|-join\s*(?:''|""|\(\s*''\s*\))|(?:^|[(=,;&|{])\s*-join\b"#, r#"|::join\(\s*(?:''|"")\s*,"#));
 lazy_re!(CALLS, r"[&.]\s*\(");
-static CALLS_BUILT: LazyLock<Gated> = LazyLock::new(|| Gated::new(r"(?<![\w$)\]])[&.]\s*\(", 0));
+static CALLS_BUILT: Gated = Gated::new(r"(?<![\w$)\]])[&.]\s*\(");
 
 fn stem(name: &str) -> String {
     lower(name.rsplit_once('.').map_or(name, |(a, _)| a))
@@ -354,6 +357,9 @@ impl Txt {
 
     /// `_cradle`: (the text that fetches and executes, is it code)
     fn cradle(&self) -> Raises<Option<(String, bool)>> {
+        self.cradle.get_or_init(|| self.find_cradle()).clone()
+    }
+    fn find_cradle(&self) -> Raises<Option<(String, bool)>> {
         let t = &*self.s;
         let fetch: Vec<usize> = FETCH.all(t).iter().map(|m| m.start()).collect();
         if fetch.is_empty() {
@@ -396,6 +402,9 @@ impl Txt {
 
     /// `_runtime`: the part that runs code which it builds at run time
     fn runtime(&self) -> Raises<Option<String>> {
+        self.runtime.get_or_init(|| self.find_runtime()).clone()
+    }
+    fn find_runtime(&self) -> Raises<Option<String>> {
         let t = &*self.s;
         if !RUNTIME.is_match(t) || !(EXEC.is_match(t) || CALLS.is_match(t)) {
             return Ok(None);
@@ -451,16 +460,16 @@ const HIVE: u32 = 1 << 8 | 1 << 9;
 const NTDS: u32 = 1 << 10;
 const PIPE: u32 = 1 << 14;
 
-static RECOVERY: LazyLock<[(&str, u32, Gated); 6]> = LazyLock::new(|| [
-    ("shadow copies deleted", VSS, Gated::new(r#"(?i)\bvssadmin(?:\.exe)?["']?\s+delete\s+shadows\b[^|&;\r\n]*"#, 0)),
+static RECOVERY: [(&str, u32, Gated); 6] = [
+    ("shadow copies deleted", VSS, Gated::new(r#"(?i)\bvssadmin(?:\.exe)?["']?\s+delete\s+shadows\b[^|&;\r\n]*"#)),
     ("shadow copies deleted", SHADOW, Gated::new(concat!(r#"(?i)\bwmic(?:\.exe)?["']?\s+(?:/\S+\s+)*shadowcopy\b"#,
-        r#"(?:(?!\bwmic(?:\.exe)?["']?\s+(?:/\S+\s+)*shadowcopy\b)[^|&;\r\n])*\bdelete\b[^|&;\r\n]*"#), 0)),
-    ("shadow copies deleted", SHADOW, Gated::new(r"(?i)win32_shadowcopy\b[^\r\n]{0,120}?(?:\.delete\(\)|remove-ciminstance|remove-wmiobject)", 0)),
-    ("shadow storage shrunk", VSS, Gated::new(r#"(?i)\bvssadmin(?:\.exe)?["']?\s+resize\s+shadowstorage\b[^|&;\r\n]*?/maxsize[=:]\s*\d{1,3}\s*(?:mb|kb)\b"#, 0)),
-    ("backup catalogue deleted", WBADMIN, Gated::new(r#"(?i)\bwbadmin(?:\.exe)?["']?\s+delete\s+(?:catalog|systemstatebackup)\b[^|&;\r\n]*"#, 0)),
+        r#"(?:(?!\bwmic(?:\.exe)?["']?\s+(?:/\S+\s+)*shadowcopy\b)[^|&;\r\n])*\bdelete\b[^|&;\r\n]*"#))),
+    ("shadow copies deleted", SHADOW, Gated::new(r"(?i)win32_shadowcopy\b[^\r\n]{0,120}?(?:\.delete\(\)|remove-ciminstance|remove-wmiobject)")),
+    ("shadow storage shrunk", VSS, Gated::new(r#"(?i)\bvssadmin(?:\.exe)?["']?\s+resize\s+shadowstorage\b[^|&;\r\n]*?/maxsize[=:]\s*\d{1,3}\s*(?:mb|kb)\b"#)),
+    ("backup catalogue deleted", WBADMIN, Gated::new(r#"(?i)\bwbadmin(?:\.exe)?["']?\s+delete\s+(?:catalog|systemstatebackup)\b[^|&;\r\n]*"#)),
     ("boot recovery disabled", BCDEDIT,
-        Gated::new(r#"(?i)\bbcdedit(?:\.exe)?["']?(?:(?!\bbcdedit)[^|&;\r\n])*?(?:recoveryenabled\s+(?:no|off|0)\b|bootstatuspolicy\s+ignoreallfailures)"#, 0)),
-]);
+        Gated::new(r#"(?i)\bbcdedit(?:\.exe)?["']?(?:(?!\bbcdedit)[^|&;\r\n])*?(?:recoveryenabled\s+(?:no|off|0)\b|bootstatuspolicy\s+ignoreallfailures)"#)),
+];
 lazy_re!(SELECTIVE, r"(?i)/oldest\b|/shadow\s*=");
 lazy_re!(ALL, r"(?i)(?<!\S)[-/]all\b");
 lazy_re!(PREDICATE, r"(?i)(?:\bwhere\b|-filter\b)([^|&;\r\n]*)");
@@ -483,23 +492,23 @@ pub fn selective(cmd: &str) -> bool {
 lazy_re!(PIPE_ESC, r#"(?i)(?:\bcmd(?:\.exe)?|%comspec%)["']?\s+/c\s+echo\s+\S+\s*>\s*\\\\\.\\pipe\\([^\s"'|&;]+)"#);
 
 /// `_CRED_DUMP`. The second one is a hit only with one of its two groups.
-static CRED_DUMP: LazyLock<[(&str, &str, u32, Gated); 7]> = LazyLock::new(|| [
+static CRED_DUMP: [(&str, &str, u32, Gated); 7] = [
     ("process memory dumped through comsvcs.dll MiniDump", "T1003.001", MINIDUMP,
      Gated::new(concat!(r#"(?i)(?:\bcomsvcs(?:\.dll)?["']?\s*(?:,\s*)?(?:minidumpw?\b|#(?:\+?0*24|-0*4294967272)\b)"#,
-        r#"|\brundll32(?:\.exe)?["']?\s+["']?[^\s,"']+\.dll["']?\s*,\s*minidumpw?\b)[^|&;\r\n]*"#), 0)),
+        r#"|\brundll32(?:\.exe)?["']?\s+["']?[^\s,"']+\.dll["']?\s*,\s*minidumpw?\b)[^|&;\r\n]*"#))),
     ("LSASS memory dumped with procdump", "T1003.001", PROCDUMP,
      Gated::new(concat!(r#"(?i)(?:\bprocdump\w*(?:\.exe)?["']?\s(?:(?>[^|&;\r\n]*?[-/]m[ap]\b)[^|&;\r\n]*?(?P<hit>\blsass"#,
         r"|(?<!\S)(?<![-/][ensmcrp]\s)(?<![-/](?:cl|ml|pl|tc)\s)\d+(?!\S)))?",
-        r"|(?P<ma>(?<!\S)[-/]m[ap]\b(?:(?!(?<!\S)[-/]m[ap]\b)[^|&;\r\n])*?\blsass))[^|&;\r\n]*"), 0)),
+        r"|(?P<ma>(?<!\S)[-/]m[ap]\b(?:(?!(?<!\S)[-/]m[ap]\b)[^|&;\r\n])*?\blsass))[^|&;\r\n]*"))),
     ("registry hive holding credentials saved", "T1003.002", HIVE,
-     Gated::new(concat!(r#"(?i)\breg(?:\.exe)?["']?\s+(?:save|export)\s+["']?(?:hklm|hkey_local_machine)"#, r#"\\(?:sam|security|system)\\?["']?(?=\s|$)[^|&;\r\n]*"#), 0)),
+     Gated::new(concat!(r#"(?i)\breg(?:\.exe)?["']?\s+(?:save|export)\s+["']?(?:hklm|hkey_local_machine)"#, r#"\\(?:sam|security|system)\\?["']?(?=\s|$)[^|&;\r\n]*"#))),
     ("AD database copied with ntdsutil", "T1003.003", NTDS,
-     Gated::new(r#"(?i)\bntdsutil(?:\.exe)?["']?\s(?:(?!\bntdsutil(?:\.exe)?["']?\s)[^|&;\r\n])*?(?:\bifm\b|\bcr\w*\s+(?:sysvol\s+)?fu\w*)[^|&;\r\n]*"#, 0)),
+     Gated::new(r#"(?i)\bntdsutil(?:\.exe)?["']?\s(?:(?!\bntdsutil(?:\.exe)?["']?\s)[^|&;\r\n])*?(?:\bifm\b|\bcr\w*\s+(?:sysvol\s+)?fu\w*)[^|&;\r\n]*"#)),
     ("credentials read from LSASS memory (sekurlsa module)", "T1003.001", 1 << 11,
-     Gated::new(r"(?i)\bsekurlsa::(?:logonpasswords|wdigest|msv|kerberos|ekeys|tspkg|credman|minidump)\b[^|&;\r\n]*", 0)),
-    ("domain or local credential store read (lsadump module)", "T1003", 1 << 12, Gated::new(r"(?i)\blsadump::(?:dcsync|sam|secrets|lsa|cache|trust)\b[^|&;\r\n]*", 0)),
-    ("Kerberos ticket forged (golden or silver ticket)", "T1558.001", 1 << 13, Gated::new(r"(?i)\bkerberos::(?:golden|silver)\b[^|&;\r\n]*", 0)),
-]);
+     Gated::new(r"(?i)\bsekurlsa::(?:logonpasswords|wdigest|msv|kerberos|ekeys|tspkg|credman|minidump)\b[^|&;\r\n]*")),
+    ("domain or local credential store read (lsadump module)", "T1003", 1 << 12, Gated::new(r"(?i)\blsadump::(?:dcsync|sam|secrets|lsa|cache|trust)\b[^|&;\r\n]*")),
+    ("Kerberos ticket forged (golden or silver ticket)", "T1558.001", 1 << 13, Gated::new(r"(?i)\bkerberos::(?:golden|silver)\b[^|&;\r\n]*")),
+];
 
 /// `_texts`: the command text of a row, without what its parent ran
 pub fn texts(a: &Row) -> Raises<Vec<Cow<'_, str>>> {
@@ -601,12 +610,35 @@ fn once<T: std::hash::Hash + Eq + Clone>(l: Vec<T>) -> Vec<T> {
     l.into_iter().filter(|x| seen.insert(x.clone())).collect()
 }
 
+/// The last commands that this thread read: several rows of a case show one process creation. Emptied at 64 commands or 256 KB.
+#[derive(Default)]
+struct Recent {
+    commands: FxHashMap<String, Rc<Command>>,
+    bytes: usize,
+}
+thread_local!(static RECENT: RefCell<Recent> = RefCell::default());
+
+fn command(text: String) -> Rc<Command> {
+    RECENT.with_borrow_mut(|r| {
+        if let Some(c) = r.commands.get(&text) {
+            return c.clone();
+        }
+        if r.commands.len() >= 64 || r.bytes + text.len() > 256 << 10 {
+            *r = Recent::default();
+        }
+        r.bytes += text.len();
+        let c = Rc::new(Command { raw: text.clone(), plain: OnceCell::new(), open: OnceCell::new() });
+        r.commands.insert(text, c.clone());
+        c
+    })
+}
+
 /// The commands of a row that `hinted` let through, read once for all the rules
-pub struct Reader(Vec<Command>);
+pub struct Reader(Vec<Rc<Command>>);
 
 impl Reader {
     pub fn new(a: &Row) -> Raises<Self> {
-        Ok(Reader(texts(a)?.into_iter().map(|t| Command { raw: t.into_owned(), plain: OnceCell::new(), open: OnceCell::new() }).collect()))
+        Ok(Reader(texts(a)?.into_iter().map(|t| command(t.into_owned())).collect()))
     }
     /// None when no rule finds anything in the row
     pub fn of(a: &Row) -> Raises<Option<Self>> {
@@ -651,7 +683,7 @@ impl Reader {
     }
     pub fn recovery_hits(&self) -> Raises<Vec<Recovery>> {
         let mut out = Vec::new();
-        for v in self.0.iter().flat_map(Command::both) {
+        for v in self.0.iter().flat_map(|c| c.both()) {
             for (what, _, rx) in RECOVERY.iter().filter(|(_, w, _)| v.needs(*w)) {
                 for m in rx.all(&v.s) {
                     if !v.printed(m.start())? {
@@ -665,7 +697,7 @@ impl Reader {
     }
     pub fn cred_dump_hits(&self) -> Raises<Vec<Dump>> {
         let mut out = Vec::new();
-        for v in self.0.iter().flat_map(Command::both) {
+        for v in self.0.iter().flat_map(|c| c.both()) {
             for (what, technique, words, rx) in CRED_DUMP.iter().filter(|c| v.needs(c.2)) {
                 for m in rx.all(&v.s) {
                     let found = *words != PROCDUMP || m.get(1).is_some() || m.get(2).is_some();
@@ -680,7 +712,7 @@ impl Reader {
     /// [(pipe, command)]
     pub fn pipe_escalation_hits(&self) -> Raises<Vec<(String, String)>> {
         let mut out = Vec::new();
-        for v in self.0.iter().flat_map(Command::both).filter(|v| v.needs(PIPE)) {
+        for v in self.0.iter().flat_map(|c| c.both()).filter(|v| v.needs(PIPE)) {
             for m in PIPE_ESC.all(&v.s) {
                 if !v.printed(m.start())? {
                     out.push((m.get(1).unwrap_or("").into(), head(&squeeze(m.get(0).unwrap_or("")), 160).into()));

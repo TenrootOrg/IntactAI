@@ -126,41 +126,12 @@ mod binding {
         }).map_err(raised)
     }
 
-    /// TEMPORARY: microseconds of each stage
-    #[pyfunction]
-    fn _rule_prof(o: Obj<'_>, n: usize) -> PyResult<Vec<(&'static str, f64)>> {
-        let e = Bridge::new(o.py())?.inside().entity_from(&o)?;
-        let mut out = Vec::new();
-        let mut time = |k: &'static str, f: &dyn Fn()| {
-            f();
-            let t = Instant::now();
-            (0..n).for_each(|_| f());
-            out.push((k, t.elapsed().as_secs_f64() * 1e6 / n as f64));
-        };
-        let texts: Vec<String> = content::texts(&e.attrs).map_err(raised)?.into_iter().map(|t| t.into_owned()).collect();
-        time("hinted", &|| drop(content::hinted(&e.attrs)));
-        time("deobf", &|| texts.iter().for_each(|t| drop(shell::deobf_capped(t))));
-        let plain: Vec<_> = texts.iter().map(|t| shell::deobf_capped(t)).collect();
-        time("expand", &|| plain.iter().for_each(|t| drop(shell::expand_capped(&t.0, t.1))));
-        let open: Vec<_> = plain.iter().map(|t| shell::expand_capped(&t.0, t.1)).collect();
-        let all: Vec<&String> = plain.iter().chain(&open).map(|t| &t.0).collect();
-        time("mask", &|| all.iter().for_each(|t| drop(content::Txt::new((*t).clone()).mask().map(|_| ()))));
-        time("parts", &|| all.iter().for_each(|t| drop(parts(t))));
-        time("download", &|| drop(detections::download_exec(&e)));
-        time("runtime", &|| drop(detections::runtime_exec(&e)));
-        time("recovery", &|| drop(detections::recovery_hits(&e)));
-        time("dumps", &|| drop(detections::cred_dump_hits(&e)));
-        time("pipes", &|| drop(detections::pipe_escalation_hits(&e)));
-        Ok(out)
-    }
-
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(_rules_process_derive, m)?)?;
         m.add_function(wrap_pyfunction!(_rules_detections_derive, m)?)?;
         m.add_function(wrap_pyfunction!(_rules_identity_derive, m)?)?;
         m.add_function(wrap_pyfunction!(_rules_process_keep, m)?)?;
         m.add_function(wrap_pyfunction!(_rules_detections_keep, m)?)?;
-        m.add_function(wrap_pyfunction!(_rule_prof, m)?)?;
         m.add_function(wrap_pyfunction!(_rule_row, m)?)?;
         m.add_function(wrap_pyfunction!(_rule_text, m)?)
     }
