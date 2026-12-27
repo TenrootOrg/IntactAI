@@ -1,7 +1,7 @@
 //! `sigma_pass` and `correlation_pass` of external_logs.py: the rules over the rows of a log.
 use super::compile::{rank, Rule};
 use super::correlate::{correlate, seen, Seen};
-use super::engine::{is_routine, level_on, Rules};
+use super::engine::{level_on, Place, Rules};
 use super::event::Event;
 use super::profiles::profiles;
 use crate::ts;
@@ -19,6 +19,8 @@ pub trait Rows: Sync {
     fn verdict(&self, n: &mut Row, text: &Val);
     /// `_cloud_who`, for a row whose intact.cloud is "entra" or "azure"
     fn cloud_who(&self, n: &mut Row, ev: &Row);
+    /// `server_log.joins`, for a row with an intact.line
+    fn line_joins(&self, _n: &mut Row, _ev: &Row) {}
 }
 
 pub type Log<'l> = &'l dyn Fn(&str, &str);
@@ -58,14 +60,14 @@ fn list(l: BTreeSet<Str>) -> Val {
 }
 
 /// A hit raises the row to a detection; the product's own title is kept when it has one.
-fn mark(n: &mut Row, hits: &[&Rule], routine: bool) {
+fn mark(n: &mut Row, hits: &[&Rule], place: Place) {
     let Some(top) = hits.first() else { return };
     let severity = n.text("severity");
     let by = n.get("detected_by").filter(|v| v.truthy());
     let product_alert = by.is_some() || rank(&severity) >= 2;
     let mut by = texts(by);
-    by.extend(hits.iter().take(5).map(|h| format!("sigma{}: {}", if level_on(h, routine).1 { "" } else { " (context)" }, h.title).into()));
-    let level = level_on(top, routine).0;
+    by.extend(hits.iter().take(5).map(|h| format!("sigma{}: {}", if level_on(h, place).1 { "" } else { " (context)" }, h.title).into()));
+    let level = level_on(top, place).0;
     if rank(level) > rank(&severity) {
         n.set("severity", level.into());
     }
@@ -110,11 +112,13 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
             };
             if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure")) {
                 rows.cloud_who(n, &row);
+            } else if row.has("intact.line") {
+                rows.line_joins(n, &row);
             }
             let ev = Event::new(&row);
             let p = profiles(&ev);
             let hits = rules.engine.hits(&ev, p);
-            mark(n, &hits.iter().map(|i| &rules.engine.rules[*i as usize]).collect::<Vec<_>>(), is_routine(&row));
+            mark(n, &hits.iter().map(|i| &rules.engine.rules[*i as usize]).collect::<Vec<_>>(), Place::of(&row));
             (hits, Ok(if with_counts { seen(rules, &ev, p) } else { Vec::new() }))
         }).collect();
         for (hits, c) in done {

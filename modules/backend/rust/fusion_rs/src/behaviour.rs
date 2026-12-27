@@ -140,9 +140,9 @@ lazy_re!(OK, r"\b(success(ful(ly)?)?|succeeded|accepted|granted|approved|allowed
 lazy_re!(MFA, r"\b(mfa|2fa|multi.?factor|push|verify|verification|duo|authenticator|otp|factor)\b", I);
 lazy_re!(AUTH, r"\b(log ?(in|on)|sign.?in|auth|authenticat\w*|password|session[ .]start|credential|sso|mfa|4624|4625|4771|4776)\b", I);
 lazy_re!(MFA_AUTH, r"\b(mfa|2fa|multi.?factor|factor|push verification|verify push|verification push|otp|authenticator|duo push)\b", I);
-lazy_re!(TEXT_AUTH, r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9._@\\$-]{1,64})\s+from\s+((?:\d{1,3}\.){3}\d{1,3})", I);
+lazy_re!(pub(crate) TEXT_AUTH, r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9._@\\$-]{1,64})\s+from\s+((?:\d{1,3}\.){3}\d{1,3})", I);
 lazy_re!(TEXT_AAA, r"user\s*=\s*([A-Za-z0-9._@\\$-]{1,64})\s*:\s*user IP\s*=\s*((?:\d{1,3}\.){3}\d{1,3})", I);
-lazy_re!(TEXT_PAM, r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._@\\$-]{1,64}))?", I);
+lazy_re!(pub(crate) TEXT_PAM, r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._@\\$-]{1,64}))?", I);
 lazy_re!(ABOUT_AUTH, r"(?i)(?<![a-z])(sign|log|failed)[ _-]?(in|on)s?(?![a-z])|authentications?(?![a-z])");
 
 const OUTCOME_KEYS: &[&str] = &["outcome", "result", "status", "resulttype", "errorcode", "action", "disposition", "reason", "eventid", "eventtype", "type",

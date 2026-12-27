@@ -339,6 +339,7 @@ pub fn verdict(n: &mut Row, hits: &[Hit]) {
     n.set("detected_by", Val::List(ids.into_iter().map(Val::from).collect()));
 }
 
+lazy_re!(HEADER_ISO, r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?");
 lazy_re!(HAS_OFF, r"(Z|[+-]\d{2}:?\d{2}|\b(GMT|UTC))\s*$", I);
 /// Does the time end in its offset?
 fn has_offset(s: &str) -> bool {
@@ -550,7 +551,8 @@ fn norm_row(r: &Row, plan: &Plan, names: &Names) -> Result<Row, Raised> {
     if !n.has("ts") {
         match cell(plan.header).filter(|h| h.truthy()) {
             Some(Val::Str(h)) => {
-                if let Some(t) = syslog_ts(h)? {
+                let java = || if HEADER_ISO.is_begin(h) { ts_text(head(h, 19)) } else { Ok(None) };   // "2026-01-01 02:00:01,207 WARN"
+                if let Some(t) = syslog_ts(h)?.map_or_else(java, |t| Ok(Some(t)))? {
                     n.set("ts", t.into());
                 }
             }

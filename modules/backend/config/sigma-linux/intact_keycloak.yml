@@ -1,0 +1,459 @@
+# A sign-in server's own events: Keycloak's event listener, as its log line says them (2026-12-27).
+# No published rule exists for it (SigmaHQ, Splunk, Sentinel, Panther, Google SecOps, Falco, Datadog searched).
+# The guesses themselves (brute force, password spray, distributed spray) are counted by behaviour.py.
+# Levels: one administrator action that is also ordinary work is medium; what people do all day is low.
+---
+title: Sign-In to the Identity Server's Master Realm From a Public Address
+id: c75684d7-a2d5-544d-a54a-ca1ee9cbbdee
+status: experimental
+description: The master realm controls every other realm. Its accounts should sign in from the inside only.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.persistence
+- attack.t1078.004
+- attack.t1133
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    type: LOGIN
+    realmName: master
+    ipAddress|contains:
+    - .
+    - ':'
+  inside:
+    ipAddress|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+    - ::1/128
+    - fc00::/7
+    - fe80::/10
+  condition: selection and not inside
+falsepositives:
+- An administrator who works from home without a VPN
+level: medium
+---
+title: Password Sign-In Through the Identity Server's Command-Line Client From a Public Address
+id: c783a130-c629-5c06-942a-47910d4216d4
+status: experimental
+description: admin-cli takes a user name and a password with no page and no second factor. Password guessing tools use it because every realm has it.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1078.004
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    type: LOGIN
+    clientId: admin-cli
+    ipAddress|contains:
+    - .
+    - ':'
+  inside:
+    ipAddress|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+    - ::1/128
+    - fc00::/7
+    - fe80::/10
+  condition: selection and not inside
+falsepositives:
+- A script outside the network that manages the server
+level: medium
+---
+title: Failed Sign-In Through the Identity Server's Command-Line Client From a Public Address
+id: 8249088e-1989-5b10-975f-6a941bec1a09
+status: experimental
+description: 'One refused try. Many of them are a password attack: see the behaviour rules.'
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    type: LOGIN_ERROR
+    clientId: admin-cli
+    ipAddress|contains:
+    - .
+    - ':'
+  inside:
+    ipAddress|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+    - ::1/128
+    - fc00::/7
+    - fe80::/10
+  condition: selection and not inside
+falsepositives:
+- A script with an old password
+level: low
+---
+title: Identity Server Account Impersonated by an Administrator
+id: 6a08e130-5e28-55ac-b019-b8f365f3aecb
+status: experimental
+description: An administrator took over the session of a user without the password.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.defense-evasion
+- attack.t1550
+- attack.t1078.004
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    type: IMPERSONATE
+  condition: selection
+falsepositives:
+- A help desk that uses impersonation to see what a user sees
+level: medium
+---
+title: Identity Server Application Secrets Guessed
+id: 518e37a0-4be4-5744-aa2d-a71fbc46bc9e
+status: experimental
+description: One address got 20 or more refusals for the secret of an application (client).
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+correlation:
+  type: event_count
+  rules:
+  - intact_keycloak_client_refused
+  group-by:
+  - ipAddress
+  timespan: 10m
+  condition:
+    gte: 20
+falsepositives:
+- An application whose secret was changed and that tries again and again
+level: medium
+---
+title: Identity Server Refused an Application's Secret (counted event)
+name: intact_keycloak_client_refused
+id: 9c77a7f2-23fa-5f76-9d35-d2f86deaf69e
+status: experimental
+description: The base of the count above.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    type:
+    - CLIENT_LOGIN_ERROR
+    - CODE_TO_TOKEN_ERROR
+    - REFRESH_TOKEN_ERROR
+    error:
+    - invalid_client_credentials
+    - client_not_found
+    - invalid_client
+  condition: selection
+falsepositives:
+- An application with an old secret
+level: low
+---
+title: Identity Server Locked Many Accounts for One Address
+id: c0fdc87e-e2ef-5601-a90b-b615f5c6c53a
+status: experimental
+description: The server's brute-force protection locked five or more accounts that one address tried.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110.003
+correlation:
+  type: value_count
+  rules:
+  - intact_keycloak_locked
+  group-by:
+  - ipAddress
+  timespan: 1h
+  condition:
+    gte: 5
+    field: username
+falsepositives:
+- One office address with many users after a password change
+level: medium
+---
+title: Identity Server Account Locked After Wrong Passwords (counted event)
+name: intact_keycloak_locked
+id: 5901fdb6-aacc-5bcd-8abf-6f49115ad9ac
+status: experimental
+description: The base of the count above.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    type: LOGIN_ERROR
+    error:
+    - user_temporarily_disabled
+    - user_disabled
+  condition: selection
+falsepositives:
+- A user who forgot the password
+level: low
+---
+title: Second Factor Removed From an Identity Server Account
+id: 35742cba-569e-534e-b26c-4c9b5d64ae89
+status: experimental
+description: The account no longer needs this second factor. Read it with the sign-in before it.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    type:
+    - REMOVE_TOTP
+    - REMOVE_CREDENTIAL
+  condition: selection
+falsepositives:
+- A user with a new telephone
+level: low
+---
+title: Role Given to an Identity Server Account or Group
+id: 4b95cd5b-5b97-5846-8da9-7043877ec51c
+status: experimental
+description: An account or a group got one or more roles. A role of realm-management or the admin role controls the server.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    operationType: CREATE
+    resourceType:
+    - REALM_ROLE_MAPPING
+    - CLIENT_ROLE_MAPPING
+  condition: selection
+falsepositives:
+- Ordinary user administration
+level: medium
+---
+title: Identity Server Application Created or Its Secret Changed
+id: 02bf3824-edf4-56eb-8b15-c6f8d7ff0dd7
+status: experimental
+description: A new application (client), or a new secret, gives access that does not end with a user's password change.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.001
+- attack.t1136.003
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    operationType: CREATE
+    resourceType: CLIENT
+  secret:
+    operationType: ACTION
+    resourceType: CLIENT
+    resourcePath|endswith: /client-secret
+  condition: 1 of them
+falsepositives:
+- A planned new application
+level: medium
+---
+title: Identity Server Trusts a New Identity Provider or User Directory
+id: f669e269-f688-5098-8a17-002eb84fdbdc
+status: experimental
+description: Who controls the new provider or directory can sign in as its users.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1484.002
+- attack.t1556
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    operationType:
+    - CREATE
+    - UPDATE
+    resourceType:
+    - IDENTITY_PROVIDER
+    - COMPONENT
+  condition: selection
+falsepositives:
+- A planned connection of a directory
+level: medium
+---
+title: Identity Server Event Logging Changed
+id: b7542e4e-2f50-59d0-a74b-dd9a184d5b2c
+status: experimental
+description: The events of the realm were deleted, or their settings changed.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    operationType:
+    - UPDATE
+    - DELETE
+    resourcePath|endswith:
+    - events/config
+    - events
+    - admin-events
+  condition: selection
+falsepositives:
+- A change of the retention time
+level: medium
+---
+title: Identity Server Realm Exported or Removed
+id: 681f4e71-e6eb-5e6c-9028-9281f6946b5a
+status: experimental
+description: An export holds every application and its settings. A removed realm locks out all its users.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.impact
+- attack.t1531
+- attack.t1213
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    operationType:
+    - DELETE
+    - ACTION
+    resourcePath|endswith: partial-export
+  gone:
+    operationType: DELETE
+    resourceType: REALM
+  condition: 1 of them
+falsepositives:
+- A planned move to another server
+level: medium
+---
+title: Identity Server Account Created by an Administrator
+id: 47c9f248-0992-50de-8948-debced616711
+status: experimental
+description: A new account. Ordinary work, and the first step of a lasting access.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    operationType: CREATE
+    resourceType: USER
+  condition: selection
+falsepositives:
+- User administration
+level: low
+---
+title: Identity Server Password Set by an Administrator
+id: 6b583c1f-c011-5f21-814c-17f660c24f50
+status: experimental
+description: An administrator set the password of an account.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: server
+  service: keycloak
+detection:
+  selection:
+    operationType: ACTION
+    resourceType: USER
+    resourcePath|endswith: /reset-password
+  condition: selection
+falsepositives:
+- A help desk's daily work
+level: low

@@ -76,9 +76,9 @@ pub fn re(pattern: &str, flags: u8) -> Re {
 /// `static X: LazyLock<Re>` in one line: `lazy_re!(NAME, r"...", I | S);`
 #[macro_export]
 macro_rules! lazy_re {
-    ($name:ident, $pat:expr) => { $crate::lazy_re!($name, $pat, 0); };
-    ($name:ident, $pat:expr, $flags:expr) => {
-        static $name: std::sync::LazyLock<$crate::pyre::Re> = std::sync::LazyLock::new(|| $crate::pyre::re($pat, $flags));
+    ($v:vis $name:ident, $pat:expr) => { $crate::lazy_re!($v $name, $pat, 0); };
+    ($v:vis $name:ident, $pat:expr, $flags:expr) => {
+        $v static $name: std::sync::LazyLock<$crate::pyre::Re> = std::sync::LazyLock::new(|| $crate::pyre::re($pat, $flags));
     };
 }
 

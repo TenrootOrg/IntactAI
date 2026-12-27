@@ -231,7 +231,19 @@ pub fn profiles(ev: &Event) -> Profiles {
         && has!(ev, "dst_port", "dstport", "destination.port", "dpt", "action", "destination port") {
         add!(out, -, "firewall", -);
     }
-    if has!(ev, "_text") && out.is_empty() {
+    let is = |k| ev.exact(k).and_then(Val::as_str);
+    if ev.exact(n!("intact.web")).is_some_and(Val::truthy) {    // a request a web server answered (server_log.rs)
+        add!(out, -, "webserver", -);
+        add!(out, "server", -, "web");
+    }
+    if is(n!("intact.line")) == Some("keycloak") {
+        add!(out, "server", -, "keycloak");
+    }
+    if ev.exact(n!("intact.sql")).is_some_and(Val::truthy) {
+        add!(out, -, "database", -);
+        add!(out, "server", -, "sql");
+    }
+    if has!(ev, "_text") && (out.is_empty() || is(n!("intact.line")) == Some("text")) {
         // A free-text line: the keyword rules of the services it may come from
         add!(out, "linux", -, -);
         add!(out, "linux", -, "auth");
@@ -245,6 +257,7 @@ pub fn profiles(ev: &Event) -> Profiles {
         out.add_all(&APPS);
         out.add_all(&DEVICES);
         add!(out, "esxi", -, -);
+        add!(out, "server", -, "line");
     }
     if ev.exact(n!("@odata.type")).is_some_and(|v| {
         let t = text(Some(v));

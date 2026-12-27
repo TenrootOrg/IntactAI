@@ -467,9 +467,16 @@ pub fn syslog_ts(header: &str) -> Option<String> {
 
 lazy_re!(LINE_ISO, r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?");
 
+lazy_re!(CLF_TIME, r"\[(\d{2}/[A-Z][a-z]{2}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]");
+
 /// `_line_ts`
 pub fn line_ts(line: &str) -> Option<String> {
-    match LINE_ISO.find(line) {
+    let iso = LINE_ISO.find(line);
+    // An access line between other programs' lines
+    if let Some(c) = CLF_TIME.search(line).filter(|c| iso.is_none_or(|(a, _)| a > c.start()) && !HEADER_BSD.is_begin(strip(line))) {
+        return ts_text(c.get(1)?);
+    }
+    match iso {
         Some((a, b)) => ts_text(&line[a..b]),
         None => syslog_ts(head(strip(line), 60)),
     }

@@ -42,10 +42,13 @@ AWS_BUNDLED = os.path.join(_APP, "config", "sigma-aws")
 AZURE_BUNDLED = os.path.join(_APP, "config", "sigma-azure")
 # Google Cloud, Kubernetes, Google Workspace: from services/fusion/gcp_audit.py's facts.
 GCP_BUNDLED = os.path.join(_APP, "config", "sigma-gcp")
+# Servers, containers and applications: from services/fusion/server_log.py's facts.
+LINUX_BUNDLED = os.path.join(_APP, "config", "sigma-linux")
 RULE_DIRS = (os.path.join(SIGMAHQ, "rules"), os.path.join(SIGMAHQ, "rules-emerging-threats"), BUNDLED, AWS_BUNDLED,
-             AZURE_BUNDLED, GCP_BUNDLED)
+             AZURE_BUNDLED, GCP_BUNDLED, LINUX_BUNDLED)
 DEMOTE = os.path.join(os.path.dirname(BUNDLED), "sigma_demote.yaml")   # SigmaHQ rules noisy on benign data
 LEVELS = {"informational": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+_LOWER = {"high": "medium", "medium": "low"}
 MIN_LEVEL = "medium"                 # below it a rule is context, never a detection
 _CACHE = {"key": None, "rules": [], "skipped": {}, "correlations": []}
 
@@ -1257,7 +1260,15 @@ def profiles(row) -> set:
                      "dstaddr") \
             and _has(ev, "dst_port", "dstport", "destination.port", "dpt", "action", "destination port", "dstport"):
         out.add((None, "firewall", None))
-    if _has(ev, "_text") and not out:
+    if ev.row.get("intact.web"):                            # a request a web server answered (server_log.py)
+        out.add((None, "webserver", None))
+        out.add(("server", None, "web"))
+    if ev.row.get("intact.line") == "keycloak":
+        out.add(("server", None, "keycloak"))
+    if ev.row.get("intact.sql"):
+        out.add((None, "database", None))
+        out.add(("server", None, "sql"))
+    if _has(ev, "_text") and (not out or ev.row.get("intact.line") == "text"):
         # A free-text line: the keyword rules of the syslog services it may come from.
         for svc in (None, "auth", "sshd", "syslog", "sudo", "cron", "vsftpd", "guacamole", "clamav"):
             out.add(("linux", None, svc))
@@ -1269,6 +1280,7 @@ def profiles(row) -> set:
         # ESXi syslog too. The ESXi rules match ESXi-only text (esxcli ...,
         # vob.user.ssh.enabled), so other lines stay quiet.
         out.add(("esxi", None, None))
+        out.add(("server", None, "line"))
     if str(ev.row.get("@odata.type") or "").endswith(("AlertIncident", "AlertConfiguration")):
         # Entra ID PIM alerts (Graph /identityGovernance/roleManagementAlerts): 7 high
         # Sigma rules -- roles assigned outside PIM, no MFA on activation, stale admins.
@@ -1377,6 +1389,9 @@ def evaluate(row, rules=None, _cache=None) -> list:
         # The platform's own controllers write most of a cluster's log: what is medium when a person
         # does it is context when they do. High stays: an attacker can use their accounts too.
         hits = [(i, {**r, "level": "low", "burst": False} if LEVELS.get(r["level"], 0) <= 2 else r) for i, r in hits]
+    elif ev.row.get("intact.refused") == "true":
+        # The web server refused the request (4xx): the internet tries each server all day. One level lower.
+        hits = [(i, {**r, "level": _LOWER[r["level"]], "burst": False} if r["level"] in _LOWER else r) for i, r in hits]
     return [r for _, r in sorted(hits, key=lambda x: -LEVELS.get(x[1]["level"], 0))]
 
 

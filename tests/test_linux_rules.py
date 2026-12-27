@@ -1,0 +1,198 @@
+"""Servers, containers and applications (config/sigma-linux, services/fusion/server_log.py): each rule fires on
+its act and stays quiet on the ordinary act beside it, as a line of text and inside a log service's wrapper.
+
+A cloud log service keeps a program's line in one field (textPayload, message, log). Before 2026-12-27 no
+Linux, web or application rule and no count of failed sign-ins read that line.
+"""
+import json
+import os
+import re
+import sys
+import unittest
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+_optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
+
+import yaml  # noqa: E402
+from services.fusion import external_logs as X, sigma_eval as S  # noqa: E402
+
+BAD = "203.0.113.9"
+
+
+def gke(line, at=0):
+    """A container's line as Google Cloud Logging exports it"""
+    return {"insertId": f"i{at}", "logName": "projects/p/logs/stdout", "timestamp": f"2026-12-20T10:{at // 60:02d}:{at % 60:02d}.5Z", "severity": "INFO", "textPayload": line,
+            "resource": {"type": "k8s_container", "labels": {"cluster_name": "c", "namespace_name": "shop", "container_name": "web", "pod_name": "web-1", "location": "z"}}}
+
+
+def journal(line, at=0):
+    r = gke("", at)
+    del r["textPayload"]
+    return {**r, "jsonPayload": {"MESSAGE": line, "PRIORITY": "6"}}
+
+
+WRAPPERS = {
+    "Google Cloud Logging, textPayload": gke,
+    "Google Cloud Logging, jsonPayload": journal,
+    "CloudWatch": lambda line, at=0: {"timestamp": 1_787_220_000_000 + at * 1000, "message": line, "logStreamName": "a/b", "ingestionTime": 1_787_220_000_000},
+    "Docker": lambda line, at=0: {"log": line + "\n", "stream": "stdout", "time": f"2026-12-20T10:{at // 60:02d}:{at % 60:02d}.1Z"},
+    "Azure Monitor": lambda line, at=0: {"TimeGenerated": f"2026-12-20T10:{at // 60:02d}:{at % 60:02d}Z", "LogMessage": line, "ContainerName": "web", "PodName": "web-1"},
+    "containerd": lambda line, at=0: f"2026-12-20T10:{at // 60:02d}:{at % 60:02d}.123456789Z stdout F {line}",
+    "text": lambda line, at=0: line,
+}
+
+
+def ingress(method, path, status, ip=BAD, at=0, agent="Mozilla/5.0"):
+    """ingress-nginx: the combined format, then its own fields"""
+    return (f'{ip} - - [20/Dec/2026:10:{at // 60:02d}:{at % 60:02d} +0000] "{method} {path} HTTP/2.0" {status} 512 "-" "{agent}" 431 0.012 [shop-web-8080] [] '
+            f'10.0.0.8:8080 512 0.012 {status} 0a1b2c3d4e5f60718293a4b5c6d7e8f9')
+
+
+def uvicorn(method, path, status, ip=BAD, before="INFO:     "):
+    return f'{before}{ip}:52538 - "{method} {path} HTTP/1.1" {status} OK'
+
+
+def keycloak(type_, ip=BAD, user="user1@example.com", at=0, client="account", realm="shop", **more):
+    pairs = {"type": type_, "realmId": "1f", "realmName": realm, "clientId": client, "userId": "null", "ipAddress": ip, **more, "username": user}
+    return f'2026-12-20 10:{at // 60:02d}:{at % 60:02d},207 WARN  [org.keycloak.events] (executor-thread-1) ' + ", ".join(f'{k}="{v}"' for k, v in pairs.items())
+
+
+def kc_admin(op, resource, path="x/1", ip="10.0.0.5", at=0):
+    return (f'2026-12-20 10:{at // 60:02d}:{at % 60:02d},207 INFO  [org.keycloak.events] (executor-thread-1) operationType="{op}", realmId="1f", realmName="master", '
+            f'clientId="security-admin-console", userId="9a", ipAddress="{ip}", resourceType="{resource}", resourcePath="{path}"')
+
+
+def many(n, make):
+    return [make(i) for i in range(n)]
+
+
+REFUSED = "invalid_client_credentials"
+# title: (lines or rows that must give it, ordinary ones that must not)
+RULES = {
+    "Sign-In to the Identity Server's Master Realm From a Public Address": ([keycloak("LOGIN", realm="master")], [keycloak("LOGIN", realm="master", ip="10.0.0.5"), keycloak("LOGIN"), keycloak("LOGIN_ERROR", realm="master")]),
+    "Password Sign-In Through the Identity Server's Command-Line Client From a Public Address": ([keycloak("LOGIN", client="admin-cli")], [keycloak("LOGIN", client="admin-cli", ip="192.168.1.5"), keycloak("LOGIN")]),
+    "Failed Sign-In Through the Identity Server's Command-Line Client From a Public Address": ([keycloak("LOGIN_ERROR", client="admin-cli", error="invalid_user_credentials")], [keycloak("LOGIN_ERROR", error="invalid_user_credentials")]),
+    "Identity Server Account Impersonated by an Administrator": ([keycloak("IMPERSONATE", ip="10.0.0.5")], [keycloak("LOGIN")]),
+    "Identity Server Application Secrets Guessed": (many(20, lambda i: keycloak("CLIENT_LOGIN_ERROR", at=i, error=REFUSED)), many(10, lambda i: keycloak("CLIENT_LOGIN_ERROR", at=i, error=REFUSED))),
+    "Identity Server Locked Many Accounts for One Address": (many(5, lambda i: keycloak("LOGIN_ERROR", at=i, user=f"user{i}@example.com", error="user_temporarily_disabled")),
+                                                              many(20, lambda i: keycloak("LOGIN_ERROR", at=i, error="user_temporarily_disabled"))),
+    "Second Factor Removed From an Identity Server Account": ([keycloak("REMOVE_TOTP")], [keycloak("UPDATE_TOTP")]),
+    "Role Given to an Identity Server Account or Group": ([kc_admin("CREATE", "REALM_ROLE_MAPPING", "users/1/role-mappings/realm")], [kc_admin("DELETE", "REALM_ROLE_MAPPING", "users/1/role-mappings/realm")]),
+    "Identity Server Application Created or Its Secret Changed": ([kc_admin("CREATE", "CLIENT", "clients/1"), kc_admin("ACTION", "CLIENT", "clients/1/client-secret")], [kc_admin("UPDATE", "CLIENT", "clients/1")]),
+    "Identity Server Trusts a New Identity Provider or User Directory": ([kc_admin("CREATE", "IDENTITY_PROVIDER", "identity-provider/instances/x")], [kc_admin("ACTION", "COMPONENT", "user-storage/1/sync")]),
+    "Identity Server Event Logging Changed": ([kc_admin("UPDATE", "REALM", "events/config")], [kc_admin("UPDATE", "REALM", "null")]),
+    "Identity Server Realm Exported or Removed": ([kc_admin("ACTION", "REALM", "partial-export"), kc_admin("DELETE", "REALM", "null")], [kc_admin("ACTION", "REALM", "clear-user-cache")]),
+    "Identity Server Account Created by an Administrator": ([kc_admin("CREATE", "USER", "users/1")], [kc_admin("UPDATE", "USER", "users/1")]),
+    "Identity Server Password Set by an Administrator": ([kc_admin("ACTION", "USER", "users/1/reset-password")], [kc_admin("ACTION", "USER", "users/1/logout")]),
+}
+
+
+def read(rows):
+    """The rows of an upload, with what the rules and the behaviours said"""
+    text = "\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows)
+    return X._read_piece("c", "r", text, lambda *a, **k: None, use_model=False)[0]
+
+
+class Rules(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.old = S.load
+        S._CACHE["key"] = None
+        cls.loaded = dict(S.load(dirs=(S.LINUX_BUNDLED,)))
+        S.load = lambda *a, **k: cls.loaded
+        cls.levels = {r["title"]: r["level"] for r in (*cls.loaded["rules"], *cls.loaded["correlations"])}
+
+    @classmethod
+    def tearDownClass(cls):
+        S.load = cls.old
+        S._CACHE["key"] = None
+
+    def found(self, rows):
+        out = [{"n": {"ts": f"2026-12-20T10:{i // 60:02d}:{i % 60:02d}"}, "raw": X._flat(r) if isinstance(r, dict) else {"line": i + 1, "text": r}} for i, r in enumerate(rows)]
+        X.sigma_pass(out)
+        out += X.correlation_pass(out)
+        return {re.sub(r"^sigma(?: \(context\))?: ", "", d) for r in out for d in r["n"].get("detected_by") or () if d.startswith("sigma")}
+
+    def test_every_rule_has_examples(self):
+        self.assertEqual(self.loaded["skipped"], {})
+        self.assertEqual(set(self.levels), set(RULES))
+
+    def test_each_rule_fires_on_its_act_only(self):
+        for title, (hits, quiet) in RULES.items():
+            for wrap in (None, gke):
+                form = lambda l: [wrap(r, i) if wrap and isinstance(r, str) else r for i, r in enumerate(l)]  # noqa: E731,B023
+                with self.subTest(title, wrapped=bool(wrap)):
+                    one = [hits] if any(c["title"] == title for c in self.loaded["correlations"]) else [[h] for h in hits]
+                    for h in one:
+                        self.assertIn(title, self.found(form(h)), h[0])
+                    self.assertNotIn(title, self.found(form(quiet)))
+
+    def test_the_rules_are_generic_and_say_their_source(self):
+        for f in os.listdir(S.LINUX_BUNDLED):
+            with open(os.path.join(S.LINUX_BUNDLED, f), encoding="utf-8") as h:
+                docs = list(yaml.safe_load_all(h))
+            self.assertEqual(len({d["id"] for d in docs}), len(docs))
+            for d in docs:
+                self.assertTrue("condition adapted" not in d["author"] or d.get("references"), d["title"])
+
+
+class Lines(unittest.TestCase):
+    """A program's line, wherever it is, gives the fields that the behaviours and the web rules read"""
+    BETWEEN = ("worker 7: heartbeat", uvicorn("GET", "/healthz", 200, "10.0.0.1"))
+
+    def every_wrapper(self, lines, title):
+        for name, wrap in WRAPPERS.items():
+            with self.subTest(name):
+                rows = [wrap(x, i) for i, line in enumerate(lines) for x in (line, *self.BETWEEN)]
+                self.assertIn(title, {r["n"].get("rule") for r in read(rows)})
+
+    def test_a_web_scan(self):
+        self.every_wrapper(many(80, lambda i: ingress("GET", f"/old/{i}.php", 404, at=i)), "Web scanning")
+
+    def test_guesses_at_a_web_sign_in(self):
+        self.every_wrapper(many(30, lambda i: ingress("POST", "/api/login", 401, at=i)), "Web login brute force")
+        self.every_wrapper(many(30, lambda i: uvicorn("POST", "/api/login", 401, before=f"2026-12-20 10:00:{i:02d},001 INFO uvicorn.access: ")), "Web login brute force")
+
+    def test_guesses_at_a_sign_in_server(self):
+        wrong = {"error": "invalid_user_credentials", "client": "admin-cli"}
+        self.every_wrapper(many(20, lambda i: keycloak("LOGIN_ERROR", at=i, **wrong)), "Brute force")
+        self.every_wrapper([*many(20, lambda i: keycloak("LOGIN_ERROR", at=i, **wrong)), keycloak("LOGIN", at=25)], "Brute force then success")
+        self.every_wrapper(many(20, lambda i: keycloak("LOGIN_ERROR", at=i, user=f"user{i}@example.com", **wrong)), "Password spray")
+        self.every_wrapper(many(60, lambda i: keycloak("LOGIN_ERROR", at=i, ip=f"203.0.113.{i % 9}", user=f"user{i}@example.com", **wrong)), "Distributed password spray")
+
+    def test_guesses_at_ssh(self):
+        self.every_wrapper(many(20, lambda i: f"Dec 20 10:00:{i:02d} web1 sshd[81]: Failed password for root from {BAD} port 4{i:03d} ssh2"), "Brute force")
+
+    def test_a_file_of_keycloaks_lines_alone(self):
+        rows = read(many(20, lambda i: keycloak("LOGIN_ERROR", at=i, error="invalid_user_credentials")))
+        self.assertIn("Brute force", {r["n"].get("rule") for r in rows})
+        self.assertEqual({k: rows[0]["n"].get(k) for k in ("ts", "src_ip", "user", "action")},
+                         {"ts": "2026-12-20T10:00:00", "src_ip": BAD, "user": "user1@example.com", "action": "login failed: invalid_user_credentials"})
+
+    def test_an_ordinary_day_is_quiet(self):
+        day = [*many(30, lambda i: keycloak("LOGIN", ip="10.0.0.4", user=f"user{i}@example.com", at=i)), *many(30, lambda i: keycloak("REFRESH_TOKEN_ERROR", ip="10.0.0.4", user="null", at=i, error="invalid_token")),
+               *many(90, lambda i: ingress("GET", f"/item/{i}", 200, at=i))]
+        self.assertEqual([r["n"]["rule"] for r in read([gke(x, i) for i, x in enumerate(day)]) if r["n"].get("detected_by")], [])
+
+    def test_the_fields_of_each_line(self):
+        want = {"src_ip": BAD, "http_method": "GET", "url": "/a?b=1", "http_status": "200"}
+        for line in (ingress("GET", "/a?b=1", 200), uvicorn("GET", "/a?b=1", 200), uvicorn("GET", "/a?b=1", 200, before="[2026-12-20 10:00:00 +0000] [7] [INFO] "), uvicorn("GET", "/a?b=1", 200, before="")):
+            n = read([gke(line), gke("started")])[0]["n"]
+            self.assertEqual({k: n.get(k) for k in want}, want, line)
+            self.assertIn((None, "webserver", None), S.profiles(X.sigma_event(X._flat(gke(line)))))
+        self.assertEqual(read([gke(ingress("GET", "/", 200, "2001:db8::7")), gke("x")])[0]["n"]["src_ip"], "2001:db8::7")
+
+    def test_the_row_stays_as_it_is(self):
+        flat = X._flat(gke(ingress("GET", "/", 200)))
+        before = dict(flat)
+        X.sigma_event(flat)
+        self.assertEqual(flat, before)
+
+
+if __name__ == "__main__":
+    unittest.main()

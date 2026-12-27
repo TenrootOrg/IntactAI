@@ -145,20 +145,37 @@ impl Engine {
     }
     pub fn hits(&self, ev: &Event, p: Profiles) -> Vec<u32> {
         let mut l = self.matching(ev, p);
-        let routine = is_routine(ev.row);
-        l.sort_by_key(|i| -rank(level_on(&self.rules[*i as usize], routine).0));
+        let place = Place::of(ev.row);
+        l.sort_by_key(|i| -rank(level_on(&self.rules[*i as usize], place).0));
         l
     }
 }
 
-/// Is it the platform's own controller (gcp_audit.rs)?
-pub fn is_routine(row: &Row) -> bool {
-    row.get("intact.routine").and_then(Val::as_str) == Some("true")
+/// What makes a rule count for less on a row
+#[derive(Clone, Copy, PartialEq)]
+pub enum Place {
+    Usual,
+    /// The platform's own controller (gcp_audit.rs)
+    Routine,
+    /// The web server refused the request (server_log.rs): the internet tries each server all day
+    Refused,
+}
+impl Place {
+    pub fn of(row: &Row) -> Place {
+        let is = |k| row.get(k).and_then(Val::as_str) == Some("true");
+        if is("intact.routine") { Place::Routine } else if is("intact.refused") { Place::Refused } else { Place::Usual }
+    }
 }
 /// The level of a rule on a row, and does it count toward a burst: `evaluate`. What is medium when a
-/// person does it is context when the platform's own controllers do; high stays.
-pub fn level_on(r: &Rule, routine: bool) -> (&str, bool) {
-    if routine && rank(&r.level) <= 2 { ("low", false) } else { (&r.level, r.burst) }
+/// person does it is context when the platform's own controllers do; high stays. A refused request is
+/// one level lower.
+pub fn level_on(r: &Rule, place: Place) -> (&str, bool) {
+    match (place, r.level.as_str()) {
+        (Place::Routine, l) if rank(l) <= 2 => ("low", false),
+        (Place::Refused, "high") => ("medium", false),
+        (Place::Refused, "medium") => ("low", false),
+        (_, l) => (l, r.burst),
+    }
 }
 
 impl Waiting {
