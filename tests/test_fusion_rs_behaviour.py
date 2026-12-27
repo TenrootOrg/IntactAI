@@ -150,7 +150,8 @@ class Behaviour(unittest.TestCase):
             bad = differs(rows, p, pick("", "Failed logons.csv"))
             self.assertIsNone(bad, f"input {i}: {bad}")
             seen |= {r["raw"]["behaviour"] for r in rs._behaviour(rows, p or {}, "", external_logs.rule_fields)[0]}
-        self.assertEqual(set(behaviour.DEFAULTS) - seen, {"m365-persistence"}, "a rule that no made-up input reaches")
+        # (test_network_rules.py compares the two for what one web client did over many requests)
+        self.assertEqual(set(behaviour.DEFAULTS) - set(behaviour.web_behaviour.DEFAULTS) - seen, {"m365-persistence"}, "a rule that no made-up input reaches")
 
     def test_addresses(self):
         parts = ["10", "203", "0", "113", "255", "300", "01", "8", "::", ":", "ffff", "2001", "db8", "fe80", "64", "ff9b", "1", ".", ".", "%eth0", "[", "]", "com", "exe", "corp", "a-b",
