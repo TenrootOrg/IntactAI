@@ -32,11 +32,10 @@ openssl verify -CAfile rootCA.crt -untrusted chain.pem cert.pem      # expect: c
 ```bash
 sudo bash scripts/install-cert.sh --check cert.pem key.pem chain.pem
 sudo bash scripts/install-cert.sh cert.pem key.pem chain.pem
-for p in 443 5601 8443 5000 9443 8002; do printf '%s: ' $p
-  openssl s_client -connect 10.0.0.50:$p -verify_ip 10.0.0.50 -CAfile rootCA.crt </dev/null 2>/dev/null | grep 'Verify return code'; done
+openssl s_client -connect 10.0.0.50:443 -verify_ip 10.0.0.50 -CAfile rootCA.crt </dev/null 2>/dev/null | grep 'Verify return code'
 ```
 
-**Result:** every port printed `Verify return code: 0 (ok)`. The web UIs were
+**Result:** `Verify return code: 0 (ok)`. The web UIs were
 down for about a minute during the install.
 
 ## 3. Trust sample_org's root on a Windows PC

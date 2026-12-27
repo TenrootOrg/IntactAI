@@ -1,7 +1,7 @@
 #!/bin/bash
 # scripts/change_ip.sh applies, in one run, whatever differs between what the
-# box serves now (.env files) and NEW_IP + the ports in config.yaml: the IP,
-# the ports, both, or nothing. docker is stubbed; every call is logged with the
+# box serves now (.env files) and NEW_IP + the agent port in config.yaml: the IP,
+# the port, both, or nothing. docker is stubbed; every call is logged with the
 # directory it ran in, so "which stack was recreated" is visible.
 
 set -u
@@ -14,15 +14,8 @@ source ../scripts/change_ip.sh   # defines change_ip_main, runs nothing
 # Logged as "docker <args> @<dir>"; DIFF_OUT fakes a server.config.yaml patch
 # that touched more than the agent URL.
 DIFF_OUT=""
-# DOCKER_FAIL_ONCE: the first call matching it fails (a flag file, because
-# compose runs in a subshell), like a host port that is already taken.
-DOCKER_FAIL_ONCE=""
 docker() {
     echo "docker $* @${PWD##*/}" >> "$STUB_LOG"
-    if [[ -n "$DOCKER_FAIL_ONCE" && "docker $* @${PWD##*/}" == *"$DOCKER_FAIL_ONCE"* && ! -e "$WORK/.failed" ]]; then
-        : > "$WORK/.failed"; return 1
-    fi
-    [[ "$*" == "ps -aq --filter name=^intact_port_" && -n "${HELD_IDS:-}" ]] && echo "$HELD_IDS"
     [[ "$*" == *"diff "* && -n "$DIFF_OUT" ]] && echo "$DIFF_OUT"
     return 0
 }
@@ -49,7 +42,6 @@ YAML
     stub check_root
     stub _stamp_host_codex_paths
     DIFF_OUT=""
-    DOCKER_FAIL_ONCE=""
 }
 _teardown() { [[ -n "$WORK" ]] && rm -rf "$WORK"; WORK=""; }
 
@@ -82,7 +74,7 @@ test_nothing_changed_touches_no_container() {
 
 test_invalid_port_refuses_and_writes_nothing() {
     _setup
-    _set_ports volweb port 8000
+    _set_ports velociraptor agent_port 443
     local before; before="$(cat "$CONFIG_FILE" "$WORK"/modules/*/.env)"
     _run 10.0.0.9
     assert_eq "$RUN_RC" "1"
@@ -100,24 +92,12 @@ test_invalid_ip_is_refused() {
     _teardown
 }
 
-test_ports_only_recreates_nginx_only() {
+# A port per web tool, from the releases that had them, is nothing to apply.
+test_former_tool_ports_are_nothing_to_change() {
     _setup
-    _set_ports timesketch port 6443
+    _set_ports timesketch port 6443 elk kibana_port 5603 volweb port 8000
     _run
     assert_eq "$RUN_RC" "0"
-    assert_eq "$(_env nginx TIMESKETCH_PORT)" "6443"
-    assert_eq "$(_env nginx NGINX_VERSION)" "1.31.2-alpine" "existing key untouched"
-    assert_true stub_called_with docker "compose up -d --pull never @nginx"
-    assert_false stub_called_with docker "@velociraptor"
-    assert_false stub_called_with docker "restart"
-    assert_false stub_called_with docker "exec"
-    assert_eq "$(stub_call_count docker)" "3" "docker info, the tool ports, the nginx stack"
-    assert_false test -e "$WORK/modules/nginx/ssl/nginx-cert.crt"   # no cert regenerated
-    assert_contains "$RUN_OUT" "Timesketch:  https://10.0.0.5:6443"
-    assert_not_contains "$RUN_OUT" "cut off"
-    assert_not_contains "$RUN_OUT" "OLD IP"
-    # A second run finds nothing left to do.
-    reset_stubs; _run
     assert_contains "$RUN_OUT" "Nothing to change"
     assert_eq "$(stub_call_count docker)" "0"
     _teardown
@@ -160,6 +140,7 @@ test_agent_port_backs_up_patches_and_checks() {
     _run
     assert_eq "$RUN_RC" "0"
     assert_contains "$RUN_OUT" "cut off"
+    assert_false stub_called_with docker "@nginx"
     assert_eq "$(_env velociraptor VELOX_AGENT_PORT)" "9100"
     assert_eq "$(_env velociraptor VELOX_SERVER_URL)" "https://10.0.0.5:9100/"
     assert_true stub_called_with docker "exec intact_velociraptor cp -p /velociraptor/server.config.yaml /velociraptor/server.config.yaml.before-port-8000-to-9100"
@@ -198,37 +179,6 @@ test_agent_port_failure_reverts_env_so_rerun_retries() {
     _teardown
 }
 
-# A taken host port makes compose fail after it removed intact_nginx: the
-# dashboard must come back on the old ports and the next run must retry.
-# VolWeb takes the number Kibana leaves: Kibana's container must let go of it before
-# intact_nginx is recreated, or the dashboard does not come back.
-test_the_tool_ports_are_free_before_nginx_is_recreated() {
-    _setup
-    _set_ports volweb port 5603
-    HELD_IDS="abc123"
-    _run; HELD_IDS=""
-    assert_eq "$RUN_RC" "0"
-    local rm_line up_line
-    rm_line="$(grep -n 'docker rm -f abc123' "$STUB_LOG" | cut -d: -f1)"
-    up_line="$(grep -n 'compose up -d --pull never @nginx' "$STUB_LOG" | cut -d: -f1)"
-    assert_true test "${rm_line:-999}" -lt "${up_line:-0}"
-    _teardown
-}
-
-test_nginx_recreate_failure_restores_old_ports() {
-    _setup
-    _set_ports volweb port 6443
-    DOCKER_FAIL_ONCE="compose up -d --pull never @nginx"
-    _run
-    assert_eq "$RUN_RC" "1"
-    assert_eq "$(_env nginx VOLWEB_PORT)" "8002"
-    assert_eq "$(grep -c 'compose up -d --pull never @nginx' "$STUB_LOG")" "2" "brought back up"
-    reset_stubs; _run
-    assert_eq "$RUN_RC" "0"
-    assert_eq "$(_env nginx VOLWEB_PORT)" "6443"
-    _teardown
-}
-
 test_agent_port_without_velociraptor_is_nothing() {
     _setup
     rm "$WORK/modules/velociraptor/.env"
@@ -241,15 +191,13 @@ test_agent_port_without_velociraptor_is_nothing() {
     _teardown
 }
 
-test_ip_and_ports_in_one_run() {
+test_ip_and_agent_port_in_one_run() {
     _setup
-    _set_ports timesketch port 6443 velociraptor agent_port 9100
+    _set_ports velociraptor agent_port 9100
     _run 10.0.0.9
     assert_eq "$RUN_RC" "0"
     assert_eq "$(read_config "['domain']")" "10.0.0.9"
-    assert_eq "$(_env nginx TIMESKETCH_PORT)" "6443"
     assert_eq "$(_env velociraptor VELOX_SERVER_URL)" "https://10.0.0.9:9100/"
-    assert_true stub_called_with docker "compose up -d --pull never @nginx"
     # IP patch first, then the port patch, so the port's diff check sees only the port move.
     local ip_line port_line
     ip_line="$(grep -n 'sed -i s|10\\.0\\.0\\.5|10.0.0.9|g' "$STUB_LOG" | head -1 | cut -d: -f1)"
@@ -257,7 +205,7 @@ test_ip_and_ports_in_one_run() {
     assert_ne "$ip_line" ""
     assert_ne "$port_line" ""
     (( ${ip_line:-0} < ${port_line:-0} )) || _fail "IP patch (line $ip_line) must precede the port patch (line $port_line)"
-    assert_contains "$RUN_OUT" "Timesketch:  https://10.0.0.9:6443"
+    assert_contains "$RUN_OUT" "Timesketch:  https://10.0.0.9/timesketch/"
     assert_contains "$RUN_OUT" "Agents:      https://10.0.0.9:9100/"
     _teardown
 }

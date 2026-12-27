@@ -89,7 +89,7 @@ except Exception as _mle:
 app.config.update(
     SESSION_COOKIE_NAME='intact_session',
     SESSION_COOKIE_HTTPONLY=True,
-    # Port 80/8080 permanently redirect to 443 (modules/nginx/config/nginx.conf),
+    # Port 80 permanently redirects to 443 (modules/nginx/config/nginx.conf),
     # so the cookie is never needed over plaintext. Note this is one reason the
     # loopback exemption in _auth_gate() exists: a test hitting
     # http://localhost:5001 could not authenticate with a Secure cookie.
@@ -842,10 +842,6 @@ if __name__ == '__main__':
     # Orphan-run sweep (each minute) and finished-run retention (each hour).
     from services.workflow_service import start_housekeeping
     start_housekeeping()
-
-    # Kibana, IRIS, Portainer and Timesketch on their own ports (never raises).
-    from services import tool_ports
-    tool_ports.start()
 
     # Audit line per `docker exec` into this container. Started here, not in
     # run_startup_initialization, so the slow init steps don't widen the window

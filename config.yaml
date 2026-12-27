@@ -23,8 +23,8 @@ schema_version: 4
 #
 # The login gates the dashboard, /api/, the upload endpoint, the /velociraptor/
 # proxy, and every other bundled tool: Kibana, IRIS, Portainer, Timesketch and
-# VolWeb are reached through nginx on their own ports (set per module below as
-# `port` / `kibana_port`) and still keep their own login behind this one.
+# VolWeb are reached through nginx on this same address, port 443 (/kibana/, /iris/,
+# ...), and still keep their own login behind this one.
 first_login: true
 
 # LAB / DEV BOXES ONLY. true lets weak or publicly known passwords (e.g. 123123)
@@ -124,12 +124,8 @@ modules:
     enabled: true
   elk:
     enabled: true
-    # Browser port for Kibana (served by nginx behind the Intact login).
-    kibana_port: 5601
   iris:
     enabled: true
-    # Browser port for IRIS (served by nginx behind the Intact login).
-    port: 8443
   # Portainer — container infrastructure management UI. On by default: it is
   # the operator's window into the container layer (logs, restarts, resource
   # use) and is the first thing wanted when something on the box misbehaves.
@@ -137,12 +133,8 @@ modules:
   # and appears once the service reports healthy.
   portainer:
     enabled: true
-    # Browser port for Portainer (served by nginx behind the Intact login).
-    port: 9443
   timesketch:
     enabled: true
-    # Browser port for Timesketch (served by nginx behind the Intact login).
-    port: 5000
   velociraptor:
     enabled: true
     # Port every Velociraptor agent connects to. It is baked into the agent
@@ -155,5 +147,3 @@ modules:
   # also reads to call VolWeb's REST API.
   volweb:
     enabled: true
-    # Browser port for VolWeb (served by nginx behind the Intact login).
-    port: 8002

@@ -214,11 +214,11 @@ print_summary() {
     echo ""
     echo -e "  Dashboard:     ${BLUE}http://${domain}${NC}"
     echo -e "  Velociraptor:  ${BLUE}https://${domain}/velociraptor${NC}"
-    echo -e "  TimeSketch:    ${BLUE}https://${domain}:$(public_port TIMESKETCH_PORT)${NC}"
-    echo -e "  IRIS:          ${BLUE}https://${domain}:$(public_port IRIS_PORT)${NC}"
-    echo -e "  Kibana:        ${BLUE}https://${domain}:$(public_port KIBANA_PORT)${NC}"
-    echo -e "  Portainer:     ${BLUE}https://${domain}:$(public_port PORTAINER_PORT)${NC}"
-    echo -e "  VolWeb:        ${BLUE}https://${domain}:$(public_port VOLWEB_PORT)${NC}"
+    echo -e "  TimeSketch:    ${BLUE}https://${domain}/timesketch/${NC}"
+    echo -e "  IRIS:          ${BLUE}https://${domain}/iris/${NC}"
+    echo -e "  Kibana:        ${BLUE}https://${domain}/kibana/${NC}"
+    echo -e "  Portainer:     ${BLUE}https://${domain}/portainer/${NC}"
+    echo -e "  VolWeb:        ${BLUE}https://${domain}/volweb/${NC}"
     echo ""
     echo "Next steps:"
     echo "  1. Access the dashboard to verify all services"
@@ -456,12 +456,6 @@ recreate_cert_consumers() {
     done
 
     return 0
-
-    # The tools' browser ports (services/tool_ports.py). A failure is the backend's to
-    # repair: it starts them again within a minute.
-    for c in $(docker ps --filter 'name=^intact_port_' --format '{{.Names}}' 2>/dev/null); do
-        docker restart "$c" >/dev/null 2>&1 || true
-    done
 }
 
 # ============================================================================

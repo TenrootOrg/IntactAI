@@ -232,6 +232,11 @@ class Outcomes(unittest.TestCase):
         self.assertIn("still has the old version", one(700, 905)["C.x"])
         self.assertEqual([{}, {}, {}], [one(400, 905), one(700, 1500 + 900), one(9999, 905, start=False)])
 
+    def test_a_linux_client_joins_only_the_hunt_of_its_distribution(self):
+        # both artifacts on one client: the restart of the wrong one ends the right one
+        by_id = {"C.d": {"os": "linux", "package": "debian"}, "C.r": {"os": "linux", "package": "redhat"}}
+        self.assertEqual((["C.d"], ["C.r"]), (vc._of_hunt("debian", list(by_id), by_id), vc._of_hunt("redhat", list(by_id), by_id)))
+
     def test_a_flow_error_without_results(self):
         out = outcomes([{"ClientId": "C.e", "Flow": {"state": "ERROR", "status": "artifact not found", "active_time": 0}}],
                        [], "debian", now=self.NOW)
@@ -441,7 +446,8 @@ class EveryOrgIsUpgraded(unittest.TestCase):
         self.assertEqual({"", "OFM5G"}, {org for org, _ in hunts})
         self.assertTrue(any(org == "OFM5G" and "Admin.Client.Upgrade.Debian" in v for org, v in hunts))
         self.assertTrue(any(org == "" and "Admin.Client.Upgrade.Windows" in v for org, v in hunts))
-        self.assertEqual({"windows": "H.ROOT", "OFM5G:debian": "H.OFM5G"}, details["hunts"])
+        # one Linux client starts both Linux hunts, and only Windows clients start only the Windows one
+        self.assertEqual({"windows": "H.ROOT", "OFM5G:debian": "H.OFM5G", "OFM5G:redhat": "H.OFM5G"}, details["hunts"])
 
     def test_clients_of_every_org_are_listed_with_their_org(self):
         from unittest import mock

@@ -76,7 +76,7 @@ check_config() {
         else
             log_error "config.yaml has an unusable public port:"
             while IFS= read -r _l; do log_error "  $_l"; done <<< "$_port_errs"
-            log_error "  Ports must be 1-65535, all different, and not 80/443/8080"
+            log_error "  The port must be 1-65535 and not 80/443"
             log_error "  (the dashboard) or a port a module keeps on 127.0.0.1."
             exit 1
         fi
@@ -85,30 +85,21 @@ check_config() {
     log_success "Config file found"
 }
 
-# Public (browser- and agent-facing) host ports, set per module in config.yaml.
-# Prints VAR=port for each one, a missing key meaning the default. Problems go to
-# stderr and the call fails; callers must not write anything then. Kibana, Portainer,
-# IRIS and Timesketch are published by the backend (services/tool_ports.py), which
-# reads the same keys; the .env lines record what was applied last.
+# The one public port an operator can choose: the Velociraptor agents' (config.yaml
+# modules.velociraptor.agent_port). Everything a browser opens is on 443, the tools
+# under their paths (modules/nginx/config/nginx.conf); the port keys that releases
+# 20261116 to 20261217 had for them are ignored. Prints VAR=port, a missing key meaning
+# the default. Problems go to stderr and the call fails; callers must not write then.
 config_public_ports() {
     python3 - "$CONFIG_FILE" <<'PYPORTS'
 import sys, yaml
 SPECS = [  # .env var, module, key, default
-    ("KIBANA_PORT", "elk", "kibana_port", 5601),
-    ("PORTAINER_PORT", "portainer", "port", 9443),
-    ("IRIS_PORT", "iris", "port", 8443),
-    ("TIMESKETCH_PORT", "timesketch", "port", 5000),
-    ("VOLWEB_PORT", "volweb", "port", 8002),
     ("VELOX_AGENT_PORT", "velociraptor", "agent_port", 8000),
 ]
-# What 20261116 to 20261217 shipped in config.yaml: read as the default (see
-# services/network_settings.py, which must stay identical).
-FORMER = {"KIBANA_PORT": 5602, "PORTAINER_PORT": 9444, "IRIS_PORT": 8444, "TIMESKETCH_PORT": 5443}
 # A public bind on any of these collides with the dashboard or with a module's
-# 127.0.0.1-only publish (0.0.0.0:N cannot bind while 127.0.0.1:N is held). The four
-# tools in FORMER are published per address instead, so BOX_ONLY is free for them.
-BOX_ONLY = (5601, 8443, 9443, 5000)
-RESERVED = {80: "the dashboard", 443: "the dashboard", 8080: "the dashboard",
+# 127.0.0.1-only publish (0.0.0.0:N cannot bind while 127.0.0.1:N is held). The same
+# list is in services/network_settings.py.
+RESERVED = {80: "the dashboard", 443: "the dashboard",
             9200: "Elasticsearch", 5601: "Kibana (box-only)", 5044: "Logstash",
             9600: "Logstash", 50000: "Logstash", 8443: "IRIS (box-only)",
             9443: "Portainer (box-only)", 5000: "Timesketch (box-only)",
@@ -128,12 +119,10 @@ for var, mod, key, default in SPECS:
         port = int(raw)
     else:
         port = None
-    if port is not None and port == FORMER.get(var):
-        port = default
     print(f"{var}={port if port is not None else raw}")
     if port is None or not 1 <= port <= 65535:
         errs.append(f"{name}: '{raw}' is not a port number (1-65535)")
-    elif port in RESERVED and not (var in FORMER and port in BOX_ONLY):
+    elif port in RESERVED:
         errs.append(f"{name}: {port} is already used by {RESERVED[port]}")
     elif port in seen:
         errs.append(f"{name}: {port} is also {seen[port]}")
@@ -148,20 +137,15 @@ PYPORTS
 # One public port by .env var name, for printed URLs (prints even when invalid).
 public_port() { config_public_ports 2>/dev/null | sed -n "s/^$1=//p"; }
 
-# Write the public ports into the .env files compose reads. nginx and
-# Velociraptor listen on fixed container ports; only the host side moves.
+# Write it into the .env file compose reads. Velociraptor listens on a fixed container
+# port; only the host side moves.
 write_public_port_env() {
     local lines var val
     lines="$(config_public_ports)" || return 1
-    local nginx_env="${SCRIPT_DIR}/modules/nginx/.env"
     local velo_env="${SCRIPT_DIR}/modules/velociraptor/.env"
-    [[ -f "$nginx_env" ]] || touch "$nginx_env"
+    [[ -f "${SCRIPT_DIR}/modules/nginx/.env" ]] || touch "${SCRIPT_DIR}/modules/nginx/.env"
     while IFS='=' read -r var val; do
-        if [[ "$var" == VELOX_AGENT_PORT ]]; then
-            [[ -f "$velo_env" ]] && update_env_var "$velo_env" "$var" "$val"
-        else
-            update_env_var "$nginx_env" "$var" "$val"
-        fi
+        [[ -f "$velo_env" ]] && update_env_var "$velo_env" "$var" "$val"
     done <<< "$lines"
     return 0
 }
@@ -1188,7 +1172,7 @@ update_env_files() {
     local agent_port
     if write_public_port_env; then
         agent_port="$(public_port VELOX_AGENT_PORT)"
-        log_success "Updated public ports (modules/nginx/.env, modules/velociraptor/.env)"
+        log_success "Updated the agent port (modules/velociraptor/.env)"
     else
         log_warn "config.yaml has an unusable public port (above); keeping the current ones"
         agent_port="$(sed -n 's/^VELOX_AGENT_PORT=//p' "${SCRIPT_DIR}/modules/velociraptor/.env" 2>/dev/null | tail -1)"

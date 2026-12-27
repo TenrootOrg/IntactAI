@@ -1,5 +1,5 @@
 # Nginx Reverse Proxy
-# Port: 80 (HTTP)
+# Ports: 443, and 80 which only redirects to it
 
 services:
   nginx:
@@ -18,7 +18,7 @@ services:
       - >-
         if nginx -t -q; then exec nginx -g 'daemon off;'; fi;
         echo '[intact] nginx.conf FAILED its check -- starting the SAFE config
-        (dashboard, API, Velociraptor, uploads, VolWeb only). Fix nginx.conf and
+        (dashboard, API, Velociraptor and uploads only). Fix nginx.conf and
         restart intact_nginx.' >&2;
         nginx -t;
         exec nginx -c /etc/nginx/nginx-safe.conf -g 'daemon off;'
@@ -38,15 +38,9 @@ services:
       # a DIRECTORY at the missing source path and nginx would fail to start.
     ports:
       - "80:80"
-      - "8080:8080"
+      # Everything the browser opens is on 443, the tools under their paths (/kibana/,
+      # /iris/, ...): one port for the customer's firewall. Do not publish another here.
       - "443:443"
-      # VolWeb, on its own nginx server block behind the Intact login. nginx listens
-      # on a fixed container port; only the host side comes from config.yaml
-      # (modules.volweb.port, rendered into .env). Kibana, Portainer, IRIS and
-      # Timesketch (5602, 9444, 8444, 5443 in here) are not published: their public
-      # ports are held on 127.0.0.1 by the tools, so the backend publishes them per
-      # address, in containers of their own (services/tool_ports.py).
-      - "${VOLWEB_PORT:-8002}:8002"
     restart: unless-stopped
     networks:
       - intact_network

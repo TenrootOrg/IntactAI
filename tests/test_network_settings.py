@@ -51,8 +51,7 @@ modules:
 versions:
   elk: '9.5.5'
 """
-NEW = {"kibana": 6602, "portainer": 9445, "iris": 8445,
-       "timesketch": 5444, "volweb": 8003, "velociraptor_agent": 8100}
+NEW = {"velociraptor_agent": 8100}
 
 
 class FakeWS:
@@ -121,11 +120,6 @@ class MatchesLibConfig(unittest.TestCase):
                          [(m, k, d) for _key, m, k, d in ns.PORTS])
         reserved = re.search(r"RESERVED = (\{.*?\})\n", src, re.S).group(1)
         self.assertEqual(eval(reserved), ns.RESERVED)  # noqa: S307 -- our own source
-        env = {"kibana": "KIBANA_PORT", "portainer": "PORTAINER_PORT", "iris": "IRIS_PORT",
-               "timesketch": "TIMESKETCH_PORT"}
-        former = eval(re.search(r"FORMER = (\{.*?\})\n", src, re.S).group(1))  # noqa: S307
-        self.assertEqual(former, {env[k]: v for k, v in ns.FORMER.items()})
-        self.assertEqual(eval(re.search(r"BOX_ONLY = (\(.*?\))\n", src).group(1)), ns.BOX_ONLY)  # noqa: S307
 
 
 class Validate(Base):
@@ -136,19 +130,14 @@ class Validate(Base):
             ns.validate("intact.lab.local", {})
 
     def test_missing_ports_keep_current_and_digit_strings_count(self):
-        _d, p = ns.validate("10.0.0.9", {"iris": "8445"})
-        self.assertEqual(8445, p["iris"])
-        self.assertEqual(9443, p["portainer"], "9444 is what the releases before shipped, not a choice")
-        self.assertEqual(8002, p["volweb"])  # absent from config.yaml: the default
+        self.assertEqual({"velociraptor_agent": 8100}, ns.validate("10.0.0.9", {"velociraptor_agent": "8100"})[1])
+        # A page loaded before the upgrade can still send the tools' ports: they are ignored.
+        self.assertEqual({"velociraptor_agent": 8000}, ns.validate("10.0.0.9", {"iris": 443})[1])
 
     def test_bad_ports(self):
-        for bad in (0, 65536, "x", True, None, 80, 443, 8080, 9200, 8889, 5001):
+        for bad in (0, 65536, "x", True, None, 80, 443, 9200, 5601, 8889, 5001):
             with self.assertRaises(ValueError, msg=bad):
-                ns.validate("10.0.0.9", {"kibana": bad})
-
-    def test_duplicates(self):
-        with self.assertRaisesRegex(ValueError, "is also modules.elk.kibana_port"):
-            ns.validate("10.0.0.9", {"kibana": 7000, "iris": 7000})
+                ns.validate("10.0.0.9", {"velociraptor_agent": bad})
 
     def test_domains_that_could_reach_the_shell_are_refused(self):
         for bad in ("", "1.2.3.256", "a b", "x';reboot;'", "$(id)", "`id`", "a;b", "-rf", "x\ny", "999.1.1.1", "1.2.3"):
@@ -162,13 +151,9 @@ class SaveConfig(Base):
         text = self.read()
         cfg = yaml.safe_load(text)
         self.assertEqual("10.0.0.9", cfg["domain"])
-        self.assertEqual(8445, cfg["modules"]["iris"]["port"])
-        self.assertEqual(8003, cfg["modules"]["volweb"]["port"])
+        self.assertEqual(9444, cfg["modules"]["portainer"]["port"], "a former tool port is not touched")
         self.assertEqual(8100, cfg["modules"]["velociraptor"]["agent_port"])
         self.assertIn("domain: 10.0.0.9   # the box\n", text)
-        self.assertIn("# Browser port for Kibana\n    kibana_port: 6602\n", text)
-        # The added key goes into its block, ahead of the next module's comment.
-        self.assertIn("  iris:\n    enabled: true\n    port: 8445\n  # Portainer comment", text)
         self.assertEqual(ns.current(), {"domain": "10.0.0.9", "ports": NEW})
 
     def test_in_place(self):
@@ -182,11 +167,17 @@ class SaveConfig(Base):
         ns.save_config("10.0.0.9", NEW)
         self.assertEqual(once, self.read())
 
+    def test_missing_key_is_added_inside_its_block(self):
+        with open(self.cfg, "w") as fh:
+            fh.write(CONFIG.replace("    agent_port: 8000\n", ""))
+        ns.save_config("10.0.0.9", NEW)
+        self.assertIn("  velociraptor:\n    enabled: true\n    agent_port: 8100\n  volweb:", self.read())
+
     def test_missing_module_block(self):
         with open(self.cfg, "w") as fh:
-            fh.write(CONFIG.replace("  volweb:\n    enabled: true\n", ""))
-        ns.save_config("10.0.0.9", dict(NEW, volweb=8002))  # the default: nothing to write
-        with self.assertRaisesRegex(ValueError, "no modules.volweb block"):
+            fh.write(CONFIG.replace("  velociraptor:\n    enabled: true\n    agent_port: 8000\n", ""))
+        ns.save_config("10.0.0.9", {"velociraptor_agent": 8000})  # the default: nothing to write
+        with self.assertRaisesRegex(ValueError, "no modules.velociraptor block"):
             ns.save_config("10.0.0.9", NEW)
 
 
@@ -202,7 +193,7 @@ class Start(Base):
         log, done = run["details"]["log_path"], run["details"]["done_path"]
         self.assertEqual(f"bash {ns.SCRIPT} '10.0.0.9' --yes > {log} 2>&1; echo $? > {done}", argv[5])
         self.assertEqual(os.path.join(self.dir, f"network-{out['run_id']}.log"), log)
-        self.assertEqual(8445, yaml.safe_load(self.read())["modules"]["iris"]["port"])
+        self.assertEqual(8100, yaml.safe_load(self.read())["modules"]["velociraptor"]["agent_port"])
         ns._spawn.assert_called_once_with(out["run_id"])
 
     def test_second_change_is_busy(self):
@@ -212,7 +203,7 @@ class Start(Base):
 
     def test_invalid_writes_nothing(self):
         with self.assertRaises(ValueError):
-            ns.start("10.0.0.9", dict(NEW, iris=443))
+            ns.start("10.0.0.9", {"velociraptor_agent": 443})
         self.assertEqual(CONFIG, self.read())
         self.assertEqual([], self.host)
 

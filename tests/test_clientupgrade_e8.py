@@ -64,8 +64,8 @@ def _run(hunts=None, fail_hunt=None):
 class ResumeMakesNoDuplicateHunts(unittest.TestCase):
     def test_a_restart_after_one_hunt_creates_only_the_missing_one(self):
         made, _, _, saved, _, _ = _run(hunts={"windows": "H.root"})
-        self.assertEqual(["OFM5G"], made)
-        self.assertEqual({"windows": "H.root", "OFM5G:debian": "H.OFM5G"}, saved[-1])
+        self.assertEqual(["OFM5G"] * 2, made)         # its Debian and its Red Hat hunt, root's not again
+        self.assertEqual({"windows": "H.root", "OFM5G:debian": "H.OFM5G", "OFM5G:redhat": "H.OFM5G"}, saved[-1])
 
     def test_all_hunts_present_creates_none(self):
         made, _, _, _, _, _ = _run(hunts={"windows": "H.root", "OFM5G:debian": "H.OFM5G"})

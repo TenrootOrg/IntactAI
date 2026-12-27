@@ -114,6 +114,19 @@ by `--only` is re-applied only when the package carries its image (an offline
 or Import package; an online `--only` run never downloaded it). `--skip` is
 hands-off: a skipped module is never touched.
 
+## The tools move to port 443
+
+Kibana, Portainer, IRIS, Timesketch and VolWeb open at `https://YOUR_IP/kibana/`,
+`/portainer/`, `/iris/`, `/timesketch/` and `/volweb/`. The upgrade does this by
+itself. The ports they had before close, so:
+
+* change the bookmarks. The buttons in the dashboard are correct already;
+* the firewall needs only `443` for people and `8000` for the Velociraptor agents;
+* `modules.elk.kibana_port` and `modules.<tool>.port` in `config.yaml` have no
+  effect, also when you had set your own number. They can stay in the file.
+
+If the upgrade of `intact` rolls back, the old ports come back with it.
+
 ## Reading the report
 
 ```
@@ -243,7 +256,9 @@ The rules it follows:
 * **Windows** runs the MSI as a major upgrade, and the client ID is kept. There is no automatic
   rollback, so the pilot is the safety net.
 * **Linux** uses Velociraptor's own artifacts: `Admin.Client.Upgrade.Debian` installs a .deb and
-  `Admin.Client.Upgrade.RedHat` a .rpm, made on this server. The first upgrade of a client from
+  `Admin.Client.Upgrade.RedHat` a .rpm, made on this server. One Linux client is enough to start
+  both hunts, but each client is only in the hunt of its distribution, so one hunt can show
+  0 clients. The first upgrade of a client from
   the Downloads page (one binary plus the systemd unit `velociraptor_client`) changes it to the
   package, and the client ID is kept. The old file `/usr/local/bin/velociraptor` stays and is not
   used. There is no automatic rollback here either.
@@ -252,6 +267,13 @@ The rules it follows:
   An agent from a 0.7.x **.rpm** stays on its version, because that package has another name and
   `rpm` refuses the new one. Remove it by hand (`rpm -e velociraptor-client`), then install the
   new agent from the Downloads page.
+* **Why Debian and Red Hat are separate hunts, and not one hunt with both artifacts.** Both
+  artifacts check only for "linux", so both would run on every Linux client. Each one restarts the
+  agent after its install step, also when that step failed. On a Debian client the Red Hat artifact
+  finds no `rpm`, restarts the agent, and that ends the Debian upgrade before the package is
+  installed. Tested with both artifacts on one client (Debian 12, 0.77.3, random delay of up to
+  5 s): 0 of 3 upgraded. With a longer delay the correct one can run first, so the result is luck.
+  In its own hunt a client runs one artifact: it installs the package, then restarts.
 * These are **not upgraded from here** and must be upgraded by hand:
   * Windows older than 10 / Server 2016, which cannot run the current build (Go 1.21+) and
     keep the legacy agent;

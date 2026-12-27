@@ -21,9 +21,8 @@ That's all. Their PCs already trust their own CA, so users see the padlock.
 
 ## If the customer needs help
 
-- **Covers** the dashboard (443), Kibana (5601), IRIS (8443), Timesketch
-  (5000), Portainer (9443) and VolWeb (8002). Velociraptor agents (8000) are
-  not affected.
+- **Covers** the dashboard and every tool: they are all on 443. Velociraptor
+  agents (8000) are not affected.
 - **Script refuses:** the key doesn't match or has a password, the
   certificate is expired or doesn't name the box. Add `--force-name` if the box
   can't resolve its own DNS name.

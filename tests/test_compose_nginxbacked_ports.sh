@@ -25,29 +25,20 @@ test_web_ports_are_loopback_only() {
     _assert_loopback timesketch/docker-compose.yaml 5000
 }
 
-# Kibana sits at the root of its own nginx port (its own browser origin), so
-# no basePath: a /kibana/ prefix would 404 every asset through nginx. The
-# container healthcheck still probes the root on 5601.
+# nginx puts /kibana/ into Kibana's pages itself (nginx.conf), so no basePath here: with
+# one, every asset would be under it twice. The healthcheck probes the root on 5601.
 test_kibana_has_no_base_path() {
     local f="${M}/elk/docker-compose.yaml"
     assert_false grep -qE '^\s+- SERVER_(BASEPATH|REWRITEBASEPATH)=' "$f"
     assert_true grep -q 'https://localhost:5601/api/status' "$f"
 }
 
-# The public ports are per module in config.yaml, but only the HOST side: nginx
-# listens on fixed container ports so nginx.conf never changes per box, and the
-# defaults are the old ports so an upgraded box without the keys is unchanged.
-test_public_ports_host_side_configurable() {
-    local n v
-    n="$(cat "${M}/nginx/docker-compose.yaml")"
-    assert_contains "$n" '"${VOLWEB_PORT:-8002}:8002"' "nginx publishes VolWeb"
-    # The other tools' ports are held on 127.0.0.1: here they would keep nginx, and the
-    # dashboard with it, from starting. services/tool_ports.py publishes them.
-    for m in KIBANA_PORT PORTAINER_PORT IRIS_PORT TIMESKETCH_PORT; do
-        assert_not_contains "$n" "${m}" "nginx does not publish ${m}"
-    done
-    v="$(cat "${M}/velociraptor/docker-compose.yaml")"
-    assert_contains "$v" '"${VELOX_AGENT_PORT:-8000}:8000"' "velociraptor agent port"
+# 443 is the only port a person needs (80 redirects to it). The numbers the tools used to
+# have are held on 127.0.0.1: published here they would keep nginx from starting.
+test_nginx_publishes_80_and_443_only() {
+    assert_eq "$(python3 -c 'import sys,yaml; print(*yaml.safe_load(open(sys.argv[1]))["services"]["nginx"]["ports"])' \
+        "${M}/nginx/docker-compose.yaml")" "80:80 443:443"
+    assert_contains "$(cat "${M}/velociraptor/docker-compose.yaml")" '"${VELOX_AGENT_PORT:-8000}:8000"' "velociraptor agent port"
 }
 
 test_portainer_has_no_base_url() {

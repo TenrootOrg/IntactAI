@@ -372,11 +372,11 @@ class PerClientLockout(Base):
 
     def test_unresolvable_nginx_trusts_nobody(self):
         auth._resolve_nginx = _REAL_RESOLVE
-        auth.NGINX_HOSTS, hosts = ("nginx.invalid",), auth.NGINX_HOSTS
+        auth.NGINX_HOST, host = "nginx.invalid", auth.NGINX_HOST
         try:
             self.assertEqual(call(lambda: routes._client_ip(), ip="10.1.2.3")[0], NGINX)
         finally:
-            auth.NGINX_HOSTS = hosts
+            auth.NGINX_HOST = host
 
     def test_global_brake_after_many_failures_from_many_addresses(self):
         for i in range(auth.GLOBAL_BRAKE_FAILURES):
@@ -747,12 +747,26 @@ class Roles(Base):
                 r = routes.auth_tool_sso()
                 self.assertEqual((302, where), (r.status, r.location), nxt)
             self.assertEqual("iris-sess", r.cookies["session"][0])
+            # On the tool's path, and set here: nginx moving every cookie of this reply
+            # there would also copy a renewed intact_session, which then outlives a sign-out.
+            self.assertEqual({"/iris/"}, {kw["path"] for _v, kw in r.cookies.values()})
             self.assertTrue(r.cookies["session"][1]["secure"] and r.cookies["session"][1]["httponly"])
             self.assertEqual(20, r.cookies["intact_sso_iris"][1]["max_age"])
         self.assertEqual({("op", "iris")}, set(seen))
         with mock.patch.object(tool_accounts, "sso_cookies", side_effect=RuntimeError("down")):
             self.assertEqual(502, routes.auth_tool_sso().status)       # a page, never a loop
         REQUEST.args = {}
+
+    def test_sign_in_and_out_clear_the_tools_sessions_where_nginx_puts_them(self):
+        gone = set()
+        resp = type("R", (), {"delete_cookie": lambda _s, name, path: gone.add((name, path))})()
+        routes._expire_tool_sessions(resp)
+        for name, path in (("timesketch_session", "/timesketch/"), ("remember_token", "/timesketch/"),
+                           ("sid", "/kibana/"), ("session", "/iris/"), ("timesketch_session", "/")):
+            self.assertIn((name, path), gone)
+        conf = open(os.path.join(ROOT, "modules/nginx/config/nginx.conf"), encoding="utf-8").read()
+        sso = conf[conf.index("location = /iris/__intact_sso {"):]
+        self.assertNotIn("proxy_cookie_path /", sso[:sso.index("}")])
 
     def test_tool_writes_from_another_origin_are_refused(self):
         self.make("op", users.OPERATOR)

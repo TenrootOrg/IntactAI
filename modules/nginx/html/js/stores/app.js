@@ -7,19 +7,17 @@
 window.baseHost = window.location.hostname;
 window.services = {
     velociraptor: { path: '/velociraptor/', protocol: 'https' },
-    // Behind the main nginx and the Intact login, each on its own port so the
-    // tool runs in a separate origin from the dashboard. These are the
-    // defaults; the operator can move them in config.yaml (modules.*), and
-    // loadServicePorts() picks the real ones up after login.
-    timesketch: { port: 5000, protocol: 'https' },
-    kibana: { port: 5601, protocol: 'https' },
-    // /__intact_sso (nginx -> backend) signs IRIS in through its own form: its pages
+    // Behind the Intact login, each under its own path (nginx.conf): 443 is the only
+    // port a browser needs.
+    timesketch: { path: '/timesketch/', protocol: 'https' },
+    kibana: { path: '/kibana/', protocol: 'https' },
+    // __intact_sso (nginx -> backend) signs IRIS in through its own form: its pages
     // need IRIS's session, not just the key nginx injects.
-    iris: { port: 8443, protocol: 'https', entry: '__intact_sso' },
-    portainer: { port: 9443, protocol: 'https' },
-    // /__intact_sso (nginx) primes VolWeb's SPA so it skips its own login: nginx
+    iris: { path: '/iris/__intact_sso', protocol: 'https' },
+    portainer: { path: '/portainer/', protocol: 'https' },
+    // __intact_sso (nginx) primes VolWeb's SPA so it skips its own login: nginx
     // signs every VolWeb request in as the dashboard user.
-    volweb: { port: 8002, protocol: 'https', entry: '__intact_sso' }
+    volweb: { path: '/volweb/__intact_sso', protocol: 'https' }
 };
 
 window.defaultConfig = {
@@ -40,28 +38,13 @@ function escapeHtml(text) {
     return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
-// Any failure keeps the defaults above: a stale port beats no link at all.
-async function loadServicePorts() {
-    try {
-        const r = await fetch('/api/system/service-ports');
-        if (!r.ok) return;
-        const ports = await r.json();
-        for (const id of ['kibana', 'portainer', 'iris', 'timesketch', 'volweb']) {
-            if (Number.isInteger(ports[id]) && window.services[id]) window.services[id].port = ports[id];
-        }
-    } catch (e) { /* keep defaults */ }
-}
-
 function openService(serviceId) {
     const service = window.services[serviceId];
     if (serviceId === 'velociraptor' && window.VeloOrg) {    // open it in the top-bar org
         window.open(window.VeloOrg.guiUrl(''), '_blank');
         return;
     }
-    const url = service.path
-        ? `${service.protocol}://${window.baseHost}${service.path}`
-        : `${service.protocol}://${window.baseHost}:${service.port}/${service.entry || ''}`;
-    window.open(url, '_blank');
+    window.open(`${service.protocol}://${window.baseHost}${service.path}`, '_blank');
 }
 
 // Alpine.js initialization
@@ -247,7 +230,6 @@ document.addEventListener('alpine:init', () => {
 document.addEventListener('alpine:initialized', () => {
     {
         // Initial load
-        loadServicePorts();
         const firstCheck = Alpine.store('services').checkAll();
         Alpine.store('services').loadClients();
 
