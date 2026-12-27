@@ -1,0 +1,553 @@
+//! services/fusion/cloud_audit.py: Azure, Entra ID and Microsoft 365 audit rows, what happened under
+//! one set of names. Facts, never a verdict: levels live in the rules.
+use super::event::loads;
+use super::{chars, or_empty};
+use crate::value::{digit, head, lower, strip, Row, Str, Val};
+use crate::{json, lazy_re};
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
+use std::sync::Arc;
+use unicode_general_category::{get_general_category, GeneralCategory as G};
+
+// Microsoft's published role template ids and names. "top": can take the whole tenant.
+const TOP_ROLES: [(&str, &str); 3] = [("62e90394-69f5-4237-9190-012177145e10", "Global Administrator"),
+    ("e8611ab8-c189-46e8-94e1-60213ab1f814", "Privileged Role Administrator"),
+    ("7be44c8a-adaf-4e2a-84d6-ab2649e08a13", "Privileged Authentication Administrator")];
+// Azure RBAC: can give any access to anybody. (Owner, User Access / RBAC Administrator)
+const TOP_RBAC: [(&str, &str); 3] = [("8e3af657-a8ff-443c-a75c-2fe8c4bcb635", "Owner"),
+    ("18d7d88d-d35e-4fb5-a5c3-7773c20a72d9", "User Access Administrator"),
+    ("f58310d9-a9f6-439a-9e8d-f62e7b41a168", "Role Based Access Control Administrator")];   // gitleaks:allow (Microsoft's public role id)
+const TOP_NAMES: [&str; 5] = ["global administrator", "privileged role administrator", "privileged authentication administrator",
+    "company administrator", "tenantadmins"];
+// API permissions that let an application give itself anything, or read every mailbox.
+const TOP_PERMS: [&str; 7] = ["rolemanagement.readwrite.directory", "approleassignment.readwrite.all", "application.readwrite.all",
+    "full_access_as_app", "privilegedaccess.readwrite.azureadgroup", "roleassignmentschedule.readwrite.directory",
+    "roleeligibilityschedule.readwrite.directory"];
+lazy_re!(DATA_PERM, concat!(r"(?i)(?<![\w.])(mail\.(read|readwrite|send)(\.shared)?|mailboxsettings\.readwrite|files\.(read|readwrite)",
+    r"(\.all|\.selected)?|sites\.(read|readwrite|fullcontrol|manage)\.all|directory\.readwrite\.all|",
+    r"ews\.accessasuser\.all|exchange\.manageasapp)(?![\w.])"));
+lazy_re!(GUID, r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+lazy_re!(CIDR, r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b");
+lazy_re!(ARM, r"(?i)^microsoft\.[\w.]+/[\w./ -]+$");
+lazy_re!(VAULT, r"^(Secret|Key|Certificate|Vault)[A-Z][A-Za-z]+$");
+lazy_re!(OF_VAULT, r"(?i)keyvault|auditevent");
+lazy_re!(VAULT_ITEM, r"(?i)https?://[^?]*?/(?:secrets|keys|certificates)/[^/?]+");
+lazy_re!(HIDING_FOLDER, r"(?i)(^|[\\/:])(rss|conversation history|archive)");
+lazy_re!(GRAPH_PATH, r"(?i)https?://[^/]+/(?:v1\.0|beta)/+([A-Za-z0-9]+)");
+lazy_re!(OUTLOOK_FORWARD, r"(?i)(forward|redirect)\w*recipients\w*action");
+
+/// The first word of a Graph path that maps a tenant
+fn maps_tenant(w: &str) -> bool {
+    matches!(w, "users" | "groups" | "applications" | "serviceprincipals" | "directoryroles" | "rolemanagement" | "devices" | "organization"
+        | "domains" | "oauth2permissiongrants" | "directoryobjects" | "administrativeunits" | "contacts" | "policies" | "identity")
+}
+
+/// `_norm`: lower case, no "_", spaces or "-"; the az command line's {value, localizedValue} pairs are read as their value
+pub fn norm(key: &str) -> String {
+    let keep = |c: &char| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '.';
+    let mut k: String = if key.is_ascii() { key.chars().map(|c| c.to_ascii_lowercase()).filter(keep).collect() } else { lower(key).chars().filter(keep).collect() };
+    if let Some(p) = k.strip_suffix(".value") {
+        if matches!(p.rsplit('.').next(), Some("operationname" | "status" | "category" | "eventname")) {
+            k.truncate(p.len());
+        }
+    }
+    k
+}
+
+/// A column name's normal form; does its last part name an act?
+struct Name {
+    norm: Str,
+    act: bool,
+}
+
+thread_local! {
+    static NAMES: RefCell<FxHashMap<Str, Arc<Name>>> = RefCell::default();
+}
+
+fn name(k: &Str) -> Arc<Name> {
+    NAMES.with_borrow_mut(|m| {
+        if let Some(n) = m.get(k) {
+            return n.clone();
+        }
+        if m.len() > 100_000 {
+            m.clear();
+        }
+        let norm = norm(k);
+        let act = matches!(norm.rsplit('.').next().unwrap_or(""), "operation" | "operationname" | "operationnamevalue" | "activitydisplayname" | "requesturi"
+            | "resourcedisplayname");
+        let n = Arc::new(Name { norm: norm.into(), act });
+        m.insert(k.clone(), n.clone());
+        n
+    })
+}
+
+/// re.sub(r"\W", "", s)
+fn word(s: &str) -> String {
+    s.chars().filter(|c| *c == '_' || if c.is_ascii() { c.is_ascii_alphanumeric() } else {
+        matches!(get_general_category(*c), G::UppercaseLetter | G::LowercaseLetter | G::TitlecaseLetter | G::ModifierLetter | G::OtherLetter
+            | G::DecimalNumber | G::LetterNumber | G::OtherNumber)
+    }).collect()
+}
+
+fn plain(v: Option<&Val>) -> String {
+    match v {
+        None | Some(Val::Null) => String::new(),
+        Some(v) => strip(&v.to_text()).trim_matches(['[', ']', '"', '\'', ' ', '\r', '\n']).to_string(),
+    }
+}
+
+/// `_list`: the objects of a list, of one object, or of JSON text, each with `_lower` names if asked
+fn objects(v: Option<&Val>, lower_names: bool) -> Vec<Row> {
+    let read;
+    let v = match v {
+        Some(Val::Str(s)) if s.starts_with(['[', '{']) => match loads(s) {
+            Ok(Some(x)) => {
+                read = x;
+                Some(&read)
+            }
+            _ => return Vec::new(),
+        },
+        v => v,
+    };
+    let one = |x: &Val| match x {
+        Val::Dict(d) if lower_names => {
+            let mut out = Row::new();
+            for (k, v) in d.iter() {
+                out.set(name(k).norm.clone(), v.clone());
+            }
+            Some(out)
+        }
+        Val::Dict(d) => Some(d.clone()),
+        _ => None,
+    };
+    match v {
+        Some(Val::List(l)) => l.iter().filter_map(one).collect(),
+        Some(v) => one(v).into_iter().collect(),
+        None => Vec::new(),
+    }
+}
+
+/// (new, old) of each property that the act changed
+type Changes = Vec<(String, (String, String))>;
+
+fn new_of<'a>(ch: &'a Changes, k: &str) -> &'a str {
+    ch.iter().find(|(n, _)| n == k).map_or("", |(_, v)| &v.0)
+}
+
+struct Fields<'a> {
+    row: &'a Row,
+    keys: Vec<(Str, &'a Val)>,
+    at: FxHashMap<Str, u32>,
+}
+
+impl<'a> Fields<'a> {
+    fn new(row: &'a Row) -> Self {
+        let mut f = Fields { row, keys: Vec::with_capacity(row.len()), at: FxHashMap::default() };
+        for (k, v) in row.iter().filter(|(_, v)| !v.blank()) {
+            let n = name(k).norm.clone();
+            f.at.entry(n.clone()).or_insert_with(|| {
+                f.keys.push((n, v));
+                f.keys.len() as u32 - 1
+            });
+        }
+        f
+    }
+    /// The first value whose name is, or ends in, one of these
+    fn get(&self, names: &[&str]) -> Option<&'a Val> {
+        names.iter().find_map(|n| match self.at.get(*n) {
+            Some(i) => Some(self.keys[*i as usize].1),
+            None => self.keys.iter().find(|(k, _)| k.len() > n.len() && k.ends_with(n) && k.as_bytes()[k.len() - n.len() - 1] == b'.').map(|(_, v)| *v),
+        })
+    }
+    /// Has it one that is not empty, zero or false?
+    fn has(&self, names: &[&str]) -> bool {
+        self.get(names).is_some_and(Val::truthy)
+    }
+    /// str(r.get(...) or "")
+    fn text(&self, names: &[&str]) -> String {
+        or_empty(self.get(names)).into_owned()
+    }
+
+    /// targetResources, from a list, JSON text or Elastic's numbered fields
+    fn targets(&self) -> Vec<Row> {
+        let got = objects(self.get(&["targetresources"]), true);
+        if !got.is_empty() {
+            return got;
+        }
+        let mut num: std::collections::BTreeMap<&str, Row> = Default::default();
+        for (k, v) in &self.keys {
+            // targetresources\.(\d+)\.(\w+)$
+            if let Some((i, field)) = numbered(k, "targetresources") {
+                num.entry(i).or_default().set(field, (*v).clone());
+            }
+        }
+        num.into_values().collect()
+    }
+
+    /// {property name: (new, old)}; names without dots and case
+    fn changes(&self, targets: &[Row]) -> Changes {
+        let mut out: Changes = Vec::new();
+        let set_default = |out: &mut Changes, name: String, v: (String, String)| if !out.iter().any(|(n, _)| *n == name) {
+            out.push((name, v));
+        };
+        let lists = targets.iter().map(|t| objects(t.get("modifiedproperties"), true)).chain([objects(self.get(&["modifiedproperties"]), true)]);
+        for p in lists.flatten() {
+            let n = word(&lower(&or_empty(p.get("displayname").filter(|v| v.truthy()).or(p.get("name")))));
+            if !n.is_empty() {
+                set_default(&mut out, n, (plain(p.get("newvalue")), plain(p.get("oldvalue"))));
+            }
+        }
+        let mut num: Vec<(&str, Row)> = Vec::new();
+        for (k, v) in &self.keys {
+            // modifiedproperties\.(\d+)\.(\w+)$
+            if let Some((_, field)) = numbered(k, "modifiedproperties") {
+                let own = &k[..k.len() - field.len()];
+                let i = num.iter().position(|(o, _)| *o == own).unwrap_or_else(|| {
+                    num.push((own, Row::new()));
+                    num.len() - 1
+                });
+                num[i].1.set(field, (*v).clone());
+                continue;
+            }
+            // modifiedproperties\.(.+)\.(newvalue|oldvalue)$
+            let Some((path, side)) = k.rsplit_once('.').filter(|(_, s)| matches!(*s, "newvalue" | "oldvalue")) else { continue };
+            let Some(n) = path.split_once("modifiedproperties.").map(|(_, n)| n).filter(|n| !n.is_empty()) else { continue };
+            let n = n.replace('.', "");
+            let i = out.iter().position(|(x, _)| *x == n).unwrap_or_else(|| {
+                out.push((n, Default::default()));
+                out.len() - 1
+            });
+            let cur = if side == "newvalue" { &mut out[i].1.0 } else { &mut out[i].1.1 };
+            if cur.is_empty() {
+                *cur = plain(Some(v));
+            }
+        }
+        for (_, p) in num {
+            if let Some(n) = p.get("displayname").filter(|v| v.truthy()) {
+                set_default(&mut out, word(&lower(&n.to_text())), (plain(p.get("newvalue")), plain(p.get("oldvalue"))));
+            }
+        }
+        out
+    }
+}
+
+/// `<list>\.(\d+)\.(\w+)$` in a normalized name
+fn numbered<'k>(k: &'k str, list: &str) -> Option<(&'k str, &'k str)> {
+    let (rest, field) = k.rsplit_once('.')?;
+    let (rest, i) = rest.rsplit_once('.')?;
+    (!field.is_empty() && !i.is_empty() && i.bytes().all(|c| c.is_ascii_digit()) && rest.ends_with(list)).then_some((i, field))
+}
+
+/// `_outcome`: true / false / started. An Azure operation is logged when it starts and again when it ends.
+fn outcome(r: &Fields, names: &[&str]) -> &'static str {
+    let s = r.get(names).map(|v| lower(strip(&v.to_text()))).unwrap_or_default();
+    if matches!(s.as_str(), "" | "none" | "null") {
+        return "true";
+    }
+    let begins = |l: &[&str]| l.iter().any(|x| s.starts_with(x));
+    if begins(&["start", "begin", "inprogress", "running"]) {
+        return "started";
+    }
+    let http_error = s.starts_with(['4', '5']) && chars(&s) == 3 && s.chars().all(|c| digit(c).is_some());
+    if http_error || begins(&["fail", "error", "denied", "forbidden", "unauthori", "false", "timeout", "clienterror", "servererror", "conflict"]) {
+        return "false";
+    }
+    "true"
+}
+
+fn row(l: Vec<(&str, Val)>) -> Row {
+    Row(l.into_iter().map(|(k, v)| (k.into(), v)).collect())
+}
+fn truth(b: bool) -> Val {
+    if b { "true" } else { "false" }.into()
+}
+
+/// `facts`: the intact.* fields of an Azure / Entra / Microsoft 365 audit row, {} for any other row
+pub fn facts(row_: &Row) -> Row {
+    if !row_.iter().any(|(k, _)| k.starts_with("o365.") || name(k).act) {
+        return Row::new();
+    }
+    let r = Fields::new(row_);
+    let uri = r.text(&["requesturi", "url.original"]);
+    if lower(head(&uri, 60)).contains("graph.microsoft.") {
+        let word = GRAPH_PATH.begin(&uri).and_then(|m| m.get(1).map(lower)).unwrap_or_default();
+        let mut out = row(vec![("intact.cloud", "graph".into()), ("intact.op", if word.is_empty() { "other" } else { &word }.into()),
+            ("intact.actor", format!("{}|{}", r.text(&["properties.appid", "appid"]),
+                                     r.text(&["properties.userid", "userid", "user.id", "serviceprincipalid"])).into()),
+            ("intact.ok", outcome(&r, &["responsestatuscode", "response.statuscode", "resultsignature"]).into()),
+            ("intact.browser", truth(r.text(&["useragent", "useragent.original"]).starts_with("Mozilla/")))]);
+        if maps_tenant(&word) {
+            out.set("intact.graph_map", word.into());
+        }
+        return out;
+    }
+    let elastic365 = r.keys.iter().any(|(k, _)| k.starts_with("o365."));
+    let truthy = |v: Option<&Val>| v.filter(|v| v.truthy()).cloned();
+    let mut op = truthy(r.get(&["activitydisplayname"]));
+    let mut m365 = false;
+    if op.is_none() && r.has(&["operation"]) && (r.has(&["workload"]) || elastic365 || r.has(&["userid"]) && r.has(&["recordtype", "organizationid"])) {
+        (op, m365) = (truthy(r.get(&["operation"])), true);
+    }
+    if op.is_none() && elastic365 {
+        (op, m365) = (truthy(r.get(&["event.action"])), true);
+    }
+    if op.is_none() {
+        op = truthy(r.get(&["operationnamevalue", "operationname"]));
+    }
+    let said = or_empty(op.as_ref());
+    let mut op = strip(&said).trim_end_matches('.');
+    if op.is_empty() {
+        if !(r.has(&["serviceprincipalid"]) && r.has(&["resourcedisplayname"])) {
+            return Row::new();
+        }
+        op = "Sign-in activity";
+    }
+    if !m365 && ARM.is_begin(op) {
+        return azure(&r, op);
+    }
+    if !m365 && VAULT.is_begin(op) && OF_VAULT.is_match(&(r.text(&["resourceprovider", "resource.provider"]) + &r.text(&["category"]) + &r.text(&["resourceid"]))) {
+        // Sentinel's identity_claim_appid_g, ..._claims_upn_s; the portal's identity.claim.appid
+        let who = ["upns", "upn", "appidg", "appid"].iter().find_map(|end| r.keys.iter().find(|(k, _)|
+            (k.starts_with("identity") || k.starts_with("properties.identity") || k.starts_with("azure.")) && k.contains("claim") && k.ends_with(end)))
+            .map(|(_, v)| *v).filter(|v| v.truthy()).or_else(|| r.get(&["calleripaddress", "source.ip"]));
+        let what = r.text(&["ids", "requesturis", "properties.id", "properties.requesturi", "resource"]);
+        let item = VAULT_ITEM.find(&what).map_or(&*what, |(a, b)| &what[a..b]);       // without its version
+        return row(vec![("intact.cloud", "keyvault".into()), ("intact.op", op.into()), ("intact.actor", or_empty(who).as_ref().into()),
+                        ("intact.object", lower(item).into()), ("intact.ok", outcome(&r, &["resultsignature", "resulttype"]).into())]);
+    }
+    if lower(op) == "sign-in activity" || r.has(&["resourcedisplayname"]) && !r.has(&["targetresources", "initiatedby"]) {
+        return app_sign_in(&r);
+    }
+    if m365 && !matches!(lower(&r.text(&["workload", "event.provider"])).as_str(), "azureactivedirectory" | "") {
+        return office(&r, op);
+    }
+    if m365 || r.has(&["targetresources", "initiatedby", "loggedbyservice", "targetresources.0.id", "initiatedby.user.userprincipalname",
+                       "initiatedby.app.displayname"]) {
+        return entra(&r, op, &said);
+    }
+    Row::new()
+}
+
+/// An application's own sign-in. A person's belongs to the sign-in rules.
+fn app_sign_in(r: &Fields) -> Row {
+    if !r.has(&["serviceprincipalid"]) || r.has(&["userprincipalname"]) {
+        return Row::new();
+    }
+    let kind = r.text(&["signineventtypes"]) + &r.text(&["category"]) + &r.text(&["type"]);
+    let code = r.text(&["status.errorcode", "errorcode", "resulttype"]);
+    let code = if code.is_empty() { "0" } else { strip(&code) };
+    row(vec![("intact.cloud", "app-sign-in".into()), ("intact.op", "Sign-in activity".into()), ("intact.managed", truth(lower(&kind).contains("managedidentity"))),
+             ("intact.actor", r.text(&["appid", "serviceprincipalid"]).into()), ("intact.object", r.text(&["resourcedisplayname"]).into()),
+             ("intact.ok", truth(code == "0")), ("intact.ip", r.text(&["ipaddress", "calleripaddress", "source.ip"]).into()),
+             // 7000215: a WRONG secret. (7000222, an expired one, is every forgotten job.)
+             ("intact.secret", match code { "0" => "right", "7000215" => "wrong", _ => "" }.into())])
+}
+
+fn azure(r: &Fields, op: &str) -> Row {
+    let low = lower(op);
+    let mut out = row(vec![("intact.cloud", "azure".into()), ("intact.op", low.as_str().into()),
+        ("intact.object", lower(&r.text(&["resourceid", "resource.id", "authorization.scope", "properties.entity"])).into()),
+        ("intact.actor", r.text(&["caller", "initiatedby.user.name", "identity.claims.upn", "claims.upn", "claimsinitiatedbyuser.fullname",
+                                  "identity.claims.appid", "claims.appid", "identity"]).into()),
+        ("intact.ok", outcome(r, &["activitystatusvalue", "status", "properties.statuscode", "resulttype", "event.outcome"]).into()),
+        // The rules written for the portal's own name read operationName; Sentinel keeps it beside a localized one.
+        ("operationName", op.into())]);
+    if low.ends_with("/roleassignments/write") {
+        let all = lower(&r.row.iter().map(|(_, v)| v.to_text()).collect::<Vec<_>>().join(" "));
+        let ids: FxHashSet<&str> = GUID.find_all(&all).into_iter().collect();
+        let top: Vec<&str> = TOP_RBAC.iter().filter(|(i, _)| ids.contains(i)).map(|(_, n)| *n).collect();
+        out.set("intact.act", "azure-role-added".into());
+        out.set("intact.role", top.join(", ").into());
+        out.set("intact.role_tier", if top.is_empty() { "other" } else { "top" }.into());
+        out.set("intact.stage", "access".into());
+    }
+    out
+}
+
+/// Microsoft 365 says "Role" where Entra says "RoleManagement".
+fn category_of(k: &str) -> &'static str {
+    match k {
+        "role" => "RoleManagement",
+        "user" => "UserManagement",
+        "group" => "GroupManagement",
+        "company" => "DirectoryManagement",
+        "serviceprincipal" | "application" => "ApplicationManagement",
+        "device" => "Device",
+        "policy" => "Policy",
+        _ => "",
+    }
+}
+
+fn entra(r: &Fields, op: &str, said: &str) -> Row {
+    let low = lower(op);
+    let low = low.as_str();
+    let ts = r.targets();
+    let ch = r.changes(&ts);
+    let who = r.text(&["initiatedby.user.userprincipalname", "initiatedby.app.displayname", "userid", "initiatedby.app.serviceprincipalid",
+                       "initiatedby.user.id", "identity"]);
+    let who_low = lower(&who);
+    let ids: Vec<String> = ["initiatedby.user.id", "initiatedby.app.serviceprincipalid", "initiatedby.user.userprincipalname", "userid"].iter()
+        .map(|k| lower(&r.text(&[k]))).filter(|s| !s.is_empty()).collect();
+    let is_app = ts.iter().any(|t| lower(&t.text("type")).replace(' ', "") == "serviceprincipal");
+    let mut mine: Vec<String> = ts.iter().flat_map(|t| ["id", "userprincipalname"].map(|k| lower(&t.text(k)))).filter(|s| !s.is_empty()).collect();
+    let object = r.text(&["objectid"]);
+    if !object.is_empty() {
+        mine.push(lower(&object));
+    }
+    let name = ts.iter().flat_map(|t| ["userprincipalname", "displayname"].map(|k| t.text(k))).find(|s| !s.is_empty()).unwrap_or(object);
+    let mut out = row(vec![("intact.cloud", "entra".into()), ("intact.op", op.into()), ("intact.actor", who.as_str().into()), ("intact.object", name.into()),
+        ("intact.ok", outcome(r, &["properties.result", "resultstatus", "result", "event.outcome", "outcome"]).into())]);
+    // Azure renews a managed identity's certificate itself: a new credential nobody added.
+    let auto = who_low == "managed service identity";
+    let new = |k: &str| new_of(&ch, k);
+    let change = |k: &str| ch.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+    let permissions = |scopes: &str| {
+        let mut l: Vec<String> = DATA_PERM.all(scopes).iter().filter_map(|m| m.get(1).map(str::to_string)).collect();
+        l.sort_unstable();
+        l.dedup();
+        l.join(", ")
+    };
+    let mut act = "";
+    let mut set = |k: &str, v: Val| out.set(k, v);
+    if low.contains("member to role") && low.starts_with("add") && !low.contains("requested") && !low.contains("approval") {
+        act = if matches!(who_low.as_str(), "ms-pim" | "azure ad pim") || low.contains("activation") { "role-activated" } else { "role-added" };
+        let mut role = new("roledisplayname").to_string();
+        if role.is_empty() {
+            role = ts.iter().find(|t| lower(&t.text("type")) == "role" && !t.text("displayname").is_empty()).map(|t| t.text("displayname")).unwrap_or_default();
+        }
+        let mut seen: Vec<String> = ["roletemplateid", "roleobjectid", "rolewellknownobjectname"].iter().map(|k| lower(new(k))).collect();
+        seen.extend(mine.iter().cloned());
+        seen.push(lower(&role));
+        let top = TOP_ROLES.iter().find(|(i, _)| seen.iter().any(|s| s == i)).map(|(_, n)| n.to_string())
+            .unwrap_or_else(|| if seen.iter().any(|s| TOP_NAMES.contains(&s.as_str())) { role.clone() } else { String::new() });
+        set("intact.role", if role.is_empty() { top.as_str() } else { &role }.into());
+        set("intact.role_tier", if top.is_empty() { "other" } else { "top" }.into());
+        set("intact.to_app", truth(is_app || lower(&r.text(&["target"])).contains("serviceprincipal")));
+        set("intact.self", truth(ids.iter().any(|i| mine.contains(i))));
+        set("intact.stage", if act == "role-added" { "access" } else { "" }.into());
+    } else if low == "add app role assignment to service principal" {
+        let perm = new("approlevalue");
+        act = "app-permission-added";
+        set("intact.permission", perm.into());
+        set("intact.permission_tier", if TOP_PERMS.contains(&lower(perm).as_str()) { "top" } else if DATA_PERM.is_match(perm) { "data" } else { "other" }.into());
+        set("intact.stage", "access".into());
+    } else if !auto && (low == "add service principal credentials" || low.contains("certificates and secrets management")) {
+        act = "credential-added";
+        set("intact.stage", "credential".into());
+    } else if change("federatedidentitycredentials").is_some_and(|(n, o)| !n.is_empty() && n != o) {
+        act = "federated-credential-added";
+        set("intact.stage", "credential".into());
+    } else if matches!(low, "add owner to application" | "add owner to service principal") {
+        act = "owner-added";
+    } else if low.contains("temporary access pass") && ["create", "admin registered", "add"].iter().any(|x| low.starts_with(x))
+        || low.contains("registered") && lower(&r.text(&["resultreason", "resultdescription"])).contains("temporary access pass") {
+        act = "temporary-pass-created";
+    } else if low == "consent to application" || low == "add delegated permission grant" {
+        // The second is what a consent writes beside it -- and all that is written when a program creates the grant itself.
+        let (scopes, everybody) = if low.starts_with('c') { (new("consentactionpermissions"), lower(new("consentcontextisadminconsent")) == "true") }
+            else { (new("delegatedpermissiongrantscope"), lower(new("delegatedpermissiongrantconsenttype")) == "allprincipals") };
+        let got = permissions(scopes);
+        act = if everybody { "consent-admin" } else { "consent-user" };
+        set("intact.permission", got.as_str().into());
+        set("intact.permission_tier", if got.is_empty() { "other" } else { "data" }.into());
+    } else if low == "update user" && change("usertype").is_some_and(|(n, o)| lower(n) == "member" && lower(o) == "guest") {
+        act = "guest-made-member";
+    } else if low == "enable account" {
+        act = "account-enabled";
+        set("intact.reset", "enabled".into());
+    } else if low.starts_with("reset password") || low.starts_with("reset user password") {
+        act = "password-reset";
+        set("intact.reset", "password".into());
+    } else if let Some((n, o)) = change("strongauthenticationpolicy") {
+        let old: FxHashSet<&str> = CIDR.find_all(o).into_iter().collect();
+        if CIDR.find_all(n).iter().any(|a| !old.contains(a)) {
+            act = "mfa-trusted-address-added";
+        }
+    }
+    if !act.is_empty() {
+        out.set("intact.act", act.into());
+    }
+    out.0.retain(|(_, v)| !v.blank());
+    let mut category = or_empty(r.get(&["properties.category"]).filter(|v| v.truthy()).or_else(|| r.get(&["category"]))).into_owned();
+    if matches!(category.as_str(), "" | "AuditLogs") {
+        category = category_of(&lower(&r.text(&["extendedauditeventcategory"]))).into();
+    }
+    if act == "role-activated" {
+        // An eligible administrator starting work is no new administrator: SigmaHQ's high rule must not
+        // read it as one. The medium rules about it still match.
+        category = "RoleManagement (PIM activation)".into();
+    }
+    let or_null = |t: &Row, k: &str| t.get(k).cloned().unwrap_or(Val::Null);
+    let lists = ts.iter().map(|t| Val::Dict(row(vec![("id", or_null(t, "id")), ("type", or_null(t, "type")), ("displayName", or_null(t, "displayname")),
+                                                     ("userPrincipalName", or_null(t, "userprincipalname"))])))
+        .chain(ch.iter().map(|(k, (n, o))| Val::Dict(row(vec![("displayName", k.as_str().into()), ("newValue", n.as_str().into()), ("oldValue", o.as_str().into())]))))
+        .collect();
+    let mut text = String::new();
+    json::dumps(&Val::List(lists), &mut text);
+    let lists: Val = text.into();
+    let done = out.text("intact.ok") == "true";
+    let to_app = is_app || out.text("intact.to_app") == "true";
+    let said: Val = said.trim_end_matches('.').into();
+    out.set("operationName", said.clone());
+    out.set("OperationName", said);
+    out.set("category", "AuditLogs".into());
+    if !category.is_empty() {
+        out.set("Category", category.into());
+    }
+    out.set("TargetResources", lists.clone());
+    out.set("properties.targetResources", lists);
+    out.set("targetResources.type", if to_app { "Service Principal".into() } else { ts.iter().map(|t| t.text("type")).find(|t| !t.is_empty()).unwrap_or_default().into() });
+    out.set("properties.result", if done { "success" } else { "failure" }.into());
+    out.set("Status", if done { "Success" } else { "Failure" }.into());
+    if r.has(&["initiatedby.user.userprincipalname", "initiatedby.user.id"]) {
+        out.set("properties.initiatedBy.user.id", who.into());
+    }
+    out
+}
+
+/// `_m365`
+fn office(r: &Fields, op: &str) -> Row {
+    let low = lower(op);
+    let mut out = row(vec![("intact.cloud", "m365".into()), ("intact.op", op.into()), ("intact.actor", r.text(&["userid", "user.id"]).into()),
+                           ("intact.ok", outcome(r, &["resultstatus", "event.outcome"]).into())]);
+    let mail = matches!(low.as_str(), "new-inboxrule" | "set-inboxrule" | "updateinboxrules");
+    if !mail && !matches!(low.as_str(), "new-transportrule" | "set-transportrule") {
+        return out;
+    }
+    let mut par: FxHashMap<String, String> = FxHashMap::default();
+    for (k, v) in &r.keys {
+        if let Some((_, p)) = k.rsplit_once("parameters.") {
+            par.insert(p.into(), v.to_text().into_owned());
+        }
+    }
+    for p in objects(r.get(&["parameters", "operationproperties"]), false) {
+        par.entry(word(&lower(&p.text("Name")))).or_insert_with(|| p.text("Value"));
+    }
+    let get = |k: &str| par.get(k).map_or("", String::as_str);
+    let all = |l: &[&str]| l.iter().map(|k| get(k)).filter(|v| !v.is_empty()).collect::<Vec<_>>().join(", ");
+    let mut say = |act: &str, object: &str| {
+        out.set("intact.act", act.into());
+        out.set("intact.object", object.into());
+    };
+    if mail {
+        let to = all(&["forwardto", "redirectto", "forwardasattachmentto"]);
+        if !to.is_empty() || OUTLOOK_FORWARD.is_match(get("actions")) {
+            say("mail-forwarded", &to);
+        } else {
+            // Splunk's "BEC Email Hiding Rule": three of four -- a folder nobody opens, marked read, a
+            // name of up to 3 characters, a name of repeated characters ("..", "a").
+            let name = par.get("name");
+            let signs = [HIDING_FOLDER.is_match(get("movetofolder")), lower(get("markasread")) == "true", name.is_some_and(|n| chars(n) <= 3),
+                         name.is_some_and(|n| n.chars().collect::<FxHashSet<_>>().len() <= 4)];
+            if signs.iter().filter(|x| **x).count() >= 3 {
+                say("mail-hidden", get("movetofolder"));
+            }
+        }
+    } else {
+        let to = all(&["blindcopyto", "copyto", "redirectmessageto", "addtorecipients"]);
+        if !to.is_empty() {
+            say("mail-copied-for-everyone", &to);
+        }
+    }
+    out
+}
