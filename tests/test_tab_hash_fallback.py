@@ -30,7 +30,7 @@ global.getComputedStyle = e => ({ display: e._d || 'block' });
 global.window = { location: { hash: '' }, addEventListener: (t, f) => { win[t] = f; }, dispatchEvent() {} };
 global.CustomEvent = class {};
 global.setInterval = (f) => intervals.push(f);
-global.loadServicePorts = () => {}; global.loadBlueprints = () => new Promise(() => {});
+global.loadBlueprints = () => new Promise(() => {});
 const app = { currentTab: 'dashboard', switchTab(t) { this.currentTab = t; } };
 const services = { checkAll() { calls.push('check'); return Promise.resolve(); }, loadClients() {} };
 global.Alpine = { store: n => n === 'app' ? app : n === 'services' ? services : { load() {} } };

@@ -93,7 +93,8 @@ COPY modules/backend/install_deps.py /app/
 
 # Install core dependencies, then conditionally install module dependencies
 RUN pip install --no-cache-dir -r /app/requirements.txt && \
-    python3 /app/install_deps.py /app/config.yaml /app
+    python3 /app/install_deps.py /app/config.yaml /app && \
+    python3 -c "from timesketch_import_client import importer"  # loaded only during an import
 
 # SigmaHQ's detection rules, baked in at the release pin (versions.yaml
 # sigma_rules; it was config.yaml's versions block until the release pins left

@@ -92,12 +92,13 @@ class Archives(Case):
             return step(*a, **k)
         with mock.patch.object(X, "_read_piece", read):
             s, _ = self.ingest("case.zip", zipped({"a.log": LOG, "sub/in.zip": zipped({"c.log": LOG}), "empty": b"", "run.exe": b"MZ" + b"\0" * 99}, 0))
-        self.assertEqual({"a.log": "reading", "sub/in.zip": "waiting", "run.exe": "waiting", "inside_total": 3, "inside_read": 0}, seen[0])
+        self.assertEqual({"a.log": "reading", "sub/in.zip": "waiting", "run.exe": "waiting", "inside_total": 3, "inside_read": 0, "percent": 0}, seen[0])
+        self.assertTrue(0 < seen[-1]["percent"] < 100)       # by the packed size of each file in the zip
         self.assertEqual("reading", seen[-1]["sub/in.zip/c.log"])
         self.assertNotIn("sub/in.zip", seen[-1])           # its own files took its place
         self.assertEqual([("a.log", "read", 30), ("sub/in.zip/c.log", "read", 30)],
                          [(f["file"], f["state"], f["rows"]) for f in s["files"] if f["file"].endswith(".log")])
-        X._inside.pop("r")
+        X._inside.pop("r"), X._percent.pop("r")
         self.assertEqual({"files": s["files"], "total": s["inside"]}, X.inside("r", s))
         self.assertEqual({}, X.inside_now("r"))
 

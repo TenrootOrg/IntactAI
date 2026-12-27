@@ -114,11 +114,11 @@ const reset=()=>{ w._dtQ=undefined; posts.length=ups.length=stored.length=identi
   // an archive is one line and its files open under it; a folder too, and both stay open when the list is drawn again
   const press=t=>w.eval(btn(t).getAttribute('onclick')), evil="it's <b>x", text=()=>$('#tabc').textContent, btn=t=>[...w.document.querySelectorAll('#tabc button[aria-expanded]')].find(b=>b.textContent.includes(t));
   const item=(id,name,file_name,log)=>({id,name,file_name,data_type:'auto',size:5,log});
-  const files=[item('z1','mizan','logs.zip',{status:'running',inside_total:3,inside_read:1}),
+  const files=[item('z1','mizan','logs.zip',{status:'running',inside_total:3,inside_read:1,percent:42}),
     item('f1',evil+'/a.log','a.log',{status:'completed',rows:5,alerts:2,via:'parser'}), item('f2',evil+'/sub/b.log','b.log',{status:'failed',error:'damaged file'}),
     item('s1','Call 1/2','call.txt',{status:'completed',rows:1,via:'parser'})];
   w.showFiles(files);
-  assert.ok(text().includes('Intact reads file 2 of 3')); assert.ok(!text().includes('inner.log')); assert.ok(!text().includes('sub/b.log'));
+  assert.ok(text().includes('Intact reads file 2 of 3 · 42% completed…')); assert.ok(!text().includes('inner.log')); assert.ok(!text().includes('sub/b.log'));
   assert.ok(text().includes('Call 1/2'),'a name with a slash is not a folder');
   insideAnswer={total:1500,files:[{file:'inner.log',state:'read',rows:1234,alerts:7},{file:'two.log',state:'reading'},{file:'three.log',state:'waiting'},{file:'<i>x</i>.bin',state:'not read',why:'it has a password'}]};
   press('3 file(s) inside'); await until(()=>text().includes('inner.log'),'the files inside');

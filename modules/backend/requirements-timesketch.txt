@@ -1,3 +1,6 @@
 # Timesketch Module Dependencies
 timesketch-api-client==20260209
 timesketch-import-client==20260108
+# timesketch-import-client imports it without declaring it. It came with WeasyPrint
+# until 2026-12-23; without it every import into Timesketch fails at the upload.
+six==1.17.0

@@ -120,7 +120,8 @@ Kibana, Portainer, IRIS, Timesketch and VolWeb open at `https://YOUR_IP/kibana/`
 `/portainer/`, `/iris/`, `/timesketch/` and `/volweb/`. The upgrade does this by
 itself. The ports they had before close, so:
 
-* change the bookmarks. The buttons in the dashboard are correct already;
+* change the bookmarks. The buttons in the dashboard are correct after you reload the
+  page: a dashboard tab that was open before the upgrade still opens the old ports;
 * the firewall needs only `443` for people and `8000` for the Velociraptor agents;
 * `modules.elk.kibana_port` and `modules.<tool>.port` in `config.yaml` have no
   effect, also when you had set your own number. They can stay in the file.
