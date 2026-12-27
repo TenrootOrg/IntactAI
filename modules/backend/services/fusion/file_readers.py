@@ -1029,7 +1029,10 @@ def _leaves(o, at=""):
 def readable(path):
     """A document's text for external_logs, a piece at a time: JSON as one "name: value"
     line per value, and a line longer than a row keeps cut into several."""
-    from . import external_logs
+    from . import external_logs, native
+    if native.on():
+        yield from native.readable(path)
+        return
     text = None
     if os.path.getsize(path) < 32 << 20:
         with contextlib.suppress(Unreadable):              # a small .gz can hold much text
@@ -1468,6 +1471,9 @@ def is_secret(text) -> bool:
 
 def for_model(name, text) -> bool:
     """May the case's model read this file? Not when it is code, settings, or has a secret."""
+    from . import native
+    if native.on() and (told := native.lib._for_model(name or "", text)) is not None:
+        return told                                        # None: only the code below knows
     return not (_CODE_FILE.search(name or "") or is_secret(text) or _SECRET.search(text))
 
 
@@ -1493,6 +1499,8 @@ def _members(path, what, tmp, grow=lambda n: None):
     """(name, path) of each file in an archive, extracted one at a time to `tmp`: a name
     inside the archive is never used as a path on the server. `grow` is told of each
     16 MB written and raises Unreadable when that is too much."""
+    from . import native
+
     def save(src):
         with open(tmp, "wb") as out:
             while chunk := src.read(1 << 24):
@@ -1517,7 +1525,10 @@ def _members(path, what, tmp, grow=lambda n: None):
                     continue
                 try:
                     with z.open(i) as src:
-                        save(src)
+                        # Deflate: the library unpacks it; when it cannot, save() tells why.
+                        if not (native.on() and i.compress_type == zipfile.ZIP_DEFLATED and native.lib._unzip(
+                                str(path), src._orig_compress_start, i.compress_size, i.file_size, i.CRC, tmp, grow)):
+                            save(src)
                 except Unreadable as e:
                     yield i.filename, e
                     continue

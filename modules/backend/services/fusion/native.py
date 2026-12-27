@@ -34,6 +34,24 @@ def _rules() -> None:
         _rules_key = now["key"]
 
 
+def _is_header(line, delimiter) -> bool:
+    import csv
+    from . import external_logs as x
+    return x._is_header(next(csv.reader([line], delimiter=delimiter)))
+
+
+def pieces(path, size):
+    """external_logs.pieces."""
+    from . import external_logs as x, file_readers as r
+    return lib._pieces(str(path), size, x.read, _is_header, (r.BOMB_FROM, r.BOMB_RATIO))
+
+
+def readable(path):
+    """file_readers.readable."""
+    from . import external_logs as x
+    return lib._readable(str(path), x.read, _is_header)
+
+
 def read_piece(text, log, known, no_model=(), **options):
     """external_logs._read_piece: (rows, summary), None when Python has to read this piece, or
     ASKS_MODEL when `model` is set and it has lines without a structure. The rows are the library's

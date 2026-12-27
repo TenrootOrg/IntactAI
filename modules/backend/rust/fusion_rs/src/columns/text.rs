@@ -262,6 +262,8 @@ fn is_file_name(u: &str) -> bool {
 
 pub const LISTS: [&str; 4] = ["ips", "users", "hashes", "domains"];
 
+// "io.k8s.batch.v1.jobs.delete": a method, no site
+lazy_re!(API_NAME, r"^(?:io|com)\..*\.v\d+(?:(?:alpha|beta)\d+)?\.");
 /// `indicators`: every IP, account, hash and domain in a text, in the order of LISTS
 pub fn indicators(s: &str) -> [Vec<String>; 4] {
     let b = codes(s);
@@ -287,7 +289,7 @@ pub fn indicators(s: &str) -> [Vec<String>; 4] {
     doms.sort_unstable();
     doms.dedup();
     let low: Vec<String> = users.iter().map(|u| u.to_ascii_lowercase()).collect();
-    doms.retain(|d| is_domain(d) && !low.iter().any(|u| u.contains(d)));
+    doms.retain(|d| is_domain(d) && !API_NAME.is_match(d) && !low.iter().any(|u| u.contains(d)));
     let mut out = [ips, users, hash, doms];
     for l in &mut out {
         l.sort_unstable();

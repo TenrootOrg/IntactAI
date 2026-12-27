@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 for _p in (os.path.dirname(os.path.abspath(__file__)),
            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modules/backend")):
@@ -86,6 +87,25 @@ class GcpAudit(unittest.TestCase):
                           "io.k8s.core.v1.pods.create"),
                          (ev.get("data.protoPayload.resource.type"), ev.get("data.protoPayload.logName"),
                           ev.get("data.protoPayload.methodName")))
+
+
+    def test_a_controllers_calls_are_no_connections_to_a_site(self):
+        at = lambda i: f"2026-10-21T{8 + i // 360:02}:{i // 6 % 60:02}:{i % 6 * 10:02}Z"
+        rows = [{**self.row("io.k8s.batch.v1.jobs.create", rtype="k8s_cluster", extra={
+            "requestMetadata": {"callerIp": "10.0.0.5"}, "authorizationInfo": [{"permission": "io.k8s.batch.v1.jobs.create"}],
+            "request": {"metadata": {"name": "nightly-1"}, "spec": {"hostname": "web"}}}),
+            "timestamp": at(i), "operation": {"producer": "k8s.io", "id": str(i)}} for i in range(400)]
+        for r in rows:
+            r["resource"]["labels"]["location"] = "us-east1"
+            r["protoPayload"]["serviceName"] = "k8s.io"
+        for rust in "01":
+            with self.subTest(rust=rust), mock.patch.dict(os.environ, INTACT_FUSION_RUST=rust):
+                got, s = X._read_piece("", "", "\n".join(map(json.dumps, rows)), lambda *a: None, use_model=False, known={})
+                got = got if isinstance(got, list) else json.loads("[" + got.block(0, 0, 1000)[0] + "]")
+                self.assertEqual(400, len(got))            # no "Beaconing" row
+                n = got[0]["n"]
+                self.assertEqual(("io.k8s.batch.v1.jobs.create", "10.0.0.5", "x@corp.example", None, None, None),
+                                 tuple(n.get(k) for k in ("rule", "src_ip", "user", "host", "domain", "domains")))
 
 
 class WorkspaceAdmin(unittest.TestCase):

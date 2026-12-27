@@ -146,12 +146,12 @@ class Ingest(unittest.TestCase):
             z.writestr("collection_context.json", "{}")
         self.assertTrue(case_files.is_velociraptor_collection(p))
 
-    def test_any_other_zip_is_refused_not_read_as_text(self):
+    def test_any_other_zip_is_opened_not_read_as_text(self):
         p = os.path.join(self.tmp, "o.zip")
         with zipfile.ZipFile(p, "w") as z:
             z.writestr("a.bin", b"\x00" * 100)
-        with self.assertRaisesRegex(ValueError, "this is a zip, not log data"):
-            X.ingest("c", "external_log_h", p, "auto", lambda *a: None)
+        s = X.ingest("c", "external_log_h", p, "auto", lambda *a: None)
+        self.assertEqual([("a.bin", "binary file", 0)], [(f["file"], f["type"], f["rows"]) for f in s["files"]])
 
     def test_account_usage_is_grouped_per_host_like_a_live_hunt(self):
         def logon(t, user="jdoe", cid="C.aaaa000000000001"):

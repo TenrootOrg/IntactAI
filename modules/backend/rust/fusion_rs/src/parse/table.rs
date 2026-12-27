@@ -533,7 +533,15 @@ pub fn delimited(lines: &[&str]) -> Option<Read> {
         return by_fields_line(lines, first.contains('\t'));
     }
     let sample = &body[..body.len().min(50)];
-    let dialect = sniff(&sample.join("\n")).or_else(|| {
+    // The guess takes the square of a line's length: whole lines, up to _SNIFF_MAX characters.
+    let mut room = 200_000_usize;
+    let few = sample.iter().enumerate().take_while(|(i, l)| {
+        let n = l.chars().take(room + 1).count() + usize::from(*i > 0);
+        let fits = n <= room;
+        room = room.saturating_sub(n);
+        fits
+    }).count();
+    let dialect = (few > 0).then(|| sniff(&sample[..few].join("\n"))).flatten().or_else(|| {
         // Rows of different lengths: the separator most lines carry.
         let with = |d: u8| sample.iter().filter(|l| l.as_bytes().contains(&d)).count();
         let best = DELIMITERS.iter().fold((b',', with(b',')), |b, d| if with(*d) > b.1 { (*d, with(*d)) } else { b });

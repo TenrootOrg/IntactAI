@@ -27,6 +27,7 @@ try:
 except ImportError:
     rs = None
 
+os.environ["INTACT_FUSION_RUST"] = "0"                     # the Python side is Python; Rust is called by name
 RND = random.Random(5)
 TIMES = int(os.environ.get("FUSION_RS_TIMES") or 1)            # more made-up files
 KINDS = {"binary file": R._strings, "NTFS change journal": R._usn, "NTFS file table": R._mft, "Linux logon records": R._utmp, "network capture": R._capture}

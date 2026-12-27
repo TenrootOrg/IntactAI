@@ -96,7 +96,7 @@ _NAMES = {
     "rule": "ruledescription alertname alerttitle rulename intrusionrulemessage alarmrulename detectionname threatname "
             "riskname threatcontentname signaturename signaturemsg protectionname riskeventtype displaymessage "
             "displayname title rule signature alert detectname detection attack threat reason circumstances "
-            "eventname cefname name model tactic category eventtype",
+            "eventname cefname name model tactic category eventtype methodname",
     "severity": "severityname severity eventseverity alertseverity threatseverity crlevel "
                 "risklevelduringsignin risklevel severitylevel rulelevel cefseverity "
                 "riskscore riskbasedpriority magnitude severityid priority priorityid level sev",
@@ -372,6 +372,9 @@ def encoding_of(head) -> str:
 def read_text(path, limit=None) -> str:
     """The file as text: gzip by its magic bytes, its encoding from its first bytes, and
     undecodable bytes replaced (a log is evidence, never refused for one)."""
+    from . import native
+    if native.on():
+        return native.lib._read_text(str(path), limit)
     with open(path, "rb") as f:
         head = f.read(2)
     opener = gzip.open if head == b"\x1f\x8b" else open
@@ -405,7 +408,10 @@ def pieces(path, size=None):
     repeated. shortcut: a pattern whose events fall in two pieces (a burst across the
     cut) is counted per piece; keep the rules' state between pieces if that matters."""
     size = size or PIECE_CHARS
-    from . import file_readers as fr
+    from . import file_readers as fr, native
+    if native.on():
+        yield from native.pieces(path, size)
+        return
     limit = None
     with open(path, "rb") as f:
         opener = gzip.open if f.read(2) == b"\x1f\x8b" else open
@@ -946,6 +952,9 @@ def _is_header(vals) -> bool:
     return sum(1 for v in vals if _cands(v)) >= 0.5 * len(vals)
 
 
+_SNIFF_MAX = 200_000                                       # characters of text that the CSV guess reads
+
+
 def _delimited(lines):
     """CSV / TSV / space-separated, with a header line, a `#fields` header (Zeek,
     W3C) or none at all (the columns are then named c1..cN and found by value).
@@ -983,7 +992,13 @@ def _delimited(lines):
     sample = body[:50]
     dialect = None
     try:
-        dialect = csv.Sniffer().sniff("\n".join(sample), delimiters=",\t;|")
+        # Its time grows with the square of a line: a cut-off JSON of 1.5 MB on one line took 12 s.
+        text = "\n".join(sample)
+        if len(text) > _SNIFF_MAX:
+            text = text[:max(0, text.rfind("\n", 0, _SNIFF_MAX + 1))]      # whole lines
+        if not text:
+            raise csv.Error
+        dialect = csv.Sniffer().sniff(text, delimiters=",\t;|")
     except csv.Error:
         # The sniffer gives up on rows of different lengths -- exactly the file a
         # product update leaves behind. Take the separator most lines carry.
@@ -1320,6 +1335,14 @@ def _spread(rows, n):
     return head + rows[len(head)::step][:n - len(head)]
 
 
+# A Google Cloud audit event: its request and response are the bodies of the API call, its service
+# and producer are products, its location is a region. Read as the event's own fields, "k8s.io" was
+# a site each controller connected to every 10 s ("Beaconing") and "us-central1" was a machine.
+_GCP_AUDIT = re.compile(r"(?:^|\.)protoPayload\.methodName$")
+_GCP_BODY = re.compile(r"(?:^|\.)(?:protoPayload\.(?:request|response|serviceData|resourceLocation|serviceName)|operation"
+                       r"|resource\.labels\.(?:location|zone|region))(?:\.|$)")
+
+
 def detect_columns(rows, sample=300) -> dict:
     """{field: column}. Each field takes its best-ranked NAMED column whose values
     fit it (_fits); a field no name filled takes a column whose values have its
@@ -1356,6 +1379,8 @@ def detect_columns(rows, sample=300) -> dict:
             # (an M365 incident's "severity" before "alerts.severity").
             by_field.setdefault(f, []).append((rank, str(k).count("."), k))
     out, used = {}, set()
+    if any(_GCP_AUDIT.search(str(k)) for k in cols):
+        used |= {k for k in cols if _GCP_BODY.search(str(k))}
     # A "date" AND a "time" column (FortiGate, W3C/IIS): neither is a moment on its
     # own; the moment is date + time, joined in normalize().
     _d = next((k for k in cols if _norm_name(k) == "date"), None)
@@ -1821,12 +1846,15 @@ def _norm_row(r, mapping, alt, scale, tcol, mapped):
 
 
 # -- free text --------------------------------------------------------------------
+_API_NAME = re.compile(r"(?:io|com)\..*\.v\d+(?:(?:alpha|beta)\d+)?\.")   # "io.k8s.batch.v1.jobs.delete": a method, no site
+
+
 def indicators(text) -> dict:
     """Every IP, account, hash and domain in a piece of text."""
     users = {f"{d}\\{u}" for d, u in _DOMUSER.findall(text) if not _FILE_NAME.search(u)} | set(_UPN.findall(text))
     hashes = set(h.lower() for h in _HASH.findall(text))
     doms = {d.lower() for d in _FQDN.findall(text)
-            if keys.classify_indicator(d) == "domain" and not any(d.lower() in u.lower() for u in users)}
+            if keys.classify_indicator(d) == "domain" and not _API_NAME.match(d) and not any(d.lower() in u.lower() for u in users)}
     return {"ips": sorted(set(_IPV4.findall(text))), "users": sorted(users),
             "hashes": sorted(hashes), "domains": sorted(doms)}
 
