@@ -222,3 +222,8 @@ pub fn use_phases(cat: &Catalogue) {
         *at = Arc::new(cfg);
     }
 }
+
+/// round(x, 2)
+pub fn round2(x: f64) -> f64 {
+    format!("{x:.2}").parse().unwrap_or(x)
+}
