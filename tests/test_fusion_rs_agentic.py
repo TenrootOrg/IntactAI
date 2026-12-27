@@ -157,6 +157,31 @@ class Same(unittest.TestCase):
         self.none_differ(bad, n)
         self.assertGreater(kinds["event"], 100)
 
+    def test_long_logon_lists(self):
+        """Past the cap of one account and host the older groups are folded, but not those around a burst of failures."""
+        bad, coarse = [], 0
+        for i in range(12):
+            rows = []
+            for _ in range(RND.choice((400, 1500))):
+                burst = RND.random() < .3
+                day, hour = (3, RND.randint(4, 7)) if burst else (RND.randint(1, 28), RND.randint(0, 23))
+                when = f"2026-05-{day:02}T{hour:02}:{RND.randint(0, 59):02}:00Z"
+                src = f"10.0.0.{RND.randint(1, 3 if burst else 9)}"
+                if i % 2:
+                    rows.append({"_client_id": "C.1", "EventTime": when, "AttemptedUser": "bob", "IP": src, "Method": RND.choice(["password", "publickey"]),
+                                 "Result": RND.choice(["Failed", "invalid", "Accepted"])})
+                else:
+                    rows.append({"_client_id": "C.1", "EventTime": when, "UserName": "bob", "DomainName": "CORP", "IpAddress": src, "LogonType": RND.choice([3, 10]),
+                                 "EventID": RND.choice([4624, 4625, "4625", 4634]), "Count": RND.choice([None, 1, 7]), "LastSeen": RND.choice([None, when, "2026-05-30T00:00:00Z"])})
+            arts = {"Linux.Syslog.SSHLogin" if i % 2 else "Windows.EventLogs.CondensedAccountUsage": rows}
+            a = call(lambda: FIXED(copy.deepcopy(arts), run_id="r"))
+            coarse += sum(r.count('"coarse": true') for r in a[1])
+            d = differ(a, call(lambda: rust(arts)))
+            if d:
+                bad.append(d)
+        self.none_differ(bad, 12)
+        self.assertGreater(coarse, 10)
+
     def test_file_and_window(self):
         """A raw_results.json gives what the same rows in memory give in Python, also inside a time window."""
         bad, n = [], 0
@@ -401,6 +426,8 @@ def row(a):
             r[c] = v()
     if RND.random() < .02:
         r[some("EID", "Count", "LifetimeDays")] = float("inf")
+    if not isinstance(r.get("LastSeen"), (str, type(None))):
+        r["LastSeen"] = str(r["LastSeen"])                # shortcut: Entity.last_seen is text in Rust, Python keeps a number as it is
     items = list(r.items())
     RND.shuffle(items)
     return dict(items)
