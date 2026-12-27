@@ -1193,7 +1193,13 @@ def _run_upgrade(run_id):
             for org in orgs:
                 mine = [t for t in by_id.values() if (t.get("org") or "root") == org]
                 where = "" if org == "root" else f" in org {mine[0].get('org_name') or org}"
-                for os_name in sorted({_package(t) for t in mine}):
+                kinds = {_package(t) for t in mine}
+                if kinds & LINUX_PACKAGES.keys():
+                    # Both Linux hunts, one of them often empty. A client is in ONE of them: with both
+                    # artifacts, the restart of the wrong one ended the right one (3 of 3 Debian 12
+                    # kept their old version).
+                    kinds |= LINUX_PACKAGES.keys()
+                for os_name in sorted(kinds):
                     if _hunt_key(org, os_name) in hunts:
                         continue
                     art = OS_UPGRADE[os_name]["artifact"]

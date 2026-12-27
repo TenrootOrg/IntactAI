@@ -243,7 +243,9 @@ The rules it follows:
 * **Windows** runs the MSI as a major upgrade, and the client ID is kept. There is no automatic
   rollback, so the pilot is the safety net.
 * **Linux** uses Velociraptor's own artifacts: `Admin.Client.Upgrade.Debian` installs a .deb and
-  `Admin.Client.Upgrade.RedHat` a .rpm, made on this server. The first upgrade of a client from
+  `Admin.Client.Upgrade.RedHat` a .rpm, made on this server. One Linux client is enough to start
+  both hunts, but each client is only in the hunt of its distribution, so one hunt can show
+  0 clients. The first upgrade of a client from
   the Downloads page (one binary plus the systemd unit `velociraptor_client`) changes it to the
   package, and the client ID is kept. The old file `/usr/local/bin/velociraptor` stays and is not
   used. There is no automatic rollback here either.
