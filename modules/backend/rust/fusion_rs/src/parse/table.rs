@@ -1,0 +1,649 @@
+//! CSV, TSV and columns of spaces, as Python's csv module reads them, and what a column's name and value look like.
+use super::{chunk, concat, words, Read, FIELDS_LINE, MAX_ROWS};
+use crate::json::Names;
+use crate::lazy_re;
+use crate::pyre::I;
+use crate::ts;
+use crate::value::{digit, lower, strip, Row, Str, Val};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::LazyLock;
+
+// -- names and values ---------------------------------------------------------------------
+
+// external_logs._NAMES, normalized: only "is it known" and "is it a time" are asked here.
+const TIME_NAMES: &str = "timestamp ts eventtime timegenerated time createdtime createddatetime creationtime alertcreationtime \
+    createdtimestamp createdat createtime detectiontimestamp detecttime detectiontime alerttime activitydatetime published recordedat \
+    eventtimestamp metadataeventtimestamp messagetime edgestarttimestamp eventgeneratedtime alarmdate receivetime received messagetime \
+    systemtime timecreated utctime datetime date eventcreated receipttime rt devicereceipttime start starttime firstseen logtime \
+    generatedtime occurred occured idtime timelocal timeiso8601 msg";
+const OTHER_NAMES: &str = "hostname host computername computerdnsname devicename dvchostname agentcomputername agentname agenthostname \
+    devicehostname computerhostname threattargethostname impactedhost machinename endpointname workstation computer endpoint dvchost \
+    sourcehost srchostname clienthostname hostidentifier compromisedentity location source userprincipalname upn username \
+    accountname targetusername subjectusername user account suser duser deviceusername processuser actoralternateid actoremail \
+    actorusername actorsusername useremailaddress principalemail threattargetusername originlogin csusername srcusername srcuser \
+    initiatedbyusername accountupn initiatingprocessaccountname targetuseruserid userid login loginname principal principalname email \
+    recipientaddress recipient actor authorname sourceip srcip src sourceaddress clientip cip callerip callersourceip ipaddress \
+    srcendpointip srcaddr sourceipaddress clientipaddress requestip principalip idorigh actionlocalip localaddressip4 devicelocalip \
+    deviceinternalip senderip fromip useripaddress originip ipaddr accessdeviceip threattargetipv4address localipaddress ip srchost \
+    destinationip destip dstip dst dest destinationaddress serverip sip dstendpointip remoteip remoteaddress remoteipaddress \
+    actionremoteip idresph dstaddr destinationipaddress targetip dsthost sourceport srcport spt clientport srcendpointport idorigp \
+    destinationport destport dstport dpt serverport dstendpointport idrespp port action eventaction act disposition outcome \
+    eventoutcome result deviceaction securityaction wafaction activity decision verdict status processname imagefilename process image \
+    processexecutable executable initiatingprocessfilename parentprocessname exe filename app commandline cmdline processcommandline \
+    actorprocesscommandline initiatingprocesscommandline processcmdline command url urlfull requesturl clientrequesturi request uri \
+    csuri csuristem urloriginal domain dnsquestionname query queryname urldomain clientrequesthost requesthost destinationhostname \
+    dhost fqdn sni servername sha256 sha256hashdata processsha256 actionfilesha256 filesha256 filehashsha256 processhashsha256 \
+    sha256hash hashsha256 hash sha1 md5 filehash imphash ruledescription alertname alerttitle rulename intrusionrulemessage \
+    alarmrulename detectionname threatname riskname threatcontentname signaturename signaturemsg protectionname riskeventtype \
+    displaymessage displayname title rule signature alert detectname detection attack threat reason circumstances eventname cefname \
+    name model tactic category eventtype severityname severity eventseverity alertseverity threatseverity crlevel \
+    risklevelduringsignin risklevel severitylevel rulelevel cefseverity riskscore riskbasedpriority magnitude severityid priority \
+    priorityid level sev message fulllog raw description details eventmessage summary notes line csmethod httpmethod requestmethod \
+    httprequestmethod clientrequestmethod method scstatus httpstatus statuscode httpresponsestatuscode responsecode edgeresponsestatus";
+const VAGUE: [&str; 12] = ["name", "type", "id", "value", "ip", "source", "status", "time", "port", "user", "host", "displayname"];
+const INFRA: [&str; 7] = ["container", "collector", "observer", "proxy", "logging", "forwarder", "relay"];
+
+static KNOWN: LazyLock<FxHashMap<&str, bool>> = LazyLock::new(|| {
+    OTHER_NAMES.split_whitespace().map(|n| (n, false)).chain(TIME_NAMES.split_whitespace().map(|n| (n, true))).collect()
+});
+
+lazy_re!(UNIT, r"\s*[\[(][^\])]*[\])]\s*$");
+lazy_re!(INFO_END, r"(info|details?|data)$");
+
+fn norm_name(k: &str) -> String {
+    let cut;
+    let k = if k.contains(['[', '(']) {                    // "TimeGenerated [UTC]"
+        cut = UNIT.sub(k, |_| String::new());
+        &cut
+    } else {
+        k
+    };
+    let mut k = lower(k);
+    k.retain(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
+    k
+}
+
+/// `_cands(col)`: None for an unknown name, else whether it can be the time.
+pub fn known(col: &str) -> Option<bool> {
+    if let Some(t) = KNOWN.get(&*norm_name(col)) {
+        return Some(*t);
+    }
+    if !col.contains('.') {
+        return None;
+    }
+    let parts: Vec<&str> = col.split('.').collect();
+    for i in 1..parts.len() {
+        let front = norm_name(&parts[..i].concat());
+        if INFRA.iter().any(|w| front.ends_with(w)) {      // the relay is not the subject
+            break;
+        }
+        let end = norm_name(&parts[i..].concat());
+        if let Some(t) = KNOWN.get(&*end).filter(|_| i < parts.len() - 1 || !VAGUE.contains(&&*end)) {
+            return Some(*t);
+        }
+    }
+    let before = norm_name(parts[parts.len() - 2]);        // SentinelOne "ruleInfo.name" -> rulename
+    KNOWN.get(&*(INFO_END.sub(&before, |_| String::new()) + &norm_name(parts[parts.len() - 1]))).copied()
+}
+
+lazy_re!(URL, r"^[a-z][a-z0-9+.-]{1,10}://\S+$", I);
+lazy_re!(ISO, r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?");
+lazy_re!(EPOCH, r"\d{10}(\d{3}|\d{6}|\d{9})?(\.\d+)?");
+lazy_re!(YEAR, r"\b(19|20)\d\d\b");
+lazy_re!(UPN, r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b");
+lazy_re!(DOMUSER, r"(?<![\\/\w:.%$}-])([A-Za-z][A-Za-z0-9_.-]{0,40})\\([A-Za-z0-9_.$-]{1,64})(?![\w\\])");
+lazy_re!(CODE_NAME, r"\.[A-Z][a-z]+[A-Z][A-Za-z]*$");
+
+/// `_IPV4.fullmatch`
+fn is_ipv4(s: &str) -> bool {
+    let mut n = 0;
+    s.split('.').all(|p| {
+        n += 1;
+        (1..4).contains(&p.chars().count()) && p.chars().all(|c| digit(c).is_some())
+    }) && n == 4
+}
+
+#[derive(PartialEq, Clone, Copy)]
+pub enum Shape {
+    Ip,
+    Time,
+    Other,
+}
+
+/// `_shape`: what one value looks like; the kinds that nothing here asks for are one.
+pub fn shape(v: &str) -> Option<Shape> {
+    let s = strip(v).trim_matches('"');
+    if s.is_empty() || s.len() > 300 && s.chars().count() > 300 {
+        return None;
+    }
+    if is_ipv4(s) {
+        return Some(Shape::Ip);
+    }
+    if matches!(s.len(), 32 | 40 | 64) && s.bytes().all(|c| c.is_ascii_hexdigit()) || s.contains("://") && URL.is_begin(s) {
+        return Some(Shape::Other);
+    }
+    let has_digit = s.chars().any(|c| digit(c).is_some());
+    if has_digit && (ISO.is_begin(s) || s.starts_with("audit(") || EPOCH.is_full(s) || s.contains(':') && s.chars().count() <= 40 && YEAR.is_match(s))
+        && ts::ts_text(s).is_some() {
+        return Some(Shape::Time);
+    }
+    (s.contains('@') && UPN.is_full(s) || s.contains('\\') && DOMUSER.is_full(s)
+        || matches!(&*lower(s), "critical" | "crit" | "high" | "medium" | "moderate" | "med" | "low" | "informational" | "info" | "information"
+                    | "malicious" | "suspicious")
+        || is_domain(s.trim_end_matches('.')) && !CODE_NAME.is_match(s)).then_some(Shape::Other)
+}
+
+const NOT_PUBLIC: [&str; 13] = ["local", "internal", "lan", "intranet", "corp", "home", "localdomain", "localhost", "test", "example", "invalid",
+                                "ad", "dmz"];
+const FILE_ENDS: [&str; 46] = ["exe", "dll", "sys", "txt", "log", "dat", "tmp", "bin", "ini", "xml", "json", "db", "lnk", "bat", "ps1", "vbs", "js",
+    "msi", "cab", "zip", "png", "jpg", "jpeg", "ico", "mui", "config", "manifest", "etl", "evtx", "pf", "old", "bak", "rs", "py", "html", "css",
+    "node", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "rar"];
+const BENIGN: [&str; 4] = ["live.com", "google.com", "azureedge.net", "akamaized.net"];
+const BENIGN_TREE: [&str; 9] = ["microsoft.com", "windows.com", "msftncsi.com", "windowsupdate.com", "office.com", "office365.com", "msn.com",
+                                "bing.com", "gstatic.com"];
+
+/// `keys.classify_indicator(s) == "domain"`
+pub fn is_domain(s: &str) -> bool {
+    if !s.contains('.') {
+        return false;
+    }
+    let s = lower(strip(s));
+    let (front, last) = s.rsplit_once('.').unwrap_or(("", ""));
+    (2..25).contains(&last.len()) && last.bytes().all(|c| c.is_ascii_lowercase())
+        && front.split('.').all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'))
+        && !NOT_PUBLIC.contains(&last) && !FILE_ENDS.contains(&last) && !BENIGN.contains(&&*s)
+        && !BENIGN_TREE.iter().any(|d| s.strip_suffix(d).is_some_and(|r| r.is_empty() || r.ends_with('.')))
+}
+
+/// `_is_header`: a second header in the middle of a CSV. The cheap questions are asked first.
+pub fn is_header(vals: &[Str]) -> bool {
+    let v: Vec<&str> = vals.iter().map(|v| strip(v)).collect();
+    if v.len() < 2 || v.iter().any(|v| v.is_empty()) {
+        return false;
+    }
+    let mut unknown = 0;
+    for x in &v {
+        unknown += usize::from(known(x).is_none());
+        if 2 * unknown > v.len() {
+            return false;
+        }
+    }
+    v.iter().collect::<FxHashSet<_>>().len() == v.len() && !v.iter().any(|v| shape(v).is_some())
+}
+
+// -- csv --------------------------------------------------------------------------------------
+
+/// csv.field_size_limit(), counted in characters
+const FIELD_LIMIT: usize = 131_072;
+
+/// A csv dialect: no escape character, not strict.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Csv {
+    pub delim: u8,
+    pub quote: u8,
+    pub doubled: bool,
+    pub skip_space: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum At {
+    Field,
+    Plain,
+    Quoted,
+    Quote,
+}
+
+/// Takes the pieces of the fields, or nothing at all when only the ends of the records are wanted.
+trait Sink {
+    fn add(&mut self, s: &str) -> Result<(), ()>;
+    fn save(&mut self);
+}
+impl Sink for () {
+    fn add(&mut self, _: &str) -> Result<(), ()> {
+        Ok(())
+    }
+    fn save(&mut self) {}
+}
+#[derive(Default)]
+struct Fields {
+    field: String,
+    done: Vec<Str>,
+}
+impl Sink for Fields {
+    fn add(&mut self, s: &str) -> Result<(), ()> {
+        self.field.push_str(s);
+        if self.field.len() > FIELD_LIMIT && self.field.chars().count() > FIELD_LIMIT {
+            return Err(());
+        }
+        Ok(())
+    }
+    fn save(&mut self) {
+        self.done.push(self.field.as_str().into());
+        self.field.clear();
+    }
+}
+
+impl Csv {
+    pub fn excel(delim: u8) -> Csv {
+        Csv { delim, quote: b'"', doubled: true, skip_space: false }
+    }
+
+    /// One line, from the start of a record or from inside a quoted field: is that field still open?
+    fn line(&self, s: &str, open: bool, out: &mut impl Sink) -> Result<bool, ()> {
+        let b = s.as_bytes();
+        let find = |i: usize, c: u8| s[i..].find(c as char).map_or(b.len(), |n| i + n);
+        let mut at = if open { At::Quoted } else { At::Field };
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i];
+            match at {
+                At::Field => {
+                    if c == self.quote {
+                        at = At::Quoted;
+                    } else if c == self.delim {
+                        out.save();
+                    } else if c != b' ' || !self.skip_space {
+                        at = At::Plain;
+                        continue;
+                    }
+                    i += 1;
+                }
+                At::Plain => {
+                    let e = find(i, self.delim);
+                    out.add(&s[i..e])?;
+                    if e < b.len() {
+                        out.save();
+                        at = At::Field;
+                    }
+                    i = e + 1;
+                }
+                At::Quoted => {
+                    let e = find(i, self.quote);
+                    out.add(&s[i..e])?;
+                    if e < b.len() {
+                        at = if self.doubled { At::Quote } else { At::Plain };
+                    }
+                    i = e + 1;
+                }
+                At::Quote => {
+                    if c == self.quote {
+                        out.add(&s[i..i + 1])?;
+                        at = At::Quoted;
+                        i += 1;
+                    } else {
+                        at = At::Plain;                    // the delimiter ends it there too
+                    }
+                }
+            }
+        }
+        if at != At::Quoted {
+            out.save();
+        }
+        Ok(at == At::Quoted)
+    }
+
+    /// The fields of one record; Err: the field size limit.
+    pub fn record(&self, lines: &[&str]) -> Result<Vec<Str>, ()> {
+        let mut f = Fields::default();
+        let mut open = false;
+        for l in lines {
+            if l.is_empty() && !open {
+                return Ok(vec![]);
+            }
+            open = self.line(l, open, &mut f)?;
+        }
+        if open {
+            f.save();
+        }
+        Ok(f.done)
+    }
+
+    /// The records of these lines: a quoted field can hold line ends.
+    fn records(&self, lines: &[&str]) -> Vec<(usize, usize)> {
+        let mut out = Vec::with_capacity(lines.len());
+        let mut i = 0;
+        while i < lines.len() {
+            let from = i;
+            let mut open = false;
+            loop {
+                if open || lines[i].as_bytes().contains(&self.quote) {
+                    open = self.line(lines[i], open, &mut ()).unwrap_or(false);
+                }
+                i += 1;
+                if !open || i == lines.len() {
+                    break;
+                }
+            }
+            out.push((from, i));
+        }
+        out
+    }
+}
+
+/// csv.Sniffer().sniff(sample, ",\t;|"), as the Python of the image has it (3.11.18: a quoted field ends at
+/// its first quote that is not doubled).
+pub fn sniff(data: &str) -> Option<Csv> {
+    let (quote, doubled, delim, skip) = by_quotes(data);
+    let (delim, skip_space) = match delim {
+        Some(d) => (d, skip),
+        None => by_count(data)?,
+    };
+    Some(Csv { delim, quote: quote.unwrap_or(b'"'), doubled, skip_space })
+}
+
+const DELIMITERS: [u8; 4] = [b',', b'\t', b';', b'|'];
+
+/// `[^\w\n"']`
+fn delim_at(s: &str, i: usize) -> Option<char> {
+    s[i..].chars().next().filter(|c| !super::is_word(*c) && !matches!(c, '\n' | '"' | '\''))
+}
+fn quote_at(b: &[u8], i: usize) -> Option<u8> {
+    b.get(i).copied().filter(|c| matches!(c, b'"' | b'\''))
+}
+/// The body of a quoted field from `i`: its closing quote, and does it hold a doubled one?
+fn body(b: &[u8], mut i: usize, q: u8) -> Option<(usize, bool)> {
+    let mut two = false;
+    loop {
+        i += b[i..].iter().position(|c| *c == q)?;
+        if b.get(i + 1) != Some(&q) {
+            return Some((i, two));
+        }
+        two = true;
+        i += 2;
+    }
+}
+
+/// Which character comes first among those counted most: max(d, key=d.get)
+fn most<T: Copy + PartialEq>(seen: &[T]) -> Option<(T, usize)> {
+    let mut best: Option<(T, usize)> = None;
+    let mut done = vec![];
+    for x in seen {
+        if !done.contains(x) {
+            done.push(*x);
+            let n = seen.iter().filter(|y| *y == x).count();
+            if best.is_none_or(|b| n > b.1) {
+                best = Some((*x, n));
+            }
+        }
+    }
+    best
+}
+
+/// `_guess_quote_and_delimiter`: (quote, doubled, delimiter, skip the space)
+fn by_quotes(s: &str) -> (Option<u8>, bool, Option<u8>, bool) {
+    let b = s.as_bytes();
+    let (mut quotes, mut delims, mut spaces) = (vec![], vec![], 0);
+    // ,"...",   ^"...",   ,"..."$   ^"..."$
+    for (front, back) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut p = 0;
+        while p < b.len() {
+            let step = s[p..].chars().next().unwrap().len_utf8();
+            let mut delim = None;
+            let mut space = false;
+            let mut q = p;
+            if front {
+                delim = delim_at(s, p);
+                q = if delim.is_some() { p + step } else { b.len() };
+                space = b.get(q) == Some(&b' ');
+                q += usize::from(space);
+            } else if quote_at(b, p).is_none() || p > 0 && b[p - 1] != b'\n' {
+                q = if b[p] == b'\n' { p + 1 } else { b.len() };
+            }
+            let end = quote_at(b, q).and_then(|c| body(b, q + 1, c)).map(|(e, _)| e + 1).and_then(|e| match (front, back) {
+                (true, true) => delim.filter(|d| s[e..].starts_with(*d)).map(|d| e + d.len_utf8()),
+                (false, true) => {
+                    delim = delim_at(s, e);
+                    let e = e + delim?.len_utf8();
+                    space = b.get(e) == Some(&b' ');
+                    Some(e + usize::from(space))
+                }
+                _ => (e == b.len() || b[e] == b'\n').then_some(e),
+            });
+            let Some(end) = end else {
+                p += step;
+                continue;
+            };
+            quotes.push(b[q]);
+            if let Some(d) = delim {
+                if let Some(d) = u8::try_from(d).ok().filter(|d| DELIMITERS.contains(d)) {
+                    delims.push(d);
+                }
+                spaces += usize::from(space);
+            }
+            p = end;
+        }
+        if !quotes.is_empty() {
+            break;
+        }
+    }
+    let Some((quote, _)) = most(&quotes) else { return (None, false, None, false) };
+    let Some((delim, n)) = most(&delims) else { return (Some(quote), false, None, false) };
+    (Some(quote), has_doubled(b, delim, quote), Some(delim), n == spaces)
+}
+
+/// Is a quote doubled in a whole field? `(?:(?<=D)|^) *+Q((?:QQ|[^Q]++)*+)Q(?:D|$)`
+fn has_doubled(b: &[u8], delim: u8, quote: u8) -> bool {
+    let mut p = 0;
+    while p < b.len() {
+        if p == 0 || b[p - 1] == b'\n' || b[p - 1] == delim {
+            let q = p + b[p..].iter().take_while(|c| **c == b' ').count();
+            if b.get(q) == Some(&quote) {
+                if let Some((e, two)) = body(b, q + 1, quote) {
+                    let next = b.get(e + 1);
+                    if next.is_none_or(|c| *c == delim || *c == b'\n') {
+                        if two {
+                            return true;
+                        }
+                        p = e + 1 + usize::from(next == Some(&delim));
+                        continue;
+                    }
+                }
+            }
+        }
+        p += 1;
+    }
+    false
+}
+
+/// `_guess_delimiter`: the one that occurs the same number of times on (nearly) every line
+fn by_count(data: &str) -> Option<(u8, bool)> {
+    let lines: Vec<&str> = data.split('\n').filter(|l| !l.is_empty()).collect();
+    let chunk = lines.len().min(10);
+    let count = |l: &str, c: u8| l.bytes().filter(|b| *b == c).count();
+    let mut found = vec![];
+    // How many lines have it n times, for each n in the order seen.
+    let mut seen: [Vec<(usize, i64)>; 4] = Default::default();
+    for (n, part) in lines.chunks(chunk.max(1)).enumerate() {
+        let total = (chunk * (n + 1)).min(lines.len()) as f64;
+        let mut modes = vec![];
+        for (d, seen) in DELIMITERS.iter().zip(&mut seen) {
+            for l in part {
+                let k = count(l, *d);
+                match seen.iter_mut().find(|(x, _)| *x == k) {
+                    Some(x) => x.1 += 1,
+                    None => seen.push((k, 1)),
+                }
+            }
+            let all: i64 = seen.iter().map(|x| x.1).sum();
+            let mut mode = seen[0];
+            for x in seen.iter() {
+                if x.1 > mode.1 {
+                    mode = *x;
+                }
+            }
+            modes.push((*d, mode.0, 2 * mode.1 - all));
+        }
+        let mut consistency = 1.0;
+        while found.is_empty() && consistency >= 0.9 {
+            found.extend(modes.iter().filter(|(_, n, v)| *n > 0 && *v > 0 && *v as f64 / total >= consistency).map(|m| m.0));
+            consistency -= 0.01;
+        }
+        if !found.is_empty() {
+            break;                                         // more lines change nothing now
+        }
+    }
+    let delim = *found.first()?;                           // in the order in which Python prefers them
+    let spaced = lines[0].as_bytes().windows(2).filter(|w| w[0] == delim && w[1] == b' ').count();
+    Some((delim, count(lines[0], delim) == spaced))
+}
+
+// -- `_delimited` -------------------------------------------------------------------------------
+
+/// dict(zip(names, vals)), and `_extra1`... for what is past the names
+fn named(names: &[Str], vals: Vec<Str>, unique: bool, cache: &mut Names) -> Row {
+    let mut row = Row(Vec::with_capacity(vals.len() + 1));
+    for (i, v) in vals.into_iter().enumerate() {
+        let k = match names.get(i) {
+            Some(n) => n.clone(),
+            None => cache.get(&format!("_extra{}", i + 1 - names.len())),
+        };
+        if unique {
+            row.0.push((k, Val::Str(v)));
+        } else {
+            row.set(k, Val::Str(v));
+        }
+    }
+    row
+}
+fn unique(names: &[Str]) -> bool {
+    names.iter().collect::<FxHashSet<_>>().len() == names.len() && !names.iter().any(|n| n.starts_with("_extra") || &**n == "_line")
+}
+fn numbered(n: usize) -> Vec<Str> {
+    (1..=n).map(|i| format!("c{i}").into()).collect()
+}
+
+pub fn delimited(lines: &[&str]) -> Option<Read> {
+    let named_lines = lines.iter().take(20).any(|l| FIELDS_LINE.is_begin(l));
+    let body: Vec<&str> = lines.iter().copied().filter(|l| !l.starts_with('#')).collect();
+    let first = *body.first()?;
+    if named_lines {
+        return by_fields_line(lines, first.contains('\t'));
+    }
+    let sample = &body[..body.len().min(50)];
+    let dialect = sniff(&sample.join("\n")).or_else(|| {
+        // Rows of different lengths: the separator most lines carry.
+        let with = |d: u8| sample.iter().filter(|l| l.as_bytes().contains(&d)).count();
+        let best = DELIMITERS.iter().fold((b',', with(b',')), |b, d| if with(*d) > b.1 { (*d, with(*d)) } else { b });
+        (best.1 as f64 >= 0.8 * sample.len() as f64).then(|| Csv::excel(best.0))
+    });
+    if let Some(got) = dialect.and_then(|d| by_dialect(&d, &body)) {
+        return Some(got);
+    }
+    // Columns of spaces: the same count on (nearly) every line
+    let counts: Vec<usize> = sample.iter().map(|l| words(l).count()).collect();
+    let (n, times) = most(&counts)?;
+    if n < 4 || (times as f64) < 0.9 * counts.len() as f64 {
+        return None;
+    }
+    let head: Vec<Str> = words(first).map(Into::into).collect();
+    let is_name = |t: &str| !t.starts_with(|c: char| !(c.is_ascii_alphabetic() || c == '_')) && t.chars().all(|c| super::is_word(c) || matches!(c, '.' | '-' | '(' | ')'));
+    let has_names = head.iter().all(|t| is_name(t)) && head.iter().collect::<FxHashSet<_>>().len() == head.len();
+    let names = if has_names { head } else { numbered(n) };
+    let rest = &body[usize::from(has_names)..];
+    let uniq = unique(&names);
+    let (rows, left) = super::by_line(&rest[..rest.len().min(MAX_ROWS)], |ln, cache| {
+        let mut vals: Vec<Str> = words(ln).map(Into::into).collect();
+        if vals.len() != n {
+            return Ok(None);
+        }
+        vals.truncate(names.len());                        // zip: nothing past the names
+        let mut row = named(&names, vals, uniq, cache);
+        row.set(cache.get("_line"), ln.into());
+        Ok(Some(row))
+    });
+    (!rows.is_empty()).then(|| ("space".into(), rows, left))
+}
+
+lazy_re!(FIELDS_WORD, r"#\s*fields:?\s*", I);
+
+/// A file with a `#fields` header (Zeek, W3C); each such line names the columns from there on.
+fn by_fields_line(lines: &[&str], tabs: bool) -> Option<Read> {
+    let lines = &lines[..lines.len().min(MAX_ROWS)];
+    let heads: Vec<usize> = (0..lines.len()).filter(|i| lines[*i].starts_with('#') && FIELDS_LINE.is_begin(lines[*i])).collect();
+    let (mut rows, mut left) = (vec![], vec![]);
+    for (n, h) in heads.iter().enumerate() {
+        let text = FIELDS_WORD.sub(lines[*h], |_| String::new());
+        let text = strip(&text);
+        let names: Vec<Str> = if tabs && text.contains('\t') { text.split('\t').map(Into::into).collect() } else { words(text).map(Into::into).collect() };
+        if names.is_empty() {
+            continue;
+        }
+        let uniq = unique(&names);
+        let part: Vec<&str> = lines[h + 1..*heads.get(n + 1).unwrap_or(&lines.len())].iter().copied().filter(|l| !l.starts_with('#')).collect();
+        let (r, l) = super::by_line(&part, |ln, cache| {
+            let vals: Vec<Str> = if tabs { ln.split('\t').map(Into::into).collect() } else { words(ln).map(Into::into).collect() };
+            Ok((vals.len() >= 3).then(|| named(&names, vals, uniq, cache)))
+        });
+        rows.push(r);
+        left.push(l);
+    }
+    let rows = concat(rows);
+    (!rows.is_empty()).then(|| (if tabs { "zeek" } else { "w3c" }.into(), rows, concat(left)))
+}
+
+enum Rec {
+    Row(Vec<Str>),
+    Header(Vec<Str>),
+    Left(String),
+    Empty,
+}
+
+fn by_dialect(d: &Csv, body: &[&str]) -> Option<Read> {
+    let first = d.record(&body[..1]).unwrap_or_default();
+    if first.len() < 2 {
+        return None;
+    }
+    let looks_data = first.iter().any(|v| matches!(shape(v), Some(Shape::Ip | Shape::Time)));
+    let mut names = if looks_data { numbered(first.len()) } else { first };
+    if names.iter().collect::<FxHashSet<_>>().len() != names.len() || names.iter().any(|n| strip(n).is_empty()) {
+        return None;
+    }
+    let lines = &body[usize::from(!looks_data)..];
+    let lines = &lines[..lines.len().min(MAX_ROWS)];
+    let parts: Vec<(Vec<Rec>, bool)> = d.records(lines).par_chunks(chunk(lines.len())).map(|part| {
+        let mut out = Vec::with_capacity(part.len());
+        for (a, b) in part {
+            let Ok(vals) = d.record(&lines[*a..*b]) else { return (out, false) };
+            out.push(if !looks_data && is_header(&vals) {
+                Rec::Header(vals)
+            } else {
+                match vals.iter().filter(|v| !super::blank(v)).take(2).count() {
+                    0 => Rec::Empty,
+                    1 => Rec::Left(vals.join(std::str::from_utf8(&[d.delim]).unwrap())),
+                    _ => Rec::Row(vals),
+                }
+            });
+        }
+        (out, true)
+    }).collect();
+    // The reader stops for good at a field over the limit.
+    let good = parts.iter().position(|p| !p.1).map_or(parts.len(), |n| n + 1);
+    let mut recs = concat(parts.into_iter().take(good).map(|p| p.0).collect());
+    let (mut rows, mut left, mut from) = (vec![], vec![], 0);
+    while from < recs.len() {
+        // Up to the next line that names the columns in another way.
+        let to = recs[from..].iter().position(|r| matches!(r, Rec::Header(h) if *h != names)).map_or(recs.len(), |n| from + n);
+        let uniq = unique(&names);
+        let (r, l): (Vec<_>, Vec<_>) = recs[from..to].par_chunks_mut(chunk(to - from)).map(|part| {
+            let (mut cache, mut rows, mut left) = (Names::default(), Vec::with_capacity(part.len()), vec![]);
+            for r in part {
+                match std::mem::replace(r, Rec::Empty) {
+                    Rec::Row(v) | Rec::Header(v) => rows.push(named(&names, v, uniq, &mut cache)),
+                    Rec::Left(l) => left.push(l),
+                    Rec::Empty => {}
+                }
+            }
+            (rows, left)
+        }).unzip();
+        rows.extend(r);
+        left.extend(l);
+        if let Some(Rec::Header(h)) = recs.get_mut(to) {
+            names = std::mem::take(h);
+        }
+        from = to + 1;
+    }
+    let (rows, left) = (concat(rows), concat(left));
+    (!rows.is_empty() && rows.len() as f64 >= 0.6 * (rows.len() + left.len()) as f64)
+        .then(|| (if d.delim == b'\t' { "tsv" } else { "csv" }.into(), rows, left))
+}
