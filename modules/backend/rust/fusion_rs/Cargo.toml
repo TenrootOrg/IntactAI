@@ -18,6 +18,7 @@ rayon = "1"
 rustc-hash = "2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 base64 = "0.22"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }   # a script that a command carries packed (gzip, deflate), as zlib reads it
 serde_yaml_ng = "0.10"
 # The YAML parser below serde_yaml_ng, a copy of the C one that PyYAML uses: only its events say if a word was quoted.
 unsafe-libyaml = "0.2.11"
