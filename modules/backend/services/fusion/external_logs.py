@@ -27,7 +27,7 @@ import os
 import re
 import threading
 
-from . import keys
+from . import keys, saas_audit
 
 DATA_TYPES = {"siem": "SIEM", "firewall": "Firewall", "edr": "EDR", "idp": "Identity provider",
               "proxy": "Proxy / DNS", "cloud": "Cloud audit log", "other": "Logs", "notes": "Incident notes",
@@ -1517,7 +1517,7 @@ def recognized(rows) -> bool:
         return True
     # A cloud audit log of what applications did names no user, host or address column.
     head = rows[:50]
-    return sum(1 for r in head if isinstance(r.get("raw"), dict) and "intact.cloud" in sigma_event(r["raw"])) >= 0.5 * len(head)
+    return sum(1 for r in head if isinstance(r.get("raw"), dict) and {"intact.cloud", "intact.saas"} & set(sigma_event(r["raw"]))) >= 0.5 * len(head)
 
 
 _UNNAMED = re.compile(r"c\d+|_line|syslog_header")
@@ -2257,7 +2257,8 @@ def sigma_event(raw):
         # JndiManager error never reached the JNDI rule). The line, rejoined, is its text.
         text = ",".join(str(v) for v in raw.values() if v is not None)
     if text is not None:
-        return {"_text": text, "text": text, **_asa_fields(text)}
+        ping = saas_audit.ping_line(text)
+        return {"_text": text, "text": text, **(saas_audit.facts(ping) or _asa_fields(text))}
     more = rule_fields(raw)
     row = {**raw, **more} if more else raw
     # A command from a shell history or a script, in the fields the rules read. For the
@@ -2283,7 +2284,7 @@ def sigma_event(raw):
         return row
     try:
         from .cloud_audit import facts
-        got = facts(row)                                   # Azure / Entra / Microsoft 365: intact.* fields
+        got = facts(row) or saas_audit.facts(row)          # Azure / Entra / Microsoft 365, then SaaS: intact.* fields
     except Exception:                                      # noqa: BLE001 -- the row as it was
         got = {}
     return {**row, **got} if got else row
@@ -2388,6 +2389,8 @@ def sigma_pass(out, log=None, events=None) -> dict:
             ev = sigma_event(raw)
             if ev.get("intact.cloud") in ("entra", "azure"):
                 _cloud_who(r["n"], ev)
+            elif ev.get("intact.saas"):
+                saas_audit.who(r["n"], ev)
             ev = sigma_eval.Event(ev)
             if events is not None:
                 events[id(r)] = ev
