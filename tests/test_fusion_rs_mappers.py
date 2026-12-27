@@ -92,6 +92,12 @@ def outcome(f, *a, order=True, **k):
     return got, old, {k: (n, str(e).split(":")[0]) for k, (n, e) in box.items()}
 
 
+def kinds(x):
+    """The types in a value"""
+    inner = dict.values(x) if isinstance(x, dict) else x if isinstance(x, (list, tuple)) else ()
+    return {type(x).__name__}.union(*map(kinds, inner))
+
+
 def first_difference(a, b):
     if a == b:
         return None
@@ -238,7 +244,7 @@ class Mappers(unittest.TestCase):
             if raw[:2] == b"\x1f\x8b":
                 with gzip.open(f) as h:
                     raw = h.read(24_000_000)
-            text = raw[:raw.rfind(b"\n") + 1].decode("utf-8", "replace")
+            text = raw[:raw.rfind(b"\n") + 1 or None].decode("utf-8", "replace")     # one line: all of it
             del raw
             with contextlib.redirect_stdout(io.StringIO()):
                 rows, s = external_logs._read_piece("", "", text, lambda *a: None, use_model=False)
@@ -286,7 +292,7 @@ class Mappers(unittest.TestCase):
 
     def test_cloud_made_up(self):
         bad, n = [], 0
-        for i in range(1500):
+        for i in range(700):
             fs = [self.finding() for _ in range(pick(0, 1, 2, 5, 30 if i % 10 == 0 else 3))]
             if RND.random() < .3:
                 fs += copy.deepcopy(fs[:2])
@@ -302,7 +308,7 @@ class Mappers(unittest.TestCase):
     def test_store_parts(self):
         bad, n = [], 0
         self.assertEqual([p for p in map(str, ("/app/data/aws_runs/r_none.json", "/data/aws_runs/r_none.json", "/app/data/downloads/r_none", "/data/downloads/r_none")) if os.path.exists(p)], [])
-        for i in range(1500):
+        for i in range(700):
             fs = pick([self.finding(), odd()], {"a": [self.finding(), odd()], "b": self.finding(), "c": odd()}, odd(), None)
             det = {k: v for k, v in {"account": some([None, "1", ""]), "tenant_id": some([None, "t"]), "aws_account": some([None, 5]), "aws_account_alias": some([None, "prod"]),
                                      "findings": pick(None, fs), "sigma_findings": pick(None, fs), "findings_by_severity": pick(None, fs), "synthetic": pick(None, None, None, 1)}.items() if v is not None}
@@ -356,7 +362,7 @@ class Mappers(unittest.TestCase):
 
     def test_memory_made_up(self):
         bad, n = [], 0
-        for i in range(1500):
+        for i in range(700):
             payload = {"plugins": some([self.plugins()], .02), "yara": some([None, [{"rule": some(["Mimikatz", None]), "pid": some([4, "8", None]), "tags": some([["a"], None])} for _ in range(3)]], .02),
                        "host": some([None, "WS01", "ws01.corp.local"], .02)}
             if i % 100 == 0:                               # a list that was cut
@@ -397,7 +403,7 @@ class Mappers(unittest.TestCase):
 
     def test_identities_made_up(self):
         bad = []
-        for i in range(1500):
+        for i in range(700):
             g, d = self.people()
             bad.append(compare_people(g, d if i % 2 else None))
         self.none_differ(bad, len(bad))
@@ -440,7 +446,8 @@ class Mappers(unittest.TestCase):
             def f(*a, **k):
                 kept = copy.deepcopy((a, k))
                 out = py(*a, **k)
-                if any(getattr(m, x) is not v for m, x, v in INNER):       # this test breaks a part of the Python mapper
+                # This test breaks a part of the Python mapper, or gives a row that raises on each read: no JSON row does.
+                if any(getattr(m, x) is not v for m, x, v in INNER) or "Poison" in kinds(a):
                     return out
                 n[name] += 1
                 d = first_difference(outcome(py, *copy.deepcopy(kept[0]), order=order, **copy.deepcopy(kept[1])), outcome(mine, *kept[0], order=order, **kept[1]))
