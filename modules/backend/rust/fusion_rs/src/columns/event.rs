@@ -1,5 +1,6 @@
 //! A row as the rules see it: `sigma_event`, `rule_fields`, `_asa_fields`; who did it: `_aws_who`,
 //! `_event_who`, `_cloud_who`; and what a log is: `guess_type`, `recognized`.
+use super::text::is_mail;
 use super::{cloud_audit, cloudtrail, or_empty, Raised};
 use crate::pyre::I;
 use crate::value::{head, is_space, lower, strip, Item, Row, Str, Val};
@@ -295,11 +296,6 @@ pub fn cloud_who(n: &mut Row, ev: &Row) {
         users.dedup();
         n.set("users", Val::List(users.into_iter().map(Val::from).collect()));
     }
-}
-
-lazy_re!(UPN, r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b");
-fn is_mail(s: &str) -> bool {
-    s.contains('@') && UPN.is_full(s)
 }
 
 /// `_aws_who`: an IAM user, the person of an SSO session, a role, or root

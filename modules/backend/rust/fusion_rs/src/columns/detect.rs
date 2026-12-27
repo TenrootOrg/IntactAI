@@ -78,6 +78,8 @@ pub fn spread(len: usize, n: usize) -> Vec<usize> {
     (0..head).chain((head..len).step_by(step).take(n - head)).collect()
 }
 
+const KINDS: [Shape; 7] = [Shape::Ip, Shape::Time, Shape::User, Shape::Hash, Shape::Severity, Shape::Url, Shape::Domain];
+
 /// One column: its name's meaning, its sampled values.
 struct Col<'r> {
     name: Str,
@@ -86,12 +88,28 @@ struct Col<'r> {
     vals: Vec<&'r Val>,
     texts: Vec<Cow<'r, str>>,
     shapes: OnceLock<Vec<Shape>>,
-    fits: Vec<OnceLock<bool>>,
+    fits: [OnceLock<bool>; FIELDS.len()],
 }
 
 impl Col<'_> {
     fn shapes(&self) -> &[Shape] {
         self.shapes.get_or_init(|| self.texts.iter().map(|t| shape(t)).collect())
+    }
+    /// The place in KINDS of the shape that at least 80% of the values have
+    fn main_shape(&self) -> Option<usize> {
+        let need = 0.8 * self.texts.len() as f64;
+        let mut counts = [0usize; KINDS.len()];
+        for (i, t) in self.texts.iter().enumerate() {
+            if let Some(k) = KINDS.iter().position(|k| *k == shape(t)) {
+                counts[k] += 1;
+            }
+            // Most columns are plain text: stop as soon as no shape can get there.
+            let left = self.texts.len() - i - 1;
+            if counts.iter().all(|c| ((c + left) as f64) < need) {
+                return None;
+            }
+        }
+        counts.iter().position(|c| *c as f64 >= need)
     }
     fn count(&self, f: impl Fn(&str) -> bool) -> usize {
         self.texts.iter().filter(|t| f(t)).count()
@@ -176,8 +194,12 @@ impl Table {
         // The readers use one copy of a name, so rows of one shape mostly have the same addresses.
         let mut by_addr: FxHashMap<Box<[usize]>, u32> = FxHashMap::default();
         let mut by_name: FxHashMap<Vec<u32>, u32> = FxHashMap::default();
-        let mut addr: Vec<usize> = Vec::new();
+        let mut addr: Vec<usize> = Vec::new();             // of the row before
         for r in rows {
+            if r.len() == addr.len() && !t.of_row.is_empty() && r.0.iter().zip(&addr).all(|((k, _), a)| k.as_ptr() as usize == *a) {
+                t.of_row.extend_from_within(t.of_row.len() - 1..);
+                continue;
+            }
             addr.clear();
             addr.extend(r.0.iter().map(|(k, _)| k.as_ptr() as usize));
             if let Some(s) = by_addr.get(addr.as_slice()) {
@@ -246,10 +268,8 @@ pub fn detect_columns(rows: &[Row], sample: usize) -> Result<Mapping, Raised> {
         });
     }
     let cols: Vec<Col> = table.names.par_iter().zip(vals).with_min_len(8).map(|(k, vals)| {
-        let c = Col { name: k.clone(), norm: norm(k), leaf: norm(last_part(k)), texts: vals.iter().map(|v| v.to_text()).collect(), vals,
-                      shapes: OnceLock::new(), fits: (0..FIELDS.len()).map(|_| OnceLock::new()).collect() };
-        c.shapes();
-        c
+        Col { name: k.clone(), norm: norm(k), leaf: norm(last_part(k)), texts: vals.iter().map(|v| v.to_text()).collect(), vals,
+              shapes: OnceLock::new(), fits: Default::default() }
     }).collect();
 
     let mut by_field: Vec<Vec<(usize, usize, &str, usize)>> = vec![Vec::new(); FIELDS.len()];
@@ -295,16 +315,14 @@ pub fn detect_columns(rows: &[Row], sample: usize) -> Result<Mapping, Raised> {
             alt.push((*f, more));
         }
     }
-    const KINDS: [Shape; 7] = [Shape::Ip, Shape::Time, Shape::User, Shape::Hash, Shape::Severity, Shape::Url, Shape::Domain];
-    let mut by_shape: [Vec<usize>; 7] = Default::default();
-    for (i, c) in cols.iter().enumerate() {
+    let kinds: Vec<Option<usize>> = cols.par_iter().enumerate().with_min_len(4).map(|(i, c)| {
         // A translated / egress address is neither end of the connection.
-        if used.contains(&i) || &*c.name == "_line" || c.vals.is_empty() || TRANSLATED.is_match(&c.name) {
-            continue;
-        }
-        let shapes = c.shapes();
-        if let Some(k) = KINDS.iter().position(|k| shapes.iter().filter(|s| *s == k).count() as f64 >= 0.8 * shapes.len() as f64) {
-            by_shape[k].push(i);
+        if used.contains(&i) || &*c.name == "_line" || c.vals.is_empty() || TRANSLATED.is_match(&c.name) { None } else { c.main_shape() }
+    }).collect();
+    let mut by_shape: [Vec<usize>; KINDS.len()] = Default::default();
+    for (i, k) in kinds.iter().enumerate() {
+        if let Some(k) = k {
+            by_shape[*k].push(i);
         }
     }
     // "High" / "Medium" alone make no severity column (Sysmon's IntegrityLevel): the NAME must say so too.
