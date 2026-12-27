@@ -54,8 +54,6 @@ _MSSQL_LOGIN = re.compile(r"Login (failed|succeeded) for user '([^']*)'.*?(?:\[C
 _REDIS_LINE = re.compile(r"^(?:\d+:[XCSM] )?(?:\d\d [A-Z][a-z]{2}(?: \d{4})? [\d:.]+ )[.\-*#] (.*)$", re.S)
 _REDIS_MONITOR = re.compile(r'^\d{10}\.\d+ \[\d+ (\S+?)(?::\d+)?\] (".*")$', re.S)
 
-_SQL_START = re.compile(r"[\s(]*(?:select|insert|update|delete|create|alter|drop|grant|revoke|exec|execute|copy|load|set|truncate|backup|restore|show|call|declare|with|"
-                        r"use|begin|do|merge|flush|reconfigure|install|uninstall|rename|reassign|comment|lock|security|bulk|if|print|waitfor|kill|shutdown)\b", re.I)
 _COMMENT = re.compile(r"/\*(?!!).*?\*/", re.S)
 _RUN_COMMENT = re.compile(r"/\*!\d*|\*/")                          # MySQL runs what is inside /*! ... */
 _VALUE = re.compile(r"'(?:[^']|'')*'")
@@ -97,7 +95,7 @@ def _postgres(level, said, **k) -> dict:
     k["db_level"] = level
     m = _PG_SAID.match(said)
     if said.startswith("AUDIT: "):
-        parts = next(csv.reader([said[7:].replace("\n", " ")]), [])
+        parts = next(csv.reader([re.sub(r"[\r\n]", " ", said[7:20000])]), [])
         k["sql"] = parts[7] if len(parts) > 7 else ""
     elif level in ("statement", "query"):
         k["sql"] = said
@@ -214,10 +212,8 @@ def facts(row) -> dict:
     def g(*names):
         return next((full[n] for n in names if n in full), "")
     # The statement a cloud's audit log kept: Google (pgAudit, MySQL, SQL Server), SQL Server's own audit
-    p = next((n[:-9] for n in full if n.endswith("request.statement") or n.endswith("request.query") and n[:-5] + "queryid" in full), None)
+    p = next((n[:n.rfind("request.") + 8] for n in full if n.endswith("request.statement") or n.endswith("request.query") and n[:-5] + "queryid" in full), None)
     if p is not None:
-        p = p[:-1] if p.endswith(".") else p
-        p = p[:p.rfind("request") + 7] + "."
         kind = str(g(p + "type")).lower()
         db = "mysql" if "mysql" in kind or p + "queryid" in full else "sqlserver" if "sqlserver" in kind else "postgresql"
         return _done(db, db_user=g(p + "user", p + "serverprincipalname"), db_name=g(p + "database", p + "databasename"), db_client=g(p + "ip", p + "clientip"),

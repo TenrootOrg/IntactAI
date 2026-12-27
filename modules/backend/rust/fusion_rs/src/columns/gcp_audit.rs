@@ -1,7 +1,7 @@
 //! services/fusion/gcp_audit.py: Google Cloud, Kubernetes and Google Workspace audit rows, what happened
 //! under one set of names. Facts, never a verdict: levels live in the rules.
 use super::cloud_audit::{norm, objects};
-use crate::value::{lower, strip, Row, Str, Val};
+use crate::value::{head, lower, strip, Row, Str, Val};
 use crate::{lazy_re, pyre::I};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -48,6 +48,19 @@ lazy_re!(NODE_PATH, r"^(/|/(var/)?run/(docker|containerd|crio)(/[\w.-]+)?\.sock|
 lazy_re!(KEY_PATH, r"^/(etc|root|home|boot|var|var/lib|var/lib/(kubelet|docker|containerd)|etc/kubernetes)(/(pki|manifests|admin))?/?$");
 lazy_re!(DOWNLOAD, concat!(r"\b(curl|wget)\b.{0,400}?(\|\s*(sudo\s+)?(/(usr/)?bin/)?(ba|da|z|a)?sh\b|chmod\s+(\+x|[0-7]*7[0-7]*)\s)",
     r"|\bbase64\s+(-d|-D|--decode)\b.{0,200}?\|\s*(/(usr/)?bin/)?(ba|da|z|a)?sh\b"), I);
+// A key file of a cloud account in a pod: the program's own setting for it, or a secret with such a name.
+lazy_re!(KEY_FILE, r#""name": ?"(GOOGLE_APPLICATION_CREDENTIALS|AWS_SHARED_CREDENTIALS_FILE|AZURE_CLIENT_CERTIFICATE_PATH)", ?"value": ?""#);
+lazy_re!(KEY_SECRET, r#""secretName": ?"[^"]*((gcp|gcs|google|gsa|service-?account|sa)-?(key|cred|json)|(key|credentials?)-?json)"#, I);
+lazy_re!(LOOSE_IMAGE, r#""image": ?"((docker\.io|quay\.io|ghcr\.io|gcr\.io/google-samples|public\.ecr\.aws)/[^"@:]+|[^"@:/.]+(/[^"@:/]+)?)(:latest)?""#);
+// The annotations of the usual ingress controllers, as `norm` writes them. Traefik's and Kong's plug-ins count as a login.
+lazy_re!(LOGIN, r"(authtype|authurl|authsecret|authsignin|authtlssecret|authidpoidc|authidpcognito|router\.middlewares|konghq\.complugins)$");
+lazy_re!(LIMIT, r"(whitelistsourcerange|allowlistsourcerange|haproxy\.orgallowlist|haproxy\.orgwhitelist|inboundcidrs)$");
+lazy_re!(LOGIN_PROXY, r"oauth2?-?proxy|authelia|authentik|pomerium|forward-?auth");
+lazy_re!(ADMIN_TOOL, concat!(r"(?<![a-z])(airflow|argo|argocd|jenkins|grafana|prefect|dashboard|admin|kibana|prometheus|alertmanager|flower|jupyter(hub|lab)?|mlflow|",
+    r"adminer|pgadmin|phpmyadmin)(?![a-z])"));
+// The random end that a controller gives a pod's name (Kubernetes uses no vowels, 0, 1 or 3 in it).
+lazy_re!(POD_END, r"(-[0-9b-df-hj-np-tv-z]{8,10})?-[24-9b-df-hj-np-tv-z]{5}$|-\d{1,3}$");
+lazy_re!(IMAGE, r#"image:? "?([\w./:@-]+)"#);
 lazy_re!(PARAMETER, r"(?:^|\.)parameters\.(\w+)$");
 
 /// "" for a value that is not there, else str(v)
@@ -144,6 +157,15 @@ pub fn facts<'a>(keys: &[(Str, &'a Val)], cells: impl Iterator<Item = (&'a Str, 
             if has(p, "verb") {
                 return kubernetes_row(keys, p, cells);
             }
+        } else if let Some(p) = n.strip_suffix("requesturi") {
+            if has(p, "verb") && has(p, "user.username") {
+                return kubernetes_row(keys, p, cells);     // /metrics, /healthz: no object
+            }
+        } else if n.ends_with("involvedobject.kind") || n.ends_with("regarding.kind") {
+            let got = kube_event(keys, &n[..n.rfind(if n.contains("involvedobject") { "involvedobject" } else { "regarding" }).unwrap_or(0)]);
+            if !got.is_empty() {
+                return got;
+            }
         } else if &**n == "id.applicationname" {
             return workspace(&Part(keys.iter().map(|(k, v)| (Cow::Borrowed(&**k), *v)).collect()), &lower(&text(Some(v))), "");
         }
@@ -208,7 +230,7 @@ fn google<'a>(keys: &[(Str, &'a Val)], p: &str, cells: impl Iterator<Item = (&'a
     if service == "k8s.io" || low.starts_with("io.k8s.") {
         let own = |n: &str| keys.iter().find(|(x, _)| x.strip_prefix(top) == Some(n)).map(|(_, v)| *v);
         let op = text(truthy(own("operation.id")).or(truthy(own("insertid")))).into_owned();
-        gke(&mut out, &k, &method, &res, &who, ok, &code, cells, if op.is_empty() { "-" } else { &op });
+        gke(&mut out, &k, &method, &res, &who, ok, &code, cells, if op.is_empty() { "-" } else { &op }, &t("timestamp"));
     } else if matches!(service.as_str(), "admin.googleapis.com" | "login.googleapis.com") {
         add(&mut out, workspace(&k, &service, &method));
     } else {
@@ -354,8 +376,97 @@ fn compute(out: &mut Row, k: &Part, low: &str, service: &str, res: &str) {
 }
 
 /// `_gke`: one Kubernetes request of a cluster in Google's cloud, under the API server's own names
+/// `_kube_event`: what the cluster itself reports, not a request to its API
+fn kube_event(keys: &[(Str, &Val)], p: &str) -> Row {
+    let g = |l: &[&str]| l.iter().find_map(|n| keys.iter().find(|(k, _)| k.strip_prefix(p) == Some(*n))).map_or(String::new(), |(_, v)| text(Some(v)).into_owned());
+    let reason = g(&["reason"]);
+    if reason.is_empty() {
+        return Row::new();
+    }
+    let o = if keys.iter().any(|(k, _)| k.strip_prefix(p) == Some("involvedobject.kind")) { "involvedobject." } else { "regarding." };
+    let of = |n: &str| g(&[&format!("{o}{n}")]);
+    let (said, kind, ns, name) = (g(&["message", "note"]), of("kind"), of("namespace"), of("name"));
+    let object = [&ns, &kind, &name].into_iter().map(String::as_str).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("/");
+    let image = IMAGE.search(&said).and_then(|m| m.get(1)).unwrap_or("").to_string();
+    let mut out = Row::new();
+    for (n, v) in [("intact.cloud", "kubernetes".to_string()), ("intact.kube_event", reason), ("intact.kube_says", head(&super::db_log::small(&said), 2000).into()), ("intact.kube_kind", kind),
+                   ("intact.kube_namespace", ns), ("intact.kube_name", name), ("intact.kube_image", image), ("intact.object", object)] {
+        out.set(n, v.into());
+    }
+    full(out)
+}
+
+/// `session`: a shell, an attach or a port-forward: who in which workload, and which session
+pub fn session(n: &mut Row, ev: &Row) {
+    let t = |k: &str| text(ev.get(k)).into_owned();
+    let who = t("intact.actor");
+    if !matches!(t("objectRef.subresource").as_str(), "exec" | "attach" | "portforward") || who.is_empty() || t("objectRef.resource") != "pods" || t("intact.ok") == "false" {
+        return;
+    }
+    let name = POD_END.sub(&t("objectRef.name"), |_| String::new());
+    let place = [t("objectRef.namespace"), name].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("/");
+    n.set("opened", format!("{who} in {place}").into());
+    let id = t("auditID");
+    if !matches!(id.as_str(), "" | "-") {
+        n.set("session", id.into());
+    }
+    n.set_default("user", who.into());
+    let ips = t("sourceIPs");
+    let ip = strip(ips.split(',').next().unwrap_or(""));
+    if !ip.is_empty() {
+        n.set_default("src_ip", ip.into());
+    }
+}
+
+/// `_emptied`: the annotations that a patch sets to null: it removes them
+fn emptied<'a>(cells: impl Iterator<Item = (&'a Str, &'a Val)>, part: &str) -> Vec<String> {
+    cells.filter(|(_, v)| v.blank()).map(|(n, _)| norm(n)).filter(|n| (n.contains(part) || n.starts_with(part)) && n.contains(".annotations.")).collect()
+}
+
+/// `_ingress`: the doors of a web site of the cluster: a login and a list of addresses, set or taken away
+fn ingress(req: &Part, mut gone: Vec<String>, patch: Option<&Val>, verb: &str, name: &str, when: &str, created: &str) -> Val {
+    let notes: Vec<(&str, String)> = req.0.iter().filter(|(n, _)| n.contains(".annotations.")).map(|(n, v)| (&**n, lower(&text(Some(v))))).collect();
+    // A JSON patch is a list.
+    let steps: Vec<(String, String)> = match patch {
+        Some(Val::Str(_)) => items(patch).iter().map(|o| (norm(&text(o.get("path")).replace("~1", "/")), text(o.get("op")).into_owned())).collect(),
+        _ => Vec::new(),
+    };
+    gone.extend(steps.iter().filter(|(_, op)| op == "remove").map(|(n, _)| n.clone()));
+    let off = |n: &str, v: &str| LOGIN.is_match(n) && matches!(v, "none" | "false") || LIMIT.is_match(n) && v.contains("0.0.0.0/0");
+    let on = |re: &crate::pyre::Re| notes.iter().any(|(n, v)| !off(n, v) && re.is_match(n));
+    let login = on(&LOGIN) || steps.iter().any(|(n, op)| matches!(op.as_str(), "add" | "replace") && LOGIN.is_match(n));
+    let limit = on(&LIMIT);
+    let mut got: BTreeSet<String> = BTreeSet::new();
+    if matches!(verb, "patch" | "update" | "replace") {
+        gone.extend(notes.iter().filter(|(n, v)| off(n, v)).map(|(n, _)| n.to_string()));
+        if !login && gone.iter().any(|n| LOGIN.is_match(n)) {
+            got.insert("login-removed".into());
+        }
+        if !limit && gone.iter().any(|n| LIMIT.is_match(n)) {
+            got.insert("limit-removed".into());
+        }
+        // An update sends the whole object, a patch only what is new.
+        if verb == "patch" && login && (created.is_empty() || head(created, 10) != head(when, 10)) {
+            got.insert("login-added".into());
+        }
+    } else if verb == "create" && !login && !limit {
+        let mut words = lower(name);
+        for (_, v) in req.0.iter().filter(|(n, _)| n.starts_with("spec.") || n.starts_with("metadata.name")) {
+            words.push(' ');
+            words.push_str(&lower(&text(Some(v))));
+        }
+        let inside = notes.iter().any(|(n, v)| (n.ends_with("class") || n.ends_with("scheme")) && v.contains("internal"))
+            || lower(&text(req.get("spec.ingressclassname"))).contains("internal");
+        if !inside && ADMIN_TOOL.is_match(&words) && !LOGIN_PROXY.is_match(&words) {
+            got.insert("open-admin-tool".into());
+        }
+    }
+    list(got)
+}
+
 #[allow(clippy::too_many_arguments)]
-fn gke<'a>(out: &mut Row, k: &Part, method: &str, res: &str, who: &str, ok: &str, code: &str, cells: impl Iterator<Item = (&'a Str, &'a Val)>, op: &str) {
+fn gke<'a>(out: &mut Row, k: &Part, method: &str, res: &str, who: &str, ok: &str, code: &str, cells: impl Iterator<Item = (&'a Str, &'a Val)>, op: &str, when: &str) {
+    let cells: Vec<_> = cells.collect();
     let parts: Vec<&str> = res.split('/').collect();
     let (what, name, sub, ns, group, version): (&str, &str, String, &str, &str, &str);
     if parts.len() > 2 && VERSION.is_match(parts[1]) {
@@ -384,7 +495,7 @@ fn gke<'a>(out: &mut Row, k: &Part, method: &str, res: &str, who: &str, ok: &str
         out.set(n, v.into());
     }
     let own = out.len();
-    for (n, v) in cells.filter(|(n, _)| n.contains(".request")) {
+    for (n, v) in cells.iter().copied().filter(|(n, _)| n.contains(".request")) {
         if let Some(m) = REQUEST.search(n) {
             let n: Str = format!("requestObject.{}", m.get(1).unwrap_or("")).into();
             if !out.0[own..].iter().any(|(x, _)| *x == n) {
@@ -392,7 +503,12 @@ fn gke<'a>(out: &mut Row, k: &Part, method: &str, res: &str, who: &str, ok: &str
             }
         }
     }
-    request(out, &k.under("request."), verb, what, &sub, ns, name, who);
+    let req = k.under("request.");
+    if what == "ingresses" {
+        out.set("intact.ingress", ingress(&req, emptied(cells.iter().copied(), ".request."), k.get("request"), verb, &format!("{ns}/{name}"), when,
+                                          &k.text(&["response.metadata.creationtimestamp"])));
+    }
+    request(out, &req, verb, what, &sub, ns, name, who);
 }
 
 /// `_kubernetes_row`: an event of the API server's own audit log (audit.k8s.io)
@@ -401,10 +517,11 @@ fn kubernetes_row<'a>(keys: &[(Str, &'a Val)], p: &str, cells: impl Iterator<Ite
     let g = |n: &str| k.text(&[n]);
     let (who, verb, what, sub, ns, name) = (g("user.username"), g("verb"), g("objectref.resource"), g("objectref.subresource"), g("objectref.namespace"), g("objectref.name"));
     let kind = kind_of(&who);
+    let cells: Vec<_> = cells.collect();
     let mut out = Row::new();
     if !p.is_empty() {                                     // inside a cloud's own envelope (AKS: properties.log)
         let dots = p.matches('.').count();
-        for (n, v) in cells.filter(|(n, _)| norm(n).starts_with(p)) {
+        for (n, v) in cells.iter().copied().filter(|(n, _)| norm(n).starts_with(p)) {
             out.set(n.splitn(dots + 1, '.').last().unwrap_or(""), v.clone());
         }
     }
@@ -414,7 +531,12 @@ fn kubernetes_row<'a>(keys: &[(Str, &'a Val)], p: &str, cells: impl Iterator<Ite
         ("intact.routine", flag(kind == "platform")), ("intact.by_hand", flag(matches!(kind, "person" | "anonymous")))] {
         out.set(n, v);
     }
-    request(&mut out, &k.under("requestobject."), &verb, &what, &sub, &ns, &name, &who);
+    let req = k.under("requestobject.");
+    if what == "ingresses" {
+        out.set("intact.ingress", ingress(&req, emptied(cells.iter().copied(), "requestobject."), k.get("requestobject"), &verb, &format!("{ns}/{name}"),
+                                          &g("requestreceivedtimestamp"), &g("responseobject.metadata.creationtimestamp")));
+    }
+    request(&mut out, &req, &verb, &what, &sub, &ns, &name, &who);
     full(out)
 }
 
@@ -456,10 +578,19 @@ fn request(out: &mut Row, req: &Part, verb: &str, what: &str, sub: &str, ns: &st
                         if DOWNLOAD.is_match(v) {
                             add("download");
                         }
+                        if KEY_FILE.is_match(v) {
+                            add("key-file");
+                        }
+                        if LOOSE_IMAGE.is_match(v) {
+                            add("loose-image");
+                        }
                         caps.extend(CAPS.all(v).iter().filter_map(|m| m.get(1)).filter(|c| !strip(c).is_empty()));
                     },
                     "volumes" => if let Val::Str(v) = v {
                         paths.extend(HOST_PATH.all(v).iter().filter_map(|m| m.get(1)));
+                        if KEY_SECRET.is_match(v) {
+                            add("key-file");
+                        }
                     },
                     _ => {}
                 }
@@ -490,6 +621,7 @@ fn request(out: &mut Row, req: &Part, verb: &str, what: &str, sub: &str, ns: &st
                 let core = !matches!(r.get("apigroups"), Some(Val::List(l)) if !l.iter().any(|x| matches!(x.as_str(), Some("" | "*"))));
                 for (yes, x) in [(on(&["*"]) && core, "everything"), (on(&["pods/exec", "pods/attach", "pods/*"]) && can(&["create", "get", "*"]), "exec"),
                     (on(&["nodes/proxy", "nodes/*"]), "node-proxy"), (can(&["escalate", "bind", "impersonate"]), "more-rights"),
+                    (on(&["deployments", "statefulsets", "daemonsets"]) && can(&["patch", "update"]) && !can(&["create", "*"]), "change-workloads"),
                     (on(&["serviceaccounts/token"]) && can(&["create", "*"]), "tokens")] {
                     if yes {
                         add(x);

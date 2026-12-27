@@ -1,7 +1,7 @@
 //! A row as the rules see it: `sigma_event`, `rule_fields`, `_asa_fields`; who did it: `_aws_who`,
 //! `_event_who`, `_cloud_who`; and what a log is: `guess_type`, `recognized`.
 use super::text::is_mail;
-use super::{cloud_audit, cloudtrail, or_empty, Raised};
+use super::{cloud_audit, cloudtrail, db_log, or_empty, Raised};
 use crate::pyre::I;
 use crate::value::{head, is_space, lower, strip, Item, Row, Str, Val};
 use crate::{json, lazy_re, ts};
@@ -140,6 +140,9 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
         let Val::Str(s) = &t else { return Err(Raised) };
         let mut row = Row(vec![("_text".into(), t.clone()), ("text".into(), t.clone())]);
         asa_fields(s, &mut row);
+        for (k, v) in db_log::of_line(s, "").0 {
+            row.set(k, v);
+        }
         return Ok(Event::Whole(row));
     }
     let mut more = rule_fields(raw)?;
@@ -173,12 +176,15 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
         return Ok(Event::Whole(row));
     }
     // Azure / Entra / Microsoft 365: intact.* fields
-    let facts = if more.iter().any(|(k, _)| raw.has(k)) {
-        cloud_audit::facts(&with(raw, more.clone()))
+    // What a database server wrote; its audit entry in a cloud's log too
+    let (facts, db) = if more.iter().any(|(k, _)| raw.has(k)) {
+        let row = with(raw, more.clone());
+        (cloud_audit::facts(&row), db_log::facts(&row))
     } else {
-        cloud_audit::facts_of(|| raw.iter().chain(more.iter()))
+        let cells = || raw.iter().chain(more.iter());
+        (cloud_audit::facts_of(cells), db_log::facts_of(cells))
     };
-    for (k, v) in facts.0 {
+    for (k, v) in facts.0.into_iter().chain(db.0) {
         more.set(k, v);
     }
     Ok(Event::More(more))
@@ -433,11 +439,12 @@ pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
     if half(count(&|r| r.n.iter().any(|(k, _)| joins(k))), rows.len()) {
         return Ok(true);
     }
-    // A cloud audit log of what applications did names no user, host or address column.
+    // A cloud audit log of what applications did, or a database's log, names no user, host or address column.
     let top = &rows[..rows.len().min(50)];
     let mut n = 0;
     for r in top {
-        n += usize::from(sigma_event(&r.raw)?.has("intact.cloud"));
+        let ev = sigma_event(&r.raw)?;
+        n += usize::from(ev.has("intact.cloud") || ev.has("intact.db"));
     }
     Ok(half(n, top.len()))
 }

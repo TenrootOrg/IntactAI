@@ -336,6 +336,9 @@ class Reading(unittest.TestCase):
             "@type": "type.googleapis.com/google.cloud.sql.audit.v1.PgAuditEntry", "auditClass": "READ", "command": "SELECT", "statement": "SELECT * FROM  pg_shadow", "user": "bob", "database": "shop"}}}
         got = X.sigma_event(X._flat(row))
         self.assertEqual((got["intact.cloud"], got["intact.db"], got["intact.db_user"], got["intact.sql"]), ("gcp", "postgresql", "bob", "select * from pg_shadow"))
+        row["protoPayload"]["request"] = {"@type": "type.googleapis.com/google.cloud.sql.audit.v1.MysqlAuditEntry", "query": "DROP DATABASE shop", "queryId": "1", "user": "bob", "ip": OUTSIDE}
+        got = X.sigma_event(X._flat(row))
+        self.assertEqual([got.get("intact." + k) for k in ("db", "db_user", "db_client", "sql")], ["mysql", "bob", OUTSIDE, "drop database shop"])
         got = db_log.of_line(f'2026-01-01 18:00:21.083 UTC [1]: [1-1] db=shop,user=bob,host={OUTSIDE} LOG:  AUDIT: SESSION,1,1,ROLE,CREATE ROLE,,,"create role ""x"" superuser, login",<not logged>')
         self.assertEqual(got["intact.sql"], 'create role "x" superuser, login')
 
@@ -376,6 +379,14 @@ class SignIns(Rules):
         rows, st = X._read_piece("c", "r", "\n".join(lines) + "\n", lambda *a, **k: None, use_model=False)
         self.assertEqual(st["format"], "postgresql-log")
         self.assertTrue(any(r["n"].get("rule") == "Brute force" and r["n"]["src_ip"] == OUTSIDE for r in rows))
+
+    def test_a_syslog_file_too(self):
+        lines = [f'Jan  1 18:00:{i:02d} db1 postgres[{70 + i}]: [3-1] user=postgres,db=shop,app=[unknown],client={OUTSIDE} FATAL:  password authentication failed for user "postgres"' for i in range(12)]
+        lines.append(f"Jan  1 18:01:00 db1 postgres[99]: [3-1] user=postgres,db=shop,app=psql,client={OUTSIDE} LOG:  statement: COPY t FROM PROGRAM 'id'")
+        rows, _ = X._read_piece("c", "r", "\n".join(lines) + "\n", lambda *a, **k: None, use_model=False)
+        rules = {r["n"].get("rule") for r in rows}
+        self.assertIn("PostgreSQL Ran a Command of the Operating System", rules)
+        self.assertTrue(any(r["n"].get("rule") == "Brute force" and r["n"]["src_ip"] == OUTSIDE for r in rows), rules)
 
     def test_errors_are_no_failed_sign_ins(self):
         rows = many(30, lambda i: error(f'invalid input syntax for "auth_user" password {i % 2}', at=i, host=OUTSIDE))

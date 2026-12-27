@@ -19,6 +19,8 @@ pub trait Rows: Sync {
     fn verdict(&self, n: &mut Row, text: &Val);
     /// `_cloud_who`, for a row whose intact.cloud is "entra" or "azure"
     fn cloud_who(&self, n: &mut Row, ev: &Row);
+    /// `db_log.joins` and `gcp_audit.session`, for a row with an intact.db or an objectRef.subresource
+    fn who_else(&self, _n: &mut Row, _ev: &Row) {}
 }
 
 pub type Log<'l> = &'l dyn Fn(&str, &str);
@@ -110,6 +112,9 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
             };
             if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure")) {
                 rows.cloud_who(n, &row);
+            }
+            if row.has("intact.db") || row.has("objectRef.subresource") {
+                rows.who_else(n, &row);
             }
             let ev = Event::new(&row);
             let p = profiles(&ev);

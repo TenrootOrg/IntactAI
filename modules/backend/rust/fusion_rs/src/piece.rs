@@ -69,6 +69,12 @@ impl pass::Rows for Columns<'_> {
     fn cloud_who(&self, n: &mut Row, ev: &Row) {
         columns::cloud_who(n, ev);
     }
+    fn who_else(&self, n: &mut Row, ev: &Row) {
+        if ev.has("intact.db") {
+            columns::db_log::joins(n, ev);
+        }
+        columns::gcp_audit::session(n, ev);
+    }
 }
 
 /// first_ts and last_ts

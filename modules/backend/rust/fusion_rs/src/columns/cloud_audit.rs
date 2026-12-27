@@ -78,11 +78,16 @@ fn name(k: &Str) -> Arc<Name> {
         let norm = norm(k);
         let act = matches!(norm.rsplit('.').next().unwrap_or(""), "operation" | "operationname" | "operationnamevalue" | "activitydisplayname" | "requesturi"
             | "resourcedisplayname");
-        let google = matches!(norm.rsplit('.').next(), Some("methodname" | "verb"));
+        let google = matches!(norm.rsplit('.').next(), Some("methodname" | "verb" | "reason"));
         let n = Arc::new(Name { tail: tail(&norm).0, norm: norm.into(), act, google });
         m.insert(k.clone(), n.clone());
         n
     })
+}
+
+/// `norm`, kept for the next row
+pub(super) fn norm_of(k: &Str) -> Str {
+    name(k).norm.clone()
 }
 
 /// re.sub(r"\W", "", s)
@@ -152,7 +157,7 @@ fn tail(s: &str) -> (u64, u64) {
 }
 
 impl<'a> Fields<'a> {
-    fn new(cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Self {
+    pub(super) fn new(cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Self {
         let mut f = Fields { keys: Vec::new(), tails: Vec::new() };
         for (k, v) in cells.filter(|(_, v)| !v.blank()) {
             let n = name(k);

@@ -473,6 +473,9 @@ layouts:
   - id: postgresql-log
     reason: "PostgreSQL server log (own server, AWS RDS, Azure): any log_line_prefix that starts with the time"
     line: '^(?P<text>(?P<timestamp>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)? ([A-Z]{3,5}|[+-]\d\d(:?\d\d)?))[: \[-].{0,600}?(LOG|ERROR|FATAL|PANIC|WARNING|NOTICE|INFO|DETAIL|HINT|STATEMENT|CONTEXT|QUERY|DEBUG[1-5]?):  .*)$'
+  - id: postgresql-syslog
+    reason: "PostgreSQL through syslog: the commas of its prefix are no columns"
+    line: '^(<\d+>)?(?P<syslog_header>[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)) (?P<host>\S+) (?P<text>postgres(ql)?(\[\d+\])?: .{0,600}?(LOG|ERROR|FATAL|PANIC|WARNING|NOTICE|INFO|DETAIL|HINT|STATEMENT|CONTEXT|QUERY|DEBUG[1-5]?):  .*)$'
   - id: postgresql-csv
     reason: "PostgreSQL csvlog (no header), documented field order"
     line: '^(?P<csv>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [A-Z+-][\w:]*,("[^"]*")?,("[^"]*")?,\d*,("[^"]*")?,[0-9a-f]+\.[0-9a-f]+,\d+,.*)$'

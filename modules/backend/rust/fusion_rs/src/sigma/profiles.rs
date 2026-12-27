@@ -175,6 +175,20 @@ pub fn profiles(ev: &Event) -> Profiles {
             _ => {}
         }
     }
+    if ev.exact(n!("intact.kube_event")).is_some_and(|v| v.truthy()) {
+        add!(out, "kubernetes", -, "events");              // what a cluster reports, not a request to its API
+    }
+    if let Some(db) = ev.exact(n!("intact.db")).filter(|v| v.truthy()) {   // a database server's log (db_log.rs)
+        match db.as_str() {
+            Some("postgresql") => add!(out, "database", -, "postgresql"),
+            Some("mysql") => add!(out, "database", -, "mysql"),
+            Some("sqlserver") => add!(out, "database", -, "sqlserver"),
+            Some("mongodb") => add!(out, "database", -, "mongodb"),
+            Some("redis") => add!(out, "database", -, "redis"),
+            _ => {}
+        }
+        add!(out, "sql", "application", -);
+    }
     if has!(ev, "riskEventType") {
         add!(out, "azure", -, "riskdetection");
     }
@@ -209,7 +223,7 @@ pub fn profiles(ev: &Event) -> Profiles {
     if has!(ev, "EventType") && has!(ev, "InitiatorIP") && has!(ev, "DeviceUUID", "ConnectionID") {
         add!(out, "cisco", -, "secure_firewall");
     }
-    if has!(ev, "verb") && has!(ev, "objectRef.resource") {
+    if has!(ev, "verb") && (has!(ev, "objectRef.resource") || has!(ev, "requestURI") && has!(ev, "user.username")) {
         add!(out, "kubernetes", -, "audit");
         add!(out, "kubernetes", "application", "audit");
     }
