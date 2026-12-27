@@ -958,3 +958,39 @@ correlation:
 falsepositives:
 - A test environment that is taken down
 level: medium
+---
+title: Kubernetes Workload, Setting or Public Address Changed by a Person
+id: 3b3b0f9d-b1a1-5213-b26a-db9b3a8d3dd3
+status: experimental
+description: 'Somebody changed the cluster by hand, not with the pipeline. Compare the change with what the pipeline deploys: a changed login setting of an ingress opens or closes it for everybody.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1578
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb:
+    - patch
+    - update
+    - replace
+    objectRef.resource:
+    - deployments
+    - statefulsets
+    - daemonsets
+    - cronjobs
+    - configmaps
+    - ingresses
+    - services
+    - networkpolicies
+    intact.ok: 'true'
+    intact.actor_kind: person
+  part:
+    objectRef.subresource|re: '.+'
+  condition: selection and not part
+falsepositives:
+- An administrator at work, or a pipeline that runs under a person's account
+level: low
