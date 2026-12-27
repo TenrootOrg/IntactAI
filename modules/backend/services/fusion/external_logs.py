@@ -18,6 +18,7 @@ fusion mapper reads one shape and evidence drill-down shows the original.
 from __future__ import annotations
 
 import csv
+import functools
 import gzip
 import io
 import contextlib
@@ -1193,6 +1194,7 @@ def read(text) -> tuple[str, list, list]:
 
 
 # -- what each column is ------------------------------------------------------------
+@functools.lru_cache(100_000, typed=True)
 def _norm_name(k) -> str:
     k = re.sub(r"\s*[\[(][^\])]*[\])]\s*$", "", str(k))        # "TimeGenerated [UTC]"
     return re.sub(r"[^a-z0-9]", "", k.lower())
@@ -2283,6 +2285,9 @@ def _event_table(rows):
     return rows
 
 
+_JSON_OBJECT = re.compile(r'\{\s*["}]')
+
+
 def rule_fields(raw, depth=0) -> dict:
     """Fields the rules name that live inside a value: the keys of a JSON object kept as
     text (Duo's description -> description.require_lock, as Splunk's spath reads it) and
@@ -2293,6 +2298,8 @@ def rule_fields(raw, depth=0) -> dict:
     more = {}
     for k, v in raw.items():
         if not isinstance(v, str) or len(v) > 20000 or v[:1] not in "{[" or v[-1:] not in "}]":
+            continue
+        if v[:1] == "{" and not _JSON_OBJECT.match(v):     # {4F2A...}: an ID, not JSON (a fifth of the time)
             continue
         try:
             o = json.loads(v)
@@ -2321,11 +2328,12 @@ def _cloud_who(n, ev):
         n["users"] = sorted({*(n.get("users") or []), what})
 
 
-def sigma_pass(out, log=None) -> dict:
+def sigma_pass(out, log=None, events=None) -> dict:
     """Run the community Sigma rules (SigmaHQ, /opt/sigma-rules) over every row --
     the structured row as the product wrote it, a free-text line as text. A hit
     raises the row to a detection; the product's own title is kept when it has
-    one. Returns {"rules", "rows_hit", "titles"}.
+    one. Returns {"rules", "rows_hit", "titles"}. `events` gets each row as the rules
+    saw it, for correlation_pass: to prepare them twice took a third of the time.
     ponytail: one Python pass, ~700 rows/s with 3,300 rules; an index or a
     compiled engine (RSigma) if attachments ever get far past 100 MB."""
     from . import sigma_eval
@@ -2344,11 +2352,17 @@ def sigma_pass(out, log=None) -> dict:
             _verdict(r["n"], native_hits({"text": raw["text"]}, ncache))
     for i, r in enumerate(out):
         raw = r.get("raw") or {}
+        if i and i % 50000 == 0:
+            log(f"Sigma: {i:,} of {len(out):,} row(s) checked", "info")
         try:
             ev = sigma_event(raw)
             if ev.get("intact.cloud") in ("entra", "azure"):
                 _cloud_who(r["n"], ev)
+            ev = sigma_eval.Event(ev)
+            if events is not None:
+                events[id(r)] = ev
             hits = sigma_eval.evaluate(ev, loaded["rules"], cache)
+            ev._texts = ev._ltexts = None                  # as large as the row itself, and all rows are kept
         except Exception:                                  # noqa: BLE001 -- one row, never the file
             continue
         if not hits:
@@ -2371,15 +2385,13 @@ def sigma_pass(out, log=None) -> dict:
             n["mitre"] = sorted({m for h in hits for m in h["mitre"]} | set(n.get("mitre") or []))
         for h in hits:
             titles[h["title"]] = titles.get(h["title"], 0) + 1
-        if (i + 1) % 50000 == 0:
-            log(f"Sigma: {i + 1:,} of {len(out):,} row(s) checked", "info")
     top = sorted(titles.items(), key=lambda x: -x[1])[:5]
     log(f"Sigma: {len(loaded['rules']):,} rule(s) over {len(out):,} row(s) in {time.time() - t0:.0f}s — "
         f"{hit_rows:,} row(s) matched" + (": " + "; ".join(f"{t} ×{c}" for t, c in top) if top else ""), "info")
     return {"rules": len(loaded["rules"]), "rows_hit": hit_rows, "titles": titles}
 
 
-def correlation_pass(out, log=None) -> list:
+def correlation_pass(out, log=None, events=None) -> list:
     """Sigma correlation rules -- a count over a time window ("10 failed sign-ins for
     one account in 10 minutes", "one source against 5 accounts") -- over every row.
     One detection row per hit, to append; its members stay as they are. Runs before
@@ -2394,7 +2406,7 @@ def correlation_pass(out, log=None) -> list:
     items = []
     for r in out:
         d = keys.to_utc_dt(r["n"].get("ts")) if r["n"].get("ts") else None
-        items.append((d.timestamp() if d else None, sigma_event(r.get("raw") or {})))
+        items.append((d.timestamp() if d else None, (events or {}).get(id(r)) or sigma_event(r.get("raw") or {})))
     iso = lambda t: datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
     found = []
     for h in sigma_eval.correlate(items, corrs):
@@ -2891,6 +2903,7 @@ def _batches(case_id, run_id, path, name, work, log):
 def _file_batches(case_id, run_id, path, name, work, log, helper):
     from services.workflow_service import is_cancelled
     from . import file_readers as fr
+    from .part_workers import side_by_side
     from .storage_check import text_of
     machines, inside, not_read, kinds = _Machines(), 0, [], {}
     first, files = True, {}
@@ -2919,10 +2932,10 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
         say = log if alone else (lambda msg, level="info": None)
         ids = fr.hashes(part.path) if part.path and not (alone and part.kind == "log") else {}
 
-        def read(batch, key=None, use_model=False):
+        def read(batch, key=None, use_model=False, done=None):
             cols = sets.setdefault(key, {})
-            out, s = _read_piece(case_id, run_id, batch, say, use_model=use_model, known=cols, quiet=part.quiet or key in fr.QUIET_SETS,
-                                 where=known, about=f"{part.name} {key or ''}")
+            out, s = done or _read_piece(case_id, run_id, batch, say, use_model=use_model, known=cols,
+                                         quiet=part.quiet or key in fr.QUIET_SETS, where=known, about=f"{part.name} {key or ''}")
             if part.kind == "script":                      # found, not seen running
                 for r in out:
                     if r["n"].get("severity") in ("high", "critical"):
@@ -2959,15 +2972,18 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
                 of = -(-text_size // PIECE_CHARS)
                 if of > 1:
                     log(f"{part.name}: {text_size / 1e6:,.0f} MB of text. Intact reads it in about {of:,} parts", "info")
-                for text in (pieces if part.kind == "log" else fr.readable)(part.path):
-                    no += 1
-                    # The model reads the start of a file only: one description, not one per piece.
-                    out, s = read(text, use_model=alone and no == 1 and fr.for_model(part.name, text))
-                    rows, alerts = rows + s["rows"], alerts + s["alerts"]
-                    file.update(rows=rows, alerts=alerts)
-                    yield out, s
-                    if of > 1:
-                        log(f"{part.name.rpartition('/')[2]}: part {no:,} of about {max(no, of):,}, {rows:,} row(s), {alerts:,} alert(s)", "info")
+                texts = side_by_side((pieces if part.kind == "log" else fr.readable)(part.path), sets.setdefault(None, {}), say,
+                                     of, quiet=part.quiet, where=known, about=f"{part.name} ")
+                with contextlib.closing(texts):            # Stop ends its workers at once
+                    for text, done in texts:
+                        no += 1
+                        # The model reads the start of a file only: one description, not one per piece.
+                        out, s = read(text, use_model=alone and no == 1 and fr.for_model(part.name, text), done=done)
+                        rows, alerts = rows + s["rows"], alerts + s["alerts"]
+                        file.update(rows=rows, alerts=alerts)
+                        yield out, s
+                        if of > 1:
+                            log(f"{part.name.rpartition('/')[2]}: part {no:,} of about {max(no, of):,}, {rows:,} row(s), {alerts:,} alert(s)", "info")
             if part.sets is not None and alone and not rows:
                 raise fr.Damaged("no records were found in it")
         except Exception as e:                             # noqa: BLE001 -- one file, not the whole archive
@@ -3030,10 +3046,9 @@ def _add_summary(total, s):
         total[k] = pick(filter(None, (total.get(k), s.get(k))), default=None)
 
 
-def _same_columns(rows, mapping, known) -> dict:
+def _same_columns(have, mapping, known) -> dict:
     """A later piece's column mapping: what the pieces before it settled, for every
-    column it still has, then what only this piece shows."""
-    have = {c for r in _spread(rows, 300) for c in r}
+    column it still has (`have`), then what only this piece shows."""
     out = {f: c for f, c in mapping.items() if f != "_alt"}
     out.update({f: c for f, c in known.items() if f != "_alt" and c in have})
     alt = {f: list(dict.fromkeys([*(known.get("_alt") or {}).get(f, []), *(mapping.get("_alt") or {}).get(f, [])]))
@@ -3128,7 +3143,9 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
     mapping = detect_columns(rows) if rows else {}
     known = {} if known is None else known
     if rows:
-        mapping = known["mapping"] = _same_columns(rows, mapping, known["mapping"]) if known.get("mapping") else mapping
+        have, own = {c for r in _spread(rows, 300) for c in r}, mapping
+        mapping = known["mapping"] = _same_columns(have, own, known["mapping"]) if known.get("mapping") else own
+        known["part"] = have, own, dict(mapping)           # part_workers: do other columns before it change this part?
     summary = {"format": fmt or "text", "mapping": {f: c for f, c in mapping.items() if f != "_alt"}}
     stats: dict = {}
     if fmt == "Windows event log" and rows and "Computer" in rows[0]:
@@ -3211,9 +3228,10 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
                        row_errors=stats.get("row_errors", 0))
         return out, summary
     _stopped_by_shutdown(out)
-    summary["sigma"] = {k: v for k, v in sigma_pass(out, log).items() if k != "titles"}
+    events: dict = {}
+    summary["sigma"] = {k: v for k, v in sigma_pass(out, log, events).items() if k != "titles"}
     try:
-        corr = correlation_pass(out, log)
+        corr = correlation_pass(out, log, events)
     except Exception as e:                                 # noqa: BLE001 -- the rows are kept either way
         corr = []
         log(f"Sigma correlations failed: {e}", "warning")

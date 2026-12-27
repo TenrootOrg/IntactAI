@@ -261,22 +261,26 @@ def _serve():
                 f"the file is damaged or not complete ({type(e).__name__})")
 
 
+def python_of(module) -> list:
+    """The command of a process that runs `module`._serve(), at low priority."""
+    # Only the files it needs: importing `services` itself opens the backend's database.
+    start = ("import sys, types\nfor n, d in (('services', '/..'), ('services.fusion', ''), ('services.aws', '/../aws')):\n"
+             "    m = sys.modules[n] = types.ModuleType(n); m.__path__ = [sys.argv[1] + d]\n"
+             f"from services.fusion import {module}\n{module}._serve()")
+    return ["nice", "-n", "10", sys.executable, "-c", start, os.path.dirname(os.path.abspath(__file__))]
+
+
 class Helper:
     """The backend's side. It starts with the first file, and again after a file that stopped it."""
     p = None
 
     def rows(self, what, path, name):
         if not self.p:
-            here = os.path.dirname(os.path.abspath(__file__))
-            # Only this package's readers: importing `services` itself opens the backend's database.
-            start = ("import sys, types\nfor n, d in (('services', sys.argv[1] + '/..'), ('services.fusion', sys.argv[1])):\n"
-                     "    m = sys.modules[n] = types.ModuleType(n); m.__path__ = [d]\n"
-                     "from services.fusion import file_readers\nfile_readers._serve()")
             try:
                 velo = _velo_bin()
             except Unreadable:
                 velo = ""
-            self.p = subprocess.Popen(["nice", "-n", "10", sys.executable, "-c", start, here], stdin=subprocess.PIPE, start_new_session=True,
+            self.p = subprocess.Popen(python_of("file_readers"), stdin=subprocess.PIPE, start_new_session=True,
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                                       env={**os.environ, "INTACT_VELO_BIN": velo})
         n, size, done = 0, 0, False

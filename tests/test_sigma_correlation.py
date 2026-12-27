@@ -180,7 +180,7 @@ class IngestPass(unittest.TestCase):
         with open(self.X.__file__) as fh:
             src = fh.read()
         body = src[src.index("summary[\"sigma\"] = {k: v for k, v in sigma_pass("):]
-        self.assertLess(body.index("correlation_pass(out, log)"), body.index("behaviour.run(out,"))
+        self.assertLess(body.index("correlation_pass(out, log, events)"), body.index("behaviour.run(out,"))
 
 
 if __name__ == "__main__":

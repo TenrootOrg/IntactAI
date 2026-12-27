@@ -20,6 +20,7 @@ guessed at.
 from __future__ import annotations
 
 import base64
+import functools
 import ipaddress
 import os
 import re
@@ -118,6 +119,30 @@ class Unsupported(Exception):
     pass
 
 
+def _variants(mods, s) -> tuple:
+    """(the texts a value stands for, is upper and lower case kept apart)."""
+    variants = _windash(s) if "windash" in mods else [s]
+    if any(m in mods for m in ("wide", "utf16le", "utf16be", "utf16", "base64", "base64offset")):
+        raw = []
+        for x in variants:
+            b = _unescape(x).encode()
+            if "wide" in mods or "utf16le" in mods:
+                b = _unescape(x).encode("utf-16-le")
+            elif "utf16be" in mods:
+                b = _unescape(x).encode("utf-16-be")
+            elif "utf16" in mods:
+                b = _unescape(x).encode("utf-16")
+            if "base64offset" in mods:
+                raw.extend(_b64offset(b))
+            elif "base64" in mods:
+                raw.append(base64.b64encode(b).decode())
+            else:
+                raw.append(b.decode("latin-1"))
+        variants = [re.sub(r"([*?\\])", r"\\\1", x) for x in raw]
+        return variants, True                              # an encoding is exact
+    return variants, "cased" in mods
+
+
 def _matcher(mods, value):
     """(callable(field_value) -> bool) for one value under a modifier chain."""
     cased = "cased" in mods
@@ -156,25 +181,7 @@ def _matcher(mods, value):
         flags |= re.S if "s" in mods else 0
         rx = re.compile(s, flags)
         return lambda v, rx=rx: v is not None and rx.search(str(v)) is not None
-    variants = _windash(s) if "windash" in mods else [s]
-    if any(m in mods for m in ("wide", "utf16le", "utf16be", "utf16", "base64", "base64offset")):
-        raw = []
-        for x in variants:
-            b = _unescape(x).encode()
-            if "wide" in mods or "utf16le" in mods:
-                b = _unescape(x).encode("utf-16-le")
-            elif "utf16be" in mods:
-                b = _unescape(x).encode("utf-16-be")
-            elif "utf16" in mods:
-                b = _unescape(x).encode("utf-16")
-            if "base64offset" in mods:
-                raw.extend(_b64offset(b))
-            elif "base64" in mods:
-                raw.append(base64.b64encode(b).decode())
-            else:
-                raw.append(b.decode("latin-1"))
-        variants = [re.sub(r"([*?\\])", r"\\\1", x) for x in raw]
-        cased = True                                       # an encoding is exact
+    variants, cased = _variants(mods, s)
     pre = "contains" in mods or "endswith" in mods
     post = "contains" in mods or "startswith" in mods
     tests = []
@@ -290,7 +297,13 @@ def _search(body):
         return lambda ev, parts=parts: all(p(ev) for p in parts)
     if isinstance(body, dict):
         conds = [_field_cond(k, v) for k, v in body.items()]
-        return lambda ev, conds=conds: all(c(ev) for c in conds)
+
+        def every(ev, conds=conds):
+            for c in conds:
+                if not c(ev):
+                    return False
+            return True
+        return every
     if isinstance(body, list) and body and all(isinstance(x, dict) for x in body):
         maps = [_search(x) for x in body]
         return lambda ev, maps=maps: any(m(ev) for m in maps)
@@ -302,8 +315,15 @@ def _search(body):
         wild = [(_longest_piece(str(k)), _wild(str(k)).search) for k in kws if _has_wild(str(k))]
 
         def kw(ev, lits=lits, wild=wild):
-            for t in ev.texts_lower():
-                if any(k in t for k in lits) or any(p in t and rx(t) for p, rx in wild):
+            # Every value in one text, a NUL between them: one look per keyword, not one per
+            # keyword and column (a web log spent 39% of its time here).
+            texts = ev.texts_lower()
+            whole = "\0".join(texts)
+            for k in lits:
+                if k in whole and ("\0" not in k and k or any(k in t for t in texts)):
+                    return True
+            for p, rx in wild:
+                if p in whole and any(p in t and rx(t) for t in texts):
                     return True
             return False
         return kw
@@ -314,8 +334,65 @@ def _search(body):
 _TOK = re.compile(r"\s*(\(|\)|[A-Za-z0-9_*]+)")
 
 
-def _condition(text, names):
-    """Parse a condition string over the rule's search names -> callable(results)."""
+# -- what a rule cannot match without -------------------------------------------------
+# A clause: [(field, text, whole, wild)] -- when the rule matches, at least one of these
+# fields holds that text (is that text, when `whole`), lower case. None: nothing certain.
+# Field None is the whole row (keywords). _Index reads them to skip a rule without a try.
+_NO_TEXT = {"re", "cidr", "gt", "gte", "lt", "lte", "exists", "fieldref"}
+
+
+def _best(clauses):
+    """Of clauses that must ALL hold, the one that says most: its shortest text is longest."""
+    return max((c for c in clauses if c), key=lambda c: (min(len(t) for _, t, _, _ in c), -len(c)), default=None)
+
+
+def _either(clauses):
+    """One clause for alternatives; None as soon as one of them says nothing."""
+    clauses = list(clauses)
+    return [x for c in clauses for x in c] if clauses and all(clauses) else None
+
+
+def _field_clause(spec, values):
+    field, *mods = str(spec).split("|")
+    mods = [m.lower() for m in mods]
+    if _NO_TEXT & set(mods):
+        return None
+    out = []
+    for v in values if isinstance(values, list) else [values]:
+        if v is None:
+            out.append(None)
+            continue
+        if isinstance(v, bool):
+            v = "true" if v else "false"
+        whole = not {"contains", "startswith", "endswith"} & set(mods)
+        texts = [(field, _longest_piece(x), False, True) if _has_wild(x) else (field, _unescape(x).lower(), whole, False)
+                 for x in _variants(mods, str(v))[0]]
+        out.append(texts if all(t for _, t, _, _ in texts) else None)
+    return (_best if "all" in mods else _either)(out)
+
+
+def _search_clause(body):
+    if isinstance(body, dict):
+        if len(body) == 1 and str(next(iter(body))).startswith("|"):       # '|all': every keyword
+            kws = next(iter(body.values()))
+            return _best([_search_clause(k) for k in (kws if isinstance(kws, list) else [kws])])
+        return _best([_field_clause(k, v) for k, v in body.items()])
+    if isinstance(body, list) and body and all(isinstance(x, dict) for x in body):
+        return _either(_search_clause(x) for x in body)
+    kws = [str(k) for k in (body if isinstance(body, list) else [body])]
+    texts = [(None, _longest_piece(k), False, True) if _has_wild(k) else (None, _unescape(k).lower(), False, False) for k in kws]
+    return texts if texts and all(t and "\0" not in t for _, t, _, _ in texts) else None
+
+
+def _tree(fn, clause=None):
+    fn.clause = clause
+    return fn
+
+
+def _condition(text, names, clauses=None):
+    """Parse a condition string over the rule's search names -> callable(results), with the
+    `clause` (above) it cannot be true without."""
+    clauses = clauses or {}
     if "|" in text:
         raise Unsupported("aggregation")
     toks = _TOK.findall(text)
@@ -350,26 +427,26 @@ def _condition(text, names):
         if t == "not":
             take()
             inner = atom()
-            return lambda r, inner=inner: not inner(r)
+            return _tree(lambda r, inner=inner: not inner(r))
         if t in ("1", "any", "all") and pos[0] + 2 < len(toks) + 1 and len(toks) > pos[0] + 2 \
                 and toks[pos[0] + 1].lower() == "of":
             q = take().lower()
             take()
             members = group(take())
             if q == "all":
-                return lambda r, m=members: all(r[x] for x in m)
-            return lambda r, m=members: any(r[x] for x in m)
+                return _tree(lambda r, m=members: all(r[x] for x in m), _best(clauses.get(x) for x in members))
+            return _tree(lambda r, m=members: any(r[x] for x in m), _either(clauses.get(x) for x in members))
         name = take()
         if name not in names:
             raise Unsupported(f"unknown search {name}")
-        return lambda r, name=name: r[name]
+        return _tree(lambda r, name=name: r[name], clauses.get(name))
 
     def conj():
         node = atom()
         while peek() == "and":
             take()
             rhs = atom()
-            node = (lambda r, a=node, b=rhs: a(r) and b(r))
+            node = _tree(lambda r, a=node, b=rhs: a(r) and b(r), _best([node.clause, rhs.clause]))
         return node
 
     def expr():
@@ -377,7 +454,7 @@ def _condition(text, names):
         while peek() == "or":
             take()
             rhs = conj()
-            node = (lambda r, a=node, b=rhs: a(r) or b(r))
+            node = _tree(lambda r, a=node, b=rhs: a(r) or b(r), _either([node.clause, rhs.clause]))
         return node
     node = expr()
     if pos[0] != len(toks):
@@ -417,24 +494,6 @@ def _required_names(det, conds):
     return None
 
 
-def _reads(body) -> set | None:
-    """The fields a named search looks at, or None when it reads the whole row (keywords)."""
-    if isinstance(body, dict):
-        out = set()
-        for spec, vals in body.items():
-            field, *mods = str(spec).split("|")
-            if not field:
-                return None
-            out.add(field)
-            if "fieldref" in [m.lower() for m in mods]:
-                out |= {str(v) for v in (vals if isinstance(vals, list) else [vals])}
-        return out
-    if isinstance(body, list) and body and all(isinstance(x, dict) for x in body):
-        parts = [_reads(x) for x in body]
-        return None if None in parts else set().union(*parts)
-    return None
-
-
 def compile_rule(doc):
     """A parsed rule YAML -> compiled rule dict, or raise Unsupported."""
     det = doc.get("detection") or {}
@@ -443,8 +502,8 @@ def compile_rule(doc):
         raise Unsupported("no condition")
     conds = cond if isinstance(cond, list) else [cond]
     searches = {k: _search(v) for k, v in det.items() if k not in ("condition", "timeframe")}
-    trees = [_condition(str(c), searches) for c in conds]
-    reads = [_reads(v) for k, v in det.items() if k not in ("condition", "timeframe")]
+    clauses = {k: _search_clause(v) for k, v in det.items() if k in searches}
+    trees = [_condition(str(c), searches, clauses) for c in conds]
     ls = doc.get("logsource") or {}
     tags = [str(t) for t in doc.get("tags") or []]
     return {"id": str(doc.get("id") or doc.get("title")), "title": str(doc.get("title") or "Sigma rule"),
@@ -456,7 +515,7 @@ def compile_rule(doc):
             "mitre": sorted({t.split(".", 1)[1].upper() for t in tags if re.match(r"attack\.t\d{4}", t)}),
             "searches": searches, "trees": trees,
             "names": _required_names(det, conds),
-            "reads": None if None in reads else frozenset().union(*reads),
+            "clause": _either(t.clause for t in trees),
             # False: a low signal normal systems also raise -- context only, never
             # counted toward a "burst of suspicious activity" (behaviour.py).
             "burst": doc.get("x-intact-burst") is not False}
@@ -601,16 +660,6 @@ def compile_correlation(doc, refs) -> dict:
             "burst": doc.get("x-intact-burst") is not False}
 
 
-def _base_match(rule, ev, profs) -> bool:
-    if not _applies(rule, profs):
-        return False
-    try:
-        res = _Lazy(rule["searches"], ev)
-        return any(t(res) for t in rule["trees"])
-    except Exception:                                      # noqa: BLE001 -- one odd value
-        return False
-
-
 def correlate(items, correlations=None, max_members=50) -> list:
     """items: (epoch_seconds, row) pairs. One hit per correlation and group: its
     densest window, if that window meets the condition. A hit is {"rule", "group",
@@ -620,21 +669,19 @@ def correlate(items, correlations=None, max_members=50) -> list:
     correlations = load()["correlations"] if correlations is None else correlations
     if not correlations:
         return []
-    events = []
+    rules = [(k, b) for k, c in enumerate(correlations) for b in c["bases"]]
+    events, cache = [[] for _ in correlations], {}
     for i, (t, row) in enumerate(items):
         if t is None:
             continue
-        ev = Event(row)
-        profs = profiles(ev)
-        if profs:
-            events.append((t, i, ev, profs))
-    events.sort(key=lambda e: e[0])
+        ev = row if isinstance(row, Event) else Event(row)
+        index = _index_for(rules, ev, cache)
+        for k in {k for k, _ in _matching(index.candidates(ev), ev)} if index else ():
+            events[k].append((t, i, ev))
     hits = []
-    for c in correlations:
+    for c, mine in zip(correlations, events):
         groups: dict = {}
-        for t, i, ev, profs in events:
-            if not any(_base_match(b, ev, profs) for b in c["bases"]):
-                continue
+        for t, i, ev in sorted(mine, key=lambda e: e[0]):
             key = tuple(str(ev.get(f) if ev.get(f) is not None else "") for f in c["group_by"])
             val = None
             if c["field"]:
@@ -760,10 +807,22 @@ ALIASES = {
 }
 
 
+@functools.lru_cache(100_000, typed=True)
+def _key(name) -> str:
+    # Defender writes "Threat Name", the rules say ThreatName: spaces never count.
+    return str(name).lower().replace(" ", "")
+
+
+@functools.lru_cache(100_000)
+def _tails(key) -> tuple:
+    parts = key.split(".")
+    return tuple(".".join(parts[i:]) for i in range(1, len(parts)))
+
+
 class Event:
     """A row with Sigma's field lookup: exact name, case-insensitive name, dotted
     suffix ("Image" finds "Event.EventData.Image"), then the taxonomy aliases."""
-    __slots__ = ("row", "_low", "_last", "_texts", "_ltexts", "_ef", "_got")
+    __slots__ = ("row", "_low", "_last", "_texts", "_ltexts", "_ef", "_got", "_profs")
 
     def __init__(self, row):
         self.row = row
@@ -773,6 +832,7 @@ class Event:
         self._ltexts = None
         self._ef = False                    # edr(): not worked out yet
         self._got = {}
+        self._profs = None
 
     def _index(self):
         self._low, self._last = {}, {}
@@ -789,16 +849,14 @@ class Event:
                 seen += 1
                 if seen > 4000:
                     break
-                # Defender writes "Threat Name", the rules say ThreatName: spaces never count.
-                lk = pre + str(k).lower().replace(" ", "")
+                lk = pre + _key(k)
                 if isinstance(v, dict) and depth < 6:
                     todo.append((lk + ".", v, depth + 1))
                     if pre:
                         continue                  # a nested object is reached by its fields
                 self._low.setdefault(lk, v)
-                parts = lk.split(".")
-                for i in range(1, len(parts)):
-                    self._last.setdefault(".".join(parts[i:]), v)
+                for tail in _tails(lk):
+                    self._last.setdefault(tail, v)
 
     def get(self, field):
         # Hundreds of rules ask for the same few fields: each is looked up once per row
@@ -814,7 +872,7 @@ class Event:
     def _find(self, field):
         if self._low is None:
             self._index()
-        f = str(field).lower().replace(" ", "")
+        f = _key(field)
         if f in ("eventsource", "eventname", "status") and "workload" in self._low and "operation" in self._low:
             # An O365 Management Activity record, under SigmaHQ's names for its M365 rules:
             # eventSource = Workload; eventName = the alert's Name (Security & Compliance) or
@@ -893,7 +951,7 @@ class Event:
         if self._low is None:
             self._index()
         for n in names:
-            k = str(n).lower().replace(" ", "")
+            k = _key(n)
             v = self._low.get(k, self._last.get(k))
             if v not in (None, ""):
                 return v
@@ -988,7 +1046,7 @@ def _has(ev, *names):
     for n in names:
         if n in ev.row and ev.row[n] not in (None, ""):
             return True
-        f = str(n).lower().replace(" ", "")
+        f = _key(n)
         v = ev._low.get(f, ev._last.get(f))
         if v not in (None, ""):
             return True
@@ -1303,32 +1361,68 @@ def _edr_family(ev) -> bool:
 def evaluate(row, rules=None, _cache=None) -> list:
     """The rules (level >= medium) that match one row, best first."""
     rules = load()["rules"] if rules is None else rules
-    ev = Event(row)
-    # Worked out for each row: a memory per set of columns gave a macOS row the answer of a
-    # Linux one with the same columns, so its rules did not run (it saves 0.08 ms a row).
-    profs = profiles(ev)
-    if not profs:
-        return []
-    key = tuple(sorted(map(str, profs)))
-    cache = _cache if _cache is not None else {}
-    todo = cache.get(key)
-    if todo is None:
-        mine = list(enumerate(r for r in rules if _applies(r, profs)))
-        by_field = [x for x in mine if x[1].get("reads") is not None]
-        todo = cache[key] = (by_field, [x for x in mine if x[1].get("reads") is None],
-                             sorted(set().union({"eventName"}, *(r["reads"] for _, r in by_field))), {})
-    by_field, by_text, fields, seen = todo
-    # Rules that read fields give the same answer for the same values, and a log repeats
-    # itself: an audit log ran 340 rules on each of 4,440 lines, at 130 lines a second.
-    sig = tuple(v if type(v) in (str, int, type(None)) else (type(v), repr(v)) for v in map(ev.get, fields))
-    hits = seen.get(sig)
-    if hits is None:
-        if len(seen) >= 50_000:
-            seen.clear()
-        hits = seen[sig] = _matching(by_field, ev)
-    if by_text:
-        hits = sorted(hits + _matching(by_text, ev), key=lambda x: x[0])
+    ev = row if isinstance(row, Event) else Event(row)
+    index = _index_for(enumerate(rules), ev, _cache if _cache is not None else {})
+    hits = _matching(index.candidates(ev), ev) if index else []
     return [r for _, r in sorted(hits, key=lambda x: -LEVELS.get(x[1]["level"], 0))]
+
+
+class _Index:
+    """Some rules, and which of them can match a row at all, without a try of each. A rule
+    waits under the text it cannot match without ("\\\\whoami.exe" in Image): rules that need
+    the same text share one look, and a value's rules are remembered, since a log repeats
+    its values. A process event tried more than 1,000 rules in full; now a few."""
+    KEPT, LONG = 5000, 500                                 # values remembered per field; longer texts rarely repeat
+
+    def __init__(self, rules):
+        self.always, self.fields = [], {}
+        for x in rules:
+            if not x[1].get("clause"):
+                self.always.append(x)
+            for field, text, whole, wild in x[1].get("clause") or ():
+                wholes, parts, wilds, _ = self.fields.setdefault(field, ({}, {}, [], {}))
+                (wholes if whole else parts).setdefault(text, []).append(x)
+                if wild:
+                    wilds.append(x)
+
+    def candidates(self, ev) -> list:
+        out = {id(x): x for x in self.always}
+        for field, (wholes, parts, wilds, seen) in self.fields.items():
+            v = "\0".join(ev.texts_lower()) if field is None else ev.get(field)
+            for one in v if isinstance(v, list) else (v,):
+                if one is None:
+                    continue
+                t = str(one).lower()
+                got = seen.get(t)
+                if got is None:
+                    got = list(wholes.get(t, ()))
+                    for text, rules in parts.items():
+                        if text in t:
+                            got += rules
+                    # A wildcard's regex knows letters lower() does not (a long s is an s).
+                    if not t.isascii():
+                        got += wilds
+                    if len(t) <= self.LONG:
+                        if len(seen) >= self.KEPT:
+                            seen.clear()
+                        seen[t] = got
+                for x in got:
+                    out[id(x)] = x
+        return sorted(out.values(), key=lambda x: x[0])
+
+
+def _index_for(rules, ev, cache):
+    """The _Index of the rules for this kind of row, None when the row is of no known kind.
+    The kind is worked out for each row: a memory per set of columns gave a macOS row the
+    answer of a Linux one with the same columns, so its rules did not run."""
+    if ev._profs is None:
+        ev._profs = profiles(ev)
+    if not ev._profs:
+        return None
+    key = tuple(sorted(map(str, ev._profs)))
+    if key not in cache:
+        cache[key] = _Index([x for x in rules if _applies(x[1], ev._profs)])
+    return cache[key]
 
 
 def _matching(rules, ev) -> list:
@@ -1340,8 +1434,10 @@ def _matching(rules, ev) -> list:
             continue                                # it requires another eventName (_required_names)
         try:
             res = _Lazy(r["searches"], ev)          # a search runs only if the condition asks
-            if any(t(res) for t in r["trees"]):
-                hits.append((i, r))
+            for t in r["trees"]:
+                if t(res):
+                    hits.append((i, r))
+                    break
         except Exception:                                  # noqa: BLE001 -- one odd value, not the file
             continue
     return hits

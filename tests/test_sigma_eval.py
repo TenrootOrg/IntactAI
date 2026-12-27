@@ -31,6 +31,52 @@ def hit(r, row):
     return any(t(res) for t in r["trees"])
 
 
+class RuleIndex(unittest.TestCase):
+    """_Index skips rules without a try of each: it may never skip one that matches."""
+
+    def hits(self, detection, *rows):
+        r = rule(detection)
+        return [bool(S._Index([(0, r)]).candidates(S.Event(row))) for row in rows], [hit(r, row) for row in rows], r
+
+    def test_a_rule_waits_under_the_text_it_cannot_match_without(self):
+        may, does, r = self.hits({"a": {"Image|endswith": "\\\\whoami.exe"}, "f": {"User": "x"}, "condition": "a and not f"},
+                                 {"Image": "C:\\W\\WHOAMI.exe"}, {"Image": "C:\\W\\cmd.exe"}, {"other": "1"})
+        self.assertEqual(([True, False, False], [True, False, False]), (may, does))
+        self.assertTrue(r["clause"])
+
+    def test_what_is_not_certain_is_always_tried(self):
+        for d in ({"a": {"Image": None}, "condition": "a"}, {"a": {"x": "1"}, "condition": "not a"},
+                  {"a": {"x|re": "a.c"}, "condition": "a"}, {"a": {"x|gt": 5}, "condition": "a"},
+                  {"a": {"x": "1"}, "b": {"y|exists": False}, "condition": "a or b"}):
+            self.assertIsNone(rule(d)["clause"], d)
+
+    def test_lists_numbers_wildcards_and_keywords(self):
+        for d, row in (({"a": {"EventID": [1, 4688]}, "condition": "a"}, {"EventID": 4688}),
+                       ({"a": {"x|contains|all": ["ab", "cde"]}, "condition": "a"}, {"x": "CDE AB"}),
+                       ({"a": {"x": "a*long?end"}, "condition": "a"}, {"x": "A1longXend"}),
+                       ({"a": {"x": "yes"}, "condition": "a"}, {"x": ["no", "YES"]}),
+                       ({"a": {"x": True}, "condition": "a"}, {"x": True}),
+                       ({"a": {"x|windash|contains": " -enc "}, "condition": "a"}, {"x": "p /enc q"}),
+                       ({"a": {"x|base64offset|contains": "http"}, "condition": "a"}, {"x": "..aHR0c.."}),
+                       ({"k": ["mimikatz", "two words"], "condition": "k"}, {"m": "has Two Words in it"}),
+                       ({"s1": {"x": "1"}, "s2": {"y": "2"}, "condition": "1 of s*"}, {"y": "2"})):
+            may, does, r = self.hits(d, row)
+            self.assertEqual(([True], [True]), (may, does), d)
+            self.assertTrue(r["clause"], d)
+
+    @unittest.skipUnless(S.load()["rules"], "no rules here")
+    def test_no_installed_rule_is_skipped_on_a_row_made_to_match_it(self):
+        made = 0
+        for r in S.load()["rules"][::3]:
+            row = {}
+            for field, text, _whole, _wild in r["clause"] or ():
+                row.setdefault(field or "_text", text)
+            if row and hit(r, row):
+                made += 1
+                self.assertTrue(S._Index([(0, r)]).candidates(S.Event(row)), r["title"])
+        self.assertGreater(made, 20)
+
+
 class Language(unittest.TestCase):
 
     def test_values_and_wildcards(self):

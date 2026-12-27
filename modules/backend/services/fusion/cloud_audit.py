@@ -51,6 +51,7 @@ _PIM = {"ms-pim", "azure ad pim"}
 
 
 @functools.lru_cache(maxsize=20000)
+@functools.lru_cache(100_000, typed=True)
 def _norm(key):
     """(name, last part): lower case, no "_", spaces or "-"; the az command line's
     {value, localizedValue} pairs are read as their value."""
