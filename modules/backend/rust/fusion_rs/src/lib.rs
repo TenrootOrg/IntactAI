@@ -3,6 +3,12 @@
 pub mod anomaly;
 pub mod behaviour;
 pub mod columns;
+pub mod map_agentic;
+pub mod map_other;
+pub mod corr_a;
+pub mod corr_b;
+pub mod corr_c;
+pub mod rules_find;
 pub mod details;
 pub mod fieldspec;
 pub mod injection;
@@ -43,5 +49,11 @@ fn fusion_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     injection::register(m)?;
     rules_process::register(m)?;
     behaviour::register(m)?;
+    map_agentic::register(m)?;
+    map_other::register(m)?;
+    corr_a::register(m)?;
+    corr_b::register(m)?;
+    corr_c::register(m)?;
+    rules_find::register(m)?;
     model_py::register(m)
 }
