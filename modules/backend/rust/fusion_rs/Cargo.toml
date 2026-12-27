@@ -20,6 +20,8 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 base64 = "0.22"
 serde_yaml_ng = "0.10"
 unicode-general-category = "1"
+indexmap = "2"              # a dict that keeps its order; serde_yaml_ng brings it anyway
+sha1 = "0.10"               # ids are cut SHA-1 sums, one or more for each row
 
 [features]
 default = ["module"]

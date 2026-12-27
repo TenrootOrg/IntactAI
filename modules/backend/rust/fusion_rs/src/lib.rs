@@ -1,13 +1,19 @@
 //! Case Analysis in Rust, behind the Python functions of services/fusion: the same names, the
 //! same results. tests/test_fusion_rs*.py compare the two.
+pub mod anomaly;
 pub mod behaviour;
 pub mod columns;
 pub mod json;
 pub mod keys;
+#[cfg(feature = "module")]
+pub mod model_py;
 pub mod parse;
 pub mod pyre;
 #[cfg(feature = "module")]
 pub mod py;
+pub mod resolve;
+pub mod schema;
+pub mod severity;
 pub mod sigma;
 pub mod ts;
 pub mod value;
@@ -22,5 +28,6 @@ fn fusion_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     parse::register(m)?;
     columns::register(m)?;
     sigma::register(m)?;
-    behaviour::register(m)
+    behaviour::register(m)?;
+    model_py::register(m)
 }
