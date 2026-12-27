@@ -222,7 +222,7 @@ without you.
 1. **After a server upgrade** the tab shows "Server X — N clients behind". The client packages
    for the new version are rebuilt automatically within about 10 minutes. The switch for this
    is *Rebuild automatically after a server upgrade*, which is on by default. You can also press
-   **Prepare packages**. Each package (the Windows MSI, the Linux binary) has this server's
+   **Prepare packages**. Each package (the Windows MSI, the Linux .deb and .rpm) has this server's
    client config inside it. That config is read back and must point at this server's address
    and CA, or the package is not used.
 2. **Refresh client info** if versions show as unknown. Every client then reports its version.
@@ -242,14 +242,21 @@ The rules it follows:
 * A backend restart does not lose an upgrade in progress.
 * **Windows** runs the MSI as a major upgrade, and the client ID is kept. There is no automatic
   rollback, so the pilot is the safety net.
-* **Linux** works with the Downloads-page install (the binary plus the systemd unit
-  `velociraptor_client`) and with .deb/.rpm installs. The new binary is run first, and nothing
-  changes if it cannot run on that host. The old binary is kept as `<path>.bak` and is put back
-  automatically if the service does not come up.
+* **Linux** uses Velociraptor's own artifacts: `Admin.Client.Upgrade.Debian` installs a .deb and
+  `Admin.Client.Upgrade.RedHat` a .rpm, made on this server. The first upgrade of a client from
+  the Downloads page (one binary plus the systemd unit `velociraptor_client`) changes it to the
+  package, and the client ID is kept. The old file `/usr/local/bin/velociraptor` stays and is not
+  used. There is no automatic rollback here either.
+  Start the agent as the service before the upgrade: the package starts the service, so an
+  agent that runs in a terminal would run twice.
+  An agent from a 0.7.x **.rpm** stays on its version, because that package has another name and
+  `rpm` refuses the new one. Remove it by hand (`rpm -e velociraptor-client`), then install the
+  new agent from the Downloads page.
 * These are **not upgraded from here** and must be upgraded by hand:
   * Windows older than 10 / Server 2016, which cannot run the current build (Go 1.21+) and
     keep the legacy agent;
-  * Linux whose glibc is too old or that is musl-only;
+  * Linux without systemd, for example CentOS 6, and processors other than amd64;
+  * Linux that is not based on Debian or Red Hat, for example SUSE or Alpine;
   * macOS, because Velociraptor has no upgrade artifact for it.
 
 ## Why this runs on the host

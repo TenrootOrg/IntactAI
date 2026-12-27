@@ -20,7 +20,8 @@ from services import velociraptor_clients as vc  # noqa: E402
 from services import workflow_service as ws  # noqa: E402
 
 TARGETS = [{"client_id": "C.1", "hostname": "A", "os": "windows", "from": "0.77.1", "org": "root"},
-           {"client_id": "C.2", "hostname": "B", "os": "linux", "from": "0.77.1", "org": "OFM5G",
+           {"client_id": "C.2", "hostname": "B", "os": "linux", "package": "debian", "from": "0.77.1",
+            "org": "OFM5G",
             "org_name": "intact-test"}]
 
 
@@ -64,31 +65,48 @@ class ResumeMakesNoDuplicateHunts(unittest.TestCase):
     def test_a_restart_after_one_hunt_creates_only_the_missing_one(self):
         made, _, _, saved, _, _ = _run(hunts={"windows": "H.root"})
         self.assertEqual(["OFM5G"], made)
-        self.assertEqual({"windows": "H.root", "OFM5G:linux": "H.OFM5G"}, saved[-1])
+        self.assertEqual({"windows": "H.root", "OFM5G:debian": "H.OFM5G"}, saved[-1])
 
     def test_all_hunts_present_creates_none(self):
-        made, _, _, _, _, _ = _run(hunts={"windows": "H.root", "OFM5G:linux": "H.OFM5G"})
+        made, _, _, _, _, _ = _run(hunts={"windows": "H.root", "OFM5G:debian": "H.OFM5G"})
         self.assertEqual([], made)
 
     def test_each_hunt_is_saved_as_soon_as_it_exists(self):
-        _, _, _, saved, _, _ = _run(fail_hunt="Linux")
+        _, _, _, saved, _, _ = _run(fail_hunt="Debian")
         self.assertIn({"windows": "H.root"}, saved)
 
 
 class FailedRunCleansUp(unittest.TestCase):
     def test_an_exception_stops_its_hunts_and_withdraws_them_from_offline_clients(self):
-        _, stopped, calls, _, logs, status = _run(fail_hunt="Linux")
+        _, stopped, calls, _, logs, status = _run(fail_hunt="Debian")
         self.assertEqual([("root", "H.root")], stopped)
         self.assertTrue(any(o == "root" and "cancel_flow" in v and "F.root.H" in v and "'C.1'" in v for o, v in calls))
         self.assertEqual("failed", status[-1])
         self.assertTrue(any("velociraptor went away" in m for m in logs))
 
 
+class DeletedOrg(unittest.TestCase):
+    def test_an_earlier_hunt_without_clients_to_withdraw_is_not_asked_for(self):
+        asked = []
+        with mock.patch.object(vc, "_query", side_effect=lambda v, timeout=120: asked.append(velo_org.current() or "root") or []):
+            vc._cancel_waiting({"windows": "H.W", "OGONE:debian": "H.G"}, ["C.1"], {t["client_id"]: t for t in TARGETS})
+        self.assertEqual({"root"}, set(asked))
+
+
+class RunOfAnEarlierVersion(unittest.TestCase):
+    def test_a_run_without_its_hunt_says_what_to_do(self):
+        with mock.patch.dict(TARGETS[1]):
+            del TARGETS[1]["package"]
+            made, _, _, _, logs, status = _run(fail_hunt="none")
+        self.assertEqual((made, status[-1]), ([], "failed"))
+        self.assertTrue(any("start the upgrade again" in m for m in logs), logs)
+
+
 class NoClientIsLabelled(unittest.TestCase):
     def test_each_hunt_gets_its_own_clients_and_nobody_a_label(self):
         calls = []
         with mock.patch.object(vc, "_query", side_effect=lambda v, timeout=120: calls.append((velo_org.current() or "root", v)) or []):
-            vc._add_to_hunts({"windows": "H.W", "OFM5G:linux": "H.L"}, ["C.1", "C.2"], {t["client_id"]: t for t in TARGETS})
+            vc._add_to_hunts({"windows": "H.W", "OFM5G:debian": "H.L"}, ["C.1", "C.2"], {t["client_id"]: t for t in TARGETS})
         self.assertEqual([("root", True), ("OFM5G", True)],
                          [(o, f"'{c}'" in v and h in v) for (o, v), c, h in zip(calls, ("C.1", "C.2"), ("H.W", "H.L"))])
         self.assertFalse(any("label(" in v for _, v in calls + _run()[2]))
@@ -98,7 +116,7 @@ class NoClientIsLabelled(unittest.TestCase):
         w = vc.WATCH["rest"]["seconds"]
         run = {"run_id": "r", "details": {
             "stage": "rest", "package_version": "0.77.3", "label": "intact-upgrade-0.77.3-rest", "targets": TARGETS,
-            "hunts": {"windows": "H.W", "OFM5G:linux": "H.L"}, "pending": ["C.1", "C.2"],
+            "hunts": {"windows": "H.W", "OFM5G:debian": "H.L"}, "pending": ["C.1", "C.2"],
             "watch_until": time.time() - age_days * 86400 + w}}
         clients = [{"client_id": "C.1", "org": "root", "online": False, "version": "0.77.1",
                     "labels": ["032", "intact-upgrade-0.77.3-rest", "intact-upgrade-notes"]},

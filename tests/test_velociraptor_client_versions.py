@@ -15,6 +15,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
+from services import velociraptor_clients as vc  # noqa: E402
 from services.velociraptor_clients import (  # noqa: E402
     check_embedded_config, classify, filter_clients, msi_config_text, outcomes, sort_clients, spread_seconds,
     summarize, upgrade_status, upgrade_targets, version_key)
@@ -127,6 +128,9 @@ class Safety(unittest.TestCase):
             {"client_id": "C.old", "hostname": "WS-OLD", "os": "windows", "release": W11, "version": "0.77.1", "last_seen_at": NOW},
             {"client_id": "C.off", "hostname": "WS-OFF", "os": "windows", "release": W11, "version": "0.77.1", "last_seen_at": NOW - 9999},
             {"client_id": "C.lin", "hostname": "LNX", "os": "linux", "release": "debian 12", "version": "0.77.1", "last_seen_at": NOW},
+            {"client_id": "C.c7", "hostname": "C6", "os": "linux", "release": "centos6.10", "version": "0.77.1", "last_seen_at": NOW},
+            {"client_id": "C.arm", "hostname": "ARM", "os": "linux", "release": "ubuntu24.04", "machine": "arm64", "version": "0.77.1", "last_seen_at": NOW},
+            {"client_id": "C.alp", "hostname": "ALP", "os": "linux", "release": "alpine3.19", "version": "0.77.1", "last_seen_at": NOW},
             # a RISX fleet: the old 0.7.x agent on a modern Windows MUST be upgradable
             {"client_id": "C.risx", "hostname": "RISX-WS", "os": "windows", "release": "Microsoft Windows 10 Enterprise 22H2", "version": "0.7.1", "last_seen_at": NOW},
             {"client_id": "C.cur", "hostname": "WS-CUR", "os": "windows", "release": W11, "version": "0.77.2", "last_seen_at": NOW},
@@ -143,7 +147,7 @@ class Safety(unittest.TestCase):
         self.assertTrue(t[0]["online"])
         t, _ = upgrade_targets(status, "rest")
         self.assertEqual(sorted(c["client_id"] for c in t), ["C.lin", "C.off", "C.old", "C.risx"])
-        t, refused = upgrade_targets(status, "pilot", ["C.cur", "C.new", "C.unk", "C.mac", "C.w2k8", "C.w7",
+        t, refused = upgrade_targets(status, "pilot", ["C.cur", "C.new", "C.unk", "C.mac", "C.w2k8", "C.w7", "C.c7", "C.alp", "C.arm",
                                                        "C.norel", "C.off", "C.x"])
         self.assertEqual(t, [])
         text = " ".join(refused)
@@ -151,8 +155,39 @@ class Safety(unittest.TestCase):
                     "ALDC02: no version reported", "MAC: darwin",
                     "W2K8: Microsoft Windows Server 2008 R2 Standard cannot run",
                     "W7: Microsoft Windows 7 Professional cannot run", "NOREL: Windows release unknown",
+                    "C6: centos6.10 has no systemd", "ARM: its processor is arm64", "ALP: alpine3.19 is not based on",
                     "WS-OFF: offline", "C.x: not a known client"):
             self.assertIn(why, text)
+
+
+class LinuxPackages(unittest.TestCase):
+    def test_each_distribution_gets_its_own_package(self):
+        for release, want in (("ubuntu24.04", "debian"), ("ubuntu18.04", "debian"), ("ubuntu14.04", "old_linux"),
+                              ("debian12.4", "debian"), ("debian 7", "old_linux"), ("linuxmint21", "debian"),
+                              ("rocky9.9", "redhat"), ("almalinux9.3", "redhat"), ("centos7.9.2009", "redhat"),
+                              ("redhat6.10", "old_linux"), ("amazon2", "redhat"), ("amazon2023", "redhat"),
+                              ("amazon2018.03", "old_linux"), ("fedora41", "redhat"),
+                              ("opensuse-leap15.5", "other_linux"), ("arch", "other_linux"),
+                              ("debiantrixie/sid", "unknown_release"), ("", "unknown_release"), (None, "unknown_release")):
+            kind, key, why = vc.linux_package(release)
+            self.assertEqual(kind or key, want, release)
+            self.assertEqual(bool(why), kind is None)
+
+    def test_the_config_is_read_back_from_both_package_formats(self):
+        import gzip
+        import io
+        import tarfile
+        cfg = b"version:\n  name: velociraptor\nClient:\n  nonce: abc=\n"
+        tar = io.BytesIO()
+        with tarfile.open(fileobj=tar, mode="w:gz") as t:
+            info = tarfile.TarInfo("etc/velociraptor/client.config.yaml")
+            info.size = len(cfg)
+            t.addfile(info, io.BytesIO(cfg))
+        deb = b"!<arch>\n" + gzip.compress(b"control") + tar.getvalue()
+        rpm = b"\xed\xab\xee\xdb" + gzip.compress(b"070701/etc/velociraptor/client.config.yaml\0\0" + cfg + b"\0\0\0070701")
+        for blob in (deb, rpm):
+            self.assertEqual(vc.package_config_text(blob), cfg.decode())
+        self.assertEqual(vc.package_config_text(b"!<arch>\n" + gzip.compress(b"no config")), "")
 
 
 class Outcomes(unittest.TestCase):
@@ -176,21 +211,37 @@ class Outcomes(unittest.TestCase):
         res = [{"ClientId": "C.ok", "ReturnCode": 1603}, {"ClientId": "C.ok", "ReturnCode": 0}]
         self.assertEqual(outcomes(flows, res, "windows", now=self.NOW), {})
 
-    def test_linux_fail_line_and_rollback(self):
-        flows = [self.flow("C.fail", "FINISHED", 10), self.flow("C.rb", "FINISHED", 600),
-                 self.flow("C.fresh", "FINISHED", 30)]
-        res = [{"ClientId": "C.fail", "ReturnCode": 4, "Stdout": "FAIL: the new binary does not run on this host: GLIBC_2.28 not found\n"},
-               {"ClientId": "C.rb", "ReturnCode": 0, "Stdout": "OK: replaced"},
-               {"ClientId": "C.fresh", "ReturnCode": 0, "Stdout": "OK: replaced"}]
-        out = outcomes(flows, res, "linux", now=self.NOW)
-        self.assertEqual(out["C.fail"], "FAIL: the new binary does not run on this host: GLIBC_2.28 not found")
-        self.assertIn("old binary was put back", out["C.rb"])
-        self.assertNotIn("C.fresh", out)                       # restarting: give it time
+    def test_linux_package_errors_and_a_client_that_does_not_come_back(self):
+        flows = [self.flow("C.fail", "IN_PROGRESS", 60), self.flow("C.dead", "IN_PROGRESS", 600),
+                 self.flow("C.fresh", "IN_PROGRESS", 30), self.flow("C.silent", "IN_PROGRESS", 600)]
+        res = [{"ClientId": "C.fail", "ReturnCode": 1, "Stderr": "package architecture (amd64) does not match system (arm64)\n"},
+               {"ClientId": "C.dead"}, {"ClientId": "C.dead", "ReturnCode": 0}, {"ClientId": "C.dead", "ReturnCode": -1},
+               {"ClientId": "C.fresh", "ReturnCode": 0}]
+        for kind in ("debian", "redhat"):
+            out = outcomes(flows, res, kind, now=self.NOW)
+            self.assertEqual(out["C.fail"], "the upgrade returned 1: package architecture (amd64) does not match system (arm64)")
+            self.assertIn("did not start", out["C.dead"])
+            self.assertEqual(sorted(out), ["C.dead", "C.fail"])     # no result yet or at all: the version decides
+
+    def test_linux_without_any_result_fails_only_after_the_random_delay(self):
+        # seen live: rpm refused the package and the restart cut off its answer
+        def one(age, timeout, start=True):
+            flow = self.flow("C.x", "RUNNING", age)
+            flow["Flow"].update(start_time=(self.NOW - age) * 1e6 if start else 0, request={"timeout": timeout})
+            return outcomes([flow], [], "redhat", now=self.NOW)
+        self.assertIn("still has the old version", one(700, 905)["C.x"])
+        self.assertEqual([{}, {}, {}], [one(400, 905), one(700, 1500 + 900), one(9999, 905, start=False)])
 
     def test_a_flow_error_without_results(self):
         out = outcomes([{"ClientId": "C.e", "Flow": {"state": "ERROR", "status": "artifact not found", "active_time": 0}}],
-                       [], "linux", now=self.NOW)
+                       [], "debian", now=self.NOW)
         self.assertIn("artifact not found", out["C.e"])
+        # a good upgrade restarted the client in the middle of its own flow: the version decides
+        self.assertEqual(outcomes([{"ClientId": "C.e", "Flow": {"state": "ERROR", "active_time": 0,
+                                    "status": "Flow not known - maybe the client crashed?"}}], [], "debian", now=self.NOW), {})
+
+    def test_the_binary_of_earlier_releases_never_reaches_another_org(self):
+        self.assertTrue(vc._skip_tool("IntactVelociraptorLinux"))      # it carries root's client config
 
 
 class Fleet(unittest.TestCase):
@@ -203,7 +254,8 @@ class Fleet(unittest.TestCase):
             kind = i % 10
             rows.append({"client_id": f"C.{i:016x}", "hostname": f"HOST-{i:05d}",
                          "os": "darwin" if kind == 9 else ("linux" if kind >= 7 else "windows"),
-                         "release": "Microsoft Windows 7 Professional" if kind == 6 else "Microsoft Windows 11 Pro",
+                         "release": "ubuntu24.04" if kind in (7, 8) else "Microsoft Windows 7 Professional" if kind == 6
+                         else "Microsoft Windows 11 Pro",
                          "version": "" if kind == 5 else ("0.77.2" if kind < 3 else "0.77.1"),
                          "labels": ["wave-1"] if i % 4 == 0 else [],
                          "last_seen_at": NOW if i % 3 else NOW - 9999})
@@ -371,7 +423,7 @@ class EveryOrgIsUpgraded(unittest.TestCase):
             return []
         stop = threading.Event(); stop.set()
         targets = [{"client_id": "C.1", "hostname": "A", "os": "windows", "from": "0.77.1", "org": "root"},
-                   {"client_id": "C.2", "hostname": "B", "os": "linux", "from": "0.77.1", "org": "OFM5G",
+                   {"client_id": "C.2", "hostname": "B", "os": "linux", "package": "debian", "from": "0.77.1", "org": "OFM5G",
                     "org_name": "intact-test"}]
         run = {"details": {"stage": "rest", "package_version": "0.77.3",
                            "targets": targets, "watch_until": 9e12}}
@@ -387,9 +439,9 @@ class EveryOrgIsUpgraded(unittest.TestCase):
             vc._run_upgrade("run1")
         self.assertEqual(["OFM5G"], org_pkgs)                 # root keeps its verified packages
         self.assertEqual({"", "OFM5G"}, {org for org, _ in hunts})
-        self.assertTrue(any(org == "OFM5G" and "Intact.Client.Upgrade.Linux" in v for org, v in hunts))
+        self.assertTrue(any(org == "OFM5G" and "Admin.Client.Upgrade.Debian" in v for org, v in hunts))
         self.assertTrue(any(org == "" and "Admin.Client.Upgrade.Windows" in v for org, v in hunts))
-        self.assertEqual({"windows": "H.ROOT", "OFM5G:linux": "H.OFM5G"}, details["hunts"])
+        self.assertEqual({"windows": "H.ROOT", "OFM5G:debian": "H.OFM5G"}, details["hunts"])
 
     def test_clients_of_every_org_are_listed_with_their_org(self):
         from unittest import mock

@@ -238,7 +238,7 @@ User=root
 WantedBy=multi-user.target
 EOF
 sudo systemctl daemon-reload && sudo systemctl enable --now velociraptor_client</template>
-                            <template id="lx-cmd-uninstall">sudo systemctl disable --now velociraptor_client && sudo rm -f /etc/systemd/system/velociraptor_client.service /usr/local/bin/velociraptor /etc/velociraptor.writeback.yaml && sudo systemctl daemon-reload</template>
+                            <template id="lx-cmd-uninstall">sudo systemctl disable --now velociraptor_client; sudo dpkg --purge velociraptor-client 2>/dev/null; sudo rpm -e velociraptor_client 2>/dev/null; sudo rpm -e velociraptor-client 2>/dev/null; sudo rm -f /etc/systemd/system/velociraptor_client.service /usr/local/bin/velociraptor /etc/velociraptor.writeback.yaml && sudo systemctl daemon-reload</template>
                         </div>
                     </div>
                 </div>

@@ -65,7 +65,7 @@ def classify(rows, server_version, now=None):
         counts[state] += 1
         counts["online"] += online
         clients.append({"client_id": r.get("client_id"), "hostname": r.get("hostname") or "",
-                        "os": r.get("os") or "", "release": r.get("release") or "",
+                        "os": r.get("os") or "", "release": r.get("release") or "", "machine": r.get("machine") or "",
                         "labels": list(r.get("labels") or []),
                         "version": v, "state": state, "online": online,
                         "last_seen": int(seen_s) if seen_s else None,
@@ -116,7 +116,7 @@ def client_versions():
     for org, name in org_list():
         with in_org(org):
             for r in _query("SELECT client_id, os_info.hostname AS hostname, os_info.system AS os, "
-                            "os_info.release AS release, agent_information.version AS version, labels, "
+                            "os_info.release AS release, os_info.machine AS machine, agent_information.version AS version, labels, "
                             "last_seen_at, last_ip, agent_information.name AS agent, "
                             "last_interrogate_flow_id AS interrogated "
                             "FROM clients() WHERE client_id != 'server'") or []:
@@ -148,26 +148,28 @@ def refresh_client_info():
 # On the box (2026-10-11) that tool was EMPTY, and the nearby
 # `VelociraptorWindowsMSI` was the plain upstream MSI with NO client config:
 # pushed, every client would come back unable to find the server. Linux:
-# Intact installs a repacked binary + systemd unit (Downloads page), not a
-# .deb/.rpm, so the built-in Debian/RedHat upgrades do not fit;
-# Intact.Client.Upgrade.Linux (config/) swaps the running binary instead.
-# Only a package repacked with THIS server's client config, read back and
+# Admin.Client.Upgrade.Debian / .RedHat (built in) install a .deb / .rpm, which
+# Velociraptor makes from its own binary and a client config. The packages bring
+# the same unit (velociraptor_client) and the same writeback file as the
+# Downloads page's install (a repacked binary), so they take that one over too
+# and the client id stays (Ubuntu 24.04, Rocky 9; 0.77.3 -> 0.77.4).
+# Only a package that carries THIS server's client config, read back and
 # compared, is ever registered.
 # ---------------------------------------------------------------------------
 import os as _os
 
-OS_UPGRADE = {
+OS_UPGRADE = {      # by package: a Linux client gets the one of its distribution
     # mb: what each client downloads (sizes the download spread).
     "windows": {"tool": "WindowsMSI", "artifact": "Admin.Client.Upgrade.Windows", "mb": 27},
-    "linux": {"tool": "IntactVelociraptorLinux", "artifact": "Intact.Client.Upgrade.Linux", "mb": 85},
+    "debian": {"tool": "VelociraptorDebian", "artifact": "Admin.Client.Upgrade.Debian", "mb": 32},
+    "redhat": {"tool": "VelociraptorRedHat", "artifact": "Admin.Client.Upgrade.RedHat", "mb": 32},
 }
+LINUX_PACKAGES = {"debian": ("debian", ".deb"), "redhat": ("rpm", ".rpm")}     # velociraptor's command, extension
 SOURCE_MSI_TOOL = "VelociraptorWindowsMSI"
 LINUX_SOURCE = "/opt/velociraptor/linux/velociraptor"     # staged by the image: the server's version
 WINDOWS_SOURCE = "/opt/velociraptor/windows/velociraptor_client.msi"   # likewise, the plain upstream MSI
 SERVER_BIN = "/velociraptor/velociraptor"
 CLIENT_CONFIG = "/velociraptor/client.config.yaml"
-LINUX_ARTIFACT_FILE = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))),
-                                    "config", "Intact.Client.Upgrade.Linux.yaml")
 PACKAGE_STATE = "/app/data/velociraptor_client_package.json"
 
 
@@ -222,9 +224,44 @@ def _nonce(config_text):
     return m.group(1) if m else ""
 
 
+def _package_linux(kind, config_path, out):
+    """Make the .deb or .rpm client package at `out` (in the Velociraptor container) with
+    the config at `config_path` there; return the config text it carries."""
+    command = LINUX_PACKAGES[kind][0]
+    made = out + ".d"            # Velociraptor picks the file name itself
+    try:
+        _velo_exec("mkdir", made)
+        r = _velo_exec(SERVER_BIN, "--nobanner", "--config", config_path, command, "client",
+                       "--output", made, "--binary", LINUX_SOURCE, timeout=300)
+        names = _velo_exec("ls", made).stdout.split()
+        if r.returncode != 0 or len(names) != 1:
+            raise RuntimeError(f"making the {kind} client package failed: {(r.stderr or r.stdout or '').strip()[-300:]}")
+        _velo_exec("mv", f"{made}/{names[0]}", out)
+    finally:
+        _velo_exec("rm", "-rf", made)
+    return package_config_text(_velo_exec("cat", out, text=False, timeout=120).stdout)
+
+
+def package_config_text(blob):
+    """The client config inside a .deb or .rpm, or "". Both hold gzip streams (tar, cpio)
+    with every file as it is and NULs around it, the config before the binary."""
+    import re
+    import zlib
+    for m in re.finditer(b"\x1f\x8b\x08", blob[:100_000]):
+        try:
+            data = zlib.decompressobj(31).decompress(blob[m.start():], 1_000_000)
+        except zlib.error:
+            continue
+        client = re.search(rb"[\n\0]Client:", data)
+        if client:
+            at = client.start() + 1
+            return data[data.rfind(b"\0", 0, at) + 1:data.find(b"\0", at)].decode("utf-8", "replace")
+    return ""
+
+
 def _repack_for_org(src, flag, config, out):
-    """Repack `src` (in the Velociraptor container) with `config` into `out` there;
-    return the nonce actually embedded. The caller removes `out`."""
+    """Repack `src` (in the Velociraptor container) with `config` into `out` there, or make
+    the Linux package `flag`; return the nonce actually embedded. The caller removes `out`."""
     import subprocess
     import uuid
     from config import VELOCIRAPTOR_CONTAINER
@@ -234,6 +271,8 @@ def _repack_for_org(src, flag, config, out):
                            input=config.encode(), capture_output=True, timeout=30)
         if w.returncode != 0:
             raise RuntimeError(f"could not stage the org's client config: {w.stderr.decode()[:200]}")
+        if flag in LINUX_PACKAGES:
+            return _nonce(_package_linux(flag, cfg, out))
         r = _velo_exec(SERVER_BIN, "--nobanner", "config", "repack", flag, src, cfg, out, timeout=300)
         if r.returncode != 0:
             raise RuntimeError(f"repack of {src} failed: {(r.stderr or r.stdout or '')[-300:]}")
@@ -288,7 +327,8 @@ def build_org_installer(platform, org, out_dir):
 # is to register root's own file in the org.
 # ---------------------------------------------------------------------------
 # Never copied: built from root's client config, they would move clients to root.
-ROOT_ONLY_TOOLS = {spec["tool"] for spec in OS_UPGRADE.values()} | {"VelociraptorWindows_x86MSI"}
+ROOT_ONLY_TOOLS = {spec["tool"] for spec in OS_UPGRADE.values()} | {
+    "VelociraptorWindows_x86MSI", "IntactVelociraptorLinux"}     # the second: releases before 20261227
 
 
 def _skip_tool(name):
@@ -467,66 +507,40 @@ def _build_windows(server, cc, log):
     return {"filename": name, "sha256": sha}
 
 
-def _build_linux(server, cc, log):
-    tmp = f"/tmp/intact-velociraptor-linux-{server}"
+def _build_linux(kind, server, cc, log):
+    name = f"velociraptor-v{server}-linux-amd64-intact{LINUX_PACKAGES[kind][1]}"
+    tmp = f"/tmp/intact-{name}"
+    ver = next((ln.split(":", 1)[1].strip() for ln in _velo_exec(LINUX_SOURCE, "version").stdout.splitlines()
+                if ln.startswith("version:")), "")
+    if ver != server:
+        raise RuntimeError(f"the Linux client binary is {ver or 'unreadable'}, not the server's {server}")
     try:
-        r = _velo_exec(SERVER_BIN, "config", "repack", "--exe", LINUX_SOURCE, CLIENT_CONFIG, tmp)
-        if r.returncode != 0:
-            raise RuntimeError(f"repacking the Linux client failed: {(r.stderr or r.stdout).strip()[-300:]}")
-        why = check_embedded_config(_velo_exec(SERVER_BIN, "--embedded_config", tmp, "config", "show").stdout,
+        why = check_embedded_config(_package_linux(kind, CLIENT_CONFIG, tmp),
                                     cc.get("server_urls"), cc.get("ca_certificate"))
         if why:
-            raise RuntimeError("the repacked Linux client is NOT safe to push: " + why)
-        ver = next((ln.split(":", 1)[1].strip() for ln in _velo_exec(tmp, "version").stdout.splitlines()
-                    if ln.startswith("version:")), "")
-        if ver != server:
-            raise RuntimeError(f"the Linux client binary is {ver or 'unreadable'}, not the server's {server}")
+            raise RuntimeError(f"the {kind} client package is NOT safe to push: " + why)
         sha = _velo_exec("sha256sum", tmp).stdout.split()[0]
-        name = f"velociraptor-v{server}-linux-amd64-intact"
-        _register_tool(OS_UPGRADE["linux"]["tool"], tmp, name, server, sha)
+        _register_tool(OS_UPGRADE[kind]["tool"], tmp, name, server, sha)
     finally:
         _velo_exec("rm", "-f", tmp)
-    _define_linux_artifact()
-    log(f"Linux: repacked {server} binary, config verified; registered as IntactVelociraptorLinux "
-        f"(sha256 {sha[:12]}...) with the Intact.Client.Upgrade.Linux artifact")
+    log(f"Linux: {name} made, config verified; registered as {OS_UPGRADE[kind]['tool']} (sha256 {sha[:12]}...)")
     return {"filename": name, "sha256": sha}
 
 
-def _define_linux_artifact():
-    """Load config/Intact.Client.Upgrade.Linux.yaml into the server. Passed as a VQL
-    env value: the YAML holds both quote kinds and a triple-quoted script."""
-    from pyvelociraptor import api_pb2, api_pb2_grpc
-    from services.velociraptor_service import setup_velociraptor_connection
-    with open(LINUX_ARTIFACT_FILE) as fh:
-        definition = fh.read()
-    channel = setup_velociraptor_connection()
-    if not channel:
-        raise RuntimeError("Velociraptor is not reachable")
-    try:
-        req = api_pb2.VQLCollectorArgs(
-            env=[api_pb2.VQLEnv(key="Definition", value=definition)],
-            Query=[api_pb2.VQLRequest(VQL="SELECT artifact_set(definition=Definition) AS a FROM scope()")])
-        out = "".join(r.Response for r in api_pb2_grpc.APIStub(channel).Query(req, timeout=60) if r.Response)
-    finally:
-        channel.close()
-    if "Intact.Client.Upgrade.Linux" not in out:
-        raise RuntimeError(f"Velociraptor did not accept the Linux upgrade artifact ({out[:200]})")
-
-
 def prepare_org_packages(org, server, log=print):
-    """The upgrade packages for a non-root org: the server's plain MSI and Linux
-    binary repacked with THAT org's client config, read back (the org's nonce must
-    be embedded) and registered as the org's WindowsMSI / IntactVelociraptorLinux
-    tools -- the upgrade artifacts install those. Root's packages carry root's
+    """The upgrade packages for a non-root org: the server's plain MSI, .deb and .rpm
+    with THAT org's client config, read back (the org's nonce must be embedded) and
+    registered as the org's own tools -- the upgrade artifacts install those. Root's packages carry root's
     config: installed on this org's clients they would move them into root.
-    Built on every run (a few seconds each); returns {"windows", "linux"} names."""
+    Built on every run (a few seconds each); returns {package: name}."""
     import uuid
     config, org_name = org_client_config(org)
     want = _nonce(config)
     if not want:
         raise RuntimeError(f"org {org} has no client nonce")
     out = {}
-    for os_name, src, flag, ext in (("windows", WINDOWS_SOURCE, "--msi", ".msi"), ("linux", LINUX_SOURCE, "--exe", "")):
+    for os_name, src, flag, ext in [("windows", WINDOWS_SOURCE, "--msi", ".msi")] + [
+            (kind, LINUX_SOURCE, kind, ext) for kind, (_, ext) in LINUX_PACKAGES.items()]:
         tmp = f"/tmp/intact-org-pkg-{uuid.uuid4().hex[:12]}{ext}"
         try:
             got = _repack_for_org(src, flag, config, tmp)
@@ -552,18 +566,20 @@ def packages_ready(server):
     if pkg.get("version") != server:
         return None
     for os_name, spec in OS_UPGRADE.items():
+        if not pkg.get(os_name):         # made by a release that had no such package
+            return None
         tool = (_query(f"SELECT inventory_get(tool='{spec['tool']}').Definition AS d FROM scope()")
                 or [{}])[0].get("d") or {}
-        if tool.get("filename") != (pkg.get(os_name) or {}).get("filename"):
+        if tool.get("filename") != pkg[os_name].get("filename"):
             return None
     return pkg
 
 
 @velo_org.in_root   # the client packages are root's (its client config)
 def prepare_packages(log=print):
-    """Build, verify and register the Windows MSI and the Linux binary for the
+    """Build, verify and register the Windows MSI, the .deb and the .rpm for the
     server's version. Raises RuntimeError with the reason; nothing is recorded as
-    ready unless both passed every check."""
+    ready unless all passed every check."""
     import hashlib
     import json
     import tempfile
@@ -573,10 +589,10 @@ def prepare_packages(log=print):
     if not server or not cc.get("server_urls"):
         raise RuntimeError("could not read the server's version / client config")
     log(f"Server {server}; clients will be pointed at {', '.join(cc['server_urls'])}")
-    win = _build_windows(server, cc, log)
-    lin = _build_linux(server, cc, log)
-    out = {"version": server, "windows": win, "linux": lin, "server_urls": cc["server_urls"],
-           "package_id": hashlib.sha256((win["sha256"] + lin["sha256"]).encode()).hexdigest()[:12],
+    built = {"windows": _build_windows(server, cc, log)}
+    built.update({kind: _build_linux(kind, server, cc, log) for kind in LINUX_PACKAGES})
+    out = {"version": server, **built, "server_urls": cc["server_urls"],
+           "package_id": hashlib.sha256("".join(b["sha256"] for b in built.values()).encode()).hexdigest()[:12],
            "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     fd, tmp = tempfile.mkstemp(dir=_os.path.dirname(PACKAGE_STATE))
     with _os.fdopen(fd, "w") as fh:
@@ -595,8 +611,7 @@ def prepare_packages(log=print):
 #
 # Each run makes one hunt per OS's upgrade artifact and adds its targets to it
 # one by one, so a client that is offline picks it up when next seen. Success is the client coming back reporting the server's
-# version (the Windows MSI kills the client mid-flow; the Linux artifact
-# returns, then restarts it). The run is the operator's record in Settings →
+# version (the package restarts the client mid-flow). The run is the operator's record in Settings →
 # Actions: the pilot is checked every 20 s for 15 min; the rest for 24 hours,
 # once an hour (light on the server), each check logging "N of M upgraded".
 # A backend restart resumes the watch (resume_upgrade_runs, at boot).
@@ -604,12 +619,15 @@ def prepare_packages(log=print):
 # Known gaps (left to a human): Windows too old for the current build (Go
 # 1.21+ needs Windows 10 / Server 2016: Win7/8, 2008 R2, 2012 keep their legacy
 # agent -- decided by the OS RELEASE, not the client's version: a RISX fleet on
-# 0.7.x running Windows 10 must be upgradable); old-glibc or musl-only Linux
-# (the new binary fails its `version` check on the host and nothing is
-# changed); macOS (no upgrade artifact in Velociraptor 0.77.2).
+# 0.7.x running Windows 10 must be upgradable); Linux without
+# .deb/.rpm packages or older than systemd, by its release, and other CPUs than
+# amd64 (the package could install, the client never start, and the host be lost); macOS (no upgrade artifact in Velociraptor 0.77.2).
 # ---------------------------------------------------------------------------
 RUN_TYPE = "velociraptor_client_upgrade"
-ROLLBACK_SECONDS = 180          # Linux: OK reported, still old this long after = it was rolled back
+SETTLE_SECONDS = 180            # Linux: package installed, still old this long after = it did not start
+NO_ANSWER_SECONDS = 600         # Linux: the same without any result, counted after the random delay
+NOT_UPGRADED = ("the upgrade ran, but the client still has the old version: the package was not installed, or the "
+                "new version did not start. Install the package by hand on that machine to see the error")
 WATCH = {"pilot": {"seconds": 15 * 60, "every": 20, "open_days": 1, "sleep": 5},
          "rest": {"seconds": 24 * 3600, "every": 3600, "open_days": 7, "sleep": 600}}
 
@@ -631,13 +649,55 @@ def windows_can_run_current(release):
     return True, ""
 
 
+# First release of each distribution that starts its services with systemd, which the
+# packages need. The client itself is the static musl build: it needs no libc.
+LINUX_MINIMUM = {
+    "debian": {"debian": (8,), "ubuntu": (16, 4), "linuxmint": (18,), "pop": (17, 10), "kali": (2016,)},
+    "redhat": {"redhat": (7,), "rhel": (7,), "centos": (7,), "rocky": (8,), "alma": (8,),
+               "oracle": (7,), "fedora": (21,), "amazon": (2,)},
+}
+
+
+def linux_package(release):
+    """(package, key, why): "debian" or "redhat" for a client's release ("ubuntu24.04",
+    "rocky9.9"), else None and why it is not upgraded from here."""
+    import re
+    text = (release or "").strip().lower()
+    if not text:
+        return None, "unknown_release", "Linux release unknown -- Refresh client info first"
+    for kind, minimum in LINUX_MINIMUM.items():
+        name = next((n for n in minimum if text.startswith(n)), None)    # "debiantrixie/sid" too
+        if not name:
+            continue
+        version = tuple(int(x) for x in re.findall(r"\d+", text))
+        if not version:
+            return None, "unknown_release", f"{release} reports no version -- upgrade by hand"
+        if version < minimum[name] or name == "amazon" and 2010 < version[0] < 2023:     # Amazon Linux 1: 2018.03
+            return None, "old_linux", f"{release} has no systemd -- upgrade by hand"
+        return kind, None, ""
+    return None, "other_linux", f"{release} is not based on Debian or Red Hat -- upgrade by hand"
+
+
+def client_package(c):
+    """The package an eligible client gets: a key of OS_UPGRADE."""
+    return linux_package(c.get("release"))[0] if c["os"] == "linux" else c["os"]
+
+
+def _package(target):
+    """Which package a run's target gets. A run from before 20261227 has only the OS."""
+    return target.get("package") or target["os"]
+
+
 # Why a client is not upgraded from here, grouped for the summary: a fleet of
 # thousands gets one line per reason with a count, never one line per client.
 NOT_UPGRADABLE = {
     "unknown_version": "Version unknown — Refresh client info",
     "unsupported_os": "macOS or another OS — upgrade by hand",
     "old_windows": "Windows older than 10 / Server 2016 — keeps its legacy agent",
-    "unknown_release": "Windows release unknown — Refresh client info",
+    "old_linux": "Linux without systemd — upgrade by hand",
+    "other_linux": "Linux not based on Debian or Red Hat — upgrade by hand",
+    "other_cpu": "Not a 64-bit Intel or AMD processor — upgrade by hand",
+    "unknown_release": "Operating system release unknown — Refresh client info",
 }
 
 
@@ -651,12 +711,18 @@ def eligibility(c):
         return "ahead", f"{c['version']} is newer than the server -- never downgraded"
     if c["state"] == "unknown":
         return "unknown_version", "no version reported -- Refresh client info first"
-    if c["os"] not in OS_UPGRADE:
+    if c["os"] not in ("windows", "linux"):
         return "unsupported_os", f"{c['os'] or 'unknown OS'} -- only Windows and Linux are upgraded from here"
     if c["os"] == "windows":
         ok, why = windows_can_run_current(c.get("release"))
         if not ok:
             return ("unknown_release" if not (c.get("release") or "").strip() else "old_windows"), why
+    else:
+        if (c.get("machine") or "amd64") not in ("amd64", "x86_64"):
+            return "other_cpu", f"its processor is {c['machine']} -- upgrade by hand"
+        kind, key, why = linux_package(c.get("release"))
+        if not kind:
+            return key, why
     return None, ""
 
 
@@ -724,8 +790,10 @@ def upgrade_status(c):
     if key == "imported":
         return "no_version", "offline collection (no agent)"
     if key in ("unknown_version", "unknown_release"):
-        return "no_version", "no version" if key == "unknown_version" else "Windows release unknown"
+        return "no_version", "no version" if key == "unknown_version" else "release unknown"
     short = {"old_windows": (c.get("release") or "old Windows").replace("Microsoft ", ""),
+             "old_linux": c.get("release"), "other_linux": c.get("release"),
+             "other_cpu": c.get("machine"),
              "unsupported_os": c.get("os") or "unknown OS"}.get(key, why)
     return "cant", f"can't — {short}"
 
@@ -857,6 +925,7 @@ def start_upgrade(stage, client_ids=None, label=None, limit=None, without_pilot=
             details={"stage": stage, "package_version": server, "package_id": (pkg or {}).get("package_id"),
                      "scope": {"label": label, "limit": limit},
                      "targets": [{"client_id": c["client_id"], "hostname": c["hostname"], "os": c["os"],
+                                  "package": client_package(c),
                                   "from": c["version"], "org": c.get("org") or "root",
                                   "org_name": c.get("org_name") or "root"} for c in targets],
                      "watch_until": time.time() + WATCH[stage]["seconds"],
@@ -902,9 +971,11 @@ def outcomes(flows, results, os_name, now=None):
 
     Seen live: the Windows flow of a failed MSI stayed IN_PROGRESS for hours after
     msiexec returned 1603 twice, so "finished" is never required -- results with
-    no zero and no activity for WINDOWS_IDLE_SECONDS is a failure. Linux: the
-    artifact's FAIL: line; or OK and, ROLLBACK_SECONDS on, the client still old
-    (the caller only asks about clients still on the old version) = rolled back."""
+    no zero and no activity for WINDOWS_IDLE_SECONDS is a failure. Linux: dpkg or
+    rpm returned an error; or 0 and, SETTLE_SECONDS on, the client still old (the
+    caller only asks about clients still on the old version). Its restart ends the
+    client, so an upgrade usually returns no result at all, good or bad (0.7.1 .rpm,
+    file conflict): then NO_ANSWER_SECONDS after the delay decide the same."""
     import time
     now = time.time() if now is None else now
     by_client = {}
@@ -919,17 +990,22 @@ def outcomes(flows, results, os_name, now=None):
         idle = now - (flow.get("active_time") or 0) / 1e6
         state = flow.get("state") or ""
         if not codes:
-            if state == "ERROR":
+            # "Flow not known - maybe the client crashed?": the upgrade restarted the client
+            if state == "ERROR" and "not known" not in (flow.get("status") or ""):
                 out[cid] = f"the upgrade did not run: {(flow.get('status') or 'flow error')[:200]}"
+            elif os_name in LINUX_PACKAGES and flow.get("start_time"):
+                # the hunt's timeout is the delay + 900 (_run_upgrade)
+                delay = ((flow.get("request") or {}).get("timeout") or 4 * 3600 + 900) - 900
+                if now - flow["start_time"] / 1e6 > delay + NO_ANSWER_SECONDS:
+                    out[cid] = NOT_UPGRADED
             continue
-        if os_name == "linux":
-            if 0 in codes:
-                if idle > ROLLBACK_SECONDS:
-                    out[cid] = ("installed, but the new version did not stay up -- the old binary was put "
-                                "back (see `journalctl -u velociraptor_client` on that host)")
-                continue
-            said = next((str(r.get("Stdout") or "").strip() for r in rows if r.get("Stdout")), "")
-            out[cid] = said or f"the upgrade returned {codes[0]}"
+        if os_name in LINUX_PACKAGES:
+            bad = next((r for r in rows if (r.get("ReturnCode") or 0) > 0), None)     # -1: killed by the restart
+            if bad and idle > 30:           # the artifact restarts the client after an error too
+                said = str(bad.get("Stderr") or bad.get("Stdout") or "").strip()
+                out[cid] = f"the upgrade returned {bad['ReturnCode']}: {said[-300:]}"
+            elif not bad and idle > SETTLE_SECONDS:
+                out[cid] = NOT_UPGRADED
             continue
         if 0 in codes or (state != "FINISHED" and idle <= WINDOWS_IDLE_SECONDS):
             continue
@@ -941,9 +1017,11 @@ def outcomes(flows, results, os_name, now=None):
 
 
 def _hunt_failures(hunt_id, os_name):
+    if os_name not in OS_UPGRADE:       # "linux": a run from before 20261227; its clients report the version
+        return {}
     art = OS_UPGRADE[os_name]["artifact"]
     return outcomes(_query(f"SELECT ClientId, Flow FROM hunt_flows(hunt_id='{hunt_id}')"),
-                    _query(f"SELECT ClientId, ReturnCode, Stdout FROM hunt_results(hunt_id='{hunt_id}', "
+                    _query(f"SELECT ClientId, ReturnCode, Stdout, Stderr FROM hunt_results(hunt_id='{hunt_id}', "
                            f"artifact='{art}')"), os_name)
 
 
@@ -975,7 +1053,7 @@ def _per_client(vql, ids):
 
 
 def _of_hunt(key, ids, by_id):
-    return [i for i in ids if i in by_id and _hunt_key(by_id[i].get("org") or "root", by_id[i]["os"]) == key]
+    return [i for i in ids if i in by_id and _hunt_key(by_id[i].get("org") or "root", _package(by_id[i])) == key]
 
 
 def _add_to_hunts(hunts, ids, by_id):
@@ -992,11 +1070,14 @@ def _cancel_waiting(hunts, ids, by_id):
     a client that left a minute ago still counts as online, and was upgraded after a Stop.
     One that has started is left alone, it may be in the middle of replacing the client."""
     for key, hunt in hunts.items():
+        mine = _of_hunt(key, ids, by_id)
+        if not mine:        # and its org can be deleted since: "Org not found" stopped every later upgrade
+            continue
         with in_org(_hunt_org_os(key)[0]):
             waiting = {r.get("ClientId") for r in _query(
                 f"SELECT ClientId FROM hunt_flows(hunt_id='{hunt}') WHERE Flow.start_time = 0")}
             _per_client(f"cancel_flow(client_id=_value, flow_id='{hunt_flow_id(hunt)}')",
-                        [i for i in _of_hunt(key, ids, by_id) if i in waiting])
+                        [i for i in mine if i in waiting])
 
 
 def _stop_hunts(hunts, ids, by_id):
@@ -1031,6 +1112,11 @@ def tidy_upgrade_runs(log=print):
                     if _query(f"SELECT hunt_id FROM hunts(hunt_id='{hunt}') WHERE state = 'RUNNING'"):
                         running[key] = hunt
             _add_to_hunts(running, left, by_id)
+    # The Linux upgrade artifact of the releases before 20261227. Clients that already have
+    # its upgrade keep it: a hunt carries the compiled query.
+    if _query("SELECT name FROM artifact_definitions(names=['Intact.Client.Upgrade.Linux'])"):
+        _query("SELECT artifact_delete(name='Intact.Client.Upgrade.Linux') AS r FROM scope()")
+        log("Removed the artifact Intact.Client.Upgrade.Linux: upgrades use Velociraptor's own")
     old = {}
     for c in clients.values():
         for label in c["labels"]:
@@ -1047,10 +1133,8 @@ def spread_seconds(n, mb=27):
     MB/s off the Velociraptor server), at least 1 min, at most 4 h. The floor was
     10 min, which made a two-client lab wait up to 10 minutes for nothing; a few
     downloads at once are no load, and big fleets get their spread from the size. `n` clients of
-    `mb` each -- or pass the total as n=1, mb=<all MB>. Sized by MEGABYTES: the Linux
-    binary is 85 MB, three times the MSI, and the Windows and Linux hunts download
-    at the same time, so a count-based window put ~3x the traffic through on a
-    Linux-heavy fleet."""
+    `mb` each -- or pass the total as n=1, mb=<all MB>. Sized by MEGABYTES: the
+    packages differ in size, and the Windows and Linux hunts download at the same time."""
     return int(min(4 * 3600, max(60, 2 * n * mb / 27)))
 
 
@@ -1079,12 +1163,14 @@ def _run_upgrade(run_id):
         # Every hunt is saved as soon as it exists, so a restart mid-creation
         # resumes with the ones still missing -- not `if not hunts`, which made
         # them all again (duplicate hunts: clients ran the upgrade twice).
-        if not {_hunt_key(t.get("org") or "root", t["os"]) for t in by_id.values()} <= hunts.keys():
+        if not {_hunt_key(t.get("org") or "root", _package(t)) for t in by_id.values()} <= hunts.keys():
+            if any(_package(t) not in OS_UPGRADE for t in by_id.values()):
+                raise RuntimeError("an earlier Intact version started this run and did not send it -- start the upgrade again")
             pkg = packages_ready(server)
             if pkg:
                 log(f"Using the verified packages for {server} (built {pkg.get('built_at', '?')})")
             else:
-                log(f"Preparing the client packages for {server} (Windows MSI + Linux binary) -- "
+                log(f"Preparing the client packages for {server} (Windows MSI, .deb and .rpm) -- "
                     "the first upgrade with this server version")
                 pkg = prepare_packages(log=log)      # raises (run failed, nothing pushed) unless verified
             update_run_status(run_id, "running", progress=3, details={"package_id": pkg["package_id"]})
@@ -1103,11 +1189,11 @@ def _run_upgrade(run_id):
                                     {t["client_id"]: t for t in e.get("targets") or []})
             # ONE window for every OS hunt (they run at once), sized by all the MB.
             sleep = w["sleep"] if stage == "pilot" else spread_seconds(
-                1, sum(OS_UPGRADE[t["os"]]["mb"] for t in by_id.values()))
+                1, sum(OS_UPGRADE[_package(t)]["mb"] for t in by_id.values()))
             for org in orgs:
                 mine = [t for t in by_id.values() if (t.get("org") or "root") == org]
                 where = "" if org == "root" else f" in org {mine[0].get('org_name') or org}"
-                for os_name in sorted({t["os"] for t in mine}):
+                for os_name in sorted({_package(t) for t in mine}):
                     if _hunt_key(org, os_name) in hunts:
                         continue
                     art = OS_UPGRADE[os_name]["artifact"]
@@ -1123,7 +1209,7 @@ def _run_upgrade(run_id):
                         raise RuntimeError(f"Velociraptor did not create the {os_name} upgrade hunt{where}")
                     hunts[_hunt_key(org, os_name)] = hunt
                     update_run_status(run_id, "running", details={"hunts": hunts})
-                    log(f"Hunt {hunt}{where}: {art} on {sum(t['os'] == os_name for t in mine)} {os_name} "
+                    log(f"Hunt {hunt}{where}: {art} on {sum(_package(t) == os_name for t in mine)} {os_name} "
                         f"client(s); downloads spread over {sleep // 60} min; open "
                         f"{w['open_days']} day(s) (offline clients upgrade when next seen)")
             update_run_status(run_id, "running", progress=5, details={"hunts": hunts})
