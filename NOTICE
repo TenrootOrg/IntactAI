@@ -60,7 +60,8 @@ Sigma rules
   (two rules adapted in modules/backend/config/sigma-gcp)
 
 Splunk security_content (detections adapted to Sigma in modules/backend/config/sigma-escu,
-modules/backend/config/sigma-azure and modules/backend/config/sigma-gcp)
+modules/backend/config/sigma-azure, modules/backend/config/sigma-gcp and
+modules/backend/config/sigma-network)
   Copyright (c) Splunk Inc.
   License: Apache-2.0
   Source:  https://github.com/splunk/security_content
