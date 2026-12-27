@@ -17,6 +17,13 @@ COPY scripts/git-hooks/sanitize_config.py /tmp/sanitize_config.py
 COPY config.yaml /tmp/config.raw.yaml
 RUN python3 /tmp/sanitize_config.py config.yaml /tmp/config.raw.yaml /tmp/config.yaml
 
+# Stage 2: Case Analysis in Rust (services/fusion/fusion_rs), built once for every Python
+# from 3.11 on. Debian 13 like the image below: an older system would miss its C library.
+FROM rust:1.100-slim-trixie AS fusion-rs
+COPY modules/backend/rust/fusion_rs /src
+WORKDIR /src
+RUN PYO3_NO_PYTHON=1 cargo build --release --locked && cp target/release/libfusion_rs.so /fusion_rs.abi3.so
+
 FROM python:3.11-slim
 
 WORKDIR /app
@@ -130,6 +137,7 @@ RUN mkdir -p /app/vendor/sysmon-linux && cd /app/vendor/sysmon-linux && \
 COPY modules/backend/config.py /app/
 COPY modules/backend/app.py /app/
 COPY modules/backend/services/ /app/services/
+COPY --from=fusion-rs /fusion_rs.abi3.so /app/services/fusion/
 COPY modules/backend/routes/ /app/routes/
 COPY modules/backend/scripts/ /app/scripts/
 
