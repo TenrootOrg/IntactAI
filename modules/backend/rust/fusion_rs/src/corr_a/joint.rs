@@ -36,6 +36,12 @@ impl Window {
         }
         ts::to_utc(t).is_none_or(|t| start.is_none_or(|s| t >= s) && end.is_none_or(|e| t <= e))
     }
+    /// `entity_in_window`: active at any point of it, or a state with no known start that a later scan saw
+    pub fn has_entity(&self, first: &str, e: &Entity) -> bool {
+        self.holds(first) || e.last_seen.as_deref().is_some_and(|l| !l.is_empty() && self.overlaps(first, Some(l)))
+            || e.attrs.get("seen_at_scan").is_some_and(Val::truthy)
+                && self.ends.and_then(|(_, end)| end).zip(ts::to_utc(first)).is_some_and(|(end, t)| t > end)
+    }
     pub fn overlaps(&self, first: &str, last: Option<&str>) -> bool {
         let Some((start, end)) = self.ends else { return true };
         match (ts::to_utc(first), ts::to_utc(last.unwrap_or(first))) {

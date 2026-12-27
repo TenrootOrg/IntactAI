@@ -231,8 +231,7 @@ fn judge(e: Given<Entity>, cat: &Catalogue, window: &Window, floor: &str, errors
         Err(x) => return (Fate::Bad(format!("entity {}", quoted(&e.id)), x), hit),
     }
     let Some(first) = e.first_seen.as_deref().filter(|_| !structural(&e.kind)) else { return (Fate::Keep(e), hit) };
-    // An account set up earlier and still there at the scan is in every window its span meets.
-    if !window.holds(first) && !(e.attrs.get("state_span").is_some_and(Val::truthy) && window.overlaps(first, e.last_seen.as_deref())) {
+    if !window.has_entity(first, &e) {
         return (Fate::Gone, hit);
     }
     if sev::at_least(sev::max_level(&[&e.severity, sev::from_anomaly(e.anomaly)]), floor) || e.has_flag("lowered") {

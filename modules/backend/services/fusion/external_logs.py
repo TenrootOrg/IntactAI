@@ -2011,10 +2011,15 @@ _SYSLOG_WHO = re.compile(r"^(?:<\d+>)?(?:1 )?(?:[A-Z][a-z]{2}\s+\d{1,2}(?: \d{4}
                          r"(?:<[\w.]+>\s+)?(?:([\w./@-]{1,48})(?:\[\d+\]:?|:)\s|%[A-Z][\w-]+[:\s]|([\w./-]{1,48}) (?:\d+|-) \S+ )")
 
 
+# "10-Oct-2026 09:30:05" (Tomcat, BIND), "Sat Oct 10 09:30:05 2026" (OpenVPN): the start of the line, not a date it speaks of
+_NAMED_TIME = re.compile(r"^\W{0,3}(\d{1,2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2}|[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\b")
 _CLF_TIME = re.compile(r"\[(\d{2}/[A-Z][a-z]{2}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]")
 
 
 def _line_ts(line):
+    named = _NAMED_TIME.search(line)
+    if named:
+        return _ts(named.group(1))
     m = _ISO.search(line)
     c = _CLF_TIME.search(line)                             # an access line between other programs' lines
     if c and not (m and m.start() < c.start()) and not _SYSLOG_TS.match(line.strip()):
@@ -2627,6 +2632,8 @@ def correlation_pass(out, log=None, events=None) -> list:
         n = {"ts": iso(h["first"]), "severity": c["level"], "rule": c["title"],
              "detected_by": [f"sigma{'' if c['burst'] else ' (context)'}: {c['title']}"],
              "message": summary, **({"mitre": c["mitre"]} if c["mitre"] else {}), **shared}
+        if h["last"] > h["first"]:
+            n["until"] = iso(h["last"])
         found.append({"n": n, "raw": {"correlation": c["id"], "summary": summary, "first": iso(h["first"]),
                                       "last": iso(h["last"]), "count": h["count"],
                                       "example_rows": h["members"][:10]}})
@@ -2948,6 +2955,7 @@ def thor_rows(text):
         n = {k: v for k, v in {"ts": f["file_ts"] or f["ts"], "host": f["host"], "severity": f["severity"],
                                "mitre": f["mitre"],
                                "rule": f"THOR: {f['rule']}", "hash": f["sha256"],
+                               "until": f["ts"] if f["file_ts"] and f["ts"] else None,     # the file was still there
                                "message": " ".join(x for x in (f["path"], f"score {f['score']}"
                                                    if f["score"] is not None else None) if x)}.items() if v}
         out.append({"n": n, "raw": {"rule": f["rule"], "path": f["path"], "score": f["score"],
@@ -3048,7 +3056,8 @@ def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
 
 # The file types whose rows are events (timeframe). Of the others, a date says when a thing was made.
 _EVENT_KINDS = {"log", "text", "Windows event log", "Linux journal", "Linux logon records", "network capture",
-                "NTFS change journal", "spreadsheet or document"}
+                "NTFS change journal", "spreadsheet or document", "SQLite database", "Windows ESE database", "shell history",
+                "e-mail", "mailbox", "Outlook data file"}
 # What the rows of each file_readers type are called; the rest are "Collected files".
 _KIND_TYPE = {"Windows event log": "windows", "network capture": "network",
               **dict.fromkeys(("text", "PDF document", "rich text", "Office document", "e-mail", "mailbox", "picture"), "document")}
@@ -3442,11 +3451,14 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
     thor = None if given else thor_rows(text)
     if thor is not None:
         out, st = thor
+        had = len(out)
+        if limit:
+            out = [r for r in out if limit.keeps(r)]
         tss = sorted(r["n"]["ts"] for r in out if r["n"].get("ts"))
         log(f"THOR scan log: {st['findings']:,} Alert/Warning line(s) read as detections; "
             f"{st['other_lines']:,} other line(s) (Info, notices) left out", "info")
         return out, {"format": "thor-json", "via": "thor", "data_type": "edr", "rows": len(out),
-                     "alerts": len(out), "row_errors": 0, "thor": st,
+                     "alerts": len(out), "row_errors": 0, "thor": st, **({"outside_window": had - len(out)} if limit else {}),
                      "first_ts": tss[0] if tss else None, "last_ts": tss[-1] if tss else None}
     if limit and not given:
         text = limit.cut(text)

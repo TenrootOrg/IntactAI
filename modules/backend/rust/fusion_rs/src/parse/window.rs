@@ -55,7 +55,14 @@ impl Window {
     }
 
     /// A parsed row (its fields `n`), judged on its exact time; `ts_column` is the column that time is from.
+    /// What went on `until` a later one is kept if any of it is inside.
     pub fn keeps(&self, n: &Row, ts_column: &str) -> bool {
+        let at = |k: &str| n.get(k).filter(|v| v.truthy()).and_then(|v| to_utc(&v.to_text()));
+        if let (Some(t), Some(end)) = (at("ts"), at("until")) {
+            if self.lo.is_none_or(|lo| end >= lo) && self.hi.is_none_or(|hi| t <= hi) {
+                return true;
+            }
+        }
         let is = |k: &str| n.get(k).is_some_and(Val::truthy);
         self.has(n.get("ts")) || {
             let mut c = lower(ts_column);

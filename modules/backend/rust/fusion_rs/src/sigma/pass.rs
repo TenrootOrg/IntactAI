@@ -201,6 +201,9 @@ pub fn correlation_pass(items: &[Item], rules: &Rules, counted: &[Counted], log:
                 }
             }
         }
+        if h.last > h.first {
+            n.set("until", iso(h.last).into());
+        }
         let mut raw = Row::new();
         raw.set("correlation", c.id.as_str().into());
         raw.set("summary", summary.into());

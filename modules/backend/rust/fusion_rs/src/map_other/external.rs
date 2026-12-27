@@ -135,14 +135,14 @@ fn array(b: &[u8], i: usize, mut f: impl FnMut(usize) -> Checked<usize>) -> Chec
     }
 }
 
-/// The fields of `n` that are read. The first eleven are kept for an alert.
+/// The fields of `n` that are read. The first twelve are kept for an alert.
 #[derive(Clone, Copy)]
 enum F {
-    User, DstIp, Process, Cmdline, Hash, Message, Mitre, DetectedBy, SrcIp, Opened, Session,
+    User, DstIp, Process, Cmdline, Hash, Message, Mitre, DetectedBy, SrcIp, Opened, Session, Until,
     Ts, Host, Domain, Ips, Domains, Hashes, Url, Users, Severity, Rule, Action,
 }
-const KEPT: usize = 11;
-const FIELDS: usize = 22;
+const KEPT: usize = 12;
+const FIELDS: usize = 23;
 /// The JSON text of each field, None where it is absent
 type Fields<'a> = [Option<&'a str>; FIELDS];
 
@@ -158,6 +158,7 @@ fn field(k: &[u8]) -> Option<F> {
         b"detected_by" => F::DetectedBy,
         b"opened" => F::Opened,
         b"session" => F::Session,
+        b"until" => F::Until,
         b"ts" => F::Ts,
         b"host" => F::Host,
         b"src_ip" => F::SrcIp,
@@ -827,6 +828,14 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
                     Some((a, b)) => (if earlier(t, a)?.is_lt() { t } else { a }, if earlier(t, b)?.is_lt() { b } else { t }),
                 });
             }
+            // Of what went on until a later time, that one is the end
+            let mut end: Option<Val> = None;
+            for h in ep.iter().filter(|h| h.ts.0.truthy()) {
+                let t = h.fields.get(F::Until).unwrap_or_else(|| h.ts.0.clone());
+                if end.as_ref().map_or(Ok(true), |e| earlier(e, &t).map(|o| o.is_lt()))? {
+                    end = Some(t);
+                }
+            }
             let first = span.map_or("".into(), |s| s.0.to_text());
             let mut parts: Vec<&str> = vec!["external", o.data_type, &*rule, level, &*first];
             let mut title = format!("{}: {rule}", o.dt);
@@ -908,7 +917,7 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
                 Relationship { sources: vec![module.clone()], ts: ts.clone(), ..r }
             }).collect();
             let e = Entity { kind: kinds[3].clone(), label: title, attrs: a, sources: vec![module.clone()], evidence: evidence(&mut ep.iter().map(|h| h.row)),
-                             severity: severity::shared(level), anomaly: weight, flags: vec![alert.clone()], last_seen: span.and_then(|s| time(s.1)), first_seen: ts, id };
+                             severity: severity::shared(level), anomaly: weight, flags: vec![alert.clone()], last_seen: end.as_ref().and_then(time), first_seen: ts, id };
             Ok((e, rels))
         }).collect()
     }).collect();

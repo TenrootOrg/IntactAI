@@ -230,6 +230,8 @@ def _row(rule_id, title, sev, members, n_extra, summary):
     first, last = (tss[0], tss[-1]) if tss else (None, None)
     n = {"ts": first, "severity": sev, "rule": title, "detected_by": [f"behaviour: {rule_id}"],
          "message": summary, **{k: v for k, v in n_extra.items() if v}}
+    if last != first:
+        n["until"] = last                                  # a case window that begins between the two still shows it
     raw = {"behaviour": rule_id, "summary": summary, "first": first, "last": last, "count": len(members),
            "example_rows": sorted({m[-1] for m in members})[:10]}
     return {"n": n, "raw": raw}
@@ -336,6 +338,8 @@ def _one_per_source(found, period_s):
             pn.update(rule="Brute force then success", severity=max(pn["severity"], n["severity"], key=_SEVERITIES.index))
         praw.update(count=praw["count"] + raw["count"], last=max(praw["last"], raw["last"]),
                     example_rows=sorted({*praw["example_rows"], *raw["example_rows"]})[:10])
+        if praw["last"] != praw["first"]:
+            pn["until"] = praw["last"]
         if won:
             praw["success_for"] = won
         src = n.get("src_ip")

@@ -360,6 +360,9 @@ fn row(rule: &str, title: &str, sev: Val, members: &[Member], extra: Vec<(&str, 
             n.set(k, v);
         }
     }
+    if !last.equals(&first) {
+        n.set("until", last.clone());                      // a case window that begins between the two still shows it
+    }
     let mut raw = Row::new();
     raw.set("behaviour", rule.into());
     raw.set("summary", summary.into());
@@ -529,6 +532,9 @@ fn one_per_source(found: Vec<Item>, period: f64) -> Vec<Item> {
         p.raw.set("count", n.into());
         if get(&f.raw, "last").to_text() > get(&p.raw, "last").to_text() {
             p.raw.set("last", get(&f.raw, "last").clone());
+        }
+        if !get(&p.raw, "last").equals(get(&p.raw, "first")) {
+            p.n.set("until", get(&p.raw, "last").clone());
         }
         let rows: BTreeSet<i64> = [&*p, &f].iter().filter_map(|x| if let Val::List(l) = get(&x.raw, "example_rows") { Some(l) } else { None }).flatten().filter_map(int).collect();
         p.raw.set("example_rows", Val::List(rows.into_iter().take(10).map(Val::Int).collect()));

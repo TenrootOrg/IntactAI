@@ -34,10 +34,19 @@ pub fn finding_in_window(f: &Finding, w: &Window) -> bool {
 
 /// `date_state_in_window`: a state that began before the window is dated at its start, and says since when it was true.
 pub fn date_state_in_window(g: &mut FusionGraph, w: &Window) {
-    let Some(from) = w.from else { return };
+    if w.from.is_none() && w.to.is_none() || w.from.zip(w.to).is_some_and(|(a, b)| a >= b) {
+        return;                                            // open, as in_window
+    }
     let FusionGraph { entities, findings, .. } = g;
     for f in findings {
-        if utc(&f.ts).is_some_and(|t| t < from) && f.entity_ids.iter().any(|i| entities.get(i).is_some_and(|e| on(e.attrs.get("state_span")))) {
+        let Some(t) = utc(&f.ts) else { continue };
+        let has = |k: &str| f.entity_ids.iter().any(|i| entities.get(i).is_some_and(|e| on(e.attrs.get(k))));
+        if w.to.is_some_and(|end| t > end) && has("seen_at_scan") {
+            let seen = head(f.ts.as_deref().unwrap_or(""), 16).replace('T', " ");
+            f.summary = strip(&format!("{} (seen at the scan of {seen} UTC, after this timeframe; since when is not known)", f.summary)).to_owned();
+            f.ts = w.end.clone();
+            f.occ_latest = w.end.clone();
+        } else if w.from.is_some_and(|from| t < from) && has("state_span") {
             let since = head(f.ts.as_deref().unwrap_or(""), 16).replace('T', " ");
             f.summary = strip(&format!("{} (true since {since} UTC, before this timeframe; still true at the scan)", f.summary)).to_owned();
             f.ts = w.start.clone();

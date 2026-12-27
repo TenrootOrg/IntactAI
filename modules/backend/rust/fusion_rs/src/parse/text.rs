@@ -557,9 +557,10 @@ fn thor_finding(d: &Row) -> Option<Item> {
     let host = strip(&meta.text("hostname")).to_string();
     let message: Vec<String> = path.iter().cloned().chain(score.iter().map(|s| format!("score {}", s.to_text()))).collect();
     let mut n = Row(Vec::with_capacity(8));
+    let until = seen.clone().filter(|_| file_ts.is_some());      // the file was still there
     for (k, v) in [("ts", or_null(file_ts.or_else(|| seen.clone()))), ("host", host.into()), ("severity", severity.into()), ("mitre", Val::List(mitre)),
                    ("rule", format!("THOR: {rule}").into()), ("hash", truthy(hashes, "sha256").or_else(|| low.get("sha256")).cloned().unwrap_or(Val::Null)),
-                   ("message", message.join(" ").into())] {
+                   ("until", or_null(until)), ("message", message.join(" ").into())] {
         if v.truthy() {
             n.0.push((k.into(), v));
         }

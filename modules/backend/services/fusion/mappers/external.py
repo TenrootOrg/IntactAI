@@ -177,6 +177,7 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
     for (asset, rule, sev), hits in alerts.items():
         for ep, apart in _findings(hits):
             tss = sorted(h[0] for h in ep if h[0])
+            ends = [h[2].get("until") or h[0] for h in ep if h[0]]
             n0 = ep[0][2]
             eid = keys.event_key(asset, MODULE, data_type, rule, sev, tss[0] if tss else "", *([apart] if apart else []))
             title = f"{dt}: {rule}" + (f" ({apart})" if apart else "")
@@ -214,7 +215,7 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
             ents.append(Entity(id=eid, type="event", label=title, attrs=attrs, sources=[MODULE],
                                evidence=[EvidenceRef(MODULE, run_id, h[1]) for h in ep[:_LOCS]],
                                severity=sev, anomaly=_RW[sev], flags=["detection"],
-                               first_seen=tss[0] if tss else None, last_seen=tss[-1] if tss else None))
+                               first_seen=tss[0] if tss else None, last_seen=max(ends) if ends else None))
             for j in {x for h in ep for x in h[3]}:
                 kind = "executed" if j.startswith("account:") else "event_about"
                 src, dst = (j, eid) if kind == "executed" else (eid, j)

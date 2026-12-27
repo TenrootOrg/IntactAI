@@ -127,9 +127,10 @@ def _map_each(findings, *, run_id: str, provider: str = "cloud", account=None) -
             if not isinstance(f, dict):
                 continue
             rec = f.get("matched_record") if isinstance(f.get("matched_record"), dict) else f
-            ts = keys.norm_ts(F.get(f, "_timestamp", "_finding_time", default=None)
+            ts = keys.norm_ts(F.get(f, "_timestamp", default=None)
                               or F.get(rec, "eventTime", "timeGenerated", "createdDateTime",
-                                       "activityDateTime", "time", default=None))
+                                       "activityDateTime", "time", default=None)
+                              or F.get(f, "_finding_time", default=None))      # the scan's own time: only when nothing else is there
             if f.get("_state_snapshot"):
                 # Account SETUP ("admin + active key + no MFA"), not an event: it has no
                 # time of its own. Stamped with the scan's time it fell outside a case
@@ -445,9 +446,10 @@ def _map_aws(findings, *, run_id, account=None, context=None, alias=None):
             rec = f.get("matched_record") if isinstance(f.get("matched_record"), dict) else f
             state = bool(f.get("_state_snapshot"))
             ts = keys.norm_ts(
-                F.get(f, "_timestamp", "_finding_time", default=None)
+                F.get(f, "_timestamp", default=None)
                 or F.get(rec, "eventTime", "timeGenerated", "createdDateTime", "activityDateTime", "time",
-                         default=None))
+                         default=None)
+                or F.get(f, "_finding_time", default=None))
             last = ts
             if state and not f.get("mitre_attack") and not f.get("mitre"):
                 # runs saved before setup findings carried a technique ("[Unclassified]")
@@ -461,7 +463,8 @@ def _map_aws(findings, *, run_id, account=None, context=None, alias=None):
                 # and inside any case window that overlaps that span
                 last = keys.norm_ts(F.get(f, "_finding_time", default=None))
                 # no creation date (a security group): "seen like this at the scan"
-                ts = _state_since(f, rec) or last
+                since = _state_since(f, rec)
+                ts = since or last
             rule = (F.get(f, "rule_title", "rule", "title", "_rule", default=None)
                     or F.get(rec, "eventName", "operationName", "displayName", default="cloud event"))
             # A multi-account scan (services/aws/members.py) tags each record with its
@@ -474,6 +477,7 @@ def _map_aws(findings, *, run_id, account=None, context=None, alias=None):
             items.append({
                 "acct": acct,
                 "i": i, "rec": rec, "ts": ts, "last": last, "sec": _secs(ts), "rule": rule, "state": state,
+                "seen": state and not since,
                 "severity": from_string(F.get(f, "_severity", "severity", "Severity", "riskLevel",
                                               default="medium")),
                 "mitre": _mitre_ids(f.get("mitre_attack") or f.get("mitre")),
@@ -547,6 +551,8 @@ def _aws_group(grp, casset, run_id, by_actor):
              "cloud_finding": rank(sev) >= rank("medium")}
     if head["state"] and ts:
         attrs["state_span"] = True       # true from first_seen until last_seen (the scan)
+        if head["seen"]:
+            attrs["seen_at_scan"] = True                   # since when is not known
     actor_key, actor_label = head["actor"]
     who = actor_label or "an unknown principal"
     how = _how([it["rec"] for it in grp])

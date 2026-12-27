@@ -53,8 +53,11 @@ class Window:
         self.skipped = 0
 
     def keeps(self, row, ts_column="") -> bool:
-        """A parsed row of a log ({"n": fields}), judged on its exact time."""
+        """A parsed row of a log ({"n": fields}), judged on its exact time. What went on `until` a later one is kept if any of it is inside."""
         n = row["n"]
+        t, end = keys.to_utc_dt(n.get("ts")), keys.to_utc_dt(n.get("until"))
+        if t and end and not (self.lo and end < self.lo or self.hi and t > self.hi):
+            return True
         return self.has(n.get("ts")) or (re.sub(r"[^a-z]", "", ts_column.lower()) in _MADE
                                          and bool(n.get("user") or n.get("host")) and not any(n.get(f) for f in _ACTIVITY))
 

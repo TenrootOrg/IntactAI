@@ -490,8 +490,8 @@ impl<'a> Worker<'a> {
                     let how = if src.contains("pslist") { "rmm_running" } else if src.contains("dns") { "rmm_dns" } else { "rmm_installed" };
                     let t = format!("Remote access tool present: {tool}");
                     let e = self.ent(c, keys::event_key(&c.asset, &[&format!("rmm:{}", lower(tool))]), "event", self.on_host(&t, c), MEDIUM)
-                        .first(self.state_ts(c)).flags(&["detection", "rmm_tool"]).a("title", t).a("level", "medium").a("artifact", art).a("rmm_tool", tool)
-                        .a("path", or(ev.get("Exe"), ev.get("InstallLocation"))).a("version", ev.get("DisplayVersion")).a(how, true);
+                        .flags(&["detection", "rmm_tool"]).a("title", t).a("level", "medium").a("artifact", art).a("rmm_tool", tool)
+                        .a("path", or(ev.get("Exe"), ev.get("InstallLocation"))).a("version", ev.get("DisplayVersion")).a(how, true).state(self.state_ts(c), None);
                     self.push(e);
                 }
                 return Ok(false);
@@ -503,8 +503,8 @@ impl<'a> Worker<'a> {
                     let t = format!("Security service not running: {}", yes(get!(l, "DisplayName")).map_or(svc.into(), Val::to_text));
                     let state = l.get(F::STATE);
                     let e = self.ent(c, keys::event_key(&c.asset, &[&format!("svcstopped:{}", lower(svc))]), "event", self.on_host(&t, c), MEDIUM)
-                        .first(self.state_ts(c)).flags(&["detection"]).a("title", t).a("level", "medium").a("artifact", art).a("service", svc)
-                        .a("state", state).a("details", format!("{svc}: {}", text(state)));
+                        .flags(&["detection"]).a("title", t).a("level", "medium").a("artifact", art).a("service", svc)
+                        .a("state", state).a("details", format!("{svc}: {}", text(state))).state(self.state_ts(c), None);
                     self.push(e);
                 }
                 return Ok(false);
@@ -515,7 +515,7 @@ impl<'a> Worker<'a> {
                 if let Some(kind) = hosts_entry_kind(name, addr) {
                     let t = if kind == "public" { "Hosts file redirects a name to a public IP" } else { "Hosts file blocks a security or update domain" };
                     let first = self.ent(c, keys::event_key(&c.asset, &[&format!("hostsfile:{kind}")]), "event", self.on_host(t, c), MEDIUM)
-                        .first(self.state_ts(c)).flags(&["detection", "hosts_file"]).a("title", t).a("level", "medium").a("artifact", art).a("entry_count", 0);
+                        .flags(&["detection", "hosts_file"]).a("title", t).a("level", "medium").a("artifact", art).a("entry_count", 0).state(self.state_ts(c), None);
                     self.out.acts.push(Act::Hosts { key: (c.asset.clone(), kind), entry: format!("{name} -> {addr}"), first });
                 }
                 return Ok(false);
@@ -524,8 +524,8 @@ impl<'a> Worker<'a> {
                 if lower(&get!(l, "KeyName").map_or("".into(), Val::to_text)) == "uselogoncredential" && get!(l, "KeyValue").is_some_and(|v| v.to_text() == "1") {
                     let t = "WDigest cleartext credential caching enabled";
                     let e = self.ent(c, keys::event_key(&c.asset, &["wdigest:uselogoncredential"]), "event", self.on_host(t, c), 50)
-                        .first(filled(norm(get!(l, "LastModified"))).or_else(|| self.state_ts(c))).flags(&["detection"]).a("title", t).a("level", "high")
-                        .a("artifact", art).a("details", "UseLogonCredential = 1");
+                        .flags(&["detection"]).a("title", t).a("level", "high")
+                        .a("artifact", art).a("details", "UseLogonCredential = 1").state(self.state_ts(c), filled(norm(get!(l, "LastModified"))));
                     self.push(e);
                 }
                 return Ok(false);
@@ -538,8 +538,8 @@ impl<'a> Worker<'a> {
                     let t = "Hidden scheduled task (security descriptor removed)";
                     let e = self.ent(c, keys::event_key(&c.asset, &[&format!("hiddentask:{}", lower(&task))]), "event",
                                      self.on_host(&format!("{t}: {}", head(&task, 60)), c), 50)
-                        .first(filled(norm(get!(l, "Date"))).or_else(|| self.state_ts(c))).flags(&["detection", "persistence"]).a("title", t).a("level", "high")
-                        .a("artifact", art).a("task", &*task).a("details", if cmds.is_empty() { &*task } else { head(&cmds, DETAILS_CAP) });
+                        .flags(&["detection", "persistence"]).a("title", t).a("level", "high")
+                        .a("artifact", art).a("task", &*task).a("details", if cmds.is_empty() { &*task } else { head(&cmds, DETAILS_CAP) }).state(self.state_ts(c), filled(norm(get!(l, "Date"))));
                     self.push(e);
                 }
                 return Ok(false);
@@ -559,7 +559,7 @@ impl<'a> Worker<'a> {
                     let text = |s: &Option<String>| s.as_deref().map(Str::from);
                     let first = self.ent(c, keys::event_key(&c.asset, &[&format!("thor:{rule}")]), "event", self.on_host(&t, c), level_anomaly(f.severity))
                         .first(text(&f.file_ts).or_else(|| text(&f.ts))).flags(&["detection", "thor"]).a("title", t).a("level", f.severity).a("artifact", art)
-                        .a("occurrences", 0).a("mitre", f.mitre.clone()).a("detected_at", text(&f.ts));
+                        .a("occurrences", 0).a("mitre", f.mitre.clone()).a("detected_at", text(&f.ts)).a("state_span", true);
                     self.out.acts.push(Act::Thor { key: (c.asset.clone(), rule), found: f, first, loc: c.loc.clone() });
                 }
                 return Ok(false);
@@ -806,8 +806,11 @@ impl<'a> Worker<'a> {
                 let id: Str = keys::yarahit_id(&c.asset, &name, pid.as_deref().unwrap_or(file.as_deref().unwrap_or(""))).into();
                 let title = format!("YARA: {}{}", head(&name, 60),
                                     file.as_ref().map(|f| format!(" — {}", head(last_part(f, &['\\']), 40))).unwrap_or_default());
-                let e = self.ent(c, id.clone(), "yarahit", &*name, 50).first(ts.clone()).a("rule", rule).a("artifact", art).a("path", file)
+                let mut e = self.ent(c, id.clone(), "yarahit", &*name, 50).first(ts.clone()).a("rule", rule).a("artifact", art).a("path", file)
                     .flags(&["detection"]).a("title", title);
+                if pid.is_none() && ts.as_ref().is_some_and(|t| !t.is_empty()) {      // a file: still there at the scan
+                    e = e.state(self.state_ts(c), ts.clone());
+                }
                 self.push(e);
                 if let Some(p) = pid {
                     self.out.acts.push(Act::Yara { asset: c.asset.clone(), pid: p.into(), id, ts });

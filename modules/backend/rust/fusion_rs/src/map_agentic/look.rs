@@ -209,6 +209,14 @@ impl New {
         self.0.first_seen = t;
         self
     }
+    /// `_seen_state`: true from `since` until the collection `saw` it. With no `since` nobody knows when it began.
+    pub fn state(mut self, saw: Option<Str>, since: Option<Str>) -> Self {
+        let unknown = since.is_none();
+        self.0.last_seen = saw.clone().max(since.clone());
+        self.0.first_seen = since.or(saw);
+        let e = self.a("state_span", true);
+        if unknown { e.a("seen_at_scan", true) } else { e }
+    }
 }
 
 /// What every entity of a run has: a copy for each piece of work, for the same reason as `k`.

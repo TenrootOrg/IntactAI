@@ -395,6 +395,14 @@ def _state_ts(row, collected_at=None):
     return str(v) if v not in (None, "") else keys.norm_ts(collected_at)
 
 
+def _seen(row, collected_at, since=None) -> dict:
+    """For _ent, of a state that the collection saw: true from `since` until then. With no `since` nobody knows
+    when it began, so a window that ends before the collection must not lose it (correlate.entity_in_window)."""
+    seen = _state_ts(row, collected_at)
+    return {"first": since or seen, "last": max(since or "", seen or "") or None, "state_span": True,
+            "seen_at_scan": None if since else True}
+
+
 # Hayabusa / SIGMA level -> anomaly. Kept in lock-step with severity.from_anomaly
 # buckets (>=100 crit, >=20 high, >=10 medium, >=1 low) so the anomaly-derived
 # severity AGREES with the explicit SIGMA level (correlate maxes the two).
@@ -735,7 +743,7 @@ def _keep_logon(store: dict, key, rec: dict) -> dict:
     return out
 
 
-def _ent(eid, etype, label, asset, run_id, locator, *, anomaly=0, first=None,
+def _ent(eid, etype, label, asset, run_id, locator, *, anomaly=0, first=None, last=None,
          flags=None, **attrs):
     a = {"_assets": [asset]}
     a.update({k: v for k, v in dict(attrs, legacy_ids=keys.legacy_of(eid)).items()
@@ -743,7 +751,7 @@ def _ent(eid, etype, label, asset, run_id, locator, *, anomaly=0, first=None,
     return Entity(id=eid, type=etype, label=label, attrs=a, sources=[MODULE],
                   evidence=[EvidenceRef(MODULE, run_id, locator)], anomaly=anomaly,
                   severity=from_anomaly(anomaly), first_seen=first,
-                  last_seen=first, flags=list(flags or []))
+                  last_seen=last or first, flags=list(flags or []))
 
 
 def _artifact_base(name):
@@ -1381,11 +1389,11 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                         ents.append(_ent(
                             keys.event_key(asset, f"rmm:{tool.lower()}"), "event",
                             f"{_t} on {host or asset.split(':')[-1]}", asset, run_id, loc,
-                            anomaly=_level_anomaly("medium"), first=_state_ts(r, collected_at),
+                            anomaly=_level_anomaly("medium"),
                             flags=["detection", "rmm_tool"], title=_t, level="medium",
                             artifact=artifact, rmm_tool=tool,
                             path=_ev.get("Exe") or _ev.get("InstallLocation"),
-                            version=_ev.get("DisplayVersion"), **{_how: True}))
+                            version=_ev.get("DisplayVersion"), **{_how: True}, **_seen(r, collected_at)))
                     continue
 
                 elif ab == "windows.system.criticalservices":
@@ -1397,10 +1405,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                         ents.append(_ent(
                             keys.event_key(asset, f"svcstopped:{svc.lower()}"), "event",
                             f"{_t} on {host or asset.split(':')[-1]}", asset, run_id, loc,
-                            anomaly=_level_anomaly("medium"), first=_state_ts(r, collected_at),
+                            anomaly=_level_anomaly("medium"),
                             flags=["detection"], title=_t, level="medium", artifact=artifact,
                             service=svc, state=F.get(r, *F.STATE),
-                            details=f"{svc}: {F.get(r, *F.STATE)}"))
+                            details=f"{svc}: {F.get(r, *F.STATE)}", **_seen(r, collected_at)))
                     continue
 
                 elif ab == "windows.system.hostsfile":
@@ -1413,9 +1421,9 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             _t = _HOSTS_TITLES[_kind]
                             _he = _ent(keys.event_key(asset, f"hostsfile:{_kind}"), "event",
                                        f"{_t} on {host or asset.split(':')[-1]}", asset, run_id,
-                                       loc, anomaly=_level_anomaly("medium"), first=_state_ts(r, collected_at),
+                                       loc, anomaly=_level_anomaly("medium"),
                                        flags=["detection", "hosts_file"], title=_t,
-                                       level="medium", artifact=artifact, entry_count=0)
+                                       level="medium", artifact=artifact, entry_count=0, **_seen(r, collected_at))
                             _he.attrs["_entries"] = []
                             hosts_ents[(asset, _kind)] = _he
                             ents.append(_he)
@@ -1436,9 +1444,9 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             keys.event_key(asset, "wdigest:uselogoncredential"), "event",
                             f"{_t} on {host or asset.split(':')[-1]}", asset, run_id, loc,
                             anomaly=_level_anomaly("high"),
-                            first=keys.norm_ts(F.get(r, "LastModified", default=None)) or _state_ts(r, collected_at),
                             flags=["detection"], title=_t, level="high", artifact=artifact,
-                            details="UseLogonCredential = 1"))
+                            details="UseLogonCredential = 1",
+                            **_seen(r, collected_at, keys.norm_ts(F.get(r, "LastModified", default=None)))))
                     continue
 
                 elif ab == "windows.registry.taskcache.hiddentasks":
@@ -1452,10 +1460,10 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                             keys.event_key(asset, f"hiddentask:{str(_task).lower()}"), "event",
                             f"{_t}: {str(_task)[:60]} on {host or asset.split(':')[-1]}", asset,
                             run_id, loc, anomaly=_level_anomaly("high"),
-                            first=keys.norm_ts(F.get(r, "Date", default=None)) or _state_ts(r, collected_at),
                             flags=["detection", "persistence"], title=_t, level="high",
                             artifact=artifact, task=str(_task),
-                            details="; ".join(c for c in _cmds if c)[:_EV_DETAILS_CAP] or str(_task)))
+                            details="; ".join(c for c in _cmds if c)[:_EV_DETAILS_CAP] or str(_task),
+                            **_seen(r, collected_at, keys.norm_ts(F.get(r, "Date", default=None)))))
                     continue
 
                 elif ab == "windows.system.domainrole":
@@ -1479,7 +1487,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                                        first=_tf["file_ts"] or _tf["ts"],
                                        flags=["detection", "thor"], title=_t, level=_tf["severity"],
                                        artifact=artifact, occurrences=0, mitre=_tf["mitre"],
-                                       detected_at=_tf["ts"])
+                                       detected_at=_tf["ts"], state_span=True)      # the file was there until the scan
                             _te.attrs["_entries"] = []
                             thor_ents[(asset, _tf["rule"].lower())] = _te
                             ents.append(_te)
@@ -1490,7 +1498,7 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                         _when = _tf["file_ts"] or _tf["ts"]
                         if _when:
                             _te.first_seen = min(_te.first_seen or _when, _when)
-                            _te.last_seen = max(_te.last_seen or _when, _when)
+                            _te.last_seen = max(_te.last_seen or _when, _when, _tf["ts"] or "")
                         _te.attrs["occurrences"] += 1
                         for _ip in _tf["ips"][:10]:
                             _iid = keys.ioc_id("ip", _ip)
@@ -2065,11 +2073,13 @@ def map_agentic(collected_data: dict, *, run_id: str, hostnames: dict | None = N
                     # all. A webshell on disk is a detection on one host as much as on
                     # five — flag it so it reaches the analyst.
                     ents.append(_ent(yid, "yarahit", str(rule), asset, run_id, loc, anomaly=50,
-                                     first=ts, rule=rule, artifact=artifact,
+                                     rule=rule, artifact=artifact,
                                      path=str(ypath) if ypath else None,
                                      flags=["detection"],
                                      title=f"YARA: {str(rule)[:60]}"
-                                           + (f" — {str(ypath).split(chr(92))[-1][:40]}" if ypath else "")))
+                                           + (f" — {str(ypath).split(chr(92))[-1][:40]}" if ypath else ""),
+                                     # a file is still there at the scan
+                                     **(_seen(r, collected_at, ts) if ts and pid is None else {"first": ts})))
                     if pid is not None and proc_by_asset_pid.get((asset, str(pid))):
                         rels.append(Relationship(yid, proc_by_asset_pid[(asset, str(pid))],
                                                  "matched", sources=[MODULE], ts=ts))

@@ -151,8 +151,9 @@ fn rec_of(f: &Row) -> &Row {
     dict(at(f, "matched_record")).unwrap_or(f)
 }
 fn first_time(f: &Row, rec: &Row) -> Option<String> {
-    let t = get(f, &["_timestamp", "_finding_time"]);
-    ts::norm_ts(if t.truthy() { t } else { get(rec, REC_TIMES) })
+    // The scan's own time only when nothing else is there
+    let l = [get(f, &["_timestamp"]), get(rec, REC_TIMES), get(f, &["_finding_time"])];
+    ts::norm_ts(l.iter().find(|t| t.truthy()).unwrap_or(&l[2]))
 }
 fn rule_of(f: &Row, rec: &Row) -> Val {
     let r = get(f, &["rule_title", "rule", "title", "_rule"]);
@@ -516,6 +517,8 @@ struct Item<'a> {
     sec: Option<f64>,
     rule: Val,
     state: bool,
+    /// a state, and since when is not known
+    seen: bool,
     severity: &'static str,
     mitre: Vec<Str>,
     actor: Who,
@@ -529,6 +532,7 @@ fn item<'a>(i: usize, f: &'a Row, account: &Val) -> Raises<Item<'a>> {
     let state = at(f, "_state_snapshot").truthy();
     let mut ts = first_time(f, rec);
     let mut last = ts.clone();
+    let mut seen = false;
     let given = either(&[at(f, "mitre_attack"), at(f, "mitre")]);
     let mut mitre = Err(given);
     if state && !given.truthy() {
@@ -541,7 +545,9 @@ fn item<'a>(i: usize, f: &'a Row, account: &Val) -> Raises<Item<'a>> {
     if state {
         // True since it was set up, until the scan that saw it
         last = ts::norm_ts(get(f, &["_finding_time"]));
-        ts = state_since(f, rec)?.filter(|t| !t.is_empty()).or_else(|| last.clone());
+        let since = state_since(f, rec)?.filter(|t| !t.is_empty());
+        seen = since.is_none();
+        ts = since.or_else(|| last.clone());
     }
     let rule = rule_of(f, rec);
     // A scan of several accounts names the account of each record: another account is another asset.
@@ -550,7 +556,7 @@ fn item<'a>(i: usize, f: &'a Row, account: &Val) -> Raises<Item<'a>> {
     let acct = if !racct.is_empty() && account.truthy() && racct != account.to_text() { racct.into() } else { account.clone() };
     let actor = aws_actor(rec, &acct);
     Ok(Item {
-        i, rec, sec: secs(ts.as_deref()), ts, last, rule, state, severity: severity_of(f),
+        i, rec, sec: secs(ts.as_deref()), ts, last, rule, state, seen, severity: severity_of(f),
         mitre: match mitre {
             Ok(id) => vec![id.into()],
             Err(v) => mitre_ids(v)?,
@@ -682,6 +688,9 @@ fn group(o: &mut Out, grp: &[Item], casset: &Str, by_actor: &ByActor) -> Raises<
     a.set("cloud_finding", Val::Bool(rank(sev) >= rank("medium")));
     if h.state && ts.is_some_and(|t| !t.is_empty()) {
         a.set("state_span", Val::Bool(true));
+        if h.seen {
+            a.set("seen_at_scan", Val::Bool(true));
+        }
     }
     let actor = h.actor.0.as_deref();
     let who = h.actor.1.as_deref().filter(|w| !w.is_empty()).unwrap_or("an unknown principal");

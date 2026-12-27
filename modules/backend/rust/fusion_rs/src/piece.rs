@@ -115,7 +115,12 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
     let (fmt, mut rows, left, mut text) = match input {
         Input::Given(fmt, rows) => (fmt, rows, Vec::new(), String::new()),
         Input::Text(text) => {
-            if let Some((out, st)) = parse::thor_rows(&text) {
+            if let Some((mut out, st)) = parse::thor_rows(&text) {
+                let had = out.len();
+                if let Some(l) = &limit {
+                    out.retain(|r| l.keeps(&r.n, ""));
+                    sum.set("outside_window", count(had - out.len()));
+                }
                 let n = |k: &str| st.get(k).and_then(Val::number).unwrap_or(0.0) as usize;
                 lines.push((format!("THOR scan log: {} Alert/Warning line(s) read as detections; {} other line(s) (Info, notices) left out",
                     thousands(n("findings")), thousands(n("other_lines"))), "info"));

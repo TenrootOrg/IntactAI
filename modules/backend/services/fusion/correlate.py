@@ -256,11 +256,7 @@ def assemble(case_id: str, contributions, run_ids, *, baseline=None, window=None
                         e.flags.append("lowered")
                 if e.type not in _STRUCTURAL_TYPES and e.first_seen:
                     eff = sev.max_level(e.severity, sev.from_anomaly(e.anomaly))
-                    # A cloud account-SETUP row (mappers/cloud.py: "admin + key since <key
-                    # date>, still true at the scan") is in a window its span overlaps.
-                    # Only rows marked state_span; every other event keeps first_seen.
-                    if not in_window(e.first_seen, window) and not (
-                            (e.attrs or {}).get("state_span") and _span_overlaps(e.first_seen, e.last_seen, window)):
+                    if not entity_in_window(e, window):
                         continue
                     # The line between noise and a lowered detection: a row its own
                     # source rated below the floor is filtered; a row a rule (or the
@@ -5175,15 +5171,21 @@ def date_state_in_window(findings, entities, window) -> list:
     after it began, it is dated at the window's start and says since when it was true.
     Only state rows (attrs.state_span); every other finding keeps its own time."""
     import dataclasses
-    start = (window or {}).get("start")
-    s_dt = keys.to_utc_dt(start)
-    if not s_dt:
+    start, end = (window or {}).get("start"), (window or {}).get("end")
+    s_dt, e_dt = keys.to_utc_dt(start), keys.to_utc_dt(end)
+    if not (s_dt or e_dt) or s_dt and e_dt and s_dt >= e_dt:                # open, as in_window
         return findings
+
+    def has(f, attr):
+        return any((getattr(entities.get(eid), "attrs", None) or {}).get(attr) for eid in (f.entity_ids or []))
     out = []
     for f in findings:
         t = keys.to_utc_dt(f.ts)
-        if t and t < s_dt and any(((getattr(entities.get(eid), "attrs", None) or {}).get("state_span"))
-                                  for eid in (f.entity_ids or [])):
+        if t and e_dt and t > e_dt and has(f, "seen_at_scan"):
+            f = dataclasses.replace(f, ts=end, occ_latest=end, summary=(
+                f"{f.summary or ''} (seen at the scan of {str(f.ts)[:16].replace('T', ' ')} UTC, after this "
+                f"timeframe; since when is not known)").strip())
+        elif t and s_dt and t < s_dt and has(f, "state_span"):
             since = str(f.ts)[:16].replace("T", " ")
             f = dataclasses.replace(f, ts=start, summary=(f"{f.summary or ''} (true since {since} UTC, "
                                                           f"before this timeframe; still true at the scan)").strip())
@@ -5199,6 +5201,16 @@ def _span_overlaps(first, last, window) -> bool:
     if not t0 or not t1:
         return True
     return (not e_dt or t0 <= e_dt) and (not s_dt or t1 >= s_dt)
+
+
+def entity_in_window(e, window) -> bool:
+    """As finding_in_window: what was active at any point of the window is in it. An hourly beacon that began
+    before a window that was made narrower later is the case, and by its first hit alone it was gone.
+    A state with no known start (attrs.seen_at_scan) is also in a window that ends before the scan."""
+    if in_window(e.first_seen, window) or (e.last_seen and _span_overlaps(e.first_seen, e.last_seen, window)):
+        return True
+    t, end = keys.to_utc_dt(e.first_seen), keys.to_utc_dt(window.get("end"))
+    return bool((e.attrs or {}).get("seen_at_scan") and t and end and t > end)
 
 
 def finding_in_window(f, window) -> bool:

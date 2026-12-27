@@ -363,13 +363,15 @@ impl<'a> Fold<'a> {
             e.severity = k(from_anomaly(score));
             e.attrs.set(k("level"), f.severity.into());
         }
+        let saw: Option<Str> = f.ts.clone().map(Str::from);
         let when: Option<Str> = f.file_ts.or(f.ts).map(Str::from);
         if let Some(w) = &when {
             if e.first_seen.as_ref().is_none_or(|s| w < s) {
                 e.first_seen = when.clone();
             }
-            if e.last_seen.as_ref().is_none_or(|s| w > s) {
-                e.last_seen = when.clone();
+            let end = when.clone().max(saw);
+            if e.last_seen < end {
+                e.last_seen = end;
             }
         }
         t.1 += 1;
