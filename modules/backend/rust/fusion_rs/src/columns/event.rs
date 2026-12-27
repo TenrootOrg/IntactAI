@@ -1,0 +1,427 @@
+//! A row as the rules see it: `sigma_event`, `rule_fields`, `_asa_fields`; who did it: `_aws_who`,
+//! `_event_who`, `_cloud_who`; and what a log is: `guess_type`, `recognized`.
+use super::{cloud_audit, cloudtrail, or_empty, Raised};
+use crate::pyre::I;
+use crate::value::{head, is_space, lower, strip, Item, Row, Str, Val};
+use crate::{json, lazy_re, ts};
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+
+thread_local! {
+    /// The names inside JSON values: the same few on every row
+    static NAMES: RefCell<json::Names> = RefCell::default();
+}
+
+/// json.loads(v): Err(Raised) is the RecursionError that no caller expects, None the ValueError
+pub(crate) fn loads(v: &str) -> Result<Option<Val>, Raised> {
+    match NAMES.with_borrow_mut(|n| json::loads(v, n)) {
+        Ok(v) => Ok(Some(v)),
+        Err("too deep") => Err(Raised),
+        Err(_) => Ok(None),
+    }
+}
+
+/// A dict that is asked for many keys: with an index.
+#[derive(Default)]
+struct Dict {
+    row: Row,
+    at: FxHashMap<Str, u32>,
+}
+
+impl Dict {
+    fn of(row: Row) -> Dict {
+        let at = row.0.iter().enumerate().map(|(i, (k, _))| (k.clone(), i as u32)).collect();
+        Dict { row, at }
+    }
+    fn set(&mut self, k: Str, v: Val) {
+        match self.at.get(&k) {
+            Some(i) => self.row.0[*i as usize].1 = v,
+            None => {
+                self.at.insert(k.clone(), self.row.len() as u32);
+                self.row.0.push((k, v));
+            }
+        }
+    }
+    fn set_default(&mut self, k: Str, v: Val) {
+        if !self.at.contains_key(&k) {
+            self.set(k, v);
+        }
+    }
+}
+
+lazy_re!(ASA_ID, r"%(?:ASA|FTD)-\d-(\d{6}):");
+lazy_re!(ASA_CMD, r"executed the '(.*)' command\.?\s*$|, executed '(.*)'\s*$|executed cmd: (.*?)\s*$");
+lazy_re!(ASA_USER, r"\bUser '([^']+)'");
+// Cisco IOS command accounting: "%PARSER-5-CFGLOG_LOGGEDCMD: User:admin  logged command:no logging"
+lazy_re!(IOS_CMD, r"%PARSER-\d-CFGLOG_LOGGEDCMD:\s*User:\s*(\S+)\s+logged command:\s*(.*?)\s*$");
+
+/// `_asa_fields`, added to `out`
+fn asa_fields(text: &str, out: &mut Row) {
+    if !text.contains('%') {
+        return;
+    }
+    let Some(m) = ASA_ID.search(text) else {
+        // The fields give the line its own row shape: only a command log may carry the AAA rules' keywords.
+        if let Some(c) = IOS_CMD.search(text) {
+            out.set("user", c.get(1).unwrap_or("").into());
+            out.set("cisco_command", c.get(2).unwrap_or("").into());
+        }
+        return;
+    };
+    out.set("message_id", m.get(1).unwrap_or("").into());
+    if let Some(c) = ASA_CMD.search(text) {
+        out.set("command", (1..4).find_map(|i| c.get(i)).unwrap_or("").into());
+    }
+    if let Some(u) = ASA_USER.search(text) {
+        out.set("user", u.get(1).unwrap_or("").into());
+    }
+}
+
+/// `c\d+`, the whole
+fn is_numbered(k: &str) -> bool {
+    k.strip_prefix('c').is_some_and(|d| !d.is_empty() && d.chars().all(|c| crate::value::digit(c).is_some()))
+}
+/// `_UNNAMED`
+fn is_unnamed(k: &str) -> bool {
+    k == "_line" || k == "syslog_header" || is_numbered(k)
+}
+fn is_text_line(raw: &Row) -> bool {
+    raw.iter().all(|(k, _)| matches!(&**k, "line" | "text"))
+}
+
+lazy_re!(BEFORE_COMMAND, r"^(?:sudo|nohup|time|exec|start|call|@)\s+(?:-\S+\s+)*");
+lazy_re!(WINDOWS_COMMAND, r"\.(exe|bat|cmd)\b|\s/[a-z]\b", I);
+
+/// `sigma_event`: the row a Sigma rule is matched against
+pub fn sigma_event(raw: &Row) -> Result<Row, Raised> {
+    let mut text = if is_text_line(raw) { raw.get("text").filter(|v| !matches!(v, Val::Null)).cloned() } else { None };
+    if text.is_none() {
+        if let Some(line) = raw.get("_line").filter(|v| v.truthy()) {
+            // A line split on spaces has no field a rule can name: the line is its only form.
+            if !raw.iter().all(|(k, _)| is_unnamed(k)) {
+                let mut row = raw.clone();                 // named fields AND a message: rules may read either
+                row.set("_text", line.clone());
+                row.set("text", line.clone());
+                return Ok(row);
+            }
+            text = Some(line.clone());
+        }
+    }
+    if text.is_none() && !raw.is_empty() && raw.iter().all(|(k, _)| is_numbered(k)) {
+        // A "CSV" that is really a text log (Log4j's 10:05:00,123): the line, joined again.
+        let parts: Vec<_> = raw.iter().filter(|(_, v)| !matches!(v, Val::Null)).map(|(_, v)| v.to_text()).collect();
+        text = Some(parts.join(",").into());
+    }
+    if let Some(t) = text {
+        let Val::Str(s) = &t else { return Err(Raised) };
+        let mut row = Row(vec![("_text".into(), t.clone()), ("text".into(), t.clone())]);
+        asa_fields(s, &mut row);
+        return Ok(row);
+    }
+    let mut row = match rule_fields_of(raw)? {
+        Some(more) => {
+            let mut d = Dict::of(raw.clone());
+            more.row.0.into_iter().for_each(|(k, v)| d.set(k, v));
+            d.row
+        }
+        None => raw.clone(),
+    };
+    // A command from a shell history or a script, in the fields the rules read.
+    if let Some(c) = raw.get("powershell_command").filter(|v| v.truthy()) {
+        row.set("EventID", 4104.into());
+        row.set("Channel", "Microsoft-Windows-PowerShell/Operational".into());
+        row.set("Provider_Name", "Microsoft-Windows-PowerShell".into());
+        row.set("ScriptBlockText", c.clone());
+        return Ok(row);
+    }
+    if let Some(c) = raw.get("shell_command").filter(|v| v.truthy()) {
+        let Val::Str(cmd) = c else { return Err(Raised) };
+        let bare = BEFORE_COMMAND.sub(cmd, |_| String::new());
+        let prog = bare.split(is_space).find(|w| !w.is_empty()).unwrap_or("").trim_matches(['"', '\'', '(']);
+        let exe = if prog.contains(['\\', '/']) {
+            prog.to_string()
+        } else if WINDOWS_COMMAND.is_match(cmd) {
+            format!("C:\\{prog}{}", if prog.contains('.') { "" } else { ".exe" })
+        } else {
+            format!("/{prog}")
+        };
+        row.set("Image", exe.into());
+        row.set("CommandLine", c.clone());
+        return Ok(row);
+    }
+    if row.has("eventName") && row.has("eventSource") {
+        cloudtrail::enrich(&mut row);                      // CloudTrail: the request's facts
+        return Ok(row);
+    }
+    for (k, v) in cloud_audit::facts(&row).0 {             // Azure / Entra / Microsoft 365: intact.* fields
+        row.set(k, v);
+    }
+    Ok(row)
+}
+
+fn first<'a>(d: &'a Row, keys: &[&str]) -> Option<&'a Val> {
+    keys.iter().find_map(|k| d.get(k))
+}
+
+/// `_name_value_pairs`: [{"name": "a", "value": 1}, ...] -> {"a": 1}; a change list -> {"a.NewValue": .., "a.OldValue": ..}
+fn name_value_pairs(items: &[Val]) -> Option<Row> {
+    const NEW: [&str; 2] = ["NewValue", "newValue"];
+    const OLD: [&str; 2] = ["OldValue", "oldValue"];
+    let mut out = Row::new();
+    for it in items {
+        let Val::Dict(it) = it else { return None };
+        let Some(Val::Str(n)) = first(it, &["Name", "name", "displayName", "DisplayName", "key", "Key"]) else { return None };
+        if n.is_empty() || it.len() > 3 {
+            return None;
+        }
+        let (new, old) = (first(it, &NEW), first(it, &OLD));
+        if new.is_some() || old.is_some() {
+            for (label, v) in [("NewValue", new), ("OldValue", old)] {
+                if let Some(v) = v.filter(|v| !v.blank()) {
+                    out.set(format!("{n}.{label}"), v.clone());
+                }
+            }
+            continue;
+        }
+        let mut vals = ["value", "Value", "multiValue", "boolValue", "intValue", "multiIntValue"].iter().filter_map(|k| it.get(k));
+        let (Some(v), None) = (vals.next(), vals.next()) else { return None };
+        out.set(n.clone(), match v {
+            Val::List(l) => joined(l),
+            v => v.clone(),
+        });
+    }
+    Some(out)
+}
+
+fn joined(l: &[Val]) -> Val {
+    l.iter().map(Val::to_text).collect::<Vec<_>>().join(", ").into()
+}
+
+/// `_flat`: nested JSON -> one level of dotted keys. `pre` is the key so far, and is left as it was.
+fn flat(o: Val, pre: &mut String, depth: usize, f: &mut impl FnMut(Str, Val)) {
+    let v = match o {
+        Val::Dict(d) if depth < 8 => {
+            let n = pre.len();
+            for (k, v) in d.0 {
+                if n > 0 {
+                    pre.push('.');
+                }
+                pre.push_str(&k);
+                flat(v, pre, depth + 1, f);
+                pre.truncate(n);
+            }
+            return;
+        }
+        Val::List(l) if l.iter().all(|x| !matches!(x, Val::List(_) | Val::Dict(_))) => joined(&l),
+        Val::List(l) => {
+            let mut t = String::new();
+            json::dumps(&Val::List(l), &mut t);
+            head(&t, 8000).into()
+        }
+        v => v,
+    };
+    f(NAMES.with_borrow_mut(|n| n.get(pre)), v);
+}
+
+lazy_re!(JSON_OBJECT, r#"\{\s*["}]"#);
+
+/// Can this value be JSON kept as text?
+fn is_json(v: &Val) -> Option<&str> {
+    let s = v.as_str()?;
+    let good = matches!(s.as_bytes(), [b'{' | b'[', .., b'}' | b']']) && (s.len() <= 20_000 || super::chars(s) <= 20_000)
+        && (s.starts_with('[') || JSON_OBJECT.is_begin(s));   // {4F2A...}: an ID, not JSON
+    good.then_some(s)
+}
+
+/// `rule_fields`: fields the rules name that live inside a value. For the rules only, never normalize().
+pub fn rule_fields(raw: &Row) -> Result<Row, Raised> {
+    Ok(rule_fields_of(raw)?.map(|d| d.row).unwrap_or_default())
+}
+
+fn rule_fields_of(raw: &Row) -> Result<Option<Dict>, Raised> {
+    if !raw.iter().any(|(_, v)| is_json(v).is_some()) {
+        return Ok(None);
+    }
+    let more = inner_fields(&Dict::of(raw.clone()), 0)?;
+    Ok(Some(more).filter(|d| !d.row.is_empty()))
+}
+
+fn inner_fields(raw: &Dict, depth: usize) -> Result<Dict, Raised> {
+    let mut more = Dict::default();
+    for (k, v) in raw.row.iter() {
+        let Some(s) = is_json(v) else { continue };
+        let Some(mut o) = loads(s)? else { continue };
+        if let Val::List(l) = &mut o {
+            // Entra targetResources: a list of one object is that object
+            if matches!(l.as_slice(), [Val::Dict(_)]) && name_value_pairs(l).is_none() {
+                o = l.remove(0);
+            }
+        }
+        match o {
+            Val::Dict(_) => {
+                let mut all = Dict::default();
+                flat(o, &mut k.to_string(), 0, &mut |k, v| if !raw.at.contains_key(&k) { all.set(k, v) });
+                all.row.iter().for_each(|(k, v)| more.set(k.clone(), v.clone()));
+                if depth < 3 && all.row.iter().any(|(_, v)| is_json(v).is_some()) {      // its own change lists
+                    inner_fields(&all, depth + 1)?.row.0.into_iter().for_each(|(k, v)| more.set_default(k, v));
+                }
+            }
+            Val::List(l) => {
+                for (n, v) in name_value_pairs(&l).unwrap_or_default().0 {
+                    more.set_default(format!("{k}.{n}").into(), v);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(more)
+}
+
+/// `_cloud_who`: who did it and to which account, for a cloud audit row whose columns do not say
+pub fn cloud_who(n: &mut Row, ev: &Row) {
+    if let Some(who) = ev.get("intact.actor").filter(|v| v.truthy()) {
+        if !n.get("user").is_some_and(Val::truthy) {
+            n.set("user", who.clone());
+        }
+    }
+    let what = ev.text("intact.object");
+    if ev.text("intact.cloud") == "entra" && is_mail(&what) && lower(&what) != lower(&n.text("user")) {
+        let mut users: Vec<String> = match n.get("users") {
+            Some(Val::List(l)) => l.iter().map(|v| v.to_text().into_owned()).collect(),
+            _ => Vec::new(),
+        };
+        users.push(what);
+        users.sort_unstable();
+        users.dedup();
+        n.set("users", Val::List(users.into_iter().map(Val::from).collect()));
+    }
+}
+
+lazy_re!(UPN, r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b");
+fn is_mail(s: &str) -> bool {
+    s.contains('@') && UPN.is_full(s)
+}
+
+/// `_aws_who`: an IAM user, the person of an SSO session, a role, or root
+pub fn aws_who(raw: &Row) -> Option<Val> {
+    let (kind, arn) = (raw.text("userIdentity.type"), raw.text("userIdentity.arn"));
+    if kind == "Root" || arn.ends_with(":root") && kind != "AWSAccount" {
+        return Some("aws-root".into());                    // "root" alone is the Linux account elsewhere
+    }
+    if kind == "FederatedUser" || arn.contains(":assumed-role/AWSReservedSSO_") {
+        return Some(arn.rsplit_once('/').map_or(&*arn, |(_, u)| u)).filter(|u| !u.is_empty()).map(Val::from);
+    }
+    ["userIdentity.userName", "userIdentity.sessionContext.sessionIssuer.userName"].iter().find_map(|k| raw.get(k).filter(|v| v.truthy()).cloned())
+}
+
+/// Events whose TargetUserName is a group, not a person
+fn is_group_event(v: Option<&Val>) -> bool {
+    v.and_then(Val::number).is_some_and(|n| n.fract() == 0.0 && matches!(n as i64, 4727..=4735 | 4737 | 4754..=4758 | 4764 | 4799))
+}
+const NOT_A_DOMAIN: [&str; 8] = ["nt authority", "nt service", "builtin", "window manager", "font driver host", "iis apppool", "nt virtual machine", "workgroup"];
+
+fn before_dot(s: &str) -> String {
+    lower(s.split('.').next().unwrap_or(""))
+}
+
+/// `_event_who`: the machine and the person of one Windows event
+pub fn event_who(n: &mut Row, raw: &Row) {
+    let host = raw.get("Computer").filter(|v| v.truthy()).or_else(|| n.get("host")).cloned().unwrap_or(Val::Null);
+    let here = before_dot(&or_empty(Some(&host)));
+    n.set("host", host);
+    let sides: &[&str] = if is_group_event(raw.get("EventID")) { &["Subject"] } else { &["Target", "Subject"] };
+    for side in sides {
+        let (u, d) = (raw.text(&format!("{side}UserName")), raw.text(&format!("{side}DomainName")));
+        let (u, d) = (strip(&u), strip(&d));
+        let low = lower(d);
+        let builtin = NOT_A_DOMAIN.contains(&low.as_str());
+        if matches!(u, "" | "-") || u.ends_with('$') || builtin && low != "workgroup" {
+            continue;
+        }
+        // A local account keeps its bare name: the row's machine says whose it is.
+        let bare = u.contains('@') || builtin || matches!(d, "" | "-") || before_dot(d) == here;
+        n.set("user", if bare { u.into() } else { format!("{d}\\{u}").into() });
+        return;
+    }
+    let u = n.text("user");
+    let dom = lower(u.split('\\').next().unwrap_or(""));
+    if (raw.has("TargetUserName") || raw.has("SubjectUserName")) && !u.ends_with('$') || dom.is_empty() || NOT_A_DOMAIN.contains(&dom.as_str()) {
+        n.pop("user");
+    }
+}
+
+/// `_stopped_by_shutdown`: a security service that stops in the minute of a shutdown is low
+pub fn stopped_by_shutdown(rows: &mut [Item]) {
+    let code = |r: &Item| {
+        let id = r.raw.text("EventID");
+        if id.is_empty() { r.raw.text("EventCode") } else { id }
+    };
+    let when = |r: &Item| r.n.get("ts").and_then(|t| ts::from_iso(head(&t.to_text(), 19))).filter(|t| *t != 0);
+    let host = |r: &Item| before_dot(&r.n.text("host"));
+    let stopped = |r: &Item| matches!(r.n.get("detected_by"), Some(Val::List(l)) if matches!(l.as_slice(), [Val::Str(s)] if &**s == "security-service-stopped"));
+    if !rows.iter().any(|r| stopped(r) && code(r) == "7036") {
+        return;
+    }
+    let downs: Vec<(String, i64)> = rows.iter().filter(|r| matches!(code(r).as_str(), "1074" | "6006")).filter_map(|r| Some((host(r), when(r)?))).collect();
+    for r in rows.iter_mut().filter(|r| stopped(r) && code(r) == "7036") {
+        let Some(at) = when(r) else { continue };
+        let h = host(r);
+        if downs.iter().any(|(x, t)| *x == h && (t - at).abs() <= 60_000_000) {
+            r.n.set("severity", "low".into());
+        }
+    }
+}
+
+/// `guess_type`: the kind of log, from what its rows hold
+pub fn guess_type(rows: &[Item]) -> &'static str {
+    let mut score = [("edr", 0usize), ("idp", 0), ("proxy", 0), ("firewall", 0)];
+    for r in rows.iter().take(5000) {
+        let has = |k: &str| r.n.get(k).is_some_and(Val::truthy);
+        // (In a line of text, "process" is only the program that wrote the line.)
+        let line = || r.raw.len() == 2 && is_text_line(&r.raw);
+        let i = if has("hash") || has("cmdline") || has("hashes") || has("process") && !line() {
+            0
+        } else if has("url") || has("domain") {
+            2
+        } else if has("host") && has("severity") && !has("dst_ip") {
+            0                                              // an alert about a machine
+        } else if has("user") && has("src_ip") && !has("dst_ip") {
+            1                                              // a sign-in: who, from where
+        } else if has("src_ip") && has("dst_ip") {
+            3
+        } else {
+            continue;
+        };
+        score[i].1 += 1;
+    }
+    let best = score.iter().copied().reduce(|a, b| if b.1 > a.1 { b } else { a }).unwrap_or(("other", 0));
+    if !rows.is_empty() && best.1 as f64 >= 0.3 * rows.len().min(5000) as f64 { best.0 } else { "other" }
+}
+
+/// `recognized`: understood well enough to keep as structured rows?
+pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
+    let Some(r0) = rows.first() else { return Ok(false) };
+    let half = |n: usize, of: usize| 2 * n >= of;
+    let count = |f: &dyn Fn(&Item) -> bool| rows.iter().filter(|r| f(r)).count();
+    // Columns WITHOUT names are only a structure when they also give a time.
+    let unnamed = !r0.raw.is_empty() && r0.raw.iter().all(|(k, _)| is_unnamed(k));
+    if unnamed && !half(count(&|r| r.n.get("ts").is_some_and(Val::truthy)), rows.len()) {
+        return Ok(false);
+    }
+    // auditd PATH / CWD records carry no host or address, but the auditd rules are written for them.
+    if half(count(&|r| or_empty(r.raw.get("msg")).starts_with("audit(")), rows.len()) {
+        return Ok(true);
+    }
+    let joins = |k: &str| matches!(k, "host" | "user" | "src_ip" | "dst_ip" | "hash" | "domain" | "process" | "url" | "cmdline" | "ips" | "users"
+        | "hashes" | "domains");
+    if half(count(&|r| r.n.iter().any(|(k, _)| joins(k))), rows.len()) {
+        return Ok(true);
+    }
+    // A cloud audit log of what applications did names no user, host or address column.
+    let top = &rows[..rows.len().min(50)];
+    let mut n = 0;
+    for r in top {
+        n += usize::from(sigma_event(&r.raw)?.has("intact.cloud"));
+    }
+    Ok(half(n, top.len()))
+}

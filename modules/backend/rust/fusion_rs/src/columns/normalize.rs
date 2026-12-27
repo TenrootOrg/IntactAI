@@ -1,0 +1,575 @@
+//! Rows to their fields: `normalize`, `_norm_row`, `_severity`, `native_hits`, `_verdict`.
+use super::detect::Mapping;
+use super::names::{asked, last_part, leaf_bits, norm};
+use super::rules::{self, rank, Rule, Rules};
+use super::text::{find_ipv4, indicators, is_domain, is_epoch, severity_word, syslog_ts, ts_text, LISTS};
+use super::{chars, is_blank, or_empty, or_none, Raised};
+use crate::pyre::I;
+use crate::value::{head, lower, parse_float, parse_int, strip, Item, Row, Str, Val};
+use crate::{json, lazy_re};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+
+/// `_sev_scale`: how a severity column counts
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Scale {
+    Top(f64),
+    Words,
+    Inverted,
+}
+
+/// Severity column -> its scale, from piece to piece of a file
+pub type Scales = FxHashMap<Str, Scale>;
+
+pub fn severity_scale<'a>(col: &str, vals: impl Iterator<Item = &'a Val>) -> Scale {
+    // max() as Python counts it: a NaN stays when it is the first
+    let top = vals.filter_map(|v| parse_float(&v.to_text())).reduce(|a, b| if b > a { b } else { a }).unwrap_or(0.0);
+    let name = norm(col);
+    if top != 0.0 && top <= 4.0 && (name.ends_with("priority") || matches!(name.as_str(), "alertseverity" | "priorityid")) {
+        return Scale::Inverted;
+    }
+    match name.as_str() {
+        "rulelevel" if top <= 15.0 => Scale::Top(15.0),
+        "cefseverity" | "sev" => Scale::Top(10.0),
+        // A syslog or a log level (Azure and Windows write 4 for "informational") is no severity scale.
+        "level" | "loglevel" | "eventlevel" | "bodylevel" | "pri" | "priority" => Scale::Words,
+        _ if top > 100.0 => Scale::Words,
+        _ => Scale::Top(top),
+    }
+}
+
+/// `_severity`; int() of an infinity or a NaN raises
+pub fn severity(v: &str, scale: Scale) -> Result<Option<&'static str>, Raised> {
+    let s = lower(strip(v));
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if let Some(w) = severity_word(&s) {
+        return Ok(Some(w));
+    }
+    // API enums, SEVERITY_LEVEL_HIGH: r"[a-z_]*_(\w+?)", the whole
+    if let Some((a, b)) = s.rsplit_once('_') {
+        if a.bytes().all(|c| c.is_ascii_lowercase() || c == b'_') {
+            if let Some(w) = severity_word(b) {
+                return Ok(Some(w));
+            }
+        }
+    }
+    let Some(n) = parse_float(&s) else { return Ok(None) };
+    let int = || if n.is_finite() { Ok(n.trunc() as i64) } else { Err(Raised) };
+    let up_to = |steps: &[(f64, &'static str)], more| steps.iter().find(|(x, _)| n <= *x).map_or(more, |(_, w)| *w);
+    Ok(Some(match scale {
+        Scale::Words => return Ok(None),
+        Scale::Inverted => match int()? {                  // Snort / Suricata / Firepower: 1 is the worst
+            1 => "high",
+            2 => "medium",
+            3 => "low",
+            _ => "informational",
+        },
+        Scale::Top(15.0) => up_to(&[(3.0, "informational"), (6.0, "low"), (9.0, "medium"), (11.0, "high")], "critical"),
+        Scale::Top(t) if t <= 5.0 => ["informational", "low", "medium", "high", "critical"][int()?.saturating_sub(1).clamp(0, 4) as usize],
+        Scale::Top(t) if t <= 10.0 => up_to(&[(3.0, "low"), (6.0, "medium"), (8.0, "high")], "critical"),
+        _ if n < 40.0 => "low",
+        _ if n < 70.0 => "medium",
+        _ if n < 90.0 => "high",
+        _ => "critical",
+    }))
+}
+
+/// The product's own verdict in a row: the rule, the value, the field
+pub struct Hit<'r> {
+    pub rule: &'r Rule,
+    pub value: String,
+    pub field: String,
+}
+
+const NONE: u16 = u16::MAX;
+
+/// What one column name means to the rules and to the mapping
+struct Info {
+    key: Str,
+    rules: Vec<u16>,
+    slot: u16,
+    mapped: bool,
+    zone: bool,
+    bits: u8,
+}
+
+/// The columns seen so far, and those of the row at hand.
+pub struct Names<'r> {
+    rules: &'r Rules,
+    slots: &'r [Str],
+    mapped: usize,
+    infos: Vec<Info>,
+    at: FxHashMap<Str, u32>,
+    row: Vec<u32>,
+}
+
+impl<'r> Names<'r> {
+    pub fn new(rules: &'r Rules) -> Self {
+        Names::with(rules, &[], 0)
+    }
+    /// `slots`: the columns to give a place; the first `mapped` of them hold a field
+    fn with(rules: &'r Rules, slots: &'r [Str], mapped: usize) -> Self {
+        Names { rules, slots, mapped, infos: Vec::new(), at: FxHashMap::default(), row: Vec::new() }
+    }
+    fn read(&mut self, r: &Row) {
+        if self.infos.len() > 100_000 {                    // free-form keys
+            self.infos.clear();
+            self.at.clear();
+            self.row.clear();
+        }
+        self.row.resize(r.len(), 0);
+        for (i, (k, _)) in r.0.iter().enumerate() {
+            // Mostly the row before has the same name here, and the same copy of it.
+            if self.infos.get(self.row[i] as usize).is_some_and(|x| Str::ptr_eq(&x.key, k)) {
+                continue;
+            }
+            self.row[i] = match self.at.get(k) {
+                Some(n) => *n,
+                None => {
+                    let n = self.infos.len() as u32;
+                    self.infos.push(self.info(k));
+                    self.at.insert(k.clone(), n);
+                    n
+                }
+            };
+        }
+    }
+    fn info(&self, k: &Str) -> Info {
+        let (name, last) = (norm(k), norm(last_part(k)));
+        let of = |n: &str| self.rules.by_field.get(n).map_or(&[][..], Vec::as_slice);
+        let mut rules: Vec<u16> = of(&name).iter().chain(of(&last)).copied().filter(|i| !self.rules.native[*i as usize].nested_only).collect();
+        rules.sort_unstable();
+        rules.dedup();
+        let slot = self.slots.iter().position(|s| s == k);
+        Info { key: k.clone(), rules, slot: slot.map_or(NONE, |i| i as u16), mapped: slot.is_some_and(|i| i < self.mapped),
+               zone: matches!(name.as_str(), "timezone" | "tz" | "timezoneoffset"), bits: leaf_bits(&last) }
+    }
+    fn cells<'a>(&'a self, r: &'a Row) -> impl Iterator<Item = (&'a Info, &'a Val)> {
+        self.row.iter().zip(&r.0).map(|(i, (_, v))| (&self.infos[*i as usize], v))
+    }
+}
+
+/// `_NESTED_PAIR.findall`: `"([A-Za-z0-9_.@-]{1,80})"\s*:\s*"?([^"\n,}\]]{0,300})`
+fn nested_pairs(s: &str) -> Vec<(&str, &str)> {
+    let b = s.as_bytes();
+    let space = |mut i: usize| {
+        while let Some(c) = s[i..].chars().next().filter(|c| crate::value::is_space(*c)) {
+            i += c.len_utf8();
+        }
+        i
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(q) = s[i..].find('"') {
+        let from = i + q + 1;
+        i = from;
+        let n = b[from..].iter().take(81).take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'@' | b'-')).count();
+        if !(1..=80).contains(&n) || b.get(from + n) != Some(&b'"') {
+            continue;
+        }
+        let colon = space(from + n + 1);
+        if b.get(colon) != Some(&b':') {
+            continue;
+        }
+        let mut v = space(colon + 1);
+        if b.get(v) == Some(&b'"') {
+            v += 1;
+        }
+        let rest = &s[v..];
+        let val = head(&rest[..rest.find(['"', '\n', ',', '}', ']']).unwrap_or(rest.len())], 300);
+        out.push((&s[from..from + n], val));
+        i = v + val.len();
+    }
+    out
+}
+
+/// `_and_holds`: another field of the same row must match too
+fn and_holds<'a>(rule: &Rule, cells: impl Fn() -> Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> bool {
+    if rule.and.is_empty() {
+        return true;
+    }
+    let cells: Vec<_> = cells().into_iter().map(|(k, v)| (norm(k), norm(last_part(k)), v)).collect();
+    rule.and.iter().all(|c| cells.iter().any(|(k, l, v)| (c.fields.contains(k) || c.fields.contains(l)) && c.rx.is_full(strip(v))))
+}
+
+/// `native_hits`: the product's own verdicts in one raw row
+pub fn native_hits<'r>(raw: &Row, names: &mut Names<'r>) -> Vec<Hit<'r>> {
+    names.read(raw);
+    hits_of(raw, names)
+}
+
+fn hits_of<'r>(raw: &Row, names: &Names<'r>) -> Vec<Hit<'r>> {
+    let rules: &'r Rules = names.rules;
+    let mut hits = Vec::new();
+    if rules.native.is_empty() {
+        return hits;
+    }
+    for (info, v) in names.cells(raw) {
+        if v.blank() || matches!(v, Val::Dict(_) | Val::List(_)) {
+            continue;
+        }
+        if let Val::Str(s) = v {
+            let s = strip(s);
+            if s.len() > 2 && (s.starts_with("{\"") || s.starts_with("[{") || s.starts_with("[\"")) {   // nested findings: scan their keys
+                let pairs = nested_pairs(head(s, 20_000));
+                let mut name = String::new();
+                for (k, v) in &pairs {
+                    name.clear();
+                    name.extend(k.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()));
+                    for r in rules.by_field.get(&name).map_or(&[][..], Vec::as_slice).iter().map(|i| &rules.native[*i as usize]) {
+                        // An `and:` must hold inside the same blob, not in the row.
+                        if r.rx.is_full(strip(v)) && and_holds(r, || {
+                            let mut last: FxHashMap<&str, &str> = FxHashMap::default();
+                            last.extend(pairs.iter().copied());
+                            last.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k, v.into())).collect()
+                        }) {
+                            hits.push(Hit { rule: r, value: strip(v).into(), field: k.to_string() });
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+        if info.rules.is_empty() {
+            continue;
+        }
+        let text = v.to_text();
+        let s = strip(&text);
+        for r in info.rules.iter().map(|i| &rules.native[*i as usize]) {
+            if r.rx.is_full(s) && and_holds(r, || raw.iter().filter(|(_, v)| !v.blank()).map(|(k, v)| (&**k, v.to_text())).collect()) {
+                hits.push(Hit { rule: r, value: s.into(), field: info.key.to_string() });
+            }
+        }
+    }
+    hits
+}
+
+/// Has it as many ASCII letters in a row?
+fn letters(s: &str, n: usize) -> bool {
+    s.as_bytes().windows(n).any(|w| w.iter().all(u8::is_ascii_alphabetic))
+}
+
+/// `_verdict`: a product's own verdict makes the row a detection
+pub fn verdict(n: &mut Row, hits: &[Hit]) {
+    let stated = n.text("severity");
+    // The product graded the row: a presence-only rule does not regrade it.
+    let hits: Vec<&Hit> = hits.iter().filter(|h| stated.is_empty() || !h.rule.only_without_severity).collect();
+    let worth = |h: &Hit| rank(&h.rule.severity).unwrap_or(0);
+    let Some(top) = hits.iter().copied().reduce(|a, b| if worth(b) > worth(a) { b } else { a }) else { return };
+    if worth(top) > if stated.is_empty() { 0 } else { rank(&stated).unwrap_or(0) } {
+        n.set("severity", top.rule.severity.as_str().into());
+    }
+    if !n.get("rule").is_some_and(Val::truthy) || rank(&stated).unwrap_or(0) < 2 {
+        // A row that the product did not call an alert has no title of its own: the rule's title,
+        // else the product's own words; a number or a flag says nothing alone ("WAFAttackScore = 4").
+        let v = &top.value;
+        let title = if top.rule.title.truthy() {
+            top.rule.title.clone()
+        } else if letters(v, 3) && chars(v) <= 120 && !v.eq_ignore_ascii_case("true") && !v.eq_ignore_ascii_case("yes") {
+            v.as_str().into()
+        } else {
+            let msg = n.text("message");
+            match strip(&msg) {
+                m if (8..=160).contains(&chars(m)) => m.into(),
+                _ => format!("{} = {}", last_part(&top.field), head(v, 80)).into(),
+            }
+        };
+        n.set("rule", title);
+    }
+    let mut ids: Vec<&str> = hits.iter().map(|h| h.rule.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    n.set("detected_by", Val::List(ids.into_iter().map(Val::from).collect()));
+}
+
+lazy_re!(HAS_OFF, r"(Z|[+-]\d{2}:?\d{2}|\b(GMT|UTC))\s*$", I);
+/// Does the time end in its offset?
+fn has_offset(s: &str) -> bool {
+    if !s.is_ascii() {
+        return HAS_OFF.is_match(s);
+    }
+    let b = strip(s).as_bytes();
+    let digits = |x: &[u8]| x.iter().all(u8::is_ascii_digit);
+    match b {
+        [.., b'Z' | b'z'] => true,
+        [.., b'+' | b'-', h1, h2, b':', m1, m2] if digits(&[*h1, *h2, *m1, *m2]) => true,
+        _ => {
+            let l = b.len();
+            l >= 5 && matches!(b[l - 5], b'+' | b'-') && digits(&b[l - 4..])
+                || l >= 3 && (b[l - 3..].eq_ignore_ascii_case(b"GMT") || b[l - 3..].eq_ignore_ascii_case(b"UTC"))
+                    && (l == 3 || !(b[l - 4].is_ascii_alphanumeric() || b[l - 4] == b'_'))
+        }
+    }
+}
+
+lazy_re!(OFFSET, r"(?:UTC|GMT)?\s*([+-])(\d{1,2}):?(\d{2})?", I);
+/// `_row_tz`, from the value of the row's zone column
+fn zone(z: &str) -> Option<String> {
+    if let Some(c) = OFFSET.full(z) {
+        return Some(format!("{}{:02}:{}", c.get(1)?, parse_int(c.get(2)?)?, c.get(3).unwrap_or("00")));
+    }
+    // Abbreviations are ambiguous; these are the readings Elastic and the vendors use.
+    Some(match lower(z).as_str() {
+        "utc" | "gmt" | "z" | "wet" => "+00:00",
+        "west" | "bst" | "cet" => "+01:00",
+        "cest" | "eet" => "+02:00",
+        "eest" | "msk" => "+03:00",
+        "ist" => "+05:30",
+        "pkt" => "+05:00",
+        "ict" => "+07:00",
+        "sgt" | "hkt" | "awst" => "+08:00",
+        "jst" | "kst" => "+09:00",
+        "aest" => "+10:00",
+        "aedt" => "+11:00",
+        "nzst" => "+12:00",
+        "nzdt" => "+13:00",
+        "est" | "cdt" => "-05:00",
+        "edt" => "-04:00",
+        "cst" | "mdt" => "-06:00",
+        "mst" | "pdt" => "-07:00",
+        "pst" => "-08:00",
+        "akst" => "-09:00",
+        "hst" => "-10:00",
+        _ => return None,
+    }.into())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Ts,
+    Severity,
+    Ip,
+    Who,                                                   // user; and host, which also loses its domain
+    Host,
+    Domain,
+    Rule,
+    Other,
+}
+
+/// `_blank`: "-", "N/A", "(null)" is a log's way to say no account and no host
+fn no_value(kind: Kind, v: Option<&Val>) -> bool {
+    let Some(v) = v else { return true };
+    v.blank() || matches!(kind, Kind::Who | Kind::Host) && {
+        let t = v.to_text();
+        let t = strip(&t);
+        t.len() <= 6 && ["-", "na", "n/a", "null", "(null)", "none", "?"].iter().any(|x| t.eq_ignore_ascii_case(x))
+    }
+}
+
+lazy_re!(NO_RULE, r"\s*(-|none|n/?a|null|unknown|\(\d+\)|0)\s*", I);
+
+struct Field {
+    name: Str,
+    kind: Kind,
+    slot: u16,
+    alt: Vec<u16>,
+}
+
+/// The mapping with each column's place, so that a row is walked once.
+struct Plan {
+    fields: Vec<Field>,
+    slots: Vec<Str>,
+    mapped: usize,
+    message: u16,
+    time: u16,                                             // the "time" column beside a "date" one
+    header: u16,
+    severity: Vec<u16>,                                    // its column, then the others of it
+    scale: Scale,
+    /// Is the domain column a name that a client asked for: whatever the row has, or with these columns
+    asked: [bool; 2],
+}
+
+impl Plan {
+    fn new(mapping: &Mapping, scale: Scale, time: Option<Str>) -> Plan {
+        let mut slots: Vec<Str> = Vec::new();
+        let mut slot = |c: &Str| slots.iter().position(|s| s == c).unwrap_or_else(|| {
+            slots.push(c.clone());
+            slots.len() - 1
+        }) as u16;
+        let fields: Vec<Field> = mapping.cols.iter().map(|(f, c)| Field {
+            name: f.clone(),
+            kind: match &**f {
+                "ts" => Kind::Ts,
+                "severity" => Kind::Severity,
+                "src_ip" | "dst_ip" => Kind::Ip,
+                "host" => Kind::Host,
+                "user" => Kind::Who,
+                "domain" => Kind::Domain,
+                "rule" => Kind::Rule,
+                _ => Kind::Other,
+            },
+            slot: slot(c),
+            alt: mapping.alt(f).iter().map(&mut slot).collect(),
+        }).collect();
+        mapping.alt.iter().flat_map(|(_, cs)| cs).for_each(|c| {
+            slot(c);
+        });
+        let of = |f: &str| fields.iter().find(|x| &*x.name == f);
+        let (message, severity) = (of("message").map_or(NONE, |f| f.slot),
+                                   of("severity").map(|f| std::iter::once(f.slot).chain(f.alt.iter().copied()).collect()).unwrap_or_default());
+        let mapped = slots.len();
+        let mut slot = |c: &Str| slots.iter().position(|s| s == c).unwrap_or_else(|| {
+            slots.push(c.clone());
+            slots.len() - 1
+        }) as u16;
+        let time = time.map_or(NONE, |t| slot(&t));
+        let header = slot(&"syslog_header".into());
+        let domain = mapping.get("domain").map_or("None", |c| c);
+        Plan { fields, slots, mapped, message, time, header, severity, scale, asked: [asked(domain, 0), asked(domain, 3)] }
+    }
+}
+
+fn set_indicators(n: &mut Row, text: &str) {
+    for (k, l) in LISTS.iter().zip(indicators(text)) {
+        if !l.is_empty() {
+            n.set(*k, Val::List(l.into_iter().map(Val::from).collect()));
+        }
+    }
+}
+
+/// `_norm_row`
+fn norm_row(r: &Row, plan: &Plan, names: &Names) -> Result<Row, Raised> {
+    let mut cells: Vec<Option<&Val>> = vec![None; plan.slots.len()];
+    let mut bits = 0;
+    for (x, v) in names.cells(r) {
+        if x.slot != NONE {
+            cells[x.slot as usize] = Some(v);
+        }
+        bits |= x.bits;
+    }
+    let cell = |s: u16| cells.get(s as usize).copied().flatten();
+    let mut n = Row(Vec::with_capacity(plan.fields.len() + 6));
+    for f in &plan.fields {
+        let mut v = cell(f.slot);
+        if no_value(f.kind, v) {
+            v = f.alt.iter().map(|s| cell(*s)).find(|v| !no_value(f.kind, *v)).flatten();
+        }
+        let Some(v) = v else { continue };
+        let text = v.to_text();
+        let got: Option<Val> = match f.kind {
+            Kind::Ts => {
+                let text = match cell(plan.time).filter(|t| t.truthy()) {
+                    Some(t) => format!("{text} {}", t.to_text()).into(),
+                    None => text,
+                };
+                let z = if has_offset(&text) || is_epoch(strip(&text)) { None } else {
+                    names.cells(r).find(|(x, v)| x.zone && !v.blank()).and_then(|(_, v)| zone(strip(&v.to_text())))
+                };
+                match z {
+                    Some(z) => ts_text(&format!("{text} {z}"))?,
+                    None => ts_text(&text)?,
+                }.map(Val::from)
+            }
+            Kind::Severity => severity(&text, plan.scale)?.map(Val::from),
+            Kind::Ip => find_ipv4(&text).map(Val::from),
+            Kind::Host => Some(strip(&text)).map(|t| t.rsplit_once('\\').map_or(t, |(_, h)| h).into()),
+            Kind::Domain => Some(strip(&text).trim_end_matches('.').into()),
+            Kind::Rule if NO_RULE.is_full(&text) => None,
+            _ => Some(match v {
+                Val::Str(s) if strip(s).len() == s.len() && s.len() <= 4000 => v.clone(),      // no copy of the text
+                _ => head(strip(&text), 4000).into(),
+            }),
+        };
+        if let Some(v) = got.filter(Val::truthy) {
+            n.0.push((f.name.clone(), v));
+        }
+    }
+    // A "domain" that is no public domain is a host name (CEF dhost is either), unless somebody asked for it.
+    if n.get("domain").and_then(Val::as_str).is_some_and(|d| !is_domain(d)) {
+        if let (Some(d), false) = (n.pop("domain"), plan.asked[usize::from(bits == 3)]) {
+            n.set_default("host", d);
+        }
+    }
+    // A stated severity with no rule column: name the finding by what said so.
+    if let (true, false, Some(own)) = (n.has("severity"), n.has("rule"), plan.severity.first()) {
+        let col = *plan.severity.iter().find(|s| !is_blank(cell(**s))).unwrap_or(own);
+        let msg = or_empty(n.get("message"));
+        let msg = strip(&msg);
+        // The row's own words first: Firepower's intrusion message is the signature.
+        let rule = if (8..=160).contains(&chars(msg)) && letters(msg, 4) { msg.into() }
+                   else { Val::from(format!("{}: {}", plan.slots[col as usize], or_none(cell(col)))) };
+        n.set("rule", rule);
+    }
+    if !n.has("ts") {
+        match cell(plan.header).filter(|h| h.truthy()) {
+            Some(Val::Str(h)) => {
+                if let Some(t) = syslog_ts(h)? {
+                    n.set("ts", t.into());
+                }
+            }
+            Some(_) => return Err(Raised),                 // a search in what is no text
+            None => {}
+        }
+    }
+    let mut free: Vec<std::borrow::Cow<str>> = Vec::new();
+    for (x, v) in names.cells(r) {
+        if x.slot == plan.message && x.slot != NONE || !x.mapped && v.as_str().is_some_and(|s| s.starts_with("[{")) {
+            free.push(v.to_text());
+        }
+    }
+    match free.as_slice() {
+        [] => {}
+        [t] => set_indicators(&mut n, t),
+        l => set_indicators(&mut n, &l.join(" ")),
+    }
+    Ok(n)
+}
+
+/// `normalize`: each row with its fields. `errors` counts the rows that could not be read: such a row
+/// keeps its indicators and its raw form. `scales` carries the severity scale from piece to piece.
+pub fn normalize(rows: Vec<Row>, mapping: &Mapping, errors: &mut usize, scales: &mut Scales) -> Vec<Item> {
+    let mut scale = Scale::Top(0.0);
+    if let Some(c) = mapping.get("severity") {
+        scale = scales.get(c).copied().unwrap_or_else(|| severity_scale(c, rows.iter().take(2000).filter_map(|r| r.get(c)).filter(|v| !v.blank())));
+        if scale != Scale::Top(0.0) {
+            scales.insert(c.clone(), scale);
+        }
+    }
+    // W3C / IIS / FortiGate split the moment into a "date" and a "time" column.
+    let split = mapping.get("ts").is_some_and(|c| norm(c) == "date");
+    let time = if split { rows.first().and_then(|r| r.iter().map(|(k, _)| k).find(|k| norm(k) == "time").cloned()) } else { None };
+    let plan = Plan::new(mapping, scale, time);
+    let rules = rules::get();
+    let (out, bad): (Vec<Item>, Vec<bool>) = rows.into_par_iter().with_min_len(64).map_init(|| Names::with(&rules, &plan.slots, plan.mapped), |names, r| {
+        names.read(&r);
+        match norm_row(&r, &plan, names) {
+            Ok(mut n) => {
+                verdict(&mut n, &hits_of(&r, names));
+                (Item { n, raw: r }, false)
+            }
+            Err(Raised) => {
+                let mut n = Row::new();
+                let raw = Val::Dict(r);
+                let mut text = String::new();
+                json::dumps(&raw, &mut text);
+                set_indicators(&mut n, &text);
+                let Val::Dict(raw) = raw else { unreachable!() };
+                (Item { n, raw }, true)
+            }
+        }
+    }).unzip();
+    *errors += bad.iter().filter(|b| **b).count();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offsets() {
+        for s in ["2026-12-07T10:00:00Z", "x utc ", "+0200", "10:00 -05:30\n", "a+0230", "GMT"] {
+            assert!(has_offset(s) && HAS_OFF.is_match(s), "{s}");
+        }
+        for s in ["2026-12-07", "xUTC", "1-023", "", "+02:0", "_GMT", "10:00"] {
+            assert!(!has_offset(s) && !HAS_OFF.is_match(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn letters_in_a_row() {
+        assert!(letters("ab3cde", 3) && !letters("ab3cd", 3));
+    }
+}
