@@ -1629,7 +1629,14 @@ def _relabel_source(ents, rels, frm, to):
         fix(getattr(r, "sources", None))
 
 
-def _velo_hunt_contribution(rid, det, log=None, collected_at=None):
+def _in_limit(rows, limit):
+    """A Velociraptor run's rows that fusion maps: the supported artifacts, without the
+    events outside the case's window."""
+    rows = _filter_supported(rows)
+    return limit.rows(rows) if limit else rows
+
+
+def _velo_hunt_contribution(rid, det, log=None, collected_at=None, limit=None):
     """A live Velociraptor HUNT (velociraptor_hunt run). The run stores its hunt_id;
     pull the hunt's rows across every reporting client, persist them once (so the
     token A/B + later views are stable + fast), map via the shared mapper, and label
@@ -1646,7 +1653,7 @@ def _velo_hunt_contribution(rid, det, log=None, collected_at=None):
         return [], []
 
     def _map(rows):
-        ents, rels = map_agentic(_filter_supported(rows), run_id=rid, hostnames=det.get("hostnames") or {},
+        ents, rels = map_agentic(_in_limit(rows, limit), run_id=rid, hostnames=det.get("hostnames") or {},
                                  collected_at=collected_at)
         _relabel_source(ents, rels, "agentic", "velociraptor")
         return ents, rels
@@ -1663,7 +1670,7 @@ def _velo_hunt_contribution(rid, det, log=None, collected_at=None):
         det["hostnames"] = saved.get("hostnames") or det.get("hostnames") or {}
         if log:
             log(f"hunt {hunt_id or flow_id}: settled in Velociraptor and already saved in full — not re-read", "info")
-        return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map)
+        return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map, limit)
     cd = {}
     _scratch = None
     try:
@@ -2012,20 +2019,25 @@ def _mapper_code_hash() -> str:
     return _code_hash
 
 
-def _cached_map(fp, det, load_rows, map_rows):
+def _cached_map(fp, det, load_rows, map_rows, limit=None):
     """map_rows(load_rows()), served from MAP_CACHE_NAME when nothing it depends on
-    moved. Any trouble reading or writing the cache is a miss, never an error."""
+    moved. Any trouble reading or writing the cache is a miss, never an error. `limit` is
+    the timeframe.Window that map_rows leaves events out with."""
     import pickle
     from .schema import _MAP_SKIPS
     st = os.stat(fp)
+    dates = [str(limit.lo), str(limit.hi)] if limit else []
+    was = limit.skipped if limit else 0
     key = json.dumps([st.st_size, st.st_mtime_ns, _mapper_code_hash(),
-                      det.get("hostnames") or {}], sort_keys=True, default=str)
+                      det.get("hostnames") or {}, *dates], sort_keys=True, default=str)
     cache = os.path.join(os.path.dirname(fp), MAP_CACHE_NAME)
     box = _MAP_SKIPS.get()
     try:
         with open(cache, "rb") as f:
             if pickle.load(f) == key:                  # the key first: a stale body is never unpickled
-                ents, rels, skips = pickle.load(f)
+                ents, rels, skips, outside = pickle.load(f)
+                if limit:
+                    limit.skipped += outside
                 # Rows the mapper skipped are reported as a PARTIAL graph; a cache
                 # hit must say so too.
                 for where, (n, first) in skips.items():
@@ -2046,7 +2058,7 @@ def _cached_map(fp, det, load_rows, map_rows):
         st2 = os.stat(fp)
         if (st2.st_size, st2.st_mtime_ns) != (st.st_size, st.st_mtime_ns):
             key = json.dumps([st2.st_size, st2.st_mtime_ns, _mapper_code_hash(),
-                              det.get("hostnames") or {}], sort_keys=True, default=str)
+                              det.get("hostnames") or {}, *dates], sort_keys=True, default=str)
     except OSError:
         pass
     ents, rels = map_rows(rows)
@@ -2059,7 +2071,7 @@ def _cached_map(fp, det, load_rows, map_rows):
         try:
             with open(tmp, "wb") as f:
                 pickle.dump(key, f, protocol=pickle.HIGHEST_PROTOCOL)
-                pickle.dump((ents, rels, skips), f, protocol=pickle.HIGHEST_PROTOCOL)
+                pickle.dump((ents, rels, skips, limit.skipped - was if limit else 0), f, protocol=pickle.HIGHEST_PROTOCOL)
             os.replace(tmp, cache)
         except Exception as e:                         # noqa: BLE001  disk full etc.: just slower next time
             print(f"[FUSION] map cache not written: {cache}: {e}", flush=True)
@@ -2070,16 +2082,16 @@ def _cached_map(fp, det, load_rows, map_rows):
     return ents, rels
 
 
-def _contribution_for_run(run, log=None, refetch=False):
+def _contribution_for_run(run, log=None, refetch=False, limit=None):
     """A member run's entities, read in the Velociraptor org the run was started
     in: a case can hold runs of several orgs, and fusion runs from timers and
     other requests that have no (or another) org selected."""
     from services import velo_org
     with velo_org.use(velo_org.of_run(run)):
-        return _contribution_for_run_in_org(run, log=log, refetch=refetch)
+        return _contribution_for_run_in_org(run, log=log, refetch=refetch, limit=limit)
 
 
-def _contribution_for_run_in_org(run, log=None, refetch=False):
+def _contribution_for_run_in_org(run, log=None, refetch=False, limit=None):
     atype, rid = run.get("automation_type"), run.get("run_id")
     det = run.get("details") or {}
     # External data's "Use in analysis" switch, off. Log data and a Velociraptor
@@ -2104,7 +2116,7 @@ def _contribution_for_run_in_org(run, log=None, refetch=False):
                     if refetch and atype == "velociraptor_collection" else None)
 
             def _map(rows):
-                ents, rels = map_agentic(_filter_supported(rows), run_id=rid,
+                ents, rels = map_agentic(_in_limit(rows, limit), run_id=rid,
                                          hostnames=det.get("hostnames") or {},
                                          collected_at=run.get("created_at"))
                 # Coverage is by DATA SOURCE, and a collection is Velociraptor data
@@ -2117,7 +2129,7 @@ def _contribution_for_run_in_org(run, log=None, refetch=False):
             if rows is None:
                 fp = "" if det.get("collected_data") else _raw_results_path(rid, det)
                 if fp:
-                    return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map)
+                    return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map, limit)
                 rows = _agentic_collected_data(rid, det, log=log, strict=True)
             return _map(rows)
         if atype in ("velociraptor_hunt", "velociraptor_offline_import",
@@ -2129,9 +2141,10 @@ def _contribution_for_run_in_org(run, log=None, refetch=False):
             # locator, pulls live with only_artifacts=SUPPORTED_ARTIFACTS, and
             # relabels the source 'velociraptor' (no agent ran). The artifact
             # allowlist in the mapper keeps the graph clean.
-            return _velo_hunt_contribution(rid, det, log=log, collected_at=run.get("created_at"))
+            return _velo_hunt_contribution(rid, det, log=log, collected_at=run.get("created_at"), limit=limit)
         if atype == "timesketch":
-            evs = det.get("events") or det.get("timeline_events")
+            dates = [str(limit.lo), str(limit.hi)] if limit else None
+            evs = det.get("events") or (det.get("timeline_events") if det.get("timeline_window") == dates else None)
             fetched = False
             if not evs and (det.get("sketch_id") or det.get("sketch_name")):
                 # TimeSketch keeps the timeline on its server (the sketch), not in
@@ -2151,12 +2164,16 @@ def _contribution_for_run_in_org(run, log=None, refetch=False):
                         # A case's runs share its sketch: read this run's timelines only
                         # (runs from before 2026-11-24 recorded none and read it all).
                         evs = fetch_sketch_events(sid, TIMESKETCH_CONFIG, logger=log,
-                                                  timeline_ids=det.get("timeline_ids"))
+                                                  timeline_ids=det.get("timeline_ids"),
+                                                  between=(limit.lo, limit.hi) if limit else None)
                         fetched = True
                 except Exception as _e:
                     if log:
                         log(f"fuse: timesketch fetch for {rid} skipped: {_e}", "warning")
                     evs = None
+                if not evs:                                # not reachable now: what was read before
+                    evs = det.get("timeline_events")
+                    fetched = False
             if evs:
                 evs = _distill_ts_events(evs, per_tag=5)
                 if fetched:
@@ -2165,7 +2182,7 @@ def _contribution_for_run_in_org(run, log=None, refetch=False):
                     # fresh Refusion after new analyzer tags re-imports the timeline.
                     try:
                         _ws().update_run_status(rid, run.get("status") or "completed",
-                                                details={"timeline_events": evs})
+                                                details={"timeline_events": evs, "timeline_window": dates})
                     except Exception:
                         pass
                 # Resolve the REAL host so timesketch merges with its velociraptor/
@@ -2200,11 +2217,11 @@ def _contribution_for_run_in_org(run, log=None, refetch=False):
             if det.get("format") == HUNT_FORMAT:
                 # A hunt download's rows are a live hunt's rows: the same mapper, per host.
                 def _map_hunt(cd):
-                    ents, rels = map_agentic(_filter_supported(cd), run_id=rid,
+                    ents, rels = map_agentic(_in_limit(cd, limit), run_id=rid,
                                              hostnames=det.get("hostnames") or {})
                     _relabel_source(ents, rels, "agentic", "velociraptor")
                     return ents, rels
-                return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map_hunt)
+                return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map_hunt, limit)
             from .mappers.external import map_external
             return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True),
                                lambda rows: map_external(rows, run_id=rid,
@@ -2721,6 +2738,9 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
         # instead of every run plus the graph.
         _nmem = max(1, len(kept_runs))
 
+        from . import timeframe
+        _limit = timeframe.of(_fuse_bound(d)) if not _window_is_auto(d) else None
+
         def _contributions():
             for _i, (rid, run) in enumerate(kept_runs):
                 # ONE BAD RUN MUST NOT LOSE THE OTHERS. Mapping reads whatever a
@@ -2736,7 +2756,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                 # PARTIAL warning. Better a graph missing one run than no graph
                 # at all.
                 try:
-                    _c = _contribution_for_run(run, log=log, refetch=refetch)
+                    _c = _contribution_for_run(run, log=log, refetch=refetch, limit=_limit)
                 except Exception as _e:                          # noqa: BLE001
                     _skipped.append({"run_id": rid,
                                      "name": (run.get("name") or rid)[:120],
@@ -2754,6 +2774,9 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
                 _plog(f"Refusion · mapped {_i + 1}/{_nmem} run(s)", "info",
                       (run.get("name") or rid)[:60],
                       pct=5 + int(35 * (_i + 1) / _nmem))
+            if _limit and _limit.skipped:
+                _plog("Refusion · time window", "info",
+                      f"{_limit.skipped:,} log event(s) of the collected data are outside the time window and were not read")
 
         contributions = _contributions()
         # Counted from the membership pass, NOT from `contributions` — that is now a
@@ -6747,7 +6770,12 @@ def rescan(case_id, cfg=None, trigger=None) -> dict:
             raise ValueError("none of this case's runs come from the selected modules, "
                              "so nothing would be fused — select one of: "
                              + ", ".join(_FUSION_MODULE_LABELS.get(m, m) for m in _have))
-    cfg, _new_window, _grew = _scope_from_rescan(case_id, cfg)
+    _d = get_case(case_id) or {}
+    if _window_is_auto(_d) and not _members_for_case(case_id, _d):
+        # No data yet: this window is the case's own, and every source added later is read with it.
+        _new_window, _grew = None, False
+    else:
+        cfg, _new_window, _grew = _scope_from_rescan(case_id, cfg)
     _old_bound = dict((get_case(case_id) or {}).get("time_window") or {})
     if cfg:
         set_analysis_config(case_id, cfg)
@@ -6766,6 +6794,8 @@ def rescan(case_id, cfg=None, trigger=None) -> dict:
         # scope and select it, so the re-fused case comes back with that window on
         # screen.
         create_scope(case_id, None, _new_window)
+    from . import external_logs
+    external_logs.read_again(case_id)
     # Rebuild via the flag, NOT by blanking report_md first. Blanking happened
     # outside the fuse lock, so when the case was already fusing the FusionBusy
     # below left the report erased with nothing to regenerate it -- an operator

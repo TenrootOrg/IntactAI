@@ -95,8 +95,13 @@ class Rows:
     """One artifact's rows, read from disk on each pass. Supports len, iteration,
     indexing (a linear read) and truthiness, which is how callers use the lists."""
 
-    def __init__(self, path, offset, count):
-        self._path, self._offset, self._count = path, offset, count
+    def __init__(self, path, offset, count, skips=None):
+        self._path, self._offset, self._count, self._skips = path, offset, count, skips
+
+    def without(self, skips):
+        """The same rows, and None for each one that is skipped: it is not parsed. `skips()`
+        gives the test of a row's text for one pass."""
+        return Rows(self._path, self._offset, self._count, skips)
 
     def __len__(self):
         return self._count
@@ -107,6 +112,7 @@ class Rows:
     def __iter__(self):
         if not self._count:
             return
+        skip = self._skips() if self._skips else None
         with open(self._path, "rb") as f:
             f.seek(self._offset)
             for line in f:
@@ -117,7 +123,7 @@ class Rows:
                     return
                 if s[-1:] == b",":
                     s = s[:-1]
-                yield json.loads(s)
+                yield None if skip and skip(s.decode("utf-8", "replace")) else json.loads(s)
 
     def at(self, indices):
         """{index: row} for the wanted row numbers, in one pass. Only those rows are

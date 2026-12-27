@@ -201,7 +201,7 @@ def with_log_status(items) -> list:
                     **{k: det.get(k) for k in ("format", "via", "rows", "alerts", "first_ts", "last_ts",
                                                "data_type", "leftover_lines", "row_errors", "facts", "lines",
                                                "description", "artifact_count", "inside", "not_read",
-                                               "not_read_count")}, **inside_now(x["run_id"])}
+                                               "not_read_count", "read_window", "outside_window")}, **inside_now(x["run_id"])}
     return items
 
 
@@ -497,10 +497,20 @@ def _forget_fused(case_id, run_id) -> None:
                               lambda v: [x for x in (v if isinstance(v, list) else []) if x != run_id])
 
 
+def set_run(case_id, file_id, run_id) -> None:
+    """The run that holds this file's rows, after the file was read again."""
+    _store()._mutate_list_field(case_id, "case_files", lambda v: [
+        {**x, "run_id": run_id} if isinstance(x, dict) and x.get("id") == file_id else x for x in (v if isinstance(v, list) else [])])
+
+
 def _drop_log_run(case_id, run_id) -> None:
     """The log data's attachment was deleted: its parsed rows and run go too."""
     from services.file_storage_service import delete_workflow
+    from services.workflow_service import get_automation_run
     from . import external_logs
+    old = ((get_automation_run(run_id, with_logs=False) or {}).get("details") or {}).get("replaces")
+    if old and get_automation_run(old, with_logs=False):   # deleted while Intact read the file again
+        _drop_log_run(case_id, old)
     try:
         delete_workflow(run_id)
     except Exception as e:                                 # noqa: BLE001

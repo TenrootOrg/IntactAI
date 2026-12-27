@@ -40,7 +40,7 @@ class Base(unittest.TestCase):
         for p in (mock.patch.object(raw_results, "open_payload", lambda fp: None),
                   mock.patch.object(raw_results, "ensure_streamed", lambda fp: False),
                   mock.patch.object(store, "_payload_too_big", lambda fp, log=None: True),
-                  mock.patch.object(store, "_cached_map", lambda fp, det, load, mapper: mapper(load()))):
+                  mock.patch.object(store, "_cached_map", lambda fp, det, load, mapper, limit=None: mapper(load()))):
             p.start()
             self.addCleanup(p.stop)
 
@@ -62,7 +62,7 @@ class TheFuseSkipsItLoudly(Base):
     def test_the_skip_handler_gets_it_and_the_other_run_fuses(self):
         real, raised = store._contribution_for_run, []
 
-        def contribution(run, log=None, refetch=False):
+        def contribution(run, log=None, refetch=False, limit=None):
             if run["run_id"] == "good":
                 return [schema.Entity(id="asset:good", type="asset", label="good", first_seen="2026-01-01T00:00:00Z")], []
             try:

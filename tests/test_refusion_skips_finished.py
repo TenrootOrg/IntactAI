@@ -141,7 +141,7 @@ class SettledHunts(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"services.agentic.collectors": col, "services.velociraptor_clients": vc}), \
                 mock.patch.object(store, "_raw_results_path", lambda rid, d: self.fp), \
                 mock.patch.object(store, "_resnapshot_without_losing_rows", lambda *a, **k: None), \
-                mock.patch.object(store, "_cached_map", lambda fp, d, load, m: m(load())), \
+                mock.patch.object(store, "_cached_map", lambda fp, d, load, m, limit=None: m(load())), \
                 mock.patch.object(store, "map_agentic", mapper):
             store._velo_hunt_contribution("r1", det)
 

@@ -2751,7 +2751,7 @@ def thor_rows(text):
     return out, {"findings": kept, "other_lines": other}
 
 
-def ingest(case_id, run_id, path, data_type, log, name="") -> dict:
+def ingest(case_id, run_id, path, data_type, log, name="", window=None) -> dict:
     """Parse one attached file into rows and write them where fusion reads a run's
     rows (downloads/<run>/raw_results.json). Returns the summary kept on the run.
 
@@ -2760,7 +2760,7 @@ def ingest(case_id, run_id, path, data_type, log, name="") -> dict:
     not take, and a file it could not read at all, go to the model or are kept as
     indicator lines. A file larger than PIECE_CHARS goes through piece by piece.
     Anything that is not a text log goes through file_readers: an archive gives the
-    rows of every file in it."""
+    rows of every file in it. Events outside `window` are not read (timeframe)."""
     import shutil
     from services import raw_results
     from services.workflow_service import is_cancelled
@@ -2773,14 +2773,17 @@ def ingest(case_id, run_id, path, data_type, log, name="") -> dict:
                        first_ts=None, last_ts=None)
         _write(run_id, {artifact_name(NOTES): out, FACTS_KEY: facts})
         return summary
-    w, summary, no, unsaved = None, {}, 0, 0
+    w, summary, no, unsaved, early = None, {}, 0, 0, {}
     work = os.path.join(downloads_dir(run_id), "inside")
     os.makedirs(work, exist_ok=True)
     try:
-        for out, s in _batches(case_id, run_id, path, name, work, log):
+        for out, s in _batches(case_id, run_id, path, name, work, log, window):
             no += 1
             if is_cancelled(run_id):
                 raise ValueError("stopped")
+            if w is None and not out and (s.get("outside_window") or early):
+                _add_summary(early, s)                     # nothing in it says yet what the data is
+                continue
             if w is None:
                 summary = s
                 if data_type not in DATA_TYPES:            # "auto": the analyst left it to us
@@ -2802,6 +2805,13 @@ def ingest(case_id, run_id, path, data_type, log, name="") -> dict:
                 else:
                     unsaved += 1
             out = None                                     # freed before the next batch is parsed
+        if w is None and early:
+            data_type = data_type if data_type in DATA_TYPES else "other"
+            summary = {"format": "text", "via": "parser", "rows": 0, "alerts": 0, "row_errors": 0, **early}
+            w = raw_results.Writer(os.path.join(downloads_dir(run_id), raw_results.FILE_NAME))
+            w.start(artifact_name(data_type))
+        elif early:
+            summary["outside_window"] = summary.get("outside_window", 0) + early["outside_window"]
         w.close()
     except BaseException:
         if w is not None:
@@ -2815,10 +2825,16 @@ def ingest(case_id, run_id, path, data_type, log, name="") -> dict:
         summary["rows_not_kept"] = unsaved
         log(f"the detection rules read all {summary['rows']:,} row(s). {unsaved:,} row(s) with no detection, after "
             f"the first {MAX_ROWS:,}, are not kept: chat cannot search them", "warning")
+    if summary.get("outside_window"):
+        log(f"{summary['outside_window']:,} event(s) are outside the time window "
+            f"({window.get('start') or 'open'} to {window.get('end') or 'now'}). Intact did not keep them", "warning")
     summary["data_type"] = data_type
     return summary
 
 
+# The file types whose rows are events (timeframe). Of the others, a date says when a thing was made.
+_EVENT_KINDS = {"log", "text", "Windows event log", "Linux journal", "Linux logon records", "network capture",
+                "NTFS change journal", "spreadsheet or document"}
 # What the rows of each file_readers type are called; the rest are "Collected files".
 _KIND_TYPE = {"Windows event log": "windows", "network capture": "network",
               **dict.fromkeys(("text", "PDF document", "rich text", "Office document", "e-mail", "mailbox", "picture"), "document")}
@@ -2892,15 +2908,15 @@ def _expected(path) -> dict:
     return {n: {"file": n, "state": "waiting"} for n in names}
 
 
-def _batches(case_id, run_id, path, name, work, log):
+def _batches(case_id, run_id, path, name, work, log, window=None):
     """(rows, summary) of a file, a batch at a time: a log's pieces, or what file_readers
     finds in it."""
     from .file_readers import Helper
     with contextlib.closing(Helper()) as helper:
-        yield from _file_batches(case_id, run_id, path, name, work, log, helper)
+        yield from _file_batches(case_id, run_id, path, name, work, log, helper, window)
 
 
-def _file_batches(case_id, run_id, path, name, work, log, helper):
+def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
     from services.workflow_service import is_cancelled
     from . import file_readers as fr
     from .part_workers import side_by_side
@@ -2927,15 +2943,19 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
         # Where the rows came from, when they do not say it themselves: another file of the
         # same folder named the machine, and a profile folder names the account.
         known = {"host": machines.name(root), "user": fr.owner_of(part.name)} if part.kind != "log" else {}
-        rows = alerts = 0
+        rows = alerts = outside = 0
+        limit = window if part.kind in _EVENT_KINDS else None
         sets, no = {}, 0
         say = log if alone else (lambda msg, level="info": None)
         ids = fr.hashes(part.path) if part.path and not (alone and part.kind == "log") else {}
 
         def read(batch, key=None, use_model=False, done=None):
+            nonlocal outside
             cols = sets.setdefault(key, {})
             out, s = done or _read_piece(case_id, run_id, batch, say, use_model=use_model, known=cols,
-                                         quiet=part.quiet or key in fr.QUIET_SETS, where=known, about=f"{part.name} {key or ''}")
+                                         quiet=part.quiet or key in fr.QUIET_SETS, where=known, about=f"{part.name} {key or ''}",
+                                         window=None if key in fr.QUIET_SETS else limit)
+            outside += s.get("outside_window", 0)
             if part.kind == "script":                      # found, not seen running
                 for r in out:
                     if r["n"].get("severity") in ("high", "critical"):
@@ -2973,7 +2993,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
                 if of > 1:
                     log(f"{part.name}: {text_size / 1e6:,.0f} MB of text. Intact reads it in about {of:,} parts", "info")
                 texts = side_by_side((pieces if part.kind == "log" else fr.readable)(part.path), sets.setdefault(None, {}), say,
-                                     of, quiet=part.quiet, where=known, about=f"{part.name} ")
+                                     of, quiet=part.quiet, where=known, about=f"{part.name} ", window=limit)
                 with contextlib.closing(texts):            # Stop ends its workers at once
                     for text, done in texts:
                         no += 1
@@ -2984,7 +3004,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
                         yield out, s
                         if of > 1:
                             log(f"{part.name.rpartition('/')[2]}: part {no:,} of about {max(no, of):,}, {rows:,} row(s), {alerts:,} alert(s)", "info")
-            if part.sets is not None and alone and not rows:
+            if part.sets is not None and alone and not rows and not outside:
                 raise fr.Damaged("no records were found in it")
         except Exception as e:                             # noqa: BLE001 -- one file, not the whole archive
             if is_cancelled(run_id) or getattr(e, "errno", None) == 28 or isinstance(e, MemoryError):
@@ -2999,7 +3019,8 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
                     rows += s["rows"]
                     yield out, s
                 part.quiet = quiet
-        file.update(rows=rows, alerts=alerts, state="not read" if why and not rows else "read", **({"why": why} if why else {}))
+        file.update(rows=rows, alerts=alerts, state="not read" if why and not rows else "read",
+                    **({"why": why} if why else {}), **({"outside": outside} if outside else {}))
         if why:
             not_read.append({"file": part.name, "why": why})
         if ids or why:
@@ -3012,6 +3033,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
                                          "data_type": _KIND_TYPE.get(part.kind, "forensic") if alone else "forensic"}
         if not alone or why:
             log(f"{part.name}: {part.kind}, {rows:,} row(s)" + (f", {alerts:,} alert(s)" if alerts else "")
+                + (f", {outside:,} outside the time window" if outside else "")
                 + (f" — {why}" if why else ""), "warning" if why else "info")
         first = False
     if first:
@@ -3035,7 +3057,7 @@ def _room(run_id, need=0):
 def _add_summary(total, s):
     """A later piece's numbers into the file's summary."""
     total.update({k: s[k] for k in ("inside", "kinds", "not_read", "not_read_count", "files") if k in s})
-    for k in ("rows", "alerts", "row_errors", "behaviour", "leftover_lines"):
+    for k in ("rows", "alerts", "row_errors", "behaviour", "leftover_lines", "outside_window"):
         if s.get(k):
             total[k] = total.get(k, 0) + s[k]
     for part in ("sigma", "thor"):
@@ -3122,12 +3144,15 @@ def _stopped_by_shutdown(rows):
 
 
 def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=False, where=None,
-                about="") -> tuple[list, dict]:
+                about="", window=None) -> tuple[list, dict]:
     """(rows, summary) of a file's text, or of one piece of it, or of (type, rows) from
     file_readers. `known` carries the columns and the severity scale from piece to piece;
     `quiet` rows are never judged by a rule; `where` is the machine and the account of
-    rows that name none; `about` is the file's (and the sheet's) name."""
+    rows that name none; `about` is the file's (and the sheet's) name; events outside
+    `window` are left out."""
     given = isinstance(text, tuple)
+    from . import timeframe
+    limit = timeframe.of(window)
     thor = None if given else thor_rows(text)
     if thor is not None:
         out, st = thor
@@ -3137,6 +3162,10 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
         return out, {"format": "thor-json", "via": "thor", "data_type": "edr", "rows": len(out),
                      "alerts": len(out), "row_errors": 0, "thor": st,
                      "first_ts": tss[0] if tss else None, "last_ts": tss[-1] if tss else None}
+    if limit and not given:
+        text = limit.cut(text)
+        if limit.skipped and not text.strip():
+            return [], {"rows": 0, "alerts": 0, "row_errors": 0, "outside_window": limit.skipped}
     fmt, rows, left = (*text, []) if given else read(text)
     if rows and "EventLog" in rows[0]:
         rows = _event_table(rows)
@@ -3219,6 +3248,10 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
                         + "; chat and the report read it with the rest of the case", "info")
             except Exception as e:                         # noqa: BLE001 -- the rows are kept either way
                 log(f"the model could not describe the file ({e})", "warning")
+    if limit:
+        kept = [r for r in out if limit.keeps(r, str(mapping.get("ts") or ""))]
+        summary["outside_window"] = limit.skipped + len(out) - len(kept)
+        out = kept
     if quiet:
         for r in out:
             r["n"].pop("severity", None)
@@ -3269,17 +3302,45 @@ def _path_name(item) -> str:
     return name if "/" in name and name.endswith(base[-40:]) else base
 
 
-def start(case_id, item, data_type) -> str:
+def read_again(case_id) -> int:
+    """The case's window now reaches past the one that some logs were read with: read these
+    again from the file that was added. Until that ends, the rows from before stay in use."""
+    from services.workflow_service import get_automation_run
+    from . import case_files, store, timeframe
+    d = store.get_case(case_id) or {}
+    now, n = timeframe.of_case(d), 0
+    for item in d.get("case_files") or ():
+        run = get_automation_run(item.get("run_id"), with_logs=False) if item.get("run_id") else None
+        old = ((run or {}).get("details") or {}).get("replaces")
+        if old and run.get("status") == "failed":          # Intact stopped while it read the file again
+            case_files.set_run(case_id, item["id"], old)
+            item, run = {**item, "run_id": old}, get_automation_run(old, with_logs=False)
+        det = (run or {}).get("details") or {}
+        if not det.get("outside_window") or run.get("automation_type") != RUN_TYPE or run.get("status") != "completed" \
+                or timeframe.holds(det.get("read_window"), now) or not case_files.path_of(case_id, item["id"]):
+            continue
+        case_files.set_run(case_id, item["id"], start(case_id, item, item.get("data_type") or "auto", replaces=item["run_id"]))
+        store.log_case_event(case_id, "External data · read again", "info",
+                             f"{item['name']}: the time window is larger than before. Intact reads the file again. "
+                             "Run Refusion after that to add the new events")
+        n += 1
+    return n
+
+
+def start(case_id, item, data_type, replaces=None) -> str:
     """Create the case run for an attached log and parse it in the background. The
     run is case work like a collection: it fuses, shows in the case and arms the
-    case's auto-fuse switch when it ends."""
+    case's auto-fuse switch when it ends. `replaces`: the run of the same file that this
+    one takes the place of, when it succeeds."""
     from services.workflow_service import (add_log_to_run, create_automation_run, is_cancelled,
                                            register_cancel_event, unregister_cancel, update_run_status)
-    from . import case_files
+    from . import case_files, store, timeframe
     label = DATA_TYPES.get(data_type, "Log data")
+    window = None if data_type == NOTES else timeframe.of_case(store.get_case(case_id) or {})
     rid = create_automation_run(RUN_TYPE, f"{label}: {item['name']}", case_id=case_id, details={
         "file_id": item["id"], "file_name": item["file_name"], "data_type": data_type,
-        "use_in_analysis": True})
+        "use_in_analysis": bool(item.get("ai", True)), **({"read_window": window} if window else {}),
+        **({"replaces": replaces} if replaces else {})})
     path = case_files.path_of(case_id, item["id"])
     from . import storage_check
     try:                                                   # the next file counts this one's rows too
@@ -3296,12 +3357,16 @@ def start(case_id, item, data_type) -> str:
             update_run_status(rid, "running", progress=5)
             with _READERS:
                 log("Intact starts to read the file")
-                s = ingest(case_id, rid, path, data_type, log, _path_name(item))
+                s = ingest(case_id, rid, path, data_type, log, _path_name(item), window)
+            if replaces:
+                case_files._drop_log_run(case_id, replaces)
             update_run_status(rid, "completed", progress=100, details=s)
             log(f"done — {s['facts']:,} fact(s) from {s['lines']:,} line(s); chat and the report read them "
                 f"as the customer's account" if data_type == NOTES else
                 f"done — {s['rows']:,} row(s), {s['alerts']:,} alert(s); Refusion adds them to the case", "success")
         except Exception as e:                             # noqa: BLE001
+            if replaces:                                   # its rows are still there
+                case_files.set_run(case_id, item["id"], replaces)
             if is_cancelled(rid):
                 log("stopped: no rows of this file were kept", "warning")
                 return

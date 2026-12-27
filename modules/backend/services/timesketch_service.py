@@ -485,7 +485,7 @@ def _timeline_event_count(api, sketch_id, timeline_id):
         return None
 
 
-def fetch_sketch_events(sketch_id, timesketch_config, *, limit=2000, logger=None, timeline_ids=None):
+def fetch_sketch_events(sketch_id, timesketch_config, *, limit=2000, logger=None, timeline_ids=None, between=None):
     """Pull the analyst-relevant events from a sketch — those an analyzer TAGGED
     (SIGMA / threat-intel hits) or an analyst STARRED/commented — so the fusion
     layer can ingest TimeSketch findings.
@@ -515,6 +515,9 @@ def fetch_sketch_events(sketch_id, timesketch_config, *, limit=2000, logger=None
             return []
         sketch = api.get_sketch(sid)
         query = "_exists_:tag OR label:__ts_star OR label:__ts_comment"
+        if between:                                    # (start, end) of the case's window; None: open
+            lo, hi = (t.strftime("%Y-%m-%dT%H:%M:%S") if t else "*" for t in between)
+            query = f"({query}) AND datetime:[{lo} TO {hi}]"
         # A case's runs share one sketch, so a run reads only its own timelines
         # (else each run pulls the whole case, under its own first host). Set on
         # the Search: explore() rewrites any "indices" passed in its query_filter.

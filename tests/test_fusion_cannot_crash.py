@@ -374,7 +374,7 @@ class TestTheWholeFuseSurvives(unittest.TestCase):
         return g, events, sidecars, statuses
 
     @staticmethod
-    def _runs(run, log=None, refetch=False):
+    def _runs(run, log=None, refetch=False, limit=None):
         rid = run["run_id"]
         if rid == "bad":
             raise TypeError("unhashable type: 'list'")         # the live failure

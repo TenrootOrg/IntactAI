@@ -245,7 +245,7 @@ class TestOneBadRunDoesNotLoseTheOthers(unittest.TestCase):
                                first_seen=_ts(0))], [])
 
     def test_the_other_runs_still_land_when_one_run_fails_to_map(self):
-        def contribution_for_run(run, log=None, refetch=False):
+        def contribution_for_run(run, log=None, refetch=False, limit=None):
             if run["run_id"] == "bad":
                 raise TypeError("unhashable type: 'list'")   # the live failure
             return self._host(run["run_id"])
@@ -256,7 +256,7 @@ class TestOneBadRunDoesNotLoseTheOthers(unittest.TestCase):
         self.assertNotIn("asset:bad", g.entities)
 
     def test_a_fuse_where_every_run_fails_returns_an_empty_graph_not_an_exception(self):
-        def contribution_for_run(run, log=None, refetch=False):
+        def contribution_for_run(run, log=None, refetch=False, limit=None):
             raise RuntimeError("collector returned garbage")
 
         g = self._fuse(contribution_for_run)
