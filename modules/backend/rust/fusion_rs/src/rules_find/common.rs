@@ -7,7 +7,7 @@ use crate::ts::{self, Moment};
 use crate::value::{is_space, lower, strip, Row, Str, Val};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use unicode_general_category::{get_general_category, GeneralCategory as G};
 
 pub const SEC: i64 = 1_000_000;
@@ -88,18 +88,24 @@ impl At {
 /// A pattern that looks around, which is slow, behind the same one without its looks: that is a plain one, and it has a
 /// match in every text in which this one has one.
 pub struct Gated {
-    wide: Re,
-    exact: Re,
+    pattern: &'static str,
+    // Compiled when a text needs them: all at once cost half a second at the first case.
+    wide: OnceLock<Re>,
+    exact: OnceLock<Re>,
 }
 impl Gated {
-    pub fn new(pattern: &str, flags: u8) -> Self {
-        Gated { wide: re(&without_looks(pattern), flags), exact: re(pattern, flags) }
+    /// `pattern`: with its flags in it, and of ASCII
+    pub const fn new(pattern: &'static str) -> Self {
+        Gated { pattern, wide: OnceLock::new(), exact: OnceLock::new() }
+    }
+    fn exact(&self, t: &str) -> Option<&Re> {
+        self.wide.get_or_init(|| re(&without_looks(self.pattern), 0)).is_match(t).then(|| self.exact.get_or_init(|| re(self.pattern, 0)))
     }
     pub fn is_match(&self, t: &str) -> bool {
-        self.wide.is_match(t) && self.exact.is_match(t)
+        self.exact(t).is_some_and(|r| r.is_match(t))
     }
     pub fn all<'t>(&self, t: &'t str) -> Vec<Caps<'t>> {
-        if self.wide.is_match(t) { self.exact.all(t) } else { Vec::new() }
+        self.exact(t).map_or_else(Vec::new, |r| r.all(t))
     }
 }
 /// The pattern without `(?=`, `(?!`, `(?<=` and `(?<!`, and with `(?>` as `(?:`

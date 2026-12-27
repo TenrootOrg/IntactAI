@@ -1,6 +1,7 @@
 """rules_detections.py, rules_identity.py and rules_process.py and their Rust copies (src/rules_find/) give the same: in
 every call that the existing tests make, for made-up commands and cases, and (FUSION_RS_TEXTS=<folder of log files>,
-FUSION_RS_CASES=<folder of what correlate.assemble was called with>) for real ones."""
+FUSION_RS_CASES=<folder of what correlate.assemble was called with>, FUSION_RS_GRAPHS=<folder of stored case graphs>)
+for real ones."""
 import base64
 import collections
 import contextlib
@@ -24,6 +25,7 @@ import _optional_deps  # noqa: E402,F401
 os.environ.setdefault("INTACT_STORAGE_BASE", tempfile.mkdtemp())
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "modules", "backend"))
 from services.fusion import correlate, rules_detections as RD, rules_identity as RI, rules_process as RP, schema, weighting  # noqa: E402
+from services.fusion.mappers import agentic  # noqa: E402
 from services.fusion.schema import Entity, EvidenceRef, Finding, FusionGraph, Relationship  # noqa: E402
 try:
     from services.fusion import fusion_rs as rs
@@ -358,7 +360,7 @@ class Rules(unittest.TestCase):
     def test_log_lines(self):
         c = Compared()
         for p in sorted(glob.glob(os.path.join(os.environ.get("FUSION_RS_TEXTS") or "/nowhere", "*"))):
-            with (gzip.open if p.endswith("gz") else open)(p, "rt", encoding="utf-8", errors="replace") as f:
+            with open(p, encoding="utf-8", errors="replace") as f:
                 lines = f.read(1_500_000).splitlines()
             t0 = time.perf_counter()
             for ln in lines[:4000]:
@@ -422,6 +424,40 @@ class Rules(unittest.TestCase):
                 g = correlate.assemble(*args, **kwargs)
             size = f"{os.path.basename(p)}: {len(g.entities)} entities, {len(g.relationships)} links, {len(g.findings)} findings"
             print(size, {k.split(".")[0]: [round(x - y, 3) for x, y in zip(v, before.get(k, (0, 0)))] for k, v in c.secs.items()})
+        self.finish(c)
+
+    def test_captured_rows(self):
+        """What the mapper gives to keep_for_rules. A file over 50 MB needs more memory than a test may take."""
+        c = Compared()
+        for p in sorted(glob.glob(os.path.join(os.environ.get("FUSION_RS_CASES") or "/nowhere", "*.rows.pkl"))):
+            if os.path.getsize(p) > 50e6:
+                continue
+            with open(p, "rb") as f:
+                runs = pickle.load(f)
+            before = {k: list(v) for k, v in c.secs.items()}
+            with swapped({k: v for k, v in c.derives().items() if k[1] == "keep_for_rules"}), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                n = sum(len(agentic.map_agentic(rows, run_id=rid)[0]) for rid, rows in runs)
+            print(f"{os.path.basename(p)}: {n} entities", {k: [round(x - y, 3) for x, y in zip(v, before.get(k, (0, 0)))] for k, v in c.secs.items()})
+        self.finish(c)
+
+    def test_stored_graphs(self):
+        c = Compared()
+        d = c.derives()
+        for p in sorted(glob.glob(os.path.join(os.environ.get("FUSION_RS_GRAPHS") or "/nowhere", "*.json"))):
+            with open(p, encoding="utf-8") as f:
+                stored = json.load(f)
+            before = {k: list(v) for k, v in c.secs.items()}
+            g = FusionGraph.from_dict(stored)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                for m in (RP, RD, RI):
+                    d[m, "derive"](g)
+                ents = list(FusionGraph.from_dict(stored).entities.values())
+                for e in ents:
+                    e.anomaly = 0                              # as a mapper gives them
+                d[RP, "keep_for_rules"](ents, g.relationships)
+                d[RD, "keep_for_rules"](ents)
+            print(f"{len(g.entities)} entities, {len(g.relationships)} links, {len(g.findings)} findings",
+                  {k: [round(x - y, 3) for x, y in zip(v, before.get(k, (0, 0)))] for k, v in c.secs.items()})
         self.finish(c)
 
 
