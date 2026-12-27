@@ -294,8 +294,8 @@ impl Csv {
         Ok(at == At::Quoted)
     }
 
-    /// The fields of one record; Err: the field size limit.
-    pub fn record(&self, lines: &[&str], f: &mut Fields) -> Result<Vec<Str>, ()> {
+    /// The fields of one record; Err: the field size limit. `ends`: a cell of several lines keeps its line ends.
+    pub fn record(&self, lines: &[&str], ends: bool, f: &mut Fields) -> Result<Vec<Str>, ()> {
         f.field.clear();
         f.done = Vec::with_capacity(f.last.len());
         let mut open = false;
@@ -304,6 +304,9 @@ impl Csv {
                 return Ok(vec![]);
             }
             open = self.line(l, open, f)?;
+            if open && ends {
+                f.add("\n")?;
+            }
         }
         if open {
             f.save();
@@ -591,7 +594,7 @@ fn by_fields_line(lines: &[&str], tabs: bool) -> Option<Read> {
         }
         let part: Vec<&str> = lines[h + 1..*heads.get(n + 1).unwrap_or(&lines.len())].iter().copied().filter(|l| !l.starts_with('#')).collect();
         let (r, l) = super::by_line(&part, |ln, c: &mut Cells| {
-            let quoted = if commas { Csv::excel(b',').record(&[ln], &mut Fields::default())? } else { vec![] };
+            let quoted = if commas { Csv::excel(b',').record(&[ln], false, &mut Fields::default())? } else { vec![] };
             let vals: Vec<&str> = if commas { quoted.iter().map(|v| &**v).collect() } else if tabs { ln.split('\t').collect() } else { words(ln).collect() };
             if vals.len() < 3 {
                 return Ok(None);
@@ -620,7 +623,7 @@ enum Rec {
 }
 
 fn by_dialect(d: &Csv, body: &[&str]) -> Option<Read> {
-    let first = d.record(&body[..1], &mut Fields::default()).unwrap_or_default();
+    let first = d.record(&body[..1], false, &mut Fields::default()).unwrap_or_default();
     if first.len() < 2 {
         return None;
     }
@@ -634,7 +637,7 @@ fn by_dialect(d: &Csv, body: &[&str]) -> Option<Read> {
     let parts: Vec<(Vec<Rec>, bool)> = d.records(lines).par_chunks(chunk(lines.len())).map(|part| {
         let (mut out, mut fields) = (Vec::with_capacity(part.len()), Fields::default());
         for (a, b) in part {
-            let Ok(vals) = d.record(&lines[*a..*b], &mut fields) else { return (out, false) };
+            let Ok(vals) = d.record(&lines[*a..*b], true, &mut fields) else { return (out, false) };
             out.push(if !looks_data && is_header(&vals) {
                 Rec::Header(vals)
             } else {
