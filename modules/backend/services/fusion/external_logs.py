@@ -1557,6 +1557,9 @@ def guess_type(rows) -> str:
 
 # What a file is, for the case Log: the names of sigma_eval.profiles, the exact ones first.
 _SOURCES = (
+    ("auth0", "Auth0 log"), ("jumpcloud", "JumpCloud events"), ("pingone", "PingOne audit log"), ("pingfederate", "PingFederate audit log"),
+    ("keycloak", "Keycloak log"), ("server/keycloak", "Keycloak log"), ("slack", "Slack audit log"), ("salesforce", "Salesforce log"),
+    ("snowflake", "Snowflake log"), ("server/falco", "Falco alerts"), ("database", "Database server log"),
     ("kubernetes", "Kubernetes audit log"), ("google_workspace", "Google Workspace audit log"), ("gcp", "Google Cloud audit log"),
     ("aws", "AWS CloudTrail"), ("azure/signinlogs", "Microsoft Entra ID sign-ins"), ("azure/riskdetection", "Microsoft Entra ID risk detections"),
     ("azure/auditlogs", "Microsoft Entra ID audit log"), ("azure", "Azure activity or resource log"), ("m365", "Microsoft 365 audit log"),
@@ -1564,7 +1567,7 @@ _SOURCES = (
     ("cisco/duo", "Duo administrator log"), ("cisco", "Cisco firewall or device log"), ("fortigate", "FortiGate log"), ("fortios", "FortiGate log"),
     ("zeek", "Zeek network log"), ("esxi", "VMware ESXi log"), ("opencanary", "OpenCanary honeypot log"), ("rpc_firewall", "RPC Firewall log"),
     ("windows", "Windows events"), ("macos", "macOS process events"), ("linux/auditd", "Linux audit log"), ("linux", "Linux log"),
-    ("/antivirus", "Antivirus detections"), ("/proxy", "Web proxy log"), ("/webserver", "Web server log"), ("/firewall", "Firewall log"),
+    ("/proxy", "Web proxy log"), ("/antivirus", "Antivirus detections"), ("/webserver", "Web server log"), ("network_device", "Firewall, VPN gateway or network device log"), ("/firewall", "Firewall log"),
     ("/dns", "DNS log"))
 
 
@@ -1599,11 +1602,12 @@ def source_of(rows, sample=200) -> str:
     what = next((label for key, label in _SOURCES if key in words), "")
     src = max(came, key=came.get) if came else ""
     n = sum(1 for x in rules if sigma_eval._applies(x, fits)) if fits else 0
-    if what:
+    if what and n:
         return f"Data type found: {what}" + (f", from {src}" if src else "") + f". {n:,} detection rule(s) are for this type"
-    if n:
+    if n and not what:
         return (f"Data type found: {src}" if src else "Data type not found. The file has lines of text") + \
             f". {n:,} detection rule(s) for lines of text examine it"
+    src = ", from ".join(filter(None, (what, src)))
     if src:
         return f"Data type found: {src}. No detection rule is for this type. Intact examines it with the general checks only"
     return "Data type not found. Intact examines it with the general checks only"
