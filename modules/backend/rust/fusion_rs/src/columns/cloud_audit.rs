@@ -1,7 +1,7 @@
 //! services/fusion/cloud_audit.py: Azure, Entra ID and Microsoft 365 audit rows, what happened under
 //! one set of names. Facts, never a verdict: levels live in the rules.
 use super::event::loads;
-use super::{chars, or_empty};
+use super::{chars, gcp_audit, or_empty};
 use crate::value::{digit, head, lower, strip, Row, Str, Val};
 use crate::{json, lazy_re};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -59,6 +59,8 @@ struct Name {
     norm: Str,
     tail: u64,
     act: bool,
+    /// The last part of a name that only Google Cloud's and Kubernetes' audit rows have
+    google: bool,
 }
 
 thread_local! {
@@ -76,7 +78,8 @@ fn name(k: &Str) -> Arc<Name> {
         let norm = norm(k);
         let act = matches!(norm.rsplit('.').next().unwrap_or(""), "operation" | "operationname" | "operationnamevalue" | "activitydisplayname" | "requesturi"
             | "resourcedisplayname");
-        let n = Arc::new(Name { tail: tail(&norm).0, norm: norm.into(), act });
+        let google = matches!(norm.rsplit('.').next(), Some("methodname" | "verb"));
+        let n = Arc::new(Name { tail: tail(&norm).0, norm: norm.into(), act, google });
         m.insert(k.clone(), n.clone());
         n
     })
@@ -98,7 +101,7 @@ fn plain(v: Option<&Val>) -> String {
 }
 
 /// `_list`: the objects of a list, of one object, or of JSON text, each with `_lower` names if asked
-fn objects(v: Option<&Val>, lower_names: bool) -> Vec<Row> {
+pub(super) fn objects(v: Option<&Val>, lower_names: bool) -> Vec<Row> {
     let read;
     let v = match v {
         Some(Val::Str(s)) if s.starts_with(['[', '{']) => match loads(s) {
@@ -135,8 +138,8 @@ fn new_of<'a>(ch: &'a Changes, k: &str) -> &'a str {
     ch.iter().find(|(n, _)| n == k).map_or("", |(_, v)| &v.0)
 }
 
-struct Fields<'a> {
-    keys: Vec<(Str, &'a Val)>,
+pub(super) struct Fields<'a> {
+    pub(super) keys: Vec<(Str, &'a Val)>,
     /// The last eight bytes of each name: a look for a name reads these, and few of the names
     tails: Vec<u64>,
 }
@@ -280,16 +283,28 @@ fn truth(b: bool) -> Val {
     if b { "true" } else { "false" }.into()
 }
 
-/// `facts`: the intact.* fields of an Azure / Entra / Microsoft 365 audit row, {} for any other row
+/// `facts`: the intact.* fields of an Azure / Entra / Microsoft 365 / Google / Kubernetes audit row, {} for any other row
 pub fn facts(row: &Row) -> Row {
     facts_of(|| row.iter())
 }
 
 pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> C) -> Row {
-    if !cells().any(|(k, _)| k.starts_with("o365.") || name(k).act) {
+    let (mut act, mut google) = (false, false);
+    for (k, _) in cells() {
+        let n = name(k);
+        act |= n.act || k.starts_with("o365.");
+        google |= n.google || &**k == "id.applicationName";
+    }
+    if !act && !google {
         return Row::new();
     }
     let r = Fields::new(cells());
+    if google {
+        let got = gcp_audit::facts(&r.keys, cells());      // Google Cloud, Kubernetes, Workspace
+        if !got.is_empty() || !act {
+            return got;
+        }
+    }
     let uri = r.text(&["requesturi", "url.original"]);
     if lower(head(&uri, 60)).contains("graph.microsoft.") {
         let word = GRAPH_PATH.begin(&uri).and_then(|m| m.get(1).map(lower)).unwrap_or_default();

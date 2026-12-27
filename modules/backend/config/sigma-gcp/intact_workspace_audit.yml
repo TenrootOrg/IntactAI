@@ -1,0 +1,449 @@
+# Google Workspace audit rules beside the installed SigmaHQ and Splunk ones (2026-12-27).
+# Generic: no organisation, project, account, tool or actor name.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one: Panther
+#     (Apache-2.0), Falco (Apache-2.0), Google SecOps and Community Security Analytics (Apache-2.0),
+#     Microsoft Sentinel (MIT), Splunk (Apache-2.0), SigmaHQ (DRL 1.1); see `references`. Its condition is
+#     written on the intact.* fields of services/fusion/gcp_audit.py, so it works on each form of the log.
+#   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27); a
+#     Stratus Red Team page in `references` describes the attack, it is not a rule.
+# Levels: an act that hands over the organisation, or opens it to everybody, is high; one administrator
+# action that is also ordinary work is medium; what developers do all day is low. The platform's own
+# controllers never raise more than low with a medium rule (intact.routine, sigma_eval.evaluate).
+---
+title: Google Workspace Account Disabled After a Password Leak
+id: 14e2296a-f363-51c1-8847-3384b43d3490
+status: experimental
+description: Google found the account's password in a leak and blocked the sign-in.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_leaked_password.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1078.004
+- attack.t1110.004
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: account_disabled_password_leak
+  condition: selection
+falsepositives:
+- An old password that is not in use any more
+level: high
+---
+title: Google Workspace Account Disabled as Hijacked or Spamming
+id: a9c21d5e-23ed-57f1-81c0-2517d53178a1
+status: experimental
+description: Google blocked the account because of what it did.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_user_suspended.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.resource-development
+- attack.t1078.004
+- attack.t1586
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - account_disabled_hijacked
+    - account_disabled_spamming
+    - account_disabled_spamming_through_relay
+  condition: selection
+falsepositives:
+- A bulk mailing of the account's owner
+level: high
+---
+title: Google Workspace SSO Setting Changed
+id: ec61782d-b757-5abe-a210-70c75d84bc04
+status: experimental
+description: Another identity provider can sign in as any user.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/workspace/google_workspace_saml_idp_configuration_change.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1484.002
+- attack.t1556
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - CHANGE_SSO_SETTINGS
+    - TOGGLE_SSO_ENABLED
+  certificate:
+    intact.ws.settingname|startswith: SsoPolicy
+  condition: selection or certificate
+falsepositives:
+- A planned change of the sign-in, or a new certificate
+level: high
+---
+title: Google Workspace Trusted Domain Added
+id: 6d86495b-eddf-5956-86bc-9f0e4eb9ee3d
+status: experimental
+description: Files can be shared with that domain without a warning.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/workspace/google_workspace_new_trusted_domain_added.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_workspace_trusted_domains_allowlist.yml
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.exfiltration
+- attack.t1562
+- attack.t1484.002
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: ADD_TRUSTED_DOMAINS
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: Google Workspace Application Added or Marketplace Opened
+id: 17f2582a-2b86-582a-9050-966c92095545
+status: experimental
+description: An application of another company can read the data of the users.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/workspace/google_workspace_application_added.yaral
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/workspace/google_workspace_marketplace_allowlist_configuration.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/google_workspace_apps_marketplace_allowlist.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/google_workspace_apps_marketplace_new_domain_application.yml
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098
+- attack.t1528
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  new:
+    intact.event:
+    - ADD_APPLICATION
+    - ADD_APPLICATION_TO_WHITELIST
+  open:
+    intact.ws.settingname: ENABLE_G_SUITE_MARKETPLACE
+    intact.ws.newvalue: '2'
+  condition: new or open
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: Google Workspace Mail Routing Rule Created or Changed
+id: 396ac2ae-313b-5a85-884d-0611c1b3c182
+status: experimental
+description: The rule can copy or send on the mail of the whole organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_workspace_gmail_default_routing_rule.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1114.003
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event|endswith: _GMAIL_SETTING
+    intact.ws.settingname: MESSAGE_SECURITY_RULE
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: Google Workspace Export of All Data
+id: d11d4b01-698f-5539-bf0e-188457da094f
+status: experimental
+description: An administrator started a copy of the data of all users.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_workspace_data_export_created.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.collection
+- attack.t1567
+- attack.t1530
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event|startswith: CUSTOMER_TAKEOUT_
+  condition: selection
+falsepositives:
+- A move to another service
+level: medium
+---
+title: Google Workspace Strong Password Rule Turned Off
+id: 226538fd-a6fb-5e6b-8687-1c68740847e9
+status: experimental
+description: Users can take short and known passwords.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_workspace_password_enforce_strong_disabled.yml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/workspace/google_workspace_password_policy_changed.yaral
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.ws.settingname: Password Management - Enforce strong password
+    intact.ws.newvalue: 'off'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: Google Workspace Old Passwords Allowed Again
+id: 1bf68c58-a7c3-5e92-a37e-fc3aa5fc62a0
+status: experimental
+description: Users can take a password that they had before.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_workspace_password_reuse_enabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.ws.settingname: Password Management - Enable password reuse
+    intact.ws.newvalue: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: Google Workspace Mail Protection Turned Off
+id: 393b02ab-1ab1-5e2e-a4f2-b9eb90c2a9b7
+status: experimental
+description: Gmail does not open attachments in a sandbox, or does not hold back suspicious mail, any more.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_workspace_gmail_security_sandbox_disabled.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_workspace_gmail_enhanced_predelivery_scanning.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  sandbox:
+    intact.ws.settingname: AttachmentDeepScanningSettingsProto deep_scanning_enabled
+    intact.ws.newvalue: 'false'
+  hold:
+    intact.ws.settingname: DelayedDeliverySettingsProto disable_delayed_delivery_for_suspicious_email
+    intact.ws.newvalue: 'true'
+  condition: sandbox or hold
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: Google Workspace Application Allowed to Manage the Directory or Vault
+id: 7ced3ec6-8043-5365-852e-b34a02eae446
+status: experimental
+description: A user gave an application rights over users, groups, domains or kept mail.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_oauth_privileged_scopes.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1528
+- attack.t1098.003
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: token
+    intact.event: authorize
+    intact.ws.scope|contains:
+    - auth/admin.directory.user
+    - auth/admin.directory.group
+    - auth/admin.directory.domain
+    - auth/ediscovery
+    - auth/cloud_search.query
+  condition: selection
+falsepositives:
+- An administrator's own tool
+level: medium
+---
+title: Google Workspace Two-Step Verification Turned Off by a User
+id: 99186a63-1c35-5ad6-b172-855151a16934
+status: experimental
+description: Only the password protects this account.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_two_step_verification.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: 2sv_disable
+  condition: selection
+falsepositives:
+- A new telephone
+level: low
+---
+title: Google Workspace Custom Administrator Role Created
+id: b3ed6535-219f-5a21-87ec-4083dd55dc4f
+status: experimental
+description: A new role with administrator rights.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/google_workspace_admin_custom_role.yml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/workspace/google_workspace_custom_admin_role_created.yaral
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: CREATE_ROLE
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: Google Workspace Outside Account Added to a Group
+id: 019b521b-42ab-5aec-a668-1eda8eb2cab3
+status: experimental
+description: The account now gets the group's mail, files and cloud access.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/workspace/google_workspace_external_user_added_to_group.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: ADD_GROUP_MEMBER
+    intact.outside: 'true'
+  condition: selection
+falsepositives:
+- A partner in a project group
+level: medium
+---
+title: Google Workspace All Files Given to Another User
+id: b412ae21-dd54-5357-8c74-7cea83cc5eee
+status: experimental
+description: The owner of all Drive files of a user changed.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/workspace/google_workspace_ownership_transferred_on_google_drive.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/gsuite_doc_ownership_transfer.yml
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1213
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: CREATE_DATA_TRANSFER_REQUEST
+  condition: selection
+falsepositives:
+- A person who left the organisation
+level: low
+---
+title: Google Workspace Many Files Downloaded From Drive (counted event)
+id: 0398cf0e-575f-5137-b9c3-83eab025c796
+status: experimental
+description: 'Counted by: Google Workspace Many Files Downloaded From Drive'
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/workspace/google_workspace_multiple_files_downloaded_from_google_drive.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/google_workspace_many_docs_downloaded.yml
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213
+- attack.t1530
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: drive
+    intact.event: download
+  condition: selection
+falsepositives:
+- A person who makes a local copy of a folder
+level: informational
+name: intact_google_workspace_many_files_downloaded_from_drive
+---
+title: Google Workspace Many Files Downloaded From Drive
+id: 67f0e7c8-8dab-5924-8fb8-118631f64219
+status: experimental
+description: One account downloaded 100 or more different files within 10 minutes.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/workspace/google_workspace_multiple_files_downloaded_from_google_drive.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gsuite_activityevent_rules/google_workspace_many_docs_downloaded.yml
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - intact_google_workspace_many_files_downloaded_from_drive
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 100
+    field: intact.ws.docid
+falsepositives:
+- A person who makes a local copy of a folder
+level: medium

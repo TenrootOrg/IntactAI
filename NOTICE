@@ -57,17 +57,39 @@ Sigma rules
   Copyright (c) SigmaHQ contributors
   Source:  https://github.com/SigmaHQ/sigma
   License: Detection Rule License (DRL) 1.1
+  (two rules adapted in modules/backend/config/sigma-gcp)
 
-Splunk security_content (detections adapted to Sigma in modules/backend/config/sigma-escu
-and modules/backend/config/sigma-azure)
+Splunk security_content (detections adapted to Sigma in modules/backend/config/sigma-escu,
+modules/backend/config/sigma-azure and modules/backend/config/sigma-gcp)
   Copyright (c) Splunk Inc.
   License: Apache-2.0
   Source:  https://github.com/splunk/security_content
 
-Microsoft Sentinel content (two detections adapted in modules/backend/config/sigma-azure)
+Microsoft Sentinel content (detections adapted in modules/backend/config/sigma-azure and
+modules/backend/config/sigma-gcp)
   Copyright (c) Microsoft Corporation
   License: MIT
   Source:  https://github.com/Azure/Azure-Sentinel
+
+Panther panther-analysis (detections adapted to Sigma in modules/backend/config/sigma-gcp)
+  Copyright 2023 Panther Labs, Inc.
+  License: Apache-2.0
+  Source:  https://github.com/panther-labs/panther-analysis
+
+Falco plugins (gcpaudit and k8saudit rules adapted to Sigma in modules/backend/config/sigma-gcp)
+  Copyright (c) The Falco Authors
+  License: Apache-2.0
+  Source:  https://github.com/falcosecurity/plugins
+
+Google Security Operations detection-rules (adapted to Sigma in modules/backend/config/sigma-gcp)
+  Copyright (c) Google LLC
+  License: Apache-2.0
+  Source:  https://github.com/chronicle/detection-rules
+
+Google Cloud Community Security Analytics (adapted to Sigma in modules/backend/config/sigma-gcp)
+  Copyright (c) Google LLC
+  License: Apache-2.0
+  Source:  https://github.com/GoogleCloudPlatform/security-analytics
 
 Hayabusa (rules used as input to Velociraptor artifact)
   Copyright (c) Yamato Security

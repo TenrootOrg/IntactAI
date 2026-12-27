@@ -40,8 +40,10 @@ SIGMAHQ = next((d for d in (os.getenv("SIGMA_RULES_DIR"), "/opt/sigma-rules")
 AWS_BUNDLED = os.path.join(_APP, "config", "sigma-aws")
 # Azure / Entra / Microsoft 365: one rule per act, read from services/fusion/cloud_audit.py's facts.
 AZURE_BUNDLED = os.path.join(_APP, "config", "sigma-azure")
+# Google Cloud, Kubernetes, Google Workspace: from services/fusion/gcp_audit.py's facts.
+GCP_BUNDLED = os.path.join(_APP, "config", "sigma-gcp")
 RULE_DIRS = (os.path.join(SIGMAHQ, "rules"), os.path.join(SIGMAHQ, "rules-emerging-threats"), BUNDLED, AWS_BUNDLED,
-             AZURE_BUNDLED)
+             AZURE_BUNDLED, GCP_BUNDLED)
 DEMOTE = os.path.join(os.path.dirname(BUNDLED), "sigma_demote.yaml")   # SigmaHQ rules noisy on benign data
 LEVELS = {"informational": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 MIN_LEVEL = "medium"                 # below it a rule is context, never a detection
@@ -1078,8 +1080,12 @@ def profiles(row) -> set:
     None; a rule matches when every part it names is in one of the tuples."""
     ev = row if isinstance(row, Event) else Event(row)
     out = set()
-    eid = ev.get("EventID") or ev.get("EventCode") or (ev.get("Id") if _has(ev, "LogName", "ProviderName") else None)
     chan = str(ev.get("Channel") or ev.get("LogName") or ev.get("log_name") or "").lower()
+    eid = ev.get("EventID") or ev.get("EventCode") or (ev.get("Id") if _has(ev, "LogName", "ProviderName") else None)
+    # Google Cloud Logging has a logName (projects/x/logs/y) and an operation.id or an eventId too: read as a
+    # Windows event, not one Google or Kubernetes rule ran on such a row (2026-12-27).
+    if "/logs/" in chan:
+        eid = None
     prov = str(ev.get("Provider") or ev.get("Provider.#attributes.Name") or ev.get("Provider_Name")
                or ev.get("SourceName") or ev.get("ProviderName") or ev.get("provider_name")
                or "").lower()                         # NXLog, PowerShell, Winlogbeat names for the provider
@@ -1157,7 +1163,10 @@ def profiles(row) -> set:
     if _has(ev, "operationName") and _has(ev, "resourceId", "ResourceId", "properties.eventCategory"):
         out.add(("azure", None, "activitylogs"))
     cloud = ev.row.get("intact.cloud")
-    if cloud:
+    if ev.row.get("intact.app"):       # a Workspace event in Cloud Logging, under the names of the Reports API
+        out.add(("gcp", None, "google_workspace.admin"))
+        out.add(("google_workspace", None, "google_workspace.admin"))
+    if cloud and cloud not in ("gcp", "kubernetes", "workspace"):
         out.add(("azure", None, "intact"))
         if cloud == "azure":           # Sentinel's OperationNameValue, the az command line's {value: ...}, Elastic
             out.add(("azure", None, "activitylogs"))
@@ -1193,7 +1202,7 @@ def profiles(row) -> set:
         out.add(("cisco", None, "duo"))                     # Duo Admin API administrator log
     if _has(ev, "EventType") and _has(ev, "InitiatorIP") and _has(ev, "DeviceUUID", "ConnectionID"):
         out.add(("cisco", None, "secure_firewall"))         # FTD / FMC eStreamer record
-    if _has(ev, "verb") and _has(ev, "objectRef.resource") and _has(ev, "auditID"):
+    if _has(ev, "verb") and _has(ev, "objectRef.resource"):
         out.add(("kubernetes", None, "audit"))              # API server audit event (audit.k8s.io)
         # SigmaHQ files half its Kubernetes rules under category: application (exec into a
         # pod, events deleted, hostPath mounts ...): the same log.
@@ -1364,6 +1373,10 @@ def evaluate(row, rules=None, _cache=None) -> list:
     ev = row if isinstance(row, Event) else Event(row)
     index = _index_for(enumerate(rules), ev, _cache if _cache is not None else {})
     hits = _matching(index.candidates(ev), ev) if index else []
+    if ev.row.get("intact.routine") == "true":
+        # The platform's own controllers write most of a cluster's log: what is medium when a person
+        # does it is context when they do. High stays: an attacker can use their accounts too.
+        hits = [(i, {**r, "level": "low", "burst": False} if LEVELS.get(r["level"], 0) <= 2 else r) for i, r in hits]
     return [r for _, r in sorted(hits, key=lambda x: -LEVELS.get(x[1]["level"], 0))]
 
 

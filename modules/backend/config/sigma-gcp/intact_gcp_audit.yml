@@ -1,0 +1,1879 @@
+# Google Cloud audit rules beside the installed SigmaHQ and Splunk ones (2026-12-27).
+# Generic: no organisation, project, account, tool or actor name.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one: Panther
+#     (Apache-2.0), Falco (Apache-2.0), Google SecOps and Community Security Analytics (Apache-2.0),
+#     Microsoft Sentinel (MIT), Splunk (Apache-2.0), SigmaHQ (DRL 1.1); see `references`. Its condition is
+#     written on the intact.* fields of services/fusion/gcp_audit.py, so it works on each form of the log.
+#   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27); a
+#     Stratus Red Team page in `references` describes the attack, it is not a rule.
+# Levels: an act that hands over the organisation, or opens it to everybody, is high; one administrator
+# action that is also ordinary work is medium; what developers do all day is low. The platform's own
+# controllers never raise more than low with a medium rule (intact.routine, sigma_eval.evaluate).
+---
+title: GCP Owner or IAM Administrator Role Granted on an Organization or Folder
+id: 9f54729b-c32b-57b7-9cec-bb47cca6ac6d
+related:
+- id: 86112c4b-2535-4178-aa0e-ed9e32e3f054
+  type: derived
+status: experimental
+description: An account can now give itself, or anybody, every role in all projects below.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_admin_privileged_roles_added_to_service_accounts.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_iam_org_folder_changes.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GoogleCloudPlatformIAM/Analytic%20Rules/GCPIAMHighPrivilegedRoleAdded.yaml
+author: Panther Labs, Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.grants|startswith: top/
+    intact.ok: 'true'
+  place:
+    intact.object|contains:
+    - organizations/
+    - folders/
+  google:
+    intact.actor_kind: platform
+  condition: selection and place and not google
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: high
+---
+title: GCP Owner, Editor or IAM Administrator Role Granted
+id: c49b6381-9c05-5e63-8e64-a42d2069ee0c
+related:
+- id: 86112c4b-2535-4178-aa0e-ed9e32e3f054
+  type: derived
+status: experimental
+description: An account got a role that controls a whole project (Owner, Editor, IAM or security administrator).
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GoogleCloudPlatformIAM/Analytic%20Rules/GCPIAMHighPrivilegedRoleAdded.yaml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_admin_privileged_roles_added_to_service_accounts.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_invite_external_user_as_owner.yml
+- https://github.com/GoogleCloudPlatform/security-analytics/blob/main/src/2.20/2.20.yaml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.persistence.create-admin-service-account.md
+author: Panther Labs, Google (Security Operations), Microsoft Sentinel, Google (Community Security Analytics) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.grants|re: ^(top|editor)/(?!google)
+    intact.ok: 'true'
+  above:
+    intact.object|contains:
+    - organizations/
+    - folders/
+    intact.grants|startswith: top/
+  condition: selection and not above
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Resource Opened to Everybody
+id: b1f09285-162c-59f5-aa63-11b8ed2b4018
+related:
+- id: 3a8d7f9e-4b2c-4e5d-8c6b-9f1a3d5e8c7b
+  type: derived
+status: experimental
+description: 'allUsers or allAuthenticatedUsers (any Google account) got a role on data: a bucket, a dataset, an image, a key or a project.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_gcs_public.yml
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_storage_bucket_opened_to_public.yaral
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_bigquery_datasets_opened_to_public.yaral
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_gce_image_open_to_public.yaral
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Google%20Cloud%20Platform%20Audit%20Logs/Analytic%20Rules/GCPStorageBucketMadePublic.yaml
+author: Panther Labs, The Falco Authors, Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.collection
+- attack.t1530
+- attack.t1537
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.grants|contains: /public
+    intact.ok: 'true'
+  web:
+    protoPayload.serviceName|contains:
+    - run.googleapis.com
+    - cloudfunctions
+  condition: selection and not web
+falsepositives:
+- 'Files that are public on purpose (a web site''s pictures): check what is in it'
+level: high
+---
+title: GCP Cloud Run or Function Opened to Everybody
+id: 69e4d8d8-331a-5674-a304-b4c5ca8d349c
+status: experimental
+description: Anybody on the internet can call this service without a sign-in.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_cloud_run_set_iam_policy.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.grants|contains: /public
+    intact.ok: 'true'
+    protoPayload.serviceName|contains:
+    - run.googleapis.com
+    - cloudfunctions
+  condition: selection
+falsepositives:
+- A public web site or a webhook
+level: medium
+---
+title: GCP Strong Role Granted to a Personal Mail Account
+id: 64ec4194-6bc3-5cb1-988d-d3d3e61f0f07
+status: experimental
+description: A free mail account (gmail.com and others), outside the organisation's control, can administer a project or act as its service accounts.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_free_gmail_domains_added_to_iam_policy.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_invite_external_user_as_owner.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.persistence.invite-external-user.md
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.003
+- attack.t1078.004
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.grants:
+    - top/personal-mail
+    - editor/personal-mail
+    - act-as/personal-mail
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A very small organisation that works with free mail accounts
+level: high
+---
+title: GCP Access Granted to a Personal Mail Account
+id: a0a96642-122b-5a5a-b572-9eb40bccf52f
+status: experimental
+description: A free mail account, outside the organisation's control, got access to a resource.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_free_gmail_domains_added_to_iam_policy.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_iam_corp_email.yml
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.003
+- attack.t1078.004
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.grants: other/personal-mail
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A contractor or a small organisation that works with free mail accounts
+level: medium
+---
+title: GCP Access Granted to an Account of Another Domain
+id: 71136d63-ea78-5cc2-ae08-cfc55fca662e
+status: experimental
+description: The new member is not in the domain of the person who gave the role.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_iam_corp_email.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.persistence.invite-external-user.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.grants|contains: /other-domain
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A partner or a second domain of the same organisation
+level: low
+---
+title: GCP Permission to Act as a Service Account Granted
+id: bb209dad-c9c6-58b5-85e6-19959799c87b
+status: experimental
+description: The member can create tokens or keys of service accounts, and so work with all their rights.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_permissions_granted_to_create_or_manage_service_account_key.yml
+- https://github.com/GoogleCloudPlatform/security-analytics/blob/main/src/2.21/2.21.yaml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.persistence.backdoor-service-account-policy.md
+author: Panther Labs, Google (Community Security Analytics) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+- attack.t1548.005
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.grants|re: ^act-as/(?!google|workload|personal-mail)
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Custom Role With Rights That Lead to Full Control
+id: 444ff634-91f8-531f-b3eb-ecd5a5ea8225
+status: experimental
+description: A custom role can set access policies, create keys or tokens of service accounts, or change roles.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_iam_custom_role_changes.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_iam_roles_update_privilege_escalation.yml
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - .CreateRole
+    - .UpdateRole
+    intact.ok: 'true'
+  rights:
+    protoPayload.request.role.included_permissions|contains:
+    - setIamPolicy
+    - serviceAccountKeys.create
+    - serviceAccounts.getAccessToken
+    - serviceAccounts.signBlob
+    - serviceAccounts.signJwt
+    - serviceAccounts.implicitDelegation
+    - iam.roles.update
+  rights2:
+    protoPayload.request.role.includedPermissions|contains:
+    - setIamPolicy
+    - serviceAccountKeys.create
+    - serviceAccounts.getAccessToken
+    - serviceAccounts.signBlob
+    - serviceAccounts.signJwt
+    - serviceAccounts.implicitDelegation
+    - iam.roles.update
+  condition: selection and 1 of rights*
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Service Account Key Created or Uploaded
+id: ccac13d2-59ca-5e48-8925-4b346f923f69
+related:
+- id: fc135860-8773-4ead-b5be-9789af1ff8ff
+  type: derived
+- id: a768aa52-453e-4e3e-80c2-62928d2e2f56
+  type: derived
+status: experimental
+description: A key file works from anywhere, without MFA, until somebody deletes it.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_iam_service_account_key_create.yml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/google_cloud_service_account_key_created_or_uploaded.yaral
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GoogleCloudPlatformIAM/Analytic%20Rules/GCPIAMNewServiceAccountKey.yaml
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.persistence.create-service-account-key.md
+author: Panther Labs, The Falco Authors, Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.001
+- attack.t1552.004
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - .CreateServiceAccountKey
+    - .UploadServiceAccountKey
+    - .serviceAccounts.keys.create
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A system outside Google''s cloud that needs a key: check who holds it'
+level: medium
+---
+title: GCP Service Account Created
+id: abf74f26-6b9d-5549-bd3a-943a3efca33f
+related:
+- id: a768aa52-453e-4e3e-80c2-62928d2e2f56
+  type: derived
+status: experimental
+description: A new account that no person owns.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GoogleCloudPlatformIAM/Analytic%20Rules/GCPIAMNewServiceAccount.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_service_account_or_keys_created.yml
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+author: Panther Labs, The Falco Authors, Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: .CreateServiceAccount
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: low
+---
+title: GCP Service Account Deleted or Disabled
+id: 216f7a47-58da-52c3-86ec-54b4a954b6f0
+related:
+- id: 13f81a90-a69c-4fab-8f07-b5bb55416a9f
+  type: derived
+status: experimental
+description: 'What works with this account stops: an attacker''s sabotage or clean-up.'
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/cloud/gcp/audit/gcp_service_account_disabled_or_deleted.yml
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+author: The Falco Authors, SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1531
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - .DeleteServiceAccount
+    - .DisableServiceAccount
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Service Account Token Created by Hand
+id: fcc93c5d-a4a3-5cef-838e-66ed179a3b00
+related:
+- id: 80e4db30-5636-4fbd-8816-24c3ded8d243
+  type: derived
+status: experimental
+description: A person, or an account's exported key, got a token of another service account.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_iam_service_accounts_get_access_token_privilege_escalation.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GoogleCloudPlatformIAM/Analytic%20Rules/GCPIAMNewAuthenticationToken.yaml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.privilege-escalation.impersonate-service-accounts.md
+author: Panther Labs, Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1548.005
+- attack.t1550.001
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - GenerateAccessToken
+    - GenerateIdToken
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  own:
+    intact.self: 'true'
+  condition: selection and not own
+falsepositives:
+- Developers and tools that work through a service account
+level: low
+name: intact_gcp_token_by_hand
+---
+title: GCP Tokens of Many Service Accounts Created (counted event)
+id: 9904bf7c-8aef-5401-b9c5-3620a4fd0156
+status: experimental
+description: 'Counted by: GCP Tokens of Many Service Accounts Created'
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.privilege-escalation.impersonate-service-accounts.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.discovery
+- attack.t1548.005
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: GenerateAccessToken
+    intact.by_hand: 'true'
+  own:
+    intact.self: 'true'
+  condition: selection and not own
+falsepositives:
+- A tool that manages many projects through one account each
+level: informational
+name: intact_gcp_tokens_of_many_service_accounts_created
+---
+title: GCP Tokens of Many Service Accounts Created
+id: 84f5fbe2-0ef6-545e-9eca-4cd73d558d60
+status: experimental
+description: 'One account got, or tried to get, tokens of 5 or more service accounts within an hour: a search for one with more rights.'
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.privilege-escalation.impersonate-service-accounts.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.discovery
+- attack.t1548.005
+correlation:
+  type: value_count
+  rules:
+  - intact_gcp_tokens_of_many_service_accounts_created
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- A tool that manages many projects through one account each
+level: high
+---
+title: GCP Signature With a Service Account's Key Made by Hand
+id: a28d8f5d-96c7-57af-afd9-12afa35b9443
+related:
+- id: 80e4db30-5636-4fbd-8816-24c3ded8d243
+  type: derived
+status: experimental
+description: signBlob and signJwt let a person make their own tokens and links in the name of a service account.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_iam_service_accounts_sign_blob.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_iam_serviceaccounts_signjwt.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GoogleCloudPlatformIAM/Analytic%20Rules/GCPIAMNewAuthenticationToken.yaml
+author: Panther Labs, Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1548.005
+- attack.t1606
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - SignBlob
+    - SignJwt
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  own:
+    intact.self: 'true'
+  condition: selection and not own
+falsepositives:
+- Signed download links that a developer makes by hand
+level: medium
+---
+title: GCP Storage HMAC Key Created
+id: 239c8a95-7725-50dc-a70b-ee9ca2bef23c
+status: experimental
+description: A long-lived key for Cloud Storage that does not depend on the account's password or MFA.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_storage_hmac_keys_create.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op: storage.hmacKeys.create
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A tool that uses Cloud Storage through the S3 interface
+level: medium
+---
+title: GCP API Key Created or Read
+id: 9f27e7fe-53cf-5cb8-8443-55f4a5aeac9a
+status: experimental
+description: An API key works without an account.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_serviceusage_apikeys_create_privilege_escalation.yml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_service_api_key_retrieved.yaral
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1552
+- attack.t1098.001
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - .ApiKeys.CreateKey
+    - .ApiKeys.GetKeyString
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: low
+---
+title: GCP Workload Identity Pool or Provider Created or Changed
+id: 5dc422b9-8720-50e9-92d4-ad90aab1bc55
+status: experimental
+description: Accounts of another identity provider can sign in as this project's service accounts.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_workload_identity_pool_created_or_updated.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1484.002
+- attack.t1098
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: WorkloadIdentityPools\.(Create|Update|Undelete)WorkloadIdentityPool(Provider)?$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Workload Identity Pool or Provider Deleted
+id: bc90afa9-8756-5610-9ced-2ea0afb563c2
+status: experimental
+description: The systems that sign in through it lose their access.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_workload_identity_pool_disabled_or_deleted.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1531
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: WorkloadIdentityPools\.DeleteWorkloadIdentityPool(Provider)?$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Workforce Pool or SSO Profile Created or Changed
+id: 7f4fb130-6260-501d-a1df-dd99902b5863
+status: experimental
+description: Another identity provider can now sign people in to the whole organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_workforce_pool_created_or_updated.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_inbound_sso_profile_created_or_updated.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1484.002
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: (WorkforcePools\.(Create|Update|Undelete)WorkforcePool(Provider)?|AdminService\.inboundSsoProfile(Created|Updated))$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: high
+---
+title: GCP Many Different Calls Denied for One Account (counted event)
+id: acd5525a-ba6f-5a88-b2ea-58d5ab8a36e5
+status: experimental
+description: 'Counted by: GCP Many Different Calls Denied for One Account'
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_excessive_permission_denied_events.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_service_account_access_denied.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.discovery.enumerate-permissions.md
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1580
+- attack.t1526
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.ok: 'false'
+    protoPayload.status.code: 7
+  google:
+    intact.routine: 'true'
+  k8s:
+    protoPayload.serviceName: k8s.io
+  condition: selection and not google and not k8s
+falsepositives:
+- A new monitoring tool or a pipeline without its rights
+level: informational
+name: intact_gcp_many_different_calls_denied_for_one_account
+---
+title: GCP Many Different Calls Denied for One Account
+id: 157f266b-5d4b-5fd8-97c3-c6a7c490e217
+status: experimental
+description: 'One account was refused 10 or more different operations within 10 minutes: a test of what a stolen credential can do.'
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_excessive_permission_denied_events.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_service_account_access_denied.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.discovery.enumerate-permissions.md
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1580
+- attack.t1526
+correlation:
+  type: value_count
+  rules:
+  - intact_gcp_many_different_calls_denied_for_one_account
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 10
+    field: intact.op
+falsepositives:
+- A new monitoring tool or a pipeline without its rights
+level: medium
+---
+title: GCP Audit Logging Turned Off
+id: 1fdbe4cf-1dc0-5e3d-ad30-787713184e29
+related:
+- id: 2530a631-9605-404d-ae58-58ef1f91b17c
+  type: derived
+status: experimental
+description: 'Data access logs were removed for a service or a whole project: later reads leave no trace.'
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_cloud_audit_logging_removed_from_all_services.yaral
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GoogleCloudPlatformIAM/Analytic%20Rules/GCPIAMDisableDataAccessLogging.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_logging_settings_modified.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.defense-evasion.disable-audit-logs.md
+author: Panther Labs, Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.audit_logs: removed
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: high
+---
+title: GCP Account Exempted From Audit Logging
+id: 47ad866e-3644-572a-aedf-26e6ab1a50e9
+related:
+- id: b7da45ce-fcc8-43c7-a37c-c08454579d26
+  type: derived
+status: experimental
+description: What this account reads is not logged any more.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_exempt_principals_from_audit_log.yaral
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Google%20Cloud%20Platform%20Audit%20Logs/Analytic%20Rules/GCPDataAccessLoggingExemption.yaml
+author: Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.audit_logs: exempted
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A backup or scan account with very many reads
+level: high
+---
+title: GCP Log Sink or Log Bucket Deleted
+id: 945ff86e-7e86-5cba-9470-df088d908515
+status: experimental
+description: The copy of the logs stops, or the kept logs are gone.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_log_bucket_or_sink_deleted.yml
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.defense-evasion.delete-logging-sink.md
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+- attack.t1070
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: ConfigServiceV2\.Delete(Sink|Bucket|View|Link)$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Log Sink Turned Off or Limited
+id: 49b9c01b-821e-5999-970b-07b530169282
+status: experimental
+description: The log sink is off, or leaves log entries out.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_logging_sink_modified.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.defense-evasion.disable-logging-sink.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: ConfigServiceV2.UpdateSink
+    intact.ok: 'true'
+  'off':
+    protoPayload.request.sink.disabled: 'true'
+  part:
+    protoPayload.request.sink.exclusions|contains: filter
+  new:
+    intact.op|endswith: ConfigServiceV2.CreateExclusion
+    intact.ok: 'true'
+  condition: new or (selection and (off or part))
+falsepositives:
+- Fewer log entries to save cost
+level: medium
+---
+title: GCP Log Retention Cut to Less Than 30 Days
+id: 3801f0fb-02d9-5316-8b2c-2c5bac8ed655
+status: experimental
+description: Older log entries are deleted.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_logging_settings_modified.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.defense-evasion.reduce-sink-log-retention.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+- attack.t1070
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: ConfigServiceV2\.UpdateBucket(Async)?$
+    protoPayload.request.bucket.retentionDays|lt: 30
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Shorter retention to save cost
+level: medium
+---
+title: GCP VPC Flow Logs Turned Off
+id: 7d153caa-f7e6-52d5-838c-c5f472d8f423
+related:
+- id: 8f3e9c2d-5b4a-4d6e-9a7c-2f8b5e1d3c9a
+  type: derived
+status: experimental
+description: The record of the network's connections stops.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_vpc_flow_logs_disabled.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Google%20Cloud%20Platform%20Audit%20Logs/Analytic%20Rules/GCPVpcFlowLogsDisabled.yaml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.defense-evasion.remove-vpc-flow-logs.md
+author: Panther Labs, Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: compute\.subnetworks\.(patch|update)$
+    intact.ok: 'true'
+  a:
+    protoPayload.request.enableFlowLogs: 'false'
+  b:
+    protoPayload.request.logConfig.enable: 'false'
+  new:
+    intact.op|endswith: .DeleteVpcFlowLogsConfig
+    intact.ok: 'true'
+  'off':
+    intact.op|endswith: .UpdateVpcFlowLogsConfig
+    intact.ok: 'true'
+  state:
+    protoPayload.request.vpcFlowLogsConfig.state: DISABLED
+  state2:
+    protoPayload.request.vpc_flow_logs_config.state: DISABLED
+  condition: new or (selection and (a or b)) or (off and 1 of state*)
+falsepositives:
+- Fewer log entries to save cost
+level: medium
+---
+title: GCP DNS Query Logging Turned Off
+id: 7c6e3c8b-065e-5f54-b37a-664b15005454
+status: experimental
+description: The record of the names that the network looks up stops.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.defense-evasion.delete-dns-logs.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: ^dns\.policies\.(patch|update)$
+    protoPayload.request.policy.enableLogging: 'false'
+    intact.ok: 'true'
+  gone:
+    intact.op: dns.policies.delete
+    intact.ok: 'true'
+  condition: selection or gone
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP DNSSEC Turned Off for a Zone
+id: aba3592f-7670-5d5c-8122-a3fe57dfd136
+related:
+- id: 9129a43e-e204-4a9a-969e-d8861ce3437c
+  type: derived
+status: experimental
+description: Answers for this zone can be forged.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Google%20Cloud%20Platform%20Audit%20Logs/Analytic%20Rules/GCPDNSSECDisabledForDNSZone.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562
+- attack.t1584.002
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: ^dns\.managedZones\.(patch|update)$
+    protoPayload.response.operation.zoneContext.newValue.dnssecConfig.state: 'off'
+    protoPayload.response.operation.zoneContext.oldValue.dnssecConfig.state: 'on'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Security Command Center Turned Off
+id: 4b470261-e408-568c-a8af-74dbe0ab4e66
+status: experimental
+description: Google's own threat detection stops for a project or the organisation.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_security_command_center_service_disabled.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: (?i)securitycenter\.settings\..*Settings.*Update
+    intact.ok: 'true'
+  'off':
+    protoPayload.request|contains: DISABLED
+  off2:
+    protoPayload.request.settings.serviceEnablementState: DISABLED
+  off3:
+    protoPayload.request.settings.service_enablement_state: DISABLED
+  condition: selection and 1 of off*
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Organization Policy Deleted or Weakened
+id: 062ab5b3-fe6e-5463-aa35-e034fd73b498
+related:
+- id: 205e1c9f-faee-43f1-b3b8-1952ffbbeea4
+  type: derived
+status: experimental
+description: A guard for all projects is gone, for example the ban on public buckets or on service account keys.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_iam_organization_policy_updated_or_deleted.yaral
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Google%20Cloud%20Platform%20Audit%20Logs/Analytic%20Rules/GCPOrgPolicyDeletion.yaml
+author: Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  gone:
+    intact.op|endswith:
+    - .OrgPolicy.DeletePolicy
+    - .ClearOrgPolicy
+    intact.ok: 'true'
+  set:
+    intact.op|endswith:
+    - .OrgPolicy.UpdatePolicy
+    - .OrgPolicy.CreatePolicy
+    - SetOrgPolicy
+    intact.ok: 'true'
+  weak1:
+    protoPayload.request.policy.spec.rules|contains:
+    - '"enforce": false'
+    - '"allowAll": true'
+    - '"allow_all": true'
+  weak2:
+    protoPayload.request.policy.spec.reset: 'true'
+  weak3:
+    protoPayload.request.policy.booleanPolicy.enforced: 'false'
+  weak4:
+    protoPayload.request.policy.listPolicy.allValues: ALLOW
+  condition: gone or (set and 1 of weak*)
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Project Moved
+id: af03d62d-a0a2-5e38-8fe7-32277b024000
+status: experimental
+description: A project that leaves its organisation or folder also leaves its policies and log sinks.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.defense-evasion.remove-project-from-organization.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562
+- attack.t1666
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: (?i)Projects\.Move(Project)?$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Many APIs Disabled (counted event)
+id: f3419399-0276-59b6-ad4a-46950180c378
+status: experimental
+description: 'Counted by: GCP Many APIs Disabled'
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_multiple_service_apis_disabled.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.defense-evasion
+- attack.t1489
+- attack.t1562
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - .DisableService
+    - .DeactivateServices
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A project that is taken down
+level: informational
+name: intact_gcp_many_apis_disabled
+---
+title: GCP Many APIs Disabled
+id: f595410d-df57-50c2-becf-af6fccb3a685
+status: experimental
+description: One account turned off 5 or more services of a project within 10 minutes.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_multiple_service_apis_disabled.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.defense-evasion
+- attack.t1489
+- attack.t1562
+correlation:
+  type: event_count
+  rules:
+  - intact_gcp_many_apis_disabled
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 5
+falsepositives:
+- A project that is taken down
+level: medium
+---
+title: GCP Firewall Opened to the Internet for Administration or All Ports
+id: 7cb6f657-1746-5194-a607-c8d17c9f2add
+related:
+- id: 8061c611-55f1-4ee5-a8f8-8f19f2c7aab2
+  type: derived
+status: experimental
+description: SSH, RDP, a database, or a wide range of ports is open to every address.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_firewall_rule_opened_to_world.yaral
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Google%20Cloud%20Platform%20Audit%20Logs/Analytic%20Rules/GCPOpenFirewallRuleCreated.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_firewall_rule_created.yml
+- https://github.com/GoogleCloudPlatform/security-analytics/blob/main/src/1.10/1.10.yaml
+author: Panther Labs, Google (Security Operations), Microsoft Sentinel, Google (Community Security Analytics) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1562.007
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.open: admin
+    intact.op|contains: firewall
+    intact.ok: 'true'
+  google:
+    intact.routine: 'true'
+  condition: selection and not google
+falsepositives:
+- 'A test network: check what stands behind the rule'
+level: high
+---
+title: GCP Firewall Opened to the Internet
+id: cc7a8cbd-2b31-5f0a-89aa-9407e3781cdd
+related:
+- id: 8061c611-55f1-4ee5-a8f8-8f19f2c7aab2
+  type: derived
+status: experimental
+description: A port is open to every address.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Google%20Cloud%20Platform%20Audit%20Logs/Analytic%20Rules/GCPOpenFirewallRuleCreated.yaml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_firewall_rule_opened_to_world.yaral
+author: Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.open: port
+    intact.op|contains: firewall
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A public web site
+level: low
+---
+title: GCP Cloud SQL Database Opened to Every Address
+id: 0c1105bd-d997-5e62-9317-836d73a4092e
+status: experimental
+description: 'The address list of the database has 0.0.0.0/0: only the password protects it.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1562.007
+- attack.t1190
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.open: admin
+    protoPayload.serviceName|contains: sql
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: high
+---
+title: GCP Cloud Armor Policy or Rule Removed
+id: cc567990-68c4-5904-96f5-fd72e491a4b8
+status: experimental
+description: The web firewall in front of an application is gone or has a rule less.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+author: The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: compute\.(securityPolicies|regionSecurityPolicies)\.(delete|removeRule)$
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Project-Wide SSH Key or Startup Script Changed
+id: 02014627-9c49-5e19-98c9-19a7ff0a7a4e
+status: experimental
+description: The key or script works on every machine of the project.
+references:
+- https://github.com/GoogleCloudPlatform/security-analytics/blob/main/src/3.01/3.01.yaml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.lateral-movement.add-sshkey-instance-metadata.md
+author: Google (Community Security Analytics) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.lateral-movement
+- attack.t1098.004
+- attack.t1037
+- attack.t1021.004
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: setCommonInstanceMetadata
+    intact.metadata|contains:
+    - ssh
+    - startup-script
+    - windows-keys
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The first SSH sign-in of an administrator with Google's command line adds a key
+level: medium
+---
+title: GCP SSH Key Added to a Machine
+id: a2f4cc69-1dd7-5ed8-b81b-81e1f69823b7
+status: experimental
+description: A person can sign in to this machine with the new key.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_compute_ssh_connection.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.lateral-movement.add-sshkey-instance-metadata.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.lateral-movement
+- attack.t1098.004
+- attack.t1021.004
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: instances.setMetadata
+    intact.metadata|contains:
+    - ssh
+    - windows-keys
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Google's command line adds a key at each SSH sign-in
+level: low
+name: intact_gcp_ssh_key_added
+---
+title: GCP SSH Keys Added to Many Machines
+id: 96be2238-172b-59af-9d38-e39dc5b1aad3
+status: experimental
+description: One account gave itself a sign-in on 5 or more machines within an hour.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.lateral-movement.add-sshkey-instance-metadata.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.lateral-movement
+- attack.persistence
+- attack.t1098.004
+- attack.t1021.004
+correlation:
+  type: value_count
+  rules:
+  - intact_gcp_ssh_key_added
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+  generate: true
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Startup Script of a Machine Changed
+id: 3b225ff7-f526-5c56-b1d1-ccd3ee8a6f0d
+status: experimental
+description: The script runs with full rights at the next start.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.execution.modify-vertex-notebook-startup.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1037
+- attack.t1059
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.metadata|contains: startup-script
+    intact.ok: 'true'
+  all:
+    intact.op|endswith: setCommonInstanceMetadata
+  google:
+    intact.routine: 'true'
+  condition: selection and not all and not google
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: GCP Disk, Snapshot or Image Shared Outside the Project
+id: fc77422e-c3c6-5a45-b34b-1205458ba1f5
+status: experimental
+description: Another project or domain can copy the whole disk.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_compute_set_iam_policy.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_snapshot_insert.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.exfiltration.share-compute-image.md
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.exfiltration.share-compute-disk.md
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.exfiltration.share-compute-snapshot.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1537
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: compute\.(images|disks|snapshots|machineImages|regionDisks)\.setIamPolicy$
+    intact.grants|contains:
+    - /other-project
+    - /other-domain
+    - /personal-mail
+    - /federated
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Images that one project builds for the others
+level: medium
+---
+title: GCP Machine With GPUs Created
+id: b6a3b842-9a4c-5ca1-b060-1f23abeb1ea2
+status: experimental
+description: 'Expensive machines: miners want them.'
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.impact.create-gpu-vm.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1496
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.gpu: 'true'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Machine learning and graphics work
+level: low
+name: intact_gcp_gpu_machine
+---
+title: GCP Many Machines With GPUs Created
+id: 4378f780-186e-5875-b25e-7c394f5185dc
+status: experimental
+description: One account created 3 or more machines with GPUs within an hour.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.impact.create-gpu-vm.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1496
+correlation:
+  type: event_count
+  rules:
+  - intact_gcp_gpu_machine
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 3
+  generate: true
+falsepositives:
+- Machine learning and graphics work
+level: medium
+---
+title: GCP Machines Created in Many Zones (counted event)
+id: 04cbd5b9-a4eb-5c6c-b381-24b17bf83849
+status: experimental
+description: 'Counted by: GCP Machines Created in Many Zones'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_unused_regions.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.impact.create-instances-in-multiple-zones.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1496
+- attack.t1578.002
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.zone|re: .
+    intact.ok: 'true'
+  google:
+    intact.routine: 'true'
+  condition: selection and not google
+falsepositives:
+- A roll-out in many regions
+level: informational
+name: intact_gcp_machines_created_in_many_zones
+---
+title: GCP Machines Created in Many Zones
+id: 27ca1249-e3fd-595a-9a61-c108b2aa0e76
+status: experimental
+description: One account created machines in 5 or more zones within an hour, as miners do to use every quota.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_unused_regions.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.impact.create-instances-in-multiple-zones.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1496
+- attack.t1578.002
+correlation:
+  type: value_count
+  rules:
+  - intact_gcp_machines_created_in_many_zones
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.zone
+falsepositives:
+- A roll-out in many regions
+level: medium
+---
+title: GCP Compute, Batch or AI Service Turned On
+id: a197c07a-b6e9-517a-aa9c-56658c505b4b
+status: experimental
+description: A project that never ran machines can now.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1496
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - .EnableService
+    - .BatchEnableServices
+    - .ActivateServices
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  api:
+    protoPayload.resourceName|contains:
+    - compute.googleapis.com
+    - tpu.googleapis.com
+    - batch.googleapis.com
+    - notebooks.googleapis.com
+    - aiplatform.googleapis.com
+  api2:
+    protoPayload.request.serviceIds|contains:
+    - compute.googleapis.com
+    - tpu.googleapis.com
+    - batch.googleapis.com
+    - notebooks.googleapis.com
+    - aiplatform.googleapis.com
+  condition: selection and 1 of api*
+falsepositives:
+- The set-up of a new project
+level: low
+---
+title: GCP Function, Service or Build Started by Hand
+id: 79beb590-dd29-571c-aa98-e51dc5b944be
+status: experimental
+description: Code that runs with the rights of its service account.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_cloudfunctions_functions_create.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_cloud_run_service_created.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_cloudbuild_potential_privilege_escalation.yml
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.execution
+- attack.t1648
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: (CloudFunctionsService\.(Create|Update)Function|FunctionService\.(Create|Update)Function|run\.v\d\.Services\.(Create|Replace|Update)Service|run\.v\d\.Jobs\.(Create|Run)Job|CloudBuild\.CreateBuild)$
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- Developers at work
+level: low
+---
+title: GCP Encryption Key Destroyed or Disabled
+id: a78e3dce-8ddc-5d8e-a7ac-ac5dc3c9292c
+status: experimental
+description: Data encrypted with this key cannot be read any more.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_kms_erase_key.yml
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1486
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  gone:
+    intact.op|endswith: DestroyCryptoKeyVersion
+    intact.ok: 'true'
+  set:
+    intact.op|endswith: UpdateCryptoKeyVersion
+    intact.ok: 'true'
+  state1:
+    protoPayload.request.cryptoKeyVersion.state:
+    - DISABLED
+    - DESTROY_SCHEDULED
+    - DESTROYED
+  state2:
+    protoPayload.request.crypto_key_version.state:
+    - DISABLED
+    - DESTROY_SCHEDULED
+    - DESTROYED
+  condition: gone or (set and 1 of state*)
+falsepositives:
+- Old key versions after a rotation
+level: medium
+name: intact_gcp_key_destroyed
+---
+title: GCP Many Encryption Keys Destroyed or Disabled
+id: b4dd6d5d-b866-56a4-a2b3-3910db094653
+status: experimental
+description: One account destroyed or disabled 5 or more key versions within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_multiple_kms_keys_disabled_or_destroyed.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1486
+correlation:
+  type: value_count
+  rules:
+  - intact_gcp_key_destroyed
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+  generate: true
+falsepositives:
+- A clean-up of old key versions
+level: high
+---
+title: GCP Many Secrets Read by Hand (counted event)
+id: f1bcf02f-aa33-5834-ad5d-c63c317aa9cd
+status: experimental
+description: 'Counted by: GCP Many Secrets Read by Hand'
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.credential-access.secretmanager-retrieve-secrets.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1555.006
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: SecretManagerService.AccessSecretVersion
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- A deployment tool that a person runs on their own computer
+level: informational
+name: intact_gcp_many_secrets_read_by_hand
+---
+title: GCP Many Secrets Read by Hand
+id: f7cc6f50-698a-568a-8d2a-a2637a828819
+status: experimental
+description: A person or an exported key read 10 or more different secrets within 10 minutes.
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.credential-access.secretmanager-retrieve-secrets.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1555.006
+correlation:
+  type: value_count
+  rules:
+  - intact_gcp_many_secrets_read_by_hand
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- A deployment tool that a person runs on their own computer
+level: medium
+---
+title: GCP Ransom Note Written to a Bucket
+id: dc1ddfa7-cb80-5872-8c34-fb8b72ca33a8
+status: experimental
+description: The name of the new file is that of a ransom note.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_gcs_ransom_note_upload.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1486
+- attack.t1491
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op: storage.objects.create
+    intact.object|re: (?i)/objects/(.*/)?((ransom|payment)[_-]?(note|info|instructions?)|how[_-]?to[_-]?(decrypt|restore|recover)[_-]?(your[_-]?)?files|(decrypt|restore|recovery|unlock)[_-]?(instructions?|guide|your[_-]?files)|help[_-]?(restore|decrypt|recover)|((all|your|data)[_-]?)?(files?[_-]?)?((are|has|have)[_-]?(been[_-]?)?)?(encrypted|locked)[_-]?(files?|readme)?)[^/]*\.(txt|html?)$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A file of a security exercise
+level: high
+---
+title: GCP Many Stored Files Deleted by Hand (counted event)
+id: 12ef2e5e-9095-5775-bef5-00b0ff1688d9
+status: experimental
+description: 'Counted by: GCP Many Stored Files Deleted by Hand'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_gcs_bulk_deletion.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.impact.gcs-ransomware-individual-deletion.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op: storage.objects.delete
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- A clean-up by hand
+level: informational
+name: intact_gcp_many_stored_files_deleted_by_hand
+---
+title: GCP Many Stored Files Deleted by Hand
+id: b8b9f8fa-0658-58b1-a0ef-c3e2d6fe4b98
+status: experimental
+description: A person or an exported key deleted 100 or more files within 10 minutes.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_gcs_bulk_deletion.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.impact.gcs-ransomware-individual-deletion.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_gcp_many_stored_files_deleted_by_hand
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 100
+    field: intact.object
+falsepositives:
+- A clean-up by hand
+level: medium
+---
+title: GCP Many Stored Files Written Again by Hand (counted event)
+id: c51816f3-8d82-5731-bd55-8c567db6f72c
+status: experimental
+description: 'Counted by: GCP Many Stored Files Written Again by Hand'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_gcs_object_rewrite.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.impact.gcs-ransomware-client-side-encryption.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op: storage.objects.create
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  old:
+    protoPayload.authorizationInfo|contains: storage.objects.delete
+  condition: selection and old
+falsepositives:
+- A new copy of a web site or a data set
+level: informational
+name: intact_gcp_many_stored_files_written_again_by_hand
+---
+title: GCP Many Stored Files Written Again by Hand
+id: 49aa2512-6e6c-5954-b591-6d8d2cef6c57
+status: experimental
+description: A person or an exported key replaced 50 or more files within 10 minutes, as ransomware does that encrypts a bucket.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_gcs_object_rewrite.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/GCP/gcp.impact.gcs-ransomware-client-side-encryption.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1486
+correlation:
+  type: value_count
+  rules:
+  - intact_gcp_many_stored_files_written_again_by_hand
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 50
+    field: intact.object
+falsepositives:
+- A new copy of a web site or a data set
+level: medium
+---
+title: GCP Many Machines, Disks or Data Stores Deleted by Hand (counted event)
+id: 211d4bdd-616f-539d-a7da-c4fe73d484df
+related:
+- id: dfdffdc7-929f-4c7e-8f48-30e5ffddb067
+  type: derived
+status: experimental
+description: 'Counted by: GCP Many Machines, Disks or Data Stores Deleted by Hand'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Google%20Cloud%20Platform%20Audit%20Logs/Analytic%20Rules/GCPBulkVMSnapshotDeletion.yaml
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_multiple_secrets_deleted.yaral
+author: The Falco Authors, Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1490
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|re: (compute\.(instances|disks|snapshots|images|machineImages)\.delete|storage\.buckets\.delete|cloudsql\.(instances|backupRuns|databases)\.delete|DeleteSecret|Delete(Dataset|Table)|datasetservice\.delete|tableservice\.delete)$
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- A test environment that is taken down
+level: informational
+name: intact_gcp_many_machines__disks_or_data_stores_deleted_by_hand
+---
+title: GCP Many Machines, Disks or Data Stores Deleted by Hand
+id: 5e52941b-d691-52d1-8500-fc11813bd182
+related:
+- id: dfdffdc7-929f-4c7e-8f48-30e5ffddb067
+  type: derived
+status: experimental
+description: A person or an exported key deleted 10 or more machines, disks, snapshots, buckets, databases or backups within 15 minutes.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Google%20Cloud%20Platform%20Audit%20Logs/Analytic%20Rules/GCPBulkVMSnapshotDeletion.yaml
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/gcp/gcp_multiple_secrets_deleted.yaral
+author: The Falco Authors, Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1490
+correlation:
+  type: value_count
+  rules:
+  - intact_gcp_many_machines__disks_or_data_stores_deleted_by_hand
+  group-by:
+  - intact.actor
+  timespan: 15m
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- A test environment that is taken down
+level: medium
+---
+title: GCP Cloud SQL Database or Backup Deleted by Hand
+id: 1df686e6-0244-506e-8d0f-99d620b828ad
+status: experimental
+description: A person or an exported key deleted a database server or one of its backups.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+author: The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1490
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op:
+    - cloudsql.instances.delete
+    - cloudsql.backupRuns.delete
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- A test database that is not needed any more
+level: medium
+---
+title: GCP Cloud SQL Data Exported by Hand
+id: 9a865715-f283-57bc-9019-098429b27395
+status: experimental
+description: A person or an exported key copied a database to a bucket.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/gcpaudit/rules/gcp_auditlog_rules.yaml
+author: The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.collection
+- attack.t1530
+- attack.t1537
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op: cloudsql.instances.export
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- A copy for a test or a move
+level: medium

@@ -109,11 +109,12 @@ fn threat(ev: &Event) -> bool {
 
 pub fn profiles(ev: &Event) -> Profiles {
     let mut out = Profiles::default();
-    let id = or(or(ev.get(n!("EventID")), || ev.get(n!("EventCode"))), || if has!(ev, "LogName", "ProviderName") { ev.get(n!("Id")) } else { None });
     let first = |l: &[&'static Name]| l.iter().find_map(|x| ev.get(x).filter(|v| v.truthy())).map_or(String::new(), |v| lower(&v.to_text()));
     let chan = first(&[n!("Channel"), n!("LogName"), n!("log_name")]);
+    let id = or(or(ev.get(n!("EventID")), || ev.get(n!("EventCode"))), || if has!(ev, "LogName", "ProviderName") { ev.get(n!("Id")) } else { None });
     let prov = first(&[n!("Provider"), n!("Provider.#attributes.Name"), n!("Provider_Name"), n!("SourceName"), n!("ProviderName"), n!("provider_name")]);
-    if !blank(&id) && !(chan.is_empty() && prov.is_empty()) {
+    // Google Cloud Logging has a logName (projects/x/logs/y) and an operation.id or an eventId too: no Windows event
+    if !blank(&id) && !chan.contains("/logs/") && !(chan.is_empty() && prov.is_empty()) {
         windows_event(ev, &mut out, id.as_deref(), &chan, &prov);
         return out;
     }
@@ -162,7 +163,11 @@ pub fn profiles(ev: &Event) -> Profiles {
     if has!(ev, "operationName") && has!(ev, "resourceId", "ResourceId", "properties.eventCategory") {
         add!(out, "azure", -, "activitylogs");
     }
-    if let Some(cloud) = ev.exact(n!("intact.cloud")).filter(|v| v.truthy()) {
+    if ev.exact(n!("intact.app")).is_some_and(|v| v.truthy()) {
+        add!(out, "gcp", -, "google_workspace.admin");
+        add!(out, "google_workspace", -, "google_workspace.admin");
+    }
+    if let Some(cloud) = ev.exact(n!("intact.cloud")).filter(|v| v.truthy() && !matches!(v.as_str(), Some("gcp" | "kubernetes" | "workspace"))) {
         add!(out, "azure", -, "intact");
         match cloud.as_str() {
             Some("azure") => add!(out, "azure", -, "activitylogs"),
@@ -204,7 +209,7 @@ pub fn profiles(ev: &Event) -> Profiles {
     if has!(ev, "EventType") && has!(ev, "InitiatorIP") && has!(ev, "DeviceUUID", "ConnectionID") {
         add!(out, "cisco", -, "secure_firewall");
     }
-    if has!(ev, "verb") && has!(ev, "objectRef.resource") && has!(ev, "auditID") {
+    if has!(ev, "verb") && has!(ev, "objectRef.resource") {
         add!(out, "kubernetes", -, "audit");
         add!(out, "kubernetes", "application", "audit");
     }

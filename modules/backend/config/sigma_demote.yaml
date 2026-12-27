@@ -26,3 +26,20 @@ a6355fbe-f36f-45d8-8efc-ab42465cbc52: "Delegated Permissions Granted For All Use
 8c944ecb-6970-4541-8496-be554b8e2846: "Successful Authentications From Countries You Do Not Operate Out Of -- the countries are a placeholder"
 5f521e4b-0105-4b72-845b-2198a54487b9: "Users Authenticating To Other Azure AD Tenants -- the tenant ids are placeholders"
 f272fb46-25f2-422c-b667-45837994980f: "Authentications To Important Apps Using Single Factor Authentication -- the application id is a placeholder"
+# Google Cloud and Kubernetes rules that are true for each deployment of ordinary software, whatever the
+# row says; the Kubernetes ones read GKE's log since 2026-12-27. What matters in it (who, which role, which
+# pod, open to whom) is judged by config/sigma-gcp:
+4d9f2ee2-c903-48ab-b9c1-8c0f474913d0: "Google Cloud Storage Buckets Modified or Deleted -- every new bucket and every setting of one"
+fe513c69-734c-4d4a-8548-ac5f609be82b: "Google Cloud Firewall Modified or Deleted -- every firewall change, also one that closes a port"
+6b67c12e-5e40-47c6-b3b0-1e6b571184cc: "Google Cloud Service Account Modified -- every new service account"
+0322d9f2-289a-47c2-b5e1-b63c90901a3e: "Google Cloud Kubernetes RoleBinding -- every installation gives itself a role"
+10b97915-ec8d-455f-a815-9a78926585f6: "Kubernetes Rolebinding Modification -- every installation gives itself a role"
+6ad91e31-53df-4826-bd27-0166171c8040: "Google Cloud Kubernetes Admission Controller -- controllers renew their webhook's certificate"
+eed82177-38f5-4299-8a76-098d50d225ab: "Kubernetes Admission Controller Modification -- controllers renew their webhook's certificate"
+cd3a808c-c7b7-4c50-a2f3-f4cfcd436435: "Google Cloud Kubernetes CronJob -- every scheduled job that is installed"
+0c9b3bda-41a6-4442-9345-356ae86343dc: "Kubernetes CronJob/Job Modification -- a CronJob writes a Job at each run"
+2f0bae2d-bf20-4465-be86-1311addebaa3: "Google Cloud Kubernetes Secrets Modified or Deleted -- every installation writes its secrets"
+58d31a75-a4f8-4c40-985b-373d58162ca2: "Kubernetes Secrets Modified or Deleted -- every installation writes its secrets"
+a80d927d-ac6e-443f-a867-e8d6e3897318: "Creation Of Pod In System Namespace -- the cluster's own controllers do it all day"
+ad9012a6-e518-4432-9890-f3b82b8fc71f: "Potential Sidecar Injection Into Running Deployment -- every update of a deployment"
+f346bbd5-2c4e-4789-a221-72de7685090d: "Google Cloud SQL Database Modified or Deleted -- every new database and every setting of one"

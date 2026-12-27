@@ -6,7 +6,7 @@ use super::profiles::{profiles, Profiles};
 use super::tables::Triple;
 use super::yaml::{self, Y};
 use crate::sigma_name as n;
-use crate::value::{lower, Val};
+use crate::value::{lower, Row, Val};
 use aho_corasick::AhoCorasick;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -145,9 +145,20 @@ impl Engine {
     }
     pub fn hits(&self, ev: &Event, p: Profiles) -> Vec<u32> {
         let mut l = self.matching(ev, p);
-        l.sort_by_key(|i| -rank(&self.rules[*i as usize].level));
+        let routine = is_routine(ev.row);
+        l.sort_by_key(|i| -rank(level_on(&self.rules[*i as usize], routine).0));
         l
     }
+}
+
+/// Is it the platform's own controller (gcp_audit.rs)?
+pub fn is_routine(row: &Row) -> bool {
+    row.get("intact.routine").and_then(Val::as_str) == Some("true")
+}
+/// The level of a rule on a row, and does it count toward a burst: `evaluate`. What is medium when a
+/// person does it is context when the platform's own controllers do; high stays.
+pub fn level_on(r: &Rule, routine: bool) -> (&str, bool) {
+    if routine && rank(&r.level) <= 2 { ("low", false) } else { (&r.level, r.burst) }
 }
 
 impl Waiting {
