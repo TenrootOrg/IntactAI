@@ -111,7 +111,7 @@ mod binding {
 
     type Given<'p> = (Bound<'p, PyList>, Bound<'p, PyList>, usize);
 
-    /// Python's own functions stand in for the parts of rules_detections. `rules` false: without them, for a fair time.
+    /// `rules` false: without the content rules, for the comparison.
     fn run(py: Python<'_>, arts: &[(String, Rows)], module: &str, run_id: &str, hostnames: Option<&Bound<'_, PyDict>>, collected_at: Option<&Bound<'_, PyAny>>,
            window: Option<(String, String)>, rules: bool) -> PyResult<(Mapped, Legacy, f64)> {
         let mut names = Vec::new();
@@ -119,23 +119,13 @@ mod binding {
             names.push((c.str()?.to_string(), from_py(&n)?));
         }
         let collected = collected_at.map_or(Ok(Val::Null), from_py)?;
-        let expand = |s: &str| Python::attach(|py| -> PyResult<String> {
-            py.import("services.fusion.rules_detections")?.getattr("_expand")?.call1((s,))?.extract::<Option<String>>().map(Option::unwrap_or_default)
-        }).unwrap_or_default();
-        let content = |ents: &mut Vec<Entity>, _: &mut Skips| {
-            let _ = Python::attach(|py| -> PyResult<()> {
-                let keep = py.import("services.fusion.rules_detections")?.getattr("keep_for_rules")?;
-                let mut b = Bridge::new(py)?;
-                for e in ents.iter_mut().filter(|e| rules && &*e.kind == "event" && e.anomaly < 10) {
-                    let o = b.entity_to(e)?;
-                    keep.call1((PyList::new(py, [&o])?,))?;
-                    let now = b.entity_from(&o)?;
-                    (e.anomaly, e.severity) = (now.anomaly, now.severity);
-                }
-                Ok(())
-            });
+        let content = |ents: &mut Vec<Entity>, skips: &mut Skips| if rules {
+            crate::rules_find::detections::keep_for_rules(ents, skips);
         };
-        let hooks = Hooks { expand: &expand, content: &content, tick: &|_, _, _| {} };
+        let tick = |stage: &str, done: Option<usize>, total: Option<usize>| {
+            let _ = Python::attach(|py| py.import("services.fusion.schema")?.getattr("fusion_tick")?.call1((stage, done, total)).map(drop));
+        };
+        let hooks = Hooks { expand: &crate::rules_find::shell::expand, content: &content, tick: &tick };
         let ask = Ask { module, run_id, hostnames: &names, collected_at: &collected, window: window.and_then(|(a, b)| Window::new(&a, &b)), hooks };
         let mut legacy = Legacy::default();
         let t = std::time::Instant::now();

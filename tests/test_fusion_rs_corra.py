@@ -38,7 +38,7 @@ PASSES = ("_resolve_host_assets", "_exclude_hosts", "_infer_host_roles", "_bridg
           "_driver_rows", "_quiet_detections", "_recover_mitre_from_text", "_mitre_from_rule_titles", "_corroboration", "_stamp_finding_watermarks", "_legacy_aliases",
           "_findings_floor", "_apply_dispositions", "_rollup_asset_severity", "_score_assets", "_attach_duplicates")
 PY = {n: getattr(C, n) for n in PASSES}
-ASSEMBLE, LOAD, APPLY = C.assemble, weighting.load, weighting.apply_patterns
+ASSEMBLE, LOAD = C.assemble, weighting.load
 
 
 def catalogue():
@@ -121,34 +121,9 @@ def one_pass(t, name, g, *args, fids=None):
     return r
 
 
-def steps():
-    """What the Rust `assemble` cannot run itself: {name: f(graph, errors, params)}"""
-    out = {"_derive_findings": lambda g, errs, _, o: C._derive_findings(g, baseline=o.get("baseline"), window=o.get("window"), errs=errs),
-           "_coordinated_activity": lambda g, _, __, o: C._coordinated_activity(g, window=o.get("window"), baseline=o.get("baseline")),
-           "_lone_medium_detections": lambda g, _, __, o: C._lone_medium_detections(g, baseline=o.get("baseline"), window=o.get("window")),
-           "_staging_archive_findings": lambda g, _, __, o: C._staging_archive_findings(g, window=o.get("window")),
-           "_collapse_recurring_bursts": lambda g, *_: C._collapse_recurring_bursts(g),
-           "_rejudge_bursts": lambda g, *_: C._rejudge_bursts(g),
-           "date_state_in_window": lambda g, _, __, o: setattr(g, "findings", C.date_state_in_window(g.findings, g.entities, o.get("window")))}
-
-    def pattern(name):
-        def run(g, _errs, params, _o):
-            errors = {}
-            hits = APPLY(g, {"pattern_rules": [{"id": "x", "pattern": name, "params": params}]}, errors)
-            if errors:
-                kind, _, text = errors["x"].partition(": ")
-                raise type(kind, (Exception,), {})(text)
-            return hits.get("x", 0)
-        return run
-    for name in ("recurring_maintenance", "routine_account_spread", "fleet_routine", "routine_on_host", "logon_script", "egress_logons", "remote_access_tools"):
-        out[name] = pattern(name)
-    return out
-
-
 def rust_assemble(case_id, contributions, run_ids, **o):
     none = {k: v for k, v in o.items() if v is not None or k == "min_severity"}
-    s = {k: (lambda g, errs, params, f=f: f(g, errs, params, o)) for k, f in steps().items()}
-    return rs._assemble(case_id, contributions, run_ids, none, catalogue(), s)
+    return rs._assemble(case_id, contributions, run_ids, none, catalogue())
 
 
 def both(t, name, *args, **o):

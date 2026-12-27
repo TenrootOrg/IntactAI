@@ -431,6 +431,11 @@ fn encoded_argument(t: &str) -> bool {
 }
 
 /// `_expand_capped`, for what `deobf_capped` gave: (the text with every base64 blob decoded in place, "" when there was none; was there more than the budget)
+/// `rules_detections._expand`: the text with what its encoded parts decode to in their place, "" when nothing decoded
+pub fn expand(text: &str) -> String {
+    let (plain, capped) = deobf_capped(text);
+    expand_capped(&plain, capped).0
+}
 pub fn expand_capped(plain: &str, plain_capped: bool) -> (String, bool) {
     let mut out: Cow<str> = plain.into();
     let (mut capped, mut any, mut budget) = (plain_capped, false, MAX_DECODED as i64);

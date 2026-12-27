@@ -62,3 +62,57 @@ def read_piece(text, log, known, no_model=(), **options):
                 log(*reason)
         log(*line)
     return rows, summary
+
+
+def _tried(what, run):
+    """run(), or None when it fails: the Python code then does the same work, and says itself what is wrong."""
+    if not on():
+        return None
+    try:
+        return run()
+    except Exception as e:                                 # noqa: BLE001
+        print(f"[FUSION] Rust failed on {what}, Python does it: {type(e).__name__}: {e}", flush=True)
+        return None
+
+
+def map_velociraptor(rows, run_id, hostnames, collected_at, limit):
+    """store._map_velociraptor of a run that is saved with one row on each line: (entities, relationships), else None."""
+    path = getattr(rows, "path", None)
+    if not path:
+        return None
+    window = limit and tuple(t.isoformat() if t else "" for t in (limit.lo, limit.hi))
+    done = _tried(f"run {run_id}", lambda: lib._map_agentic_file(path, run_id, hostnames, collected_at, "velociraptor", window, True))
+    if done is None:
+        return None
+    (ents, rels, skipped), _ = done
+    if limit:
+        limit.skipped += skipped
+    return ents, rels
+
+
+def map_external(rows, run_id, data_type, label):
+    path = getattr(rows, "path", None)
+    return _tried(f"log {run_id}", lambda: lib._map_external_file(path, run_id, data_type, label)) if path else None
+
+
+def map_cloud(finds, run_id, provider, account, context, alias):
+    done = _tried(f"scan {run_id}", lambda: lib._map_cloud(finds, run_id, provider, account, context, alias))
+    return done and done[0]
+
+
+def map_memory(payload, run_id, asset, hostname):
+    return _tried(f"memory {run_id}", lambda: lib._map_memory(payload, run_id, asset, hostname))
+
+
+def assemble(case_id, contributions, run_ids, **options):
+    """correlate.assemble, or None: `contributions` can then be used up, and the errors it noted are gone again."""
+    from . import weighting
+    errors = options.get("errors")
+    noted = len(errors or ())
+    # _assemble tells "not given" from None for this one
+    options = {k: v for k, v in options.items() if v is not None or k == "min_severity"}
+    paths = [p for p in weighting.LOCAL_NAMES if os.path.exists(p)] + [weighting.CATALOGUE]
+    done = _tried(f"the graph of case {case_id}", lambda: lib._assemble(case_id, contributions, run_ids, options, paths))
+    if done is None and errors:
+        del errors[noted:]
+    return done and done[0]

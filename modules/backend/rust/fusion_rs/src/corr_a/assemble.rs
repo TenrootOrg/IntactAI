@@ -47,8 +47,6 @@ pub struct Calls<'a> {
     pub next: &'a mut dyn FnMut(&mut Skips) -> Option<Result<Contribution, Broken>>,
     /// `fusion_tick(stage, done, total)`
     pub progress: &'a mut dyn FnMut(&str, Option<(usize, usize)>),
-    /// Runs a step or a pattern that is not in Rust yet (its Python name, the parameters of a pattern); None: nobody does.
-    pub other: &'a mut dyn FnMut(&str, &mut FusionGraph, &mut Errors, Option<&Row>) -> Option<Raises<i64>>,
 }
 
 /// What the steps share
@@ -101,60 +99,56 @@ fn derive_findings(g: &mut FusionGraph, f: &mut Fuse, errs: &mut Errors) -> Rais
 }
 
 type Pass = fn(&mut FusionGraph, &mut Fuse, &mut Errors) -> Raises<()>;
-enum Run {
-    Here(Pass),
-}
-use Run::Here;
 
 /// Every pass, in the order of Python, under the name the error list shows
-const STEPS: &[(&str, Run)] = &[
-    ("_resolve_host_assets", Here(|g, _, _| hosts::resolve_host_assets(g))),
+const STEPS: &[(&str, Pass)] = &[
+    ("_resolve_host_assets", |g, _, _| hosts::resolve_host_assets(g)),
     // Before any derivation: an excluded host makes no finding and counts in no number.
-    ("_exclude_hosts", Here(|g, f, _| hosts::exclude_hosts(g, f.o.excluded_hosts).map(drop))),
-    ("_infer_host_roles", Here(|g, _, _| hosts::infer_host_roles(g))),
-    ("_bridge_hashes", Here(|g, _, _| hosts::bridge_hashes(g))),
-    ("_join_bare_accounts", Here(|g, _, _| hosts::join_bare_accounts(g))),
-    ("_prune_external_only", Here(|g, _, _| hosts::prune_external_only(g))),
-    ("_rollup_severity", Here(|g, _, _| hosts::rollup_severity(g))),
-    ("_mark_previous_names", Here(|g, _, _| hosts::mark_previous_names(g))),
-    ("_flag_pid_reuse", Here(|g, _, _| hosts::flag_pid_reuse(g))),
-    ("_cross_host_findings", Here(|g, _, _| spread::cross_host_findings(g))),
-    ("_identity_cross_host_findings", Here(|g, _, _| spread::identity_cross_host_findings(g))),
-    ("_derive_findings", Here(derive_findings)),
-    ("_domain_controller_findings", Here(|g, _, _| marks::domain_controller_findings(g))),
-    ("_coordinated_activity", Here(|g, f, _| bursts::coordinated_activity(g, &f.span, &corr_c::Baseline::of(f.o.baseline)?, &f.phases, &detections::harm))),
-    ("_lone_medium_detections", Here(|g, f, _| bursts::lone_medium_detections(g, &corr_c::Baseline::of(f.o.baseline)?, &f.span))),
-    ("_staging_archive_findings", Here(|g, f, _| {
+    ("_exclude_hosts", |g, f, _| hosts::exclude_hosts(g, f.o.excluded_hosts).map(drop)),
+    ("_infer_host_roles", |g, _, _| hosts::infer_host_roles(g)),
+    ("_bridge_hashes", |g, _, _| hosts::bridge_hashes(g)),
+    ("_join_bare_accounts", |g, _, _| hosts::join_bare_accounts(g)),
+    ("_prune_external_only", |g, _, _| hosts::prune_external_only(g)),
+    ("_rollup_severity", |g, _, _| hosts::rollup_severity(g)),
+    ("_mark_previous_names", |g, _, _| hosts::mark_previous_names(g)),
+    ("_flag_pid_reuse", |g, _, _| hosts::flag_pid_reuse(g)),
+    ("_cross_host_findings", |g, _, _| spread::cross_host_findings(g)),
+    ("_identity_cross_host_findings", |g, _, _| spread::identity_cross_host_findings(g)),
+    ("_derive_findings", derive_findings),
+    ("_domain_controller_findings", |g, _, _| marks::domain_controller_findings(g)),
+    ("_coordinated_activity", |g, f, _| bursts::coordinated_activity(g, &f.span, &corr_c::Baseline::of(f.o.baseline)?, &f.phases, &detections::harm)),
+    ("_lone_medium_detections", |g, f, _| bursts::lone_medium_detections(g, &corr_c::Baseline::of(f.o.baseline)?, &f.span)),
+    ("_staging_archive_findings", |g, f, _| {
         bursts::staging_archive_findings(g, &f.span, &f.phases);
         Ok(())
-    })),
-    ("_collapse_recurring_bursts", Here(|g, _, _| routine::collapse_recurring_bursts(g, &detections::harm))),
-    ("weighting patterns", Here(apply_patterns)),
-    ("_rejudge_bursts", Here(|g, _, _| {                   // after the patterns lower
+    }),
+    ("_collapse_recurring_bursts", |g, _, _| routine::collapse_recurring_bursts(g, &detections::harm)),
+    ("weighting patterns", apply_patterns),
+    ("_rejudge_bursts", |g, _, _| {                   // after the patterns lower
         bursts::rejudge_bursts(g);
         Ok(())
-    })),
-    ("_lowered_rows", Here(|g, _, _| marks::lowered_rows(g))),
-    ("_driver_rows", Here(|g, _, _| marks::driver_rows(g))),
-    ("_quiet_detections", Here(|g, f, _| quiet::quiet_detections(g, f.o.baseline))),
-    ("_recover_mitre_from_text", Here(|g, _, _| marks::recover_mitre_from_text(g))),
-    ("_mitre_from_rule_titles", Here(|g, _, _| marks::mitre_from_rule_titles(g))),
-    ("_corroboration", Here(|g, _, _| marks::corroboration(g))),
-    ("_stamp_finding_watermarks", Here(|g, _, _| marks::stamp_finding_watermarks(g))),
-    ("_legacy_aliases", Here(|g, _, _| {
+    }),
+    ("_lowered_rows", |g, _, _| marks::lowered_rows(g)),
+    ("_driver_rows", |g, _, _| marks::driver_rows(g)),
+    ("_quiet_detections", |g, f, _| quiet::quiet_detections(g, f.o.baseline)),
+    ("_recover_mitre_from_text", |g, _, _| marks::recover_mitre_from_text(g)),
+    ("_mitre_from_rule_titles", |g, _, _| marks::mitre_from_rule_titles(g)),
+    ("_corroboration", |g, _, _| marks::corroboration(g)),
+    ("_stamp_finding_watermarks", |g, _, _| marks::stamp_finding_watermarks(g)),
+    ("_legacy_aliases", |g, _, _| {
         let mut parts = fid_parts_set(None).unwrap_or_default();
         marks::legacy_aliases(g, &mut parts)
-    })),
+    }),
     // Before the verdicts: they take a row down to informational, and that row must stay.
-    ("_findings_floor", Here(|g, f, _| marks::findings_floor(g, f.o.min_severity, f.o.dispositions, &mut f.below))),
-    ("_apply_dispositions", Here(|g, f, _| marks::apply_dispositions(g, f.o.dispositions))),
-    ("_rollup_asset_severity", Here(|g, _, _| marks::rollup_asset_severity(g))),
-    ("_score_assets", Here(|g, _, _| marks::score_assets(g))),
-    ("date_state_in_window", Here(|g, f, _| {
+    ("_findings_floor", |g, f, _| marks::findings_floor(g, f.o.min_severity, f.o.dispositions, &mut f.below)),
+    ("_apply_dispositions", |g, f, _| marks::apply_dispositions(g, f.o.dispositions)),
+    ("_rollup_asset_severity", |g, _, _| marks::rollup_asset_severity(g)),
+    ("_score_assets", |g, _, _| marks::score_assets(g)),
+    ("date_state_in_window", |g, f, _| {
         scope::date_state_in_window(g, &f.span);
         Ok(())
-    })),
-    ("_attach_duplicates", Here(|g, _, _| marks::attach_duplicates(g))),
+    }),
+    ("_attach_duplicates", |g, _, _| marks::attach_duplicates(g)),
 ];
 
 type Pattern = fn(&mut FusionGraph, &mut Fuse, &Row) -> Raises<i64>;
@@ -405,9 +399,8 @@ pub fn assemble(case_id: &str, run_ids: &[Str], o: &Options, cat: &Catalogue, se
         }
     }
 
-    for (name, run) in STEPS {
+    for (name, pass) in STEPS {
         (f.calls.progress)(&format!("analysis · {}", name.trim_start_matches('_').replace('_', " ")), None);
-        let Here(pass) = run;
         guarded(errs, name, |errs| pass(&mut g, &mut f, errs));
     }
     fid_parts_set(None);

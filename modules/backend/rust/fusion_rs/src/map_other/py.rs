@@ -33,10 +33,6 @@ fn given<'p>(py: Python<'p>, c: Result<Contribution, Failed>) -> PyResult<Lists<
 fn list(o: &Obj<'_>) -> PyResult<Vec<Val>> {
     Ok(if let Val::List(l) = from_py(o)? { l } else { Vec::new() })
 }
-fn expander<'a>(f: &'a Obj<'_>) -> impl Fn(&str) -> String + 'a {
-    |a| f.call1((a,)).and_then(|r| r.extract()).unwrap_or_default()
-}
-
 #[pyfunction]
 fn _map_external<'p>(py: Python<'p>, collected: &Bound<'p, PyDict>, run_id: &str, data_type: &str, label: &str) -> PyResult<Lists<'p>> {
     let rows = row_from(collected)?;
@@ -76,13 +72,13 @@ fn _cloud_contribution<'p>(py: Python<'p>, run_id: &str, det: &Bound<'p, PyDict>
     given(py, Ok(py.detach(|| cloud::cloud_contribution(run_id, &det, provider, &files))))
 }
 #[pyfunction]
-fn _map_memory<'p>(py: Python<'p>, payload: Obj<'p>, run_id: &str, asset: &str, hostname: Obj<'p>, expand: Obj<'p>) -> PyResult<Lists<'p>> {
-    given(py, memory::map_payload(&from_py(&payload)?, run_id, asset, &from_py(&hostname)?, &expander(&expand)))
+fn _map_memory<'p>(py: Python<'p>, payload: Obj<'p>, run_id: &str, asset: &str, hostname: Obj<'p>) -> PyResult<Lists<'p>> {
+    given(py, memory::map_payload(&from_py(&payload)?, run_id, asset, &from_py(&hostname)?, &crate::rules_find::shell::expand))
 }
 /// None: Python has to fetch the rows from VolWeb
 #[pyfunction]
-fn _memory_contribution<'p>(py: Python<'p>, run_id: &str, det: &Bound<'p, PyDict>, files: Vec<PathBuf>, expand: Obj<'p>) -> PyResult<Option<Lists<'p>>> {
-    memory::memory_contribution(run_id, &row_from(det)?, &files, &expander(&expand)).transpose().map(|c| given(py, c)).transpose()
+fn _memory_contribution<'p>(py: Python<'p>, run_id: &str, det: &Bound<'p, PyDict>, files: Vec<PathBuf>) -> PyResult<Option<Lists<'p>>> {
+    memory::memory_contribution(run_id, &row_from(det)?, &files, &crate::rules_find::shell::expand).transpose().map(|c| given(py, c)).transpose()
 }
 
 /// The words of the modules, for a look at whether Python still has the same

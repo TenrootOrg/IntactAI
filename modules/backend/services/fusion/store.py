@@ -20,7 +20,7 @@ import traceback
 from . import report_history as _rh
 
 from .schema import FusionGraph
-from . import correlate, llm_sim, keys, render, budget
+from . import correlate, llm_sim, keys, native, render, budget
 from . import case_mode as _mode
 from .secret_args import hide as _hide_secrets, dedupe_blobs as _dedupe_blobs
 from .mappers import map_memory, map_agentic, map_timesketch, map_cloud
@@ -1357,8 +1357,9 @@ def _memory_contribution(rid, det):
                 hits, _t = _build_yara_payload(client, evid)
             except Exception:
                 hits = []
-    return map_memory({"plugins": plugins, "yara": hits, "host": host},
-                      run_id=rid, asset=asset, hostname=host)
+    payload = {"plugins": plugins, "yara": hits, "host": host}
+    return (native.map_memory(payload, rid, asset, host)
+            or map_memory(payload, run_id=rid, asset=asset, hostname=host))
 
 
 def _flatten_cloud_findings(raw):
@@ -1439,9 +1440,9 @@ def _cloud_contribution(rid, det, provider):
     finds = _flatten_cloud_findings(raw)
     if not finds:
         return [], []
-    return map_cloud(finds, run_id=rid, provider=provider,
-                     account=_cloud_account(det, finds),
-                     context=context if provider == "aws" else None, alias=alias)
+    account, context = _cloud_account(det, finds), context if provider == "aws" else None
+    return (native.map_cloud(finds, rid, provider, account, context, alias)
+            or map_cloud(finds, run_id=rid, provider=provider, account=account, context=context, alias=alias))
 
 
 # A run's raw_results.json is read with json.load, which expands it in memory.
@@ -1636,6 +1637,17 @@ def _in_limit(rows, limit):
     return limit.rows(rows) if limit else rows
 
 
+def _map_velociraptor(rows, rid, det, limit, collected_at=None):
+    """The entities of a run's Velociraptor rows. The source is Velociraptor, whether or not the agent
+    analysed the collection after it: the coverage column would show one source as two."""
+    hostnames = det.get("hostnames") or {}
+    done = native.map_velociraptor(rows, rid, hostnames, collected_at, limit)
+    if done is None:
+        done = map_agentic(_in_limit(rows, limit), run_id=rid, hostnames=hostnames, collected_at=collected_at)
+        _relabel_source(*done, "agentic", "velociraptor")
+    return done
+
+
 def _velo_hunt_contribution(rid, det, log=None, collected_at=None, limit=None):
     """A live Velociraptor HUNT (velociraptor_hunt run). The run stores its hunt_id;
     pull the hunt's rows across every reporting client, persist them once (so the
@@ -1653,10 +1665,7 @@ def _velo_hunt_contribution(rid, det, log=None, collected_at=None, limit=None):
         return [], []
 
     def _map(rows):
-        ents, rels = map_agentic(_in_limit(rows, limit), run_id=rid, hostnames=det.get("hostnames") or {},
-                                 collected_at=collected_at)
-        _relabel_source(ents, rels, "agentic", "velociraptor")
-        return ents, rels
+        return _map_velociraptor(rows, rid, det, limit, collected_at)
     # Pull live so an in-flight hunt shows its current partial data and each rescan
     # picks up whatever has arrived since -- no need to wait for the hunt to finish.
     # Except a hunt that can gain nothing (stopped or expired, every client done)
@@ -2008,6 +2017,8 @@ def _mapper_code_hash() -> str:
         here = os.path.dirname(os.path.abspath(__file__))
         files = sorted(glob.glob(os.path.join(here, "**", "*.py"), recursive=True))
         files.append(os.path.join(os.path.dirname(here), "memory", "analyzers.py"))  # anomaly.score_row
+        if native.on():
+            files.append(native.lib.__file__)
         h = hashlib.sha1()
         for fp in files:
             try:
@@ -2116,16 +2127,7 @@ def _contribution_for_run_in_org(run, log=None, refetch=False, limit=None):
                     if refetch and atype == "velociraptor_collection" else None)
 
             def _map(rows):
-                ents, rels = map_agentic(_in_limit(rows, limit), run_id=rid,
-                                         hostnames=det.get("hostnames") or {},
-                                         collected_at=run.get("created_at"))
-                # Coverage is by DATA SOURCE, and a collection is Velociraptor data
-                # whether or not the agent post-analyzed it — exactly like a hunt,
-                # upload, import or adopt (all already relabelled). Relabel both here
-                # so the coverage column reads "velociraptor", never a confusing
-                # "agentic" that made the same source look like two.
-                _relabel_source(ents, rels, "agentic", "velociraptor")
-                return ents, rels
+                return _map_velociraptor(rows, rid, det, limit, run.get("created_at"))
             if rows is None:
                 fp = "" if det.get("collected_data") else _raw_results_path(rid, det)
                 if fp:
@@ -2216,17 +2218,13 @@ def _contribution_for_run_in_org(run, log=None, refetch=False, limit=None):
             from .external_logs import HUNT_FORMAT
             if det.get("format") == HUNT_FORMAT:
                 # A hunt download's rows are a live hunt's rows: the same mapper, per host.
-                def _map_hunt(cd):
-                    ents, rels = map_agentic(_in_limit(cd, limit), run_id=rid,
-                                             hostnames=det.get("hostnames") or {})
-                    _relabel_source(ents, rels, "agentic", "velociraptor")
-                    return ents, rels
-                return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map_hunt, limit)
+                return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True),
+                                   lambda rows: _map_velociraptor(rows, rid, det, limit), limit)
             from .mappers.external import map_external
+            what = det.get("data_type") or "other", det.get("file_name") or rid
             return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True),
-                               lambda rows: map_external(rows, run_id=rid,
-                                                         data_type=det.get("data_type") or "other",
-                                                         label=det.get("file_name") or rid))
+                               lambda rows: native.map_external(rows, rid, *what)
+                               or map_external(rows, run_id=rid, data_type=what[0], label=what[1]))
     except PayloadTooBig:
         # The fuse's own handler (_contributions) SKIPS it loudly: case Log error, a
         # PARTIAL graph. Caught here it read "mapped 1 of 1 run(s)" and 0 findings
@@ -2742,6 +2740,9 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
         _limit = timeframe.of(_fuse_bound(d)) if not _window_is_auto(d) else None
 
         def _contributions():
+            _skipped.clear()
+            if _limit:
+                _limit.skipped = 0
             for _i, (rid, run) in enumerate(kept_runs):
                 # ONE BAD RUN MUST NOT LOSE THE OTHERS. Mapping reads whatever a
                 # collector produced; a single malformed row used to raise out of
@@ -2792,12 +2793,14 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
     # automation noise doesn't read as attack signal.
     baseline = None if d.get("is_baseline") else load_baseline(_env_key_from_members(members))
     _sig_full = _graph_filter_signature(d, baseline)
-    g = correlate.assemble(case_id, contributions, members, baseline=baseline, window=window,
-                           min_severity=min_sev, dispositions=d.get("dispositions") or None,
-                           seed=seed_graph, errors=_assembly_errors,
-                           excluded_hosts=d.get("excluded_hosts"),
-                           identity_decisions=_identity_decisions(d),
-                           progress=_fuse_progress_logger(_plog))
+    _how = dict(baseline=baseline, window=window, min_severity=min_sev, dispositions=d.get("dispositions") or None,
+                seed=seed_graph, errors=_assembly_errors, excluded_hosts=d.get("excluded_hosts"),
+                identity_decisions=_identity_decisions(d), progress=_fuse_progress_logger(_plog))
+    g = native.assemble(case_id, contributions, members, **_how)
+    if g is None:
+        if contributions_override is None:
+            contributions = _contributions()               # the first one can be used up
+        g = correlate.assemble(case_id, contributions, members, **_how)
     try:
         d = _carry_decisions(g, d, save_to=case_id if _record else None, log=_plog)
     except Exception as _e:                                   # noqa: BLE001 -- the graph is built; keep it

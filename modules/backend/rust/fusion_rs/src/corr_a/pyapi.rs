@@ -1,6 +1,6 @@
 //! The functions of this part under a name for Python, for the comparison.
 use super::assemble::{assemble, Broken, Calls, Contribution, Given, Options};
-use super::common::{self, fid_note, fid_parts_set, Errors, FidParts};
+use super::common::{self, fid_parts_set, Errors, FidParts};
 use super::{hosts, ident, marks, quiet, spread};
 use crate::model_py::Bridge;
 use crate::py::{from_py, row_from, row_to, rows_from, to_py};
@@ -44,38 +44,11 @@ fn contribution<'p>(py: Python<'p>, o: &Obj<'p>) -> PyResult<Contribution> {
     })
 }
 
-/// Runs one Python step on a copy of the graph: `f(graph, errors, params)`
-fn python_step(py: Python<'_>, f: &Bound<'_, PyAny>, g: &mut FusionGraph, errs: &mut Errors, params: Option<&Row>) -> PyResult<i64> {
-    let parts = py.import("services.fusion.correlate")?.getattr("_FID_PARTS")?;
-    let ids = PyDict::new(py);
-    parts.call_method1("set", (&ids,))?;
-    let mut b = Bridge::new(py)?;
-    let o = b.graph_to(g)?;
-    let m = &g.marks;
-    if !m.burst_hot.is_empty() || !m.dup_of.is_empty() {
-        b.graph_into(g, &o)?;
-    }
-    let list = PyList::empty(py);
-    for e in &errs.0 {
-        list.append(row_to(py, e)?)?;
-    }
-    let r = f.call1((&o, &list, params.map(|p| row_to(py, p)).transpose()?));
-    parts.call_method1("set", (py.None(),))?;
-    errs.0 = rows_from(&list)?;
-    // What it changed before it raised stays.
-    *g = b.graph_from(&o)?;
-    for (id, l) in ids.iter() {
-        fid_note(id.str()?.to_string().into(), l.try_iter()?.map(|p| Ok(p?.str()?.to_string().into())).collect::<PyResult<_>>()?);
-    }
-    let r = r?;
-    if r.is_truthy()? { r.extract().or(Ok(0)) } else { Ok(0) }
-}
-
-/// assemble(): `o`: its keyword arguments; `catalogue`: the paths of the rule files; `steps`: {name: f(graph, errors, params)} for what is not in
-/// Rust yet. Gives (graph, seconds in Rust without the way in and out and without the Python steps).
+/// assemble(): `o`: its keyword arguments; `catalogue`: the paths of the rule files.
+/// Gives (graph, seconds in Rust without the way in and out).
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-fn _assemble<'p>(py: Python<'p>, case_id: String, contributions: Obj<'p>, run_ids: Obj<'p>, o: Bound<'p, PyDict>, catalogue: Vec<String>, steps: Bound<'p, PyDict>)
+fn _assemble<'p>(py: Python<'p>, case_id: String, contributions: Obj<'p>, run_ids: Obj<'p>, o: Bound<'p, PyDict>, catalogue: Vec<String>)
     -> PyResult<(Obj<'p>, f64)> {
     let cat = weighting::load(py, catalogue)?;
     let arg = |k: &str| -> PyResult<Option<Obj<'p>>> { Ok(o.get_item(k)?.filter(|v| !v.is_none())) };
@@ -109,7 +82,7 @@ fn _assemble<'p>(py: Python<'p>, case_id: String, contributions: Obj<'p>, run_id
         true => PyList::empty(py).try_iter(),
         false => contributions.try_iter(),
     }.map(Bound::unbind).map_err(|e| errs.record("the contribution stream is not iterable", &said(py, &e))).ok();
-    let (the_box, skipped, steps) = (the_box.unbind(), skipped.unbind(), steps.unbind());
+    let (the_box, skipped) = (the_box.unbind(), skipped.unbind());
     let options = Options { baseline: baseline.as_ref(), window: window.as_ref(), min_severity: &floor, dispositions: &dispositions, excluded_hosts: &excluded,
                             identity_decisions: val("identity_decisions")? };
     let (g, took) = py.detach(|| {
@@ -137,16 +110,7 @@ fn _assemble<'p>(py: Python<'p>, case_id: String, contributions: Obj<'p>, run_id
         let mut progress = |stage: &str, n: Option<(usize, usize)>| if let Some(f) = &progress {
             Python::attach(|py| drop(f.call1(py, (stage, n.map(|n| n.0), n.map(|n| n.1)))));
         };
-        let mut other = |name: &str, g: &mut FusionGraph, errs: &mut Errors, params: Option<&Row>| -> Option<Raises<i64>> {
-            let t = std::time::Instant::now();
-            let r = Python::attach(|py| {
-                let f = steps.bind(py).get_item(name).ok()??;
-                Some(python_step(py, &f, g, errs, params).map_err(|e| said(py, &e)))
-            });
-            away(t);
-            r
-        };
-        let g = assemble(&case_id, &runs, &options, &cat, seed, &mut errs, &mut Calls { next: &mut next, progress: &mut progress, other: &mut other });
+        let g = assemble(&case_id, &runs, &options, &cat, seed, &mut errs, &mut Calls { next: &mut next, progress: &mut progress });
         (g, clock.elapsed().as_secs_f64() - outside.get())
     });
     if let Some(l) = into {
