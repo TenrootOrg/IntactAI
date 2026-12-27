@@ -12,6 +12,7 @@ pub mod rules_find;
 pub mod details;
 pub mod fieldspec;
 pub mod injection;
+pub mod files;
 pub mod json;
 pub mod keys;
 #[cfg(feature = "module")]
@@ -40,6 +41,7 @@ fn fusion_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     py::register(m)?;
     parse::register(m)?;
     columns::register(m)?;
+    files::register(m)?;
     sigma::register(m)?;
     piece::register(m)?;
     fieldspec::register(m)?;

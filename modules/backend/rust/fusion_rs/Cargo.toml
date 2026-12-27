@@ -25,6 +25,8 @@ unicode-general-category = "1"
 unicode-normalization = { version = "0.1", default-features = false }   # NFKC, for the texts that hide an instruction to an AI
 indexmap = "2"              # a dict that keeps its order; serde_yaml_ng brings it anyway
 sha1 = "0.10"               # ids are cut SHA-1 sums, one or more for each row
+# gzip and zip, all in Rust: no C library
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 
 [features]
 default = ["module"]
