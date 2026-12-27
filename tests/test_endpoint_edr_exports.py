@@ -106,6 +106,21 @@ class EveryEdr(unittest.TestCase):
             self.assertEqual(("2026-05-02T02:55:56", "ws01"), (n.get("ts"), n.get("host")))
 
 
+class TheLibraryHandsThemOver(unittest.TestCase):
+    """The Rust reader has no twin of these readers yet: a form it would misread must go to Python."""
+
+    def test_every_new_form(self):
+        from services.fusion import native
+        from test_endpoint_windows_exports import EVENTS, EveryTool
+        for _source, row, _want in ACTS:
+            self.assertTrue(native._python_reads(json.dumps(row)), row)
+        for form in EveryTool.FORMS:
+            self.assertTrue(native._python_reads(form(EVENTS)), form.__name__)
+        for same in ('{"EventID":1,"Channel":"Security","Image":"C:\\\\a.exe"}\n', "<Event><EventData><Data Name='Image'>a</Data></EventData></Event>",
+                     "time,src,dst,action\n2026-05-02,10.0.0.1,10.0.0.2,allow\n", '{"eventTime":"x","eventSource":"s3.amazonaws.com","eventName":"ListBuckets"}'):
+            self.assertFalse(native._python_reads(same), same)
+
+
 class NotAnEdr(unittest.TestCase):
     def test_rows_that_name_no_process(self):
         for row in ({"path": "/index.html", "name": "x", "method": "GET", "status": "200"}, {"filename": "a.pdf", "filepath": "C:\\a.pdf", "action": "blocked"},

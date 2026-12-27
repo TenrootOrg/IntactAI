@@ -101,7 +101,7 @@ native:
 
   - id: named-threat
     reason: "the product named the threat it found (AV / IPS / proxy threat name)"
-    fields: [threatName, threat, virusName, virusFound, malwareName, malwareFamily, attack, attackName,
+    fields: [threatName, threat, virusName, virusNames, virusFound, virus, virusMalware, malwareName, malwareFamily, attack, attackName,
              threatContentName, detection, signatureMsg, ipsSignature, avName, spywareName]
     match: '(?!(none|n/?a|-|0|unknown|unknown threat|null|not ?found|clean|\(9999\)|allowed)$).*[A-Za-z].*'
     severity: medium
@@ -377,6 +377,58 @@ native:
               {CommandLine: 'cmd.exe /Q /c whoami 1> \\127.0.0.1\ADMIN$\__1567439113.54 2>&1'}]
       quiet: [{CommandLine: 'cmd.exe /Q /c copy \\fileserver\C$\deploy\setup.msi C:\Temp\'},
               {CommandLine: 'cmd.exe /c dir \\dc01\ADMIN$\'}]
+
+  - id: mail-gateway-verdict
+    title: "Malicious mail"
+    reason: "the mail gateway's own scan called the message malware or phishing (Cisco ESA, Proofpoint, Barracuda, Abnormal)"
+    # Medium: a gateway stops such mail every day. Delivered or clicked mail has the product's own higher verdict.
+    fields: [ESAAVVerdict, ESAAMPVerdict, filter.quarantine.rule, filter.quarantine.folder, attackType, reason]
+    match: 'viral|repairedviral|fa_malicious|(phish(ing)?|malware|virus|ransomware|business email compromise|bec)(:.*)?'
+    and:
+      - fields: [suser, "envelope.from", envFrom, fromAddress, recipients, email]
+        match: '.+'
+    severity: medium
+    examples:
+      fires: [{ESAAVVerdict: "VIRAL", suser: "a@x.example"}, {filter.quarantine.rule: "phish", envelope.from: "a@x.example"},
+              {attackType: "Phishing: Credential", fromAddress: "a@x.example"}]
+      quiet: [{ESAAVVerdict: "NEGATIVE", suser: "a@x.example"}, {filter.quarantine.rule: "spam", envelope.from: "a@x.example"},
+              {attackType: "Spam", fromAddress: "a@x.example"}, {reason: "virus", host: "ws01"}]
+
+  - id: mail-attachment-malware-family
+    title: "Malware attachment"
+    reason: "Gmail named the malware family of an attachment (Google Workspace mail log)"
+    fields: [malware_family]
+    nested_only: true
+    match: '[1-9]\d*'
+    severity: medium
+    examples:
+      fires: [{message_info.attachment: '[{"file_name": "a.docm", "malware_family": 2}]'}]
+      quiet: [{message_info.attachment: '[{"file_name": "a.docm", "malware_family": 0}]'}, {message_info.attachment: '[{"file_name": "a.pdf"}]'}]
+
+  - id: workspace-alert-center
+    reason: "Google Workspace's alert center raised it: phishing, malware, a state-backed attack, a leaked password"
+    fields: [type]
+    match: 'user reported phishing|(phishing|malware) reclassification|suspicious message reported|gmail potential employee spoofing|(suspicious|leaked|government).{0,40}(login.*|password|attack.*)|user suspended.*'
+    and:
+      - fields: [alertId]
+        match: '.+'
+    severity: medium
+    examples:
+      fires: [{type: "User reported phishing", alertId: "1", source: "Gmail phishing"}, {type: "Leaked password", alertId: "1"}]
+      quiet: [{type: "Customer takeout initiated", alertId: "1"}, {type: "User reported phishing", source: "newsletter"}]
+
+  - id: fortimail-virus
+    title: "Malware in mail"
+    reason: "FortiMail's antivirus log: the message is infected"
+    fields: [subtype]
+    match: 'infected|malware-outbreak|virus-outbreak'
+    and:
+      - fields: [type]
+        match: 'virus'
+    severity: medium
+    examples:
+      fires: [{type: "virus", subtype: "infected", from: "a@x.example"}]
+      quiet: [{type: "statistics", subtype: "n/a"}, {type: "event", subtype: "infected"}]
 
   - id: firewall-threat-detection
     title: "Firewall threat detection / IPS event"

@@ -16,10 +16,10 @@ use std::sync::LazyLock;
 const TIME_NAMES: &str = "timestamp ts eventtime timegenerated time createdtime createddatetime creationtime alertcreationtime \
     createdtimestamp createdat createtime detectiontimestamp detecttime detectiontime alerttime activitydatetime published recordedat \
     eventtimestamp metadataeventtimestamp messagetime edgestarttimestamp eventgeneratedtime alarmdate receivetime received messagetime \
-    systemtime timecreated utctime datetime date eventcreated receipttime rt devicereceipttime start starttime firstseen logtime \
+    systemtime timecreated utctime datetime date eventcreated receipttime rt devicereceipttime devicetimestamp start starttime firstseen logtime \
     generatedtime occurred occured idtime timelocal timeiso8601 msg";
-const OTHER_NAMES: &str = "hostname host computername computerdnsname devicename dvchostname agentcomputername agentname agenthostname \
-    devicehostname computerhostname threattargethostname impactedhost machinename endpointname workstation computer endpoint dvchost \
+const OTHER_NAMES: &str = "endpointhostname hostname host computername computerdnsname devicename dvchostname agentcomputername agentname agenthostname \
+    devicehostname computerhostname threattargethostname impactedhost machinename endpointname agentdetectioninfoname metahostname computer endpoint workstation dvchost \
     sourcehost srchostname clienthostname hostidentifier compromisedentity location source userprincipalname upn username \
     accountname targetusername subjectusername user account suser duser deviceusername processuser actoralternateid actoremail \
     actorusername actorsusername useremailaddress principalemail threattargetusername originlogin csusername srcusername srcuser \
