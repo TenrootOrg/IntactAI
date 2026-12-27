@@ -125,7 +125,7 @@ mod binding {
         let tick = |stage: &str, done: Option<usize>, total: Option<usize>| {
             let _ = Python::attach(|py| py.import("services.fusion.schema")?.getattr("fusion_tick")?.call1((stage, done, total)).map(drop));
         };
-        let hooks = Hooks { expand: &crate::rules_find::shell::expand, content: &content, tick: &tick };
+        let hooks = Hooks { expand: &crate::rules_find::detections::expand, content: &content, tick: &tick };
         let ask = Ask { module, run_id, hostnames: &names, collected_at: &collected, window: window.and_then(|(a, b)| Window::new(&a, &b)), hooks };
         crate::piece::pool();
         let mut legacy = Legacy::default();

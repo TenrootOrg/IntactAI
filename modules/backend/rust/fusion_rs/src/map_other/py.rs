@@ -74,12 +74,12 @@ fn _cloud_contribution<'p>(py: Python<'p>, run_id: &str, det: &Bound<'p, PyDict>
 }
 #[pyfunction]
 fn _map_memory<'p>(py: Python<'p>, payload: Obj<'p>, run_id: &str, asset: &str, hostname: Obj<'p>) -> PyResult<Lists<'p>> {
-    given(py, memory::map_payload(&from_py(&payload)?, run_id, asset, &from_py(&hostname)?, &crate::rules_find::shell::expand))
+    given(py, memory::map_payload(&from_py(&payload)?, run_id, asset, &from_py(&hostname)?, &crate::rules_find::detections::expand))
 }
 /// None: Python has to fetch the rows from VolWeb
 #[pyfunction]
 fn _memory_contribution<'p>(py: Python<'p>, run_id: &str, det: &Bound<'p, PyDict>, files: Vec<PathBuf>) -> PyResult<Option<Lists<'p>>> {
-    memory::memory_contribution(run_id, &row_from(det)?, &files, &crate::rules_find::shell::expand).transpose().map(|c| given(py, c)).transpose()
+    memory::memory_contribution(run_id, &row_from(det)?, &files, &crate::rules_find::detections::expand).transpose().map(|c| given(py, c)).transpose()
 }
 
 /// The words of the modules, for a look at whether Python still has the same
