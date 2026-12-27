@@ -1,0 +1,960 @@
+# Kubernetes audit (any cluster; GKE's log in Cloud Logging too) rules beside the installed SigmaHQ and Splunk ones (2026-12-27).
+# Generic: no organisation, project, account, tool or actor name.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one: Panther
+#     (Apache-2.0), Falco (Apache-2.0), Google SecOps and Community Security Analytics (Apache-2.0),
+#     Microsoft Sentinel (MIT), Splunk (Apache-2.0), SigmaHQ (DRL 1.1); see `references`. Its condition is
+#     written on the intact.* fields of services/fusion/gcp_audit.py, so it works on each form of the log.
+#   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27); a
+#     Stratus Red Team page in `references` describes the attack, it is not a rule.
+# Levels: an act that hands over the organisation, or opens it to everybody, is high; one administrator
+# action that is also ordinary work is medium; what developers do all day is low. The platform's own
+# controllers never raise more than low with a medium rule (intact.routine, sigma_eval.evaluate).
+---
+title: Kubernetes Pod That Can Take Over Its Node
+id: 2517d63e-c2d3-572f-8bb8-6fa3e83704a8
+status: experimental
+description: 'A privileged pod that also sees the node''s processes or its whole disk: one command makes it root on the node.'
+references:
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/kubernetes/k8s.privilege-escalation.privileged-pod.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource: pods
+    intact.pod: node-takeover
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  condition: selection and not platform
+falsepositives:
+- An administrator who repairs a node
+level: high
+---
+title: Kubernetes Privileged Pod Deployed
+id: 14a04f4e-ef7c-546b-9940-9fd11839f088
+status: experimental
+description: A container has all rights of its node.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_privileged_pod_created.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_k8s_rules/gcp_k8s_privileged_pod_created.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_create_or_update_privileged_pod.yml
+author: Panther Labs, The Falco Authors, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+- attack.t1610
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.pod: privileged
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  takeover:
+    objectRef.resource: pods
+    intact.pod: node-takeover
+  condition: selection and not platform and not takeover
+falsepositives:
+- 'Network, storage and security agents need it: check the image'
+level: medium
+---
+title: Kubernetes Pod With Sensitive Node Folder
+id: 25c0283d-b591-50db-bbcf-a56b839dbf54
+status: experimental
+description: A container can read the node's credentials or control its container runtime (/, /etc, /root, the kubelet's folder, the runtime's socket).
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_pod_hostpath_volume.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_k8s_rules/gcp_k8s_pod_create_or_modify_host_path_vol_mount.yml
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.credential-access
+- attack.t1611
+- attack.t1552
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.pod:
+    - node-path
+    - key-path
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  takeover:
+    objectRef.resource: pods
+    intact.pod: node-takeover
+  condition: selection and not platform and not takeover
+falsepositives:
+- 'A deployment pipeline or an administrator installing software: check the image and who applied it'
+level: medium
+---
+title: Kubernetes Pod in the Node's Process Space
+id: 867074a0-2137-5a34-aebb-323041f88f34
+status: experimental
+description: hostPID and hostIPC let a container read the memory and environment of all processes of the node.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_pod_host_pid.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_pod_host_ipc.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_k8s_rules/gcp_k8s_pod_using_host_pid_namespace.yml
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.pod:
+    - hostpid
+    - hostipc
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  takeover:
+    objectRef.resource: pods
+    intact.pod: node-takeover
+  condition: selection and not platform and not takeover
+falsepositives:
+- 'A deployment pipeline or an administrator installing software: check the image and who applied it'
+level: medium
+---
+title: Kubernetes Pod in the Node's Network
+id: 04981949-04f1-5a1b-8f2c-433377abe716
+status: experimental
+description: hostNetwork goes round network policies, and can reach the cloud's metadata service.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_pod_host_network.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_k8s_rules/gcp_k8s_pod_attached_to_node_host_network.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_pod_with_host_network_attachment.yml
+author: Panther Labs, The Falco Authors, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.pod: hostnetwork
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  condition: selection and not platform
+falsepositives:
+- Network agents and ingress controllers
+level: low
+---
+title: Kubernetes Pod With Strong Linux Capabilities
+id: 38edadcb-00be-542d-960b-ddc1ef2693aa
+status: experimental
+description: 'A container got SYS_ADMIN, SYS_PTRACE, SYS_MODULE, BPF or ALL: enough to leave it.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_pod_dangerous_capabilities.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.pod: capabilities
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  condition: selection and not platform
+falsepositives:
+- 'A deployment pipeline or an administrator installing software: check the image and who applied it'
+level: medium
+---
+title: Kubernetes Scheduled or Node-Wide Workload Downloads and Runs a Script
+id: 6536e722-14cf-502b-be9f-b117e10862e5
+status: experimental
+description: 'A CronJob or DaemonSet gets a script from the network and runs it: a common start of miners.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_cronjob_created_or_modified.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_daemonset_created.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_k8s_rules/gcp_k8s_cron_job_created_or_modified.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1053.007
+- attack.t1105
+- attack.t1610
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource:
+    - cronjobs
+    - daemonsets
+    intact.pod: download
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  condition: selection and not platform
+falsepositives:
+- 'A deployment pipeline or an administrator installing software: check the image and who applied it'
+level: high
+---
+title: Kubernetes Workload Downloads and Runs a Script
+id: a5257b32-cdf2-52d0-bffd-c57cb58d5c55
+status: experimental
+description: The command of a container gets a file from the network, or decodes one, and runs it.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1105
+- attack.t1610
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.pod: download
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  planned:
+    objectRef.resource:
+    - cronjobs
+    - daemonsets
+  condition: selection and not platform and not planned
+falsepositives:
+- 'A deployment pipeline or an administrator installing software: check the image and who applied it'
+level: medium
+---
+title: Kubernetes cluster-admin Given by a Person
+id: 1600f758-7364-5a41-ae95-a6fa42c19be2
+status: experimental
+description: The new member controls the whole cluster.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_clusterrolebinding_privileged.yml
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.006
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb:
+    - create
+    - update
+    - patch
+    - replace
+    intact.binding: cluster-admin
+    intact.ok: 'true'
+    intact.actor_kind: person
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: high
+---
+title: Kubernetes cluster-admin Given by a Workload or Pipeline
+id: 6bc65aa1-f21d-5be1-9361-ecdafc4b914c
+status: experimental
+description: The new member controls the whole cluster.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_clusterrolebinding_privileged.yml
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.006
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb:
+    - create
+    - update
+    - patch
+    - replace
+    intact.binding: cluster-admin
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  person:
+    intact.actor_kind: person
+  condition: selection and not platform and not person
+falsepositives:
+- 'A deployment pipeline or an administrator installing software: check the image and who applied it'
+level: medium
+---
+title: Kubernetes Access Given to Everybody
+id: e3e4fb51-4889-5c4a-bcf9-3bd82e89cb3f
+status: experimental
+description: 'The anonymous user, or every signed-in user (in Google''s cloud: any Google account), got a role in the cluster.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1098.006
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb:
+    - create
+    - update
+    - patch
+    - replace
+    intact.binding: everybody
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  condition: selection and not platform
+falsepositives:
+- A cluster that is public on purpose
+level: high
+---
+title: Kubernetes Anonymous Request Allowed
+id: 3c91af2f-a955-52f4-96a5-35f506387f2a
+status: experimental
+description: The API server gave an answer to a caller without a sign-in.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_anonymous_api_access.yml
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.discovery
+- attack.t1190
+- attack.t1078.001
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.actor_kind: anonymous
+    objectRef.resource|re: .
+    intact.ok: 'true'
+  open:
+    objectRef.resource:
+    - healthz
+    - livez
+    - readyz
+    - version
+    - selfsubjectaccessreviews
+    - selfsubjectrulesreviews
+    - tokenreviews
+    - certificatesigningrequests
+  info:
+    objectRef.namespace: kube-public
+  health:
+    userAgent|startswith: GoogleHC/
+  condition: selection and not open and not info and not health
+falsepositives:
+- Health checks of a load balancer
+level: high
+---
+title: Kubernetes Attach to a Container
+id: 96c0082f-fa8d-52c4-933f-f89bcdaa4bee
+status: experimental
+description: A person is connected to the running process of a container.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+author: The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1609
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: create
+    objectRef.resource: pods
+    objectRef.subresource: attach
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- An administrator at work
+level: medium
+---
+title: Kubernetes Port Forward to a Pod
+id: 6cbdc86a-4bc5-5106-8a60-a07fcc61a91b
+status: experimental
+description: A person reaches a service inside the cluster through the API server.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+author: The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.command-and-control
+- attack.lateral-movement
+- attack.t1090
+- attack.t1572
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: create
+    objectRef.resource: pods
+    objectRef.subresource: portforward
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Developers at work
+level: low
+---
+title: Kubernetes Debug Container Added to a Running Pod
+id: 564132c4-5897-5a85-9de9-7e0daf0c6841
+status: experimental
+description: An ephemeral container has the network, and often the processes, of the pod it joins.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+author: The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1609
+- attack.t1610
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource: pods
+    objectRef.subresource: ephemeralcontainers
+    verb:
+    - create
+    - update
+    - patch
+    - replace
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  condition: selection and not platform
+falsepositives:
+- An administrator who looks for a fault
+level: medium
+---
+title: Kubernetes Secrets of All Namespaces Listed by a Person
+id: e927f477-f524-5d25-9442-bfcde98a7655
+status: experimental
+description: The answer has every password and token of the cluster.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_secrets_dump_all_namespaces.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_secret_enumeration.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/kubernetes/k8s.credential-access.dump-secrets.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.007
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource: secrets
+    verb: list
+    intact.all_namespaces: 'true'
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  helm:
+    userAgent|startswith: Helm/
+  condition: selection and not helm
+falsepositives:
+- An administrator, or a tool that lists its releases
+level: medium
+---
+title: Kubernetes Many Secrets Read by a Person (counted event)
+id: b7a4e8f0-7388-5646-8301-3af78f0818cd
+related:
+- id: 096ab390-05ca-462c-884e-343acd5b9240
+  type: derived
+status: experimental
+description: 'Counted by: Kubernetes Many Secrets Read by a Person'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_secret_enumeration.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_abuse_of_secret_by_unusual_user_agent.yml
+author: Panther Labs, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.007
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource: secrets
+    verb: get
+    objectRef.name|re: .
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- A deployment tool that a person runs on their own computer
+level: informational
+name: intact_kubernetes_many_secrets_read_by_a_person
+---
+title: Kubernetes Many Secrets Read by a Person
+id: d9fb605e-2c93-5dfc-a76d-811d9719338b
+related:
+- id: 096ab390-05ca-462c-884e-343acd5b9240
+  type: derived
+status: experimental
+description: A person read 10 or more different secrets within 10 minutes.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_secret_enumeration.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_abuse_of_secret_by_unusual_user_agent.yml
+author: Panther Labs, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.007
+correlation:
+  type: value_count
+  rules:
+  - intact_kubernetes_many_secrets_read_by_a_person
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- A deployment tool that a person runs on their own computer
+level: medium
+---
+title: Kubernetes Workload Put in kube-system by a Person
+id: de36acd3-cc00-57d0-aaa0-9993ca1b9624
+status: experimental
+description: The cluster's own namespace is a place where few people look.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_pod_created_in_system_namespace.yml
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1036.005
+- attack.t1610
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: create
+    objectRef.namespace:
+    - kube-system
+    - kube-public
+    - kube-node-lease
+    - gke-system
+    objectRef.resource:
+    - pods
+    - deployments
+    - daemonsets
+    - statefulsets
+    - jobs
+    - cronjobs
+    objectRef.subresource: null
+    intact.ok: 'true'
+    intact.actor_kind: person
+  condition: selection
+falsepositives:
+- An administrator who installs a cluster add-on
+level: medium
+---
+title: Kubernetes Service Account Created in kube-system by a Person
+id: e28abcf7-f994-577c-aa95-f418e2f4890e
+status: experimental
+description: The new account looks like one of the cluster's own.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+author: The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1136
+- attack.t1036
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: create
+    objectRef.namespace:
+    - kube-system
+    - kube-public
+    objectRef.resource: serviceaccounts
+    objectRef.subresource: null
+    intact.ok: 'true'
+    intact.actor_kind: person
+  condition: selection
+falsepositives:
+- An administrator who installs a cluster add-on
+level: medium
+---
+title: Kubernetes System Role Changed or Deleted
+id: b357d8aa-ea8d-528e-a575-00fd0f5110e1
+status: experimental
+description: The roles named system:* belong to the cluster itself.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_system_role_modified.yml
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.006
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb:
+    - update
+    - patch
+    - replace
+    - delete
+    objectRef.resource:
+    - clusterroles
+    - roles
+    objectRef.name|startswith: 'system:'
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  auto:
+    intact.actor_kind: platform
+  condition: selection and not platform and not auto
+falsepositives:
+- A cluster upgrade by hand
+level: high
+---
+title: Kubernetes Role With Rights That Lead to Full Control
+id: c8a67b5b-ae40-54c6-bedc-8a114cbf5f94
+status: experimental
+description: The role allows everything, or commands in containers, or the kubelet's interface, or to give itself more rights.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_role_wildcard.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_role_pod_exec.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_role_node_proxy_permissions.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/kubernetes/k8s.privilege-escalation.nodes-proxy.md
+author: Panther Labs, The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.006
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb:
+    - create
+    - update
+    - patch
+    - replace
+    intact.role_gives:
+    - everything
+    - exec
+    - node-proxy
+    - more-rights
+    - tokens
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  condition: selection and not platform
+falsepositives:
+- 'A deployment pipeline or an administrator installing software: check the image and who applied it'
+level: medium
+---
+title: Kubernetes Admission Webhook Created or Changed by a Person
+id: 800c957d-1d13-5d2d-b95e-1a04f9701c31
+status: experimental
+description: The webhook sees, and can change, each object that is written to the cluster.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_admission_controller_created.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1546
+- attack.t1556
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb:
+    - create
+    - update
+    - patch
+    - replace
+    objectRef.resource:
+    - mutatingwebhookconfigurations
+    - validatingwebhookconfigurations
+    intact.ok: 'true'
+    intact.actor_kind: person
+  condition: selection
+falsepositives:
+- An administrator who installs a policy or certificate tool
+level: medium
+---
+title: Kubernetes Token of Another Account Created by a Person
+id: ce2443ec-21d8-56dc-acda-2026193930ae
+status: experimental
+description: The token works outside the cluster with all rights of that service account.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_serviceaccount_token_created.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_steal_serviceaccount_token.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/kubernetes/k8s.persistence.create-token.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1528
+- attack.t1098
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: create
+    objectRef.resource: serviceaccounts
+    objectRef.subresource: token
+    intact.self: 'false'
+    intact.ok: 'true'
+    intact.actor_kind: person
+  condition: selection
+falsepositives:
+- An administrator who sets up a pipeline
+level: medium
+---
+title: Kubernetes Client Certificate Requested by a Person
+id: 62c13d6a-7684-5dd6-89ad-46518ac7c850
+status: experimental
+description: 'A client certificate cannot be revoked: it works until it ends.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_client_certificate_created.yml
+- https://github.com/DataDog/stratus-red-team/blob/main/docs/attack-techniques/kubernetes/k8s.persistence.create-client-certificate.md
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098
+- attack.t1649
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: create
+    objectRef.resource: certificatesigningrequests
+    intact.ok: 'true'
+    intact.actor_kind: person
+  server:
+    requestObject.spec.usages|contains: server auth
+  condition: selection and not server
+falsepositives:
+- An administrator who adds a user
+level: medium
+---
+title: Kubernetes All Events of a Namespace Deleted
+id: 89ae1e47-bd4a-5528-ba44-774ddab62882
+related:
+- id: 3132570d-cab2-4561-9ea6-1743644b2290
+  type: derived
+status: experimental
+description: Somebody removed the record of what happened to the workloads.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/application/kubernetes/audit/kubernetes_audit_events_deleted.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1070
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource: events
+    verb: deletecollection
+    intact.ok: 'true'
+  platform:
+    intact.routine: 'true'
+  end:
+    intact.actor: system:serviceaccount:kube-system:namespace-controller
+  condition: selection and not platform and not end
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: Kubernetes Many Different Requests Denied (counted event)
+id: 16eb87c5-7448-5ad7-81d4-181ba9cd0f0f
+related:
+- id: 2f4abe6d-5991-464d-8216-f90f42999764
+  type: derived
+status: experimental
+description: 'Counted by: Kubernetes Many Different Requests Denied'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_multiple_403_public_ip.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_access_scanning.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_scanning_by_unauthenticated_ip_address.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_secret_access_denied.yml
+author: Panther Labs, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1613
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.ok: 'false'
+    responseStatus.code:
+    - 401
+    - 403
+  platform:
+    intact.routine: 'true'
+  condition: selection and not platform
+falsepositives:
+- A new tool without its rights
+level: informational
+name: intact_kubernetes_many_different_requests_denied
+---
+title: Kubernetes Many Different Requests Denied
+id: 7ee05b9a-3839-5f03-91fc-0821768cd528
+related:
+- id: 2f4abe6d-5991-464d-8216-f90f42999764
+  type: derived
+status: experimental
+description: 'One caller was refused 10 or more different requests within 10 minutes: a test of what it may do.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_multiple_403_public_ip.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_access_scanning.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_scanning_by_unauthenticated_ip_address.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_secret_access_denied.yml
+author: Panther Labs, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1613
+correlation:
+  type: value_count
+  rules:
+  - intact_kubernetes_many_different_requests_denied
+  group-by:
+  - intact.actor
+  - sourceIPs
+  timespan: 10m
+  condition:
+    gte: 10
+    field: intact.what
+falsepositives:
+- A new tool without its rights
+level: medium
+---
+title: Kubernetes Many Workloads or Namespaces Deleted by a Person (counted event)
+id: c7f50f1c-c52a-571a-8741-5495f6651877
+status: experimental
+description: 'Counted by: Kubernetes Many Workloads or Namespaces Deleted by a Person'
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+author: The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1489
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb:
+    - delete
+    - deletecollection
+    objectRef.resource:
+    - namespaces
+    - deployments
+    - statefulsets
+    - daemonsets
+    - persistentvolumeclaims
+    - persistentvolumes
+    intact.ok: 'true'
+    intact.actor_kind: person
+  condition: selection
+falsepositives:
+- A test environment that is taken down
+level: informational
+name: intact_kubernetes_many_workloads_or_namespaces_deleted_by_a_person
+---
+title: Kubernetes Many Workloads or Namespaces Deleted by a Person
+id: 50f6b111-56ec-51f0-9480-b5f9d859d726
+status: experimental
+description: A person deleted 10 or more namespaces, workloads or volumes within 10 minutes.
+references:
+- https://github.com/falcosecurity/plugins/blob/main/plugins/k8saudit/rules/k8s_audit_rules.yaml
+author: The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1489
+correlation:
+  type: value_count
+  rules:
+  - intact_kubernetes_many_workloads_or_namespaces_deleted_by_a_person
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- A test environment that is taken down
+level: medium
