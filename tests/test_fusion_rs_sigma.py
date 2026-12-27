@@ -21,7 +21,7 @@ try:
     from services.fusion import fusion_rs as rs
 except ImportError:
     rs = None
-from services.fusion import edr_telemetry, external_logs as X, sigma_eval as S  # noqa: E402
+from services.fusion import edr_telemetry, external_logs as X, native, sigma_eval as S  # noqa: E402
 
 RND = random.Random(int(os.environ.get("FUSION_RS_SEED") or 11))
 ROWS = int(os.environ.get("FUSION_RS_ROWS") or 60)
@@ -249,12 +249,17 @@ def odd_rule():
     return doc
 
 
+def python_only(row) -> bool:
+    """An export that the library never reads (native._PYTHON_ONLY)"""
+    return bool(re.search(native._PYTHON_ONLY.pattern.replace("(?i:", "(?:"), json.dumps(row, default=str), re.I))
+
+
 @unittest.skipUnless(rs, "fusion_rs is not built (modules/backend/rust/fusion_rs/build.sh)")
 class Sigma(unittest.TestCase):
     maxDiff = 3000
 
     def same_hits(self, rows, rules, handle, what=None):
-        rules = list(rules)
+        rules, rows = list(rules), [r for r in rows if not python_only(r)]
         at = {id(r): i for i, r in enumerate(rules)}
         t = time.time()
         cache, want = {}, []
@@ -273,6 +278,8 @@ class Sigma(unittest.TestCase):
                           + "\n".join(str({k: v for k, v in source(rules[i]).items() if k != "description"})[:900] for i in bad if DOCS))
 
     def same_row(self, row, names):
+        if python_only(row):
+            return
         got, profs, view, other = rs._sigma_event(row, names)
         ev = PY["Event"](row)
         for n, g in zip(names, got):

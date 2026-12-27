@@ -65,7 +65,7 @@ _PYTHON_ONLY = re.compile(
     r"|agent_os_type|actor_process_|eventSubId|winEventId|DetectionSummaryEvent|parent_details|maliciousProcessArguments|process_cmdline"
     r"|parent_process|meta_hostname|ProcessCommandLine|processCommandLine|sourceProcessInfo|_eventType|process\.args\b"
     r"|process\.executable|\"executable\"|command_line|MSWinEventLog|\bEventCode\b|\bInstanceId\b|\bProviderName\b|providerName|PayloadData1"
-    r"|\b_raw\b|#attributes|\bWindowsEvent\b|(?<![</])\bEventData\b|/Date\(\d|,(?:Microsoft-Windows-[\w-]+|Service Control Manager),\d+,")
+    r"|\bprocess_name\b|\b_raw\b|#attributes|\bWindowsEvent\b|(?<![</])\bEventData\b|/Date\(\d|,(?:Microsoft-Windows-[\w-]+|Service Control Manager),\d+,")
 
 
 def _python_reads(text) -> bool:
@@ -74,12 +74,7 @@ def _python_reads(text) -> bool:
     head = text[:65536]
     if '"insertId"' in head and '"logName"' in head:       # Google Cloud Logging: its programs write each of these words
         return False
-    if _PYTHON_ONLY.search(head):
-        return True
-    from .external_logs import _COLUMNS_LINE
-    first = head.lstrip("\ufeff").split("\n", 1)
-    # A CSV with a "" or a # line in a cell: the library takes the first for the cell's end and drops the second.
-    return bool(len(first) == 2 and _COLUMNS_LINE.fullmatch(first[0].rstrip()) and ('""' in first[1] or "\n#" in first[1]))
+    return bool(_PYTHON_ONLY.search(head))
 
 
 def read_piece(text, log, known, no_model=(), **options):
