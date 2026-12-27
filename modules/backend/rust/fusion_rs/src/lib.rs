@@ -3,6 +3,7 @@
 pub mod behaviour;
 pub mod columns;
 pub mod json;
+pub mod keys;
 pub mod parse;
 pub mod pyre;
 #[cfg(feature = "module")]

@@ -6,8 +6,9 @@ use unicode_general_category::{get_general_category, GeneralCategory as G};
 
 pub type Str = Arc<str>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub enum Val {
+    #[default]
     Null,
     Bool(bool),
     Int(i64),
