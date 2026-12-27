@@ -152,7 +152,7 @@ fn tail(s: &str) -> (u64, u64) {
 }
 
 impl<'a> Fields<'a> {
-    fn new(cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Self {
+    pub(super) fn new(cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Self {
         let mut f = Fields { keys: Vec::new(), tails: Vec::new() };
         for (k, v) in cells.filter(|(_, v)| !v.blank()) {
             let n = name(k);
@@ -164,7 +164,7 @@ impl<'a> Fields<'a> {
         f
     }
     /// The first value whose name is, or ends in, one of these
-    fn get(&self, names: &[&str]) -> Option<&'a Val> {
+    pub(super) fn get(&self, names: &[&str]) -> Option<&'a Val> {
         names.iter().find_map(|n| {
             let (t, mask) = tail(n);
             let mut ends = None;

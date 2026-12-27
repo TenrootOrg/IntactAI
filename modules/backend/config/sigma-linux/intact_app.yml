@@ -1,0 +1,145 @@
+# What the log lines of applications and containers show, whatever the program (2026-12-27).
+# `_text` is the line itself, also when a cloud log service, Docker or journald keeps it in a field
+# (services/fusion/server_log.py). A rule by "Intact.AI" has no published counterpart we may ship.
+# Secrets in a log are counted per program: one finding, and its text never repeats the secret.
+---
+title: Passwords or Tokens Written Into a Program's Log
+id: 77c6eb9c-6601-5f60-a8df-54a7c31954dc
+status: experimental
+description: Who can read the log can use these accounts. Change them, and stop the program from writing them. The lines are in the example rows.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.001
+correlation:
+  type: event_count
+  rules:
+  - intact_app_secret_in_log
+  group-by:
+  - intact.program
+  timespan: 30d
+  condition:
+    gte: 1
+falsepositives:
+- A value that only looks like a secret, such as the name of a key
+level: medium
+---
+title: Password or Token in a Log Line (counted event)
+name: intact_app_secret_in_log
+id: 8c1b3665-478d-55fb-aff8-e00a145eb68f
+status: experimental
+description: The base of the count above.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: server
+  service: line
+detection:
+  field:
+    _text|re: (?i)(?:pass(?:word|wd|phrase)|secret[_-]?key|client[_-]?secret|api[_-]?key|(?:access|refresh|auth|id|session)[_-]?token|private[_-]?key)(?:_?(?:payload|value|plain(?:text)?|raw|new|old|confirm(?:ation)?|\d))?[\\]?[\"']?\s*(?::|=>?)\s*[\\]?[\"']?(?!\*|x{3,}|<|\$\{|\{\{|\[|/|%\(|(?:null|none|true|false|undefined|redacted|masked|filtered|hidden|removed|omitted)\b)(?=[^\s\"',;&}]*[\d!@#$%^&+])[^\s\"',;&}*]{6,}
+  payload:
+    _text|re: (?i)pass(?:word|wd)_?payload[\\]?[\"']?\s*[:=]\s*[\\\"']*\{?[\\\"']*\w
+  bearer:
+    _text|re: (?i)\bbearer\s+(?:eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|[\w~+/-]{30,})
+  jwt:
+    _text|re: \beyJ[\w-]{15,}\.eyJ[\w-]{15,}\.[\w-]{20,}
+  key:
+    _text|contains: PRIVATE KEY-----
+  url:
+    _text|re: \b[a-z][a-z0-9+]{2,15}://[^\s:/@\"']{1,40}:(?!\*|x{3,}|<|\$|%)[^\s@/*\"']{4,}@[\w.-]+
+  condition: 1 of them
+falsepositives:
+- A value that only looks like a secret
+level: low
+---
+title: Program Accepts an Expired or Invalid Token
+id: fa19dbf7-b88c-5c4d-b82b-5eb8f9726734
+status: experimental
+description: The program says that it goes on with a token that is not good. An old token then still opens the application.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1550.001
+logsource:
+  product: server
+  service: line
+detection:
+  accepted:
+    _text|re: (?i)\b(?:expired|invalid|unverified|unsigned)\b.{0,30}\b(?:token|jwt|signature|session|certificate)\b.{0,60}\b(?:accept(?:ed|ing)|allow(?:ed|ing)|ignor(?:ed|ing)|continu(?:e|ing)|proceed(?:ing)?|anyway)
+  accepted_too:
+    _text|re: (?i)\b(?:token|jwt|signature|session|certificate)\b.{0,20}\b(?:expired|invalid|unverified|unsigned)\b.{0,60}\b(?:accept(?:ed|ing)|allow(?:ed|ing)|ignor(?:ed|ing)|continu(?:e|ing)|proceed(?:ing)?|anyway)
+  skipped:
+    _text|re: (?i)\b(?:skip(?:ped|ping)?|disabled?|bypass(?:ed|ing)?|without)\b.{0,20}\b(?:token|jwt|signature)\s+(?:verification|validation|check)|\b(?:token|jwt|signature)\s+(?:verification|validation|check)\w*\b.{0,20}\b(?:skipped|disabled|bypassed)\b
+  refused:
+    _text|re: (?i)\b(?:not|never|reject|refus|den(?:y|ied))
+  condition: 1 of accepted* and not refused or skipped
+falsepositives:
+- A test system
+level: low
+---
+title: Identity Server's Admin API Answered a Public Address
+id: 1c7885c3-4773-5b1f-be1c-1daac91d3ad5
+status: experimental
+description: The pages that manage users and applications can be reached from the internet.
+references:
+- https://www.keycloak.org/docs-api/latest/rest-api/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1087.004
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: ^(?:/auth)?/admin/realms(?:[/?]|$)
+    intact.web_ok: 'true'
+    c-ip|contains:
+    - .
+    - ':'
+  inside:
+    c-ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+    - ::1/128
+    - fc00::/7
+    - fe80::/10
+  condition: selection and not inside
+falsepositives:
+- An administrator who works from home
+level: low
+---
+title: Identity Server's Admin API Gave a Secret or a User's Session
+id: 95380fb2-9708-5c67-b598-95e6b0687e7a
+status: experimental
+description: A request read the secret of an application or the credentials of a user, exported the realm, or took over the session of a user.
+references:
+- https://www.keycloak.org/docs-api/latest/rest-api/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.privilege-escalation
+- attack.t1552
+- attack.t1550
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: ^(?:/auth)?/admin/realms/[^/]+/(?:users/[^/]+/(?:impersonation|credentials|configured-user-storage-credential-types)|clients/[^/]+/(?:client-secret|installation/|certificates/)|partial-export)
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- An administrator who opens the Credentials page
+level: medium

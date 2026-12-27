@@ -245,7 +245,7 @@ fn unhex(v: &str) -> String {
     strip(&String::from_utf8_lossy(&b)).into()
 }
 
-fn syscall(arch: &str, n: i64) -> Option<&'static str> {
+pub fn syscall(arch: &str, n: i64) -> Option<&'static str> {
     Some(match (arch, n) {
         ("c000003e", 41) | ("c00000b7", 198) => "socket",
         ("c000003e", 59) | ("c00000b7", 221) => "execve",

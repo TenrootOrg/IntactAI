@@ -12,10 +12,10 @@ Rust twin: rust/fusion_rs/src/columns/network_audit.rs.
   intact.from    internet | inside           where the administrator or the VPN user came from
 """
 import functools
-import ipaddress
 import re
 
 from .keys import _public_ip
+from .server_log import shared_address
 
 # -- web application firewall -----------------------------------------------------------
 _ACTION = ("action", "action_s", "properties.action", "securityaction", "securityactions", "jsonpayload.enforcedsecuritypolicy.outcome", "request_status", "req_status", "act", "deviceaction")
@@ -90,28 +90,9 @@ def waf(low) -> dict:
 
 
 # -- web requests at the edge of a cloud --------------------------------------------------
-# The published ranges of the large content delivery networks (Cloudflare, Fastly, CloudFront, Azure Front
-# Door, Google's front ends): such an address in a server's log stands for thousands of visitors.
-# shortcut: Akamai publishes no list; when a log behind it gives a finding about one of its addresses.
-_CDN = [ipaddress.ip_network(n) for n in """
-173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20
-197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22
-2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
-23.235.32.0/20 43.249.72.0/22 103.244.50.0/24 103.245.222.0/23 103.245.224.0/24 104.156.80.0/20 140.248.64.0/18 140.248.128.0/17
-146.75.0.0/17 151.101.0.0/16 157.52.64.0/18 167.82.0.0/17 167.82.128.0/20 167.82.160.0/20 167.82.224.0/20 172.111.64.0/18
-185.31.16.0/22 199.27.72.0/21 199.232.0.0/16 2a04:4e40::/31
-13.32.0.0/15 13.35.0.0/16 13.224.0.0/14 13.249.0.0/16 18.64.0.0/14 52.84.0.0/15 54.182.0.0/16 54.192.0.0/16 54.230.0.0/16
-54.239.128.0/18 65.8.0.0/16 65.9.0.0/17 99.84.0.0/16 99.86.0.0/16 108.138.0.0/15 108.156.0.0/14 143.204.0.0/16 205.251.192.0/19
-147.243.0.0/16 2a01:111:2050::/44 35.191.0.0/16 130.211.0.0/22""".split()]
-
-
-@functools.lru_cache(maxsize=65536)
 def cdn(ip) -> bool:
-    try:
-        a = ipaddress.ip_address(str(ip).strip("[]"))
-    except ValueError:
-        return False
-    return any(a.version == n.version and a in n for n in _CDN)
+    """Such an address in a server's log stands for thousands of visitors."""
+    return shared_address(str(ip).strip("[]")) == "cdn"
 
 
 _FORWARDED = {"cfconnectingip", "httpcfconnectingip", "httptrueclientip", "xforwardedfor", "httpxforwardedfor", "xrealip", "httpxrealip",

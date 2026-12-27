@@ -69,6 +69,9 @@ impl pass::Rows for Columns<'_> {
     fn cloud_who(&self, n: &mut Row, ev: &Row) {
         columns::cloud_who(n, ev);
     }
+    fn line_joins(&self, n: &mut Row, ev: &Row) {
+        columns::server_log::joins(n, ev);
+    }
 }
 
 /// first_ts and last_ts

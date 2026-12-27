@@ -29,7 +29,7 @@ import re
 import threading
 from urllib.parse import unquote
 
-from . import keys
+from . import cloud_audit, keys, server_log
 
 DATA_TYPES = {"siem": "SIEM", "firewall": "Firewall", "edr": "EDR", "idp": "Identity provider",
               "proxy": "Proxy / DNS", "cloud": "Cloud audit log", "other": "Logs", "notes": "Incident notes",
@@ -972,17 +972,18 @@ def _delimited(lines):
     if not body:
         return None
     if fields:
-        rows, left, names, delim = [], [], None, "\t" if "\t" in body[0] else None
+        rows, left, names, delim, commas = [], [], None, "\t" if "\t" in body[0] else None, False
         for ln in lines[:MAX_ROWS]:
             if re.match(r"#\s*fields:?\s", ln, re.I):
                 head = re.sub(r"#\s*fields:?\s*", "", ln, flags=re.I).strip()
                 # Split the header the way the data is split: IoT-23 writes its
                 # last three label columns space-separated in both.
-                names = head.split("\t") if delim and "\t" in head else head.split()
+                commas = not delim and "," in head and len(head.split()) == 1    # Exchange (message tracking, HttpProxy)
+                names = head.split("\t") if delim and "\t" in head else head.split("," if commas else None)
                 continue
             if ln.startswith("#") or not names:
                 continue
-            vals = ln.split("\t") if delim else ln.split()
+            vals = ln.split("\t") if delim else next(csv.reader([ln]), []) if commas else ln.split()
             if len(vals) < 3:
                 left.append(ln)
                 continue
@@ -1577,9 +1578,10 @@ def recognized(rows) -> bool:
         return True
     if j >= 0.5 * k:
         return True
-    # A cloud audit log of what applications did names no user, host or address column.
-    head = rows[:50]
-    return sum(1 for r in head if isinstance(r.get("raw"), dict) and "intact.cloud" in sigma_event(r["raw"])) >= 0.5 * len(head)
+    # A cloud audit log of what applications did names no user, host or address column; a log service's
+    # wrapper around the lines of programs does not either.
+    head = [sigma_event(r["raw"]) if isinstance(r.get("raw"), dict) else {} for r in rows[:50]]
+    return sum(1 for ev, r in zip(head, rows) if "intact.cloud" in ev or not unnamed and "_text" in ev and "_line" not in r["raw"]) >= 0.5 * len(head)
 
 
 _UNNAMED = re.compile(r"c\d+|_line|syslog_header")
@@ -1899,7 +1901,8 @@ def _norm_row(r, mapping, alt, scale, tcol, mapped):
         # is the signature; two different attacks must not share one title.
         n["rule"] = msg if 8 <= len(msg) <= 160 and re.search(r"[A-Za-z]{4}", msg) else f"{col}: {r.get(col)}"
     if not n.get("ts"):
-        t = _syslog_ts(r.get("syslog_header"))
+        head = r.get("syslog_header")
+        t = _syslog_ts(head) or (_ts(head[:19]) if head and _ISO.match(head) else None)   # Java's "2026-01-01 02:00:01,207 WARN"
         if t:
             n["ts"] = t
     free = [str(r[c]) for c in r if c in (mapping.get("message"),) or (
@@ -1951,8 +1954,14 @@ _SYSLOG_WHO = re.compile(r"^(?:<\d+>)?(?:1 )?(?:[A-Z][a-z]{2}\s+\d{1,2}(?: \d{4}
                          r"(?:<[\w.]+>\s+)?(?:([\w./@-]{1,48})(?:\[\d+\]:?|:)\s|%[A-Z][\w-]+[:\s]|([\w./-]{1,48}) (?:\d+|-) \S+ )")
 
 
+_CLF_TIME = re.compile(r"\[(\d{2}/[A-Z][a-z]{2}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]")
+
+
 def _line_ts(line):
     m = _ISO.search(line)
+    c = _CLF_TIME.search(line)                             # an access line between other programs' lines
+    if c and not (m and m.start() < c.start()) and not _SYSLOG_TS.match(line.strip()):
+        return _ts(c.group(1))
     if m:
         return _ts(m.group(0))
     return _syslog_ts(line.strip()[:60])
@@ -2325,7 +2334,8 @@ def sigma_event(raw):
         if all(_UNNAMED.fullmatch(str(c)) for c in raw):
             text = raw["_line"]
         else:                           # named fields AND a message: rules may read either
-            return {**raw, "_text": raw["_line"], "text": raw["_line"], **_network(raw)}
+            row = {**raw, "_text": raw["_line"], "text": raw["_line"]}
+            return {**row, **_guarded(server_log.facts, row), **_network(raw)}
     if text is None and raw and all(re.fullmatch(r"c\d+", str(c)) for c in raw):
         # A header-less "CSV" that is really a text log: Log4j's default timestamp
         # (10:05:00,123) splits every Java log line at the millisecond comma into c1,
@@ -2333,7 +2343,7 @@ def sigma_event(raw):
         # JndiManager error never reached the JNDI rule). The line, rejoined, is its text.
         text = ",".join(str(v) for v in raw.values() if v is not None)
     if text is not None:
-        return {"_text": text, "text": text, **_asa_fields(text), **device_line(text)}
+        return {"_text": text, "text": text, **_guarded(server_log.of_line, text), **_asa_fields(text), **device_line(text)}
     more = rule_fields(raw)
     row = {**raw, **more} if more else raw
     # A command from a shell history or a script, in the fields the rules read. For the
@@ -2357,13 +2367,17 @@ def sigma_event(raw):
         except Exception:                                  # noqa: BLE001 -- the row as it was
             pass
         return row
-    try:
-        from .cloud_audit import facts
-        got = facts(row)                                   # Azure / Entra / Microsoft 365: intact.* fields
-    except Exception:                                      # noqa: BLE001 -- the row as it was
-        got = {}
-    got = got or _network(row)
+    # Azure / Entra / Microsoft 365 / Google audit: intact.* fields; else what a server or a container wrote;
+    # else a device or a web edge
+    got = _guarded(cloud_audit.facts, row) or _guarded(server_log.facts, row) or _network(row)
     return {**row, **got} if got else row
+
+
+def _guarded(facts, row) -> dict:
+    try:
+        return facts(row)
+    except Exception:                                      # noqa: BLE001 -- the row as it was
+        return {}
 
 
 _DATA_TAG = re.compile(r"<Data(?:\s+Name=(?:\"([^\"]*)\"|'([^']*)'))?\s*(?:/>|>(.*?)</Data>)", re.S)
@@ -2465,6 +2479,8 @@ def sigma_pass(out, log=None, events=None) -> dict:
             ev = sigma_event(raw)
             if ev.get("intact.cloud") in ("entra", "azure"):
                 _cloud_who(r["n"], ev)
+            elif "intact.line" in ev or "intact.web" in ev:
+                server_log.joins(r["n"], ev)
             ev = sigma_eval.Event(ev)
             if events is not None:
                 events[id(r)] = ev

@@ -193,6 +193,13 @@ pub fn set_paths(paths: Vec<PathBuf>) {
     STATE.lock().unwrap_or_else(|e| e.into_inner()).0 = paths;
 }
 
+/// The ranges of config/cdn_ranges.yaml, which lies beside the shipped rules
+pub fn cdn_ranges() -> Vec<String> {
+    let path = STATE.lock().unwrap_or_else(|e| e.into_inner()).0.first().map(|p| p.with_file_name("cdn_ranges.yaml"));
+    let lists = path.and_then(|p| load(&p).ok()).unwrap_or_default();
+    lists.iter().flat_map(|(_, v)| if let Val::List(l) = v { l.as_slice() } else { &[] }).map(|v| v.to_text().into_owned()).collect()
+}
+
 pub fn get() -> Arc<Rules> {
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let key: Key = s.0.iter().map(|p| (p.clone(), std::fs::metadata(p).and_then(|m| m.modified()).ok())).collect();

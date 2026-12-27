@@ -19,10 +19,10 @@ import ipaddress
 import re
 import statistics
 
-from . import keys, web_behaviour
+from . import keys, server_log, web_behaviour
 
 DEFAULTS = {
-    "brute-force": {"failures": 10, "window_s": 600, "success_within_s": 1800,
+    "brute-force": {"failures": 10, "window_s": 600, "success_within_s": 1800, "period_s": 3600,
                     "severity": "medium", "severity_with_success": "high"},
     "password-spray": {"users": 10, "window_s": 1800, "severity": "high"},
     "distributed-spray": {"users": 20, "sources": 3, "window_s": 3600, "recover_s": 1800, "severity": "high"},
@@ -305,7 +305,47 @@ def brute_force(auth, p, spray_srcs=()):
             out.append(_row("brute-force", title, sev, members, {"user": user, "src_ip": src},
                             f"{len(members)} failed sign-ins for {who}"
                             + (" followed by a successful one" if won is not None else "")))
+    return _one_per_source(out, p["period_s"])
+
+
+def _one_per_source(found, period_s):
+    """One address that tries seven accounts, or that comes back every twenty minutes, is one attack: its
+    findings become one, until nothing happens for longer than the period."""
+    out, last = [], {}
+    for f in sorted(found, key=lambda f: _t(f["raw"]["first"])):
+        n, raw = f["n"], f["raw"]
+        key = n.get("src_ip") or ("", n.get("user"))
+        p = last.get(key)
+        if p is None or _t(raw["first"]) - _t(p["raw"]["last"]) > period_s:
+            last[key] = f
+            out.append(f)
+            continue
+        pn, praw = p["n"], p["raw"]
+        for x in (p, f):                                   # who got in, before the two are one
+            if "success" in x["n"]["rule"]:
+                x["raw"].setdefault("success_for", [x["n"].get("user")])
+        users = sorted({*(pn.get("users") or [pn.get("user")]), n.get("user")} - {None})
+        won = sorted({*praw.get("success_for", ()), *raw.get("success_for", ())} - {None})
+        if n["rule"] != pn["rule"] and won:
+            pn.update(rule="Brute force then success", severity=max(pn["severity"], n["severity"], key=_SEVERITIES.index))
+        praw.update(count=praw["count"] + raw["count"], last=max(praw["last"], raw["last"]),
+                    example_rows=sorted({*praw["example_rows"], *raw["example_rows"]})[:10])
+        if won:
+            praw["success_for"] = won
+        src = n.get("src_ip")
+        if raw["behaviour"] == "web-login-brute-force":
+            text = f"{src} posted {praw['count']} times to sign-in pages"
+        else:
+            if len(users) > 1:
+                pn.pop("user", None)
+                pn["users"] = users[:50]
+            text = f"{praw['count']} failed sign-ins for " + (users[0] if len(users) == 1 else f"{len(users)} accounts") \
+                + (f" from {src}" if src else "") + (f", then a successful one for {', '.join(won[:5])}" if won else "")
+        pn["message"] = praw["summary"] = text
     return out
+
+
+_SEVERITIES = ["informational", "low", "medium", "high", "critical"]
 
 
 def password_spray(auth, p):
@@ -346,10 +386,11 @@ def distributed_spray(auth, p, spray_srcs=()):
     for win in _windows(fails, p["window_s"]):
         users = {w[1][1] for w in win}
         srcs = {w[1][2] for w in win if w[1][2]}
+        named = [s for s in sorted(srcs) if server_log.shared_address(s) != "cdn"]
         if len(users) >= p["users"] and len(srcs) >= p["sources"]:
             members = [w[1] for w in win]
             out.append(_row("distributed-spray", "Distributed password spray", p["severity"], members,
-                            {"users": sorted(users)[:50], "ips": sorted(srcs)[:50]},
+                            {"users": sorted(users)[:50], "ips": named[:50]},
                             f"{len(users)} accounts failed without a later success, from {len(srcs)} addresses"))
     return out
 
@@ -904,6 +945,10 @@ def run(rows, params=None, log=None, about="") -> list:
         a = auth_event(r, is_auth)
         if a:
             auth.append((*a, i))
+    # Behind a CDN the address is not the visitor's: the account counts, not the address. (The spray over many
+    # addresses reads them as they are: the edges of a CDN are many too.)
+    signs = auth
+    auth = [(a[0], a[1], None, *a[3:]) if a[2] and server_log.shared_address(a[2]) == "cdn" else a for a in auth]
     flows = list(_flows(rows))
     found, spray_srcs = [], set()
     if "password-spray" not in off:
@@ -914,7 +959,7 @@ def run(rows, params=None, log=None, about="") -> list:
         except Exception as e:                             # noqa: BLE001
             log(f"behaviour rule password-spray failed: {e}", "warning")
     for name, fn, data in (("brute-force", lambda a, p: brute_force(a, p, spray_srcs), auth),
-                           ("distributed-spray", lambda a, p: distributed_spray(a, p, spray_srcs), auth),
+                           ("distributed-spray", lambda a, p: distributed_spray(a, p, spray_srcs), signs),
                            ("mfa-fatigue", mfa_fatigue, auth), ("port-scan", port_scan, flows),
                            ("host-sweep", host_sweep, flows), ("beaconing", beaconing, flows),
                            ("outbound-flood", outbound_flood, flows),

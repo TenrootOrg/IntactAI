@@ -1,12 +1,11 @@
 //! services/fusion/network_audit.py: firewall, VPN, proxy, web application firewall and Cloudflare rows,
 //! what happened under one set of names. Facts, never a verdict: levels live in the rules.
-use crate::keys::{address, public_ip};
+use super::server_log::{shared_address, Shared};
+use crate::keys::public_ip;
 use crate::value::{lower, strip, Row, Str, Val};
 use crate::{lazy_re, pyre::I};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::net::IpAddr;
-use std::sync::LazyLock;
 
 // -- web application firewall
 const ACTION: &[&str] = &["action", "action_s", "properties.action", "securityaction", "securityactions", "jsonpayload.enforcedsecuritypolicy.outcome",
@@ -147,33 +146,9 @@ fn waf(low: &Low) -> Row {
 }
 
 // -- web requests at the edge of a cloud
-/// The published ranges of the large content delivery networks: such an address in a server's log stands
-/// for thousands of visitors.
-const CDN: &str = "173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 \
-    197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 \
-    2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32 \
-    23.235.32.0/20 43.249.72.0/22 103.244.50.0/24 103.245.222.0/23 103.245.224.0/24 104.156.80.0/20 140.248.64.0/18 140.248.128.0/17 \
-    146.75.0.0/17 151.101.0.0/16 157.52.64.0/18 167.82.0.0/17 167.82.128.0/20 167.82.160.0/20 167.82.224.0/20 172.111.64.0/18 \
-    185.31.16.0/22 199.27.72.0/21 199.232.0.0/16 2a04:4e40::/31 \
-    13.32.0.0/15 13.35.0.0/16 13.224.0.0/14 13.249.0.0/16 18.64.0.0/14 52.84.0.0/15 54.182.0.0/16 54.192.0.0/16 54.230.0.0/16 \
-    54.239.128.0/18 65.8.0.0/16 65.9.0.0/17 99.84.0.0/16 99.86.0.0/16 108.138.0.0/15 108.156.0.0/14 143.204.0.0/16 205.251.192.0/19 \
-    147.243.0.0/16 2a01:111:2050::/44 35.191.0.0/16 130.211.0.0/22";
-/// (the address as a number, is it IPv4)
-fn number(a: IpAddr) -> (u128, bool) {
-    match a {
-        IpAddr::V4(a) => (u128::from(u32::from(a)) << 96, true),
-        IpAddr::V6(a) => (u128::from(a), false),
-    }
-}
-static CDN_NETS: LazyLock<Vec<(u128, bool, u32)>> = LazyLock::new(|| CDN.split_whitespace().filter_map(|n| {
-    let (a, len) = n.split_once('/')?;
-    let (a, v4) = number(address(a)?);
-    Some((a, v4, len.parse().ok()?))
-}).collect());
-
+/// Such an address in a server's log stands for thousands of visitors.
 pub fn cdn(ip: &str) -> bool {
-    let Some((a, v4)) = address(ip.trim_matches(['[', ']'])).map(number) else { return false };
-    CDN_NETS.iter().any(|(n, four, len)| *four == v4 && (a ^ n) >> (128 - len) == 0)
+    shared_address(ip.trim_matches(['[', ']'])) == Some(Shared::Cdn)
 }
 
 const FORWARDED: [&str; 9] = ["cfconnectingip", "httpcfconnectingip", "httptrueclientip", "xforwardedfor", "httpxforwardedfor", "xrealip", "httpxrealip",

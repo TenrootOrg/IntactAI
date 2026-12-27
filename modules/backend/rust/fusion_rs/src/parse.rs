@@ -5,7 +5,7 @@ use crate::lazy_re;
 use crate::pyre::I;
 use crate::ts;
 use crate::value::{head, is_space, split_lines, strip, Row, Str, Val};
-use flatten::{Cells, Flattener};
+use flatten::Flattener;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use unicode_general_category::{get_general_category, GeneralCategory as G};
@@ -428,6 +428,9 @@ type Read = (String, Vec<Row>, Vec<String>);
 
 /// One line: a row, nothing, or what raises in Python.
 type Line = Result<Option<Row>, ()>;
+// For columns/server_log.rs: an auditd record inside a log service's wrapper
+pub(crate) use flatten::Cells;
+pub(crate) use lines::{kv_row, syscall};
 type Reader = fn(&str, &mut Cells) -> Line;
 
 fn json_obj(ln: &str, f: &mut Flattener) -> Line {

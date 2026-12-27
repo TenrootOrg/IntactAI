@@ -1,7 +1,7 @@
 //! A row as the rules see it: `sigma_event`, `rule_fields`, `_asa_fields`; who did it: `_aws_who`,
 //! `_event_who`, `_cloud_who`; and what a log is: `guess_type`, `recognized`.
 use super::text::is_mail;
-use super::{cloud_audit, cloudtrail, network_audit, or_empty, Raised};
+use super::{cloud_audit, cloudtrail, network_audit, or_empty, server_log, Raised};
 use crate::pyre::I;
 use crate::value::{head, is_space, lower, strip, Item, Row, Str, Val};
 use crate::{json, lazy_re, ts};
@@ -126,9 +126,10 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
             // A line split on spaces has no field a rule can name: the line is its only form.
             if !raw.iter().all(|(k, _)| is_unnamed(k)) {
                 // Named fields AND a message: rules may read either.
-                let mut more = Row(vec![("_text".into(), line.clone()), ("text".into(), line.clone())]);
-                network(raw.iter(), &mut more);
-                return Ok(Event::More(more));
+                let row = with(raw, Row(vec![("_text".into(), line.clone()), ("text".into(), line.clone())]));
+                let mut facts = server_log::facts_of(|| row.iter());
+                network(raw.iter(), &mut facts);
+                return Ok(Event::Whole(if facts.is_empty() { row } else { with(&row, facts) }));
             }
             text = Some(line.clone());
         }
@@ -141,6 +142,9 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
     if let Some(t) = text {
         let Val::Str(s) = &t else { return Err(Raised) };
         let mut row = Row(vec![("_text".into(), t.clone()), ("text".into(), t.clone())]);
+        for (k, v) in server_log::of_line(s, &|_| false).unwrap_or_default().0 {
+            row.set(k, v);
+        }
         asa_fields(s, &mut row);
         network_audit::device_line(s, &mut row);
         return Ok(Event::Whole(row));
@@ -175,16 +179,18 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
         cloudtrail::enrich(&mut row);                      // CloudTrail: the request's facts
         return Ok(Event::Whole(row));
     }
-    // Azure / Entra / Microsoft 365: intact.* fields
+    // Azure / Entra / Microsoft 365 / Google audit: intact.* fields; else what a server or a container wrote;
+    // else a device or a web edge
     let mut facts = if more.iter().any(|(k, _)| raw.has(k)) {
         let row = with(raw, more.clone());
-        let mut got = cloud_audit::facts(&row);
+        let mut got = Some(cloud_audit::facts(&row)).filter(|f| !f.is_empty()).unwrap_or_else(|| server_log::facts_of(|| row.iter()));
         if got.is_empty() {
             network(row.iter(), &mut got);
         }
         got
     } else {
-        cloud_audit::facts_of(|| raw.iter().chain(more.iter()))
+        let cells = || raw.iter().chain(more.iter());
+        Some(cloud_audit::facts_of(cells)).filter(|f| !f.is_empty()).unwrap_or_else(|| server_log::facts_of(cells))
     };
     if facts.is_empty() {
         network(raw.iter().chain(more.iter()), &mut facts);
@@ -456,11 +462,13 @@ pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
     if half(count(&|r| r.n.iter().any(|(k, _)| joins(k))), rows.len()) {
         return Ok(true);
     }
-    // A cloud audit log of what applications did names no user, host or address column.
+    // A cloud audit log of what applications did names no user, host or address column; a log service's
+    // wrapper around the lines of programs does not either.
     let top = &rows[..rows.len().min(50)];
     let mut n = 0;
     for r in top {
-        n += usize::from(sigma_event(&r.raw)?.has("intact.cloud"));
+        let ev = sigma_event(&r.raw)?;
+        n += usize::from(ev.has("intact.cloud") || !unnamed && ev.has("_text") && !r.raw.has("_line"));
     }
     Ok(half(n, top.len()))
 }

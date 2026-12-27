@@ -156,7 +156,8 @@ impl Engine {
 /// context when the platform's own controllers do (gcp_audit.rs); high stays. One request that a web
 /// application firewall judged is context at any level: the count rules of config/sigma-network say when it matters.
 /// So is one that the web server refused or did not find (4xx), but not for a client inside whose request went
-/// through a proxy: malware asks there for a page that is gone.
+/// through a proxy: malware asks there for a page that is gone. Nor for a payload that works although the answer is an error
+/// (server_log.rs: Log4Shell).
 pub fn lowered(ev: &Event, p: Profiles) -> i32 {
     if ev.row.has("intact.waf") {
         return 4;
@@ -168,7 +169,8 @@ pub fn lowered(ev: &Event, p: Profiles) -> i32 {
     let refused = matches!(strip(&status).as_bytes(), [b'4', a, b] if a.is_ascii_digit() && b.is_ascii_digit());
     let is = |c: &str| p.triples().iter().any(|t| *t == (None, Some(c), None));
     let public = || ev.get(n!("c-ip")).and_then(|v| public_ip(&v.to_text())) == Some(true);
-    if refused && is("webserver") && (!is("proxy") || public()) { 4 } else { 0 }
+    let works = ev.row.has("intact.web") && !ev.row.has("intact.refused");
+    if refused && !works && is("webserver") && (!is("proxy") || public()) { 4 } else { 0 }
 }
 /// The level of a rule on a row, and does it count toward a burst: `evaluate`. `to`: from `lowered`
 pub fn level_on(r: &Rule, to: i32) -> (&str, bool) {

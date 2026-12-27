@@ -1,5 +1,5 @@
 //! What the columns of a log mean, and its rows' fields: `detect_columns`, `normalize`, `native_hits`,
-//! `sigma_event`, `rule_fields` (external_logs.py), cloud_audit.py, gcp_audit.py, services/aws/cloudtrail_enrich.py.
+//! `sigma_event`, `rule_fields` (external_logs.py), cloud_audit.py, gcp_audit.py, server_log.py, services/aws/cloudtrail_enrich.py.
 pub mod cloud_audit;
 pub mod cloudtrail;
 pub mod detect;
@@ -11,6 +11,7 @@ pub mod normalize;
 #[cfg(feature = "module")]
 mod pyapi;
 pub mod rules;
+pub mod server_log;
 pub mod text;
 
 pub use detect::{detect_columns, same_columns, spread, Mapping};

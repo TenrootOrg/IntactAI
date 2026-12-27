@@ -428,7 +428,7 @@ native:
 # (`enabled: false`, or the rule id under `disable:`). Proven by
 # tests/test_external_log_behaviour.py on attack AND clean streams.
 behaviour:
-  brute-force:      {failures: 10, window_s: 600, success_within_s: 1800, severity: medium, severity_with_success: high}
+  brute-force:      {failures: 10, window_s: 600, success_within_s: 1800, period_s: 3600, severity: medium, severity_with_success: high}
   password-spray:   {users: 10, window_s: 1800, severity: high}
   distributed-spray: {users: 20, sources: 3, window_s: 3600, recover_s: 1800, severity: high}
   mfa-fatigue:      {denials: 5, window_s: 900, severity: medium, severity_with_success: high}

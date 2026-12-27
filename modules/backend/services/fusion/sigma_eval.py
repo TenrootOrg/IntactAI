@@ -46,8 +46,10 @@ AZURE_BUNDLED = os.path.join(_APP, "config", "sigma-azure")
 GCP_BUNDLED = os.path.join(_APP, "config", "sigma-gcp")
 # Firewalls, VPN gateways, proxies, web application firewalls: from services/fusion/network_audit.py's facts.
 NETWORK_BUNDLED = os.path.join(_APP, "config", "sigma-network")
+# Servers, containers and applications: from services/fusion/server_log.py's facts.
+LINUX_BUNDLED = os.path.join(_APP, "config", "sigma-linux")
 RULE_DIRS = (os.path.join(SIGMAHQ, "rules"), os.path.join(SIGMAHQ, "rules-emerging-threats"), BUNDLED, AWS_BUNDLED,
-             AZURE_BUNDLED, GCP_BUNDLED, NETWORK_BUNDLED)
+             AZURE_BUNDLED, GCP_BUNDLED, NETWORK_BUNDLED, LINUX_BUNDLED)
 DEMOTE = os.path.join(os.path.dirname(BUNDLED), "sigma_demote.yaml")   # SigmaHQ rules noisy on benign data
 LEVELS = {"informational": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 MIN_LEVEL = "medium"                 # below it a rule is context, never a detection
@@ -1236,7 +1238,8 @@ def profiles(row) -> set:
     # server log only the path it served. Sigma keeps them apart (a crawler is
     # normal on a web server and odd leaving a workstation).
     urls = [str(ev.get(n) or "") for n in ("c-uri", "url", "requesturl", "url.full", "url.original")]
-    full_url = any("://" in u[:12] for u in urls)
+    # ("next=http://..." is the query of a request to this server: c-uri falls back to the query.)
+    full_url = any("://" in u[:12] and u != ev.row.get("cs-uri-query") for u in urls)
     # A firewall URL log writes "host/path" without a scheme; next to the two
     # addresses of the connection it is the same request a proxy logs.
     host_path = any(re.match(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d+)?/", u) for u in urls)
@@ -1264,7 +1267,15 @@ def profiles(row) -> set:
                      "dstaddr", "dest_ip") \
             and _has(ev, "dst_port", "dstport", "destination.port", "dpt", "dest_port", "action", "destination port", "dstport"):
         out.add((None, "firewall", None))
-    if _has(ev, "_text") and not out:
+    if ev.row.get("intact.web"):                            # a request a web server answered (server_log.py)
+        out.add((None, "webserver", None))
+        out.add(("server", None, "web"))
+    if ev.row.get("intact.line") in ("keycloak", "falco"):
+        out.add(("server", None, ev.row["intact.line"]))
+    if ev.row.get("intact.sql"):
+        out.add((None, "database", None))
+        out.add(("server", None, "sql"))
+    if _has(ev, "_text") and (not out or ev.row.get("intact.line") == "text"):
         # A free-text line: the keyword rules of the syslog services it may come from.
         for svc in (None, "auth", "sshd", "syslog", "sudo", "cron", "vsftpd", "guacamole", "clamav"):
             out.add(("linux", None, svc))
@@ -1276,6 +1287,7 @@ def profiles(row) -> set:
         # ESXi syslog too. The ESXi rules match ESXi-only text (esxcli ...,
         # vob.user.ssh.enabled), so other lines stay quiet.
         out.add(("esxi", None, None))
+        out.add(("server", None, "line"))
     if str(ev.row.get("@odata.type") or "").endswith(("AlertIncident", "AlertConfiguration")):
         # Entra ID PIM alerts (Graph /identityGovernance/roleManagementAlerts): 7 high
         # Sigma rules -- roles assigned outside PIM, no MFA on activation, stale admins.
@@ -1383,12 +1395,14 @@ def lowered(ev) -> int:
     - One request that a web application firewall judged, or that the web server refused or did not find
       (4xx), at any level: the internet asks for /.git/config all day. The count rules of
       config/sigma-network and web_behaviour.py say when it matters. Not for a client inside whose
-      request went through a proxy: malware asks there for a page that is gone."""
+      request went through a proxy: malware asks there for a page that is gone. Nor for a payload that
+      works although the answer is an error (server_log.py: Log4Shell)."""
     if ev.row.get("intact.waf"):
         return 4
     if ev.row.get("intact.routine") == "true":
         return 2
-    if re.fullmatch(r"4\d\d", str(ev.get("sc-status") or "").strip()):
+    if re.fullmatch(r"4\d\d", str(ev.get("sc-status") or "").strip()) \
+            and not (ev.row.get("intact.web") and ev.row.get("intact.refused") != "true"):
         if ev._profs is None:
             ev._profs = profiles(ev)
         if (None, "webserver", None) in ev._profs and ((None, "proxy", None) not in ev._profs
