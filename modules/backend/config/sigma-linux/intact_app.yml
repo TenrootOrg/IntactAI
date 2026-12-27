@@ -70,9 +70,9 @@ logsource:
   service: line
 detection:
   accepted:
-    _text|re: (?i)\b(?:expired|invalid|unverified|unsigned)\b.{0,30}\b(?:token|jwt|signature|session|certificate)\b.{0,60}\b(?:accept(?:ed|ing)|allow(?:ed|ing)|ignor(?:ed|ing)|continu(?:e|ing)|proceed(?:ing)?|anyway)
+    _text|re: (?i)\b(?:expired|invalid|unverified|unsigned)\b.{0,30}\b(?:token|jwt|signature|session|certificate)\b.{0,60}\b(?:accept(?:ed|ing)|allow(?:ed|ing)|ignor(?:ed|ing)|continu(?:e|ing)|proceed(?:ing)?|anyway|still\s+(?:read|us|decod|pars|trust|valid|extract)\w*)
   accepted_too:
-    _text|re: (?i)\b(?:token|jwt|signature|session|certificate)\b.{0,20}\b(?:expired|invalid|unverified|unsigned)\b.{0,60}\b(?:accept(?:ed|ing)|allow(?:ed|ing)|ignor(?:ed|ing)|continu(?:e|ing)|proceed(?:ing)?|anyway)
+    _text|re: (?i)\b(?:token|jwt|signature|session|certificate)\b.{0,20}\b(?:expired|invalid|unverified|unsigned)\b.{0,60}\b(?:accept(?:ed|ing)|allow(?:ed|ing)|ignor(?:ed|ing)|continu(?:e|ing)|proceed(?:ing)?|anyway|still\s+(?:read|us|decod|pars|trust|valid|extract)\w*)
   skipped:
     _text|re: (?i)\b(?:skip(?:ped|ping)?|disabled?|bypass(?:ed|ing)?|without)\b.{0,20}\b(?:token|jwt|signature)\s+(?:verification|validation|check)|\b(?:token|jwt|signature)\s+(?:verification|validation|check)\w*\b.{0,20}\b(?:skipped|disabled|bypassed)\b
   refused:

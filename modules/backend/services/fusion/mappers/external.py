@@ -25,6 +25,7 @@ from .cloud import _account_key
 MODULE = "external"
 ALERT_LEVELS = ("medium", "high", "critical")
 _RW = {"critical": 100, "high": 40, "medium": 10}
+_TOLD = 6                      # addresses whose deeds a finding tells
 _LOCS = 6                      # evidence rows kept per entity (the drill-down shows them)
 
 
@@ -190,11 +191,21 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
                     attrs[k] = v
             if n0.get("message"):
                 attrs["message"] = str(n0["message"])[:500]
+            # A behaviour check says who did what. The finding is about all of them, not about the first one.
+            told: dict = {}
+            for h in ep:
+                if h[2].get("message") and any(str(x).startswith("behaviour") for x in h[2].get("detected_by") or []):
+                    told.setdefault(str(h[2].get("src_ip")), str(h[2]["message"])[:300])
+            if len(told) > 1:
+                attrs["message"] = "; ".join(list(told.values())[:_TOLD]) + (f"; and {len(told) - _TOLD:,} more address(es)" if len(told) > _TOLD else "")
+            from_ = [str(h[2]["src_ip"]) for h in ep if h[2].get("src_ip")]
             people = [str(h[2]["user"]) for h in ep if h[2].get("user")]
             if apart:
                 attrs["message"] = f"{len(once):,} session(s) of {apart}. Addresses: " + (_counts([str(n["src_ip"]) for n in reversed(once.values()) if n.get("src_ip")], 5) or "not known")
-            elif len(set(people)) > 1:                     # the finding shows the first one: a new person must not be lost in the count
-                attrs["message"] = (attrs.get("message", "") + " | Accounts: " + _counts(people, 5)).lstrip(" |")
+            else:                                          # the finding shows the first one: a new person must not be lost in the count
+                for what, l, many in (("Addresses", from_, not told), ("Accounts", people, True)):
+                    if many and len(set(l)) > 1:
+                        attrs["message"] = (attrs.get("message", "") + f" | {what}: " + _counts(l, 5)).lstrip(" |")
             mitre = list(dict.fromkeys(t for h in ep for t in (h[2].get("mitre") or [])))
             if mitre:                          # a THOR log names its ATT&CK ids
                 attrs["mitre"] = mitre

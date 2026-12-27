@@ -22,6 +22,8 @@ pub const SHARED_NAMES: &[&str] = &["administrator", "admin", "guest", "user", "
     "local system", "localsystem"];
 const LEVELS: [(&str, i64); 3] = [("medium", 10), ("high", 40), ("critical", 100)];
 const LOCS: usize = 6;
+/// Addresses whose deeds a finding tells
+const TOLD: usize = 6;
 const ANCHOR: u32 = u32::MAX;
 
 // ---- one row, as text ------------------------------------------------------------------------
@@ -853,15 +855,30 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
             if let Some(m) = ep.first().and_then(|h| h.fields.get(F::Message)) {
                 a.set("message", head(&m.to_text(), 500).into());
             }
+            // A behaviour check says who did what. The finding is about all of them, not about the first one.
+            let mut told: Dict<String, String> = Dict::default();
+            for h in &ep {
+                let checked = h.fields.get(F::DetectedBy).map_or(Ok(false), |v| items(&v).map(|l| l.iter().any(|x| x.to_text().starts_with("behaviour"))))?;
+                if let Some(m) = h.fields.get(F::Message).filter(|m| checked && m.truthy()) {
+                    told.entry(said(h, F::SrcIp).unwrap_or_else(|| "None".into())).or_insert_with(|| head(&m.to_text(), 300).to_owned());
+                }
+            }
+            if told.len() > 1 {
+                let more = told.len().saturating_sub(TOLD);
+                let l: Vec<&str> = told.values().take(TOLD).map(|m| &**m).collect();
+                a.set("message", format!("{}{}", l.join("; "), if more > 0 { format!("; and {} more address(es)", thousands(more)) } else { String::new() }).into());
+            }
             if !apart.is_empty() {
                 let from = counts(once.values().rev().filter_map(|h| said(h, F::SrcIp)), 5);
                 a.set("message", format!("{} session(s) of {apart}. Addresses: {}", thousands(once.len()), if from.is_empty() { "not known" } else { &from }).into());
             } else {
-                let people: Vec<String> = ep.iter().filter_map(|h| said(h, F::User)).collect();
-                if people.iter().any(|p| *p != people[0]) {   // the finding shows the first one: a new person must not be lost in the count
-                    let old = a.text("message");
-                    let all = format!("{old} | Accounts: {}", counts(people.into_iter(), 5));
-                    a.set("message", all.trim_start_matches([' ', '|']).into());
+                for (what, f, many) in [("Addresses", F::SrcIp, told.is_empty()), ("Accounts", F::User, true)] {
+                    let l: Vec<String> = ep.iter().filter_map(|h| said(h, f)).collect();
+                    if many && l.iter().any(|p| *p != l[0]) {     // the finding shows the first one: a new person must not be lost in the count
+                        let old = a.text("message");
+                        let all = format!("{old} | {what}: {}", counts(l.into_iter(), 5));
+                        a.set("message", all.trim_start_matches([' ', '|']).into());
+                    }
                 }
             }
             let all = |f: F| -> Raises<Vec<Val>> {

@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 
 /// An event's own id, in a line of JSON. Two machines can write equal lines; with the id it is one event.
 static ID: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
-    regex::bytes::Regex::new(r#""(?:insertId|event_?[iI][dD]|eventUid|uuid|_id|id|auditID|rayName|RayID)"\s*:\s*"[^"\\]{12,}""#).expect("a fixed pattern")
+    regex::bytes::Regex::new(r#"(?-u)"(?:insertId|event_?[iI][dD]|eventUid|uuid|_id|id|auditID|rayName|RayID)"\s*:\s*"[^"\\]{12,}""#).expect("a fixed pattern")
 });
 /// shortcut: copies of the events after the first 60 million (about 0.6 GB of sums) are read again; keep the sums on disk if a log needs it.
 const MOST: usize = 60_000_000;
@@ -33,13 +33,14 @@ pub struct Copies {
 impl Copies {
     /// The text without the events that an earlier file of the upload has, byte for byte, and their number.
     /// A line that one file repeats stays: that can be what happened.
-    pub fn cut(&mut self, text: String, file: usize) -> (String, usize) {
+    /// None: nothing is cut. (To hand 64 MB back to Python unchanged took longer than the look.)
+    pub fn cut(&mut self, text: &str, file: usize) -> (Option<String>, usize) {
         if file != self.file {
             self.file = file;
             self.before.extend(self.now.drain(..));
         }
         if !text.starts_with('{') || self.before.len() + self.now.len() > MOST {
-            return (text, 0);
+            return (None, 0);
         }
         let lines: Vec<&str> = text.split('\n').collect();
         let before = &self.before;
@@ -54,10 +55,10 @@ impl Copies {
         let copies = seen.iter().flatten().filter(|s| s.1).count();
         self.now.extend(seen.iter().flatten().filter(|s| !s.1).map(|s| s.0));
         if copies == 0 {
-            return (text, 0);
+            return (None, 0);
         }
         let left: Vec<&str> = lines.iter().zip(&seen).filter(|(l, s)| !s.is_some_and(|s| s.1) && !l.is_empty()).map(|(l, _)| *l).collect();
-        (left.join("\n"), copies)
+        (Some(left.join("\n")), copies)
     }
 }
 
@@ -197,9 +198,9 @@ mod bind {
             Self::default()
         }
         /// (text without copies, how many)
-        fn cut(&mut self, py: Python<'_>, text: String, file: usize) -> (String, usize) {
+        fn cut(&mut self, py: Python<'_>, text: String, file: usize) -> (Option<String>, usize) {
             crate::piece::pool();
-            py.detach(|| self.copies.cut(text, file))
+            py.detach(|| self.copies.cut(&text, file))
         }
         fn thin(&mut self, py: Python<'_>, rows: &mut Rows) -> usize {
             py.detach(|| self.routine.thin(&mut rows.0))

@@ -3701,6 +3701,18 @@ def _group_simultaneous_detections(g: FusionGraph, grouping: dict) -> None:
     return [f.id for f in new]
 
 
+def say_who(g) -> None:
+    """The summary of a finding from an uploaded log tells what its rows say: who did it, to what. "Matched 15x"
+    alone does not name the 10 addresses that guessed a password (2026-12-27)."""
+    for f in g.findings:
+        told = dict.fromkeys(str((e.attrs or {}).get("message") or "") for e in map(g.entities.get, f.entity_ids[:50])
+                             if e and e.type == "event" and "external" in e.sources)
+        told.pop("", None)
+        text = " ".join(m.rstrip(".") + "." for m in list(told)[:4])
+        if text and text not in f.summary:
+            f.summary = f"{f.summary} {text}"
+
+
 _RELATED_SUFFIX = re.compile(r"\s*\((\+\d+ related|recurring(, | daily| weekly)[^)]*|\d+ files?\b.*)\)$")
 
 # A DAILY ROUTINE — a scheduled task or service firing at the same time each day —

@@ -85,7 +85,7 @@ class ClassifyIndicator(unittest.TestCase):                       # N3, N4, N5
                         ("10.1.2.3", None), ("fe80::1", None), ("::1", None), ("::ffff:10.1.2.3", None),
                         ("2a00:1450:4001::1", "ip"), ("::ffff:52.1.2.3", "ip"), ("203.0.113.7", "ip"),
                         ("300.1.2.3", None), ("report.pdf", None), ("www.microsoft.com", None),
-                        ("x.azureedge.net", "domain"), ("evil.example", "domain"), ("a" * 64, "hash")):
+                        ("x.azureedge.net", "domain"), ("evil.example", None), ("evil-domain.net", "domain"), ("a" * 64, "hash")):
             self.assertEqual(want, keys.classify_indicator(v), v)
 
     def test_a_mapped_v4_address_is_one_ioc(self):

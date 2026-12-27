@@ -524,16 +524,23 @@ fn named(names: &[Str], vals: Vec<Str>, unique: bool, cache: &mut Names) -> Row 
 fn unique(names: &[Str]) -> bool {
     names.iter().collect::<FxHashSet<_>>().len() == names.len() && !names.iter().any(|n| n.starts_with("_extra"))
 }
+// external_logs._COLUMNS_LINE: its separator is certain, so nothing has to be guessed.
+lazy_re!(COLUMNS_LINE, r#"("?)@?[^\W\d][\w .()\[\]/@#-]*\1(?:([,\t;|]) ?("?)[\w@#][\w .()\[\]/@#-]*\3)(?:\2 ?("?)[\w@#][\w .()\[\]/@#-]*\4){2,}"#);
+
 fn numbered(n: usize) -> Vec<Str> {
     (1..=n).map(|i| format!("c{i}").into()).collect()
 }
 
 pub fn delimited(lines: &[&str]) -> Option<Read> {
     let named_lines = lines.iter().take(20).any(|l| FIELDS_LINE.is_begin(l));
-    let body: Vec<&str> = lines.iter().copied().filter(|l| !l.starts_with('#')).collect();
+    let mut body: Vec<&str> = lines.iter().copied().filter(|l| !l.starts_with('#')).collect();
     let first = *body.first()?;
     if named_lines {
         return by_fields_line(lines, first.contains('\t'));
+    }
+    let certain = COLUMNS_LINE.full(first.trim_end_matches(crate::value::is_space));
+    if certain.is_some() {                                 // a cell can hold a script with its comment lines
+        body = lines[lines.iter().position(|l| *l == first)?..].to_vec();
     }
     let sample = &body[..body.len().min(50)];
     // The guess takes the square of a line's length: whole lines, up to _SNIFF_MAX characters.
@@ -544,7 +551,10 @@ pub fn delimited(lines: &[&str]) -> Option<Read> {
         room = room.saturating_sub(n);
         fits
     }).count();
-    let dialect = (few > 0).then(|| sniff(&sample[..few].join("\n"))).flatten().or_else(|| {
+    let dialect = certain.and_then(|c| {
+        let d = c.get(2)?;
+        Some(Csv { skip_space: first.contains(&format!("{d} ")), ..Csv::excel(d.as_bytes()[0]) })
+    }).or_else(|| Some(Csv { doubled: true, ..(few > 0).then(|| sniff(&sample[..few].join("\n"))).flatten()? })).or_else(|| {
         // Rows of different lengths: the separator most lines carry.
         let with = |d: u8| sample.iter().filter(|l| l.as_bytes().contains(&d)).count();
         let best = DELIMITERS.iter().fold((b',', with(b',')), |b, d| if with(*d) > b.1 { (*d, with(*d)) } else { b });
@@ -618,7 +628,8 @@ fn by_fields_line(lines: &[&str], tabs: bool) -> Option<Read> {
 enum Rec {
     Row(Vec<Str>),
     Header(Vec<Str>),
-    Left(String),
+    /// The text and the number of its cells
+    Left(String, usize),
     Empty,
 }
 
@@ -643,7 +654,7 @@ fn by_dialect(d: &Csv, body: &[&str]) -> Option<Read> {
             } else {
                 match vals.iter().filter(|v| !super::blank(v)).take(2).count() {
                     0 => Rec::Empty,
-                    1 => Rec::Left(vals.join(std::str::from_utf8(&[d.delim]).unwrap())),
+                    1 => Rec::Left(vals.join(std::str::from_utf8(&[d.delim]).unwrap()), vals.len()),
                     _ => Rec::Row(vals),
                 }
             });
@@ -662,8 +673,10 @@ fn by_dialect(d: &Csv, body: &[&str]) -> Option<Read> {
             let (mut cache, mut rows, mut left) = (Names::default(), Vec::with_capacity(part.len()), vec![]);
             for r in part {
                 match std::mem::replace(r, Rec::Empty) {
+                    Rec::Row(v) if v[0].starts_with('#') && v.len() < names.len() => {}
+                    Rec::Left(l, n) if l.starts_with('#') && n < names.len() => {}
                     Rec::Row(v) | Rec::Header(v) => rows.push(named(&names, v, uniq, &mut cache)),
-                    Rec::Left(l) => left.push(l),
+                    Rec::Left(l, _) => left.push(l),
                     Rec::Empty => {}
                 }
             }

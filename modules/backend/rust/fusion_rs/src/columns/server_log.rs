@@ -8,6 +8,7 @@ use super::{or_empty, Raised};
 use crate::behaviour::{TEXT_AUTH, TEXT_PAM};
 use crate::parse::{kv_row, syscall, Cells};
 use crate::pyre::{I, S};
+use crate::sigma::engine::not_served;
 use crate::value::{head, is_space, lower, strip, Row, Str, Val};
 use crate::lazy_re;
 use std::cell::RefCell;
@@ -158,7 +159,7 @@ fn web(r: Request, has: Has) -> Row {
         out.set("c-ip", who.as_str().into());
         out.set("intact.forwarded", who.into());
     }
-    if r.status.starts_with('4') && !NO_ANSWER_NEEDED.is_match(&unquote(&said)) {
+    if not_served(&r.status) && !NO_ANSWER_NEEDED.is_match(&unquote(&said)) {
         out.set("intact.refused", "true".into());
     }
     out

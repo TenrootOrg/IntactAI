@@ -92,7 +92,7 @@ RULES = {
     "Passwords or Tokens Written Into a Program's Log": (["user 5 updated, new_password: Winter2026!"], [
         "password updated for user 5", "Invalid password: attempt 3 of 5", "password: ********", '"password": "[FILTERED]"', '{"password": "required"}', "password must contain at least 8 characters",
         "access_token_lifespan: 300000", "password_hash_algorithm: pbkdf2-sha256", "password=${DB_PASSWORD_1}", '{"password_changed_at": "2026-12-20T10:00:00Z"}', "secret_key: /run/secrets/key1"]),
-    "Program Accepts an Expired or Invalid Token": (["token expired, accepting anyway", "JWT signature verification disabled"], ["invalid token, request rejected", "expired token not accepted", "token expired for user 5"]),
+    "Program Accepts an Expired or Invalid Token": (["token expired, accepting anyway", "JWT signature verification disabled", "Token expired! But we can still read the payload."], ["invalid token, request rejected", "expired token not accepted", "token expired for user 5"]),
     "Identity Server's Admin API Answered a Public Address": ([ingress("GET", "/admin/realms/shop/users?first=0", 200)], [
         ingress("GET", "/admin/realms/shop/users", 200, "10.0.0.5"), ingress("GET", "/admin/realms/shop/users", 401), ingress("GET", "/realms/shop/account", 200)]),
     "Identity Server's Admin API Gave a Secret or a User's Session": (

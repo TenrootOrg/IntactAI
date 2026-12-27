@@ -9,7 +9,7 @@ pub const ALIASES: &[(&str, &[&str])] = &[
     ("filename", &[
         "file_name", "filepath", "file_path", "targetfilename", "path", "file.path", "file.name", "objectname", "infectedfile", "infected_file",
     ]),
-    ("provider_name", &["provider", "sourcename", "providername", "winlog.provider_name"]),
+    ("provider_name", &["provider", "sourcename", "providername", "winlog.provider_name", "provider.#attributes.name", "provider_attributes.name"]),
     ("eventid", &["winlog.event_id", "eventcode"]),
     ("data", &["message"]),
     ("scriptblocktext", &["powershell.file.script_block_text"]),

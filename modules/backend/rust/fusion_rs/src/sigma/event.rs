@@ -163,6 +163,11 @@ const EXACT: usize = 0;
 const LOW: usize = 1;
 const LAST: usize = 2;
 
+/// `_NOTHING`: a table of many kinds of event has every column on every row, empty or "-" (Kibana)
+fn nothing(v: &Val) -> bool {
+    matches!(v, Val::Null) || matches!(v.as_str(), Some("" | "-"))
+}
+
 /// The values of a row, and for each name the place (from 1; 0 = none) of the value that has it
 struct Index<'a> {
     vals: Vec<&'a Val>,
@@ -236,7 +241,8 @@ impl<'a> Index<'a> {
         }
         for (s, which) in c.low.iter().map(|s| (s, LOW)).chain(c.tails.iter().map(|s| (s, LAST))) {
             if let Some(a) = self.at.get_mut(*s as usize) {
-                if a[which] == 0 {
+                let weak = a[which] == 0 || nothing(self.vals[a[which] as usize - 1]);
+                if weak && (which == LOW || !matches!(v, Val::Null)) {
                     a[which] = n;
                 }
             }
@@ -339,7 +345,8 @@ impl<'a> Event<'a> {
         if n.id < self.got.len() { self.field(n).v.clone() } else { self.look(n) }
     }
     fn look(&self, n: &'static Name) -> Got<'a> {
-        match self.at(n.raw_sym, EXACT) {
+        // An EDR has these two under Windows' name, with values of its own.
+        match self.at(n.raw_sym, EXACT).filter(|v| !nothing(v) && !matches!(&*n.raw, "LogonType" | "IntegrityLevel")) {
             Some(v) => Some(Cow::Borrowed(v)),
             None => self.find(n),
         }.filter(|v| !matches!(**v, Val::Null))
@@ -387,15 +394,27 @@ impl<'a> Event<'a> {
         if let Some(v) = self.edr().and_then(|v| v.fields.iter().find(|(f, _)| f.key_sym == n.key_sym)) {
             return Some(Cow::Owned(v.1.clone()));
         }
-        if let Some(v) = self.low_or_last(n.key_sym).or_else(|| n.aliases.iter().find_map(|a| self.low_or_last(*a))) {
-            return Some(own(v));
+        // An empty value is kept only when no other name has one.
+        let mut weak: Option<&'a Val> = None;
+        for v in std::iter::once(&n.key_sym).chain(&n.aliases).map(|a| self.low_or_last(*a)) {
+            if let Some(v) = v.filter(|v| !nothing(v)) {
+                return Some(own(v));
+            }
+            if weak.is_none_or(Val::blank) {               // "" of one name, and the next is not there: nothing
+                weak = v;
+            }
         }
+        self.made_up(n).or(weak.map(own))
+    }
+    /// A field that the row has only in other columns
+    fn made_up(&self, n: &'static Name) -> Got<'a> {
+        let own = Cow::Borrowed;
         match n.kind {
             Kind::TargetObject => {
-                let value = self.at(n!("ObjectValueName").raw_sym, EXACT)?;
+                let value = self.own(n!("ObjectValueName")).filter(|v| v.truthy())?;
                 lazy_re!(MACHINE, r"^\\REGISTRY\\MACHINE", I);
                 lazy_re!(USER, r"^\\REGISTRY\\USER", I);
-                let k = text(self.at(n!("ObjectName").raw_sym, EXACT));
+                let k = text(self.own(n!("ObjectName")));
                 let k = MACHINE.sub(&k, |_| "HKLM".into());
                 let k = USER.sub(&k, |_| "HKU".into());
                 made(&format!("{k}\\{}", value.to_text()))
@@ -409,7 +428,7 @@ impl<'a> Event<'a> {
                 let t = text(self.at(n!("@odata.type").raw_sym, EXACT));
                 (t.ends_with("AlertIncident") || t.ends_with("AlertConfiguration")).then(|| made(t.rsplit('.').next().unwrap_or(""))).flatten()
             }
-            Kind::Details => self.at(n!("NewValue").raw_sym, EXACT).map(own),
+            Kind::Details => self.own(n!("NewValue")).filter(|v| v.truthy()).map(own),
             Kind::Url => {
                 let said = |v: &Cow<Val>| !v.blank() && v.as_str() != Some("-");
                 let (path, query) = (self.get(n!("c-uri-stem")).filter(said)?, self.get(n!("c-uri-query")).filter(said));
