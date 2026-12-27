@@ -132,6 +132,17 @@ class Piece(unittest.TestCase):
         self.assertIsInstance(rows, list)
         self.assertIn("standard reader", said[0])
 
+    def test_a_rule_that_only_python_can_read_is_not_lost(self):
+        with tempfile.TemporaryDirectory() as d:
+            mine = os.path.join(d, "local.yaml")
+            with open(mine, "w") as f:
+                f.write("native:\n- {id: mine, fields: [message], match: 'a(?-i:B)', severity: high}\n- {id: mine2, fields: [message], match: 'xyz(?<!q)', severity: high}\n")
+            said = []
+            with mock.patch.object(X, "LOCAL_RULES", (mine,)), mock.patch.object(native, "on", lambda: True):
+                rows, _ = X._read_piece("", "", '{"time":"2026-12-06T03:00:00Z","host":"h","message":"aB"}\n' * 3, lambda m, level="info": said.append(m), use_model=False)
+                rows = rows if isinstance(rows, list) else rows.rows()
+            self.assertIn("mine", str(rows[0]["n"].get("detected_by")), said)
+
     def test_real_logs(self):
         folder, size = os.getenv("FUSION_RS_TEXTS"), int(os.getenv("FUSION_RS_BYTES") or 1_000_000)
         if not folder:
