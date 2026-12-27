@@ -1,0 +1,262 @@
+# Linux servers: what sshd, sudo, su, cron, systemd, the kernel, package managers and Docker write to syslog,
+# journald or a cloud log service (2026-12-27). SigmaHQ's Linux rules read auditd and process events; these
+# read the text line (`_text`). No published counterpart under a licence we may ship; the ideas are common.
+---
+title: Root Signed In by Password From a Public Address
+id: a0337a28-be8d-5dca-8f4f-180b2af91430
+status: experimental
+description: The strongest account of the server can be used from the internet with a password only. If guesses came before it, the server is taken.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1078.003
+- attack.t1021.004
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: 'sshd(?:-session)?(?:\[\d+\])?: Accepted (?:password|keyboard-interactive/pam) for root from (?!(?:10\.|127\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1|f[cd][0-9a-f]{2}:|fe80:))'
+  condition: selection
+falsepositives:
+- An administrator of a small server without a jump host
+level: medium
+---
+title: Service Account Signed In Through SSH
+id: 097cf5cf-8e1f-5a16-9653-ceaec9160ed5
+status: experimental
+description: This account belongs to a program and has no reason to sign in. An attacker who gave it a key or a password comes back this way.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.persistence
+- attack.t1078.003
+- attack.t1021.004
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: 'sshd(?:-session)?(?:\[\d+\])?: Accepted \S+ for (?:www-data|apache|nginx|httpd|tomcat\d*|mysql|redis|nobody|daemon|bin|sys|mail|news|proxy|backup|memcache|mongodb|elasticsearch|rabbitmq|zookeeper|kafka|sshd|messagebus|systemd-\w+)
+      from '
+  condition: selection
+falsepositives:
+- A backup or copy job that uses the account of the program
+level: high
+---
+title: User Added to a Group That Is Administrator
+id: 61d1a4c4-31dc-5d56-9938-90620305d54e
+status: experimental
+description: A member of this group can become root.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.007
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: '(?:usermod|useradd|gpasswd|groupadd|adduser)(?:\[\d+\])?: (?:add ''[^'']+'' to (?:shadow )?group ''(?:sudo|wheel|admin|root|docker|lxd|adm|shadow|disk)''|user
+      \S+ added by \S+ to group (?:sudo|wheel|admin|root|docker|lxd|shadow|disk)\b|members of group (?:sudo|wheel|admin|root|docker|lxd) set by)'
+  condition: selection
+falsepositives:
+- An administrator who sets up an account
+level: medium
+---
+title: Password of Root Changed
+id: 995292a8-74ae-5d07-89eb-78c109b7470b
+status: experimental
+description: Somebody set a new password for root.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: '(?:passwd|chpasswd|usermod)(?:\[\d+\])?: (?:pam_unix\((?:passwd|chpasswd):chauthtok\): password changed for root\b|(?:change user ''?root''? password|password
+      for ''root'' changed))'
+  condition: selection
+falsepositives:
+- The first set-up of a server
+level: medium
+---
+title: Download Piped to a Shell by sudo or cron
+id: 4bac4b75-290b-5710-a8a1-047eae51d7a6
+status: experimental
+description: Text from the internet ran as root or on a schedule without being kept. Fetch the address in a safe place and read what it does.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1059.004
+- attack.t1105
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: '(?:sudo(?:\[\d+\])?:.{0,300}COMMAND=|CRON?D?(?:\[\d+\])?: \([^)]+\) CMD \().{0,300}(?:(?:curl|wget)\s[^|;]{0,300}\|\s*(?:sudo\s+)?(?:/(?:usr/)?bin/)?(?:ba|da|z|k)?sh\b|(?:ba|z)?sh\s+-c\s+[\"'']?\$\((?:curl|wget)\s|\bbase64\s+(?:-d|--decode)\b[^|]{0,100}\|\s*(?:/(?:usr/)?bin/)?(?:ba|da)?sh\b)'
+  known:
+    _text|re: https://(?:get\.docker\.com|sh\.rustup\.rs|deb\.nodesource\.com|rpm\.nodesource\.com|get\.k3s\.io|raw\.githubusercontent\.com/(?:helm|Homebrew|nvm-sh)/)
+  condition: selection and not (known)
+falsepositives:
+- An installer that is started this way
+level: high
+---
+title: Reverse Shell in a Log Line
+id: cc5ef127-4695-549a-b392-396d8312a4ea
+status: experimental
+description: The command gives a shell on this machine to another address.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1059.004
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: (?:ba)?sh\s+-i\s*>?&\s*/dev/(?:tcp|udp)/|/dev/tcp/\d{1,3}(?:\.\d{1,3}){3}/\d+|\bnc(?:at)?\s+(?:-\w+\s+)*-e\s*/bin/(?:ba)?sh|mkfifo\s+/tmp/\w+.{0,80}\bnc\b|socket\.socket\(.{0,200}(?:pty\.spawn|subprocess\.call\(\[[\"']/bin/)|socat\s.{0,80}exec:[\"']?(?:/bin/)?(?:ba)?sh
+  condition: selection
+falsepositives:
+- A security test
+level: high
+---
+title: Protection or Log Service Removed
+id: de5ad3b3-ec7e-5348-999b-66d98efbec8b
+status: experimental
+description: Without it the server writes no record, or nobody sees an attack.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1562.012
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: '(?:^|\s)(?:remove|purge) (?:auditd|falco|osqueryd?|wazuh-agent|clamav-daemon|clamd|crowdsec|fail2ban|falcon-sensor|mdatp|sentinelone|cbagentd|elastic-agent|auditbeat|filebeat|rsyslogd?|syslog-ng|apparmor|selinux-policy|aide):\S+
+      \S|(?:yum|dnf)(?:\[\d+\])?: (?:Erased|Removed):? .{0,20}(?:auditd|falco|osqueryd?|wazuh-agent|clamav-daemon|clamd|crowdsec|fail2ban|falcon-sensor|mdatp|sentinelone|cbagentd|elastic-agent|auditbeat|filebeat|rsyslogd?|syslog-ng|apparmor|selinux-policy|aide)\b|COMMAND=(?:/usr)?(?:/s?bin/)?(?:apt(?:-get)?|yum|dnf|zypper)\s(?:-\S+\s)*(?:remove|purge|autoremove|erase)\s.{0,80}(?:auditd|falco|osqueryd?|wazuh-agent|clamav-daemon|clamd|crowdsec|fail2ban|falcon-sensor|mdatp|sentinelone|cbagentd|elastic-agent|auditbeat|filebeat|rsyslogd?|syslog-ng|apparmor|selinux-policy|aide)\b'
+  condition: selection
+falsepositives:
+- A change of product
+level: medium
+---
+title: Protection or Log Service Stopped
+id: 2c127437-3c36-5082-8237-12c0e46cfb93
+status: experimental
+description: Normal at a restart or an update. Look for the start that must follow it.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: 'systemd(?:\[\d+\])?: Stopped (?:auditd|Security Audit|falco|osquery|wazuh|clamav|fail2ban|falcon|mdatp|elastic-agent|auditbeat|rsyslog)'
+  condition: selection
+falsepositives:
+- A restart
+level: low
+---
+title: Kernel Module Without a Good Signature Loaded
+id: 734d7c6f-d9d5-50bb-9b42-6a37733fda9d
+status: experimental
+description: A module runs with every right and can hide files and programs. Compare the name with the packages of the server.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1547.006
+- attack.t1014
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: 'kernel: .{0,60}module verification failed: signature and/or required key missing|kernel: .{0,60}loading out-of-tree module taints kernel'
+  vendor:
+    _text|re: (?i)\b(?:nvidia\w*|vbox\w*|vmmon|vmnet|zfs|spl|wl|falcon_\w+|dattobd|veeam\w*|wireguard|xt_\w+|falco\w*)\b
+  condition: selection and not (vendor)
+falsepositives:
+- A driver that was built on the server
+level: medium
+---
+title: Docker Can Be Controlled Over the Network Without a Password
+id: 3e90d312-adec-500c-9117-e74553e7ef57
+status: experimental
+description: Port 2375 has no sign-in. Who can reach it is root on this server.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.privilege-escalation
+- attack.t1610
+- attack.t1133
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: API listen on (?:\[::\]|0\.0\.0\.0|\[?(?!127\.|\[?::1)[\d.]+\]?):2375\b
+  condition: selection
+falsepositives:
+- A closed test network
+level: high
+---
+title: Coin Miner Output
+id: 83d785eb-d229-5f8b-9fff-c9c4cd60db77
+status: experimental
+description: The program works for somebody's coins at your cost. It is most often the first sign of a wider break-in.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1496
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: (?i)stratum\+(?:tcp|ssl|tls)://|\bnew job from \S+:\d+ diff \d+ algo |\baccepted \(\d+/\d+\) diff \d+ \(\d+ ms\)|\bspeed 10s/60s/15m .{0,60}H/s|\brandomx\s+(?:init
+      dataset|dataset ready)
+  condition: selection
+falsepositives:
+- A machine that is meant for this
+level: high
+---
+title: Command Run in a Pod Through the Kubelet
+id: 9f2e57ca-9bc5-52ec-9892-4930f8ddd8bb
+status: experimental
+description: Somebody spoke to the node itself and went round the cluster's sign-in and audit log.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1609
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: httplog\.go.{0,40}\"HTTP\" verb=\"(?:POST|GET)\" URI=\"/(?:run|exec|attach)/(?!.*userAgent=\"(?:Go-http-client|kube-apiserver)).{0,400}resp=(?:200|101|302)
+  condition: selection
+falsepositives:
+- A cluster administrator who looks for a fault
+level: high

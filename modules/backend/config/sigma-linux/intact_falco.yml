@@ -1,0 +1,68 @@
+# Falco's own alerts (2026-12-27). Falco has judged the event already: each alert keeps the rule name and the
+# level it had there. What Falco calls Warning or higher is worth a look; Notice is context.
+---
+title: Falco Alert of Critical Level
+id: eff1bdc0-10d9-59eb-b1bc-7709c509b06c
+status: experimental
+description: Falco saw this on the machine and calls it critical. Its own rule name is on the row.
+references:
+- https://falco.org/docs/concepts/rules/basic-elements/#priority
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1610
+logsource:
+  product: server
+  service: falco
+detection:
+  selection:
+    intact.level: high
+  condition: selection
+falsepositives:
+- A rule of Falco that is not tuned
+level: high
+---
+title: Falco Alert of Error or Warning Level
+id: 4aae7093-736f-5876-ab50-f4462750df05
+status: experimental
+description: Falco saw this on the machine. Its own rule name is on the row.
+references:
+- https://falco.org/docs/concepts/rules/basic-elements/#priority
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1610
+logsource:
+  product: server
+  service: falco
+detection:
+  selection:
+    intact.level: medium
+  condition: selection
+falsepositives:
+- A rule of Falco that is not tuned
+level: medium
+---
+title: Falco Notice
+id: 5f00d330-20d9-5738-b3c4-e80e05662d7d
+status: experimental
+description: Falco noted this as unusual but not as an attack.
+references:
+- https://falco.org/docs/concepts/rules/basic-elements/#priority
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1610
+logsource:
+  product: server
+  service: falco
+detection:
+  selection:
+    intact.level: low
+  condition: selection
+falsepositives:
+- Ordinary work in a container
+level: low

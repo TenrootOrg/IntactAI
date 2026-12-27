@@ -1,0 +1,157 @@
+# Errors of applications that show an attack (2026-12-27). SigmaHQ's rules for these frameworks look for the
+# name of the exception only, which ordinary faults raise all day: they are context (config/sigma_demote.yaml).
+# The rules here ask for the exception AND for what an attacker put in. No published counterpart we may ship.
+---
+title: Database Error Around Injected Text
+id: b29afd6f-ba47-558b-8f2a-39d6e11d2424
+status: experimental
+description: The application put what a visitor typed into a database command. The error text holds the visitor's attempt.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  error:
+    _text|re: '(?i)error in your SQL syntax|unclosed quotation mark|quoted string not properly terminated|unterminated quoted string|syntax error at or near|near \".{0,80}\":
+      syntax error|same number of (?:result )?columns|XPATH syntax error|SQLSTATE\[42000\]'
+  text:
+    _text|re: '(?i)\bunion\b.{0,20}\bselect\b.{0,80}(?:\bnull\b|@@version|\bfrom\b|,\s*\d|--)|''\s*(?:or|and)\s+''?\w+''?\s*=\s*''?\w|\b(?:sleep|pg_sleep|benchmark)\(\s*\d|waitfor\s+delay|extractvalue\(|updatexml\(|XPATH
+      syntax error: ''[~:]'
+  condition: error and text
+falsepositives:
+- A security test
+level: high
+---
+title: Java Program Opened a Name From a Visitor's Text
+id: 03858ecb-3099-534e-9fe4-0fc29918646e
+status: experimental
+description: The logging or naming code of the application followed an address that a visitor sent. Look for connections to that address and new programs.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: (?i)(?:error looking up jndi resource|NamingException|JndiLookup|JndiManager).{0,300}\b(?:ldaps?|rmi|dns|iiop)://|\$\{jndi:(?:ldaps?|rmi|dns)://.{0,300}(?:exception|error
+      looking up)
+  condition: selection
+falsepositives:
+- A directory server of the organisation that is down
+level: high
+---
+title: Known Attack Classes in a Deserialisation Error
+id: df7a6216-fcd1-5ea4-9d57-3cdb12aece39
+status: experimental
+description: The application was given an object that is made to start a program when it is read.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: (?:InvalidClassException|ClassNotFoundException|ClassCastException|ObjectInputStream|JsonMappingException|autoType|SerializationException|InvalidDefinitionException).{0,600}(?:InvokerTransformer|ChainedTransformer|TemplatesImpl|BadAttributeValueExpException|AnnotationInvocationHandler|JdbcRowSetImpl|ObjectDataProvider|TypeConfuseDelegate|BeanComparator|MethodClosure|C3P0|JndiRefForwardingDataSource)
+  condition: selection
+falsepositives:
+- A fault in a library that uses these classes
+level: high
+---
+title: Program Start in a Template or Expression Error
+id: cfb44dd4-9f66-5bb0-82ab-cb68e2bae98c
+status: experimental
+description: The application read a visitor's text as a template, and the text tries to start a program.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: (?i)(?:TemplateException|TemplateSyntaxError|UndefinedError|ParseErrorException|MethodInvocationException|SpelEvaluationException|SpelParseException|OgnlException|ELException|TemplateError).{0,500}(?:java\.lang\.Runtime|getRuntime|ProcessBuilder|freemarker\.template\.utility\.Execute|__globals__|__subclasses__|__import__|os\.popen|\{\{\s*7\s*\*\s*'?7)
+  condition: selection
+falsepositives:
+- A security test
+level: high
+---
+title: Application Failed to Start a Shell or Download Program
+id: a358a628-2801-5f6d-b5a6-206905acbf4b
+status: experimental
+description: A web application rarely needs these programs, and an attacker nearly always tries one first.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1059
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: '(?i)Cannot run program \"(?:/(?:usr/)?bin/)?(?:sh|bash|cmd(?:\.exe)?|powershell(?:\.exe)?|curl|wget|nc|ncat|whoami|id|certutil)\"|Command failed: .{0,80}(?:curl|wget)\s.{0,200}\|\s*(?:ba)?sh|spawn
+      (?:/bin/)?(?:nc|ncat|whoami|powershell(?:\.exe)?) ENOENT'
+  condition: selection
+falsepositives:
+- An application that starts scripts and has a wrong path
+level: medium
+---
+title: Outside File Asked For in an XML Document
+id: 8e539a5d-8fb9-56ab-9dde-67b2adcd3e1d
+status: experimental
+description: An XML document from a visitor asks the application to read a file or an address.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: '(?i)(?:SAXParseException|XMLSyntaxError|XmlException|DOMException|FileNotFoundException).{0,400}(?:<!ENTITY|SYSTEM\s+[\"''](?:file|https?|ftp|php|gopher):|External
+      Entity: Failed to read|/etc/passwd)'
+  condition: selection
+falsepositives:
+- A document type that is fetched from its publisher
+level: medium
+---
+title: PHP Error Inside Text That Ran as Program
+id: 4c9b9c39-e9a7-5199-addb-46b724e910a2
+status: experimental
+description: PHP ran program text that was not in a file, or a file in a folder for uploads. Web shells do this; some old plugins too.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505.003
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    _text|re: '(?i)PHP (?:Warning|Notice|Parse error|Fatal error|Deprecated).{0,400}(?:eval\(\)''d code|assert code|runtime-created function).{0,40}on line|PHP .{0,200}/(?:uploads?|images?|te?mp|cache)/[^
+      ]*\.php(?: |:)'
+  cache:
+    _text|re: (?i)/(?:smarty|twig|views|blade|templates_c)/
+  condition: selection and not cache
+falsepositives:
+- An old plugin that uses eval
+level: medium

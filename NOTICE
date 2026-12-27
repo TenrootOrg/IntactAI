@@ -65,8 +65,8 @@ modules/backend/config/sigma-azure and modules/backend/config/sigma-gcp)
   License: Apache-2.0
   Source:  https://github.com/splunk/security_content
 
-Microsoft Sentinel content (detections adapted in modules/backend/config/sigma-azure and
-modules/backend/config/sigma-gcp)
+Microsoft Sentinel content (detections adapted in modules/backend/config/sigma-azure,
+modules/backend/config/sigma-gcp and modules/backend/config/sigma-linux)
   Copyright (c) Microsoft Corporation
   License: MIT
   Source:  https://github.com/Azure/Azure-Sentinel
