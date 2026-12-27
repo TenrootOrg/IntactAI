@@ -2283,6 +2283,7 @@ def _script_addresses(script, depth=0) -> list:
 def _investigated(graph, run_id, mask, master_prompt, should_continue):
     """The helpers' notebook for this report (report_agents.py), or None: outside a real case, with no
     story to examine, or after a failure -- the report is then written from the detections, as before."""
+    from . import report_agents as _report_agents         # it imports this module
     sp = render._STORIES.get()
     if not sp or not str(run_id or "").startswith("case_"):
         return None
@@ -2360,6 +2361,7 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
     """
     import concurrent.futures as _cf
     from . import budget as _b
+    from . import report_agents as _report_agents         # it imports this module
 
     def _one(z):
         # FILL THE WINDOW. Splitting the case into phases turned one whole-case call
@@ -2849,6 +2851,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
     "stories" phase engine (the default) the report is the phase report below, its
     phases the stories."""
     _args = dict(locals())
+    from . import report_agents as _report_agents         # it imports this module
     if case_mode is not None and (render.stories_engine() or _story_report_on()):
         try:
             from . import story as _story
@@ -3226,7 +3229,9 @@ def generate_report(graph, *, window=None, min_severity="informational",
                      if _bad_h else "")
             if _nb:
                 _told = narrative + "\n".join((r.get("body") or "") for r in _phase_out.values())
-                _bad_v = _report_agents.unsupported(_told, _nb, _unmasked_payload, _revert_mask(payload_str, mask),
+                # Not what a model wrote itself: a phase's invented address is no evidence for the overview.
+                _own = {k: v for k, v in payload.items() if k not in ("phases", "further_episodes_review", "investigation")}
+                _bad_v = _report_agents.unsupported(_told, _nb, _unmasked_payload, _revert_mask(json.dumps(_own, default=str), mask),
                                                     json.dumps(render.distilled(graph, window=window, min_severity=min_severity), default=str))
                 if _bad_v:
                     gnote += ("\n\n> ⚠️ **Grounding note:** these addresses or counts were not found in the case evidence. "
@@ -4200,6 +4205,3 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
             "Try: \"attack path\", \"top 3 hosts\", \"top identities\", \"lateral movement\", "
             "\"timeline\", or a host/account/IP name.\n\nTop findings:")
     return head + "\n" + "\n".join(cite(f) for f in top)
-
-
-from . import report_agents as _report_agents  # noqa: E402 -- it imports this module: last

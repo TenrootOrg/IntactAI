@@ -291,7 +291,6 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
     if not todo and (kept := old.get(f"{who}:view:{whole}")):
         view, notes = kept["view"], notes + [{**n, "masked": llm_sim._mask_human(n["text"], mask) if mask else n["text"]} for n in kept["more"]]
     else:
-        more = []
         for last in (False, True):
             try:
                 view = ask(REVIEW_SYSTEM.format(n=0 if last else size["helpers"], tools=tool_list) + ("\nThere is no further round: give your view." if last else ""),
@@ -305,16 +304,16 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
             if not briefs:
                 break
             say("Report · investigation, second round", "info", f"{len(briefs)} open question(s)")
-            more = [n for n in round_of(briefs) if n]
-            notes += more
+            notes += [n for n in round_of(briefs) if n]
         view = {"view": checked(view.get("view"), seen, mask)[0], "open": [str(x)[:300] for x in view.get("open") or []][:8]
                 if isinstance(view.get("open"), list) else []}
         named()
         view = {"view": llm_sim._revert_mask(view["view"], mask), "open": [llm_sim._revert_mask(x, mask) for x in view["open"]]}
         # Under the notes a later report finds unchanged: the first round's own parts.
-        first = [n["text"] for n in notes if n not in more and not str(n["id"]).startswith("Q")]
+        ids = {u["id"] for u in parts}
+        first = [n["text"] for n in notes if n["id"] in ids]
         _save(case_id, {f"{who}:view:" + hashlib.sha1("|".join(sorted(first)).encode()).hexdigest()[:16]: {
-            "view": view, "more": [{k: n[k] for k in ("id", "text", "question", "values", "story")} for n in notes if n["text"] not in first]}})
+            "view": view, "more": [{k: n[k] for k in ("id", "text", "question", "values", "story")} for n in notes if n["id"] not in ids]}})
     links = named()
     say("Report · investigation finished", "success", f"{len(notes)} note(s), {len(links)} value(s) connect them")
     return {"notes": notes, "links": links, **view, "not_reached": late, "seen": seen}

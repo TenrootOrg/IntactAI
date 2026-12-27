@@ -1,0 +1,168 @@
+"""The investigation behind an AI report (services/fusion/report_agents.py). No real model, no real case.
+
+  - every part of every story gets a helper, also one the lead forgot; a long story goes in pieces
+    that say what they share with the others;
+  - a sentence with an address nothing showed is cut from a note, and named in the finished report;
+  - notes that name one address are linked, across pieces;
+  - a second report examines only the story that changed; a report never proposes a change;
+  - a failure of the model leaves the report as it was; a stopped run stops.
+"""
+import json
+import os
+import sys
+import threading
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion import agents, investigate, llm_sim, render, report_agents as R, schema, store  # noqa: E402
+
+CASE, EVIL = "case_t1", "203.0.113.9"
+
+
+def step(i, host, acct, what="Password guessing that worked"):
+    return {"finding_ids": [f"f{i}"], "start": f"2026-12-20T10:{i % 60:02d}:00Z", "hosts": [host], "title": what,
+            "accounts": [acct], "belief_word": "likely", "new": [EVIL]}
+
+
+def stories(*sizes):
+    out, i = [], 0
+    for n, size in enumerate(sizes, 1):
+        steps = [step(i + k, f"SRV{n}", f"user{n}") for k in range(size)]
+        i += size
+        out.append({"n": n, "id": f"story{n}-{size}", "strength": "likely", "start": steps[0]["start"], "steps": steps})
+    return {"stories": out}
+
+
+class Model:
+    """The lead plans (forgetting S2), each helper looks once and answers, the lead reviews."""
+    def __init__(self, second=False, note="FACT: {ip} signed in as the account. It read 5,120 files from 198.51.100.77."):
+        self.helpers, self.reviews, self.plans, self.second, self.note, self.lock = [], [], 0, second, note, threading.Lock()
+
+    def __call__(self, system, user, **k):
+        with self.lock:
+            if "`units` are the" in system:
+                self.plans += 1
+                return json.dumps({"units": {"S1": {"role": "identity", "goal": "Did the guess work?"}}, "helpers": []})
+            if "`notes` are what your helpers" in system:
+                self.reviews.append(json.loads(user))
+                if self.second and "no further round" not in system:
+                    return json.dumps({"helpers": [{"role": "network", "goal": "Where did the files go?", "tools": ["logs", "propose"]}]})
+                return json.dumps({"view": f"One attacker, {EVIL}. It also used 192.0.2.200.", "open": ["How the list of users leaked"]})
+            if "helper investigator" in system:
+                if "RESULT" not in user:
+                    self.helpers.append((system, user))
+                    return json.dumps({"tool": "search", "args": {"query": EVIL}})
+                return json.dumps({"final": {"found": self.note.format(ip=EVIL), "evidence": ["f0"], "unknown": ""}})
+        raise AssertionError(system[:200])
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.details, self.events = {"id": CASE}, []
+        lock = threading.Lock()
+
+        def change(cid, fn):
+            with lock:
+                fn(self.details)
+            return True
+        ws = mock.Mock(mutate_run_details=change)
+        for p in (mock.patch.object(store, "get_case", lambda *a, **k: self.details), mock.patch.object(store, "_ws", lambda: ws),
+                  mock.patch.object(llm_sim, "_case_event", lambda r, a, s, d="": self.events.append((a, d))),
+                  mock.patch.object(llm_sim, "_note_progress", lambda r: None), mock.patch.object(llm_sim, "_config_id", lambda c: "m1"),
+                  mock.patch.object(investigate, "_safe_tool", lambda c, t, a: {"rows": [{"src_ip": EVIL, "files": 5120}]}),
+                  mock.patch.object(agents, "sizing", lambda c=None: {"helpers": 3, "steps": 4, "result_chars": 3000, "native": False, "provider": ""})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def look(self, sp, model, **k):
+        with mock.patch.object(llm_sim, "_real_llm", model):
+            return R.investigate_case(CASE, schema.FusionGraph(case_id=CASE), sp, **k)
+
+
+class Investigation(Base):
+    def test_each_part_is_examined_and_an_invented_address_is_cut(self):
+        m = Model()
+        nb = self.look(stories(2, 12), m)                  # 5 steps a helper with this model: S1, S2.1, S2.2, S2.3
+        self.assertEqual(sorted(n["id"] for n in nb["notes"]), ["S1", "S2.1", "S2.2", "S2.3"])
+        self.assertTrue(any("Did the guess work?" in u for _s, u in m.helpers))
+        self.assertTrue(all("also_in_other_parts" in u and EVIL in u for _s, u in m.helpers))
+        for n in nb["notes"]:
+            self.assertIn(EVIL, n["text"])
+            self.assertNotIn("198.51.100.77", n["text"])
+        self.assertEqual(nb["links"][EVIL], ["S1", "S2.1", "S2.2", "S2.3"])
+        self.assertIn("One attacker", nb["view"])
+        self.assertNotIn("192.0.2.200", nb["view"])
+        self.assertEqual(nb["open"], ["How the list of users leaked"])
+        self.assertFalse([1 for s, _u in m.helpers if "  propose(" in s])
+
+    def test_the_second_report_examines_only_what_changed(self):
+        self.look(stories(2, 3), Model())
+        m = Model()
+        nb = self.look(stories(2, 3), m)
+        self.assertEqual((m.plans, len(m.helpers), len(m.reviews)), (0, 0, 0))
+        self.assertIn("One attacker", nb["view"])
+        nb = self.look(stories(2, 4), m)
+        self.assertEqual((m.plans, len(m.helpers), len(nb["notes"])), (1, 1, 2))
+
+    def test_one_more_round_and_its_answer_is_kept(self):
+        m = Model(second=True)
+        nb = self.look(stories(1), m)
+        self.assertEqual((len(m.helpers), len(nb["notes"]), len(m.reviews)), (2, 2, 2))
+        m2 = Model()
+        self.assertEqual(len(self.look(stories(1), m2)["notes"]), 2)
+        self.assertEqual(len(m2.helpers), 0)
+
+    def test_more_parts_than_the_model_can_take_are_named(self):
+        nb = self.look(stories(*[1] * 15), Model())
+        self.assertEqual((len(nb["notes"]), nb["not_reached"]), (12, ["S13", "S14", "S15"]))
+
+    def test_no_helper_answer_means_no_notebook_and_a_stop_stops(self):
+        def broken(system, user, **k):
+            if "helper investigator" in system:
+                raise RuntimeError("connection reset")
+            return "{}"
+        self.assertIsNone(self.look(stories(1), broken))
+        with self.assertRaises(llm_sim.GenerationStopped):
+            self.look(stories(1), Model(), should_continue=lambda: False)
+        self.assertIsNone(self.look({"stories": []}, Model()))
+
+    def test_what_the_finished_text_may_say(self):
+        nb = {"seen": {EVIL, "5120"}}
+        text = f"{EVIL} read 5,120 files and 7,777 files; 10.9.8.7 was seen at 10:30 in 2026."
+        self.assertEqual(R.unsupported(text, nb), ["10.9.8.7", "7,777 files"])
+        self.assertEqual(R.unsupported(text, nb, "10.9.8.7", '{"n": 7777}'), [])
+        self.assertIn("SRV2", R.uncovered_md(stories(1, 1), "SRV1 was attacked"))
+        self.assertEqual(R.uncovered_md(stories(1, 1), "SRV1 and user2"), "" )
+
+
+class Report(Base):
+    def test_the_report_is_written_from_the_notes(self):
+        from test_analyst_context_everywhere import _graph
+        sent = []
+
+        def model(system, user, **k):
+            if any(x in system for x in ("`units` are the", "`notes` are what your helpers", "helper investigator")):
+                return m(system, user, **k)
+            sent.append((system, user))
+            return "**Name:** Entry\n## Executive Summary\nThe attacker 10.99.88.77 came in. " + "x" * 60
+        for altitude in ("macro", "micro"):
+            m, sent[:] = Model(), []
+            with mock.patch.object(llm_sim, "_real_llm", model), mock.patch.object(llm_sim, "_use_real", lambda: True), \
+                    mock.patch.object(llm_sim, "_agentic_cfg", lambda: {}), render.with_stories(stories(1)):
+                md = llm_sim.generate_report(_graph(), prefer_llm=True, altitude_mode=altitude, run_id=CASE)
+            system, user = sent[-1]
+            self.assertIn(R.NOTES_RULE, system)
+            self.assertIn("One attacker", json.loads(user)["investigation"]["view"])
+            self.assertIn("`10.99.88.77`", md)
+            self.assertIn("Attack stories the text above does not describe", md)
+            self.assertIn("_Narrative by live LLM", md)
+
+
+if __name__ == "__main__":
+    unittest.main()
