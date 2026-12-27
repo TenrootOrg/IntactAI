@@ -93,6 +93,15 @@ def _tried(what, run):
         return None
 
 
+class Saved:
+    """The saved rows of a run that nobody has read: Rust opens the file itself. `load` reads them for Python."""
+    def __init__(self, path, load):
+        self.path, self.load, self.readable = path, load, True
+
+    def __bool__(self):                                    # False: what was mapped is no result to keep
+        return self.readable
+
+
 def map_velociraptor(rows, run_id, hostnames, collected_at, limit):
     """store._map_velociraptor of a run that is saved with one row on each line: (entities, relationships), else None."""
     path = getattr(rows, "path", None)

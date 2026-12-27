@@ -1637,11 +1637,28 @@ def _in_limit(rows, limit):
     return limit.rows(rows) if limit else rows
 
 
+def _saved_rows(fp, rid, det, log):
+    """For _cached_map: what reads the rows of a run."""
+    def load():
+        return _agentic_collected_data(rid, det, log=log, strict=True)
+    return (lambda: native.Saved(fp, load)) if native.on() and not det.get("collected_data") else load
+
+
+def _in_rust(run, rows):
+    """(run(rows) or None, the rows for Python). A file of an older layout is rewritten by its first reading."""
+    done = run(rows)
+    if done is None and isinstance(rows, native.Saved):
+        saved, rows = rows, rows.load()
+        saved.readable = bool(rows)
+        done = run(rows)
+    return done, rows
+
+
 def _map_velociraptor(rows, rid, det, limit, collected_at=None):
     """The entities of a run's Velociraptor rows. The source is Velociraptor, whether or not the agent
     analysed the collection after it: the coverage column would show one source as two."""
     hostnames = det.get("hostnames") or {}
-    done = native.map_velociraptor(rows, rid, hostnames, collected_at, limit)
+    done, rows = _in_rust(lambda rows: native.map_velociraptor(rows, rid, hostnames, collected_at, limit), rows)
     if done is None:
         done = map_agentic(_in_limit(rows, limit), run_id=rid, hostnames=hostnames, collected_at=collected_at)
         _relabel_source(*done, "agentic", "velociraptor")
@@ -1679,7 +1696,7 @@ def _velo_hunt_contribution(rid, det, log=None, collected_at=None, limit=None):
         det["hostnames"] = saved.get("hostnames") or det.get("hostnames") or {}
         if log:
             log(f"hunt {hunt_id or flow_id}: settled in Velociraptor and already saved in full — not re-read", "info")
-        return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map, limit)
+        return _cached_map(fp, det, _saved_rows(fp, rid, det, log), _map, limit)
     cd = {}
     _scratch = None
     try:
@@ -2131,7 +2148,7 @@ def _contribution_for_run_in_org(run, log=None, refetch=False, limit=None):
             if rows is None:
                 fp = "" if det.get("collected_data") else _raw_results_path(rid, det)
                 if fp:
-                    return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True), _map, limit)
+                    return _cached_map(fp, det, _saved_rows(fp, rid, det, log), _map, limit)
                 rows = _agentic_collected_data(rid, det, log=log, strict=True)
             return _map(rows)
         if atype in ("velociraptor_hunt", "velociraptor_offline_import",
@@ -2218,13 +2235,15 @@ def _contribution_for_run_in_org(run, log=None, refetch=False, limit=None):
             from .external_logs import HUNT_FORMAT
             if det.get("format") == HUNT_FORMAT:
                 # A hunt download's rows are a live hunt's rows: the same mapper, per host.
-                return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True),
+                return _cached_map(fp, det, _saved_rows(fp, rid, det, log),
                                    lambda rows: _map_velociraptor(rows, rid, det, limit), limit)
             from .mappers.external import map_external
             what = det.get("data_type") or "other", det.get("file_name") or rid
-            return _cached_map(fp, det, lambda: _agentic_collected_data(rid, det, log=log, strict=True),
-                               lambda rows: native.map_external(rows, rid, *what)
-                               or map_external(rows, run_id=rid, data_type=what[0], label=what[1]))
+
+            def _map_log(rows):
+                done, rows = _in_rust(lambda rows: native.map_external(rows, rid, *what), rows)
+                return done or map_external(rows, run_id=rid, data_type=what[0], label=what[1])
+            return _cached_map(fp, det, _saved_rows(fp, rid, det, log), _map_log, limit)
     except PayloadTooBig:
         # The fuse's own handler (_contributions) SKIPS it loudly: case Log error, a
         # PARTIAL graph. Caught here it read "mapped 1 of 1 run(s)" and 0 findings
