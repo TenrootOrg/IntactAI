@@ -248,6 +248,32 @@ def random_texts(n):
         yield RND.choice(("\n", "\n", "\r\n")).join(mutated(ln) if RND.random() < share else ln for ln in lines) + RND.choice(("", "\n"))
 
 
+def out_of(parts, n):
+    return "".join(RND.choice(parts) for _ in range(RND.randint(1, n)))
+
+
+def random_json(depth=0):
+    """Few names, so that one comes twice and "a.b" meets {"a": {"b": ..}}; written by hand, as json.dumps repeats none."""
+    k = RND.randint(0, 9 if depth < 9 else 5)
+    if k > 6 or not depth:
+        return "{" + ", ".join(f'"{RND.choice(["a", "b", "a.b", "", "c", "result", "_source", "x" + chr(92) + "n", "d", "e", "f"])}": {random_json(depth + 1)}' for _ in range(RND.choice((0, 1, 2, 4)))) + "}"
+    if k == 6:
+        return "[" + ",".join(random_json(depth + 1) for _ in range(RND.randint(0, 3))) + "]"
+    return RND.choice(("1", "-1.50", "null", "true", '""', '"v"', '"a' + chr(92) + '"b"', '"é"', "1e400", "12345678901234567890", '"0123456789abcdef"', "NaN"))
+
+
+def tight_lines():
+    """Lines made of the few characters on which each reader decides."""
+    for _ in range(2500):
+        yield 'a=1 b=2 c=3 ' + out_of(["=", '"', "'", " ", "k", ".", "-", "_", "é", "x" * 61, "\u00a0"], 12)
+        yield "CEF:0|a|b|c|d|e|f|" + out_of(["=", "\\", " ", "k", "v w", "|", "é", "  ", "k1=", ","], 14)
+        yield 'a:"1" b:"2" c:"3" d:"4" ' + out_of([":", '"', "\\", " ", "k", ':"', "é", "y" * 62], 12)
+        yield "a: 1, b: 2, c: 3, d: 4" + out_of([":", ": ", ",", " ", "K", "z" * 41, "(", "é", "x: "], 12)
+        yield out_of(["::1 ", "h:80 ", "1.2.3.4 ", "- ", "- ", "bob "], 4) + "[" + out_of(["t", " ", "[", "]"], 4) + '] "' + out_of(["GET", " ", "/p?a", "-", "HTTP/1", "?", "G"], 6) + '" ' + \
+            out_of(["200", " ", "5", "-", "20"], 4) + out_of([' "r"', ' "a b"', '"', " ", ' "-"'], 4)
+        yield '1.2.3.4 - - [30/Nov/2026:06:39:00 +0000] "GET ' + out_of(["/a", "?", " ", "HTTP/1.1", '"'], 5) + '" 200 ' + out_of(["5", "-", " ", ' "r"', "x"], 5)
+
+
 def real():
     for p in sorted(glob.glob(os.path.join(os.environ.get("FUSION_RS_TEXTS") or "/nowhere", "*"))):
         yield os.path.basename(p)[:12], X.read_text(p)
@@ -267,16 +293,25 @@ class Parse(unittest.TestCase):
         self.assertFalse(bad, "\n".join(bad[:6]))
 
     def test_read_random(self):
-        self.compare("read", random_texts(int(os.environ.get("FUSION_RS_RANDOM", 6000))))
+        n = int(os.environ.get("FUSION_RS_RANDOM", 6000))
+        self.compare("read", random_texts(n))
+        self.compare("read", tight_lines())
+        self.compare("read", (RND.choice(("%s", "[%s]", "%s\n%s", '{"n":1}\n%s')).replace("%s", "{0}").replace("{0}", random_json(), 1).replace("{0}", random_json())
+                              if RND.random() < .7 else "[" + ",".join(random_json() for _ in range(4)) + "]" for _ in range(n)))
 
     def test_thor_random(self):
         ls = LINES["thor"]
         self.compare("thor_rows", ["\n".join(mutated(RND.choice(ls)) for _ in range(RND.randint(1, 12))) for _ in range(1500)])
+        self.compare("thor_rows", ["\n".join(["Nov 30 10:07:31 h THOR: Alert: MODULE: a MESSAGE: b SCORE: 7"] + [
+            RND.choice(("Nov 30 10:07:31 h/1 THOR: ", "Nov  3 10:07:31 h THOR: ", "Nov 3 10:07:31  h THOR: ")) + RND.choice(("Alert: ", "warning: ", "WARNING:", "Info: ", "é: "))
+            + out_of(["A", "B_1", ": ", " ", ":", "SCORE: 9", " FILE: x", "é", "CREATED: Mon Nov 16 09:11:00.247 2026 ", "1"], 14) for _ in range(6)]) for _ in range(1500)])
 
     def test_indicators_random(self):
         pool = [ln for ls in LINES.values() for ln in ls]
         lines = [mutated(RND.choice(LINES["text"] if RND.random() < .6 else pool)) for _ in range(6000)]
         self.compare("indicators", lines[:3000])
+        self.compare("indicators", [out_of(["a", "bc", "Z9", "-", ".", "_", "/", "\\", "@", ":", " ", "$", "%", "x" * 40, "com", "1.2.3.4", "é"], 14) for _ in range(20000)])
+        self.compare("indicator_rows", [["Dec  7 10:00:01 " + out_of(["a", "1.2", ".3.4", " ", "sshd", "[1]", ":", ": ", "<x> ", "%A-1", "- ", "7 ", "z "], 10) for _ in range(8000)]])
         self.compare("indicator_rows", [lines, [], ["", " ", "x"], ["y" * 5000]])
         said = []
         want = X._free_text(lines, None, lambda t, level: said.append((t, level)), "f.log")
@@ -285,6 +320,12 @@ class Parse(unittest.TestCase):
         self.assertIsNone(rs._free_text([], ""))
 
     def test_small_parts(self):
+        for _ in range(5000):
+            part = lambda ks: {RND.choice(ks): RND.choice(("", None, 0, True, "v", ["a", 1, None, 1.5], {"x": 1})) for _ in range(RND.randint(0, 2))}
+            ls = [{**{RND.choice(("name", "Name", "key", "displayName", "Key", "z")): RND.choice(("a", "b", "", 1, "c", "d", "e"))},
+                   **part(RND.choice((("value", "Value", "multiValue", "boolValue"), ("NewValue", "newValue", "OldValue", "oldValue"))))} if RND.random() < .97 else "x"
+                  for _ in range(RND.choice((0, 1, 1, 2)))]
+            same(repr(ls), rs._name_value_pairs(ls), X._name_value_pairs(ls))
         for name, cands in X._CANDS.items():
             same(f"known {name}", rs._known(name), any(f == "ts" for f, _ in cands))
         names = [mutated(n) for n in ("source.ip", "TimeGenerated [UTC]", "container.host_name", "ruleInfo.name", "agent.details.name", "x.type", "proxy.time", "a (b)", "event.start") for _ in range(300)]

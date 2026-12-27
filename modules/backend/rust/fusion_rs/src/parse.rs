@@ -5,7 +5,7 @@ use crate::lazy_re;
 use crate::pyre::I;
 use crate::ts;
 use crate::value::{head, is_space, split_lines, strip, Row, Str, Val};
-use flatten::Flattener;
+use flatten::{Cells, Flattener};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use unicode_general_category::{get_general_category, GeneralCategory as G};
@@ -130,12 +130,12 @@ fn list_rows(s: &str, at: usize) -> Option<(Vec<Row>, usize)> {
                     i = end;
                 }
                 None => {
-                    let (v, end) = raw_decode(s, i, &mut f.names).ok()?;
+                    let (v, end) = raw_decode(s, i, &mut f.cells.names).ok()?;
                     if let Val::Dict(d) = v {
                         if d.has("_source") {
                             return None;
                         }
-                        out.push(flat(splunk(&d), &mut f.names));
+                        out.push(flat(splunk(&d), &mut f.cells.names));
                     }
                     i = end;
                 }
@@ -325,6 +325,36 @@ impl Flat<'_> {
 }
 
 /// A list of scalars joined; a list of objects as the first 8000 characters of its JSON.
+/// `_name_value_pairs`: a list of names with their values, or of changes, as one row. None: it is another list.
+pub fn name_value_pairs(items: &[Val]) -> Option<Row> {
+    const NAME: [&str; 8] = ["Name", "name", "displayName", "DisplayName", "name", "key", "Name", "Key"];
+    const SIDES: [[&str; 2]; 2] = [["NewValue", "newValue"], ["OldValue", "oldValue"]];
+    const VALUE: [&str; 6] = ["value", "Value", "multiValue", "boolValue", "intValue", "multiIntValue"];
+    let mut out = Row::new();
+    for it in items {
+        let Val::Dict(it) = it else { return None };
+        let n = NAME.iter().find_map(|k| it.get(k))?.as_str().filter(|n| !n.is_empty())?;
+        if it.len() > 3 {
+            return None;
+        }
+        if SIDES.iter().flatten().any(|k| it.has(k)) {
+            for side in SIDES {
+                if let Some(v) = side.iter().find_map(|k| it.get(k)).filter(|v| !v.blank()) {
+                    out.set(format!("{n}.{}", side[0]), v.clone());
+                }
+            }
+            continue;
+        }
+        let mut vals = VALUE.iter().filter_map(|k| it.get(k));
+        let (Some(v), None) = (vals.next(), vals.next()) else { return None };
+        out.set(n, match v {
+            Val::List(l) => l.iter().map(Val::to_text).collect::<Vec<_>>().join(", ").into(),
+            v => v.clone(),
+        });
+    }
+    Some(out)
+}
+
 fn list_text(l: &[Val]) -> Val {
     let mut t = String::new();
     if l.iter().any(|x| matches!(x, Val::Dict(_) | Val::List(_))) {
@@ -398,7 +428,7 @@ type Read = (String, Vec<Row>, Vec<String>);
 
 /// One line: a row, nothing, or what raises in Python.
 type Line = Result<Option<Row>, ()>;
-type Reader = fn(&str, &mut Names) -> Line;
+type Reader = fn(&str, &mut Cells) -> Line;
 
 fn json_obj(ln: &str, f: &mut Flattener) -> Line {
     let t = strip(ln);
@@ -409,7 +439,7 @@ fn json_obj(ln: &str, f: &mut Flattener) -> Line {
             }
         }
     }
-    Ok(json_line(t, &mut f.names).map(|d| flat(splunk(&d), &mut f.names)))
+    Ok(json_line(t, &mut f.cells.names).map(|d| flat(splunk(&d), &mut f.cells.names)))
 }
 
 /// Every line through one reader; a line that gives no row is a leftover.
@@ -497,8 +527,8 @@ pub fn read(text: &str, names: &mut Names) -> Read {
     }
     let share = |yes: fn(Line) -> bool| {
         let n: usize = sample.par_chunks(chunk(sample.len())).map(|p| {
-            let mut names = Names::default();
-            p.iter().filter(|l| yes(lines::kv_row(l, &mut names))).count()
+            let mut cells = Cells::default();
+            p.iter().filter(|l| yes(lines::kv_row(l, &mut cells))).count()
         }).sum();
         n as f64 / sample.len() as f64
     };
