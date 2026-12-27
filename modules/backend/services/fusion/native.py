@@ -64,7 +64,7 @@ _PYTHON_ONLY = re.compile(
     r"\bActionType\b|event_simpleName|(?i:src\.?process|srcproc|tgt\.?process|tgtproc|tgtfilepath|registrykeypath)|endpoint\.event\.|ingress\.event\."
     r"|agent_os_type|actor_process_|eventSubId|winEventId|DetectionSummaryEvent|parent_details|maliciousProcessArguments|process_cmdline"
     r"|parent_process|meta_hostname|ProcessCommandLine|processCommandLine|sourceProcessInfo|_eventType|process\.args\b"
-    r"|process\.executable|\"executable\"|command_line|MSWinEventLog|\bEventCode\b|\bInstanceId\b|\blog_name\b(?!\W+projects/)|\bProviderName\b|providerName|PayloadData1"
+    r"|process\.executable|\"executable\"|command_line|MSWinEventLog|\bEventCode\b|\bInstanceId\b(?!\x22\s*:\s*[\x22{\[])|\blog_name\b(?!\W+projects/)|\bProviderName\b|providerName|PayloadData1"
     r"|\bprocess_name\b|\b_raw\b|#attributes|\bWindowsEvent\b|(?<![</])\bEventData\b|/Date\(\d|,(?:Microsoft-Windows-[\w-]+|Service Control Manager),\d+,")
 
 

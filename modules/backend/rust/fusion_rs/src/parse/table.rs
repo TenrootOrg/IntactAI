@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 // -- names and values ---------------------------------------------------------------------
 
 // external_logs._NAMES, normalized: only "is it known" and "is it a time" are asked here.
-const TIME_NAMES: &str = "timestamp ts eventtime timegenerated time createdtime createddatetime creationtime alertcreationtime \
+const TIME_NAMES: &str = "requestreceivedtimestamp timestamp ts eventtime timegenerated time createdtime createddatetime creationtime alertcreationtime \
     createdtimestamp createdat createtime detectiontimestamp detecttime detectiontime alerttime activitydatetime published recordedat \
     eventtimestamp metadataeventtimestamp messagetime edgestarttimestamp eventgeneratedtime alarmdate receivetime received messagetime \
     systemtime timecreated utctime datetime date eventcreated receipttime rt devicereceipttime devicetimestamp start starttime firstseen logtime \
