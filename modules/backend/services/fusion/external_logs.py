@@ -2845,6 +2845,41 @@ class _Machines:
         return self.registry.get(root) if mixed else max(of.values())[1]
 
 
+_inside: dict = {}                                          # run -> {name: a file of its archive}, while it is read
+INSIDE_KEPT = 1000                                          # files listed per archive; the run has the count
+
+
+def inside(run_id, details) -> dict:
+    """The files of an archive, for the page: each one's state, rows and alerts."""
+    files = list(_inside.get(run_id, {}).values())
+    if not files:
+        return {"files": details.get("files") or [], "total": details.get("inside") or 0}
+    return {"files": _listed(files), "total": len(files)}
+
+
+def inside_now(run_id) -> dict:
+    """While an archive is read: how many of its files are finished."""
+    files = list(_inside.get(run_id, {}).values())
+    return {"inside_total": len(files), "inside_read": sum(f["state"] in ("read", "not read") for f in files)} if files else {}
+
+
+def _listed(files) -> list:
+    """Too many to list: the ones with something to say first."""
+    return files if len(files) <= INSIDE_KEPT else sorted(
+        files, key=lambda f: not (f["state"] == "reading" or f.get("alerts") or f.get("why")))[:INSIDE_KEPT]
+
+
+def _expected(path) -> dict:
+    """The files a zip lists, before they are read. A tar has no list: its files show as they come."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = [i.filename.replace("\\", "/") for i in z.infolist() if not i.is_dir() and i.file_size]
+    except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError):
+        return {}
+    return {n: {"file": n, "state": "waiting"} for n in names}
+
+
 def _batches(case_id, run_id, path, name, work, log):
     """(rows, summary) of a file, a batch at a time: a log's pieces, or what file_readers
     finds in it."""
@@ -2856,13 +2891,23 @@ def _batches(case_id, run_id, path, name, work, log):
 def _file_batches(case_id, run_id, path, name, work, log, helper):
     from services.workflow_service import is_cancelled
     from . import file_readers as fr
+    from .storage_check import text_of
     machines, inside, not_read, kinds = _Machines(), 0, [], {}
-    first = True
+    first, files = True, {}
+    _inside[run_id] = files
     for part in fr.parts(path, name or "file", work, helper=helper, stopped=lambda: is_cancelled(run_id),
                          room=lambda n: _room(run_id, n)):
         alone = part.depth == 0
         inside += not alone
         kinds[part.kind] = kinds.get(part.kind, 0) + 1
+        file = {"file": part.name, "type": part.kind, "state": "reading"}
+        if not alone:
+            if not files:
+                files.update(_expected(path))
+            up = part.name
+            while up := up.rpartition("/")[0]:             # an archive in the archive: its own files take its place
+                files.pop(up, None)
+            files[part.name] = file
         root = fr.root_of(part.name)
         if part.kind == "Windows registry file" and not machines.name(root):
             machines.registry[root] = fr.computer_name(part.path, part.name)
@@ -2905,21 +2950,24 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
                 for key, chunk in part.batches():
                     out, s = read((part.kind, chunk), key)
                     rows, alerts = rows + s["rows"], alerts + s["alerts"]
+                    file.update(rows=rows, alerts=alerts)
                     yield out, s
                     if is_cancelled(run_id):
                         raise ValueError("stopped")
             elif part.kind in ("log", "text"):
+                text_size = text_of(part.path)
+                of = -(-text_size // PIECE_CHARS)
+                if of > 1:
+                    log(f"{part.name}: {text_size / 1e6:,.0f} MB of text. Intact reads it in about {of:,} parts", "info")
                 for text in (pieces if part.kind == "log" else fr.readable)(part.path):
                     no += 1
-                    if no == 2:
-                        log(f"a large file: it is read in pieces of {PIECE_CHARS // (1 << 20)} million characters. "
-                            f"The detection rules read every row", "info")
                     # The model reads the start of a file only: one description, not one per piece.
                     out, s = read(text, use_model=alone and no == 1 and fr.for_model(part.name, text))
                     rows, alerts = rows + s["rows"], alerts + s["alerts"]
+                    file.update(rows=rows, alerts=alerts)
                     yield out, s
-                    if no > 1:
-                        log(f"piece {no}: {rows:,} row(s) read so far, {alerts:,} alert(s)", "info")
+                    if of > 1:
+                        log(f"{part.name.rpartition('/')[2]}: part {no:,} of about {max(no, of):,}, {rows:,} row(s), {alerts:,} alert(s)", "info")
             if part.sets is not None and alone and not rows:
                 raise fr.Damaged("no records were found in it")
         except Exception as e:                             # noqa: BLE001 -- one file, not the whole archive
@@ -2935,6 +2983,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
                     rows += s["rows"]
                     yield out, s
                 part.quiet = quiet
+        file.update(rows=rows, alerts=alerts, state="not read" if why and not rows else "read", **({"why": why} if why else {}))
         if why:
             not_read.append({"file": part.name, "why": why})
         if ids or why:
@@ -2953,7 +3002,8 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
         raise ValueError("there are no files in it")
     if inside or not_read:
         yield [], {"rows": 0, "alerts": 0, "inside": inside, "kinds": kinds, "not_read_count": len(not_read),
-                   "not_read": not_read[:_NOT_READ_SHOWN]}
+                   "not_read": not_read[:_NOT_READ_SHOWN],
+                   "files": _listed([f for f in files.values() if f["state"] != "waiting"])}
 
 
 def _room(run_id, need=0):
@@ -2968,7 +3018,7 @@ def _room(run_id, need=0):
 
 def _add_summary(total, s):
     """A later piece's numbers into the file's summary."""
-    total.update({k: s[k] for k in ("inside", "kinds", "not_read", "not_read_count") if k in s})
+    total.update({k: s[k] for k in ("inside", "kinds", "not_read", "not_read_count", "files") if k in s})
     for k in ("rows", "alerts", "row_errors", "behaviour", "leftover_lines"):
         if s.get(k):
             total[k] = total.get(k, 0) + s[k]
@@ -3227,6 +3277,7 @@ def start(case_id, item, data_type) -> str:
         try:
             update_run_status(rid, "running", progress=5)
             with _READERS:
+                log("Intact starts to read the file")
                 s = ingest(case_id, rid, path, data_type, log, _path_name(item))
             update_run_status(rid, "completed", progress=100, details=s)
             log(f"done — {s['facts']:,} fact(s) from {s['lines']:,} line(s); chat and the report read them "
@@ -3240,6 +3291,7 @@ def start(case_id, item, data_type) -> str:
             update_run_status(rid, "failed", error=str(e))
         finally:
             storage_check.reading(rid)
+            _inside.pop(rid, None)
             unregister_cancel(rid)
     threading.Thread(target=work, daemon=True, name=f"extlog-{rid}").start()
     return rid

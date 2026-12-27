@@ -377,6 +377,17 @@ def append_workflow_log(run_id: str, message, level: str = "info", force: bool =
     return False
 
 
+def get_last_log_lines(run_ids, after: str = "", limit: int = 1000) -> List[Dict[str, Any]]:
+    """The newest `limit` log lines of several runs together, oldest first, only those
+    written after the time `after`. json_each: a case can have more runs than SQLite
+    takes parameters."""
+    rows = get_connection().execute(
+        "SELECT run_id, ts, level, msg FROM workflow_logs WHERE run_id IN (SELECT value FROM json_each(?)) "
+        "AND substr(ts, 1, 19) > ? ORDER BY id DESC LIMIT ?",
+        (json.dumps(list(run_ids)), after[:19], int(limit))).fetchall()[::-1]
+    return [{"run_id": r[0], "ts": r[1], "level": r[2], "msg": r[3]} for r in rows]
+
+
 def get_workflow_logs(run_id: str, since: Optional[int] = None,
                       limit: Optional[int] = None) -> Dict[str, Any]:
     """A run's log lines, for a viewer that polls.

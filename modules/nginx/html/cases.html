@@ -1615,17 +1615,64 @@ function _evLog(x){
   if(!x.data_type) return '';
   const L=x.log||{}, dt=L.data_type||x.data_type, t=dt==='auto'?'type detection in progress…':(EV_LOGTYPES.find(([k])=>k===dt)||[,'Logs'])[1];
   const busy=L.status==='running'||L.status==='pending', notes=dt===EV_NOTES, velo=dt===EV_VELO;
-  const st=busy?`<span style="color:var(--muted)">${notes?'Intact condenses the notes…':velo?'import into Velociraptor in progress…':'Intact reads the file…'}</span>`
+  const st=busy?`<span style="color:var(--muted)">${notes?'Intact condenses the notes…':velo?'import into Velociraptor in progress…':L.inside_total?`Intact reads file ${Math.min(L.inside_read+1,L.inside_total).toLocaleString()} of ${(+L.inside_total).toLocaleString()}…`:'Intact reads the file…'}</span>`
     :L.status==='failed'?`<span style="color:var(--crit)">${velo?'import failed':'Intact could not read the file'}: ${esc(L.error||'')}</span>`
     :L.status==='completed'&&velo?`${(+L.rows||0).toLocaleString()} row(s) from ${(+L.artifact_count||0).toLocaleString()} artifact(s) · imported into Velociraptor and fused`
     :L.status==='completed'&&notes?`${L.facts?`<b>${(+L.facts).toLocaleString()} fact(s)</b> from `:''}${(+L.lines||0).toLocaleString()} line(s)${L.facts?` · <span class="elink" onclick="dtFacts('${esc(x.id)}')">${window._dtOpen===x.id?'hide':'show'} facts</span>`:" · no model configured: kept as searchable text"}`
-    :L.status==='completed'?`${(+L.rows||0).toLocaleString()} row(s)${L.alerts?` · <b>${(+L.alerts).toLocaleString()} alert(s)</b>`:''} · ${esc(EV_VIA[L.via]||L.via||'')}${L.first_ts?` · ${esc(String(L.first_ts).slice(0,16))} → ${esc(String(L.last_ts||'').slice(0,16))}`:''}${L.leftover_lines?` · <span title="Lines that do not fit the file's structure. The model read them, or Intact kept them as text">${(+L.leftover_lines).toLocaleString()} other line(s) kept</span>`:''}${L.row_errors?` · <span style="color:var(--warn,#d29922)" title="The reader could not read some values in these rows. Intact kept the rows as text with their indicators">${(+L.row_errors).toLocaleString()} unreadable row(s) kept as text</span>`:''}${L.inside?` · ${(+L.inside).toLocaleString()} file(s) inside`:''}${L.description&&L.description.text?` · <span class="elink" onclick="dtDesc('${esc(x.id)}')">${window._ddOpen===x.id?'hide':'show'} model description</span>${L.description.truncated?` <span style="color:var(--warn,#d29922)" title="The file is larger than the model's context window">(read ${(+L.description.lines_described||0).toLocaleString()} of ${(+L.description.lines_total||0).toLocaleString()} lines)</span>`:''}`:''}`
+    :L.status==='completed'?`${(+L.rows||0).toLocaleString()} row(s)${L.alerts?` · <b>${(+L.alerts).toLocaleString()} alert(s)</b>`:''} · ${esc(EV_VIA[L.via]||L.via||'')}${L.first_ts?` · ${esc(String(L.first_ts).slice(0,16))} → ${esc(String(L.last_ts||'').slice(0,16))}`:''}${L.leftover_lines?` · <span title="Lines that do not fit the file's structure. The model read them, or Intact kept them as text">${(+L.leftover_lines).toLocaleString()} other line(s) kept</span>`:''}${L.row_errors?` · <span style="color:var(--warn,#d29922)" title="The reader could not read some values in these rows. Intact kept the rows as text with their indicators">${(+L.row_errors).toLocaleString()} unreadable row(s) kept as text</span>`:''}${L.description&&L.description.text?` · <span class="elink" onclick="dtDesc('${esc(x.id)}')">${window._ddOpen===x.id?'hide':'show'} model description</span>${L.description.truncated?` <span style="color:var(--warn,#d29922)" title="The file is larger than the model's context window">(read ${(+L.description.lines_described||0).toLocaleString()} of ${(+L.description.lines_total||0).toLocaleString()} lines)</span>`:''}`:''}`
     :'<span style="color:var(--muted)">not parsed</span>';
   return `<div style="font-size:12px;margin:3px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
     <span style="border:1px solid var(--bd);border-radius:10px;padding:0 7px;font-size:11px" title="${notes?"What the customer said. Intact condenses it into facts for chat and the report. It is never a detection":"Log data. Intact parses it into the case and fuses it like a collection"}">${notes?'Incident notes':velo?'Velociraptor offline collection':'Log data · '+esc(t)}</span><span>${st}</span>
     <label style="margin-left:auto;font-size:12px" title="${notes?'Selected: chat and the report read its facts. Not selected: Intact keeps it, but does not use it.':'Selected: the next Refusion fuses it and chat can search it. Not selected: Intact keeps it, but does not use it.'}"><input type="checkbox" style="width:auto" ${x.ai?'checked':''} onchange="evUseInAnalysis('${esc(x.id)}',this.checked)"/> Use in analysis</label></div>
     ${notes&&window._dtOpen===x.id?`<div id="dt-facts-${esc(x.id)}" style="font-size:12px;margin:4px 0 2px">${window._dtFacts&&window._dtFacts.id===x.id?_dtFactsHtml(window._dtFacts.facts):'<span style="color:var(--muted)">Intact gets the facts…</span>'}</div>`:''}
-    ${!notes&&window._ddOpen===x.id&&L.description&&L.description.text?`<div style="font-size:12px;margin:4px 0 2px;white-space:pre-wrap;border-left:2px solid var(--bd);padding-left:8px" title="The model wrote this from the file. Chat and the report read it">${esc(L.description.text)}</div>`:''}${_evNotRead(L)}`;
+    ${!notes&&window._ddOpen===x.id&&L.description&&L.description.text?`<div style="font-size:12px;margin:4px 0 2px;white-space:pre-wrap;border-left:2px solid var(--bd);padding-left:8px" title="The model wrote this from the file. Chat and the report read it">${esc(L.description.text)}</div>`:''}${_evInside(x)}${_evNotRead(L)}`;
+}
+// An archive or a folder is one line; its files open under it. What is open stays open
+// when the list is drawn again (every 4 s while Intact reads).
+const _dtOpened=new Set(), _dtInside={};
+function _dtFold(key, label, click){
+  const on=_dtOpened.has(key);
+  return `<button type="button" class="ghost" style="padding:1px 8px;font-size:12px" aria-expanded="${on}" onclick="${click}">${on?'▾':'▸'} ${label}</button>`;
+}
+function _evInside(x){
+  const L=x.log||{}, n=+L.inside_total||+L.inside||0, got=_dtInside[x.id];
+  if(!n) return '';
+  return `<div style="margin:3px 0">${_dtFold(x.id, `${n.toLocaleString()} file(s) inside`, `dtInside('${esc(x.id)}')`)}${!_dtOpened.has(x.id)?''
+    :!got?'<div class="cfghint">Intact gets the list of files…</div>'
+    :got.error?`<div class="cfghint">Intact cannot get the list of files: ${esc(got.error)}. Close the list, then open it again.</div>`
+    :!got.files.length?'<div class="cfghint">Intact did not keep a list of the files for this upload. To see the list, add the file again.</div>'
+    :`<div style="margin:4px 0 4px 12px;border-left:2px solid var(--bd);padding-left:10px;font-size:12px">${got.files.map(_dtInsideRow).join('')}${
+      got.total>got.files.length?`<div class="cfghint">The list shows ${got.files.length.toLocaleString()} of ${(+got.total).toLocaleString()} files.</div>`:''}</div>`}</div>`;
+}
+function _dtInsideRow(f){
+  const mute=t=>`<span style="color:var(--muted)">${t}</span>`, num=`${(+f.rows||0).toLocaleString()} row(s)${f.alerts?` · <b>${(+f.alerts).toLocaleString()} alert(s)</b>`:''}`;
+  return `<div style="display:flex;gap:12px;padding:2px 0"><span style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(f.file)}</span><span style="flex:1;overflow-wrap:anywhere">${
+    f.state==='waiting'?mute('not read yet'):f.state==='reading'?mute('Intact reads the file… ')+(f.rows?num:'')
+    :(f.state==='not read'?'':num+(f.why?' · ':''))+(f.why?`<span style="color:var(--warn,#d29922)">${f.state==='not read'?'not read: ':''}${esc(f.why)}</span>`:'')}</span></div>`;
+}
+function dtInside(id){
+  if(_dtOpened.delete(id)){ delete _dtInside[id]; _evRerender(); return; }
+  _dtOpened.add(id); _evRerender(); _dtInsideGet(id).then(_evRerender);
+}
+function _dtInsideGet(id){
+  return api('/api/cases/'+encodeURIComponent(curInfo.case_id)+'/files/'+encodeURIComponent(id)+'/inside')
+    .then(d=>{ _dtInside[id]=d.error||!Array.isArray(d.files)?{error:d.error||'the server did not answer'}:d; }, e=>{ if(!_dtInside[id]) _dtInside[id]={error:e.message}; });
+}
+function dtFolderOpen(key){ if(!_dtOpened.delete(key)) _dtOpened.add(key); _evRerender(); }
+// A file added from a folder has its path as its name (the rule of external_logs._path_name).
+function _dtFolderOf(x){ const n=x.name, f=x.file_name||''; return n.includes('/')&&f&&n.endsWith(f.slice(-40))?n.split('/')[0]:''; }
+function _dtLogs(logs){
+  const dirs=new Map(), out=[];
+  logs.forEach(x=>{ const d=_dtFolderOf(x); if(!d){ out.push(x); return; } if(!dirs.has(d)){ dirs.set(d,[]); out.push(d); } dirs.get(d).push(x); });
+  return out.map(x=>typeof x==='string'?_dtFolderHtml(x,dirs.get(x)):_evItem(x)).join('');
+}
+function _dtFolderHtml(name, L){
+  const n=s=>L.filter(x=>s.includes((x.log||{}).status)).length, sum=k=>L.reduce((a,x)=>a+(+(x.log||{})[k]||0),0), busy=n(['running','pending']), bad=n(['failed']);
+  const key='dir:'+name;
+  return `<div style="border:1px solid var(--bd);border-radius:8px;padding:8px 10px;margin:6px 0"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12px">
+    ${_dtFold(key, `<b style="font-size:13px">${esc(name)}</b>`, `dtFolderOpen(decodeURIComponent('${encodeURIComponent(key).replace(/'/g,'%27')}'))`)}
+    <span>folder · ${L.length.toLocaleString()} file(s)${busy?` · <span style="color:var(--muted)">Intact reads the files: ${n(['completed']).toLocaleString()} read</span>`:''}${bad?` · <span style="color:var(--crit)">${bad.toLocaleString()} not read</span>`:''} · ${sum('rows').toLocaleString()} row(s)${sum('alerts')?` · <b>${sum('alerts').toLocaleString()} alert(s)</b>`:''}</span></div>
+    ${_dtOpened.has(key)?L.map(_evItem).join(''):''}</div>`;
 }
 // The files in an archive that no reader could open, by reason.
 function _evNotRead(L){
@@ -1646,10 +1693,12 @@ function _evFollow(ms){
   const busy=_evList().some(x=>x.data_type&&x.log&&(x.log.status==='running'||x.log.status==='pending'));
   if(!busy||!curInfo) return;
   const cid=curInfo.case_id;
-  window._evFollowT=setTimeout(()=>api('/api/cases/'+cid).then(info=>{
+  window._evFollowT=setTimeout(()=>api('/api/cases/'+cid).then(async info=>{
     if(!curInfo||curInfo.case_id!==cid) return;
     if(!Array.isArray(info&&info.case_files)){ if(info&&info.error) _evFollow(15000); return; }
     curInfo.case_files=info.case_files;
+    if(tab==='data') await Promise.all(_evList().filter(x=>_dtOpened.has(x.id)).map(x=>_dtInsideGet(x.id)));
+    if(!curInfo||curInfo.case_id!==cid) return;
     if(tab==='evidence' && !window._evAdd && !window._evEdit) renderEvidence(curInfo);
     else if(tab==='data' && !window._dtAdd && !window._evEdit) renderData(curInfo); else _evFollow();
   }).catch(()=>{ if(curInfo&&curInfo.case_id===cid) _evFollow(15000); }),ms||4000);
@@ -1670,7 +1719,7 @@ function _evItem(x){
     ${_evLog(x)}
     <div style="font-size:11px;color:var(--muted)">${x.stored===false
       ?`${esc(x.file_name||x.name)} · ${_evSize(x.size)} · uploaded directly into Velociraptor; Intact keeps no copy here`
-      :`<a href="/api/cases/${esc(curInfo.case_id)}/files/${esc(x.id)}">${esc(x.file_name||x.name)}</a> · ${x.kind==='image'?'picture':x.kind==='text'?'text':'file'} · ${_evSize(x.size)} · <span title="SHA-256 ${esc(x.sha256||'')}">SHA-256 ${esc(String(x.sha256||'').slice(0,16))}…</span>`}${x.added_by?` · added ${whoAt(x.added_by, x.added_at, 'Added')}`:''}${x.edited_by?` · edited ${whoAt(x.edited_by, x.edited_at, 'Edited')}`:''}</div>
+      :`<a class="elink" href="/api/cases/${esc(curInfo.case_id)}/files/${esc(x.id)}">${esc(x.file_name||x.name)}</a> · ${x.kind==='image'?'picture':x.kind==='text'?'text':'file'} · ${_evSize(x.size)} · <span title="SHA-256 ${esc(x.sha256||'')}">SHA-256 ${esc(String(x.sha256||'').slice(0,16))}…</span>`}${x.added_by?` · added ${whoAt(x.added_by, x.added_at, 'Added')}`:''}${x.edited_by?` · edited ${whoAt(x.edited_by, x.edited_at, 'Edited')}`:''}</div>
     ${edit?`<div class="cfgcol" style="margin-top:6px">${_evFields('eve',x,false,!!x.finding_id)}
       ${x.finding_id?`<label style="margin-top:6px"><input type="checkbox" id="eve-unlink" style="width:auto"/> Unlink from the Timeline event</label>`:''}
       <div class="row" style="gap:6px;margin-top:6px"><button onclick="evSaveEdit('${esc(x.id)}')">Save</button><button class="ghost" onclick="evEditToggle('${esc(x.id)}')">Cancel</button></div></div>`:''}
@@ -1714,7 +1763,7 @@ function renderData(info){
       <label>Name <span style="color:var(--crit)">*</span> <span style="color:var(--muted);font-weight:400">— for more than one file, Intact uses each file name</span></label><input id="dtn-name" maxlength="200" placeholder="e.g. FortiGate export Oct 1–3 / Call with the customer's IT"/>
       <label>Description <span style="color:var(--crit)">*</span></label><textarea id="dtn-desc" maxlength="1000" style="min-height:44px" placeholder="where it came from and what it covers"></textarea>
       <div class="row" style="margin-top:6px"><button onclick="evSubmit('dtn','')">Add</button></div></div>`:''}
-    ${logs.length?`<h4 style="margin:14px 0 2px;text-transform:none">Log data <span style="color:var(--muted);font-weight:400">· ${logs.length}</span></h4>`+logs.map(_evItem).join(''):''}
+    ${logs.length?`<h4 style="margin:14px 0 2px;text-transform:none">Log data <span style="color:var(--muted);font-weight:400">· ${logs.length}</span></h4>`+_dtLogs(logs):''}
     ${notes.length?`<h4 style="margin:14px 0 2px;text-transform:none">Incident notes <span style="color:var(--muted);font-weight:400">· ${notes.length}</span></h4>`+notes.map(_evItem).join(''):''}
     ${L.length?'':'<div class="empty">No external data added yet.</div>'}`;
   if(window._dtAdd&&window._dtDir) dtPicked();             // the folder is still selected: show it again

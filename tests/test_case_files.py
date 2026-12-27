@@ -266,13 +266,13 @@ class Page(unittest.TestCase):
         with open(os.path.join(_ROOT, "modules/nginx/html/cases.html"), encoding="utf-8") as fh:
             src = fh.read()
         parts = [re.search(r"const %s=.*?;\n" % c, src).group(0)
-                 for c in ("EV_LOGTYPES", "EV_VIA", "EV_SOURCES", "EV_NOTES", "EV_VELO", "DT_KINDS")] + \
+                 for c in ("EV_LOGTYPES", "EV_VIA", "EV_SOURCES", "EV_NOTES", "EV_VELO", "DT_KINDS", "_dtOpened")] + \
                 [re.search(r"function %s\(.*?\n\}" % n, src, re.S).group(0)
                  for n in ("_evFields", "_evThumb", "_evItem", "renderEvidence", "renderData", "_dtFactsHtml",
                            "_evHostList", "_evPickers", "_evLog", "_evFollow", "_dtWindow", "_dtUpHtml", "_isVeloZip", "_evBigWarning",
-                           "_evNotRead", "_byReason")] + \
+                           "_evNotRead", "_byReason", "_dtFold", "_evInside", "_dtInsideRow", "_dtLogs", "_dtFolderHtml")] + \
                 [re.search(r"function %s\(.*?\}\n" % n, src).group(0) for n in ("_evSize", "_evSrc", "_evList", "_evOnly",
-                                                                                  "_dataList", "_evLinks")]
+                                                                                  "_dataList", "_evLinks", "_dtFolderOf")]
         js = ("const esc=s=>String(s); const window={}; let OUT=''; const $=()=>({set innerHTML(v){OUT=v}});"
               "const api=()=>Promise.resolve({rows:[]}); let curInfo=null;\n" + "\n".join(parts) + "\n" + calls)
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as t:

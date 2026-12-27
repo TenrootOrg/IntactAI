@@ -6,7 +6,7 @@ const html=fs.readFileSync(root+'cases.html','utf8');
 const dom=new JSDOM(html,{url:'https://example.test/cases.html?view=analysis',pretendToBeVisual:true,runScripts:'outside-only'});
 const w=dom.window, $=s=>w.document.querySelector(s);
 const until=async(f,what)=>{ for(let i=0;i<200;i++){ if(f()) return; await new Promise(r=>setTimeout(r,5)); } assert.fail('timed out: '+what); };
-const identified=[], posts=[], ups=[], stored=[], alerts=[], asks=[]; let live=0, most=0, asked=0, disk=null, yes=true;
+const identified=[], posts=[], ups=[], stored=[], alerts=[], asks=[]; let insideAsked=0, insideAnswer=null, live=0, most=0, asked=0, disk=null, yes=true;
 w.HTMLElement.prototype.scrollIntoView=()=>{};
 w.confirm=m=>{ if(m.includes('% full')){ asks.push(m); return yes; } asked++; return true; };
 w.alert=m=>alerts.push(m);
@@ -24,6 +24,7 @@ w.fetch=async(url,opt={})=>{
     const name=f.file?f.file.name:f.file_name;
     data=name==='empty.csv'?{error:'the file is empty'}:{id:'x'+posts.length,name:f.name,data_type:'auto',file_name:name};
     if(!data.error) stored.push(data);
+  } else if(url.endsWith('/inside')){ insideAsked++; data=insideAnswer;
   } else if(url.startsWith('/api/cases/a')) data={case_id:'a',case_files:[...stored]};
   return {ok:true,status:200,json:async()=>data,text:async()=>JSON.stringify(data)};
 };
@@ -32,6 +33,7 @@ w.TusUploader=class{ constructor(o){this.o=o;} upload(f){ ups.push([this.o.purpo
 const script=html.split('<script>\n').at(-1).split('</script>')[0];
 w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async function init(){')[0]+
   "\nwindow.setCase=(id,model)=>{if(!$('#tabc'))document.body.insertAdjacentHTML('beforeend','<div id=tabc></div>');curInfo={case_id:id,name:'Sample',counts:{},case_files:[],model_window:{model}};sel=id;tab='data';renderData(curInfo);};"+
+  "window.showFiles=L=>{curInfo.case_files=L;tab='data';renderData(curInfo);};"+
   "window.openForm=()=>{window._dtAdd=true;renderData(curInfo);};window.onToast=f=>{toast=f;};");
 const file=(name,body='a,b\n1,2\n',size)=>{ const f=new w.File([body],name); if(size) Object.defineProperty(f,'size',{value:size});
   const real=f.slice.bind(f); f.slice=(a,b)=>Object.assign(real(a,b),{arrayBuffer:async()=>new TextEncoder().encode(body).buffer}); return f; };
@@ -109,5 +111,24 @@ const reset=()=>{ w._dtQ=undefined; posts.length=ups.length=stored.length=identi
   // the chat: the same answer, and the files stay in the draft
   w.setCase('a',null); alerts.length=0; assert.equal(await w._diskAllows('a',[file('c.csv')]),false); assert.equal(alerts.length,1);
   disk=null; assert.equal(await w._diskAllows('a',[file('c.csv')]),true,'unknown disk: the server decides');
+  // an archive is one line and its files open under it; a folder too, and both stay open when the list is drawn again
+  const press=t=>w.eval(btn(t).getAttribute('onclick')), evil="it's <b>x", text=()=>$('#tabc').textContent, btn=t=>[...w.document.querySelectorAll('#tabc button[aria-expanded]')].find(b=>b.textContent.includes(t));
+  const item=(id,name,file_name,log)=>({id,name,file_name,data_type:'auto',size:5,log});
+  const files=[item('z1','mizan','logs.zip',{status:'running',inside_total:3,inside_read:1}),
+    item('f1',evil+'/a.log','a.log',{status:'completed',rows:5,alerts:2,via:'parser'}), item('f2',evil+'/sub/b.log','b.log',{status:'failed',error:'damaged file'}),
+    item('s1','Call 1/2','call.txt',{status:'completed',rows:1,via:'parser'})];
+  w.showFiles(files);
+  assert.ok(text().includes('Intact reads file 2 of 3')); assert.ok(!text().includes('inner.log')); assert.ok(!text().includes('sub/b.log'));
+  assert.ok(text().includes('Call 1/2'),'a name with a slash is not a folder');
+  insideAnswer={total:1500,files:[{file:'inner.log',state:'read',rows:1234,alerts:7},{file:'two.log',state:'reading'},{file:'three.log',state:'waiting'},{file:'<i>x</i>.bin',state:'not read',why:'it has a password'}]};
+  press('3 file(s) inside'); await until(()=>text().includes('inner.log'),'the files inside');
+  for(const t of ['1,234 row(s) · 7 alert(s)','not read yet','not read: it has a password','<i>x</i>.bin','4 of 1,500 files']) assert.ok(text().includes(t),t);
+  assert.equal(btn('3 file(s) inside').getAttribute('aria-expanded'),'true');
+  assert.ok(text().replace(/\s+/g,' ').includes(evil+' folder · 2 file(s) · 1 not read · 5 row(s) · 2 alert(s)'),'the folder line');
+  press("it's"); assert.ok(text().includes('sub/b.log')&&text().includes('damaged file'));
+  w.showFiles(files); assert.ok(text().includes('inner.log')&&text().includes('sub/b.log'),'both stay open');
+  press("it's"); press('3 file(s) inside'); assert.ok(!text().includes('inner.log')&&!text().includes('sub/b.log'));
+  await new Promise(r=>setTimeout(r,2100));                          // api() reuses an answer for a moment
+  insideAnswer={error:'gone'}; press('3 file(s) inside'); await until(()=>text().includes('cannot get the list of files: gone'),'the error');
   console.log('many files: ok'); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

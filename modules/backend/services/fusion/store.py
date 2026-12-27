@@ -5579,7 +5579,7 @@ def get_case_log(case_id) -> list:
 
 
 def clear_case_log(case_id) -> dict:
-    _merge_case_details(case_id, {"activity_log": []})
+    _merge_case_details(case_id, {"activity_log": [], "log_cleared_at": _now_iso()})
     return {"cleared": True}
 
 

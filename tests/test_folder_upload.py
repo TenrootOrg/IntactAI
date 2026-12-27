@@ -86,7 +86,7 @@ class Pieces(unittest.TestCase):
                 s, parts = self._ingest(p, len(text) // 5)
                 self.assertEqual(N, len(whole))
                 self.assertEqual(whole, parts)
-                self.assertTrue([m for m in self.logs if m.startswith("piece 4")], "it was read in pieces")
+                self.assertTrue([m for m in self.logs if ": part 4 of about" in m], "it was read in pieces")
                 self.assertEqual((s["first_ts"], s["last_ts"]), (min(r["ts"] for r in whole), max(r["ts"] for r in whole)))
 
     def test_rows_over_the_limit_are_counted_and_detections_stay(self):

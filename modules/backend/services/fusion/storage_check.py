@@ -57,12 +57,25 @@ def needs(name, size, head, tail=b"") -> int:
     return int(size + text * (1 if what["kind"] == "velociraptor" else STORED))
 
 
-def needs_of(path, name) -> int:
+def _ends(path) -> tuple:
     size = os.path.getsize(path)
     with open(path, "rb") as f:
         head = f.read(HEAD)
         f.seek(max(0, size - TAIL))
-        return needs(name, size, head, f.read())
+        return size, head, f.read()
+
+
+def needs_of(path, name) -> int:
+    return needs(name, *_ends(path))
+
+
+def text_of(path) -> int:
+    """How many bytes of text a log holds: of a .gz, when it is unpacked."""
+    size, head, tail = _ends(path)
+    try:
+        return _unpacked(size, head, tail) if head[:2] == b"\x1f\x8b" else size
+    except zlib.error:
+        return size
 
 
 def reading(run_id, need=None):

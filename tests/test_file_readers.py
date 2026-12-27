@@ -84,6 +84,27 @@ class Case(unittest.TestCase):
 
 
 class Archives(Case):
+    def test_the_page_lists_each_file_inside_while_it_is_read_and_after(self):
+        seen, step = [], X._read_piece
+
+        def read(*a, **k):
+            seen.append({f["file"]: f["state"] for f in X.inside("r", {})["files"]} | X.inside_now("r"))
+            return step(*a, **k)
+        with mock.patch.object(X, "_read_piece", read):
+            s, _ = self.ingest("case.zip", zipped({"a.log": LOG, "sub/in.zip": zipped({"c.log": LOG}), "empty": b"", "run.exe": b"MZ" + b"\0" * 99}, 0))
+        self.assertEqual({"a.log": "reading", "sub/in.zip": "waiting", "run.exe": "waiting", "inside_total": 3, "inside_read": 0}, seen[0])
+        self.assertEqual("reading", seen[-1]["sub/in.zip/c.log"])
+        self.assertNotIn("sub/in.zip", seen[-1])           # its own files took its place
+        self.assertEqual([("a.log", "read", 30), ("sub/in.zip/c.log", "read", 30)],
+                         [(f["file"], f["state"], f["rows"]) for f in s["files"] if f["file"].endswith(".log")])
+        X._inside.pop("r")
+        self.assertEqual({"files": s["files"], "total": s["inside"]}, X.inside("r", s))
+        self.assertEqual({}, X.inside_now("r"))
+
+    def test_a_long_list_keeps_the_files_with_something_to_say(self):
+        files = [{"file": str(i), "state": "read"} for i in range(X.INSIDE_KEPT + 5)] + [{"file": "bad", "state": "not read", "why": "x"}]
+        self.assertEqual((X.INSIDE_KEPT, "bad"), (len(X._listed(files)), X._listed(files)[0]["file"]))
+
     def test_every_file_inside_is_read_with_its_own_name(self):
         t = io.BytesIO()
         with tarfile.open(fileobj=t, mode="w:gz") as tar:

@@ -55,6 +55,34 @@ def _legacy(rid, lines):
     conn.commit()
 
 
+class TheCaseLogShowsItsFiles(unittest.TestCase):
+    """The Log tab of a case: its own lines and what the reader wrote about each added file."""
+
+    def test_reader_lines_are_merged_by_time_and_clear_hides_them(self):
+        from unittest import mock
+        from services.fusion import case_files, store
+        rid, other = _mk("running", "c9"), _mk("running", "c9")
+        ws.add_log_to_run(rid, "Intact starts to read the file")
+        ws.add_log_to_run(rid, "it is damaged", "error")
+        ws.add_log_to_run(other, "not a file of this case")
+        d = {"activity_log": [{"ts": "2020-01-01T00:00:00Z", "action": "Evidence added", "status": "info"},
+                              {"ts": "2099-01-01T00:00:00Z", "action": "Fuse", "status": "ok"}],
+             "case_files": [{"id": "a" * 12, "name": "mizan", "run_id": rid}, {"id": "b" * 12, "name": "no log"}]}
+        with mock.patch.object(store, "_merge_case_details", lambda cid, new: d.update(new)):
+            def log():
+                return case_files.case_log(d)
+            self.assertEqual([("Evidence added", None), ("External data · mizan", "Intact starts to read the file"),
+                              ("External data · mizan", "it is damaged"), ("Fuse", None)],
+                             [(e["action"], e.get("detail")) for e in log()])
+            self.assertEqual("error", log()[2]["status"])
+            time.sleep(1.1)
+            store.clear_case_log("c9")
+            self.assertEqual([], log())
+            time.sleep(1.1)
+            ws.add_log_to_run(rid, "done", "success")
+            self.assertEqual(["done"], [e["detail"] for e in log()])
+
+
 class AppendIsOneInsert(unittest.TestCase):
 
     def test_ten_thousand_lines_stay_out_of_the_run_row(self):

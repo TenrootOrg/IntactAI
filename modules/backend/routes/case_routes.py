@@ -338,9 +338,10 @@ def _audit_case_exception(e):
 
 @case_bp.route("/api/cases/<case_id>/log", methods=["GET"])
 def case_log(case_id):
-    if not store.get_case(case_id):
+    d = store.get_case(case_id)
+    if not d:
         return jsonify({"error": "case not found"}), 404
-    return jsonify({"case_id": case_id, "log": store.get_case_log(case_id)})
+    return jsonify({"case_id": case_id, "log": _case_files.case_log(d)})
 
 
 @case_bp.route("/api/cases/<case_id>/log", methods=["DELETE"])
@@ -984,6 +985,15 @@ def case_file_facts(case_id, file_id):
         return jsonify({"error": "no incident notes with that id"}), 404
     data = store._agentic_collected_data(item["run_id"], {}) or {}
     return jsonify({"facts": data.get(external_logs.FACTS_KEY) or []})
+
+
+@case_bp.route("/api/cases/<case_id>/files/<file_id>/inside", methods=["GET"])
+def case_file_inside(case_id, file_id):
+    """The files in an added archive, each with its state (the External data tab)."""
+    item = next((x for x in _case_files.listing(store.get_case(case_id) or {}) if x["id"] == file_id), None)
+    if not item:
+        return jsonify({"error": "no such file"}), 404
+    return jsonify(_case_files.inside(item))
 
 
 @case_bp.route("/api/cases/<case_id>/files/<file_id>", methods=["PATCH"])

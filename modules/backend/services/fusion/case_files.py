@@ -191,6 +191,7 @@ def with_log_status(items) -> list:
     """Log-data items carry their parse run's state for the page: status, rows,
     alerts, how it was read (parser / llm / indicators) and any error."""
     from services.workflow_service import get_automation_run
+    from .external_logs import inside_now
     for x in items:
         if not x.get("run_id"):
             continue
@@ -200,8 +201,27 @@ def with_log_status(items) -> list:
                     **{k: det.get(k) for k in ("format", "via", "rows", "alerts", "first_ts", "last_ts",
                                                "data_type", "leftover_lines", "row_errors", "facts", "lines",
                                                "description", "artifact_count", "inside", "not_read",
-                                               "not_read_count")}}
+                                               "not_read_count")}, **inside_now(x["run_id"])}
     return items
+
+
+def inside(item) -> dict:
+    """The files of an added archive: {"files": [{file, type, state, rows, alerts, why}], "total"}."""
+    from services.workflow_service import get_automation_run
+    from . import external_logs
+    run = get_automation_run(item.get("run_id"), with_logs=False) or {}
+    return external_logs.inside(item.get("run_id"), run.get("details") or {})
+
+
+def case_log(d) -> list:
+    """The case's Log tab: its own lines, and what the reader wrote about each added file. Read from the runs, not copied into the case: its log keeps 500 lines, and one archive
+    writes more."""
+    from services.storage.workflow_store import get_last_log_lines
+    names = {x["run_id"]: x["name"] for x in listing(d) if x["run_id"]}
+    read = [{"ts": f"{str(r['ts'])[:19]}Z", "action": f"External data · {names[r['run_id']]}",
+             "status": r["level"] or "info", "detail": str(r["msg"])[:900]}
+            for r in get_last_log_lines(names, str(d.get("log_cleared_at") or ""))] if names else []
+    return sorted([*(d.get("activity_log") or []), *read], key=lambda e: str(e.get("ts") or "")[:19])
 
 
 def path_of(case_id, file_id) -> str | None:
