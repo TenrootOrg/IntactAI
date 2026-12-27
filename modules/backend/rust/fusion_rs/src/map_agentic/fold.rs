@@ -444,12 +444,13 @@ impl<'a> Fold<'a> {
             }
         }
         let want: Vec<_> = want.into_iter().collect();
-        let done: Vec<Result<Vec<_>, String>> = want.par_iter().map(|(key, logged)| {
+        let done: Vec<Result<Vec<_>, (String, String)>> = want.par_iter().map(|(key, logged)| {
             let parts = &self.scripts[*key].parts;
             let mut full = String::from("ScriptBlock: ");
             for no in 1..=key.2 {
                 let Some((sum_was, at)) = parts.get(&no) else { return Ok(vec![]) };
-                let row = arts[at.0 as usize].1.one(at.1 as usize)?;
+                let (artifact, rows) = &arts[at.0 as usize];
+                let row = rows.one(at.1 as usize).map_err(|e| (format!("{artifact} (script parts)"), e))?;
                 match row.as_ref().and_then(|r| super::event::parts(r).data.get("ScriptBlockText")).and_then(Val::as_str) {
                     Some(t) if sum(t) == *sum_was => full.push_str(t),
                     _ => return Ok(vec![]),                // the file changed under us: never judged
@@ -462,7 +463,7 @@ impl<'a> Fold<'a> {
         for d in done {
             match d {
                 Ok(l) => out.extend(l),
-                Err(e) => self.out.skips.skip("script parts", &e),
+                Err((place, e)) => self.out.skips.skip(&place, &e),
             }
         }
         out

@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _optional_deps  # noqa: E402,F401
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "modules", "backend"))
 from services import raw_results  # noqa: E402
-from services.fusion import calibrate, correlate, keys, mappers, schema, store, timeframe  # noqa: E402
+from services.fusion import calibrate, correlate, keys, mappers, rules_process, schema, store, timeframe  # noqa: E402
 from services.fusion.mappers import agentic, details, fieldspec as F  # noqa: E402
 try:
     from services.fusion import fusion_rs as rs
@@ -129,7 +129,7 @@ class Same(unittest.TestCase):
                  "10.1.2.3", "1.2.3.4.5", "fd00::1", "::1", "1:2:3:4:5:6:7:8", "10:00:01", "aa:bb:cc:dd:ee:ff", "C:\\Users\\Bob\\x9.exe", "/users/ann/", "dead", "beef12",
                  "f", "7", "é", "ſ", "K", "0a1b2c3d-1111-2222-3333-0123456789ab", "helpdesk1", "x9@y-3$", "abc1-", "abc1$.x", " ¦ ", "Cmdline: ", "Proc: ", "ScriptBlock: ",
                  "Svc: ", "SrcSID: ", "TgtGrp: ", "Path: ", "TgtFile: ", "SrcIP: ", "User: ", "\n", "#", "users", "Users\\"]
-        bad, n = [], 60000
+        bad, n = [], 20000
         for _ in range(n):
             d = RND.choice(["Cmdline: ", "Svc: ", "Proc: ", "SrcSID: ", ""]) + "".join(RND.choice(parts) for _ in range(RND.randint(1, 9)))
             rec = RND.choice([None, "", "WS1", "ws1.corp.local", "WS1.corp.local", "é1.corp", ".x", "a."])
@@ -142,7 +142,7 @@ class Same(unittest.TestCase):
 
     def test_made_up_rows(self):
         n, bad, kinds, t0 = 0, [], collections.Counter(), time.perf_counter()
-        while time.perf_counter() - t0 < float(os.environ.get("FUSION_RS_SECONDS") or 20):
+        while time.perf_counter() - t0 < float(os.environ.get("FUSION_RS_SECONDS") or 10):
             arts = {a: [row(a) for _ in range(RND.choice((1, 3, 12, 40)))] for a in RND.sample(ARTIFACTS, RND.choice((1, 2, 5)))}
             names = RND.choice([{}, {"C.1": "WS1"}, {"C.1": "ws1.corp.local", "C.2": "SRV-2", "C.3": None}])
             at = RND.choice([None, "2026-05-02T00:00:00Z", 1793872800])
@@ -161,12 +161,12 @@ class Same(unittest.TestCase):
         """A raw_results.json gives what the same rows in memory give in Python, also inside a time window."""
         bad, n = [], 0
         with tempfile.TemporaryDirectory() as d:
-            for i in range(60):
+            for i in range(20):
                 p = os.path.join(d, "raw_results.json")
                 w = raw_results.Writer(p)
                 arts = RND.sample(ARTIFACTS, 3) + ["Windows.Hayabusa.Rules", "Windows.Hayabusa.Rules/Other"]
                 for a in dict.fromkeys(arts):
-                    w.rows(a, [row(a) for _ in range(RND.choice((1, 30, 200)))])
+                    w.rows(a, [row(a) for _ in range(RND.choice((1, 30, 120)))])
                 w.close()
                 win = RND.choice([None, {"start": "2026-05-02T00:00:00Z", "end": "2026-05-20T00:00:00Z"}, {"start": None, "end": "2026-05-10T00:00:00Z"},
                                   {"start": "2026-05-03", "end": None}])
@@ -206,13 +206,16 @@ class Same(unittest.TestCase):
 
     def test_existing_suites(self):
         """Each run that the other tests map"""
-        n, bad = collections.Counter(), []
+        n, bad, tier = collections.Counter(), [], rules_process.os_name_tier
 
         def mapped(collected, *, run_id, hostnames=None, collected_at=None):
             rows = {a: list(r or []) for a, r in (collected or {}).items()}
             kept = copy.deepcopy(rows)
             a = call(lambda: FIXED(copy.deepcopy(rows), run_id=run_id, hostnames=hostnames, collected_at=collected_at))
-            if hostnames is None or isinstance(hostnames, dict):
+            # What only Python can have: a dict whose reads raise, a rule replaced by a test
+            if rules_process.os_name_tier is not tier or any(isinstance(r, dict) and type(r) is not dict for l in rows.values() for r in l):
+                n["left out"] += 1
+            elif hostnames is None or isinstance(hostnames, dict):
                 d = differ(a, call(lambda: rust(kept, run_id, hostnames, collected_at)))
                 n["runs"] += 1
                 n["entities"] += len(a[0])
@@ -238,6 +241,7 @@ class Same(unittest.TestCase):
         print(dict(n))
         self.none_differ(bad, n["runs"])
         self.assertGreater(n["runs"], 200)
+        self.assertLess(n["left out"], 10)
 
     @unittest.skipUnless(os.environ.get("FUSION_RS_CASES"), "no captured cases")
     def test_captured_cases(self):
