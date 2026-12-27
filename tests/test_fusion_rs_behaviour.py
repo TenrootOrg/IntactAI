@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from services.fusion import behaviour, external_logs, keys  # noqa: E402
 try:
     from services.fusion import fusion_rs as rs
+    rs._rules_paths([external_logs.RULES_PATH, *external_logs.LOCAL_RULES])     # as native.py: the CDN list lies there
 except ImportError:
     rs = None
 

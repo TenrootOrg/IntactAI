@@ -146,7 +146,15 @@ impl Col<'_> {
                 }
                 half(n)
             }
-            "host" => !half(self.count_shapes(&[Shape::Ip, Shape::User, Shape::Time, Shape::Url])) && self.texts.iter().all(|t| chars(t) <= 255),
+            "host" => {
+                // CORP\\WS01 (Carbon Black) is a machine, unless the column may as well name an account
+                let machine = !cands(&self.name).iter().any(|(f, _)| FIELDS[*f].0 == "user");
+                let bad = self.shapes().iter().zip(&self.texts).filter(|(s, t)| match s {
+                    Shape::User => !(machine && t.contains('\\')),
+                    s => [Shape::Ip, Shape::Time, Shape::Url].contains(s),
+                }).count();
+                !half(bad) && self.texts.iter().all(|t| chars(t) <= 255)
+            }
             "user" => {
                 // A "...id" column of bare numbers is a database id, no account anyone logs in with.
                 if self.norm.ends_with("id") && self.texts.iter().all(|t| !strip(t).is_empty() && strip(t).chars().all(is_digit)) {

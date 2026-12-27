@@ -20,7 +20,7 @@ const TIME_NAMES: &str = "timestamp ts eventtime timegenerated time createdtime 
     generatedtime occurred occured idtime timelocal timeiso8601 msg";
 const OTHER_NAMES: &str = "endpointhostname hostname host computername computerdnsname devicename dvchostname agentcomputername agentname agenthostname \
     devicehostname computerhostname threattargethostname impactedhost machinename endpointname agentdetectioninfoname metahostname computer endpoint workstation dvchost \
-    sourcehost srchostname clienthostname hostidentifier compromisedentity location source userprincipalname upn username \
+    methodname sourcehost srchostname clienthostname hostidentifier compromisedentity location source userprincipalname upn username \
     accountname targetusername subjectusername user account suser usr duser deviceusername processuser actoralternateid actoremail \
     actorusername actorsusername useremailaddress principalemail threattargetusername originlogin csusername srcusername srcuser \
     initiatedbyusername accountupn initiatingprocessaccountname targetuseruserid userid login loginname principal principalname email \
