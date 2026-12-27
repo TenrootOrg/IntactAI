@@ -32,7 +32,7 @@ openssl verify -CAfile rootCA.crt -untrusted chain.pem cert.pem      # expect: c
 ```bash
 sudo bash scripts/install-cert.sh --check cert.pem key.pem chain.pem
 sudo bash scripts/install-cert.sh cert.pem key.pem chain.pem
-for p in 443 5602 8444 5443 9444 8002; do printf '%s: ' $p
+for p in 443 5601 8443 5000 9443 8002; do printf '%s: ' $p
   openssl s_client -connect 10.0.0.50:$p -verify_ip 10.0.0.50 -CAfile rootCA.crt </dev/null 2>/dev/null | grep 'Verify return code'; done
 ```
 

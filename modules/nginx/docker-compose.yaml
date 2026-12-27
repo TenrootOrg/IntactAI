@@ -40,15 +40,12 @@ services:
       - "80:80"
       - "8080:8080"
       - "443:443"
-      # The web tools, each on its own nginx server block behind the Intact
-      # login (config/nginx.conf). nginx listens on fixed container ports;
-      # only the host side comes from config.yaml (modules.<tool>.port and
-      # modules.elk.kibana_port, rendered into .env). Defaults cover a box
-      # whose config.yaml or .env predates the keys.
-      - "${KIBANA_PORT:-5602}:5602"
-      - "${PORTAINER_PORT:-9444}:9444"
-      - "${IRIS_PORT:-8444}:8444"
-      - "${TIMESKETCH_PORT:-5443}:5443"
+      # VolWeb, on its own nginx server block behind the Intact login. nginx listens
+      # on a fixed container port; only the host side comes from config.yaml
+      # (modules.volweb.port, rendered into .env). Kibana, Portainer, IRIS and
+      # Timesketch (5602, 9444, 8444, 5443 in here) are not published: their public
+      # ports are held on 127.0.0.1 by the tools, so the backend publishes them per
+      # address, in containers of their own (services/tool_ports.py).
       - "${VOLWEB_PORT:-8002}:8002"
     restart: unless-stopped
     networks:

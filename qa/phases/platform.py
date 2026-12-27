@@ -110,14 +110,10 @@ LOOPBACK_ONLY = [
     (5044, "logstash beats input — no TLS, no auth, forgeable evidence"),
     (9600, "logstash monitoring"),
     (50000, "logstash tcp input"),
-    # Published to the LAN until every web UI moved behind the main nginx. They
-    # stay bound on 127.0.0.1 because the install and upgrade probes call them
-    # from the host; from the LAN each one would bypass the Intact login.
+    # Published to the LAN until every web UI moved behind nginx; from there it
+    # would bypass the Intact login. Kibana, IRIS, Portainer and Timesketch keep
+    # their port on 127.0.0.1 too, but the LAN side of it is gated (NGINX_GATED).
     (9200, "Elasticsearch — every forensic document on the box"),
-    (5601, "Kibana — reached via nginx :5602 now"),
-    (8443, "IRIS — reached via nginx :8444 now"),
-    (9443, "Portainer — the Docker socket, i.e. host root"),
-    (5000, "Timesketch — reached via nginx :5443 now"),
 ]
 
 # The nginx entry points for those services, as (module, config.yaml key,
@@ -129,10 +125,10 @@ LOOPBACK_ONLY = [
 # port per module in config.yaml, so read it there -- see _gated_entry_points.
 NGINX_GATED = [
     (None, None, 443, "/velociraptor/", "Velociraptor"),
-    ("elk", "kibana_port", 5602, "/", "Kibana"),
-    ("portainer", "port", 9444, "/", "Portainer"),
-    ("iris", "port", 8444, "/", "IRIS"),
-    ("timesketch", "port", 5443, "/", "Timesketch"),
+    ("elk", "kibana_port", 5601, "/", "Kibana"),
+    ("portainer", "port", 9443, "/", "Portainer"),
+    ("iris", "port", 8443, "/", "IRIS"),
+    ("timesketch", "port", 5000, "/", "Timesketch"),
     ("volweb", "port", 8002, "/", "VolWeb"),
 ]
 
@@ -751,6 +747,11 @@ def register(runner, cfg):
         # --- and the nginx entry points must demand the Intact login --------
         for port, path, what in _gated_entry_points(REPO_DIR):
             url = f"https://{cfg.platform_host}:{port}{path}"
+            # The backend opens the tool ports up to a minute after it starts.
+            for _ in range(9):
+                if _tcp_open(cfg.platform_host, port):
+                    break
+                time.sleep(10)
             try:
                 r = c.s.get(url, timeout=15, allow_redirects=False)
                 code, loc = r.status_code, r.headers.get("Location", "")
@@ -1101,8 +1102,9 @@ def _gated_entry_points(root):
     """NGINX_GATED as (port, path, what), each port from root's config.yaml.
 
     An absent key (every box whose config.yaml predates the per-module ports)
-    falls back to the compose default, which is the port nginx publishes then.
+    or one still at the number 20261116 to 20261217 shipped means the default.
     """
+    former = {"kibana_port": 5602, "portainer": 9444, "iris": 8444, "timesketch": 5443}
     try:
         import yaml
         with open(os.path.join(root, "config.yaml"), encoding="utf-8") as fh:
@@ -1113,7 +1115,10 @@ def _gated_entry_points(root):
     for mod, key, default, path, what in NGINX_GATED:
         spec = mods.get(mod) if mod else None
         val = spec.get(key) if isinstance(spec, dict) else None
-        out.append((int(val) if str(val).isdigit() else default, path, what))
+        port = int(val) if str(val).isdigit() else default
+        if port == former.get(key, former.get(mod)):
+            port = default
+        out.append((port, path, what))
     return out
 
 
@@ -1123,7 +1128,7 @@ def _is_login_redirect(code, url, location):
     if code not in (301, 302, 303, 307) or not location:
         return False
     # Relative Location resolves against the request's port, so a bare
-    # "/login.html" from :8444 is the wrong-port bug, not a pass.
+    # "/login.html" from :8443 is the wrong-port bug, not a pass.
     target = urlsplit(urljoin(url, location))
     return target.path == "/login.html" and target.port in (None, 443)
 

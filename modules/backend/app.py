@@ -843,6 +843,10 @@ if __name__ == '__main__':
     from services.workflow_service import start_housekeeping
     start_housekeeping()
 
+    # Kibana, IRIS, Portainer and Timesketch on their own ports (never raises).
+    from services import tool_ports
+    tool_ports.start()
+
     # Audit line per `docker exec` into this container. Started here, not in
     # run_startup_initialization, so the slow init steps don't widen the window
     # in which an exec goes unrecorded. It runs in its own thread and never raises.

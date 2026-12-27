@@ -425,9 +425,18 @@ change_ip_main() {
 
     local rc=0
     if [[ "$ports_changed" == true ]]; then
-        # compose recreates intact_nginx only when its ports actually changed.
+        # A tool still holding the number VolWeb or the agents move to would keep
+        # intact_nginx, and the dashboard, from starting. The backend starts these again.
+        local held
+        held="$(docker ps -aq --filter 'name=^intact_port_' 2>/dev/null)"
+        # shellcheck disable=SC2086
+        [[ -z "$held" ]] || docker rm -f $held >/dev/null 2>&1 || true
+        # compose recreates intact_nginx only when VolWeb's port changed. The other
+        # tools' ports are the backend's (services/tool_ports.py): it reads
+        # config.yaml each minute.
         if ( cd "${SCRIPT_DIR}/modules/nginx" && docker compose up -d --pull never ); then
             log_success "intact_nginx is up with the configured ports"
+            log_info "  Kibana, IRIS, Portainer and Timesketch open on their ports within a minute"
         else
             # Usually a port already taken on the host; compose has then removed
             # the old container and the dashboard is down. Bring it back on the

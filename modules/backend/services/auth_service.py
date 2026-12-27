@@ -624,18 +624,21 @@ def session_secret_key() -> str:
 # container on intact_network (the F-010 threat) and 127.0.0.1:5001 on the host.
 # Trusting the header from those let a script send a fresh X-Real-IP per guess
 # and never meet the lockout (red team). So the header counts only when the TCP
-# peer is the nginx container; anyone else is keyed by their real address.
-NGINX_HOST = "intact_nginx"
+# peer is one of our nginx containers; anyone else is keyed by their real address.
+NGINX_HOSTS = ("intact_nginx", "intact_tool_ports")    # the second: services/tool_ports.py
 NGINX_REFRESH_SECONDS = 300     # nginx recreated -> new address; re-resolve
 NGINX_MISS_RETRY_SECONDS = 30   # bound DNS lookups a non-nginx caller can cause
 _nginx = {"addrs": frozenset(), "at": None}
 
 
 def _resolve_nginx() -> frozenset:
-    try:
-        return frozenset(socket.gethostbyname_ex(NGINX_HOST)[2])
-    except (OSError, UnicodeError):
-        return frozenset()      # not on intact_network (tests, dev): trust nobody
+    found = set()
+    for host in NGINX_HOSTS:
+        try:
+            found.update(socket.gethostbyname_ex(host)[2])
+        except (OSError, UnicodeError):
+            pass                # not on intact_network (tests, dev): trust nobody
+    return frozenset(found)
 
 
 def _is_nginx(addr: str) -> bool:
@@ -1531,7 +1534,7 @@ _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 def csrf_problem(method: str, headers) -> bool:
     """True when a state-changing request came from another ORIGIN.
 
-    SameSite=Lax is not enough here: Kibana (5602), Timesketch (5443) and VolWeb
+    SameSite=Lax is not enough here: Kibana (5601), Timesketch (5000) and VolWeb
     (8002) are on the same host, and "same-site" ignores the port (RFC 6265
     §8.5), so a script bug in any of them could POST to this API with the
     user's cookie -- for example to create an Admin. Sec-Fetch-Site does tell

@@ -54,12 +54,22 @@ _env() { sed -n "s/^$2=//p" "$WORK/modules/$1/.env"; }
 
 test_missing_keys_mean_todays_ports() {
     _setup
-    assert_eq "$(config_public_ports)" "KIBANA_PORT=5602
-PORTAINER_PORT=9444
-IRIS_PORT=8444
-TIMESKETCH_PORT=5443
+    assert_eq "$(config_public_ports)" "KIBANA_PORT=5601
+PORTAINER_PORT=9443
+IRIS_PORT=8443
+TIMESKETCH_PORT=5000
 VOLWEB_PORT=8002
 VELOX_AGENT_PORT=8000"
+    _teardown
+}
+
+# A box installed from 20261116 to 20261217 has those releases' numbers in config.yaml
+# without anybody having chosen them: they mean the default. A chosen one stays.
+test_shipped_former_ports_mean_the_default() {
+    _setup
+    _set_ports elk kibana_port 5602 portainer port 9444 iris port 8444 timesketch port 6443
+    assert_eq "$(config_public_ports | head -4 | tr '\n' ' ')" \
+        "KIBANA_PORT=5601 PORTAINER_PORT=9443 IRIS_PORT=8443 TIMESKETCH_PORT=6443 "
     _teardown
 }
 
@@ -69,7 +79,7 @@ test_custom_values_land_in_the_env_files() {
     _update_env_files
     assert_eq "$(_env nginx KIBANA_PORT)" "6601"
     assert_eq "$(_env nginx IRIS_PORT)" "9001" "a quoted number is accepted"
-    assert_eq "$(_env nginx TIMESKETCH_PORT)" "5443" "unset key keeps its default"
+    assert_eq "$(_env nginx TIMESKETCH_PORT)" "5000" "unset key keeps its default"
     assert_eq "$(_env nginx NGINX_VERSION)" "1.31.2-alpine" "existing key untouched"
     assert_eq "$(_env velociraptor VELOX_AGENT_PORT)" "9100"
     assert_eq "$(_env velociraptor VELOX_SERVER_URL)" "https://10.0.0.5:9100/"
@@ -80,8 +90,8 @@ test_custom_values_land_in_the_env_files() {
 test_bad_values_are_refused() {
     local spec
     for spec in "iris port 0" "iris port 70000" "iris port abc" "iris port true" \
-                "iris port 443" "iris port 8080" "iris port 5601" \
-                "iris port 5443" "volweb port 8000"; do
+                "iris port 443" "iris port 8080" "volweb port 5601" \
+                "iris port 5601" "iris port 5000" "volweb port 8000"; do
         _setup
         # shellcheck disable=SC2086 -- spec is three words on purpose
         _set_ports $spec
@@ -89,8 +99,8 @@ test_bad_values_are_refused() {
         _teardown
     done
     _setup
-    _set_ports iris port 5443
-    assert_contains "$(config_public_ports 2>&1 >/dev/null)" "modules.timesketch.port: 5443 is also modules.iris.port"
+    _set_ports iris port 5000
+    assert_contains "$(config_public_ports 2>&1 >/dev/null)" "modules.timesketch.port: 5000 is also modules.iris.port"
     _teardown
 }
 
@@ -129,7 +139,7 @@ test_upgrade_add_only_keeps_custom_env_ports() {
     stub _stamp_host_codex_paths; stub docker
     UPDATE_ENV_ADD_ONLY=1 update_env_files </dev/null >/dev/null 2>&1
     assert_eq "$(_env nginx IRIS_PORT)" "9001" "custom port survives the upgrade"
-    assert_eq "$(_env nginx KIBANA_PORT)" "5602" "a missing key is added"
+    assert_eq "$(_env nginx KIBANA_PORT)" "5601" "a missing key is added"
     assert_eq "$(_env velociraptor VELOX_AGENT_PORT)" "9100"
     assert_eq "$(_env velociraptor VELOX_SERVER_URL)" "https://10.0.0.5:9100/"
     assert_eq "$(grep -c IRIS_PORT "$WORK/modules/nginx/.env")" "1"

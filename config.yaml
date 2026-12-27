@@ -125,11 +125,11 @@ modules:
   elk:
     enabled: true
     # Browser port for Kibana (served by nginx behind the Intact login).
-    kibana_port: 5602
+    kibana_port: 5601
   iris:
     enabled: true
     # Browser port for IRIS (served by nginx behind the Intact login).
-    port: 8444
+    port: 8443
   # Portainer — container infrastructure management UI. On by default: it is
   # the operator's window into the container layer (logs, restarts, resource
   # use) and is the first thing wanted when something on the box misbehaves.
@@ -138,11 +138,11 @@ modules:
   portainer:
     enabled: true
     # Browser port for Portainer (served by nginx behind the Intact login).
-    port: 9444
+    port: 9443
   timesketch:
     enabled: true
     # Browser port for Timesketch (served by nginx behind the Intact login).
-    port: 5443
+    port: 5000
   velociraptor:
     enabled: true
     # Port every Velociraptor agent connects to. It is baked into the agent

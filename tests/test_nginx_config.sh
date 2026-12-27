@@ -140,9 +140,7 @@ test_kibana_has_no_base_path() {
 test_compose_publishes_configurable_host_ports() {
     local c pub
     c="$(cat "$COMPOSE")"
-    for pub in '"${KIBANA_PORT:-5602}:5602"' '"${PORTAINER_PORT:-9444}:9444"' \
-               '"${IRIS_PORT:-8444}:8444"' '"${TIMESKETCH_PORT:-5443}:5443"' \
-               '"${VOLWEB_PORT:-8002}:8002"' '"80:80"' '"8080:8080"' '"443:443"'; do
+    for pub in '"${VOLWEB_PORT:-8002}:8002"' '"80:80"' '"8080:8080"' '"443:443"'; do
         assert_contains "$c" "$pub" "compose publishes $pub"
     done
 }

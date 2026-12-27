@@ -86,22 +86,28 @@ check_config() {
 }
 
 # Public (browser- and agent-facing) host ports, set per module in config.yaml.
-# Prints VAR=port for each one, a missing key meaning today's default so a box
-# whose config predates the keys keeps its ports. Problems go to stderr and the
-# call fails; callers must not write anything then.
+# Prints VAR=port for each one, a missing key meaning the default. Problems go to
+# stderr and the call fails; callers must not write anything then. Kibana, Portainer,
+# IRIS and Timesketch are published by the backend (services/tool_ports.py), which
+# reads the same keys; the .env lines record what was applied last.
 config_public_ports() {
     python3 - "$CONFIG_FILE" <<'PYPORTS'
 import sys, yaml
 SPECS = [  # .env var, module, key, default
-    ("KIBANA_PORT", "elk", "kibana_port", 5602),
-    ("PORTAINER_PORT", "portainer", "port", 9444),
-    ("IRIS_PORT", "iris", "port", 8444),
-    ("TIMESKETCH_PORT", "timesketch", "port", 5443),
+    ("KIBANA_PORT", "elk", "kibana_port", 5601),
+    ("PORTAINER_PORT", "portainer", "port", 9443),
+    ("IRIS_PORT", "iris", "port", 8443),
+    ("TIMESKETCH_PORT", "timesketch", "port", 5000),
     ("VOLWEB_PORT", "volweb", "port", 8002),
     ("VELOX_AGENT_PORT", "velociraptor", "agent_port", 8000),
 ]
+# What 20261116 to 20261217 shipped in config.yaml: read as the default (see
+# services/network_settings.py, which must stay identical).
+FORMER = {"KIBANA_PORT": 5602, "PORTAINER_PORT": 9444, "IRIS_PORT": 8444, "TIMESKETCH_PORT": 5443}
 # A public bind on any of these collides with the dashboard or with a module's
-# 127.0.0.1-only publish (0.0.0.0:N cannot bind while 127.0.0.1:N is held).
+# 127.0.0.1-only publish (0.0.0.0:N cannot bind while 127.0.0.1:N is held). The four
+# tools in FORMER are published per address instead, so BOX_ONLY is free for them.
+BOX_ONLY = (5601, 8443, 9443, 5000)
 RESERVED = {80: "the dashboard", 443: "the dashboard", 8080: "the dashboard",
             9200: "Elasticsearch", 5601: "Kibana (box-only)", 5044: "Logstash",
             9600: "Logstash", 50000: "Logstash", 8443: "IRIS (box-only)",
@@ -122,10 +128,12 @@ for var, mod, key, default in SPECS:
         port = int(raw)
     else:
         port = None
+    if port is not None and port == FORMER.get(var):
+        port = default
     print(f"{var}={port if port is not None else raw}")
     if port is None or not 1 <= port <= 65535:
         errs.append(f"{name}: '{raw}' is not a port number (1-65535)")
-    elif port in RESERVED:
+    elif port in RESERVED and not (var in FORMER and port in BOX_ONLY):
         errs.append(f"{name}: {port} is already used by {RESERVED[port]}")
     elif port in seen:
         errs.append(f"{name}: {port} is also {seen[port]}")

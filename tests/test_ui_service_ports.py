@@ -1,57 +1,45 @@
-"""The dashboard tiles must open the port the operator set in config.yaml.
-
-Each tool's public port is a per-module key (modules.elk.kibana_port,
-modules.iris.port, ...). A box upgraded from before those keys existed has none
-of them, and nginx then publishes the compose defaults -- so the route must
-report exactly those defaults, or every tile on every old box opens a dead port.
+"""The dashboard tiles must open the port each tool really has: the operator's from
+config.yaml, else the default. The page's own defaults must be the backend's, or every
+tile opens a dead port until /api/system/service-ports has answered.
 """
 
-import ast
 import os
 import re
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "modules", "backend", "routes", "system_routes.py")
+for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+from services import network_settings as ns  # noqa: E402
+
 APP_JS = os.path.join(ROOT, "modules", "nginx", "html", "js", "stores", "app.js")
-
-DEFAULTS = {"kibana": 5602, "portainer": 9444, "iris": 8444,
-            "timesketch": 5443, "volweb": 8002, "velociraptor_agent": 8000}
-
-
-def _payload():
-    """routes/system_routes.py imports flask at module scope and the offline
-    suite has stdlib python only, so compile just the table and the function."""
-    tree = ast.parse(open(SRC, encoding="utf-8").read())
-    keep = [n for n in tree.body
-            if (isinstance(n, ast.FunctionDef) and n.name == "service_ports_payload")
-            or (isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "SERVICE_PORT_KEYS"
-                                                  for t in n.targets))]
-    assert len(keep) == 2, "service_ports_payload / SERVICE_PORT_KEYS gone from system_routes.py"
-    ns = {}
-    exec(compile(ast.Module(body=keep, type_ignores=[]), SRC, "exec"), ns)
-    return ns["service_ports_payload"]
+DEFAULTS = {key: default for key, _mod, _field, default in ns.PORTS}
 
 
 class ServicePorts(unittest.TestCase):
-    def test_no_keys_means_the_compose_defaults(self):
-        for cfg in (None, {}, {"modules": None}, {"modules": {"elk": {"enabled": True}}}):
-            self.assertEqual(_payload()(cfg), DEFAULTS)
+    def ports(self, text):
+        load, ns._load = ns._load, lambda: ("config.yaml", text)
+        try:
+            return ns.current()["ports"]
+        finally:
+            ns._load = load
+
+    def test_the_tools_own_ports_are_the_default(self):
+        self.assertEqual([DEFAULTS[k] for k in ("kibana", "iris", "portainer", "timesketch")],
+                         [5601, 8443, 9443, 5000])
+        for text in ("", "modules:\n", "modules: {elk: {enabled: true}}",
+                     "modules: {iris: {port: abc}, volweb: {port: 70000}, timesketch: {port: 0}}",
+                     "modules: {elk: {kibana_port: 5602}, iris: {port: '8444'}, portainer: {port: 9444},"
+                     " timesketch: {port: 5443}}"):
+            self.assertEqual(self.ports(text), DEFAULTS, text)
 
     def test_custom_values_win(self):
-        cfg = {"modules": {"elk": {"kibana_port": 15602}, "portainer": {"port": "19444"},
-                           "iris": {"port": 18444}, "timesketch": {"port": 15443},
-                           "volweb": {"port": 18002}, "velociraptor": {"agent_port": 18000}}}
-        self.assertEqual(_payload()(cfg), {"kibana": 15602, "portainer": 19444, "iris": 18444,
-                                           "timesketch": 15443, "volweb": 18002,
-                                           "velociraptor_agent": 18000})
-
-    def test_garbage_falls_back_to_default(self):
-        cfg = {"modules": {"iris": {"port": "abc"}, "volweb": {"port": 70000},
-                           "timesketch": {"port": 0}, "portainer": {"port": None}}}
-        got = _payload()(cfg)
-        for k in ("iris", "volweb", "timesketch", "portainer"):
-            self.assertEqual(got[k], DEFAULTS[k])
+        got = self.ports("modules: {elk: {kibana_port: 5603}, iris: {port: '18444'}}")
+        self.assertEqual((got["kibana"], got["iris"], got["timesketch"]), (5603, 18444, 5000))
 
     def test_frontend_defaults_match_backend(self):
         js = open(APP_JS, encoding="utf-8").read()

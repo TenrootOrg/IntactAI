@@ -40,9 +40,11 @@ test_kibana_has_no_base_path() {
 test_public_ports_host_side_configurable() {
     local n v
     n="$(cat "${M}/nginx/docker-compose.yaml")"
-    for m in KIBANA_PORT:-5602:5602 PORTAINER_PORT:-9444:9444 IRIS_PORT:-8444:8444 \
-             TIMESKETCH_PORT:-5443:5443 VOLWEB_PORT:-8002:8002; do
-        assert_contains "$n" "\"\${${m%:*}}:${m##*:}\"" "nginx publishes ${m}"
+    assert_contains "$n" '"${VOLWEB_PORT:-8002}:8002"' "nginx publishes VolWeb"
+    # The other tools' ports are held on 127.0.0.1: here they would keep nginx, and the
+    # dashboard with it, from starting. services/tool_ports.py publishes them.
+    for m in KIBANA_PORT PORTAINER_PORT IRIS_PORT TIMESKETCH_PORT; do
+        assert_not_contains "$n" "${m}" "nginx does not publish ${m}"
     done
     v="$(cat "${M}/velociraptor/docker-compose.yaml")"
     assert_contains "$v" '"${VELOX_AGENT_PORT:-8000}:8000"' "velociraptor agent port"

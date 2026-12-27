@@ -372,11 +372,11 @@ class PerClientLockout(Base):
 
     def test_unresolvable_nginx_trusts_nobody(self):
         auth._resolve_nginx = _REAL_RESOLVE
-        auth.NGINX_HOST, host = "nginx.invalid", auth.NGINX_HOST
+        auth.NGINX_HOSTS, hosts = ("nginx.invalid",), auth.NGINX_HOSTS
         try:
             self.assertEqual(call(lambda: routes._client_ip(), ip="10.1.2.3")[0], NGINX)
         finally:
-            auth.NGINX_HOST = host
+            auth.NGINX_HOSTS = hosts
 
     def test_global_brake_after_many_failures_from_many_addresses(self):
         for i in range(auth.GLOBAL_BRAKE_FAILURES):

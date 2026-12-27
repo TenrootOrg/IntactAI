@@ -22,6 +22,7 @@ docker() {
     if [[ -n "$DOCKER_FAIL_ONCE" && "docker $* @${PWD##*/}" == *"$DOCKER_FAIL_ONCE"* && ! -e "$WORK/.failed" ]]; then
         : > "$WORK/.failed"; return 1
     fi
+    [[ "$*" == "ps -aq --filter name=^intact_port_" && -n "${HELD_IDS:-}" ]] && echo "$HELD_IDS"
     [[ "$*" == *"diff "* && -n "$DIFF_OUT" ]] && echo "$DIFF_OUT"
     return 0
 }
@@ -110,7 +111,7 @@ test_ports_only_recreates_nginx_only() {
     assert_false stub_called_with docker "@velociraptor"
     assert_false stub_called_with docker "restart"
     assert_false stub_called_with docker "exec"
-    assert_eq "$(stub_call_count docker)" "2" "docker info + the nginx stack"
+    assert_eq "$(stub_call_count docker)" "3" "docker info, the tool ports, the nginx stack"
     assert_false test -e "$WORK/modules/nginx/ssl/nginx-cert.crt"   # no cert regenerated
     assert_contains "$RUN_OUT" "Timesketch:  https://10.0.0.5:6443"
     assert_not_contains "$RUN_OUT" "cut off"
@@ -199,17 +200,32 @@ test_agent_port_failure_reverts_env_so_rerun_retries() {
 
 # A taken host port makes compose fail after it removed intact_nginx: the
 # dashboard must come back on the old ports and the next run must retry.
+# VolWeb takes the number Kibana leaves: Kibana's container must let go of it before
+# intact_nginx is recreated, or the dashboard does not come back.
+test_the_tool_ports_are_free_before_nginx_is_recreated() {
+    _setup
+    _set_ports volweb port 5603
+    HELD_IDS="abc123"
+    _run; HELD_IDS=""
+    assert_eq "$RUN_RC" "0"
+    local rm_line up_line
+    rm_line="$(grep -n 'docker rm -f abc123' "$STUB_LOG" | cut -d: -f1)"
+    up_line="$(grep -n 'compose up -d --pull never @nginx' "$STUB_LOG" | cut -d: -f1)"
+    assert_true test "${rm_line:-999}" -lt "${up_line:-0}"
+    _teardown
+}
+
 test_nginx_recreate_failure_restores_old_ports() {
     _setup
-    _set_ports timesketch port 6443
+    _set_ports volweb port 6443
     DOCKER_FAIL_ONCE="compose up -d --pull never @nginx"
     _run
     assert_eq "$RUN_RC" "1"
-    assert_eq "$(_env nginx TIMESKETCH_PORT)" "5443"
+    assert_eq "$(_env nginx VOLWEB_PORT)" "8002"
     assert_eq "$(grep -c 'compose up -d --pull never @nginx' "$STUB_LOG")" "2" "brought back up"
     reset_stubs; _run
     assert_eq "$RUN_RC" "0"
-    assert_eq "$(_env nginx TIMESKETCH_PORT)" "6443"
+    assert_eq "$(_env nginx VOLWEB_PORT)" "6443"
     _teardown
 }
 

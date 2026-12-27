@@ -456,6 +456,12 @@ recreate_cert_consumers() {
     done
 
     return 0
+
+    # The tools' browser ports (services/tool_ports.py). A failure is the backend's to
+    # repair: it starts them again within a minute.
+    for c in $(docker ps --filter 'name=^intact_port_' --format '{{.Names}}' 2>/dev/null); do
+        docker restart "$c" >/dev/null 2>&1 || true
+    done
 }
 
 # ============================================================================

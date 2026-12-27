@@ -11,12 +11,12 @@ window.services = {
     // tool runs in a separate origin from the dashboard. These are the
     // defaults; the operator can move them in config.yaml (modules.*), and
     // loadServicePorts() picks the real ones up after login.
-    timesketch: { port: 5443, protocol: 'https' },
-    kibana: { port: 5602, protocol: 'https' },
+    timesketch: { port: 5000, protocol: 'https' },
+    kibana: { port: 5601, protocol: 'https' },
     // /__intact_sso (nginx -> backend) signs IRIS in through its own form: its pages
     // need IRIS's session, not just the key nginx injects.
-    iris: { port: 8444, protocol: 'https', entry: '__intact_sso' },
-    portainer: { port: 9444, protocol: 'https' },
+    iris: { port: 8443, protocol: 'https', entry: '__intact_sso' },
+    portainer: { port: 9443, protocol: 'https' },
     // /__intact_sso (nginx) primes VolWeb's SPA so it skips its own login: nginx
     // signs every VolWeb request in as the dashboard user.
     volweb: { port: 8002, protocol: 'https', entry: '__intact_sso' }

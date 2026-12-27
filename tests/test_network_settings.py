@@ -121,6 +121,11 @@ class MatchesLibConfig(unittest.TestCase):
                          [(m, k, d) for _key, m, k, d in ns.PORTS])
         reserved = re.search(r"RESERVED = (\{.*?\})\n", src, re.S).group(1)
         self.assertEqual(eval(reserved), ns.RESERVED)  # noqa: S307 -- our own source
+        env = {"kibana": "KIBANA_PORT", "portainer": "PORTAINER_PORT", "iris": "IRIS_PORT",
+               "timesketch": "TIMESKETCH_PORT"}
+        former = eval(re.search(r"FORMER = (\{.*?\})\n", src, re.S).group(1))  # noqa: S307
+        self.assertEqual(former, {env[k]: v for k, v in ns.FORMER.items()})
+        self.assertEqual(eval(re.search(r"BOX_ONLY = (\(.*?\))\n", src).group(1)), ns.BOX_ONLY)  # noqa: S307
 
 
 class Validate(Base):
@@ -133,7 +138,7 @@ class Validate(Base):
     def test_missing_ports_keep_current_and_digit_strings_count(self):
         _d, p = ns.validate("10.0.0.9", {"iris": "8445"})
         self.assertEqual(8445, p["iris"])
-        self.assertEqual(9444, p["portainer"])
+        self.assertEqual(9443, p["portainer"], "9444 is what the releases before shipped, not a choice")
         self.assertEqual(8002, p["volweb"])  # absent from config.yaml: the default
 
     def test_bad_ports(self):
