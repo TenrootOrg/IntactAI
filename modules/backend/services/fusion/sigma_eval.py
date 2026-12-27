@@ -37,7 +37,10 @@ SIGMAHQ = next((d for d in (os.getenv("SIGMA_RULES_DIR"), "/opt/sigma-rules")
 # tampering + count rules), scored on real attack recordings; their intact.* fields come
 # from services/aws/cloudtrail_enrich.py (2026-10-26).
 AWS_BUNDLED = os.path.join(_APP, "config", "sigma-aws")
-RULE_DIRS = (os.path.join(SIGMAHQ, "rules"), os.path.join(SIGMAHQ, "rules-emerging-threats"), BUNDLED, AWS_BUNDLED)
+# Azure / Entra / Microsoft 365: one rule per act, read from services/fusion/cloud_audit.py's facts.
+AZURE_BUNDLED = os.path.join(_APP, "config", "sigma-azure")
+RULE_DIRS = (os.path.join(SIGMAHQ, "rules"), os.path.join(SIGMAHQ, "rules-emerging-threats"), BUNDLED, AWS_BUNDLED,
+             AZURE_BUNDLED)
 DEMOTE = os.path.join(os.path.dirname(BUNDLED), "sigma_demote.yaml")   # SigmaHQ rules noisy on benign data
 LEVELS = {"informational": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 MIN_LEVEL = "medium"                 # below it a rule is context, never a detection
@@ -707,6 +710,8 @@ ALIASES = {
     # write operationName / properties.activityDisplayName. 18 rules (11 high) never
     # matched a real row until 2026-10-21.
     "properties.message": ["operationname", "properties.activitydisplayname", "activitydisplayname"],
+    # Graph and Microsoft-Extractor-Suite call it activityDisplayName only.
+    "operationname": ["properties.activitydisplayname", "activitydisplayname"],
     # DNS rules (category dns): the record type and answer, as Zeek, Suricata EVE, Route 53
     # resolver logs and ECS write them.
     "record_type": ["qtype_name", "dns.rrtype", "query_type", "dns.question.type", "querytype"],
@@ -1093,6 +1098,13 @@ def profiles(row) -> set:
         out.add(("azure", None, "auditlogs"))
     if _has(ev, "operationName") and _has(ev, "resourceId", "ResourceId", "properties.eventCategory"):
         out.add(("azure", None, "activitylogs"))
+    cloud = ev.row.get("intact.cloud")
+    if cloud:
+        out.add(("azure", None, "intact"))
+        if cloud == "azure":           # Sentinel's OperationNameValue, the az command line's {value: ...}, Elastic
+            out.add(("azure", None, "activitylogs"))
+        elif cloud == "entra":
+            out.add(("azure", None, "auditlogs"))
     if _has(ev, "riskEventType"):
         out.add(("azure", None, "riskdetection"))
     # O365 Management Activity: Workload, or (a field-trimmed export) RecordType /

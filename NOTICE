@@ -58,6 +58,17 @@ Sigma rules
   Source:  https://github.com/SigmaHQ/sigma
   License: Detection Rule License (DRL) 1.1
 
+Splunk security_content (detections adapted to Sigma in modules/backend/config/sigma-escu
+and modules/backend/config/sigma-azure)
+  Copyright (c) Splunk Inc.
+  License: Apache-2.0
+  Source:  https://github.com/splunk/security_content
+
+Microsoft Sentinel content (two detections adapted in modules/backend/config/sigma-azure)
+  Copyright (c) Microsoft Corporation
+  License: MIT
+  Source:  https://github.com/Azure/Azure-Sentinel
+
 Hayabusa (rules used as input to Velociraptor artifact)
   Copyright (c) Yamato Security
   Source:  https://github.com/Yamato-Security/hayabusa

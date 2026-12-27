@@ -1103,6 +1103,27 @@ def parse(text) -> tuple[str, list]:
     return read(text)[:2]
 
 
+def _json_in_a_row(s):
+    """The records of several JSON documents one after the other: Microsoft-Extractor-Suite
+    writes each page of results as a list of its own into the same file. As free text not one
+    row was read, and the model got the file. [] for one record per line (the line reader's)
+    and for a file with anything else in it."""
+    dec, at, out, n = json.JSONDecoder(), 0, [], 0
+    try:
+        while at < len(s):
+            if s[at] in " \t\r\n,":
+                at += 1
+                continue
+            doc, end = dec.raw_decode(s, at)
+            if not n and isinstance(doc, dict) and "\n" not in s[at:end]:
+                return []
+            out += _json_records(doc)
+            at, n = end, n + 1
+    except (ValueError, RecursionError):
+        return []
+    return out
+
+
 def read(text) -> tuple[str, list, list]:
     """(format, rows, leftover lines). format is "" when no structure was found --
     the caller then has free text. Rows are flat dicts of the file's own columns.
@@ -1113,6 +1134,9 @@ def read(text) -> tuple[str, list, list]:
     if s[:1] in "[{":
         try:
             recs = _json_records(json.loads(s))
+        except (ValueError, RecursionError):
+            recs = _json_in_a_row(s)
+        try:
             rows = [r for r in (_guard(_flat, _splunk_export(r)) for r in recs if isinstance(r, dict)) if r]
             if rows:
                 return "json", rows[:MAX_ROWS], []
@@ -1460,7 +1484,11 @@ def recognized(rows) -> bool:
     # auditd Sigma rules are written for exactly these records: as text they never run.
     if sum(1 for r in rows if str((r.get("raw") or {}).get("msg") or "").startswith("audit(")) >= 0.5 * k:
         return True
-    return j >= 0.5 * k
+    if j >= 0.5 * k:
+        return True
+    # A cloud audit log of what applications did names no user, host or address column.
+    head = rows[:50]
+    return sum(1 for r in head if isinstance(r.get("raw"), dict) and "intact.cloud" in sigma_event(r["raw"])) >= 0.5 * len(head)
 
 
 _UNNAMED = re.compile(r"c\d+|_line|syslog_header")
@@ -1485,7 +1513,9 @@ def _sev_scale(col, vals):
         return 10
     # Numbers that are no severity scale: a syslog level (0..7, 7 = debug), a syslog
     # PRI (0..191), anything past 100. Only words count there.
-    if name in ("level", "pri", "priority") or top > 100:
+    # A log level too: Azure and Windows write 4 for "informational", and read as 4 of 5 it
+    # made every sign-in of an Elastic export a high detection.
+    if name in ("level", "loglevel", "eventlevel", "bodylevel", "pri", "priority") or top > 100:
         return "words"
     return top
 
@@ -2218,7 +2248,39 @@ def sigma_event(raw):
             row = enrich(dict(row))
         except Exception:                                  # noqa: BLE001 -- the row as it was
             pass
-    return row
+        return row
+    try:
+        from .cloud_audit import facts
+        got = facts(row)                                   # Azure / Entra / Microsoft 365: intact.* fields
+    except Exception:                                      # noqa: BLE001 -- the row as it was
+        got = {}
+    return {**row, **got} if got else row
+
+
+_DATA_TAG = re.compile(r"<Data(?:\s+Name=(?:\"([^\"]*)\"|'([^']*)'))?\s*(?:/>|>(.*?)</Data>)", re.S)
+
+
+def _event_table(rows):
+    """Sentinel's `Event` table keeps a Windows event's fields as XML text in EventData, and
+    the channel and provider as EventLog and Source: not one rule read a Sysmon or a
+    PowerShell event exported from it. The fields are added beside what the row says."""
+    import html
+    for r in rows:
+        x = r.get("EventData")
+        if not (r.get("EventLog") and r.get("EventID") not in (None, "") and isinstance(x, str) and "<Data" in x):
+            continue
+        r.setdefault("Channel", r["EventLog"])
+        r.setdefault("Provider_Name", r.get("Source"))
+        plain = []
+        for n1, n2, v in _DATA_TAG.findall(x):
+            v = html.unescape(v or "").strip()
+            if n1 or n2:
+                r.setdefault(n1 or n2, v)
+            elif v:
+                plain.append(v)
+        if plain:                                          # classic PowerShell 400 / 800: unnamed values
+            r.setdefault("Data", "\n".join(plain))
+    return rows
 
 
 def rule_fields(raw, depth=0) -> dict:
@@ -2249,6 +2311,16 @@ def rule_fields(raw, depth=0) -> dict:
     return more
 
 
+def _cloud_who(n, ev):
+    """Who did it and to which account, for a cloud audit row whose columns do not say: Sentinel
+    keeps InitiatedBy and TargetResources as JSON text, and an application is no user column."""
+    who, what = ev.get("intact.actor"), str(ev.get("intact.object") or "")
+    if who and not n.get("user"):
+        n["user"] = who
+    if ev["intact.cloud"] == "entra" and _UPN.fullmatch(what) and what.lower() != str(n.get("user") or "").lower():
+        n["users"] = sorted({*(n.get("users") or []), what})
+
+
 def sigma_pass(out, log=None) -> dict:
     """Run the community Sigma rules (SigmaHQ, /opt/sigma-rules) over every row --
     the structured row as the product wrote it, a free-text line as text. A hit
@@ -2273,7 +2345,10 @@ def sigma_pass(out, log=None) -> dict:
     for i, r in enumerate(out):
         raw = r.get("raw") or {}
         try:
-            hits = sigma_eval.evaluate(sigma_event(raw), loaded["rules"], cache)
+            ev = sigma_event(raw)
+            if ev.get("intact.cloud") in ("entra", "azure"):
+                _cloud_who(r["n"], ev)
+            hits = sigma_eval.evaluate(ev, loaded["rules"], cache)
         except Exception:                                  # noqa: BLE001 -- one row, never the file
             continue
         if not hits:
@@ -2997,6 +3072,8 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
                      "alerts": len(out), "row_errors": 0, "thor": st,
                      "first_ts": tss[0] if tss else None, "last_ts": tss[-1] if tss else None}
     fmt, rows, left = (*text, []) if given else read(text)
+    if rows and "EventLog" in rows[0]:
+        rows = _event_table(rows)
     mapping = detect_columns(rows) if rows else {}
     known = {} if known is None else known
     if rows:

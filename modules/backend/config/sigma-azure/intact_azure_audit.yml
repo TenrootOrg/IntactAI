@@ -1,0 +1,1107 @@
+# Azure / Entra ID / Microsoft 365 audit rules beside the installed SigmaHQ and Splunk ones (2026-12-27).
+# Generic: no tenant, account, tool or actor name.
+#   - A rule with `related` is a published one (Splunk security_content, Apache-2.0; Microsoft Sentinel,
+#     MIT) under its own name. Its condition is written on the intact.* fields of
+#     services/fusion/cloud_audit.py, so it works on all five ways these logs are exported.
+#   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27).
+# What an installed rule already says is not repeated here.
+# Levels: an act that hands over the tenant is high or critical; one administrator action that is
+# also ordinary work is medium, whatever an attacker may use it for.
+---
+title: Azure AD Privileged Role Assigned
+id: b3ae4d31-3307-5fdb-adf3-612994c93519
+related:
+- id: a28f0bc3-3400-4a6e-a2da-89b9e95f0d2a
+  type: derived
+- id: 825fed20-309d-4fd1-8aaf-cd49c1bb093c
+  type: derived
+- id: db435700-4ddc-4c23-892e-49e7525d7d39
+  type: derived
+status: experimental
+description: 'An account was given Global Administrator, Privileged Role Administrator or Privileged Authentication Administrator: each can take over the whole tenant.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_privileged_role_assigned.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_global_administrator_role_assigned.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_privileged_role_assigned.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'role-added'
+    intact.role_tier: 'top'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: high
+---
+title: Azure AD Privileged Role Assigned to Service Principal
+id: 779600ad-0dc0-5537-8f84-d5a41e0b4a06
+related:
+- id: 5dfaa3d3-e2e4-4053-8252-16d9ee528c41
+  type: derived
+- id: 80f3fc1b-705f-4080-bf08-f61bf013b900
+  type: derived
+status: experimental
+description: 'An application, not a person, was given a role that controls the whole tenant. Applications sign in without MFA.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_privileged_role_assigned_to_service_principal.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_privileged_role_assigned_to_service_principal.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'role-added'
+    intact.role_tier: 'top'
+    intact.to_app: 'true'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A few identity-governance products need this; confirm with their owner'
+level: critical
+---
+title: Azure AD Privileged Graph API Permission Assigned
+id: fa448712-7551-53ad-8003-4ecd58ec67df
+related:
+- id: 5521f8c5-1aa3-473c-9eb7-853701924a06
+  type: derived
+- id: 29eb39d3-2bc8-49cc-99b3-35593191a588
+  type: derived
+- id: 868f3131-d5e1-4bf1-af5b-9b0fbaaaedbb
+  type: derived
+- id: b686d0bd-cca7-44ca-ae07-87f6465131d9
+  type: derived
+status: experimental
+description: 'An application was given an API permission that lets it give itself any role or permission, or open every mailbox.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_privileged_graph_api_permission_assigned.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_service_principal_privilege_escalation.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'app-permission-added'
+    intact.permission_tier: 'top'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Identity-governance and backup products; confirm the owner of the application'
+level: high
+---
+title: O365 Mailbox Read Access Granted to Application
+id: 32f65a85-79b7-52f1-b3ec-4cbf1c7bc62e
+related:
+- id: 27ab61c5-f08a-438a-b4d3-325e666490b3
+  type: derived
+status: experimental
+description: 'An application was given an API permission to read or change mail, files or the directory for everybody.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_mailbox_read_access_granted_to_application.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.collection
+- attack.t1098.003
+- attack.t1114.002
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'app-permission-added'
+    intact.permission_tier: 'data'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Backup, archive and security products'
+level: medium
+---
+title: New access credential added to Application or Service Principal
+id: c38ac71b-adcd-5dfb-9b38-5af363d45b05
+related:
+- id: 79566f41-df67-4e10-a703-c38a6213afd8
+  type: derived
+status: experimental
+description: 'A new secret or certificate was added to an application or service principal: whoever holds it can sign in as the application, without MFA.'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20Entra%20ID/Analytic%20Rules/NewAppOrServicePrincipalCredential.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'credential-added'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal when a secret is renewed'
+level: medium
+---
+title: Azure AD Federated Identity Credential Added To Service Principal
+id: 730a03e2-7b75-5199-b140-4837489f012a
+related:
+- id: bfa745d4-4e43-4ff1-ad15-2f663fdf5cbf
+  type: derived
+status: experimental
+description: 'An outside identity provider may now sign in as this application, with no secret to steal or revoke.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_federated_identity_credential_added_to_service_principal.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'federated-credential-added'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal when a build pipeline is connected'
+level: medium
+---
+title: Azure AD Temporary Access Pass Created
+id: a893d6f5-0722-5b2c-8c03-a387c07d43df
+related:
+- id: f820b423-7299-4bb6-9bf3-860bd475cddb
+  type: derived
+status: experimental
+description: 'A temporary access pass was created for an account: it signs in without the password and can register new MFA.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_temporary_access_pass_created.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1556.006
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'temporary-pass-created'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal in passwordless onboarding'
+level: medium
+---
+title: Azure AD Tenant Wide Admin Consent Granted
+id: 51b1b2e9-a42f-501d-af2d-32e09ff7b694
+related:
+- id: dc02c0ee-6ac0-4c7f-87ba-8ce43a4e4418
+  type: derived
+- id: 50eaabf8-5180-4e86-bfb2-011472c359fc
+  type: derived
+status: experimental
+description: 'An administrator consented, for the whole tenant, to an application that can read or change mail or files.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_tenant_wide_admin_consent_granted.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_tenant_wide_admin_consent_granted.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1528
+- attack.t1098.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'consent-admin'
+    intact.permission_tier: 'data'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A new business application: confirm its publisher'
+level: high
+---
+title: O365 Mail or File Permissioned Application Consent Granted by User
+id: 5dbd5814-1c40-5a70-b421-79a7bee4b5a3
+related:
+- id: fddad083-cdf5-419d-83c6-baa85e329595
+  type: derived
+- id: 6c382336-22b8-4023-9b80-1689e799f21f
+  type: derived
+status: experimental
+description: 'A user let an application read or change their mail or files: the usual result of consent phishing.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_mail_permissioned_application_consent_granted_by_user.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_file_permissioned_application_consent_granted_by_user.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1528
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'consent-user'
+    intact.permission_tier: 'data'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Users connect calendar, notes and mail applications'
+level: medium
+---
+title: Azure AD Guest User Type Changed To Member
+id: ae184e83-c70b-5421-95a4-945b28cf72d5
+related:
+- id: 487e9b86-49dc-48a9-bbb3-747df56b4db0
+  type: derived
+status: experimental
+description: 'An outside guest account was changed to a full member of the tenant.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_guest_user_type_changed_to_member.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'guest-made-member'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal after a company merger'
+level: medium
+---
+title: O365 Bypass MFA via Trusted IP
+id: 736db07e-246d-5108-bb43-17a9324e5d4a
+related:
+- id: c783dd98-c703-4252-9e8a-f19d9f66949e
+  type: derived
+status: experimental
+description: 'Sign-ins from a new address are no longer asked for MFA.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_bypass_mfa_via_trusted_ip.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556.006
+- attack.t1562.007
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'mfa-trusted-address-added'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal when an office gets a new address'
+level: medium
+---
+title: Azure Automation Account Created
+id: de49c60c-e4c9-5b92-827c-d11ac4374c65
+related:
+- id: 860902fd-2e76-46b3-b050-ba548dab576c
+  type: derived
+status: experimental
+description: 'An automation account was created: it can hold an identity and run code with its rights.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_automation_account_created.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith:
+    - 'microsoft.automation/automationaccounts/write'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal when administrators build automation'
+level: medium
+---
+title: Azure Automation Runbook Created
+id: 969916fa-8457-564f-a995-d0f9eeca8be5
+related:
+- id: 178d696d-6dc6-4ee8-9d25-93fee34eaf5b
+  type: derived
+status: experimental
+description: 'An automation runbook was created or changed: it runs code with the rights of its account.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_automation_runbook_created.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1136.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith:
+    - '/automationaccounts/runbooks/write'
+    - '/automationaccounts/runbooks/draft/write'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal when administrators build automation'
+level: medium
+---
+title: Azure Runbook Webhook Created
+id: 3a1ec904-0a84-530b-9960-5575427164b1
+related:
+- id: e98944a9-92e4-443c-81b8-a322e33ce75a
+  type: derived
+status: experimental
+description: 'A webhook was created for a runbook: anybody with its address can start the code from outside, without an account.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_runbook_webhook_created.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1078.004
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith:
+    - '/automationaccounts/webhooks/write'
+    - '/automationaccounts/webhooks/action'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal when another system starts the automation'
+level: medium
+---
+title: O365 New Email Forwarding Rule Created
+id: dd2d3592-69e1-567b-967c-720750e08ca2
+related:
+- id: 68469fd0-1315-44ba-b7e4-e92847bb76d6
+  type: derived
+status: experimental
+description: 'An inbox rule was created or changed to forward or redirect mail.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_new_email_forwarding_rule_created.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1114.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'mail-forwarded'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Users forwarding to a colleague or their own second mailbox: check the address'
+level: medium
+---
+title: O365 BEC Email Hiding Rule Created
+id: 852fb5b5-b1b6-5b17-bf82-883735994e64
+related:
+- id: 603ebac2-f157-4df7-a6ac-34e8d0350f86
+  type: derived
+status: experimental
+description: 'An inbox rule hides mail from the mailbox owner: at least three of a folder nobody opens, marked as read, a very short name, a name of repeated characters.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_bec_email_hiding_rule_created.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1564.008
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'mail-hidden'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Rare'
+level: high
+---
+title: O365 New Forwarding Mailflow Rule Created
+id: 328d299f-0fe7-5956-9f2a-d33505cce325
+related:
+- id: 289ed0a1-4c78-4a43-9321-44ea2e089c14
+  type: derived
+status: experimental
+description: 'A rule for the whole organisation copies or redirects mail to another address.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_new_forwarding_mailflow_rule_created.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1114.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'mail-copied-for-everyone'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Archiving and compliance products'
+level: medium
+---
+title: 'Counted: reset'
+id: 942ac402-d9b6-502e-bd4e-e8a760b76364
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.reset:
+    - 'enabled'
+    - 'password'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_reset
+---
+title: Azure AD User Enabled And Password Reset
+id: c8474e2c-d8c0-533f-b15a-50566dc402f4
+related:
+- id: 1347b9e8-2daa-4a6f-be73-b421d3d9e268
+  type: derived
+status: experimental
+description: 'A disabled account was enabled and given a new password within an hour: a quiet way back in.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_user_enabled_and_password_reset.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_reset
+  group-by:
+  - intact.actor
+  - intact.object
+  timespan: 1h
+  condition:
+    gte: 2
+    field: intact.reset
+falsepositives:
+- 'An employee who returns'
+level: medium
+---
+title: 'Counted: stage'
+id: 452f2c54-886b-50af-b92e-eaf08769aba1
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.stage:
+    - 'credential'
+    - 'access'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_stage
+---
+title: Credential Changes And Role Assignments By The Same Identity Within An Hour
+id: 4d89bd9b-eed9-56ea-885b-888e892def90
+status: experimental
+description: 'Within one hour the same identity added a credential to an application and gave a role or permission: the usual way to turn one stolen application into the tenant.'
+references:
+- https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.001
+- attack.t1098.003
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_stage
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 2
+    field: intact.stage
+falsepositives:
+- 'Setting up a new application by hand or by script; confirm the application is known'
+level: high
+---
+title: 'Counted: vault read'
+id: 0a2df443-1571-513e-8ba4-78e39f26072d
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'keyvault'
+    intact.op:
+    - 'SecretGet'
+    - 'KeyGet'
+    - 'CertificateGet'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_vault_read
+---
+title: Mass secret retrieval from Azure Key Vault
+id: 46cfb9a1-e856-51ee-a624-bebe7f239349
+related:
+- id: 24f8c234-d1ff-40ec-8b73-96b17a3a9c1c
+  type: derived
+status: experimental
+description: 'One identity read 20 or more different secrets, keys or certificates within 15 minutes.'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20Key%20Vault/Analytic%20Rules/KeyvaultMassSecretRetrieval.yaml
+- https://jeffreyappel.nl/artex-old-attacks-at-machine-speed-and-how-microsoft-defender-keeps-up/
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1555.006
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_vault_read
+  group-by:
+  - intact.actor
+  timespan: 15m
+  condition:
+    gte: 20
+    field: intact.object
+falsepositives:
+- 'An application that loads all its secrets when it starts; backup of the vault'
+level: medium
+---
+title: 'Counted: app secret'
+id: afa5938f-46bd-5f85-8362-5cda9de497cb
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'app-sign-in'
+    intact.secret:
+    - 'right'
+    - 'wrong'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_app_secret
+---
+title: Application Secret Guessing That Turns Into Success
+id: 80c7a7a2-9fba-5884-8d43-7a24fe18a99a
+status: experimental
+description: 'From one address, an application sign-in failed with a wrong secret and another succeeded within an hour.'
+references:
+- https://jeffreyappel.nl/artex-old-attacks-at-machine-speed-and-how-microsoft-defender-keeps-up/
+- https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse
+author: Jeffrey Appel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1110
+- attack.t1078.004
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_app_secret
+  group-by:
+  - intact.ip
+  timespan: 1h
+  condition:
+    gte: 2
+    field: intact.secret
+falsepositives:
+- 'A secret that was just renewed on a server'
+level: medium
+---
+title: 'Counted: app token'
+id: 54f7f38a-dee9-57ce-8988-a1d1a7b8c8ec
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'app-sign-in'
+    intact.managed: 'false'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_app_token
+---
+title: One Application Getting Tokens For Many Services
+id: fe48ce21-1c47-51a3-a262-dd8411b698f9
+status: experimental
+description: 'One application asked for access to 5 or more different services within 15 minutes from one address: trying what a stolen secret opens.'
+references:
+- https://jeffreyappel.nl/artex-old-attacks-at-machine-speed-and-how-microsoft-defender-keeps-up/
+author: Jeffrey Appel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1078.004
+- attack.t1550.001
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_app_token
+  group-by:
+  - intact.actor
+  - intact.ip
+  timespan: 15m
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- 'Large integrations that start all their jobs together'
+level: medium
+---
+title: Entra Identity Gave Itself A Tenant Role
+id: 87273314-c310-5118-a596-4592b884f750
+status: experimental
+description: 'An account or application gave itself a role that controls the whole tenant.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'role-added'
+    intact.self: 'true'
+    intact.role_tier: 'top'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Rare: an administrator adding a role to their own account'
+level: critical
+---
+title: Owner Added To A Service Principal
+id: f39693e2-39b4-578d-9e7c-05e17ac0d404
+status: experimental
+description: 'An account was made owner of a service principal: an owner can add a secret and sign in as it. (The installed rules cover the owner of an application.)'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'owner-added'
+    intact.op: 'Add owner to service principal'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal when a developer takes over an application'
+level: medium
+---
+title: Azure Role That Controls Access Given
+id: 3e756e02-dc8f-58f9-9766-cdcd9e394e86
+status: experimental
+description: 'Owner, User Access Administrator or Role Based Access Control Administrator was given on an Azure resource or subscription. (The installed rule is about any role.)'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.act: 'azure-role-added'
+    intact.role_tier: 'top'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Deployments that create their own resource groups; confirm the scope'
+level: high
+---
+title: Command Run On An Azure Virtual Machine
+id: f412abee-308a-5a24-8941-8a0cca332d46
+status: experimental
+description: 'A command was run on a virtual machine through Azure, as SYSTEM or root, without signing in to the machine.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1651
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith:
+    - '/runcommand/action'
+    - '/runcommands/write'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Administrators and some deployment tools'
+level: medium
+---
+title: Kubernetes Cluster Administrator Credential Read
+id: cf0847c1-937d-5853-a86f-b3e707a1294c
+status: experimental
+description: 'The administrator credential of an Azure Kubernetes cluster was read.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.007
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith:
+    - '/listclusteradmincredential/action'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Administrators opening the cluster with az aks get-credentials --admin'
+level: medium
+---
+title: App Service Publishing Credential Read
+id: f513d60a-e986-50ce-872b-e76b6ef616f8
+status: experimental
+description: 'The credential that publishes code to a web app was read.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith:
+    - '/publishxml/action'
+    - '/publishingcredentials/list/action'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Developers downloading a publish profile'
+level: medium
+---
+title: Azure Logging Switched Off
+id: 64344021-b619-5a16-ab8f-fe2fde918608
+status: experimental
+description: 'A diagnostic setting was deleted: the resource no longer sends its logs.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith:
+    - '/diagnosticsettings/delete'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal when a resource is removed'
+level: medium
+---
+title: Azure Delete Lock Removed
+id: bc8d3e1b-bb98-5155-9333-8b81d74bad22
+status: experimental
+description: 'A lock that protects a resource from deletion was removed.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1485
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith:
+    - '/locks/delete'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Normal before a planned removal'
+level: medium
+---
+title: Azure Disk Or Snapshot Opened For Download
+id: 420bb135-7459-54ff-a56a-75157769dac6
+status: experimental
+description: 'A download link was made for the disk or snapshot of a virtual machine: its files and password hashes can be read outside Azure.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.credential-access
+- attack.t1537
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith:
+    - '/disks/begingetaccess/action'
+    - '/snapshots/begingetaccess/action'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Administrators exporting a disk; backup products'
+level: medium
+---
+title: 'Counted: storage key'
+id: 221bcc25-84b3-55a8-9963-658d545bfa9a
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith: '/storageaccounts/listkeys/action'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_storage_key
+---
+title: Keys Of Many Storage Accounts Read Within An Hour
+id: fe861a53-63fb-59f9-8306-6cf8715bfc9f
+status: experimental
+description: 'One identity read the keys of 10 or more different storage accounts within an hour: each key opens all the data in its account.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552
+- attack.t1528
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_storage_key
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- 'A storage inventory or backup product'
+level: high
+---
+title: 'Counted: delete'
+id: 082b7cbe-e8cb-50bf-ba6e-bfb9fa9d8043
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.op|endswith: '/delete'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_delete
+---
+title: Many Azure Resources Deleted Within 15 Minutes
+id: f660c515-c61c-55aa-aa8d-1bcb04f01e32
+status: experimental
+description: 'One identity deleted 20 or more different Azure resources within 15 minutes.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_delete
+  group-by:
+  - intact.actor
+  timespan: 15m
+  condition:
+    gte: 20
+    field: intact.object
+falsepositives:
+- 'Removing a test environment'
+level: medium
+---
+title: 'Counted: graph read'
+id: 1d88cd68-4f21-5fb1-ab0d-0c9f074cda2c
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'graph'
+    intact.graph_map|re: '.+'
+    intact.ok: 'true'
+  filter:
+    intact.browser: 'true'
+  condition: selection and not filter
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_graph_read
+---
+title: Directory Mapped Through Microsoft Graph Within 10 Minutes
+id: 48a09c0a-0f1b-56e2-bb83-c767d12250fa
+status: experimental
+description: 'One application, not a browser, read 6 or more different parts of the directory (users, groups, applications, roles, policies ...) within 10 minutes.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1087.004
+- attack.t1069.003
+- attack.t1526
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_graph_read
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 6
+    field: intact.graph_map
+falsepositives:
+- 'Identity-governance, inventory and security-posture products'
+level: medium

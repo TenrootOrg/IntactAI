@@ -15,3 +15,13 @@ c977cb50-3dff-4a9f-b873-9290f56132f1: "AppX Located in Uncommon Directory Added 
 1b45b0d1-773f-4f23-aedc-814b759563b1: "Application AppID Uri Configuration Changes -- every Update service principal / Update application (Elastic's sample tenant)"
 46530378-f9db-4af9-a9e5-889c177d3881: "Azure Device or Configuration Modified or Deleted -- every Update device (Elastic's sample tenant)"
 d29ada0f-af45-4f27-8f32-f7b77c3dbc4e: "HackTool - SysmonEnte Execution -- 13 benign hits (AD Web Services reads the Sysmon process on a healthy DC, 2026-12-24)"
+# Entra ID rules that are true for ordinary work whatever the row says (2026-12-27). What matters in it
+# is judged by config/sigma-azure, which reads WHICH permission was given and to whom:
+5a2ec401-60bb-474e-b936-1e66e7aa4060: "Azure AD Service Principal Authentication -- every sign-in of every application"
+c1d147ae-a951-48e5-8b41-dcd0170c7213: "App Granted Microsoft Permissions -- every permission given to any application"
+5aecf3d5-f8a0-48e7-99be-3a759df7358f: "App Granted Privileged Delegated Or App Permissions -- every permission given to any application"
+a6355fbe-f36f-45d8-8efc-ab42465cbc52: "Delegated Permissions Granted For All Users -- every consent, also of one user for himself"
+# Templates with a value to fill in ("<Countries you DO operate out of>"): unfilled, they match every sign-in.
+8c944ecb-6970-4541-8496-be554b8e2846: "Successful Authentications From Countries You Do Not Operate Out Of -- the countries are a placeholder"
+5f521e4b-0105-4b72-845b-2198a54487b9: "Users Authenticating To Other Azure AD Tenants -- the tenant ids are placeholders"
+f272fb46-25f2-422c-b667-45837994980f: "Authentications To Important Apps Using Single Factor Authentication -- the application id is a placeholder"

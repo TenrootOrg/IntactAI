@@ -104,17 +104,27 @@ def _outcome_text(n, raw) -> str:
     return re.sub(r"[_.]", " ", " ".join(bits))
 
 
+# Entra codes that are a step of a normal sign-in, not a refused one: the session or token ran
+# out, "stay signed in?", pick an account, register or renew something, consent is needed. A busy
+# tenant writes thousands a day, and ten of them for one person read as a brute force. (The MFA
+# codes 50074 / 50076 / 500121 stay: a prompt that was not answered is what MFA fatigue is made of.)
+_ENTRA_STEP = {"16000", "16001", "16003", "50058", "50072", "50078", "50079", "50097", "50125", "50127", "50129",
+               "50132", "50133", "50140", "50143", "50173", "50199", "50207", "51006", "65001", "70008", "70043",
+               "70044", "81010", "81012", "81014", "90014", "700081", "700082", "700084"}
+
+
 def _entra_outcome(raw):
-    """Entra / Azure AD: errorCode / ResultType 0 = success, anything else failure."""
+    """Entra / Azure AD: errorCode / ResultType 0 = success, "step" for a step of a normal
+    sign-in, anything else failure. Microsoft 365 calls the code ErrorNumber."""
     if not isinstance(raw, dict):
         return None
     for k, v in raw.items():
         lk = re.sub(r"[^a-z]", "", str(k).lower())
-        if lk.endswith("errorcode") or lk == "resulttype":
+        if lk.endswith(("errorcode", "errornumber")) or lk == "resulttype":
             s = str(v).strip()
             if s.isdigit():
-                return "ok" if s == "0" else "fail"
-    return None
+                return "ok" if s == "0" else "step" if s in _ENTRA_STEP else "fail"
+    return "fail" if raw.get("Operation") == "UserLoginFailed" else "ok" if raw.get("Operation") == "UserLoggedIn" else None
 
 
 # Windows events say what they are by ID. Read by words, a Sysmon registry write
@@ -181,6 +191,8 @@ def auth_event(r, is_auth=False):
     if not user:
         return None
     outcome = _entra_outcome(raw)
+    if outcome == "step":
+        return None
     if outcome is None:
         if _FAIL.search(text):
             outcome = "fail"
