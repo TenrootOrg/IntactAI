@@ -178,5 +178,61 @@ class DnsAnswers(unittest.TestCase):
         self.assertEqual([], S.evaluate(X.sigma_event(self.zeek("A", ["IEX.example"])), [TXT]))
 
 
+def node_line(prio, **wrap):
+    """A line of a Kubernetes node's journal, as Google Cloud Logging exports it."""
+    return {"insertId": f"i{prio}", "timestamp": f"2026-12-20T10:00:0{prio}Z", "logName": "projects/proj/logs/kubelet",
+            "resource": {"type": "k8s_node", "labels": {"node_name": "node-1"}},
+            "jsonPayload": {"MESSAGE": "SyncLoop ADD", "PRIORITY": str(prio), "SYSLOG_IDENTIFIER": "kubelet", "_BOOT_ID": "b", **wrap}}
+
+
+class JournalLevel(unittest.TestCase):
+    """The journal's PRIORITY is a syslog level: 6 is information, no 6 of 10."""
+
+    def alerts(self, rows):
+        with mock.patch.dict(os.environ, {"INTACT_FUSION_RUST": os.environ.get("INTACT_FUSION_RUST", "1")}):
+            return X._read_piece("c", "r", "\n".join(map(json.dumps, rows)), lambda *a, **k: None, use_model=False)[1]["alerts"]
+
+    def test_everyday_lines_are_no_alerts(self):
+        self.assertEqual(0, self.alerts([node_line(p) for p in (6, 6, 5, 6, 3, 6)]))
+        self.assertEqual(0, self.alerts([node_line(p) for p in (3, 3, 2, 3)]))
+
+    def test_a_programs_own_level_in_the_wrapper(self):
+        rows = [{"timestamp": f"2026-12-20T10:00:0{i}Z", "logName": "projects/proj/logs/stdout", "resource": {"type": "k8s_container"},
+                 "jsonPayload": {"level": n, "msg": "request completed"}} for i, n in enumerate((30, 30, 50, 60))]
+        self.assertEqual(0, self.alerts(rows))
+
+    def test_the_scale_of_a_product_stays(self):
+        for col, vals, v, want in (("Priority", ["1", "3"], "1", "high"), ("jsonPayload.severity_score", ["2", "9"], "9", "critical"),
+                                   ("PRIORITY", ["6", "3"], "3", None), ("jsonPayload.PRIORITY", ["6"], "6", None)):
+            self.assertEqual(want, X._severity(v, X._sev_scale(col, vals)), col)
+
+
+class WhatAFileIs(unittest.TestCase):
+    """The Log says for each file what it is, or that Intact does not know it."""
+
+    @staticmethod
+    def say(rows):
+        return X.source_of([{"n": {}, "raw": r} for r in rows])
+
+    def test_the_line_in_the_log(self):
+        rules = [S.compile_rule({"title": "t", "id": "t", "level": "high", "logsource": {"product": "kubernetes", "service": "audit"},
+                                 "detection": {"s": {"verb": "x"}, "condition": "s"}})]
+        with mock.patch.object(S, "load", return_value={"rules": rules}):
+            audit = {"kind": "Event", "apiVersion": "audit.k8s.io/v1", "auditID": "1", "verb": "get", "objectRef.resource": "pods"}
+            self.assertEqual("Data type found: Kubernetes audit log. 1 detection rule(s) are for this type", self.say([audit]))
+            node = {"logName": "projects/p/logs/kubelet", "resource.type": "k8s_node", "jsonPayload.PRIORITY": "6"}
+            self.assertEqual('Data type found: Google Cloud Logging, log "kubelet" of k8s_node. No detection rule is for this type. '
+                             "Intact examines it with the general checks only", self.say([node]))
+            self.assertEqual("Data type not found. Intact examines it with the general checks only", self.say([{"a": "1", "b": "2"}]))
+            self.assertEqual("", self.say([]))
+
+    def test_lines_of_text_are_no_product(self):
+        rule = S.compile_rule({"title": "t", "id": "t", "level": "high", "logsource": {"product": "cisco", "service": "bgp"},
+                               "detection": {"k": ["x"], "condition": "k"}})
+        with mock.patch.object(S, "load", return_value={"rules": [rule]}):
+            self.assertEqual("Data type not found. The file has lines of text. 1 detection rule(s) for lines of text examine it",
+                             self.say([{"line": 1, "text": "service started"}]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -24,7 +24,12 @@ pub type Scales = FxHashMap<Str, Scale>;
 pub fn severity_scale<'a>(col: &str, vals: impl Iterator<Item = &'a Val>) -> Scale {
     // max() as Python counts it: a NaN stays when it is the first
     let top = vals.filter_map(|v| parse_float(&v.to_text())).reduce(|a, b| if b > a { b } else { a }).unwrap_or(0.0);
-    let name = norm(col);
+    let own = ["jsonPayload.", "fields.", "body."].iter().find_map(|w| col.strip_prefix(w)).unwrap_or(col);
+    let name = norm(own);
+    // The systemd journal's syslog level: 6 = information
+    if col.rsplit('.').next() == Some("PRIORITY") {
+        return Scale::Words;
+    }
     if top != 0.0 && top <= 4.0 && (name.ends_with("priority") || matches!(name.as_str(), "alertseverity" | "priorityid")) {
         return Scale::Inverted;
     }

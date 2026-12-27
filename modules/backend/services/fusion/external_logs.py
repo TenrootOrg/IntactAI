@@ -21,11 +21,13 @@ import csv
 import functools
 import gzip
 import io
+import itertools
 import contextlib
 import json
 import os
 import re
 import threading
+from urllib.parse import unquote
 
 from . import keys
 
@@ -1493,6 +1495,60 @@ def guess_type(rows) -> str:
     return best if score[best] >= 0.3 * min(k, 5000) else "other"
 
 
+# What a file is, for the case Log: the names of sigma_eval.profiles, the exact ones first.
+_SOURCES = (
+    ("kubernetes", "Kubernetes audit log"), ("google_workspace", "Google Workspace audit log"), ("gcp", "Google Cloud audit log"),
+    ("aws", "AWS CloudTrail"), ("azure/signinlogs", "Microsoft Entra ID sign-ins"), ("azure/riskdetection", "Microsoft Entra ID risk detections"),
+    ("azure/auditlogs", "Microsoft Entra ID audit log"), ("azure", "Azure activity or resource log"), ("m365", "Microsoft 365 audit log"),
+    ("okta", "Okta system log"), ("onelogin", "OneLogin events"), ("github", "GitHub audit log"), ("bitbucket", "Bitbucket audit log"),
+    ("cisco/duo", "Duo administrator log"), ("cisco", "Cisco firewall or device log"), ("fortigate", "FortiGate log"), ("fortios", "FortiGate log"),
+    ("zeek", "Zeek network log"), ("esxi", "VMware ESXi log"), ("opencanary", "OpenCanary honeypot log"), ("rpc_firewall", "RPC Firewall log"),
+    ("windows", "Windows events"), ("macos", "macOS process events"), ("linux/auditd", "Linux audit log"), ("linux", "Linux log"),
+    ("/antivirus", "Antivirus detections"), ("/proxy", "Web proxy log"), ("/webserver", "Web server log"), ("/firewall", "Firewall log"),
+    ("/dns", "DNS log"))
+
+
+def source_of(rows, sample=200) -> str:
+    """What a log file is and where it comes from, for the Log: "Kubernetes audit log, from Google Cloud
+    Logging. 180 detection rules read it". A file that no rule set fits says so."""
+    from . import sigma_eval
+    raws = [r["raw"] for r in itertools.islice(rows, sample) if isinstance(r.get("raw"), dict)]
+    if not raws:
+        return ""
+    seen, came, rules = {}, {}, sigma_eval.load()["rules"]
+    # A line of text is tried on the rules of each program that writes text: that names no product.
+    any_text = sigma_eval.profiles(sigma_event({"line": 1, "text": "x"}))
+    for raw in raws:
+        try:
+            profs = sigma_eval.profiles(sigma_event(raw))
+        except Exception:                                  # noqa: BLE001 -- one odd row, and this is a label only
+            profs = ()
+        for q in profs:
+            seen[q] = seen.get(q, 0) + 1
+        name = str(raw.get("logName") or "")
+        if "/logs/" in name:
+            kind = str(raw.get("resource.type") or "").strip()
+            src = f'Google Cloud Logging, log "{unquote(name.rpartition("/logs/")[2])}"' + (f" of {kind}" if kind else "")
+        elif raw.get("_BOOT_ID") or raw.get("SYSLOG_IDENTIFIER"):
+            src = "the systemd journal"
+        else:
+            continue
+        came[src] = came.get(src, 0) + 1
+    fits = {q for q, n in seen.items() if n >= 0.2 * len(raws)}
+    words = {x for p, c, v in (fits - any_text if any_text <= fits else fits) for x in (p, f"{p}/{v}", f"/{c}" if not p else None)}
+    what = next((label for key, label in _SOURCES if key in words), "")
+    src = max(came, key=came.get) if came else ""
+    n = sum(1 for x in rules if sigma_eval._applies(x, fits)) if fits else 0
+    if what:
+        return f"Data type found: {what}" + (f", from {src}" if src else "") + f". {n:,} detection rule(s) are for this type"
+    if n:
+        return (f"Data type found: {src}" if src else "Data type not found. The file has lines of text") + \
+            f". {n:,} detection rule(s) for lines of text examine it"
+    if src:
+        return f"Data type found: {src}. No detection rule is for this type. Intact examines it with the general checks only"
+    return "Data type not found. Intact examines it with the general checks only"
+
+
 def recognized(rows) -> bool:
     """Understood well enough to keep as structured rows, judged on the NORMALIZED
     rows: most of them have something that can join the case (a host, account,
@@ -1533,7 +1589,12 @@ def _sev_scale(col, vals):
         except (TypeError, ValueError):
             pass
     top = max(nums) if nums else 0
-    name = _norm_name(col)
+    # The program's own field in a cloud's or a collector's wrapper is that field: jsonPayload.level.
+    name = _norm_name(re.sub(r"^(?:jsonPayload|fields|body)\.", "", str(col)))
+    # The systemd journal writes its syslog level so, 6 = information. Read as 6 of 10, every line
+    # of a Kubernetes node was a medium detection (142,000 in one export, 2026-12-27).
+    if str(col).rpartition(".")[2] == "PRIORITY":
+        return "words"
     if top and top <= 4 and (name.endswith("priority") or name in ("alertseverity", "priorityid")):
         return "inverted"
     if name == "rulelevel" and top <= 15:
@@ -2999,6 +3060,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
         # same folder named the machine, and a profile folder names the account.
         known = {"host": machines.name(root), "user": fr.owner_of(part.name)} if part.kind != "log" else {}
         rows = alerts = outside = 0
+        source = "" if part.kind in ("log", "text") else f"Data type found: {part.kind}"
         limit = window if part.kind in _EVENT_KINDS else None
         sets, no = {}, 0
         say = log if alone else (lambda msg, level="info": None)
@@ -3062,6 +3124,10 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
                         out, s = read(text, use_model=alone and no == 1 and fr.for_model(part.name, text), done=done)
                         rows, alerts = rows + s["rows"], alerts + s["alerts"]
                         file.update(rows=rows, alerts=alerts)
+                        if not source:
+                            source = source_of(out)
+                            if source and (of > 1 or alone):
+                                log(f"{part.name}: {source}", "info")
                         yield out, s
                         if of > 1:
                             log(f"{part.name.rpartition('/')[2]}: part {no:,} of about {max(no, of):,}, {rows:,} row(s), {alerts:,} alert(s)"
@@ -3094,7 +3160,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
             yield [{"n": n, "raw": f}], {"format": part.kind, "via": "reader", "rows": 1, "alerts": 0, "row_errors": 0,
                                          "data_type": _KIND_TYPE.get(part.kind, "forensic") if alone else "forensic"}
         if not alone or why:
-            log(f"{part.name}: {part.kind}, {rows:,} row(s)" + (f", {alerts:,} alert(s)" if alerts else "")
+            log(f"{part.name}: {source or 'Data type not found'}. {rows:,} row(s)" + (f", {alerts:,} alert(s)" if alerts else "")
                 + (f", {outside:,} outside the time window" if outside else "")
                 + (f" — {why}" if why else "") + ("" if alone else progress(1)), "warning" if why else "info")
         first = False
