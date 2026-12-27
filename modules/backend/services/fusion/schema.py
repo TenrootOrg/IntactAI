@@ -681,7 +681,7 @@ def sanitize_entity(e) -> Optional[Entity]:
             attrs["_assets"] = assets
         else:
             del attrs["_assets"]
-    if not isinstance(attrs.get("mitre", []), list):       # a number here made the whole pass of the findings fail
+    if attrs.get("mitre") not in (None, []):               # a number here made the whole pass of the findings fail
         attrs["mitre"] = _str_list(attrs["mitre"])
     e.attrs = attrs
     e.sources, e.flags = _str_list(e.sources), _str_list(e.flags)
