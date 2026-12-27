@@ -2,30 +2,6 @@
 
 A comprehensive security platform integrating Velociraptor EDR, ELK Stack, TimeSketch, IRIS, and custom management tools.
 
-## License & Attribution
-
-| Component | License |
-|---|---|
-| **Intact.AI** — see [LICENSE](./LICENSE) | **AGPL-3.0** |
-| [Velociraptor](https://github.com/Velocidex/velociraptor) | AGPL-3.0 |
-| [Timesketch](https://github.com/google/timesketch) | Apache-2.0 |
-| [Plaso](https://github.com/log2timeline/plaso) | Apache-2.0 |
-| [Presidio](https://github.com/microsoft/presidio) | MIT |
-| [spaCy](https://github.com/explosion/spaCy) and its `en_core_web_lg` model | MIT |
-| [DFIR-IRIS](https://github.com/dfir-iris/iris-web) | LGPL-3.0 |
-| [DFIR-O365RC](https://github.com/ANSSI-FR/DFIR-O365RC) | GPL-3.0 |
-| [DetectRaptor](https://github.com/mgreen27/DetectRaptor) | Apache-2.0 |
-| [Sigma rules](https://github.com/SigmaHQ/sigma) | DRL-1.1 |
-| [Anthropic Cybersecurity Skills](https://github.com/mukul975/Anthropic-Cybersecurity-Skills) | Apache-2.0 |
-
-**This is a modified version of the upstream projects above**, adapted for
-integration into Intact.AI. Full per-component attribution is in
-[NOTICE](./NOTICE); refer to each upstream repository for the unmodified
-original.
-
-> Running a modified version as a network service obliges you under AGPL-3.0 to
-> offer the source of your modifications to its users.
-
 ## Requirements
 
 - **OS:** Ubuntu 24.04 LTS
@@ -326,3 +302,27 @@ sudo bash scripts/clean.sh --all --force   # full uninstall, no prompts
 ```
 
 Scopes: `--all`, `--containers`, `--volumes`, `--images`, `--data`, `--logs`.
+
+## License & Attribution
+
+| Component | License |
+|---|---|
+| **Intact.AI** — see [LICENSE](./LICENSE) | **AGPL-3.0** |
+| [Velociraptor](https://github.com/Velocidex/velociraptor) | AGPL-3.0 |
+| [Timesketch](https://github.com/google/timesketch) | Apache-2.0 |
+| [Plaso](https://github.com/log2timeline/plaso) | Apache-2.0 |
+| [Presidio](https://github.com/microsoft/presidio) | MIT |
+| [spaCy](https://github.com/explosion/spaCy) and its `en_core_web_lg` model | MIT |
+| [DFIR-IRIS](https://github.com/dfir-iris/iris-web) | LGPL-3.0 |
+| [DFIR-O365RC](https://github.com/ANSSI-FR/DFIR-O365RC) | GPL-3.0 |
+| [DetectRaptor](https://github.com/mgreen27/DetectRaptor) | Apache-2.0 |
+| [Sigma rules](https://github.com/SigmaHQ/sigma) | DRL-1.1 |
+| [Anthropic Cybersecurity Skills](https://github.com/mukul975/Anthropic-Cybersecurity-Skills) | Apache-2.0 |
+
+**This is a modified version of the upstream projects above**, adapted for
+integration into Intact.AI. Full per-component attribution is in
+[NOTICE](./NOTICE); refer to each upstream repository for the unmodified
+original.
+
+> Running a modified version as a network service obliges you under AGPL-3.0 to
+> offer the source of your modifications to its users.
