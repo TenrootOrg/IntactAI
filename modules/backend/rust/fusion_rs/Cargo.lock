@@ -110,6 +110,7 @@ dependencies = [
  "serde_yaml_ng",
  "unicode-general-category",
  "unicode-normalization",
+ "unsafe-libyaml",
 ]
 
 [[package]]

@@ -1,0 +1,112 @@
+//! Correlation rules: how many rows match a base rule within a time window (`correlate`).
+use super::compile::Correlation;
+use super::engine::Rules;
+use super::event::Event;
+use super::profiles::Profiles;
+use crate::value::lower;
+use rustc_hash::FxHashMap;
+
+/// What a row is for one correlation: its group, and its value of the counted field.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub rule: u32,
+    pub group: Vec<Box<str>>,
+    pub value: Option<Box<str>>,
+}
+
+/// The correlations a row counts for. Taken when its Sigma rules run: the row's index is made once.
+pub fn seen(rules: &Rules, ev: &Event, p: Profiles) -> Vec<Seen> {
+    let mut l: Vec<u32> = rules.bases.matching(ev, p).into_iter().map(|i| rules.owners[i as usize]).collect();
+    l.dedup();
+    l.into_iter().filter_map(|i| {
+        let c = &rules.correlations[i as usize];
+        let value = match c.field {
+            None => None,
+            Some(f) => {
+                let v = ev.get(f).filter(|v| !v.blank() && v.as_str() != Some("-"))?;
+                Some(lower(&v.to_text()).into())
+            }
+        };
+        let group = c.group_by.iter().map(|f| ev.get(f).map_or("".into(), |v| v.to_text().into())).collect();
+        Some(Seen { rule: i, group, value })
+    }).collect()
+}
+
+/// One hit per correlation and group: its densest window
+pub struct Hit<'r> {
+    pub rule: &'r Correlation,
+    /// Field: value, a field named twice once
+    pub group: Vec<(&'r str, Box<str>)>,
+    pub count: usize,
+    pub first: f64,
+    pub last: f64,
+    /// Row numbers, the first 50
+    pub members: Vec<usize>,
+}
+
+/// `rows`: for each row its time and what `seen` gave
+pub fn correlate<'r>(rules: &'r Rules, rows: &[(Option<f64>, &[Seen])]) -> Vec<Hit<'r>> {
+    let mut mine: Vec<Vec<(f64, usize, &Seen)>> = vec![Vec::new(); rules.correlations.len()];
+    for (i, (t, l)) in rows.iter().enumerate() {
+        if let Some(t) = t {
+            l.iter().for_each(|s| mine[s.rule as usize].push((*t, i, s)));
+        }
+    }
+    let mut hits = Vec::new();
+    for (c, mut l) in rules.correlations.iter().zip(mine) {
+        l.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut at: FxHashMap<&[Box<str>], usize> = FxHashMap::default();
+        let mut groups: Vec<Vec<(f64, usize, &Seen)>> = Vec::new();
+        for x in l {
+            let g = *at.entry(&x.2.group).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[g].push(x);
+        }
+        for g in groups {
+            let (count, lo, hi) = densest(&g, c.timespan as f64, c.distinct);
+            if (count as i64) < c.n || !c.gte && count as i64 == c.n {
+                continue;
+            }
+            let mut group: Vec<(&str, Box<str>)> = Vec::new();
+            for (f, v) in c.group_by.iter().zip(&g[0].2.group) {
+                match group.iter_mut().find(|(k, _)| **k == *f.raw) {
+                    Some(o) => o.1 = v.clone(),
+                    None => group.push((&f.raw, v.clone())),
+                }
+            }
+            hits.push(Hit { rule: c, group, count, first: g[lo].0, last: g[hi].0, members: g[lo..=hi].iter().take(50).map(|x| x.1).collect() });
+        }
+    }
+    hits
+}
+
+/// (count, first, last) of the window with the most events, or the most different values. `l` is not empty.
+fn densest(l: &[(f64, usize, &Seen)], span: f64, distinct: bool) -> (usize, usize, usize) {
+    let mut best = (0, 0, 0);
+    let mut lo = 0;
+    let mut vals: FxHashMap<&Option<Box<str>>, usize> = FxHashMap::default();
+    for (hi, (t, _, s)) in l.iter().enumerate() {
+        if distinct {
+            *vals.entry(&s.value).or_default() += 1;
+        }
+        while t - l[lo].0 > span {
+            if distinct {
+                let v = &l[lo].2.value;
+                match vals.get_mut(v) {
+                    Some(n) if *n > 1 => *n -= 1,
+                    _ => {
+                        vals.remove(v);
+                    }
+                }
+            }
+            lo += 1;
+        }
+        let n = if distinct { vals.len() } else { hi - lo + 1 };
+        if n > best.0 {
+            best = (n, lo, hi);
+        }
+    }
+    best
+}
