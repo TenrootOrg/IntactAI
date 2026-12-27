@@ -190,9 +190,7 @@ fn furthest<'a>(l: impl IntoIterator<Item = &'a Str>, max: bool) -> Raises<Optio
 // ---- shared with the other parts of correlate.py ---------------------------------------------
 
 // joint: correlate.py:_fid. Every id of this part is made here: _legacy_aliases must know its parts.
-pub fn fid(parts: &[&str]) -> Str {
-    format!("f_{}", keys::h(&parts.join("|"), 12)).into()
-}
+pub use crate::corr_a::common::fid;
 
 // joint: correlate.py:_assets_of
 pub fn assets_of(e: &Entity) -> Vec<Str> {

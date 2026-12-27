@@ -384,9 +384,7 @@ pub(crate) fn techniques_for_title(title: &str) -> Vec<&'static str> {
 // ---- findings --------------------------------------------------------------------------------
 
 // joint: correlate.py:_fid -- Python also notes what it hashed (_FID_PARTS), for `_legacy_aliases`
-pub(crate) fn fid(parts: &[&str]) -> Str {
-    format!("f_{}", keys::h(&parts.join("|"), 12)).into()
-}
+pub(crate) use crate::corr_a::common::fid;
 pub(crate) fn hits(f: &Finding) -> i64 {
     if f.occ_count == 0 { 1 } else { f.occ_count }
 }

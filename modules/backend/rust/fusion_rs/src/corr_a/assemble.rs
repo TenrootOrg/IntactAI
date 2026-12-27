@@ -3,12 +3,16 @@ use super::common::{fid_parts_set, guarded, use_phases, Errors, FidParts};
 use super::hosts::quoted;
 use super::joint::Window;
 use super::{hosts, marks, quiet, spread};
+use crate::corr_b::{self, derive};
+use crate::corr_c::{self, bursts, groups, routine, scope};
+use crate::rules_find::{detections, identity, process};
 use crate::schema::{type_name, Dict, Entity, FusionGraph, Raises, Relationship, Skips};
 use crate::severity as sev;
 use crate::value::{head, Row, Str, Val};
 use crate::weighting::{self, Catalogue, Weighed};
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
+use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// An object, or for one that is none: (what it is called in the error list, what is wrong with it)
@@ -58,15 +62,49 @@ pub struct Fuse<'a, 'b> {
     pub rule_errors: weighting::Errors,
     /// {artifact: rows that the severity floor left out}
     pub below: Dict<Str, i64>,
+    /// The case's window, the `phases` of the catalogue and the routine objects, as corr_b, corr_c and the rules read them
+    pub span: corr_c::Window,
+    pub phases: corr_c::Phases,
+    pub phases_b: corr_b::Phases,
+    pub raw_phases: Row,
+    pub objects: routine::Objects,
+}
+
+/// `_derive_findings` with the passes it ends with
+fn derive_findings(g: &mut FusionGraph, f: &mut Fuse, errs: &mut Errors) -> Raises<()> {
+    let objects = RefCell::new(std::mem::take(&mut f.objects));
+    let rules = |r: &dyn Fn(&mut FusionGraph, &mut Errors) -> Raises<()>, g: &mut FusionGraph, l: &mut Vec<Row>| {
+        let mut e = Errors(std::mem::take(l));
+        let done = catch_unwind(AssertUnwindSafe(|| r(g, &mut e))).unwrap_or_else(|_| Err("PanicException".into()));
+        *l = e.0;
+        done
+    };
+    let phases = &f.raw_phases;
+    let done = derive::derive_findings(g, f.o.baseline, &mut errs.0, &f.phases_b, &derive::Steps {
+        collapse_recurring: &|g, l| routine::collapse_recurring(g, l, &mut objects.borrow_mut(), &detections::harm),
+        group_simultaneous_detections: &|g, l| groups::group_simultaneous_detections(g, l),
+        mark_detection_groups: &|g, l| groups::mark_detection_groups(g, l),
+        tell_apart_file_rows: &|g, l| {
+            groups::tell_apart_file_rows(g, l);
+            Ok(())
+        },
+        rules_process: &|g, b, l| rules(&|g, e| process::derive(g, b, e, phases), g, l),
+        rules_detections: &|g, _, l| rules(&|g, e| {
+            detections::derive(g, e, phases);
+            Ok(())
+        }, g, l),
+        // What it skips is not counted: the skips are reported before the passes run.
+        rules_identity: &|g, _, l| rules(&|g, e| identity::derive(g, e, &mut Skips::default()), g, l),
+    });
+    f.objects = objects.into_inner();
+    done
 }
 
 type Pass = fn(&mut FusionGraph, &mut Fuse, &mut Errors) -> Raises<()>;
 enum Run {
     Here(Pass),
-    /// STUB. joint: another part has this pass. Put `Here(|g, f, errs| ...)` in its place.
-    Missing,
 }
-use Run::{Here, Missing};
+use Run::Here;
 
 /// Every pass, in the order of Python, under the name the error list shows
 const STEPS: &[(&str, Run)] = &[
@@ -82,14 +120,20 @@ const STEPS: &[(&str, Run)] = &[
     ("_flag_pid_reuse", Here(|g, _, _| hosts::flag_pid_reuse(g))),
     ("_cross_host_findings", Here(|g, _, _| spread::cross_host_findings(g))),
     ("_identity_cross_host_findings", Here(|g, _, _| spread::identity_cross_host_findings(g))),
-    ("_derive_findings", Missing),                         // corr_b: derive_findings(g, f.o.baseline, f.o.window, errs)
+    ("_derive_findings", Here(derive_findings)),
     ("_domain_controller_findings", Here(|g, _, _| marks::domain_controller_findings(g))),
-    ("_coordinated_activity", Missing),                    // corr_c: (g, window, baseline)
-    ("_lone_medium_detections", Missing),                  // corr_c: (g, baseline, window)
-    ("_staging_archive_findings", Missing),                // corr_c: (g, window)
-    ("_collapse_recurring_bursts", Missing),               // corr_c: (g)
+    ("_coordinated_activity", Here(|g, f, _| bursts::coordinated_activity(g, &f.span, &corr_c::Baseline::of(f.o.baseline)?, &f.phases, &detections::harm))),
+    ("_lone_medium_detections", Here(|g, f, _| bursts::lone_medium_detections(g, &corr_c::Baseline::of(f.o.baseline)?, &f.span))),
+    ("_staging_archive_findings", Here(|g, f, _| {
+        bursts::staging_archive_findings(g, &f.span, &f.phases);
+        Ok(())
+    })),
+    ("_collapse_recurring_bursts", Here(|g, _, _| routine::collapse_recurring_bursts(g, &detections::harm))),
     ("weighting patterns", Here(apply_patterns)),
-    ("_rejudge_bursts", Missing),                          // corr_c: (g), after the patterns lower
+    ("_rejudge_bursts", Here(|g, _, _| {                   // after the patterns lower
+        bursts::rejudge_bursts(g);
+        Ok(())
+    })),
     ("_lowered_rows", Here(|g, _, _| marks::lowered_rows(g))),
     ("_driver_rows", Here(|g, _, _| marks::driver_rows(g))),
     ("_quiet_detections", Here(|g, f, _| quiet::quiet_detections(g, f.o.baseline))),
@@ -106,23 +150,29 @@ const STEPS: &[(&str, Run)] = &[
     ("_apply_dispositions", Here(|g, f, _| marks::apply_dispositions(g, f.o.dispositions))),
     ("_rollup_asset_severity", Here(|g, _, _| marks::rollup_asset_severity(g))),
     ("_score_assets", Here(|g, _, _| marks::score_assets(g))),
-    ("date_state_in_window", Missing),                     // corr_c: g.findings = date_state_in_window(findings, entities, window)
+    ("date_state_in_window", Here(|g, f, _| {
+        scope::date_state_in_window(g, &f.span);
+        Ok(())
+    })),
     ("_attach_duplicates", Here(|g, _, _| marks::attach_duplicates(g))),
 ];
 
-type Pattern = fn(&mut FusionGraph, &Row) -> Raises<i64>;
-/// The graph patterns that rules name: rows changed. None: a STUB. joint: corr_c has the first five, corr_b the last two.
-const PATTERNS: &[(&str, Option<Pattern>)] = &[("recurring_maintenance", None), ("routine_account_spread", None), ("fleet_routine", None), ("routine_on_host", None),
-    ("logon_script", None), ("egress_logons", None), ("remote_access_tools", None)];
-
-/// Of a step that nobody runs
-fn nobody(name: &str) -> String {
-    format!("NotImplementedError: {name} is not in Rust yet")
-}
+type Pattern = fn(&mut FusionGraph, &mut Fuse, &Row) -> Raises<i64>;
+/// The graph patterns that rules name: rows changed
+const PATTERNS: &[(&str, Pattern)] = &[
+    ("recurring_maintenance", |g, _, p| routine::recurring_maintenance(g, p)),
+    ("routine_account_spread", |g, _, p| routine::routine_account_spread(g, p)),
+    ("fleet_routine", |g, f, p| routine::fleet_routine(g, p, &f.phases, &mut f.objects)),
+    ("routine_on_host", |g, f, p| routine::routine_on_host(g, p, &f.phases, &mut f.objects, &detections::harm)),
+    ("logon_script", |g, f, p| scope::logon_script(g, p, &f.phases)),
+    ("egress_logons", |g, _, _| corr_b::remote::egress_logons(g)),
+    ("remote_access_tools", |g, f, p| corr_b::remote::remote_access_tools(g, Some(p), &f.phases_b)),
+];
 
 /// `weighting.apply_patterns`: every pattern rule over the graph
-fn apply_patterns(g: &mut FusionGraph, f: &mut Fuse, errs: &mut Errors) -> Raises<()> {
-    let Some(Val::List(rules)) = f.cat.doc.get("pattern_rules") else { return Ok(()) };
+fn apply_patterns(g: &mut FusionGraph, f: &mut Fuse, _: &mut Errors) -> Raises<()> {
+    let cat = f.cat;
+    let Some(Val::List(rules)) = cat.doc.get("pattern_rules") else { return Ok(()) };
     let none = Row::new();
     for rule in rules.iter().filter_map(|r| if let Val::Dict(d) = r { Some(d) } else { None }) {
         let params = match rule.get("params") {
@@ -137,8 +187,7 @@ fn apply_patterns(g: &mut FusionGraph, f: &mut Fuse, errs: &mut Errors) -> Raise
                     name.repr_to(&mut e);
                     Err(e)
                 }
-                Some((_, Some(run))) => catch_unwind(AssertUnwindSafe(|| run(g, params))).unwrap_or_else(|_| Err("PanicException".into())),
-                Some((name, None)) => (f.calls.other)(name, g, errs, Some(params)).unwrap_or_else(|| Err(nobody(name))),
+                Some((_, run)) => catch_unwind(AssertUnwindSafe(|| run(g, f, params))).unwrap_or_else(|_| Err("PanicException".into())),
             },
         };
         let id = |none: &str| rule.get("id").map_or(none.into(), Val::to_text).into_owned();
@@ -247,7 +296,10 @@ pub fn assemble(case_id: &str, run_ids: &[Str], o: &Options, cat: &Catalogue, se
     if let Some(e) = cat.doc.get("error").filter(|e| e.truthy()) {
         errs.record("weighting catalogue (rules not applied)", &format!("RuntimeError: {}", e.to_text()));
     }
-    let mut f = Fuse { o, cat, calls, hits: Dict::default(), rule_errors: Vec::new(), below: Dict::default() };
+    let phases = cat.doc.get("phases");
+    let mut f = Fuse { o, cat, calls, hits: Dict::default(), rule_errors: Vec::new(), below: Dict::default(), span: corr_c::Window::of(o.window),
+                       phases: corr_c::Phases::of(phases), phases_b: corr_b::Phases::read(phases),
+                       raw_phases: if let Some(Val::Dict(d)) = phases { d.clone() } else { Row::new() }, objects: routine::Objects::default() };
 
     let mut skips = Skips::default();
     let mut held: FxHashMap<Str, Entity> = FxHashMap::default();
@@ -355,10 +407,8 @@ pub fn assemble(case_id: &str, run_ids: &[Str], o: &Options, cat: &Catalogue, se
 
     for (name, run) in STEPS {
         (f.calls.progress)(&format!("analysis · {}", name.trim_start_matches('_').replace('_', " ")), None);
-        guarded(errs, name, |errs| match run {
-            Here(pass) => pass(&mut g, &mut f, errs),
-            Missing => (f.calls.other)(name, &mut g, errs, None).unwrap_or_else(|| Err(nobody(name))).map(drop),
-        });
+        let Here(pass) = run;
+        guarded(errs, name, |errs| pass(&mut g, &mut f, errs));
     }
     fid_parts_set(None);
     marks::sort_findings(&mut g);

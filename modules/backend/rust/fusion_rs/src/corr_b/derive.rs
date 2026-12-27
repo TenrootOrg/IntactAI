@@ -14,10 +14,10 @@ type Pass<'s, A, R> = &'s dyn Fn(&mut FusionGraph, &A) -> Raises<R>;
 /// `rules_x.derive(g, baseline=, errs=)`; the window it also gets in Python is read by none
 pub type Rules<'s> = &'s dyn Fn(&mut FusionGraph, Option<&Row>, &mut Errors) -> Raises<()>;
 
-/// The passes of other files that `_derive_findings` ends with, by their Python names.
-// joint: put the real ones in where `assemble` calls `derive_findings`, and take this struct away.
+/// The passes of other files that `_derive_findings` ends with, by their Python names: `assemble` gives the real ones, the
+/// comparison of this part gives empty ones.
 pub struct Steps<'s> {
-    pub collapse_recurring: Pass<'s, Grouping, ()>,
+    pub collapse_recurring: &'s dyn Fn(&mut FusionGraph, &mut Grouping) -> Raises<()>,
     pub group_simultaneous_detections: Pass<'s, Grouping, Vec<Str>>,
     pub mark_detection_groups: Pass<'s, FxHashSet<Str>, ()>,
     pub tell_apart_file_rows: Pass<'s, FxHashSet<Str>, ()>,
@@ -62,7 +62,7 @@ pub fn derive_findings(g: &mut FusionGraph, baseline: Option<&Row>, errs: &mut E
     }
     // Grouping only tidies: if it fails, the case keeps the rows as they are.
     let quiet = |r: Raises<()>| if let Err(e) = r { eprintln!("_derive_findings: {e}") };
-    quiet((steps.collapse_recurring)(g, &seen.grouping));
+    quiet((steps.collapse_recurring)(g, &mut seen.grouping));
     let mut grouped = Vec::new();
     quiet((steps.group_simultaneous_detections)(g, &seen.grouping).map(|l| grouped = l));
     let files: FxHashSet<Str> = seen.files.iter().cloned().collect();

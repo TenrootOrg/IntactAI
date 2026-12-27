@@ -186,9 +186,7 @@ pub fn sorted<T: Ord>(l: impl IntoIterator<Item = T>) -> Vec<T> {
 // ---- correlate.py ------------------------------------------------------------------------------
 
 /// A finding id // joint: correlate.py:_fid
-pub fn fid(parts: &[&str]) -> Str {
-    format!("f_{}", keys::h(&parts.join("|"), 12)).into()
-}
+pub use crate::corr_a::common::fid;
 // joint: correlate.py:_assets_of
 pub fn assets_of(e: &Entity) -> Vec<Str> {
     let l: Vec<&Str> = e.hosts().collect();
@@ -217,29 +215,7 @@ pub fn short_host(label: &str) -> String {
 
 const ERROR_DETAIL_CAP: usize = 50;
 
-/// The error list of a fuse // joint: corr_a/common.rs:Errors
-#[derive(Clone, Debug, Default)]
-pub struct Errors(pub Vec<Row>);
-
-impl Errors {
-    /// `_record_error`; `error` is "TypeName: text" // joint: correlate.py:_record_error
-    pub fn record(&mut self, place: &str, error: &str) {
-        let mut row = Row::new();
-        if self.0.len() < ERROR_DETAIL_CAP {
-            row.set("where", head(place, 200).into());
-            row.set("error", head(error, 300).into());
-        } else {
-            if let Some(Val::Int(n)) = self.0.last_mut().and_then(|l| l.get_mut("overflow")) {
-                *n += 1;
-                return;
-            }
-            row.set("where", "(further failures)".into());
-            row.set("error", "not listed".into());
-            row.set("overflow", Val::Int(1));
-        }
-        self.0.push(row);
-    }
-}
+pub use crate::corr_a::common::Errors;
 
 /// An ioc that a process reaches, and if the connection lives
 pub type Linked = (Arc<Entity>, Option<bool>);
