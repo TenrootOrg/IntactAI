@@ -267,6 +267,13 @@ The rules it follows:
   An agent from a 0.7.x **.rpm** stays on its version, because that package has another name and
   `rpm` refuses the new one. Remove it by hand (`rpm -e velociraptor-client`), then install the
   new agent from the Downloads page.
+* **Why Debian and Red Hat are separate hunts, and not one hunt with both artifacts.** Both
+  artifacts check only for "linux", so both would run on every Linux client. Each one restarts the
+  agent after its install step, also when that step failed. On a Debian client the Red Hat artifact
+  finds no `rpm`, restarts the agent, and that ends the Debian upgrade before the package is
+  installed. Tested with both artifacts on one client (Debian 12, 0.77.3, random delay of up to
+  5 s): 0 of 3 upgraded. With a longer delay the correct one can run first, so the result is luck.
+  In its own hunt a client runs one artifact: it installs the package, then restarts.
 * These are **not upgraded from here** and must be upgraded by hand:
   * Windows older than 10 / Server 2016, which cannot run the current build (Go 1.21+) and
     keep the legacy agent;
