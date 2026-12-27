@@ -1588,8 +1588,11 @@ def get_evidence_rows(case_id, finding_id, *, max_rows=10):
         e = g.entities.get(eid)
         if e:
             refs += list(e.evidence or [])
-    cache, out, seen = {}, [], set()
+    from services import raw_results
+    cache, want, seen = {}, {}, set()
     for ref in refs:
+        if len(seen) >= max_rows:
+            break
         rid = getattr(ref, "run_id", None)
         loc = getattr(ref, "locator", None)
         if not (rid and loc) or "/row=" not in loc or (rid, loc) in seen:
@@ -1605,11 +1608,24 @@ def get_evidence_rows(case_id, finding_id, *, max_rows=10):
             cache[rid] = _agentic_collected_data(rid, run.get("details") or {}) or {}
         data = cache[rid] or {}
         rows = data.get(artifact) or data.get(artifact.split("/")[0]) or []
-        if isinstance(rows, list) and 0 <= idx < len(rows):
-            out.append({"run_id": rid, "artifact": artifact, "row_index": idx, "row": rows[idx]})
-        if len(out) >= max_rows:
-            break
-    return out
+        if isinstance(rows, (list, raw_results.Rows)) and 0 <= idx < len(rows):
+            want.setdefault((rid, artifact), (rows, []))[1].append(idx)
+        else:
+            seen.discard((rid, loc))                       # no row: it takes no place
+
+    def read(rows, at):                                    # rows on disk: one pass for all of them
+        at = [i for i in at if isinstance(i, int) and 0 <= i < len(rows)]
+        return rows.at(at) if isinstance(rows, raw_results.Rows) else {i: rows[i] for i in at}
+
+    out = []
+    for (rid, artifact), (rows, at) in want.items():
+        got = read(rows, at)
+        # A behaviour alert ("240 refused, then a sign-in") is a row that Intact wrote: the log's own rows are its examples.
+        more = [i for r in got.values() if isinstance(r, dict) and isinstance(r.get("raw"), dict)
+                for i in r["raw"].get("example_rows") or []]
+        got.update(read(rows, [i for i in dict.fromkeys(more) if i not in got][:max_rows - len(got)]))
+        out += [{"run_id": rid, "artifact": artifact, "row_index": i, "row": r} for i, r in got.items()]
+    return out[:max_rows]
 
 
 def _relabel_source(ents, rels, frm, to):

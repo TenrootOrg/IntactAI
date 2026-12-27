@@ -44,6 +44,12 @@ fn _map_external_file<'p>(py: Python<'p>, path: PathBuf, run_id: &str, data_type
     crate::piece::pool();
     py.detach(|| external::map_external_file(&path, run_id, data_type, label)).transpose().map(|c| given(py, c)).transpose()
 }
+/// None: the file has no row on each line
+#[pyfunction]
+fn _find_rows(py: Python<'_>, path: PathBuf, words: Vec<String>, lo: &str, hi: &str, cap: usize) -> Option<(usize, Vec<(usize, String)>)> {
+    crate::piece::pool();
+    py.detach(|| crate::find_rows::find_rows(&path, &words, lo, hi, cap))
+}
 /// (entities, links, seconds) of `map_external_file` without a Python object
 #[pyfunction]
 fn _external_speed(py: Python<'_>, path: PathBuf) -> PyResult<(usize, usize, f64)> {
@@ -170,6 +176,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<People>()?;
     m.add_function(wrap_pyfunction!(_map_external, m)?)?;
     m.add_function(wrap_pyfunction!(_map_external_file, m)?)?;
+    m.add_function(wrap_pyfunction!(_find_rows, m)?)?;
     m.add_function(wrap_pyfunction!(_external_speed, m)?)?;
     m.add_function(wrap_pyfunction!(_map_cloud, m)?)?;
     m.add_function(wrap_pyfunction!(_flatten_cloud_findings, m)?)?;

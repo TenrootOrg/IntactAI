@@ -158,6 +158,7 @@ dependencies = [
  "fancy-regex",
  "flate2",
  "indexmap",
+ "memchr",
  "pyo3",
  "rayon",
  "regex",

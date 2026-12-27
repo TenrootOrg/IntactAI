@@ -48,7 +48,7 @@ _INV_TOOLS = {
     "evidence": '{"finding_id":"<id>"} -> the raw rows behind a finding; total_rows is the real count',
     "pivot": '{"value":"<account|host|process|ip>","window":{"start":"ISO","end":"ISO"}} -> raw events mentioning the value',
     "clusters": '{} -> suspicious (host group, time window) hotspots, the phases on the page',
-    "logs": '{"query":"<ip|account|host|hash|words>","window":{...}} -> rows of attached log exports and incident notes',
+    "logs": '{"query":"<ip|account|host|hash|words>","window":{...}} -> rows of attached log exports and incident notes: one row for each kind, how many are like it, first and last time',
 }
 
 

@@ -101,6 +101,37 @@ class Investigation(Base):
         self.assertEqual(nb["open"], ["How the list of users leaked"])
         self.assertFalse([1 for s, _u in m.helpers if "  propose(" in s])
 
+    def test_a_case_without_a_story_gives_its_findings(self):
+        g = schema.FusionGraph(case_id=CASE)
+        g.findings = [schema.Finding(id=f"f{i}", title=t, severity=s, confidence="high", summary=m, ts=f"2026-12-17T0{i}:00:00")
+                      for i, (t, s, m) in enumerate((("Guessed password", "high", f"{EVIL} was refused 240 times"), ("New login", "medium", "It came later"),
+                                                     ("Noise", "low", "x")))]
+        got = R.units({"stories": [], "leads": [{}]}, {"native": False, "result_chars": 12000}, graph=g)
+        self.assertEqual([[x["what"] for x in u["steps"]] for u in got], [["Guessed password", "New login"]])
+        self.assertEqual(got[0]["values"], [EVIL])
+        self.assertIn("refused 240 times", got[0]["steps"][0]["found"])
+        self.assertEqual(R.units({"stories": []}, {"native": False}, graph=schema.FusionGraph(case_id=CASE)), [])
+
+    def test_the_helper_starts_with_the_rows_of_the_log(self):
+        asked = []
+
+        def look(cid, args):
+            asked.append(args["query"])
+            if args["query"] == "svc-new":
+                return {"total_matches": 1, "kinds": 1, "rows": [{"first": "2026-12-18T03:06:00", "text": "audit log deleted by user=svc-new ip=192.0.2.78"}]}
+            return {"total_matches": 2, "kinds": 2, "rows": [{"first": "2026-12-17", "text": "login failed user=old-one"}, {"first": "2026-12-18", "user": "user1",
+                    "text": f"account created user=svc-new ip={EVIL}"}, {"text": "x" * 9000}]}
+        u, had = {"values": ["user1", "SRV1", EVIL, "zz"], "steps": [{"hosts": ["SRV1"]}]}, {}
+        with mock.patch("services.fusion.native.on", lambda: True):
+            got, later = R._log_rows(CASE, u, look, {"result_chars": 6000}, had)
+            R._log_rows(CASE, u, look, {"result_chars": 6000}, had)
+            self.assertEqual(R._log_rows(CASE, u, lambda c, a: {"rows": [], "note": "no log data"}, {}, {}), ("", []))
+        self.assertEqual(asked, [EVIL, "user1", "svc-new", "old-one"], "an address first, no host name, then the newest names, each one time")
+        self.assertIn("192.0.2.78", got)
+        self.assertLess(len(got), 9700)
+        self.assertIn("deleted by user=svc-new", R._unsaid("It made svc-new at 03:04.", later))
+        self.assertEqual(R._unsaid("At 03:06 svc-new deleted the log.", later), "")
+
     def test_an_imported_case_has_nothing_to_look_up(self):
         self.details["graph_only"], m = True, Model()
         self.assertIsNone(self.look(stories(2, 3), m))

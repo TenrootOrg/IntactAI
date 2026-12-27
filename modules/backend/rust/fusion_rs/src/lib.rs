@@ -13,6 +13,7 @@ pub mod details;
 pub mod fieldspec;
 pub mod injection;
 pub mod files;
+pub mod find_rows;
 pub mod json;
 pub mod keys;
 #[cfg(feature = "module")]

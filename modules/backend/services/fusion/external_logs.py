@@ -3670,39 +3670,79 @@ def start(case_id, item, data_type, replaces=None) -> str:
 
 
 # -- chat: search the attached rows ---------------------------------------------------
-def search(case_id, query, lo=None, hi=None, limit=15) -> dict:
+_SEARCH_ROWS = 4000       # of the hits, the first and the last: what is looked at to name the kinds
+_VARIES = re.compile(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b|\b[0-9a-f]{16,}\b|\d+", re.I)
+
+
+def _hits(rid, det, words, lo, hi):
+    """(number of rows of a run with every word, the first and the last of them as (row number, row))."""
+    from collections import deque
+    from services import raw_results
+    from . import native, store
+    text = [t.strftime("%Y-%m-%dT%H:%M:%S") if t else "" for t in (lo, hi)]
+    path = None if det.get("collected_data") else store._raw_results_path(rid, det)
+    done = native.find_rows(path, words, *text, _SEARCH_ROWS) if path else None
+    if done is not None:
+        return done[0], [(i, json.loads(t)) for i, t in done[1]]
+    data = store._agentic_collected_data(rid, det) or {}
+    total, first, last = 0, [], deque(maxlen=_SEARCH_ROWS // 2)
+    # A fuse rewrites the file so its rows stream from disk (raw_results.Rows, not a list).
+    for i, r in (x for rows in data.values() if isinstance(rows, (list, raw_results.Rows)) for x in enumerate(rows)):
+        if lo or hi:
+            t = keys.to_utc_dt(((r or {}).get("n") or {}).get("ts"))
+            if t is None or (lo and t < lo) or (hi and t > hi):
+                continue
+        blob = json.dumps(r, default=str).lower()
+        if all(w in blob for w in words):
+            total += 1
+            (first if len(first) < _SEARCH_ROWS // 2 else last).append((i, r))
+    return total, first + list(last)
+
+
+def search(case_id, query, lo=None, hi=None, limit=30) -> dict:
     """Rows of the case's log data (switched-in attachments) holding every word of
     `query`, optionally inside [lo, hi]. Reads the rows themselves, not the graph:
     the graph keeps only what met the case, the question may be about the rest.
-    ponytail: a linear scan per question; an index if 2M-row logs make chat slow."""
-    from services import raw_results
+    One row for each kind (the same text but for its numbers), in order of time: a list of the first
+    15 rows of a client that guessed 240 passwords never came to what it did after the sign-in."""
     from services.workflow_service import get_automation_runs_by_case
     from . import store
-    terms = [t for t in str(query or "").lower().split() if t]
-    if not terms:
+    words = [json.dumps(t)[1:-1].lower() for t in str(query or "").lower().split()]
+    if not words:
         return {"error": "logs needs a query: an IP, account, host, hash or words"}
-    hits, total, files = [], 0, []
+    kinds, total, looked, files = {}, 0, 0, []
     for run in get_automation_runs_by_case(case_id):
         det = run.get("details") or {}
         if run.get("automation_type") != RUN_TYPE or det.get("use_in_analysis") is False:
             continue
         files.append(det.get("file_name") or run.get("run_id"))
-        data = store._agentic_collected_data(run["run_id"], det) or {}
-        for rows in data.values():
-            # A fuse rewrites the file so its rows stream from disk (raw_results.Rows, not a list).
-            for i, r in enumerate(rows if isinstance(rows, (list, raw_results.Rows)) else []):
-                n = (r or {}).get("n") or {}
-                if lo or hi:
-                    t = keys.to_utc_dt(n.get("ts"))
-                    if t is None or (lo and t < lo) or (hi and t > hi):
-                        continue
-                blob = json.dumps(r, default=str).lower()
-                if all(t in blob for t in terms):
-                    total += 1
-                    if len(hits) < limit:
-                        hits.append({"file": det.get("file_name"), "type": DATA_TYPES.get(det.get("data_type"), "Logs"),
-                                     "row": i, **{k: v for k, v in n.items() if k != "message"},
-                                     "text": json.dumps(r.get("raw"), default=str)[:1500]})
+        n_all, found = _hits(run["run_id"], det, words, lo, hi)
+        total, looked = total + n_all, looked + len(found)
+        for i, r in found:
+            n, raw = r.get("n") or {}, r.get("raw") or {}
+            ts = str(n.get("ts") or "")
+            k = kinds.setdefault((run["run_id"], raw.get("_file"), _VARIES.sub("#", str(n.get("message") or json.dumps(raw, default=str)))[:300]),
+                                 {"file": raw.get("_file") or det.get("file_name"), "row": i, "like_this": 0, "first": ts, "last": ts, "n": n, "raw": raw})
+            k["like_this"] += 1
+            k["last"] = max(k["last"], ts)
     if not files:
         return {"total_matches": 0, "shown": 0, "rows": [], "note": "no log data is attached to this case"}
-    return {"total_matches": total, "shown": len(hits), "files": files, "rows": hits}
+    order = sorted(kinds.values(), key=lambda k: k["first"])
+    if len(order) > limit:                                 # what came most often, then the end, then the start
+        part = max(1, limit // 3)
+        keep = {id(k) for k in [*sorted(order, key=lambda k: -k["like_this"])[:part], *order[-part:]]}
+        for k in order:
+            if len(keep) >= limit:
+                break
+            keep.add(id(k))
+        order_shown = [k for k in order if id(k) in keep]
+    else:
+        order_shown = order
+    size = max(140, 6000 // max(1, len(order_shown)))
+    out = {"total_matches": total, "shown": len(order_shown), "kinds": len(order), "files": files, "rows": [
+        {**{x: k[x] for x in ("file", "row", "like_this", "first", "last")},
+         **{x: v for x, v in k["n"].items() if x in ("rule", "severity", "user", "src_ip", "host")},
+         "text": str(k["n"].get("message") or json.dumps(k["raw"], default=str))[:size]} for k in order_shown]}
+    if total > looked:
+        out["note"] = f"The kinds come from the first and the last {looked:,} of these rows. Use a time window for the rows between."
+    return out

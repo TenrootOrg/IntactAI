@@ -251,7 +251,8 @@ def _tool(case_id, name, args):
         win = args.get("window") or {}
         return external_logs.search(case_id, args.get("query"),
                                     keys.to_utc_dt(win.get("start")) if win.get("start") else None,
-                                    keys.to_utc_dt(win.get("end")) if win.get("end") else None)
+                                    keys.to_utc_dt(win.get("end")) if win.get("end") else None,
+                                    limit=max(1, min(30, int(args.get("limit") or 30))))
     if name == "clusters":
         # The SAME cards the page shows (scope_cards + the report's names), so
         # "cluster 3" in chat is card 3 on screen. It called zoom_targets with its

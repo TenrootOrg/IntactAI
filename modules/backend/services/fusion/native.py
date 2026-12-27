@@ -147,6 +147,11 @@ def map_external(rows, run_id, data_type, label):
     return _tried(f"log {run_id}", lambda: lib._map_external_file(path, run_id, data_type, label)) if path else None
 
 
+def find_rows(path, words, lo, hi, cap):
+    """(number of saved rows that hold every word, the first and the last of them as (row number, text)), else None."""
+    return _tried("the search in the rows", lambda: lib._find_rows(path, words, lo, hi, cap))
+
+
 def map_cloud(finds, run_id, provider, account, context, alias):
     done = _tried(f"scan {run_id}", lambda: lib._map_cloud(finds, run_id, provider, account, context, alias))
     return done and done[0]

@@ -969,7 +969,7 @@ pub fn map_external_file(path: &Path, run_id: &str, data_type: &str, label: &str
 }
 
 /// More of the file after `buf`, up to `size` bytes in all and to the end of a line: the end of what can be worked on.
-fn fill(f: &mut std::fs::File, buf: &mut Vec<u8>, size: usize) -> std::io::Result<usize> {
+pub fn fill(f: &mut std::fs::File, buf: &mut Vec<u8>, size: usize) -> std::io::Result<usize> {
     loop {
         let had = buf.len();
         let got = f.take(size.saturating_sub(had).max(1 << 20) as u64).read_to_end(buf)?;
