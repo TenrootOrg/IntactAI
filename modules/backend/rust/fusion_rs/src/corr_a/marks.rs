@@ -2,7 +2,7 @@
 use super::common::{assets_of, fid, fid_parts_set, host_label, techniques_for_title, FidParts};
 use super::joint::{detection_name, ep_bounds, ids_of_part, lower_by_counterweight, part_ids, Ent};
 use crate::lazy_re;
-use crate::schema::{int, type_name, Dict, Entity, Evidence, EvidenceRef, Finding, FusionGraph, Raises};
+use crate::schema::{int, same, type_name, Dict, Entity, Evidence, EvidenceRef, Finding, FusionGraph, Raises};
 use crate::severity as sev;
 use crate::ts::{self, Moment};
 use crate::value::{digit, is_space, lower, parse_int, Row, Str, Val};
@@ -149,12 +149,23 @@ pub fn rule_lowered(e: &Entity) -> Option<Row> {
 
 /// `_lowered_rows`: one low row for each rule that took detections below medium
 pub fn lowered_rows(g: &mut FusionGraph) -> Raises<()> {
-    let mut by_rule: BTreeMap<String, Vec<Ent>> = BTreeMap::new();
+    let mut by_rule: Dict<String, (Val, Vec<Ent>)> = Dict::default();
     for e in g.entities.values().filter(|e| e.has_flag("lowered")) {
-        let rule = weighting_of(e).map(|w| w.text("rule")).unwrap_or_default();
-        by_rule.entry(or(&rule, "?").to_owned()).or_default().push(e.clone());
+        let rule = weighting_of(e).and_then(|w| w.get("rule")).filter(|r| r.truthy()).cloned().unwrap_or_else(|| "?".into());
+        hashable(&rule)?;
+        by_rule.entry(rule.to_text().into_owned()).or_insert_with(|| (rule, Vec::new())).1.push(e.clone());
     }
-    for (rule, mut ents) in by_rule {
+    // A rule file may name one rule by a number. Python sorts numbers, but not together with texts: then the pass fails.
+    let mut rules: Vec<(String, (Val, Vec<Ent>))> = by_rule.into_iter().collect();
+    let first = rules.first().map(|r| r.1.0.clone()).unwrap_or_default();
+    if let Some(other) = rules.iter().find(|r| r.1.0.as_str().is_some() != first.as_str().is_some()) {
+        return Err(format!("TypeError: '<' not supported between instances of '{}' and '{}'", type_name(&other.1.0), type_name(&first)));
+    }
+    rules.sort_by(|a, b| match (a.1.0.number(), b.1.0.number()) {
+        (Some(x), Some(y)) if first.as_str().is_none() => x.total_cmp(&y),
+        _ => a.0.cmp(&b.0),
+    });
+    for (rule, (raw, mut ents)) in rules {
         let rated = |e: &Ent| sev::rank(&weighting_of(e).map(|w| w.text("from")).unwrap_or_default());
         ents.sort_by_cached_key(|e| (std::cmp::Reverse(rated(e)), e.first_seen.clone().unwrap_or_else(|| "9999".into())));
         let none = Row::new();
@@ -167,7 +178,7 @@ pub fn lowered_rows(g: &mut FusionGraph) -> Raises<()> {
         let summary = format!("{n} detection(s), up to {}, were lowered below medium by rule '{rule}': {}. Listed so they can be reviewed: a rule explains a shape, it \
                                does not prove each row benign.", or(&from, "?"), or(&reason, "no reason given"));
         let title = format!("Lowered by rule {rule}: {n} detection(s) on {} host(s)", hosts.len());
-        let by = Row(vec![("rule".into(), rule.as_str().into()), ("from".into(), w.get("from").cloned().unwrap_or_default()), ("reason".into(), reason.into())]);
+        let by = Row(vec![("rule".into(), raw), ("from".into(), w.get("from").cloned().unwrap_or_default()), ("reason".into(), reason.into())]);
         g.findings.push(Finding { entity_ids: ents.iter().map(|e| e.id.clone()).collect(), asset_ids: hosts, sources: sources_of(&ents), evidence: first_evidence(&ents),
                                   ts: times().min().cloned(), kind: "derived".into(), occ_count: n as i64, occ_latest: times().max().cloned(), lowered_by: Some(by),
                                   ..Finding::new(fid(&["lowered", &rule]), title, "low", "medium", summary) });
@@ -320,6 +331,7 @@ pub fn legacy_aliases(g: &mut FusionGraph, parts_of: &mut FidParts) -> Raises<()
     let mut claims: Dict<Str, BTreeSet<(Str, Option<usize>, Str)>> = Dict::default();
     for e in g.entities.values() {
         let Some(Val::List(l)) = e.attrs.get("legacy_ids") else { continue };
+        l.iter().try_for_each(hashable)?;
         let olds: BTreeSet<Str> = l.iter().map(|v| v.to_text().as_ref().into()).collect();
         for o in &olds {
             claims.entry(o.clone()).or_default().insert((e.id.clone(), None, e.id.clone()));
@@ -329,27 +341,42 @@ pub fn legacy_aliases(g: &mut FusionGraph, parts_of: &mut FidParts) -> Raises<()
         }
     }
     let mut current: FxHashMap<Str, Owner> = FxHashMap::default();
-    // What is hashed below is noted as well, as Python does it: `fid` writes into this thread's box.
-    let outer = fid_parts_set(None);
+    // The new ids go into `parts_of` below, not into the memo of this thread.
+    fid_parts_set(None);
     for f in &g.findings {
         let mut titles: BTreeSet<(&str, &str)> = BTreeSet::new();
+        // A title that is no text (a broken row) stops the pass at the first id it is looked for in, as in Python.
+        let (mut no_text, mut no_old): (Option<&Val>, Vec<(&str, &Val)>) = (None, Vec::new());
         for a in f.entity_ids.iter().filter_map(|i| g.entity(i)).map(|e| &e.attrs) {
-            if let (Some(old), Some(t)) = (a.get("legacy_title").and_then(Val::as_str), a.get("title").and_then(Val::as_str)) {
-                if !old.is_empty() && !t.is_empty() && old != t {
+            let (Some(old), Some(t)) = (a.get("legacy_title").filter(|v| v.truthy()), a.get("title").filter(|v| v.truthy())) else { continue };
+            if same(old, t) {
+                continue;
+            }
+            [t, old].into_iter().try_for_each(hashable)?;
+            match (t.as_str(), old.as_str()) {
+                (Some(t), Some(old)) => {
                     titles.insert((t, old));
                 }
+                (Some(t), None) => no_old.push((t, old)),
+                (None, _) => no_text = Some(t),
             }
         }
         let mine = std::iter::once((f.id.clone(), None)).chain(f.aliases.iter().map(|a| (a.clone(), None)))
             .chain(f.parts.iter().enumerate().flat_map(|(n, p)| ids_of_part(p).into_iter().map(move |i| (i, Some(n)))));
         for (x, part) in mine {
             current.insert(x.clone(), (f.id.clone(), part));
-            if old_of.is_empty() && titles.is_empty() {
+            if old_of.is_empty() && titles.is_empty() && no_text.is_none() && no_old.is_empty() {
                 continue;
             }
             let Some(parts) = parts_of.get(&x) else { continue };
             let mut made = Vec::new();
             for (i, p) in parts.iter().enumerate() {
+                if let Some(t) = no_text {
+                    return Err(format!("TypeError: 'in <string>' requires string as left operand, not {}", type_name(t)));
+                }
+                if let Some((_, old)) = no_old.iter().find(|(t, _)| p.contains(t)) {
+                    return Err(format!("TypeError: replace() argument 2 must be str, not {}", type_name(old)));
+                }
                 let olds = old_of.get(p).into_iter().flatten().cloned();
                 for o in olds.chain(titles.iter().filter(|(t, _)| p.contains(t)).map(|(t, old)| p.replace(t, old).into())) {
                     let mut new = parts.clone();
@@ -364,7 +391,6 @@ pub fn legacy_aliases(g: &mut FusionGraph, parts_of: &mut FidParts) -> Raises<()
             }
         }
     }
-    fid_parts_set(outer);
     let place: FxHashMap<Str, usize> = g.findings.iter().enumerate().map(|(n, f)| (f.id.clone(), n)).collect();
     current.reserve(g.entities.len());
     for i in g.entities.keys() {
@@ -403,6 +429,13 @@ pub fn legacy_aliases(g: &mut FusionGraph, parts_of: &mut FidParts) -> Raises<()
 
 // ---- the floor and the verdicts --------------------------------------------------------------
 
+/// What Python says of a list or a dict as a member of a set
+pub(super) fn hashable(v: &Val) -> Raises<()> {
+    match v {
+        Val::List(_) | Val::Dict(_) => Err(format!("TypeError: unhashable type: '{}'", type_name(v))),
+        _ => Ok(()),
+    }
+}
 /// `d.get(...)` of something that must be a dict
 fn dict(d: &Val) -> Raises<&Row> {
     match d {
@@ -412,7 +445,7 @@ fn dict(d: &Val) -> Raises<&Row> {
 }
 fn target_of(d: &Row) -> Raises<Option<Str>> {
     match d.get("target") {
-        Some(v @ (Val::List(_) | Val::Dict(_))) if v.truthy() => Err(format!("TypeError: unhashable type: '{}'", type_name(v))),
+        Some(v @ (Val::List(_) | Val::Dict(_))) if v.truthy() => hashable(v).map(|()| None),
         Some(Val::Str(s)) if !s.is_empty() => Ok(Some(s.clone())),
         _ => Ok(None),                                     // a number is the id of nothing
     }
@@ -630,9 +663,10 @@ fn before_on(title: &str) -> &str {
 }
 
 /// `baseline_fingerprint`: what is normal here, from a graph that is known to be clean
-pub fn baseline_fingerprint(g: &FusionGraph) -> Row {
+pub fn baseline_fingerprint(g: &FusionGraph) -> Raises<Row> {
     let (mut titles, mut sigs, mut partial) = (BTreeSet::new(), BTreeSet::new(), FxHashSet::default());
     for e in g.by_type("event").filter(|e| e.has_flag("sigma")) {
+        e.attrs.get("title").filter(|t| t.truthy()).map_or(Ok(()), hashable)?;
         let t = e.attrs.text("title");
         let t = or(&t, &e.label).to_owned();
         if t.is_empty() {
@@ -660,7 +694,7 @@ pub fn baseline_fingerprint(g: &FusionGraph) -> Row {
     out.set("file_sigs", list(files));
     out.set("service_paths", list(g.by_type("service").map(|e| lower(&e.attrs.text("binary"))).filter(|b| !b.is_empty()).collect()));
     out.set("host_role", g.by_type("asset").next().map_or_else(|| "?".into(), |a| Val::Str(a.label.clone())));
-    out
+    Ok(out)
 }
 
 // ---- confidence and risk ---------------------------------------------------------------------

@@ -215,7 +215,7 @@ fn _corr_pass<'p>(py: Python<'p>, name: &str, o: Obj<'p>, args: Bound<'p, PyTupl
             marks::sort_findings(&mut g);
             Ok(Val::Null)
         }
-        "baseline_fingerprint" => Ok(Val::Dict(marks::baseline_fingerprint(&g))),
+        "baseline_fingerprint" => marks::baseline_fingerprint(&g).map(Val::Dict),
         "score_assets_over" => {
             let ids: Vec<Str> = list(0).iter().filter_map(|v| v.as_str().map(Str::from)).collect();
             Ok(Val::Dict(Row(marks::score_assets_over(&ids, &g.findings, ids.len()).into_iter().map(|(a, s)| (a, Val::Dict(Row(vec![

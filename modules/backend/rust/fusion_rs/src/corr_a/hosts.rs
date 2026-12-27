@@ -121,12 +121,29 @@ pub fn resolve_host_assets(g: &mut FusionGraph) -> Raises<()> {
     for (old, new) in &remap {
         move_entity(g, old, new)?;
     }
+    // Python takes the doubles out of every list here, also out of one without a merged host.
+    let mut seen: FxHashSet<Str> = FxHashSet::default();
     for e in g.entities.values_mut() {
         let Some(l) = asset_list(e) else { continue };
-        let known = |v: &Val| v.as_str().and_then(|s| remap.get(s));
-        if l.iter().any(|v| known(v).is_some()) {
-            let mut new = Vec::with_capacity(l.len());
-            crate::schema::union_vals(&mut new, &l.iter().map(|v| known(v).map_or_else(|| v.clone(), |n| Val::Str(n.clone()))).collect::<Vec<_>>());
+        seen.clear();
+        let mut new: Vec<Val> = Vec::with_capacity(l.len());
+        let mut changed = false;
+        for v in l {
+            match v {
+                Val::Str(s) => {
+                    let to = remap.get(s);
+                    changed |= to.is_some();
+                    let s = to.unwrap_or(s);
+                    if seen.insert(s.clone()) {
+                        new.push(Val::Str(s.clone()));
+                    }
+                }
+                Val::List(_) | Val::Dict(_) => {}
+                v if new.iter().any(|n| crate::schema::same(n, v)) => {}
+                v => new.push(v.clone()),
+            }
+        }
+        if changed || new.len() != l.len() {
             Arc::make_mut(e).attrs.set("_assets", Val::List(new));
         }
     }
