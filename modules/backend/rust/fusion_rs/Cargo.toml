@@ -20,6 +20,7 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 base64 = "0.22"
 serde_yaml_ng = "0.10"
 unicode-general-category = "1"
+unicode-normalization = { version = "0.1", default-features = false }   # NFKC, for the texts that hide an instruction to an AI
 
 [features]
 default = ["module"]

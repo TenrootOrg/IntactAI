@@ -27,6 +27,10 @@ def _rules() -> None:
     if now["key"] != _rules_key or now["key"] is None:
         lib._rules_paths([x.RULES_PATH, *x.LOCAL_RULES])
         lib._set_layouts(now["layouts"])
+        # A rule that only Python can read must not be lost.
+        lost = {r["id"] for r in now["native"]} ^ set(lib._rules()[0])
+        if lost:
+            raise ValueError(f"these rules need the standard reader: {', '.join(sorted(map(str, lost))[:5])}")
         _rules_key = now["key"]
 
 
