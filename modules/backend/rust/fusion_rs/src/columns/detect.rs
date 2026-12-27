@@ -241,6 +241,8 @@ impl Table {
     }
 }
 
+lazy_re!(GCP_AUDIT, r"(?:^|\.)protoPayload\.methodName$");
+lazy_re!(GCP_BODY, r"(?:^|\.)(?:protoPayload\.(?:request|response|serviceData|resourceLocation|serviceName)|operation|resource\.labels\.(?:location|zone|region))(?:\.|$)");
 lazy_re!(TRANSLATED, "nat|egress|xlat|translated", I);
 lazy_re!(SAYS_SEVERITY, "sev|prio|risk|score|critic|threat|alert", I);
 lazy_re!(NO_SEVERITY, "integrity|trust|imperson|elevat|token", I);
@@ -287,6 +289,10 @@ pub fn detect_columns(rows: &[Row], sample: usize) -> Result<Mapping, Raised> {
     const MESSAGE: usize = field("message");
     const SEVERITY: usize = field("severity");
     const HOST: usize = field("host");
+    // The bodies of a Google Cloud API call, its products and its region are no fields of the event.
+    if cols.iter().any(|c| GCP_AUDIT.is_match(&c.name)) {
+        used.extend((0..cols.len()).filter(|i| GCP_BODY.is_match(&cols[*i].name)));
+    }
     // A "date" AND a "time" column: the moment is the two together, joined in normalize().
     let named = |n: &str| cols.iter().position(|c| c.norm == n);
     if let (Some(d), Some(t)) = (named("date"), named("time")) {

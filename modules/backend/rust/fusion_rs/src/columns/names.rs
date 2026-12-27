@@ -43,7 +43,7 @@ pub const FIELDS: [(&str, &str); 18] = [
     ("rule", "ruledescription alertname alerttitle rulename intrusionrulemessage alarmrulename detectionname \
         threatname riskname threatcontentname signaturename signaturemsg protectionname riskeventtype \
         displaymessage displayname title rule signature alert detectname detection attack threat reason \
-        circumstances eventname cefname name model tactic category eventtype"),
+        circumstances eventname cefname name model tactic category eventtype methodname"),
     ("http_method", "csmethod httpmethod requestmethod httprequestmethod clientrequestmethod method"),
     ("http_status", "scstatus httpstatus statuscode httpresponsestatuscode responsecode edgeresponsestatus"),
     ("action", "action eventaction act disposition outcome eventoutcome result deviceaction securityaction wafaction \
