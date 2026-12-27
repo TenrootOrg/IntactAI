@@ -101,6 +101,12 @@ class Investigation(Base):
         self.assertEqual(nb["open"], ["How the list of users leaked"])
         self.assertFalse([1 for s, _u in m.helpers if "  propose(" in s])
 
+    def test_an_imported_case_has_nothing_to_look_up(self):
+        self.details["graph_only"], m = True, Model()
+        self.assertIsNone(self.look(stories(2, 3), m))
+        self.assertEqual((m.plans, len(m.helpers)), (0, 0))
+        self.assertIn("without its raw data", self.events[-1][1])
+
     def test_the_second_report_examines_only_what_changed(self):
         self.look(stories(2, 3), Model())
         m = Model()

@@ -38,6 +38,10 @@ GOAL = ("Check this part of an attack story against the raw evidence: what happe
 OUTSIDE_GOAL = ("Check the detections that no attack story holds: is any of them part of an attack? For a rule set aside as "
                 "routine, count the same rule on the same host and account before.")
 
+# An imported case has no raw rows: the notes then told what each tool did not return (2026-12-27).
+_ABOUT = ("Write about the case, not about the tools, the notes or the story's rating. An empty lookup is no fact: say once, under "
+          "UNKNOWN, what is missing.")
+
 PLAN_SYSTEM = (
     "You are the LEAD investigator of a DFIR case. A report is written after your helpers finish. `units` are the "
     "parts of the case, each goes to one helper; `shared` lists what the same account, address or host connects.\n"
@@ -58,7 +62,7 @@ REVIEW_SYSTEM = (
     '"focus":{{"hosts":[],"start":"","end":"","values":[]}}}}]}}\n'
     "OR your view of the case, for the writer of the report:\n"
     '{{"view":"<at most 250 words: the attack from start to end, which notes are one attacker and through which '
-    'link, what is routine, how sure you are>","open":["<what is still not known and what would show it>"]}}\n'
+    'link, what is routine, how sure you are. ' + _ABOUT + '>","open":["<what is still not known and what would show it>"]}}\n'
     "Tools for a new round:\n{tools}")
 
 NOTES_RULE = (
@@ -128,7 +132,7 @@ def _brief(u, links, plan) -> dict:
     part = u.get("outside") or {"piece_of_story": u.get("piece"), "story_rated": u.get("strength"), "steps": u["steps"],
                                 "also_in_other_parts": {v: i for v, i in links.items() if u["id"] in i}}
     times = sorted(str(x["time"]) for x in u["steps"] if x.get("time"))
-    return {"unit": u, "goal": (goal + "\n" if goal else "") + base + "\nGive the finding ids you used as evidence.\nPART: "
+    return {"unit": u, "goal": (goal + "\n" if goal else "") + base + "\nGive the finding ids you used as evidence. " + _ABOUT + "\nPART: "
             + json.dumps(part, default=str), "label": goal or base, "role": role,
             "tools": list(dict.fromkeys([*(agents.ROLES[role][2] if role else ()), "search", "evidence", "pivot", "logs", "count", "raw_query"])),
             "focus": {"hosts": sorted({h for x in u["steps"] for h in x["hosts"] if not str(h).startswith("+")})[:10],
@@ -177,9 +181,13 @@ def uncovered_md(sp, text) -> str:
     return ("## Attack stories the text above does not describe\n\n" + "\n".join(miss) + "\n") if miss else ""
 
 
-def _saved(case_id) -> dict:
+def _details(case_id) -> dict:
     from . import store
-    c = (store.get_case(case_id) or {}).get("report_notes")
+    return store.get_case(case_id) or {}
+
+
+def _saved(case_id) -> dict:
+    c = _details(case_id).get("report_notes")
     return dict(c) if isinstance(c, dict) else {}
 
 
@@ -192,6 +200,12 @@ def _save(case_id, new) -> None:
 
 def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, should_continue=None):
     """The notebook {"notes", "links", "view", "open", "not_reached", "seen"}, or None when there is nothing to look up."""
+    say = lambda title, level, text: llm_sim._case_event(case_id, title, level, text)      # noqa: E731
+    if _details(case_id).get("graph_only"):
+        # An imported case brings no raw rows. The helpers then found nothing to confirm an attack with, and the
+        # report called a real one "not established" (2026-12-27).
+        say("Report · no investigation", "info", "This case was imported without its raw data. The report is written from the detections.")
+        return None
     size = agents.sizing(case_id)
     pic = agents._picture(graph, sp or {})
     parts = units(sp, size, {k: pic[k] for k in ("attacker_only_detections_outside_the_stories",
@@ -200,7 +214,6 @@ def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, shoul
         return None
     most = size["helpers"] * 4
     parts, late = parts[:most], [u["id"] for u in parts[most:]]
-    say = lambda title, level, text: llm_sim._case_event(case_id, title, level, text)      # noqa: E731
     links, seen = shared(parts), _known(graph)
     seen |= _said(json.dumps(parts, default=str))
 
