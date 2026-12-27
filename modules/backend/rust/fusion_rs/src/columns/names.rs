@@ -11,7 +11,7 @@ pub const FIELDS: [(&str, &str); 18] = [
         alertcreationtime createdtimestamp createdat createtime detectiontimestamp detecttime detectiontime \
         alerttime activitydatetime published recordedat eventtimestamp metadataeventtimestamp messagetime \
         edgestarttimestamp eventgeneratedtime alarmdate receivetime received messagetime systemtime \
-        timecreated utctime datetime date eventcreated receipttime rt devicereceipttime start starttime \
+        timecreated utctime datetime date eventcreated receipttime rt devicereceipttime devicetimestamp start starttime \
         firstseen logtime generatedtime occurred occured idtime timelocal timeiso8601 msg"),
     ("src_ip", "trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress srcendpointip \
         srcaddr sourceipaddress clientipaddress requestip principalip idorigh actionlocalip localaddressip4 \
@@ -29,9 +29,9 @@ pub const FIELDS: [(&str, &str); 18] = [
         useremailaddress principalemail threattargetusername originlogin csusername srcusername srcuser \
         initiatedbyusername accountupn initiatingprocessaccountname targetuseruserid userid login loginname \
         principal principalname email recipientaddress recipient actor source authorname"),
-    ("host", "hostname host computername computerdnsname devicename dvchostname agentcomputername agentname \
+    ("host", "endpointhostname hostname host computername computerdnsname devicename dvchostname agentcomputername agentname \
         agenthostname devicehostname computerhostname threattargethostname impactedhost machinename \
-        endpointname workstation computer endpoint dvchost sourcehost srchostname clienthostname \
+        endpointname agentdetectioninfoname metahostname computer endpoint workstation dvchost sourcehost srchostname clienthostname \
         hostidentifier compromisedentity location source"),
     ("domain", "domain dnsquestionname query queryname urldomain clientrequesthost requesthost destinationhostname \
         dhost fqdn sni servername"),
