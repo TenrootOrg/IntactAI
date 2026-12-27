@@ -122,7 +122,7 @@ fn _verdict<'p>(py: Python<'p>, n: &Bound<'p, PyDict>, raw: &Bound<'p, PyDict>) 
     row_to(py, &n)
 }
 #[pyfunction]
-fn _sigma_event<'p>(py: Python<'p>, raw: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyDict>> {
+fn _event_of<'p>(py: Python<'p>, raw: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyDict>> {
     row_to(py, &sigma_event(&row_from(raw)?)?)
 }
 #[pyfunction]
@@ -203,7 +203,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_severities, m)?)?;
     m.add_function(wrap_pyfunction!(_native_hits, m)?)?;
     m.add_function(wrap_pyfunction!(_verdict, m)?)?;
-    m.add_function(wrap_pyfunction!(_sigma_event, m)?)?;
+    m.add_function(wrap_pyfunction!(_event_of, m)?)?;
     m.add_function(wrap_pyfunction!(_rule_fields, m)?)?;
     m.add_function(wrap_pyfunction!(_facts, m)?)?;
     m.add_function(wrap_pyfunction!(_db_facts, m)?)?;

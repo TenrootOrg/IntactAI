@@ -179,7 +179,7 @@ def _account_event(low) -> dict:
     ok = _first(low, ("action.result", "actionresult")).lower() not in ("false", "failure", "fail", "error")
     who = _first(low, ("actor.ip_address", "actor.ip", "actoripaddress", "actorip"))
     return {"intact.device": "true", "intact.edge": "account", "intact.ok": "true" if ok else "false", **_place(who),
-            "intact.source": who, "intact.says": " ".join(str(low[k]) for k in _AUDIT if low.get(k)).lower()}
+            "intact.says": " ".join(str(low[k]) for k in _AUDIT if low.get(k)).lower()}
 
 
 # -- devices ----------------------------------------------------------------------------
@@ -195,7 +195,7 @@ _TEXT = ("_raw", "syslogmessage", "event.original", "message", "msg", "rawdata")
 _FROM = ("remip", "remote_ip", "srcip", "src_ip", "src", "client_ip", "clientip", "event.clientip", "public_ip", "admin_ip", "sourceip",
          "actorip", "actoripaddress", "host_ip", "ui")
 # shortcut: IPv4 only in a line of text; when a device log with IPv6 administrators turns up.
-_FROM_TEXT = re.compile(r"(?:\bfrom:? |\bRemote_ip |\bClient_ip |\bremote_ip |\bfrom host |address=\"|\bIP[ =]+<?| - \[|\[Source: |remote address:? )"
+_FROM_TEXT = re.compile(r"(?:\bfrom:? |\bRemote_ip |\bClient_ip |\bremote_ip |\bfrom host |address=\"|\bIP[ =]+<?| - \[|\[Source: |remote address:? |\bssh-connection[ =]'?)"
                         r"(?:[\w-]+[:/])?\"?(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])")
 _SAYS = ("description", "msg", "message", "additional_info", "details")
 _ADDRESS = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}(?![\d.])|[0-9a-fA-F]*:[0-9a-fA-F:.]+")
@@ -211,7 +211,7 @@ def device_line(text) -> dict:
 
 def _place(ip) -> dict:
     p = _public_ip(ip) if ip else None
-    return {} if p is None else {"intact.from": "internet" if p else "inside"}
+    return {} if p is None else {"intact.from": "internet" if p else "inside", "intact.source": ip}
 
 
 def facts(row) -> dict:
@@ -224,7 +224,7 @@ def facts(row) -> dict:
     out = waf(low)
     if low.get("true_client_ip"):
         out["c-ip"] = low["true_client_ip"]                # what the web rules count by
-    panos = str(low.get("type")).upper() if low.get("serial") or low.get("serial#") else ""
+    panos = str(low.get("type")).upper() if low.get("serial") or low.get("serial#") or "future_use_1" in low else ""
     if panos in ("SYSTEM", "CONFIG", "GLOBALPROTECT") or any(all(low.get(k) not in (None, "") for k in m) for m in _MARKS):
         m = _ADDRESS.search(_first(low, ("host",) if panos == "CONFIG" else _FROM))
         says = _first(low, _SAYS)

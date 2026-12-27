@@ -486,13 +486,13 @@ pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
     if half(count(&|r| r.n.iter().any(|(k, _)| joins(k))), rows.len()) {
         return Ok(true);
     }
-    // A cloud audit log of what applications did, or a database's log, names no user, host or address column; a
-    // log service's wrapper around the lines of programs does not either.
+    // A cloud audit log of what applications did, a database's log or a firewall's system log names no user, host or
+    // address column; a log service's wrapper around the lines of programs does not either.
     let top = &rows[..rows.len().min(50)];
     let mut n = 0;
     for r in top {
         let ev = sigma_event(&r.raw)?;
-        n += usize::from(["intact.cloud", "intact.saas", "intact.db"].iter().any(|k| ev.has(k)) || !unnamed && ev.has("_text") && !r.raw.has("_line"));
+        n += usize::from(["intact.cloud", "intact.saas", "intact.db", "intact.device"].iter().any(|k| ev.has(k)) || !unnamed && ev.has("_text") && !r.raw.has("_line"));
     }
     Ok(half(n, top.len()))
 }

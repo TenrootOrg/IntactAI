@@ -22,6 +22,17 @@ lazy_re!(LOOKUP, r"\$\{(?:jndi|lower|upper|env|::-)");
 lazy_re!(COMMAND, r"/bin/(?:ba)?sh|[;|]\s*(?:id|cat|wget|curl|uname|whoami)\b|\$\((?:id|cat|curl|wget|whoami)\b|cmd\.exe|powershell");
 lazy_re!(CODE, r"\{\{\d+\*\d+\}\}|freemarker|<\?php|php://(?:input|filter)|allow_url_include");
 lazy_re!(SECRETS, r"/\.(?:env|git|svn|aws|ssh)\b");
+lazy_re!(SECRET, concat!(r"/(?:\.env(?:\.[\w-]+)?|\.git/(?:config|HEAD|index|logs/HEAD)|\.svn/(?:entries|wc\.db)|\.aws/credentials|\.ssh/[\w.]+|",
+    r"\.htpasswd|\.npmrc|\.docker/config\.json|id_rsa|terraform\.tfstate|(?:actuator|manage)/(?:env|heapdump|configprops)|",
+    r"wp-config\.php[.~]\w*|(?:config|configuration|settings|database|db|backup|dump|site|www|web|",
+    r"public_html)\.(?:php\.(?:bak|old|save|swp|txt)|sql|sql\.gz|zip|tar\.gz|tgz|rar|7z|bak))$"), I);
+lazy_re!(MAP, concat!(r"/(?:openapi\.(?:json|ya?ml)|swagger(?:\.json|\.ya?ml|-ui(?:\.html|/)|/)|v[23]/api-docs|api-docs|server-status|",
+    r"server-info|phpmyadmin/?|phpinfo\.php|actuator/?|actuator/(?:mappings|beans|metrics)|metrics|_profiler|debug/pprof|",
+    r"elmah\.axd|trace\.axd)$|\.js\.map$"), I);
+lazy_re!(TOOL, concat!(r"^-?$|curl|wget|python|aiohttp|httpx|go-http-client|libwww|^java/|okhttp|axios|node-fetch|undici|scrapy|httpie|",
+    r"powershell|nuclei|zgrab|masscan|nmap|nikto|sqlmap|gobuster|dirbuster|feroxbuster|ffuf|fuzz"), I);
+const SIZES: [&str; 13] = ["sc-bytes", "body_bytes_sent", "bytes_sent", "bytes", "size", "response_size", "ResponseSize", "edgeResponseBytes", "EdgeResponseBytes",
+    "EdgeResponseBodyBytes", "sent_bytes", "response_body_len", "httpRequest.responseSize"];
 const GATEWAY: [&str; 7] = ["urlcategory", "urlclass", "urlsupercategory", "curi", "hierarchy", "umbrellaaction", "ccl"];
 
 /// re.sub(r"[\W_]", "", k).lower()
@@ -41,6 +52,7 @@ struct Visit<'a> {
     row: usize,
     weight: usize,
     raw: &'a Row,
+    size: String,
 }
 
 type Seen<'v, 'a> = (f64, &'v Visit<'a>);
@@ -73,6 +85,7 @@ impl<'a> Visit<'a> {
             row,
             weight,
             raw: &r.raw,
+            size: SIZES.iter().filter_map(|k| r.raw.get(k)).find(|v| !v.blank() && v.as_str() != Some("-")).map_or_else(String::new, |v| v.to_text().into_owned()),
         }
     }
     fn ok(&self) -> bool {
@@ -100,6 +113,60 @@ fn agents(vs: &[Seen]) -> BTreeSet<String> {
         let k = norm(k);
         k.ends_with("useragent") || k.ends_with("useragentoriginal")
     }).map(|(_, v)| v.to_text().into_owned()).collect()
+}
+
+/// `_Answers`: the size of what each site gave for which path, secret paths apart. Many sites answer EVERY
+/// path with their start page and 200.
+struct Answers<'v> {
+    of_size: FxHashMap<(&'v str, &'v str, bool), BTreeSet<&'v str>>,
+    of_site: FxHashMap<&'v str, BTreeSet<&'v str>>,
+}
+
+impl<'v> Answers<'v> {
+    fn new<'a: 'v>(visits: impl Iterator<Item = &'v Visit<'a>>) -> Self {
+        let mut a = Answers { of_size: FxHashMap::default(), of_site: FxHashMap::default() };
+        let add = |seen: &mut BTreeSet<&'v str>, path: &'v str| {
+            if seen.len() < 4 || path == "/" {             // enough to see two others
+                seen.insert(path);
+            }
+        };
+        for v in visits.filter(|v| v.ok() && !v.size.is_empty()) {
+            let secret = SECRET.is_match(&v.path);         // .env and its copies have one size too: they prove no start page
+            add(a.of_size.entry((&v.site, &v.size, secret)).or_default(), &v.path);
+            if !secret {
+                add(a.of_site.entry(&v.site).or_default(), &v.path);
+            }
+        }
+        a
+    }
+    /// How many other paths have this size, and is the start page one of them?
+    fn same(&self, v: &Visit, secret: bool) -> (usize, bool) {
+        self.of_size.get(&(&*v.site, &*v.size, secret)).map_or((0, false), |s| (s.iter().filter(|p| **p != v.path).count(), v.path != "/" && s.contains("/")))
+    }
+    fn start_page(&self, v: &Visit) -> bool {
+        let (others, start) = self.same(v, false);
+        v.size == "0" || !v.size.is_empty() && (start || others >= 2)
+    }
+    /// Is it known that the answer is no start page?
+    fn differs(&self, v: &Visit) -> bool {
+        !v.size.is_empty() && !self.start_page(v) && self.of_site.get(&*v.site).is_some_and(|s| s.iter().any(|p| **p != v.path)) && self.same(v, true).0 < 2
+    }
+}
+
+/// `secrets`: one finding for each time that the address came back after an hour of quiet. No `src`: a
+/// shared address.
+fn secrets(p: &P, vs: &[Seen], src: Option<&Val>, answers: &Answers, out: &mut Vec<Item>) -> Res<()> {
+    let quiet = p.num("quiet_s")?;
+    for part in vs.chunk_by(|a, b| b.0 - a.0 <= quiet) {
+        let sure: Vec<Seen> = part.iter().filter(|v| answers.differs(v.1)).copied().collect();
+        let low = sure.is_empty() || src.is_some_and(|s| classify(&s.to_text()) != Some(Kind::Ip) || agents(&sure[..1]).iter().any(|a| ROBOT.is_match(a)));
+        let (win, how) = if sure.is_empty() { (part, " (it is not known if this is only the start page): ") } else { (&*sure, ", of another size than the other pages: ") };
+        let who = src.map_or_else(|| "Clients behind a shared address".into(), |s| s.to_text().into_owned());
+        out.push(row("web-secret-given", "Web server gave a file with secrets", if low { "low".into() } else { p.val("severity") }, &members(win),
+            vec![("src_ip", src.cloned().unwrap_or(Val::Null)), ("domain", (&*win[0].1.site).into()), ("url", (&*win[0].1.page).into())],
+            format!("{who} asked for a file with passwords, keys or source code and got an answer with success{how}{}", first_of(win.iter().map(|v| &*v.1.page), 5))));
+    }
+    Ok(())
 }
 
 /// `_least`: the count that is enough in a sampled log
@@ -141,8 +208,8 @@ fn reads<'v, 'a>(kinds: Kinds<'v, 'a>, window: f64, need: f64) -> Vec<(String, V
     found
 }
 
-/// Every check of this file for one address
-fn one<'a>(src: &'a Val, vs: &[Seen<'_, 'a>], on: &(dyn Fn(&str) -> Option<&'a P> + Sync)) -> Res<Vec<Item>> {
+/// Every check of this file for one address, and the secret files that a shared address got
+fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&'a P> + Sync), answers: &Answers) -> Res<(Vec<Item>, Vec<Seen<'v, 'a>>)> {
     let who = src.to_text();
     let public = src.truthy() && classify(&who) == Some(Kind::Ip);
     let (single, robot) = (OnceCell::new(), OnceCell::new());
@@ -318,7 +385,7 @@ fn one<'a>(src: &'a Val, vs: &[Seen<'_, 'a>], on: &(dyn Fn(&str) -> Option<&'a P
         }
     }
     if let Some(p) = on("web-file-taken") {
-        let files: Vec<Seen> = vs.iter().filter(|v| v.1.read() && FILE.is_match(&v.1.path) && !STATIC.is_match(&v.1.path)).copied().collect();
+        let files: Vec<Seen> = vs.iter().filter(|v| v.1.read() && FILE.is_match(&v.1.path) && !STATIC.is_match(&v.1.path) && !answers.start_page(v.1)).copied().collect();
         if !files.is_empty() && lone() {
             let pages: BTreeSet<&str> = files.iter().map(|v| &*v.1.page).collect();
             out.push(row("web-file-taken", "Export, backup or debug page read", if since.is_some() { p.val("severity") } else { "low".into() }, &members(&files),
@@ -327,7 +394,32 @@ fn one<'a>(src: &'a Val, vs: &[Seen<'_, 'a>], on: &(dyn Fn(&str) -> Option<&'a P
                     first_of(pages.iter(), 5))));
         }
     }
-    Ok(out)
+    let mut shared = Vec::new();
+    if let Some(p) = on("web-secret-given") {
+        let given: Vec<Seen> = vs.iter().filter(|v| v.1.read() && SECRET.is_match(&v.1.path) && !answers.start_page(v.1)).copied().collect();
+        if !given.is_empty() && lone() {
+            secrets(p, &given, Some(src), answers, &mut out)?;
+        } else {
+            shared = given;
+        }
+    }
+    if let Some(p) = on("web-mapped") {
+        let mut pages: Vec<Seen> = vs.iter().filter(|v| v.1.read() && MAP.is_match(&v.1.path) && !answers.start_page(v.1)).copied().collect();
+        let need = p.num("pages")?;
+        if let Some((n, win)) = densest(&mut pages, p.num("window_s")?, need, |v| &*v.path).filter(|_| lone() && public) {
+            let win = &pages[win];
+            let mut agents = agents(win);
+            if agents.is_empty() {
+                agents.insert(String::new());
+            }
+            if agents.iter().any(|a| TOOL.is_match(a)) && !agents.iter().any(|a| ROBOT.is_match(a)) {
+                let sure = win.iter().filter(|v| answers.differs(v.1)).count() as f64 >= need;
+                out.push(row("web-mapped", "Script mapped a web application", if sure { p.val("severity") } else { "low".into() }, &members(win), vec![ip(), ("url", (&*win[0].1.page).into())],
+                    format!("{who} read {} pages that describe the application or its server: {}", thousands(n), first_of(win.iter().map(|v| &*v.1.page), 5))));
+            }
+        }
+    }
+    Ok((out, shared))
 }
 
 /// `run`: every check of this file
@@ -341,12 +433,22 @@ pub(super) fn run<'a>(rows: &Rows<'a>, on: &(dyn Fn(&str) -> Option<&'a P> + Syn
     for (src, t, v) in &visits {
         groups.push(K::of(src)?, (*t, v));
     }
-    let got: Vec<Res<Vec<Item>>> = groups.1.par_iter_mut().map(|(src, vs)| {
+    let answers = Answers::new(visits.iter().map(|v| &v.2));
+    let got: Vec<Res<_>> = groups.1.par_iter_mut().map(|(src, vs)| {
         by_time(vs);
-        one(src.0, vs, on)
+        one(src.0, vs, on, &answers)
     }).collect();
-    got.into_iter().try_fold(Vec::new(), |mut all, l| {
-        all.extend(l?);
-        Ok(all)
-    })
+    let (mut out, mut shared) = (Vec::new(), Groups::new());
+    for l in got {
+        let (items, given) = l?;
+        out.extend(items);
+        given.into_iter().for_each(|v| shared.push(&*v.1.site, v));
+    }
+    for (_, mut vs) in shared.1 {
+        by_time(&mut vs);
+        if let Some(p) = on("web-secret-given") {
+            secrets(p, &vs, None, &answers, &mut out)?;
+        }
+    }
+    Ok(out)
 }

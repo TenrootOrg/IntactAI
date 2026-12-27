@@ -285,7 +285,8 @@ impl Fmt {
 static FORMATS: LazyLock<Vec<Fmt>> = LazyLock::new(|| {
     ["%Y/%m/%d %H:%M:%S", "%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p", "%m/%d/%Y, %I:%M:%S %p", "%m/%d/%Y %I:%M %p",
      "%b %d %Y %H:%M:%S", "%b %d, %Y, %I:%M:%S %p", "%b %d, %Y %I:%M:%S %p", "%b %d, %Y %H:%M:%S", "%d-%b-%Y %H:%M:%S",
-     "%a %b %d %H:%M:%S %Y", "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S", "%Y%m%d %H:%M:%S", "%d %b %Y %H:%M:%S"].iter().map(|f| fmt(f)).collect()
+     "%a %b %d %H:%M:%S %Y", "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S", "%Y%m%d %H:%M:%S", "%d %b %Y %H:%M:%S",
+     "%m/%d/%Y:%H:%M:%S", "%d/%m/%Y:%H:%M:%S"].iter().map(|f| fmt(f)).collect()
 });
 
 lazy_re!(AUDIT, r"audit\((\d{9,11}(?:\.\d+)?):");
@@ -463,6 +464,7 @@ pub fn yearless(mon: &str, day: &str, hms: &str) -> Option<String> {
 
 lazy_re!(HEADER_ISO, r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?");
 lazy_re!(HEADER_YEAR, r"[A-Z][a-z]{2}\s+\d{1,2}\s+\d{4}\s+\d{2}:\d{2}:\d{2}");
+lazy_re!(HEADER_EPOCH, r"(?:<\d+>)?1 (\d{10})\.\d+ \S");
 lazy_re!(HEADER_BSD, r"^(?:<\d+>)?([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}:\d{2}:\d{2})\b");
 
 /// `_syslog_ts`
@@ -472,6 +474,10 @@ pub fn syslog_ts(header: &str) -> Option<String> {
     }
     if let Some((a, b)) = HEADER_ISO.find(header).or_else(|| HEADER_YEAR.find(header)) {
         return ts_text(&header[a..b]);
+    }
+    // Cisco Meraki: seconds in the time's place
+    if let Some(m) = HEADER_EPOCH.begin(strip(header)) {
+        return ts_text(m.get(1)?);
     }
     let c = HEADER_BSD.begin(strip(header))?;
     yearless(c.get(1)?, c.get(2)?, c.get(3)?)

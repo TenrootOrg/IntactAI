@@ -77,12 +77,18 @@ pub struct Routine(pub FxHashMap<u64, Repeat>);
 /// Somebody or something that a case is about: such a row always stays.
 const WHO: &[&str] = &["user", "users", "url", "http_method", "http_status", "cmdline", "hash", "hashes", "detected_by", "mitre", "dst_port", "src_port"];
 
+/// An address or a person inside the words of a program
+static SOMEBODY: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]").expect("a fixed pattern"));
+
 fn names_somebody(r: &Item) -> bool {
     let public = |v: &Val| public_ip(&v.to_text()).unwrap_or(true);
     WHO.iter().any(|k| r.n.get(k).is_some_and(Val::truthy))
         || matches!(r.n.get("severity").and_then(Val::as_str), Some("low" | "medium" | "high" | "critical"))
         || ["src_ip", "dst_ip"].iter().any(|k| r.n.get(k).is_some_and(|v| v.truthy() && public(v)))
         || matches!(r.n.get("ips"), Some(Val::List(l)) if l.iter().any(public))
+        // The labels are the same in each row of a program.
+        || r.raw.iter().filter(|(k, _)| !k.starts_with("labels.") && !k.starts_with("resource.")).filter_map(|(_, v)| v.as_str())
+            .any(|t| SOMEBODY.find_iter(t).any(|m| m.as_str().contains('@') || public_ip(m.as_str()) == Some(true)))
 }
 
 /// A row's content with each word that has a digit as "#": times, ids and counts differ, the line is the same.

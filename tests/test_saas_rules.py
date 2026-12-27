@@ -533,11 +533,11 @@ class Fast(Rules):
                         flat.pop(keys[(i * 7 + j * 3) % len(keys)])
                         flat[keys[(i * 5 + j) % len(keys)]] = odd[(i + j) % len(odd)]
                     self.assertEqual(native.lib._saas_facts(flat), saas_audit.facts(flat), flat)
-                    self.assertEqual(native.lib._sigma_event(flat), X.sigma_event(flat), flat)
+                    self.assertEqual(native.lib._event_of(flat), X.sigma_event(flat), flat)
 
     def test_a_line_of_text_is_the_same(self):
         for line in (PING_LINE, PING_LINE.replace("failure", "inprogress"), PING_LINE.replace("AUTHN_ATTEMPT", ""), "a|b" * 12, "%ASA-5-111008: User 'bob' executed the 'x' command."):
-            self.assertEqual(native.lib._sigma_event({"text": line}), X.sigma_event({"text": line}), line)
+            self.assertEqual(native.lib._event_of({"text": line}), X.sigma_event({"text": line}), line)
 
 
 class Reading(unittest.TestCase):

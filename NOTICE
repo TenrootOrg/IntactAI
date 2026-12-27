@@ -61,7 +61,8 @@ Sigma rules
   modules/backend/config/sigma-saas)
 
 Splunk security_content (detections adapted to Sigma in modules/backend/config/sigma-escu,
-modules/backend/config/sigma-azure, modules/backend/config/sigma-gcp and modules/backend/config/sigma-saas)
+modules/backend/config/sigma-azure, modules/backend/config/sigma-gcp, modules/backend/config/sigma-network and
+modules/backend/config/sigma-saas)
   Copyright (c) Splunk Inc.
   License: Apache-2.0
   Source:  https://github.com/splunk/security_content

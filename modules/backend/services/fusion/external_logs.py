@@ -146,7 +146,8 @@ _TFMTS = ("%Y/%m/%d %H:%M:%S", "%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%m/%d/
           "%m/%d/%Y, %I:%M:%S %p", "%m/%d/%Y %I:%M %p", "%b %d %Y %H:%M:%S", "%b %d, %Y, %I:%M:%S %p",
           "%b %d, %Y %I:%M:%S %p", "%b %d, %Y %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%a %b %d %H:%M:%S %Y",
           "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S",
-          "%Y%m%d %H:%M:%S", "%d %b %Y %H:%M:%S")      # the audit log of MariaDB; Redis
+          "%Y%m%d %H:%M:%S", "%d %b %Y %H:%M:%S",      # the audit log of MariaDB; Redis
+          "%m/%d/%Y:%H:%M:%S", "%d/%m/%Y:%H:%M:%S")      # Citrix NetScaler
 
 
 def _ts(v) -> str | None:
@@ -1159,6 +1160,9 @@ def _syslog_ts(header):
     m = re.search(r"[A-Z][a-z]{2}\s+\d{1,2}\s+\d{4}\s+\d{2}:\d{2}:\d{2}", header)
     if m:
         return _ts(m.group(0))
+    m = re.match(r"(?:<\d+>)?1 (\d{10})\.\d+ \S", header.strip())       # Cisco Meraki: seconds in the time's place
+    if m:
+        return _ts(m.group(1))
     m = _SYSLOG_TS.match(header.strip())
     return _yearless(*m.groups()) if m else None
 
@@ -1627,10 +1631,10 @@ def recognized(rows) -> bool:
         return True
     if j >= 0.5 * k:
         return True
-    # A cloud audit log of what applications did, or a database's log, names no user, host or address column; a log
+    # A cloud audit log of what applications did, a database's log or a firewall's system log, names no user, host or address column; a log
     # service's wrapper around the lines of programs does not either.
     head = [sigma_event(r["raw"]) if isinstance(r.get("raw"), dict) else {} for r in rows[:50]]
-    return sum(1 for ev, r in zip(head, rows) if {"intact.cloud", "intact.saas", "intact.db"} & ev.keys() or not unnamed and "_text" in ev and "_line" not in r["raw"]) >= 0.5 * len(head)
+    return sum(1 for ev, r in zip(head, rows) if {"intact.cloud", "intact.saas", "intact.db", "intact.device"} & ev.keys() or not unnamed and "_text" in ev and "_line" not in r["raw"]) >= 0.5 * len(head)
 
 
 _UNNAMED = re.compile(r"c\d+|_line|syslog_header")

@@ -144,10 +144,12 @@ pub fn cands(col: &str) -> &'static [(usize, usize)] {
 /// What the last parts of a row's columns say together: `leaves & {...}`
 pub const HAS_URI: u8 = 1;
 pub const HAS_METHOD: u8 = 2;
+pub const HAS_RAY: u8 = 4;
 pub fn leaf_bits(leaf: &str) -> u8 {
     match leaf {
         "uri" | "csuri" | "requesturi" => HAS_URI,
         "method" | "httpmethod" | "csmethod" => HAS_METHOD,
+        "rayid" | "rayname" => HAS_RAY,
         _ => 0,
     }
 }
@@ -159,5 +161,6 @@ pub fn asked(col: &str, leaves: u8) -> bool {
     let leaf = norm(path[path.len() - 1]);
     path[..path.len() - 1].iter().any(|p| matches!(*p, "http" | "tls" | "ssl" | "dns" | "url"))
         || matches!(leaf.as_str(), "query" | "queryname" | "servername" | "sni" | "rrname" | "cshost")
-        || leaf == "host" && path.len() == 1 && leaves == HAS_URI | HAS_METHOD
+        || leaf == "host" && path.len() == 1 && leaves & (HAS_URI | HAS_METHOD) == HAS_URI | HAS_METHOD
+        || leaf == "source" && leaves & HAS_RAY != 0              // Cloudflare: the part of its firewall
 }

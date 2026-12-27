@@ -355,8 +355,8 @@ class Columns(unittest.TestCase):
                 if shown(a["n"]) != shown(b["n"]) or a["raw"] != r:
                     BAD.append(f"{name}: {shown(a['n'])[:200]} {shown(b['n'])[:200]}")
             for e, r in zip(events, rows):
-                if shown(rs._sigma_event(r)) != shown(e):
-                    BAD.append(f"{name}: the event of a row differs: {[k for k in e if e[k] != rs._sigma_event(r).get(k)][:9]}")
+                if shown(rs._event_of(r)) != shown(e):
+                    BAD.append(f"{name}: the event of a row differs: {[k for k in e if e[k] != rs._event_of(r).get(k)][:9]}")
             compare("judge", out[:3000])
             for piece in (rows[:3], rows[5:55]):
                 compare("detect_columns", piece)
