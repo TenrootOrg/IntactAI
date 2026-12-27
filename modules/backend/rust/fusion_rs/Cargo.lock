@@ -109,6 +109,7 @@ dependencies = [
  "rustc-hash",
  "serde_yaml_ng",
  "unicode-general-category",
+ "unsafe-libyaml",
 ]
 
 [[package]]

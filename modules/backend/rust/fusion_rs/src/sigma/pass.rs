@@ -1,0 +1,202 @@
+//! `sigma_pass` and `correlation_pass` of external_logs.py: the rules over the rows of a log.
+use super::compile::{rank, Rule};
+use super::correlate::{correlate, seen, Seen};
+use super::engine::Rules;
+use super::event::Event;
+use super::profiles::profiles;
+use crate::ts;
+use crate::value::{Item, Row, Str, Val};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+/// What the columns part gives this one
+pub trait Rows: Sync {
+    /// `sigma_event`: the row in the form a rule is matched against. An error is what Python raises.
+    fn event<'r>(&self, raw: &'r Row) -> Result<Cow<'r, Row>, String>;
+    /// `_verdict(n, native_hits({"text": text}, cache))`, for a free-text row
+    fn verdict(&self, n: &mut Row, text: &Val);
+    /// `_cloud_who`, for a row whose intact.cloud is "entra" or "azure"
+    fn cloud_who(&self, n: &mut Row, ev: &Row);
+}
+
+pub type Log<'l> = &'l dyn Fn(&str, &str);
+
+#[derive(Default)]
+pub struct Summary {
+    pub rules: usize,
+    pub rows_hit: usize,
+    /// Title: rows, in the order they came up
+    pub titles: Vec<(String, usize)>,
+}
+
+/// What `correlation_pass` needs of a row; an error is what `Rows::event` gave
+pub type Counted = Result<Vec<Seen>, String>;
+
+/// 1234567 -> 1,234,567
+fn thousands(n: usize) -> String {
+    let t = n.to_string();
+    let mut o = String::new();
+    for (i, c) in t.chars().enumerate() {
+        if i > 0 && (t.len() - i) % 3 == 0 {
+            o.push(',');
+        }
+        o.push(c);
+    }
+    o
+}
+
+fn texts(v: Option<&Val>) -> BTreeSet<Str> {
+    match v {
+        Some(Val::List(l)) => l.iter().map(|x| x.to_text().into()).collect(),
+        _ => BTreeSet::new(),
+    }
+}
+fn list(l: BTreeSet<Str>) -> Val {
+    Val::List(l.into_iter().map(Val::Str).collect())
+}
+
+/// A hit raises the row to a detection; the product's own title is kept when it has one.
+fn mark(n: &mut Row, hits: &[&Rule]) {
+    let Some(top) = hits.first() else { return };
+    let severity = n.text("severity");
+    let by = n.get("detected_by").filter(|v| v.truthy());
+    let product_alert = by.is_some() || rank(&severity) >= 2;
+    let mut by = texts(by);
+    by.extend(hits.iter().take(5).map(|h| format!("sigma{}: {}", if h.burst { "" } else { " (context)" }, h.title).into()));
+    if rank(&top.level) > rank(&severity) {
+        n.set("severity", top.level.as_str().into());
+    }
+    if !product_alert || !n.get("rule").is_some_and(Val::truthy) {
+        n.set("rule", top.title.as_str().into());
+    }
+    n.set("detected_by", list(by));
+    if hits.iter().any(|h| !h.mitre.is_empty()) {
+        let mut m = texts(n.get("mitre"));
+        m.extend(hits.iter().flat_map(|h| &h.mitre).map(|m| m.as_str().into()));
+        n.set("mitre", list(m));
+    }
+}
+
+/// The rules over every row, in parallel. `counted` gets, for each row, what `correlation_pass` needs.
+pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, mut counted: Option<&mut Vec<Counted>>) -> Summary {
+    if rules.engine.rules.is_empty() {
+        log("Sigma: no rules on this appliance (/opt/sigma-rules is not installed) — vendor verdicts and behaviour rules still ran", "warning");
+        return Summary::default();
+    }
+    const STEP: usize = 50_000;
+    let start = std::time::Instant::now();
+    let total = items.len();
+    let with_counts = counted.is_some() && !rules.correlations.is_empty();
+    let mut sum = Summary { rules: rules.engine.rules.len(), ..Default::default() };
+    let mut at: FxHashMap<&str, usize> = FxHashMap::default();
+    for (i, part) in items.chunks_mut(STEP).enumerate() {
+        if i > 0 {
+            log(&format!("Sigma: {} of {} row(s) checked", thousands(i * STEP), thousands(total)), "info");
+        }
+        let done: Vec<(Vec<u32>, Counted)> = part.par_iter_mut().with_min_len(64).map(|item| {
+            let Item { n, raw } = item;
+            // Free-text rows never went through normalize().
+            if let Some(text) = raw.get("text").filter(|_| raw.iter().all(|(k, _)| matches!(&**k, "line" | "text"))) {
+                if !n.get("detected_by").is_some_and(Val::truthy) {
+                    rows.verdict(n, text);
+                }
+            }
+            let row = match rows.event(raw) {
+                Ok(r) => r,
+                Err(e) => return (Vec::new(), Err(e)),
+            };
+            if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure")) {
+                rows.cloud_who(n, &row);
+            }
+            let ev = Event::new(&row);
+            let p = profiles(&ev);
+            let hits = rules.engine.hits(&ev, p);
+            mark(n, &hits.iter().map(|i| &rules.engine.rules[*i as usize]).collect::<Vec<_>>());
+            (hits, Ok(if with_counts { seen(rules, &ev, p) } else { Vec::new() }))
+        }).collect();
+        for (hits, c) in done {
+            sum.rows_hit += usize::from(!hits.is_empty());
+            for h in hits {
+                let t = &rules.engine.rules[h as usize].title;
+                let k = *at.entry(t).or_insert_with(|| {
+                    sum.titles.push((t.clone(), 0));
+                    sum.titles.len() - 1
+                });
+                sum.titles[k].1 += 1;
+            }
+            if let Some(l) = counted.as_deref_mut() {
+                l.push(c);
+            }
+        }
+    }
+    let mut top: Vec<_> = sum.titles.iter().collect();
+    top.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let top: Vec<String> = top.iter().take(5).map(|(t, n)| format!("{t} ×{n}")).collect();
+    log(&format!("Sigma: {} rule(s) over {} row(s) in {:.0}s — {} row(s) matched{}{}", thousands(sum.rules), thousands(total), start.elapsed().as_secs_f64(),
+        thousands(sum.rows_hit), if top.is_empty() { "" } else { ": " }, top.join("; ")), "info");
+    sum
+}
+
+fn iso(t: f64) -> String {
+    ts::of_seconds(t).map(ts::iso).unwrap_or_default() + "Z"
+}
+
+/// One detection row per count over a time window, to append. The error is the one that ends the
+/// Python function: a row that has no event.
+pub fn correlation_pass(items: &[Item], rules: &Rules, counted: &[Counted], log: Log) -> Result<Vec<Item>, String> {
+    if rules.correlations.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<(Option<f64>, &[Seen])> = items.iter().zip(counted).map(|(x, c)| {
+        let t = x.n.get("ts").filter(|v| v.truthy()).and_then(|v| ts::to_utc(&v.to_text())).map(ts::seconds);
+        c.as_ref().map(|c| (t, c.as_slice())).map_err(Clone::clone)
+    }).collect::<Result<_, _>>()?;
+    let mut found = Vec::new();
+    for h in correlate(rules, &rows) {
+        let c = h.rule;
+        let ms: Vec<&Row> = h.members.iter().map(|i| &items[*i].n).collect();
+        let what = match c.field {
+            Some(f) if c.distinct => format!("{} different {}", h.count, f.raw),
+            _ => format!("{} events", h.count),
+        };
+        let within = match c.timespan {
+            s if s % 3600 == 0 => format!("{} h", s / 3600),
+            s if s % 60 == 0 => format!("{} min", s / 60),
+            s => format!("{s} s"),
+        };
+        let group: Vec<String> = h.group.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k} {v}")).collect();
+        let about = if group.is_empty() { String::new() } else { format!(" for {}", group.join(", ")) };
+        let summary = format!("{what} within {within}{about}");
+        let mut n = Row::new();
+        n.set("ts", iso(h.first).into());
+        n.set("severity", c.level.as_str().into());
+        n.set("rule", c.title.as_str().into());
+        n.set("detected_by", Val::List(vec![format!("sigma{}: {}", if c.burst { "" } else { " (context)" }, c.title).into()]));
+        n.set("message", summary.as_str().into());
+        if !c.mitre.is_empty() {
+            n.set("mitre", Val::List(c.mitre.iter().map(|m| m.as_str().into()).collect()));
+        }
+        // What every member agrees on is what the hit is about; what varies is the counted field.
+        for f in ["host", "user", "src_ip", "dst_ip", "domain", "url"] {
+            if let Some(v) = ms[0].get(f).filter(|v| v.truthy()) {
+                if ms.iter().all(|m| m.get(f).is_some_and(|w| w.equals(v))) {
+                    n.set(f, v.clone());
+                }
+            }
+        }
+        let mut raw = Row::new();
+        raw.set("correlation", c.id.as_str().into());
+        raw.set("summary", summary.into());
+        raw.set("first", iso(h.first).into());
+        raw.set("last", iso(h.last).into());
+        raw.set("count", Val::Int(h.count as i64));
+        raw.set("example_rows", Val::List(h.members.iter().take(10).map(|i| Val::Int(*i as i64)).collect()));
+        found.push(Item { n, raw });
+    }
+    let some: Vec<String> = found.iter().take(5).map(|f| format!("{} ({})", f.n.text("rule"), f.raw.text("summary"))).collect();
+    log(&format!("Sigma correlations: {} rule(s) over {} row(s) — {} hit(s){}{}", rules.correlations.len(), thousands(items.len()), found.len(),
+        if some.is_empty() { "" } else { ": " }, some.join("; ")), "info");
+    Ok(found)
+}
