@@ -57,23 +57,24 @@ Sigma rules
   Copyright (c) SigmaHQ contributors
   Source:  https://github.com/SigmaHQ/sigma
   License: Detection Rule License (DRL) 1.1
-  (rules adapted in modules/backend/config/sigma-gcp and modules/backend/config/sigma-cloud)
+  (rules adapted in modules/backend/config/sigma-gcp, modules/backend/config/sigma-cloud and
+  modules/backend/config/sigma-saas)
 
 Splunk security_content (detections adapted to Sigma in modules/backend/config/sigma-escu,
-modules/backend/config/sigma-azure and modules/backend/config/sigma-gcp)
+modules/backend/config/sigma-azure, modules/backend/config/sigma-gcp and modules/backend/config/sigma-saas)
   Copyright (c) Splunk Inc.
   License: Apache-2.0
   Source:  https://github.com/splunk/security_content
 
 Microsoft Sentinel content (detections adapted in modules/backend/config/sigma-azure,
-modules/backend/config/sigma-gcp, modules/backend/config/sigma-network, modules/backend/config/sigma-cloud and
-modules/backend/config/sigma-linux)
+modules/backend/config/sigma-gcp, modules/backend/config/sigma-network, modules/backend/config/sigma-cloud,
+modules/backend/config/sigma-linux and modules/backend/config/sigma-saas)
   Copyright (c) Microsoft Corporation
   License: MIT
   Source:  https://github.com/Azure/Azure-Sentinel
 
 Panther panther-analysis (detections adapted to Sigma in modules/backend/config/sigma-gcp,
-modules/backend/config/sigma-network and modules/backend/config/sigma-cloud)
+modules/backend/config/sigma-network, modules/backend/config/sigma-cloud and modules/backend/config/sigma-saas)
   Copyright 2023 Panther Labs, Inc.
   License: Apache-2.0
   Source:  https://github.com/panther-labs/panther-analysis
@@ -83,10 +84,16 @@ Falco plugins (gcpaudit and k8saudit rules adapted to Sigma in modules/backend/c
   License: Apache-2.0
   Source:  https://github.com/falcosecurity/plugins
 
-Google Security Operations detection-rules (adapted to Sigma in modules/backend/config/sigma-gcp)
+Google Security Operations detection-rules (adapted to Sigma in modules/backend/config/sigma-gcp
+and modules/backend/config/sigma-saas)
   Copyright (c) Google LLC
   License: Apache-2.0
   Source:  https://github.com/chronicle/detection-rules
+
+Okta customer-detections (adapted to Sigma in modules/backend/config/sigma-saas)
+  Copyright (c) Okta, Inc.
+  License: Apache-2.0
+  Source:  https://github.com/okta/customer-detections
 
 Google Cloud Community Security Analytics (adapted to Sigma in modules/backend/config/sigma-gcp)
   Copyright (c) Google LLC

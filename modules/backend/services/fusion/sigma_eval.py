@@ -50,8 +50,11 @@ NETWORK_BUNDLED = os.path.join(_APP, "config", "sigma-network")
 LINUX_BUNDLED = os.path.join(_APP, "config", "sigma-linux")
 # Databases, Kubernetes events, more of Google Cloud: from services/fusion/db_log.py and gcp_audit.py.
 CLOUD_BUNDLED = os.path.join(_APP, "config", "sigma-cloud")
+# SaaS and sign-in products: from services/fusion/saas_audit.py's facts.
+SAAS_BUNDLED = os.path.join(_APP, "config", "sigma-saas")
 RULE_DIRS = (os.path.join(SIGMAHQ, "rules"), os.path.join(SIGMAHQ, "rules-emerging-threats"), BUNDLED, AWS_BUNDLED,
-             AZURE_BUNDLED, GCP_BUNDLED, NETWORK_BUNDLED, LINUX_BUNDLED, CLOUD_BUNDLED)
+             AZURE_BUNDLED, GCP_BUNDLED, NETWORK_BUNDLED, LINUX_BUNDLED, CLOUD_BUNDLED,
+             SAAS_BUNDLED)
 DEMOTE = os.path.join(os.path.dirname(BUNDLED), "sigma_demote.yaml")   # SigmaHQ rules noisy on benign data
 LEVELS = {"informational": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 MIN_LEVEL = "medium"                 # below it a rule is context, never a detection
@@ -1095,13 +1098,20 @@ _DEVICE_INDICATORS = {("fortios", None, "sslvpnd"), ("paloalto", "appliance", "g
 _ASA_COMMAND_IDS = {"111008", "111009", "111010"}             # "User 'x' executed the '...' command"
 
 
+# Products that only saas_audit.py reads: the logsource of the rules that were there before, if any
+_SAAS_ONLY = {"auth0": None, "jumpcloud": None, "pingone": None, "pingfederate": None, "keycloak": None, "duo": ("cisco", None, "duo")}
+
+
 def profiles(row) -> set:
     """{(product, category, service)} this row is evidence for. Unknown parts are
     None; a rule matches when every part it names is in one of the tuples."""
     ev = row if isinstance(row, Event) else Event(row)
     if ev.row.get("intact.edge") == "account":             # Cloudflare's audit log has the method and path of an
         return {("network_device", None, None)}            # API call: read as a request of a web client
-    out = set()
+    saas = ev.row.get("intact.saas")
+    out = {(saas, None, "intact")} if saas else set()
+    if saas in _SAAS_ONLY:             # the product is known: no guess by its field names
+        return out | ({_SAAS_ONLY[saas]} - {None})
     chan = str(ev.get("Channel") or ev.get("LogName") or ev.get("log_name") or "").lower()
     eid = ev.get("EventID") or ev.get("EventCode") or (ev.get("Id") if _has(ev, "LogName", "ProviderName") else None)
     # Google Cloud Logging has a logName (projects/x/logs/y) and an operation.id or an eventId too: read as a

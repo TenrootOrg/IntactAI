@@ -17,7 +17,7 @@ pub trait Rows: Sync {
     fn event<'r>(&self, raw: &'r Row) -> Result<Cow<'r, Row>, String>;
     /// `_verdict(n, native_hits({"text": text}, cache))`, for a free-text row
     fn verdict(&self, n: &mut Row, text: &Val);
-    /// `_cloud_who`, for a row whose intact.cloud is "entra" or "azure"
+    /// `_cloud_who`, for a row whose intact.cloud is "entra" or "azure"; saas_audit.who, for one with intact.saas
     fn cloud_who(&self, n: &mut Row, ev: &Row);
     /// `server_log.joins`, for a row with an intact.line
     fn line_joins(&self, _n: &mut Row, _ev: &Row) {}
@@ -112,7 +112,7 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
                 Ok(r) => r,
                 Err(e) => return (Vec::new(), Err(e)),
             };
-            if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure")) {
+            if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure")) || row.get("intact.saas").is_some_and(Val::truthy) {
                 rows.cloud_who(n, &row);
             } else if row.has("intact.line") || row.has("intact.web") {
                 rows.line_joins(n, &row);

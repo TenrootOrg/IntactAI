@@ -287,7 +287,7 @@ class Lines(unittest.TestCase):
         rows = read(many(20, lambda i: keycloak("LOGIN_ERROR", at=i, error="invalid_user_credentials")))
         self.assertIn("Brute force", {r["n"].get("rule") for r in rows})
         self.assertEqual({k: rows[0]["n"].get(k) for k in ("ts", "src_ip", "user", "action")},
-                         {"ts": "2026-12-20T10:00:00", "src_ip": BAD, "user": "user1@example.com", "action": "login failed: invalid_user_credentials"})
+                         {"ts": "2026-12-20T10:00:00", "src_ip": BAD, "user": "user1@example.com", "action": "sign-in failed"})
 
     def test_an_ordinary_day_is_quiet(self):
         day = [*many(30, lambda i: keycloak("LOGIN", ip="10.0.0.4", user=f"user{i}@example.com", at=i)), *many(30, lambda i: keycloak("REFRESH_TOKEN_ERROR", ip="10.0.0.4", user="null", at=i, error="invalid_token")),

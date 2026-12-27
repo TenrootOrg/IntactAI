@@ -176,7 +176,7 @@ def facts(row) -> dict:
     elastic365 = any(k.startswith("o365.") for k in r.keys)
     op = r.get("activitydisplayname")
     m365 = False
-    if not op and r.get("operation") and (r.get("workload") or elastic365 or (r.get("userid") and r.get("recordtype", "organizationid"))):
+    if not op and r.get("operation") and (r.get("workload", "officeworkload") or elastic365 or (r.get("userid") and r.get("recordtype", "organizationid"))):
         op, m365 = r.get("operation"), True
     if not op and elastic365:
         op, m365 = r.get("event.action"), True
@@ -203,8 +203,12 @@ def facts(row) -> dict:
                 "intact.ok": _outcome(r.get("resultsignature", "resulttype"))}
     if op.lower() == "sign-in activity" or (r.get("resourcedisplayname") and not r.get("targetresources", "initiatedby")):
         return _app_sign_in(r)
-    if m365 and str(r.get("workload", "event.provider") or "").lower() not in ("azureactivedirectory", ""):
-        return _m365(r, op)
+    # Sentinel's OfficeActivity: the rules ask for the log's own names, Workload and ObjectId.
+    named = {k: str(r.get("office" + k.lower()) or "") for k in ("Workload", "ObjectId") if not r.get(k.lower())} if m365 and r.get("officeworkload") else {}
+    if m365 and str(r.get("workload", "officeworkload", "event.provider") or "").lower() not in ("azureactivedirectory", ""):
+        return {**_m365(r, op), **named}
+    if named:
+        return {**_entra(r, op, said), **named}
     if m365 or r.get("targetresources", "initiatedby", "loggedbyservice", "targetresources.0.id", "initiatedby.user.userprincipalname",
                      "initiatedby.app.displayname"):
         return _entra(r, op, said)

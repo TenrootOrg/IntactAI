@@ -1,0 +1,1760 @@
+# Auth0, JumpCloud, Ping, Duo and Keycloak: what an administrator or an attacker changed (2026-12-27).
+# Read on the facts of services/fusion/saas_audit.py (saas.<field>, intact.event / actor / object / ok), so each export form works.
+# Generic: no organisation, account, tool or actor name.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see its `references`:
+#     Panther, Google SecOps and Okta (Apache-2.0), Splunk (Apache-2.0), Microsoft Sentinel (MIT), SigmaHQ (DRL 1.1).
+#   - A rule by "Intact.AI" alone has no published counterpart that we may ship (searched 2026-12-27);
+#     `references` is then the product's own description of the event.
+# Levels: an act that switches off protection or opens the organisation to everybody is high; one
+# administrator action that is also ordinary work is medium; what people do all day is low.
+---
+title: Auth0 Attack Protection Turned Off
+id: 89160ce8-2ce7-5015-a628-b8773a55d3d2
+status: experimental
+description: Brute-force protection, suspicious-IP throttling or breached-password detection was switched off, so password attacks on every account are no longer stopped.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_attack_protection_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1556
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    saas.detailsrequestpath|contains: /attack-protection/
+    intact.ok: 'true'
+  request:
+    saas.detailsrequestbodyenabled:
+    - 'false'
+    - disabled
+  response:
+    saas.detailsresponsebodyenabled:
+    - 'false'
+    - disabled
+  condition: selection and (request or response)
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: high
+---
+title: Auth0 Attack Protection Only Reports
+id: f257c066-bfe7-53c9-aad9-702a8df0d0b1
+status: experimental
+description: 'An attack protection stays on but no longer blocks: it only writes a log line.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_attack_protection_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    saas.detailsrequestpath|contains: /attack-protection/
+    intact.ok: 'true'
+    saas.detailsresponsebodyshields|exists: true
+  'on':
+    saas.detailsresponsebodyenabled:
+    - 'true'
+    - enabled
+  blocks:
+    saas.detailsresponsebodyshields|contains: block
+  condition: selection and on and not blocks
+falsepositives:
+- A trial of the protection in monitoring mode
+level: medium
+---
+title: Auth0 Bot Detection Turned Off
+id: 5c936107-1ce9-5bbb-b370-235de5525e43
+status: experimental
+description: The captcha for sign-in, passwordless sign-in or password reset was set to off.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_bot_detection_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    intact.event: Create or update the anomaly detection captcha
+    intact.ok: 'true'
+  p:
+    saas.detailsresponsebodypolicy: 'off'
+  q:
+    saas.detailsresponsebodypasswordlesspolicy: 'off'
+  r:
+    saas.detailsresponsebodypasswordresetpolicy: 'off'
+  condition: selection and (p or q or r)
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Auth0 Second Factor No Longer Required
+id: 8562ebb4-8a86-5a5b-9230-f028682115e6
+status: experimental
+description: 'The tenant-wide policy that asks for a second factor was emptied: a password alone is now enough.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_mfa_policy_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    saas.detailsrequestpath|contains: /guardian/policies
+    intact.ok: 'true'
+    saas.detailsrequestmethod: put
+  policy:
+    saas.detailsrequestbody|exists: true
+  answer:
+    saas.detailsresponsebody|exists: true
+  condition: selection and not policy and not answer
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: high
+---
+title: Auth0 Second Factor or Risk Check Turned Off
+id: a618b898-32e8-5773-b015-5554a059c191
+status: experimental
+description: One kind of second factor, or the risk check after sign-in, was switched off for the tenant.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_mfa_risk_assessment_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: auth0
+  service: intact
+detection:
+  factor:
+    saas.detailsrequestpath|contains: /guardian/factors/
+    intact.ok: 'true'
+    saas.detailsrequestbodyenabled: 'false'
+  risk:
+    saas.detailsrequestpath|contains: /risk-assessment
+    intact.ok: 'true'
+    saas.detailsrequestbodyafterauthentication: 'false'
+  condition: factor or risk
+falsepositives:
+- An old factor (SMS) is replaced by a better one
+level: medium
+---
+title: Auth0 Second Factor of a User Removed
+id: 13eedf8a-8177-5324-ab34-6789c7178b2f
+status: experimental
+description: An administrator removed the second factor of an account. After a call to the help desk this lets a stolen password in.
+references:
+- https://auth0.com/docs/deploy-monitor/logs/log-event-type-codes
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    saas.detailsrequestpath|contains: /users/
+    intact.ok: 'true'
+    saas.detailsrequestmethod: delete
+  what:
+    saas.detailsrequestpath|contains:
+    - /multifactor/
+    - /authenticators
+    - /authentication-methods
+  guardian:
+    saas.detailsrequestpath|contains: /guardian/enrollments/
+    intact.ok: 'true'
+    saas.detailsrequestmethod: delete
+  condition: (selection and what) or guardian
+falsepositives:
+- The user has a new telephone
+level: medium
+---
+title: Auth0 Sign-in Flow Changed
+id: 912191fc-cb3e-5fc3-840c-656b5f461c90
+status: experimental
+description: The actions that run at each sign-in were changed. Code there can read passwords and tokens, or let an account in without its second factor.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_post_login_action_flow.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    intact.event: Update trigger bindings
+    saas.detailsrequestpath|contains: /triggers/post-login/
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A release of the sign-in flow
+level: medium
+---
+title: Auth0 Tenant Owner Invited
+id: 166598c0-ad4f-5ac3-9b7b-1bd33e66947d
+status: experimental
+description: A person was invited to the tenant as an owner, with every right.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_new_admin_invited.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098
+- attack.t1136.003
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    intact.event|contains: tenant invitation
+    saas.detailsrequestbodyroles|contains: owner
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Auth0 Application Got Rights on the Management API
+id: 77bd1097-eb31-52a8-9072-b0a10507e16f
+status: experimental
+description: An application can now change users, clients or settings of the tenant with a client secret of its own.
+references:
+- https://auth0.com/docs/secure/tokens/access-tokens/management-api-access-tokens
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.001
+- attack.t1098.003
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    saas.detailsrequestpath|contains: /client-grants
+    intact.ok: 'true'
+    saas.detailsrequestbodyaudience|endswith: /api/v2/
+  write:
+    saas.detailsrequestbodyscope|contains:
+    - 'create:'
+    - 'update:'
+    - 'delete:'
+  condition: selection and write
+falsepositives:
+- A new deployment tool
+level: medium
+---
+title: Auth0 Log Stream Deleted or Stopped
+id: 21bd4284-f144-54e7-91a0-6e9125e973d1
+status: experimental
+description: The stream that sends the tenant log to a SIEM was deleted or paused, so later acts are not seen there.
+references:
+- https://auth0.com/docs/customize/log-streams
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: auth0
+  service: intact
+detection:
+  gone:
+    saas.detailsrequestpath|contains: /log-streams/
+    intact.ok: 'true'
+    saas.detailsrequestmethod: delete
+  stopped:
+    saas.detailsrequestpath|contains: /log-streams/
+    intact.ok: 'true'
+    saas.detailsrequestmethod: patch
+    saas.detailsrequestbodystatus:
+    - paused
+    - suspended
+  condition: gone or stopped
+falsepositives:
+- The SIEM was replaced
+level: high
+---
+title: Auth0 Refresh Token Used Twice
+id: de62b4db-f64b-52c8-9a52-136d4125fb46
+status: experimental
+description: 'A refresh token that was already exchanged was used again: two parties hold it, one of them may have stolen it.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_token_reuse.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1528
+- attack.t1550.001
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    saas.type: ferrt
+    saas.description|contains: reused refresh token
+  condition: selection
+falsepositives:
+- An application that sends the same request twice on a bad network
+level: medium
+---
+title: Auth0 Many Second Factor Requests to One User (counted event)
+id: a9ff3099-4ec2-5ea6-82db-f55f2596a085
+name: intact_auth0_many_second_factor_requests_to_one_user
+status: experimental
+description: 'Ten or more push requests went to one account within 10 minutes: somebody has the password and hopes for a tired "yes".'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_push_notification_fatigue.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1621
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    saas.type: gd_send_pn
+  condition: selection
+falsepositives:
+- A telephone without a network connection
+level: informational
+---
+title: Auth0 Many Second Factor Requests to One User
+id: 398d7705-016c-537f-847a-c0c16586beef
+status: experimental
+description: 'Ten or more push requests went to one account within 10 minutes: somebody has the password and hopes for a tired "yes".'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_push_notification_fatigue.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1621
+correlation:
+  type: event_count
+  rules:
+  - intact_auth0_many_second_factor_requests_to_one_user
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 10
+falsepositives:
+- A telephone without a network connection
+level: medium
+---
+title: Auth0 One Telephone Number for the Second Factor of Many Users (counted event)
+id: 53f40b64-e5b2-59ad-b8ad-bae281471158
+name: intact_auth0_one_telephone_number_for_the_second_factor_of_many_users
+status: experimental
+description: The same telephone number was enrolled as the second factor of three or more accounts within a day.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_same_phone_mfa_multiple_users.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    saas.type: gd_enrollment_complete
+    saas.detailsauthenticatorphonenumber|exists: true
+  condition: selection
+falsepositives:
+- Shared accounts of one team
+level: informational
+---
+title: Auth0 One Telephone Number for the Second Factor of Many Users
+id: 9e6f23bd-cc39-5b21-b052-f37b08b54d2c
+status: experimental
+description: The same telephone number was enrolled as the second factor of three or more accounts within a day.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_same_phone_mfa_multiple_users.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+correlation:
+  type: value_count
+  rules:
+  - intact_auth0_one_telephone_number_for_the_second_factor_of_many_users
+  group-by:
+  - saas.detailsauthenticatorphonenumber
+  timespan: 1d
+  condition:
+    gte: 3
+    field: intact.actor
+falsepositives:
+- Shared accounts of one team
+level: medium
+---
+title: Auth0 Many Applications Registered From Outside (counted event)
+id: 9566dac1-70b4-57f5-9caf-bcadec504887
+name: intact_auth0_many_applications_registered_from_outside
+status: experimental
+description: Open dynamic client registration was used five or more times within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_rapid_dynamic_client_creation.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    intact.event: Dynamic client registration
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A test of the registration endpoint
+level: informational
+---
+title: Auth0 Many Applications Registered From Outside
+id: a79aa80f-4b38-562f-89d7-1409b05033ee
+status: experimental
+description: Open dynamic client registration was used five or more times within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/auth0_rules/auth0_rapid_dynamic_client_creation.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+correlation:
+  type: event_count
+  rules:
+  - intact_auth0_many_applications_registered_from_outside
+  group-by:
+  - intact.ip
+  timespan: 1h
+  condition:
+    gte: 5
+falsepositives:
+- A test of the registration endpoint
+level: medium
+---
+title: JumpCloud Administrator Created
+id: 6ad75e45-3db3-5abe-b053-67716680154d
+status: experimental
+description: A new administrator of the organisation was created.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+- https://docs.datadoghq.com/security/default_rules/jumpcloud-admin-role-assigned
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event: admin_create
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: JumpCloud Second Factor of an Administrator Removed
+id: 5ebe2630-7f94-5f11-91bf-4662aa0bfc7c
+status: experimental
+description: The second factor of an administrator was switched off.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event: admin_totp_disable
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The administrator has a new telephone
+level: medium
+---
+title: JumpCloud User Excluded From the Second Factor
+id: d5108ed9-3a3a-56a3-bd9a-abbd023126c0
+status: experimental
+description: A user was given an exclusion from the second factor.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event: user_update
+    saas.changesfield|contains: mfa
+    saas.changestoexclusion: 'true'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A new user before the first enrolment
+level: medium
+---
+title: JumpCloud User Became Administrator of Computers
+id: 96676f0f-ee1f-5db5-8343-0acb2ed80b43
+status: experimental
+description: A user or a group got administrator (sudo) rights on managed computers.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+- https://docs.datadoghq.com/security/default_rules/jumpcloud-user-granted-system-admin
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098
+- attack.t1078.002
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user_admin_granted
+    - user_group_admin_grant
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A new member of the support team
+level: medium
+---
+title: JumpCloud Sign-in Policy Deleted
+id: a570d9d9-4794-56fb-a564-c4e59cc85258
+status: experimental
+description: A conditional access policy (network, device or second factor condition) was deleted.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556.009
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event: authnpolicy_delete
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: JumpCloud Identity Source Added
+id: 7992491f-1787-54bc-9871-c00b8ccf42d5
+status: experimental
+description: 'An outside identity provider or directory was connected: who controls it can create or change accounts here.'
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1484.002
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - idsource_create
+    - activedirectory_create
+    - gsuite_directory_create
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A planned connection of another directory
+level: medium
+---
+title: JumpCloud API Key of an Administrator Created or Changed
+id: 1602d68b-2bef-5524-a17b-650b8639c032
+status: experimental
+description: A key that works without the second factor and with all rights of the administrator was made.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+- https://docs.sekoia.io/integration/categories/iam/jumpcloud_directory_insights
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event|re: (?i)^(admin_)?api_?key_(create|update|generate|rotate)d?$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A new integration
+level: medium
+---
+title: JumpCloud Command for Computers Created
+id: 542687a9-92ba-5884-8a25-6e367e0fe520
+status: experimental
+description: A command that the agent runs with full rights on managed computers was created. Read its text.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1072
+- attack.t1059
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event: command_create
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Ordinary administration
+level: low
+---
+title: JumpCloud Stored Passwords Exported
+id: 4e2840cf-a8cf-5f6c-bdc0-392dfca43c0c
+status: experimental
+description: The passwords of the password manager were exported to a file.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1555.005
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - passwordmanager_items_export
+    - passwordvault_credential_export
+    - passwordvault_websites_export
+  condition: selection
+falsepositives:
+- A user moves to another password manager
+level: medium
+---
+title: JumpCloud Many Disk Recovery Keys Read (counted event)
+id: e762d1fb-3da3-5e6d-89c9-20668b834a44
+name: intact_jumpcloud_many_disk_recovery_keys_read
+status: experimental
+description: One account read the disk recovery keys of five or more computers within an hour.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1555
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event: system_fde_key_decrypt
+  condition: selection
+falsepositives:
+- An export before a move to another tool
+level: informational
+---
+title: JumpCloud Many Disk Recovery Keys Read
+id: 5b546d14-d4f7-559a-a6ad-b2faeba5e096
+status: experimental
+description: One account read the disk recovery keys of five or more computers within an hour.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1555
+correlation:
+  type: value_count
+  rules:
+  - intact_jumpcloud_many_disk_recovery_keys_read
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- An export before a move to another tool
+level: medium
+---
+title: JumpCloud Administrator Signed In Without a Second Factor
+id: 2d7e1e07-f65e-5652-8509-876b80a60a0b
+status: experimental
+description: A password alone opened the administrator portal.
+references:
+- https://docs.jumpcloud.com/api/insights/directory/1.0/index.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1078.004
+logsource:
+  product: jumpcloud
+  service: intact
+detection:
+  selection:
+    intact.event: admin_login_attempt
+    intact.ok: 'true'
+    saas.mfa: 'false'
+  condition: selection
+falsepositives:
+- 'An organisation without a second factor for administrators: turn it on'
+level: low
+---
+title: PingOne Administrator Role Given
+id: 111c7816-e9b6-5116-957b-f1547a450e24
+status: experimental
+description: A user or an application got a role on the environment or the organisation.
+references:
+- https://developer.pingidentity.com/pingone-api/platform/reference/audit-reporting-events.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: pingone
+  service: intact
+detection:
+  selection:
+    intact.event: ROLE_ASSIGNMENT.CREATED
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: PingOne Sign-on or Second Factor Policy Deleted
+id: 5ddf3935-b034-572d-b4ee-8eeb9a306ff5
+status: experimental
+description: A policy that asks for a second factor, or that judges the risk of a sign-in, was deleted.
+references:
+- https://developer.pingidentity.com/pingone-api/platform/reference/audit-reporting-events.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556.006
+- attack.t1556.009
+logsource:
+  product: pingone
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - DEVICE_AUTHENTICATION_POLICY.DELETED
+    - SIGN_ON_POLICY_ASSIGNMENT.DELETED
+    - SIGN_ON_POLICY.DELETED
+    - RISK_POLICY_SET.DELETED
+    - FIDO_POLICY.DELETED
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: PingOne Second Factor Device Removed
+id: 4b1d2814-f0e1-5f11-8b41-c0cc0cfb712f
+status: experimental
+description: The second factor device of a user was removed. Look for a new device after it.
+references:
+- https://developer.pingidentity.com/pingone-api/platform/reference/audit-reporting-events.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: pingone
+  service: intact
+detection:
+  selection:
+    intact.event: DEVICE.DELETED
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A user changes the telephone
+level: low
+---
+title: PingOne Sign-in Request Reported as Fraud
+id: 79881838-b1b1-5711-9469-dc44692b01d6
+status: experimental
+description: 'A user said "not me" to a sign-in request: somebody else has the password.'
+references:
+- https://developer.pingidentity.com/pingone-api/platform/reference/audit-reporting-events.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1621
+logsource:
+  product: pingone
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - DEVICE.FRAUD_REPORTED
+    - FRAUD.REPORTED
+  condition: selection
+falsepositives:
+- 'A wrong tap: ask the user'
+level: high
+---
+title: PingOne Log Subscription Deleted
+id: 6d34d6fb-3e43-566d-bda5-75eb763d91c9
+status: experimental
+description: The subscription (webhook) that sends the audit log to a SIEM was deleted.
+references:
+- https://developer.pingidentity.com/pingone-api/platform/reference/audit-reporting-events.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: pingone
+  service: intact
+detection:
+  selection:
+    intact.event: SUBSCRIPTION.DELETED
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The SIEM was replaced
+level: high
+---
+title: PingOne Identity Provider or Trusted Issuer Added
+id: 71cb4267-39d0-54da-8143-dae3f4b9630e
+status: experimental
+description: 'An outside identity provider was connected: who controls it can sign in as users here.'
+references:
+- https://developer.pingidentity.com/pingone-api/platform/reference/audit-reporting-events.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1484.002
+logsource:
+  product: pingone
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - IDENTITY_PROVIDER.CREATED
+    - TRUSTED_ISSUER.CREATED
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A planned connection
+level: medium
+---
+title: PingOne Script Added to a Sign-in Flow
+id: b2211aa3-dfdb-5776-a728-548bb54c5549
+status: experimental
+description: Own JavaScript was added to a sign-in flow. It can read passwords.
+references:
+- https://developer.pingidentity.com/pingone-api/platform/reference/audit-reporting-events.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556
+- attack.t1056.003
+logsource:
+  product: pingone
+  service: intact
+detection:
+  selection:
+    intact.event|re: ^DAVINCI_(FLOW|CONNECTOR)\.CUSTOM_JAVASCRIPT_(ADDED|UPDATED)$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A release of the sign-in flow
+level: medium
+---
+title: PingOne Secrets of Many Applications Read (counted event)
+id: c58977b0-1389-5352-9ae7-33c07a3e405b
+name: intact_pingone_secrets_of_many_applications_read
+status: experimental
+description: One account read the secrets of five or more applications within an hour.
+references:
+- https://developer.pingidentity.com/pingone-api/platform/reference/audit-reporting-events.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552
+logsource:
+  product: pingone
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - SECRET.READ
+    - KEY.READ
+  condition: selection
+falsepositives:
+- A deployment tool
+level: informational
+---
+title: PingOne Secrets of Many Applications Read
+id: 37e1741e-6afa-5eda-8610-8a619fbe2d74
+status: experimental
+description: One account read the secrets of five or more applications within an hour.
+references:
+- https://developer.pingidentity.com/pingone-api/platform/reference/audit-reporting-events.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552
+correlation:
+  type: value_count
+  rules:
+  - intact_pingone_secrets_of_many_applications_read
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- A deployment tool
+level: medium
+---
+title: PingOne Application Created
+id: e692c5ce-34fe-5cc7-b072-54e816960647
+status: experimental
+description: A new application (API client) was created.
+references:
+- https://developer.pingidentity.com/pingone-api/platform/reference/audit-reporting-events.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+logsource:
+  product: pingone
+  service: intact
+detection:
+  selection:
+    intact.event: APPLICATION.CREATED
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Ordinary administration
+level: low
+---
+title: Duo Administrator Created
+id: cdb29bcf-7b8f-5dd1-949b-cb2d96737561
+status: experimental
+description: A new administrator of the Duo account was created.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_admin_create_admin.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/CiscoDuoSecurity/Analytic%20Rules/CiscoDuoNewAdmin.yaml
+author: Panther Labs, Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - admin_create
+    - admin_activation_create
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Duo User Can Sign In Without a Second Factor
+id: 27c000d1-bcb2-5440-8283-3a2f94481606
+status: experimental
+description: 'The status of a user was set to "bypass": no second factor is asked any more.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_admin_user_mfa_bypass_enabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user_update
+    - user_create
+    saas.descriptionstatus|contains: bypass
+  condition: selection
+falsepositives:
+- A user who lost the telephone, for one day
+level: medium
+---
+title: Duo Admin API Application Created
+id: fb344dfa-e05e-5de7-bc4e-b82b37cd5626
+status: experimental
+description: An application with the Admin API was created. Its key can add administrators and bypass codes.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_admin_new_admin_api_app_integration.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event: integration_create
+    saas.descriptiontype|re: (?i)^admin ?api$
+  condition: selection
+falsepositives:
+- A new SIEM connection
+level: medium
+---
+title: Duo Application Secret Key Viewed
+id: 944e56f7-749d-5b03-9146-92c8d9df1b21
+status: experimental
+description: An administrator opened the secret key of an application.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_admin_app_integration_secret_key_viewed.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event: integration_skey_view
+  condition: selection
+falsepositives:
+- Installation of the application
+level: low
+---
+title: Duo Secret Keys of Many Applications Viewed (counted event)
+id: ddaef1dc-b35d-5017-9a78-07ac831d4de6
+name: intact_duo_secret_keys_of_many_applications_viewed
+status: experimental
+description: One administrator opened the secret keys of five or more applications within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_admin_app_integration_secret_key_viewed.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event: integration_skey_view
+  condition: selection
+falsepositives:
+- Several applications are installed
+level: informational
+---
+title: Duo Secret Keys of Many Applications Viewed
+id: b9758179-20ce-50ca-9fff-f5e4794e052f
+status: experimental
+description: One administrator opened the secret keys of five or more applications within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_admin_app_integration_secret_key_viewed.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552
+correlation:
+  type: value_count
+  rules:
+  - intact_duo_secret_keys_of_many_applications_viewed
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- Several applications are installed
+level: medium
+---
+title: Duo Second Factor Rules for Administrators Weakened or Changed
+id: 777d9bb6-1a7f-514a-b7fb-8ffae030f89d
+status: experimental
+description: The kinds of second factor that administrators may use were changed, or single sign-on is no longer required for them.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_admin_mfa_restrictions_updated.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_admin_sso_saml_requirement_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556.006
+logsource:
+  product: duo
+  service: intact
+detection:
+  factors:
+    intact.event: update_admin_factor_restrictions
+  sso:
+    intact.event: admin_single_sign_on_update
+    saas.descriptionenforcementstatus|exists: true
+  required:
+    saas.descriptionenforcementstatus: required
+  condition: factors or (sso and not required)
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Duo Administrator Reported a Request as Fraud
+id: d43c2d8b-ccac-5772-b545-5e1d831d4132
+status: experimental
+description: 'An administrator said "not me" to a sign-in request for the Duo panel: somebody else has the password.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_admin_marked_push_fraudulent.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1621
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event: admin_2fa_error
+    saas.descriptionerror|contains: fraud
+  condition: selection
+falsepositives:
+- 'A wrong tap: ask the administrator'
+level: high
+---
+title: Duo Administrator Locked Out
+id: 9f455d21-9760-50c7-8d6f-1340ccd38bbc
+status: experimental
+description: An administrator account was locked after too many wrong attempts.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_admin_lockout.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event: admin_lockout
+  condition: selection
+falsepositives:
+- A forgotten password
+level: medium
+---
+title: Duo Push From an Unusual Place Stopped
+id: f18d78e4-c5a2-52ab-abf7-450e89c4444b
+status: experimental
+description: Duo refused a push because the sign-in does not fit the user.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/duo_rules/duo_user_anomalous_push.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1621
+- attack.t1078
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    saas.reason|re: (?i)^anomalous.push$
+    intact.ok: 'false'
+  condition: selection
+falsepositives:
+- The user travels
+level: medium
+---
+title: Keycloak Administrator Became Another User
+id: 46e63ab0-02d8-5eb7-9fa3-d0f49d41389f
+status: experimental
+description: An administrator opened a session as another user (impersonation).
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.lateral-movement
+- attack.t1134
+- attack.t1078
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  admin:
+    intact.event|startswith: USER.
+    saas.resourcepath|endswith: /impersonation
+    intact.ok: 'true'
+  user:
+    intact.event: IMPERSONATE
+  condition: admin or user
+falsepositives:
+- Support for a user who asked for it
+level: medium
+---
+title: Keycloak Administrator Became Many Users (counted event)
+id: 23dea4bf-4f54-54c2-8fd8-4f798dd8fab2
+name: intact_keycloak_administrator_became_many_users
+status: experimental
+description: One administrator opened sessions as three or more users within an hour.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+- https://docs.datadoghq.com/security/default_rules/def-000-2rd/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.lateral-movement
+- attack.t1134
+- attack.t1078
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event|startswith: USER.
+    saas.resourcepath|endswith: /impersonation
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A test of many accounts
+level: informational
+---
+title: Keycloak Administrator Became Many Users
+id: 41011aba-71d1-5f3d-ac48-824701b75db1
+status: experimental
+description: One administrator opened sessions as three or more users within an hour.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+- https://docs.datadoghq.com/security/default_rules/def-000-2rd/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.lateral-movement
+- attack.t1134
+- attack.t1078
+correlation:
+  type: value_count
+  rules:
+  - intact_keycloak_administrator_became_many_users
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 3
+    field: saas.resourcepath
+falsepositives:
+- A test of many accounts
+level: high
+---
+title: Keycloak Administrator Role Given
+id: 7932455c-e9f3-5abf-bfc4-1f068f94ba1f
+status: experimental
+description: An account or a group got a role that can manage users, clients or the whole realm.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - REALM_ROLE_MAPPING.CREATE
+    - CLIENT_ROLE_MAPPING.CREATE
+    saas.representationname:
+    - admin
+    - realm-admin
+    - manage-realm
+    - manage-users
+    - manage-clients
+    - manage-identity-providers
+    - manage-authorization
+    - impersonation
+    - create-realm
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Keycloak User Created in the Master Realm
+id: 45eb09ba-a74f-53eb-9aed-92fd0272ca11
+status: experimental
+description: The master realm holds the administrators of the whole server; an ordinary user has no place there.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event: USER.CREATE
+    saas.realmid: master
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A new administrator
+level: medium
+---
+title: Keycloak Event Log Turned Off
+id: f529db31-b3d0-5008-994d-45feb60fb718
+status: experimental
+description: The log of sign-ins or of administrator actions was switched off.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event: REALM.UPDATE
+    intact.ok: 'true'
+  admin:
+    saas.representationadmineventsenabled: 'false'
+  config:
+    saas.resourcepath|endswith: events/config
+  user:
+    saas.representationeventsenabled: 'false'
+  condition: selection and (admin or (config and user))
+falsepositives:
+- The log is sent to another place now
+level: high
+---
+title: Keycloak Second Factor of a User Removed by an Administrator
+id: a5edfe4e-0908-5930-af67-caf5b5429e59
+status: experimental
+description: An administrator deleted a stored credential of a user, such as the one-time code or the security key.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - USER.DELETE
+    - USER.ACTION
+    saas.resourcepath|contains: /credentials/
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The user has a new telephone
+level: medium
+---
+title: Keycloak User Removed the Second Factor
+id: b017beac-0448-59d1-acf3-cfb431673853
+status: experimental
+description: A user removed the one-time code or another credential of the account.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - REMOVE_TOTP
+    - REMOVE_CREDENTIAL
+  condition: selection
+falsepositives:
+- A user changes the telephone
+level: low
+---
+title: Keycloak Identity Provider or User Store Added
+id: 865ac232-cc56-5020-83bf-3f84c72a08ac
+status: experimental
+description: 'An outside identity provider or user directory was connected: who controls it can sign in as users here.'
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1484.002
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  idp:
+    intact.event:
+    - IDENTITY_PROVIDER.CREATE
+    - USER_FEDERATION_PROVIDER.CREATE
+    intact.ok: 'true'
+  store:
+    intact.event: COMPONENT.CREATE
+    saas.representationprovidertype|endswith: UserStorageProvider
+    intact.ok: 'true'
+  condition: idp or store
+falsepositives:
+- A planned connection
+level: medium
+---
+title: Keycloak Sign-in Flow Changed
+id: 00a87a13-ed44-515d-aa0a-762db403251c
+status: experimental
+description: A step of a sign-in flow was removed or changed, for example the second factor from required to disabled.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556.006
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  gone:
+    intact.event:
+    - AUTH_EXECUTION.DELETE
+    - AUTH_FLOW.DELETE
+    intact.ok: 'true'
+  'off':
+    intact.event:
+    - AUTH_EXECUTION.UPDATE
+    - AUTH_EXECUTION_FLOW.UPDATE
+    saas.representationrequirement:
+    - DISABLED
+    - OPTIONAL
+    - ALTERNATIVE
+    intact.ok: 'true'
+  condition: gone or off
+falsepositives:
+- A release of the sign-in flow
+level: medium
+---
+title: Keycloak Client With an Account of Its Own Created
+id: d6167b66-b2fc-530e-ade8-73cbd97d1332
+status: experimental
+description: A new API client can sign in with a secret and without a person (service account).
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+- attack.t1098.001
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event: CLIENT.CREATE
+    saas.representationserviceaccountsenabled: 'true'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A new application
+level: medium
+---
+title: Keycloak Client Accepts Any Redirect Address
+id: 22ce9479-4ca9-5674-94cf-b89b8f285864
+status: experimental
+description: 'A client sends its sign-in codes to any address: a link on another site can take over the session.'
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1528
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - CLIENT.CREATE
+    - CLIENT.UPDATE
+    saas.representationredirecturis|re: ^(.*, )?(https?://)?\*(, .*)?$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A test realm
+level: medium
+---
+title: Keycloak Sign-in to the Administrator Console
+id: 775d12c7-6b2d-5983-b68f-fe667916f513
+status: experimental
+description: Somebody opened the administrator console of the master realm.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1078
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event: LOGIN
+    saas.clientid: security-admin-console
+    saas.realmid: master
+  condition: selection
+falsepositives:
+- 'Ordinary administration: check the address'
+level: low
+---
+title: Keycloak Failed Sign-ins to the Administrator Console (counted event)
+id: 6d91e67b-95a5-51de-8359-ff981a68e1db
+name: intact_keycloak_failed_sign_ins_to_the_administrator_console
+status: experimental
+description: Five or more sign-ins to the administrator console failed from one address within 10 minutes.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event: LOGIN_ERROR
+    saas.clientid:
+    - security-admin-console
+    - admin-cli
+    intact.sign_in: fail
+  condition: selection
+falsepositives:
+- A forgotten password
+level: informational
+---
+title: Keycloak Failed Sign-ins to the Administrator Console
+id: 74037787-de53-5fdd-8ba7-5dbea3ffe93b
+status: experimental
+description: Five or more sign-ins to the administrator console failed from one address within 10 minutes.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+correlation:
+  type: event_count
+  rules:
+  - intact_keycloak_failed_sign_ins_to_the_administrator_console
+  group-by:
+  - intact.ip
+  timespan: 10m
+  condition:
+    gte: 5
+falsepositives:
+- A forgotten password
+level: medium
+---
+title: Keycloak Account Locked by Brute-force Protection
+id: d9e2e302-98a4-5cc9-8fd6-efaef1b4fddb
+status: experimental
+description: Keycloak locked an account after too many wrong passwords.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - USER_DISABLED_BY_PERMANENT_LOCKOUT
+    - USER_DISABLED_BY_TEMPORARY_LOCKOUT
+    - USER_DISABLED_BY_PERMANENT_LOCKOUT_ERROR
+    - USER_DISABLED_BY_TEMPORARY_LOCKOUT_ERROR
+  condition: selection
+falsepositives:
+- A program with an old password
+level: medium
+---
+title: Keycloak Client Secret Guessed (counted event)
+id: a73d57e8-f5d7-5330-b9d9-c4579c99995b
+name: intact_keycloak_client_secret_guessed
+status: experimental
+description: Ten or more requests with a wrong client secret came from one address within 10 minutes.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: keycloak
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - CLIENT_LOGIN_ERROR
+    - CODE_TO_TOKEN_ERROR
+    saas.error:
+    - invalid_client_credentials
+    - unauthorized_client
+  condition: selection
+falsepositives:
+- An application with an old secret
+level: informational
+---
+title: Keycloak Client Secret Guessed
+id: b6fc9ec7-db9e-5849-b5ad-2a7a4787baa7
+status: experimental
+description: Ten or more requests with a wrong client secret came from one address within 10 minutes.
+references:
+- https://www.keycloak.org/docs/latest/server_admin/#configuring-auditing-to-track-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+correlation:
+  type: event_count
+  rules:
+  - intact_keycloak_client_secret_guessed
+  group-by:
+  - intact.ip
+  timespan: 10m
+  condition:
+    gte: 10
+falsepositives:
+- An application with an old secret
+level: medium

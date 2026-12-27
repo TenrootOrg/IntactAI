@@ -29,7 +29,7 @@ import re
 import threading
 from urllib.parse import unquote
 
-from . import cloud_audit, keys, server_log
+from . import cloud_audit, keys, saas_audit, server_log
 
 DATA_TYPES = {"siem": "SIEM", "firewall": "Firewall", "edr": "EDR", "idp": "Identity provider",
               "proxy": "Proxy / DNS", "cloud": "Cloud audit log", "other": "Logs", "notes": "Incident notes",
@@ -171,7 +171,10 @@ def _ts(v) -> str | None:
         # seconds, ms, us or ns: the unit that lands between 1979 and 2103
         n = next((n / d for d in (1, 1e3, 1e6, 1e9) if 3e8 <= n / d < 4.2e9), None)
         if n is None:
-            return None
+            try:                                             # Salesforce event log file: 20261220100000.123
+                return _dt.datetime.strptime(s[:14], "%Y%m%d%H%M%S").strftime("%Y-%m-%dT%H:%M:%S") if re.fullmatch(r"20\d{12}(\.\d+)?", s) else None
+            except ValueError:
+                return None
         return _dt.datetime.fromtimestamp(n, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     s = re.sub(r"([+-]\d{4}) UTC$", r"\1", s)                  # Carbon Black: 2026-05-02 02:55:56.12 +0000 UTC
     t = re.sub(r"(?<!\s)\s*\b(GMT|UTC|Z)\s*$", "", s.replace(" ", " ")).strip()
@@ -189,7 +192,10 @@ def _ts(v) -> str | None:
             return None
     t = re.sub(r"(\d{1,2}:\d{2}:\d{2})\.\d+", r"\1", t)          # drop fractions in text forms
     t = re.sub(r"\s+", " ", t)
-    m = re.match(r"(.*\d{2}:\d{2}:\d{2})\s*([+-]\d{2}):?(\d{2})$", t)
+    m = re.match(r"(.* [AP]M) ([ECMP])([SD])T$", t)           # "12/20/2026, 10:00:00 AM PST": the zones of the United States
+    if m:
+        t = f"{m.group(1)} -0{'ECMP'.index(m.group(2)) + (5 if m.group(3) == 'S' else 4)}00"
+    m = re.match(r"(.*\d{2}:\d{2}:\d{2}(?: [AP]M)?)\s*([+-]\d{2}):?(\d{2})$", t)
     if m:                                                    # "30/Nov/2015:06:39:00 -0800": to UTC
         for f in _TFMTS:
             try:
@@ -1624,7 +1630,7 @@ def recognized(rows) -> bool:
     # A cloud audit log of what applications did, or a database's log, names no user, host or address column; a log
     # service's wrapper around the lines of programs does not either.
     head = [sigma_event(r["raw"]) if isinstance(r.get("raw"), dict) else {} for r in rows[:50]]
-    return sum(1 for ev, r in zip(head, rows) if "intact.cloud" in ev or "intact.db" in ev or not unnamed and "_text" in ev and "_line" not in r["raw"]) >= 0.5 * len(head)
+    return sum(1 for ev, r in zip(head, rows) if {"intact.cloud", "intact.saas", "intact.db"} & ev.keys() or not unnamed and "_text" in ev and "_line" not in r["raw"]) >= 0.5 * len(head)
 
 
 _UNNAMED = re.compile(r"c\d+|_line|syslog_header")
@@ -2367,10 +2373,10 @@ def _network(row):
 
 
 def _row_facts(row):
-    """Whose row it is: a cloud's audit log; else a device or a web edge; else what a server or a container
-    wrote. A database's words are read in each of them."""
+    """Whose row it is: a cloud's audit log; else a SaaS product's; else a device or a web edge; else what
+    a server or a container wrote. A database's words are read in each of them."""
     from . import db_log
-    got = _guarded(cloud_audit.facts, row)
+    got = _guarded(cloud_audit.facts, row) or _guarded(saas_audit.facts, row)
     if not got:
         got = _network(row)
         if not any(k.startswith("intact.") for k in got):
@@ -2398,6 +2404,9 @@ def sigma_event(raw):
         # JndiManager error never reached the JNDI rule). The line, rejoined, is its text.
         text = ",".join(str(v) for v in raw.values() if v is not None)
     if text is not None:
+        ping = saas_audit.facts(saas_audit.ping_line(text))
+        if ping:
+            return {"_text": text, "text": text, **ping}
         from . import db_log
         return {"_text": text, "text": text, **_guarded(server_log.of_line, text), **_asa_fields(text), **device_line(text), **db_log.of_line(text)}
     more = rule_fields(raw)
@@ -2533,6 +2542,8 @@ def sigma_pass(out, log=None, events=None) -> dict:
             ev = sigma_event(raw)
             if ev.get("intact.cloud") in ("entra", "azure"):
                 _cloud_who(r["n"], ev)
+            elif ev.get("intact.saas"):
+                saas_audit.who(r["n"], ev)
             elif "intact.line" in ev or "intact.web" in ev:
                 server_log.joins(r["n"], ev)
             if "intact.db" in ev:

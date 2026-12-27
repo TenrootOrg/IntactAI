@@ -1,0 +1,445 @@
+# Snowflake ACCOUNT_USAGE: QUERY_HISTORY and LOGIN_HISTORY (2026-12-27). Read on the facts of services/fusion/saas_audit.py.
+# Generic: no organisation, account, tool or actor name.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see its `references`:
+#     Panther, Google SecOps and Okta (Apache-2.0), Splunk (Apache-2.0), Microsoft Sentinel (MIT), SigmaHQ (DRL 1.1).
+#   - A rule by "Intact.AI" alone has no published counterpart that we may ship (searched 2026-12-27);
+#     `references` is then the product's own description of the event.
+# Levels: an act that switches off protection or opens the organisation to everybody is high; one
+# administrator action that is also ordinary work is medium; what people do all day is low.
+---
+title: Snowflake Administrator Role Given
+id: 6f06dd6b-983c-5f6d-8dd2-01709900c5e9
+status: experimental
+description: A user or a role got ACCOUNTADMIN, SECURITYADMIN or ORGADMIN.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_account_admin_assigned.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Snowflake/Analytic%20Rules/SnowflakeUserAddAdminPrivileges.yaml
+author: Panther Labs, Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*grant\s+role\s+"?(accountadmin|securityadmin|orgadmin|globalorgadmin)"?\s+to\s
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Snowflake Rights Given to Everybody
+id: 375984d0-f469-511e-b98d-406593bbca25
+status: experimental
+description: A right or a role was given to PUBLIC, so each user has it.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_public_role_grant.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*grant\s.+\sto\s+role\s+"?public"?
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A shared reference table
+level: medium
+---
+title: Snowflake Table Copied to a Place Outside
+id: dbedd1c3-f34d-5f60-9013-09b1a464e1ee
+status: experimental
+description: Data was written to a storage address that is named in the command itself, not to a stage of the organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_table_copied_into_stage.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1537
+- attack.t1567.002
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*copy\s+into\s+'(s3|s3gov|s3china|azure|gcs)://
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An export job: give it a named stage'
+level: medium
+---
+title: Snowflake Many Tables Written to a Stage (counted event)
+id: 9b4b2990-cb82-5d2a-b718-5c64e8edc4b9
+name: intact_snowflake_many_tables_written_to_a_stage
+status: experimental
+description: One user copied five or more tables or queries into a stage within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_table_copied_into_stage.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1074.002
+- attack.t1530
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*copy\s+into\s+@
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A nightly export job
+level: informational
+---
+title: Snowflake Many Tables Written to a Stage
+id: 7a48b412-0fd2-5ca1-9797-16eded112a7a
+status: experimental
+description: One user copied five or more tables or queries into a stage within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_table_copied_into_stage.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1074.002
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - intact_snowflake_many_tables_written_to_a_stage
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: saas.querytext
+falsepositives:
+- A nightly export job
+level: medium
+---
+title: Snowflake Many Files Downloaded From a Stage (counted event)
+id: 0319a629-b97e-5b3c-af8c-0a8bed13b365
+name: intact_snowflake_many_files_downloaded_from_a_stage
+status: experimental
+description: One user downloaded files from a stage ten or more times within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_file_downloaded.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1074.002
+- attack.t1530
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*get\s+'?@
+    intact.ok: 'true'
+  own:
+    saas.querytext|contains: worksheet_data
+  condition: selection and not own
+falsepositives:
+- A developer who tests an export
+level: informational
+---
+title: Snowflake Many Files Downloaded From a Stage
+id: 91a19506-9417-5f4a-9ad2-ef93fd26cfde
+status: experimental
+description: One user downloaded files from a stage ten or more times within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_file_downloaded.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1074.002
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - intact_snowflake_many_files_downloaded_from_a_stage
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+    field: saas.querytext
+falsepositives:
+- A developer who tests an export
+level: medium
+---
+title: Snowflake Data Shared With Another Account
+id: 9747b62a-f2bd-5a60-90a4-15618c447df5
+status: experimental
+description: A share was opened for another Snowflake account.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_external_shares.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1537
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  share:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*(alter|create)\s+share\s.*\baccounts\s*=
+    intact.ok: 'true'
+  listing:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*create\s+(external\s+|organization\s+)?listing\s
+    intact.ok: 'true'
+  condition: share or listing
+falsepositives:
+- A partner who buys data
+level: medium
+---
+title: Snowflake Network Policy Removed
+id: c0625c2b-c3c5-5cfd-b86c-40a9648b37a0
+status: experimental
+description: The account can be opened from each address again.
+references:
+- https://docs.snowflake.com/en/user-guide/network-policies
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  unset:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*alter\s+account\s+unset\s+.*network_policy
+    intact.ok: 'true'
+  drop:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*drop\s+network\s+policy\s
+    intact.ok: 'true'
+  condition: unset or drop
+falsepositives:
+- The policy was replaced
+level: high
+---
+title: Snowflake User Needs No Second Factor or Address Limit
+id: 77423b89-a0a1-5de8-ad06-e0a0bdf52346
+status: experimental
+description: For one user, or for all, the second factor, the authentication policy or the network policy was switched off.
+references:
+- https://docs.snowflake.com/en/sql-reference/sql/alter-user
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1556.006
+- attack.t1562.007
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  user:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*alter\s+user\s.*(disable_mfa\s*=\s*true|mins_to_bypass_mfa\s*=\s*[1-9]|unset\s+.*(network_policy|authentication\s+policy))
+    intact.ok: 'true'
+  account:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*alter\s+account\s+unset\s+.*authentication\s+policy
+    intact.ok: 'true'
+  condition: user or account
+falsepositives:
+- A user who lost the telephone
+level: medium
+---
+title: Snowflake Sign-in Key or Password of a User Changed
+id: 87163e2a-f945-5a56-b46c-b53c7420e5d8
+status: experimental
+description: 'A key pair or a password was set for a user: the account now opens without the identity provider.'
+references:
+- https://docs.snowflake.com/en/user-guide/key-pair-auth
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.001
+- attack.t1098
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*(alter|create)\s+user\s.*\b(rsa_public_key(_2)?|password)\s*=
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The regular change of a key; the text of the command may hold the password, so change it
+level: medium
+---
+title: Snowflake User Created or Enabled
+id: 08055f35-ccd5-5416-8fbf-81f701a8ef9b
+status: experimental
+description: A user was made, or a user that was closed was opened again.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_user_created.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_user_enabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  new:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*create\s+(or\s+replace\s+)?user\s
+    intact.ok: 'true'
+  open:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*alter\s+user\s.*\bdisabled\s*=\s*false
+    intact.ok: 'true'
+  condition: new or open
+falsepositives:
+- Ordinary administration
+level: low
+---
+title: Snowflake Connection to an Outside Service Created
+id: a6be469c-a323-5a4d-8005-0fa14553c240
+status: experimental
+description: 'An integration was created: a sign-in provider, a storage or an API outside can now work with the account.'
+references:
+- https://docs.snowflake.com/en/sql-reference/sql/create-integration
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.exfiltration
+- attack.t1484.002
+- attack.t1537
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*create\s+(or\s+replace\s+)?(security|storage|api|external\s+access|notification)\s+integration\s
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A new data pipeline
+level: medium
+---
+title: Snowflake Many Objects Dropped (counted event)
+id: 922129e1-cbaf-5d24-99fa-b111c5387f36
+name: intact_snowflake_many_objects_dropped
+status: experimental
+description: One user dropped ten or more tables, schemas or databases within 5 minutes.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Snowflake/Analytic%20Rules/SnowflakePossibleDataDestruction.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*drop\s+(table|view|schema|database|stage|pipe|stream|task)\s
+    intact.ok: 'true'
+  temp:
+    saas.querytext|re: (?i)(tmp|temp|__dbt_|_stg_|staging)
+  condition: selection and not temp
+falsepositives:
+- A clean-up job
+level: informational
+---
+title: Snowflake Many Objects Dropped
+id: 05b16d11-e249-509d-85cd-7f582d8f2e25
+status: experimental
+description: One user dropped ten or more tables, schemas or databases within 5 minutes.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Snowflake/Analytic%20Rules/SnowflakePossibleDataDestruction.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_snowflake_many_objects_dropped
+  group-by:
+  - intact.actor
+  timespan: 5m
+  condition:
+    gte: 10
+    field: saas.querytext
+falsepositives:
+- A clean-up job
+level: high
+---
+title: Snowflake Recovery of Deleted Data Turned Off
+id: 85632a4a-be17-5625-b9a8-d33d96d7a826
+status: experimental
+description: The time in which deleted data can be read back was set to zero.
+references:
+- https://docs.snowflake.com/en/user-guide/data-time-travel
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1490
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.querytext|re: (?is)^\s*(--[^\n]*\n\s*)*(alter|create)\s.*data_retention_time_in_days\s*=\s*0\b
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Tables that are written again each day
+level: medium
+---
+title: Snowflake Sign-in With a Password Only
+id: 5e45cb7f-a410-50f6-aba7-0b9d40fe19bd
+status: experimental
+description: A password alone, without a second factor, opened a session.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/snowflake_rules/snowflake_stream_login_without_mfa.yml
+- https://docs.snowflake.com/en/user-guide/security-access-control-considerations
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1078.004
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    intact.event: LOGIN
+    intact.ok: 'true'
+    saas.firstauthenticationfactor: PASSWORD
+  second:
+    saas.secondauthenticationfactor|exists: true
+  condition: selection and not second
+falsepositives:
+- 'A service account: give it a key'
+level: low

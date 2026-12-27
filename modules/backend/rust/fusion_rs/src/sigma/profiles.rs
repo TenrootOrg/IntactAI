@@ -107,12 +107,36 @@ fn threat(ev: &Event) -> bool {
     THREATS.iter().any(|t| ev.has(t))
 }
 
+fn only(fill: impl FnOnce(&mut Profiles)) -> Profiles {
+    let mut out = Profiles::default();
+    fill(&mut out);
+    out
+}
+
 pub fn profiles(ev: &Event) -> Profiles {
     let mut out = Profiles::default();
     // Cloudflare's audit log has the method and path of an API call: read as a request of a web client
     if ev.row.get("intact.edge").and_then(Val::as_str) == Some("account") {
         add!(out, "network_device", -, -);
         return out;
+    }
+    // _SAAS_ONLY: the product is known, no guess by its field names
+    match ev.exact(n!("intact.saas")).and_then(Val::as_str) {
+        Some("auth0") => return only(|o| add!(o, "auth0", -, "intact")),
+        Some("jumpcloud") => return only(|o| add!(o, "jumpcloud", -, "intact")),
+        Some("pingone") => return only(|o| add!(o, "pingone", -, "intact")),
+        Some("pingfederate") => return only(|o| add!(o, "pingfederate", -, "intact")),
+        Some("keycloak") => return only(|o| add!(o, "keycloak", -, "intact")),
+        Some("duo") => return only(|o| {
+            add!(o, "duo", -, "intact");
+            add!(o, "cisco", -, "duo");
+        }),
+        Some("okta") => add!(out, "okta", -, "intact"),
+        Some("github") => add!(out, "github", -, "intact"),
+        Some("slack") => add!(out, "slack", -, "intact"),
+        Some("salesforce") => add!(out, "salesforce", -, "intact"),
+        Some("snowflake") => add!(out, "snowflake", -, "intact"),
+        _ => {}
     }
     let first = |l: &[&'static Name]| l.iter().find_map(|x| ev.get(x).filter(|v| v.truthy())).map_or(String::new(), |v| lower(&v.to_text()));
     let chan = first(&[n!("Channel"), n!("LogName"), n!("log_name")]);
