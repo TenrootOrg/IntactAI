@@ -4,7 +4,7 @@ use crate::pyre::{re, Caps, Re};
 use crate::schema::{int, type_name, Dict, Entity, Finding, FusionGraph, Raises, Relationship};
 use crate::severity as sev;
 use crate::ts::{self, Moment};
-use crate::value::{head, is_space, lower, strip, Row, Str, Val};
+use crate::value::{is_space, lower, strip, Row, Str, Val};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -213,7 +213,6 @@ pub fn short_host(label: &str) -> String {
     lower(strip(label.split('.').next().unwrap_or("")))
 }
 
-const ERROR_DETAIL_CAP: usize = 50;
 
 pub use crate::corr_a::common::Errors;
 

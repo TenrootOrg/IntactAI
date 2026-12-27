@@ -3,7 +3,7 @@ use super::common::{fid_parts_set, guarded, use_phases, Errors, FidParts};
 use super::hosts::quoted;
 use super::joint::Window;
 use super::{hosts, marks, quiet, spread};
-use crate::corr_b::{self, derive};
+use crate::corr_b;
 use crate::corr_c::{self, bursts, groups, routine, scope};
 use crate::rules_find::{detections, identity, process};
 use crate::schema::{type_name, Dict, Entity, FusionGraph, Raises, Relationship, Skips};
@@ -78,7 +78,7 @@ fn derive_findings(g: &mut FusionGraph, f: &mut Fuse, errs: &mut Errors) -> Rais
         done
     };
     let phases = &f.raw_phases;
-    let done = derive::derive_findings(g, f.o.baseline, &mut errs.0, &f.phases_b, &derive::Steps {
+    let done = corr_b::derive_findings(g, f.o.baseline, &mut errs.0, &f.phases_b, &corr_b::Steps {
         collapse_recurring: &|g, l| routine::collapse_recurring(g, l, &mut objects.borrow_mut(), &detections::harm),
         group_simultaneous_detections: &|g, l| groups::group_simultaneous_detections(g, l),
         mark_detection_groups: &|g, l| groups::mark_detection_groups(g, l),
@@ -159,8 +159,8 @@ const PATTERNS: &[(&str, Pattern)] = &[
     ("fleet_routine", |g, f, p| routine::fleet_routine(g, p, &f.phases, &mut f.objects)),
     ("routine_on_host", |g, f, p| routine::routine_on_host(g, p, &f.phases, &mut f.objects, &detections::harm)),
     ("logon_script", |g, f, p| scope::logon_script(g, p, &f.phases)),
-    ("egress_logons", |g, _, _| corr_b::remote::egress_logons(g)),
-    ("remote_access_tools", |g, f, p| corr_b::remote::remote_access_tools(g, Some(p), &f.phases_b)),
+    ("egress_logons", |g, _, _| corr_b::egress_logons(g)),
+    ("remote_access_tools", |g, f, p| corr_b::remote_access_tools(g, Some(p), &f.phases_b)),
 ];
 
 /// `weighting.apply_patterns`: every pattern rule over the graph

@@ -85,7 +85,7 @@ fn count(n: usize) -> Val {
 }
 
 /// One pool for all pieces: a core stays for the rest of the server. Made at the first piece.
-fn pool() {
+pub fn pool() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get());

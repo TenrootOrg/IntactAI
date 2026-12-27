@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _optional_deps  # noqa: E402,F401
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "modules", "backend"))
 from services import raw_results  # noqa: E402
-from services.fusion import correlate, external_logs, identities, keys, rules_detections, rules_process, schema, store  # noqa: E402
+from services.fusion import correlate, external_logs, identities, keys, rules_process, schema, store  # noqa: E402
 from services.fusion.mappers import cloud, external, memory  # noqa: E402
 from services.fusion.schema import Entity, EvidenceRef, Finding, FusionGraph, Relationship  # noqa: E402
 try:
@@ -335,8 +335,8 @@ class Mappers(unittest.TestCase):
                     json.dump(pick({"plugins": self.plugins(), "yara": pick([{"rule": "r", "pid": 4}], None)}, {}, None, [1]), f)
                 with mock.patch("builtins.open", lambda f, *a, **k: keep(real.get(f, f), *a, **k)), mock.patch("os.path.exists", lambda f: exists(real.get(f, f))):
                     want = outcome(P["_memory_contribution"], "r_none", det)
-                bad.append(first_difference(want, outcome(rs._memory_contribution, "r_none", det, [p, "/nowhere"], rules_detections._expand)))
-        self.assertIsNone(rs._memory_contribution("r_none", {"evidence_id": 3}, ["/nowhere"], rules_detections._expand))
+                bad.append(first_difference(want, outcome(rs._memory_contribution, "r_none", det, [p, "/nowhere"])))
+        self.assertIsNone(rs._memory_contribution("r_none", {"evidence_id": 3}, ["/nowhere"]))
         self.none_differ(bad, n)
 
     # ---- memory ------------------------------------------------------------------------------
@@ -369,7 +369,7 @@ class Mappers(unittest.TestCase):
                 payload["plugins"] = {"pslist": [{"PID": k, "ImageFileName": "a.exe"} for k in range(pick(249, 250, 251))], "psscan": [{"PID": 9999, "ImageFileName": "b.exe"}]}
             host = pick(None, None, "WS01.corp.local", "BOB-PC")
             bad.append(first_difference(outcome(P["map_memory"], copy.deepcopy(payload), run_id="r1", asset="asset:c.1", hostname=host),
-                                        outcome(rs._map_memory, payload, "r1", "asset:c.1", host, rules_detections._expand)))
+                                        outcome(rs._map_memory, payload, "r1", "asset:c.1", host)))
             n += 1
         self.none_differ(bad, n)
 
@@ -474,7 +474,7 @@ class Mappers(unittest.TestCase):
 
         swap = {P["map_external"]: both("map_external", ext, False),
                 P["map_cloud"]: both("map_cloud", lambda f, *, run_id, provider="cloud", account=None, context=None, alias=None: rs._map_cloud(f, run_id, provider, account, context, alias)[0]),
-                P["map_memory"]: both("map_memory", lambda p, *, run_id, asset, hostname=None: rs._map_memory(p, run_id, asset, hostname, rules_detections._expand)),
+                P["map_memory"]: both("map_memory", lambda p, *, run_id, asset, hostname=None: rs._map_memory(p, run_id, asset, hostname)),
                 P["compute_candidates"]: on_graph("compute_candidates"), P["resolve_identities"]: on_graph("resolve_identities")}
         suites = [importlib.import_module(s) for s in SUITES]
         done = []

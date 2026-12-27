@@ -4,7 +4,7 @@ use super::common::{self, fid_parts_set, Errors, FidParts};
 use super::{hosts, ident, marks, quiet, spread};
 use crate::model_py::Bridge;
 use crate::py::{from_py, row_from, row_to, rows_from, to_py};
-use crate::schema::{Dict, FusionGraph, Raises, Skips};
+use crate::schema::{Dict, Raises, Skips};
 use crate::value::{Row, Str, Val};
 use crate::weighting;
 use pyo3::exceptions::PyValueError;
@@ -50,6 +50,7 @@ fn contribution<'p>(py: Python<'p>, o: &Obj<'p>) -> PyResult<Contribution> {
 #[allow(clippy::too_many_arguments)]
 fn _assemble<'p>(py: Python<'p>, case_id: String, contributions: Obj<'p>, run_ids: Obj<'p>, o: Bound<'p, PyDict>, catalogue: Vec<String>)
     -> PyResult<(Obj<'p>, f64)> {
+    crate::piece::pool();
     let cat = weighting::load(py, catalogue)?;
     let arg = |k: &str| -> PyResult<Option<Obj<'p>>> { Ok(o.get_item(k)?.filter(|v| !v.is_none())) };
     let val = |k: &str| -> PyResult<Option<Val>> { arg(k)?.map(|v| from_py(&v)).transpose() };

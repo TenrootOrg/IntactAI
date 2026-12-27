@@ -127,6 +127,7 @@ mod binding {
         };
         let hooks = Hooks { expand: &crate::rules_find::shell::expand, content: &content, tick: &tick };
         let ask = Ask { module, run_id, hostnames: &names, collected_at: &collected, window: window.and_then(|(a, b)| Window::new(&a, &b)), hooks };
+        crate::piece::pool();
         let mut legacy = Legacy::default();
         let t = std::time::Instant::now();
         let got = py.detach(|| map_agentic(&ask, arts, &mut legacy)).map_err(PyValueError::new_err)?;

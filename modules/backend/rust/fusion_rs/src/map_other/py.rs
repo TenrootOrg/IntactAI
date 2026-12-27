@@ -41,6 +41,7 @@ fn _map_external<'p>(py: Python<'p>, collected: &Bound<'p, PyDict>, run_id: &str
 /// None: the file has no row on each line
 #[pyfunction]
 fn _map_external_file<'p>(py: Python<'p>, path: PathBuf, run_id: &str, data_type: &str, label: &str) -> PyResult<Option<Lists<'p>>> {
+    crate::piece::pool();
     py.detach(|| external::map_external_file(&path, run_id, data_type, label)).transpose().map(|c| given(py, c)).transpose()
 }
 /// (entities, links, seconds) of `map_external_file` without a Python object
