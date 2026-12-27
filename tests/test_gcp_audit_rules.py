@@ -433,6 +433,13 @@ class Reading(unittest.TestCase):
             ev = X.sigma_event(X._flat(gke("get", path)))
             self.assertEqual((ev["objectRef.resource"], ev.get("objectRef.namespace"), ev.get("objectRef.name")), want, path)
 
+    def test_the_time_is_the_clusters_own(self):
+        """A log shipper that starts late stamps old requests with its own time."""
+        row = {"@timestamp": "2026-12-20T12:40:00Z", "k8s": {"audit": as_audit(gke("get", "core/v1/namespaces/a/pods/p"))}}
+        row["k8s"]["audit"] |= {"requestReceivedTimestamp": "2026-12-20T12:00:05.000001Z", "stageTimestamp": "2026-12-20T12:00:05.010001Z"}
+        out, _ = X._read_piece("c", "r", "\n".join(json.dumps(row) for _ in range(3)), lambda *a, **k: None, use_model=False)
+        self.assertEqual({r["n"]["ts"][:19] for r in out if r["n"].get("ts")}, {"2026-12-20T12:00:05"})
+
     def test_the_row_stays_as_it_is(self):
         flat = X._flat(gke("create", PODS, pod(PRIV)))
         before = dict(flat)

@@ -55,6 +55,8 @@ class SignIns(unittest.TestCase):
                  "user": {"username": "system:serviceaccount:shop:web"}, "objectRef": {"resource": "secrets"}, "responseStatus": {"code": 403 if i < 30 else 200, "reason": "Forbidden"},
                  "requestReceivedTimestamp": f"2026-10-20T10:00:{i:02d}Z", "annotations": {"authorization.k8s.io/decision": "forbid"}} for i in range(40)]
         self.assertEqual([], [f for f in found(jl(rows)) if "Brute" in f[0]])
+        rows = [{"_index": "a", "_id": str(i), "_source": {"k8s": {"audit": r}}} for i, r in enumerate(rows)]
+        self.assertEqual([], [f for f in found(jl(rows)) if "Brute" in f[0]])
 
     def test_a_guessing_address_that_gets_in_with_another_account(self):
         def e(m, user, code, ip="203.0.113.9"):

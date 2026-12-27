@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 /// The fields, in the order they take their column (`_ORDER`), with the names that mean each (`_NAMES`).
 /// Earlier in a list = a better name for that field.
 pub const FIELDS: [(&str, &str); 18] = [
-    ("ts", "@timestamp timestamp ts eventtime timegenerated _time time createdtime createddatetime creationtime \
+    ("ts", "requestreceivedtimestamp @timestamp timestamp ts eventtime timegenerated _time time createdtime createddatetime creationtime \
         alertcreationtime createdtimestamp createdat createtime detectiontimestamp detecttime detectiontime \
         alerttime activitydatetime published recordedat eventtimestamp metadataeventtimestamp messagetime \
         edgestarttimestamp eventgeneratedtime alarmdate receivetime received messagetime systemtime \
@@ -29,7 +29,7 @@ pub const FIELDS: [(&str, &str); 18] = [
         useremailaddress principalemail threattargetusername originlogin csusername srcusername srcuser \
         initiatedbyusername accountupn initiatingprocessaccountname targetuseruserid userid login loginname \
         principal principalname email recipientaddress recipient actor source authorname"),
-    ("host", "endpointhostname hostname host computername computerdnsname devicename dvchostname agentcomputername agentname \
+    ("host", "endpointhostname computername hostname host computerdnsname devicename dvchostname agentcomputername agentname \
         agenthostname devicehostname computerhostname threattargethostname impactedhost machinename \
         endpointname agentdetectioninfoname metahostname computer endpoint workstation dvchost sourcehost srchostname clienthostname \
         hostidentifier compromisedentity location source"),

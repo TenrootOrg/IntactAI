@@ -314,3 +314,123 @@ correlation:
 falsepositives:
 - A monitoring script that tests many services
 level: high
+---
+title: Ransom Note in Many Folders (counted event)
+name: intact_ransom_note
+id: 4db565e0-0ebb-44a8-8e7f-8ed02a4a9a77
+status: experimental
+description: 'Counted by: Ransom Note in Many Folders'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/ransomware_notes_bulk_creation.yml
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  category: file_event
+detection:
+  note:
+    TargetFilename|re: (?i)[\\/][^\\/]*(read.?me|recover|restore|decrypt|unlock|ransom|how.?to|your.?files)[^\\/]*\.(txt|html?|hta)$
+  plain:
+    TargetFilename|re: (?i)[\\/](readme|how-?to)([._-]?[a-z]{2}|[._-]?[\d.]+)?\.(txt|html?)$|[\\/](node_modules|site-packages|docs?|share)[\\/]
+  condition: note and not plain
+falsepositives:
+- The manual of a program
+level: low
+---
+title: Ransom Note in Many Folders
+id: f08250c4-1db3-47af-9b7b-2e0b950da6fc
+status: experimental
+description: One program wrote a file with a name like a ransom note (README, restore, decrypt) to 15 or more places within a minute. Ransomware does this after it encrypts a folder. A note with the plain name README.txt does not count, because installers write such files.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/ransomware_notes_bulk_creation.yml
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1486
+correlation:
+  type: value_count
+  rules:
+  - intact_ransom_note
+  group-by:
+  - Image
+  timespan: 1m
+  condition:
+    gte: 15
+    field: TargetFilename
+falsepositives:
+- The installation of a program with many manuals
+level: critical
+---
+title: Golden Ticket Made on a Command Line
+id: 0d424215-d8c1-4800-a38f-8f8b3a0911db
+status: experimental
+description: A command made a Kerberos ticket with the key of the domain (kerberos::golden). With it, somebody can act as each account of the domain until the krbtgt password changes two times.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/builtin/win_alert_mimikatz_keywords.yml
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1558.001
+logsource:
+  product: windows
+detection:
+  keywords:
+  - kerberos::golden
+  condition: keywords
+falsepositives:
+- A test of the domain's security
+level: critical
+---
+title: PowerShell Runs Code From a Hidden Stream of a File
+id: baeed475-ce6a-4083-9090-1ccab4820b2e
+status: experimental
+description: PowerShell read a hidden stream of a file (-Stream) and ran the content as code. The file looks normal, because its size and its text do not show the stream.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_powershell_run_script_from_ads.yml
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.execution
+- attack.t1564.004
+- attack.t1059.001
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  command:
+    CommandLine|re: (?i)\b(get-content|gc|cat|type)\b.*\s-stream\b.*(\biex\b|invoke-expression)|(\biex\b|invoke-expression).*\b(get-content|gc|cat|type)\b.*\s-stream\b
+  condition: command
+falsepositives:
+- Not known
+level: high
+---
+title: File Written Directly Into the Recycle Bin Folder
+id: f0bc6647-7f22-4fef-b0bf-370004346a7c
+status: experimental
+description: A program wrote a file into the folder of the Recycle Bin and not into the part of a user. Windows never does this. Attackers use the folder to hide files that they collect.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/suspicious_writes_to_windows_recycle_bin.yml
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.defense-evasion
+- attack.t1074.001
+- attack.t1564
+logsource:
+  product: windows
+  category: file_event
+detection:
+  path:
+    TargetFilename|re: (?i)\\\$recycle\.bin\\[^\\]+\.[^\\]+$
+  windows:
+    TargetFilename|endswith: \desktop.ini
+  condition: path and not windows
+falsepositives:
+- A cleanup program
+level: medium

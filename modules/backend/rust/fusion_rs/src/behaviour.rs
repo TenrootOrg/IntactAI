@@ -157,7 +157,8 @@ lazy_re!(pub(crate) TEXT_AUTH, r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9.
 lazy_re!(TEXT_AAA, r"user\s*=\s*([A-Za-z0-9._@\\$-]{1,64})\s*:\s*user IP\s*=\s*((?:\d{1,3}\.){3}\d{1,3})", I);
 lazy_re!(TEXT_VPN, r"\buser:?\s+[<'\[]?(?!agent\b|authentication\b|name\b|login\b|is\b)([A-Za-z0-9._@\\$-]{1,64})[>'\]]?.{0,200}?(?:\bclient_ip|\bIP|\bfrom:|\[Source:)\s+<?((?:\d{1,3}\.){3}\d{1,3})", I);
 lazy_re!(TEXT_ADMIN, r#"(?:\bfrom\s+|\bPeer IP=)((?:\d{1,3}\.){3}\d{1,3})(?:/\d+)? .{1,100}? for user ?["\[]([^"\]]{1,64})["\]]"#, I);
-const KUBE_KEYS: [&str; 4] = ["apiVersion", "k8s.audit.apiVersion", "kubernetes.audit.apiVersion", "protoPayload.serviceName"];
+const KUBE_KEYS: [&str; 6] = ["apiVersion", "k8s.audit.apiVersion", "kubernetes.audit.apiVersion", "protoPayload.serviceName",
+    "_source.k8s.audit.apiVersion", "_source.kubernetes.audit.apiVersion"];
 const LINE_KEYS: [&str; 6] = ["text", "_line", "_raw", "SyslogMessage", "event.original", "description"];
 lazy_re!(pub(crate) TEXT_PAM, r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._@\\$-]{1,64}))?", I);
 lazy_re!(ABOUT_AUTH, r"(?i)(?<![a-z])(sign|log|failed)[ _-]?(in|on)s?(?![a-z])|authentications?(?![a-z])");

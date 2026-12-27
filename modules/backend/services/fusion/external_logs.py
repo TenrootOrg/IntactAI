@@ -56,14 +56,14 @@ _JOINS = {"host", "user", "src_ip", "dst_ip", "hash", "domain", "process", "url"
 # a name may stand for more than one field, and the column's VALUES then decide
 # ("source" is a host in Graylog, an account in Sophos).
 _NAMES = {
-    "ts": "@timestamp timestamp ts eventtime timegenerated _time time createdtime createddatetime "
+    "ts": "requestreceivedtimestamp @timestamp timestamp ts eventtime timegenerated _time time createdtime createddatetime "
           "creationtime alertcreationtime createdtimestamp createdat createtime detectiontimestamp "
           "detecttime detectiontime alerttime activitydatetime published recordedat eventtimestamp "
           "metadataeventtimestamp messagetime edgestarttimestamp eventgeneratedtime alarmdate "
           "receivetime received messagetime systemtime timecreated utctime datetime date "
           "eventcreated receipttime rt devicereceipttime devicetimestamp start starttime firstseen logtime "
           "generatedtime occurred occured idtime timelocal timeiso8601 msg",
-    "host": "endpointhostname hostname host computername computerdnsname devicename dvchostname agentcomputername "
+    "host": "endpointhostname computername hostname host computerdnsname devicename dvchostname agentcomputername "
             "agentname agenthostname devicehostname computerhostname threattargethostname impactedhost "
             "machinename endpointname agentdetectioninfoname metahostname computer endpoint workstation dvchost sourcehost "
             "srchostname clienthostname hostidentifier compromisedentity location source",

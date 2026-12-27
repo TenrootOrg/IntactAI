@@ -466,7 +466,7 @@ class Sigma(unittest.TestCase):
     def same_groups(self, items, correlations, handle):
         rows = [(t, r.row if isinstance(r, PY["Event"]) else r) for t, r in items]
         want = [{**h, "rule": next(i for i, c in enumerate(correlations) if c is h["rule"])} for h in PY["correlate"](rows, correlations)]
-        self.assertEqual(handle.correlate(rows), [{**h, "group": {str(k): v for k, v in h["group"].items()}} for h in want])
+        self.assertEqual(handle.correlate(rows), [{k: v for k, v in {**h, "group": {str(k): v for k, v in h["group"].items()}}.items() if k != "key"} for h in want])
 
     def test_passes(self):
         loaded()

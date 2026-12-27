@@ -56,6 +56,35 @@ class Winlogbeat(unittest.TestCase):
                          {"NewProcessName": "C:\\Windows\\System32\\whoami.exe", "CommandLine": "whoami"}))
         self.assertIn(("windows", "process_creation", "security"), S.profiles(S.Event(X.sigma_event(sec))))
 
+    def test_version_6_from_a_collector(self):
+        """Its names are log_name and event_id. Of a log collector's events, only process starts met a
+        rule, and all were findings of the collector and not of the machine that wrote them."""
+        doc = {"@timestamp": "2026-10-20T10:05:00Z", "log_name": "Microsoft-Windows-Sysmon/Operational", "event_id": 11, "source_name": "Microsoft-Windows-Sysmon",
+               "computer_name": "srv7.corp.local", "host": {"name": "collector"}, "beat": {"hostname": "collector", "name": "collector"},
+               "event_data": {"Image": "C:\\a.exe", "TargetFilename": "C:\\Windows\\System32\\Magnify.exe"}}
+        out, summary = X._read_piece("c", "r", "\n".join(json.dumps(doc) for _ in range(3)), lambda *a, **k: None, use_model=False)
+        self.assertEqual({r["n"]["host"] for r in out}, {"srv7.corp.local"})
+        self.assertIn(("windows", "file_event", "sysmon"), S.profiles(S.Event(X.sigma_event(out[0]["raw"]))))
+
+    def test_guessed_kerberos_passwords(self):
+        """A spray of three accounts, as version 6 and version 8 write it."""
+        def old(i):
+            return {"@timestamp": f"2026-10-20T10:05:{i:02d}Z", "log_name": "Security", "event_id": 4771, "source_name": "Microsoft-Windows-Security-Auditing",
+                    "computer_name": "dc1.corp.local", "beat": {"hostname": "collector"}, "message": "Kerberos pre-authentication failed.",
+                    "event_data": {"TargetUserName": "abc"[i % 3] + "lice", "IpAddress": "::ffff:10.0.0.9", "Status": "0x18"}}
+
+        def new(i):
+            o = old(i)
+            return winlog("Security", 4771, "Microsoft-Windows-Security-Auditing", o["event_data"], message=o["message"]) | {"@timestamp": o["@timestamp"]}
+        for make in (old, new):
+            out, _ = X._read_piece("c", "r", "\n".join(json.dumps(make(i)) for i in range(42)), lambda *a, **k: None, use_model=False)
+            self.assertTrue([r for r in out if "brute" in str(r["n"].get("rule")).lower() or "spray" in str(r["n"].get("rule")).lower()], make.__name__)
+
+    def test_version_8_from_a_collector(self):
+        doc = winlog("Security", 4688, "Microsoft-Windows-Security-Auditing", {"CommandLine": "whoami"}, host={"name": "collector"}, agent={"hostname": "collector", "name": "collector"})
+        out, _ = X._read_piece("c", "r", "\n".join(json.dumps(doc) for _ in range(3)), lambda *a, **k: None, use_model=False)
+        self.assertEqual({r["n"]["host"] for r in out}, {"ws01.corp.local"})
+
     def test_the_dns_server_channel_as_windows_spells_it(self):
         dns = row(winlog("Microsoft-Windows-DNSServer/Analytical", 256, "Microsoft-Windows-DNSServer", {"QNAME": "x."}))
         self.assertIn(("windows", None, "dns-server-analytic"), S.profiles(S.Event(X.sigma_event(dns))))

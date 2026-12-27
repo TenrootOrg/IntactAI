@@ -108,6 +108,10 @@ def cmd(image, line, at=0, **more):
             "Computer": "h1", "User": "svc", "Image": image, "CommandLine": line, **more}
 
 
+def note(path, at=0):
+    return {"Channel": "Microsoft-Windows-Sysmon/Operational", "EventID": 11, "UtcTime": f"2026-12-20 10:00:{at:02d}", "Computer": "h1", "User": "svc", "Image": "C:\\Data\\a.exe", "TargetFilename": path}
+
+
 def read(rows):
     """The rows of an upload, with what the rules and the behaviours said"""
     text = "\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows)
@@ -182,6 +186,10 @@ RULES.update({
     "Kubernetes Secret Values Printed With kubectl": ([cmd("/usr/local/bin/kubectl", "kubectl -n shop get secret db -o jsonpath={.data}")], [cmd("/usr/local/bin/kubectl", "kubectl -n shop get secrets"), cmd("/usr/local/bin/kubectl", "kubectl -n shop get pods -o yaml")]),
     "Password Hashes of the Database Read by Command": ([cmd("/usr/bin/psql", 'psql -U postgres -c "select rolname, rolpassword from pg_authid"')], [cmd("/usr/bin/psql", 'psql -c "select rolname from pg_roles"')]),
     "Remote Computers Trusted for WinRM by Command": ([cmd(S32 + "cmd.exe", 'cmd.exe /c "winrm.cmd" set winrm/config/client @{TrustedHosts="10.0.0.1"}')], [cmd(S32 + "cmd.exe", "winrm.cmd get winrm/config/client")]),
+    "Golden Ticket Made on a Command Line": ([cmd("C:\\Temp\\a.exe", 'a.exe "kerberos::golden /domain:corp.example /user:x"')], [cmd(S32 + "klist.exe", "klist tickets")]),
+    "PowerShell Runs Code From a Hidden Stream of a File": ([cmd(S32 + "WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe Get-Content '.\\\\news.html' -Stream x | IEX")], [cmd(S32 + "WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe Get-Content a.exe -Stream Zone.Identifier")]),
+    "File Written Directly Into the Recycle Bin Folder": ([note("C:\\$Recycle.Bin\\old.7z")], [note("C:\\$Recycle.Bin\\S-1-5-21-1-2-3-1001\\$R1.7z"), note("C:\\$Recycle.Bin\\desktop.ini")]),
+    "Ransom Note in Many Folders": (many(20, lambda i: note(f"C:\\Data\\{i}\\x7Kq.README.txt", i)), many(20, lambda i: note(f"C:\\Data\\{i}\\readme.txt", i)) + many(5, lambda i: note(f"C:\\Data\\{i}\\how to restore.txt", i))),
     "Netcat Tests Many Addresses or Ports": (many(25, lambda i: cmd("/usr/bin/nc.openbsd", f"nc -z -w1 10.0.0.{i} 22", at=i)), many(60, lambda i: cmd("/usr/bin/nc.openbsd", "nc -z -w1 10.0.0.1 5432", at=i))),
 })
 

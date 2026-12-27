@@ -85,7 +85,8 @@ _TEXT_PAM = re.compile(r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._
 # Where a row keeps the line of the device: free text, PAN-OS, a search result of Splunk, Sentinel, Elastic
 _LINE_KEYS = ("text", "_line", "_raw", "SyslogMessage", "event.original", "description")
 _IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
-_KUBE_KEYS = ("apiVersion", "k8s.audit.apiVersion", "kubernetes.audit.apiVersion", "protoPayload.serviceName")
+_KUBE_KEYS = ("apiVersion", "k8s.audit.apiVersion", "kubernetes.audit.apiVersion", "protoPayload.serviceName",
+              "_source.k8s.audit.apiVersion", "_source.kubernetes.audit.apiVersion")      # as Elasticsearch exports them
 _OUTCOME_KEYS = ("outcome", "result", "status", "resulttype", "errorcode", "action", "disposition",
                  "reason", "eventid", "eventtype", "type", "message", "displaymessage")
 

@@ -189,6 +189,9 @@ def _one(r) -> dict:
     if not more and r.get("ProviderName") and r.get("Id") not in (None, "") and "Message" in r:       # Get-WinEvent
         more = {"EventID": r["Id"], "Provider_Name": r["ProviderName"], "Channel": r.get("LogName"), "Computer": r.get("MachineName"),
                 "Message": r["Message"]}
+    if not more and r.get("log_name") and r.get("event_id") not in (None, "") and r.get("source_name"):  # Winlogbeat up to version 6
+        more = {"EventID": r["event_id"], "Provider_Name": r["source_name"], "Channel": r["log_name"], "Computer": r.get("computer_name"),
+                **{k[11:]: v for k, v in r.items() if k.startswith("event_data.")}}
     if not more and "InstanceId" in r and r.get("Source") and "Message" in r:                          # Get-EventLog
         more = {"EventID": r.get("EventID"), "Provider_Name": r["Source"], "Message": r["Message"]}
     if not more and r.get("action_evtlog_event_id") not in (None, ""):                                # Cortex XDR
@@ -224,7 +227,7 @@ def _double(v):
     return v.replace("\\\\", "\\").replace('\\"', '"') if isinstance(v, str) and "\\" in v else v
 
 
-_ASKED = {"_extra1", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "data.win.system.eventID", "action_evtlog_event_id",
+_ASKED = {"_extra1", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "log_name", "data.win.system.eventID", "action_evtlog_event_id",
           "winEventId"}      # what _one reads, and Wazuh
 
 
