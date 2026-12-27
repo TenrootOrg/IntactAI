@@ -2881,6 +2881,7 @@ class _Machines:
 
 
 _inside: dict = {}                                          # run -> {name: a file of its archive}, while it is read
+_percent: dict = {}                                         # run -> how much of the upload is read, while it is read
 INSIDE_KEPT = 1000                                          # files listed per archive; the run has the count
 
 
@@ -2893,9 +2894,10 @@ def inside(run_id, details) -> dict:
 
 
 def inside_now(run_id) -> dict:
-    """While an archive is read: how many of its files are finished."""
-    files = list(_inside.get(run_id, {}).values())
-    return {"inside_total": len(files), "inside_read": sum(f["state"] in ("read", "not read") for f in files)} if files else {}
+    """While a file is read: how much of it, and how many files of an archive are finished."""
+    files, percent = list(_inside.get(run_id, {}).values()), _percent.get(run_id)
+    return {**({"inside_total": len(files), "inside_read": sum(f["state"] in ("read", "not read") for f in files)} if files else {}),
+            **({"percent": percent} if percent is not None else {})}
 
 
 def _listed(files) -> list:
@@ -2905,14 +2907,14 @@ def _listed(files) -> list:
 
 
 def _expected(path) -> dict:
-    """The files a zip lists, before they are read. A tar has no list: its files show as they come."""
+    """The files a zip lists, before they are read, and the packed size of each: the measure of the progress,
+    as a .gz in the zip does not say how much text it holds. A tar has no list: its files show as they come."""
     import zipfile
     try:
         with zipfile.ZipFile(path) as z:
-            names = [i.filename.replace("\\", "/") for i in z.infolist() if not i.is_dir() and i.file_size]
+            return {i.filename.replace("\\", "/"): i.compress_size for i in z.infolist() if not i.is_dir() and i.file_size}
     except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError):
         return {}
-    return {n: {"file": n, "state": "waiting"} for n in names}
 
 
 def _batches(case_id, run_id, path, name, work, log, window=None):
@@ -2931,6 +2933,17 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
     machines, inside, not_read, kinds = _Machines(), 0, [], {}
     first, files = True, {}
     _inside[run_id] = files
+    packed, seen, entry = {}, 0, None                      # sizes in the zip; those of the finished files; the file of the zip now read
+
+    def progress(share):
+        """The percent of the whole upload, with `share` of this file read; "" when the size is not known."""
+        if not (alone or packed):
+            return ""
+        whole = sum(packed.values()) if packed else 1
+        now = (packed.get(entry, 0) if entry == part.name else 0) if packed else 1    # a file of an archive in the zip: no share
+        _percent[run_id] = min(99, int(100 * (seen + now * min(share, 1)) / (whole or 1)))   # 100 is "completed"
+        return f" · {_percent[run_id]}% completed"
+
     for part in fr.parts(path, name or "file", work, helper=helper, stopped=lambda: is_cancelled(run_id),
                          room=lambda n: _room(run_id, n)):
         alone = part.depth == 0
@@ -2939,11 +2952,18 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
         file = {"file": part.name, "type": part.kind, "state": "reading"}
         if not alone:
             if not files:
-                files.update(_expected(path))
+                packed = _expected(path)
+                files.update({n: {"file": n, "state": "waiting"} for n in packed})
+            up = part.name
+            while up and up not in packed:                 # a file of an archive in the zip: that archive
+                up = up.rpartition("/")[0]
+            if up and up != entry:
+                seen, entry = seen + packed.get(entry, 0), up
             up = part.name
             while up := up.rpartition("/")[0]:             # an archive in the archive: its own files take its place
                 files.pop(up, None)
             files[part.name] = file
+            progress(0)
         root = fr.root_of(part.name)
         if part.kind == "Windows registry file" and not machines.name(root):
             machines.registry[root] = fr.computer_name(part.path, part.name)
@@ -3016,7 +3036,8 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
                         file.update(rows=rows, alerts=alerts)
                         yield out, s
                         if of > 1:
-                            log(f"{part.name.rpartition('/')[2]}: part {no:,} of about {max(no, of):,}, {rows:,} row(s), {alerts:,} alert(s)", "info")
+                            log(f"{part.name.rpartition('/')[2]}: part {no:,} of about {max(no, of):,}, {rows:,} row(s), {alerts:,} alert(s)"
+                                + progress(no / of), "info")
             if part.sets is not None and alone and not rows and not outside:
                 raise fr.Damaged("no records were found in it")
         except Exception as e:                             # noqa: BLE001 -- one file, not the whole archive
@@ -3047,7 +3068,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
         if not alone or why:
             log(f"{part.name}: {part.kind}, {rows:,} row(s)" + (f", {alerts:,} alert(s)" if alerts else "")
                 + (f", {outside:,} outside the time window" if outside else "")
-                + (f" — {why}" if why else ""), "warning" if why else "info")
+                + (f" — {why}" if why else "") + ("" if alone else progress(1)), "warning" if why else "info")
         first = False
     if first:
         raise ValueError("there are no files in it")
@@ -3395,6 +3416,7 @@ def start(case_id, item, data_type, replaces=None) -> str:
         finally:
             storage_check.reading(rid)
             _inside.pop(rid, None)
+            _percent.pop(rid, None)
             unregister_cancel(rid)
     threading.Thread(target=work, daemon=True, name=f"extlog-{rid}").start()
     return rid

@@ -1614,8 +1614,8 @@ function _evThumb(x){
 function _evLog(x){
   if(!x.data_type) return '';
   const L=x.log||{}, dt=L.data_type||x.data_type, t=dt==='auto'?'type detection in progress…':(EV_LOGTYPES.find(([k])=>k===dt)||[,'Logs'])[1];
-  const busy=L.status==='running'||L.status==='pending', notes=dt===EV_NOTES, velo=dt===EV_VELO;
-  const st=busy?`<span style="color:var(--muted)">${notes?'Intact condenses the notes…':velo?'import into Velociraptor in progress…':L.inside_total?`Intact reads file ${Math.min(L.inside_read+1,L.inside_total).toLocaleString()} of ${(+L.inside_total).toLocaleString()}…`:'Intact reads the file…'}</span>`
+  const busy=L.status==='running'||L.status==='pending', notes=dt===EV_NOTES, velo=dt===EV_VELO, pct=L.percent==null?'':` · ${+L.percent}% completed`;
+  const st=busy?`<span style="color:var(--muted)">${notes?'Intact condenses the notes…':velo?'import into Velociraptor in progress…':L.inside_total?`Intact reads file ${Math.min(L.inside_read+1,L.inside_total).toLocaleString()} of ${(+L.inside_total).toLocaleString()}${pct}…`:`Intact reads the file${pct}…`}</span>`
     :L.status==='failed'?`<span style="color:var(--crit)">${velo?'import failed':'Intact could not read the file'}: ${esc(L.error||'')}</span>`
     :L.status==='completed'&&velo?`${(+L.rows||0).toLocaleString()} row(s) from ${(+L.artifact_count||0).toLocaleString()} artifact(s) · imported into Velociraptor and fused`
     :L.status==='completed'&&notes?`${L.facts?`<b>${(+L.facts).toLocaleString()} fact(s)</b> from `:''}${(+L.lines||0).toLocaleString()} line(s)${L.facts?` · <span class="elink" onclick="dtFacts('${esc(x.id)}')">${window._dtOpen===x.id?'hide':'show'} facts</span>`:" · no model configured: kept as searchable text"}`
