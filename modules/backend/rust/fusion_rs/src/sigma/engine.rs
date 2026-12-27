@@ -152,6 +152,12 @@ impl Engine {
     }
 }
 
+/// Refused or not found (4xx), sent to another address for good, or never given to the server behind a gateway
+pub fn not_served(status: &str) -> bool {
+    matches!(status.as_bytes(), [b'4', a, b] if a.is_ascii_digit() && b.is_ascii_digit()) || matches!(status.as_bytes(), [b'5', b'2' | b'3', c] if c.is_ascii_digit())
+        || matches!(status, "301" | "308" | "502" | "503" | "504")
+}
+
 /// The highest level that is only context on this row, 0 for none. What is medium when a person does it is
 /// context when the platform's own controllers do (gcp_audit.rs); high stays. One request that a web
 /// application firewall judged is context at any level: the count rules of config/sigma-network say when it matters.
@@ -166,7 +172,7 @@ pub fn lowered(ev: &Event, p: Profiles) -> i32 {
         return 2;
     }
     let status = ev.get(n!("sc-status")).map_or(String::new(), |v| v.to_text().into_owned());
-    let refused = matches!(strip(&status).as_bytes(), [b'4', a, b] if a.is_ascii_digit() && b.is_ascii_digit());
+    let refused = not_served(strip(&status));
     let is = |c: &str| p.triples().iter().any(|t| *t == (None, Some(c), None));
     let public = || ev.get(n!("c-ip")).and_then(|v| public_ip(&v.to_text())) == Some(true);
     let works = ev.row.has("intact.web") && !ev.row.has("intact.refused");

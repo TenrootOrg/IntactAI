@@ -2820,6 +2820,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
         if contributions_override is None:
             contributions = _contributions()               # the first one can be used up
         g = correlate.assemble(case_id, contributions, members, **_how)
+    correlate.say_who(g)
     try:
         d = _carry_decisions(g, d, save_to=case_id if _record else None, log=_plog)
     except Exception as _e:                                   # noqa: BLE001 -- the graph is built; keep it

@@ -120,18 +120,33 @@ fn agents(vs: &[Seen]) -> BTreeSet<String> {
 struct Answers<'v> {
     of_size: FxHashMap<(&'v str, &'v str, bool), BTreeSet<&'v str>>,
     of_site: FxHashMap<&'v str, BTreeSet<&'v str>>,
+    /// The secret files a site gave (true) and those it did not find
+    secret: FxHashMap<(&'v str, bool), BTreeSet<&'v str>>,
 }
 
 impl<'v> Answers<'v> {
     fn new<'a: 'v>(visits: impl Iterator<Item = &'v Visit<'a>>) -> Self {
-        let mut a = Answers { of_size: FxHashMap::default(), of_site: FxHashMap::default() };
+        let mut a = Answers { of_size: FxHashMap::default(), of_site: FxHashMap::default(), secret: FxHashMap::default() };
         let add = |seen: &mut BTreeSet<&'v str>, path: &'v str| {
             if seen.len() < 4 || path == "/" {             // enough to see two others
                 seen.insert(path);
             }
         };
-        for v in visits.filter(|v| v.ok() && !v.size.is_empty()) {
+        for v in visits {
+            let gone = matches!(&*v.status, "404" | "410");
+            if !v.ok() && !gone || !v.ok() && !SECRET.is_match(&v.path) {
+                continue;
+            }
             let secret = SECRET.is_match(&v.path);         // .env and its copies have one size too: they prove no start page
+            if secret {
+                let seen = a.secret.entry((&v.site, !gone)).or_default();
+                if seen.len() < 4 {
+                    seen.insert(&v.path);
+                }
+            }
+            if gone || v.size.is_empty() {
+                continue;
+            }
             add(a.of_size.entry((&v.site, &v.size, secret)).or_default(), &v.path);
             if !secret {
                 add(a.of_site.entry(&v.site).or_default(), &v.path);
@@ -149,7 +164,11 @@ impl<'v> Answers<'v> {
     }
     /// Is it known that the answer is no start page?
     fn differs(&self, v: &Visit) -> bool {
-        !v.size.is_empty() && !self.start_page(v) && self.of_site.get(&*v.site).is_some_and(|s| s.iter().any(|p| **p != v.path)) && self.same(v, true).0 < 2
+        if v.size.is_empty() {
+            let n = |given| self.secret.get(&(&*v.site, given)).map_or(0, BTreeSet::len);
+            return n(true) <= 2 && n(false) >= 2;
+        }
+        !self.start_page(v) && self.of_site.get(&*v.site).is_some_and(|s| s.iter().any(|p| **p != v.path)) && self.same(v, true).0 < 2
     }
 }
 
@@ -160,7 +179,9 @@ fn secrets(p: &P, vs: &[Seen], src: Option<&Val>, answers: &Answers, out: &mut V
     for part in vs.chunk_by(|a, b| b.0 - a.0 <= quiet) {
         let sure: Vec<Seen> = part.iter().filter(|v| answers.differs(v.1)).copied().collect();
         let low = sure.is_empty() || src.is_some_and(|s| classify(&s.to_text()) != Some(Kind::Ip) || agents(&sure[..1]).iter().any(|a| ROBOT.is_match(a)));
-        let (win, how) = if sure.is_empty() { (part, " (it is not known if this is only the start page): ") } else { (&*sure, ", of another size than the other pages: ") };
+        let (win, how) = if sure.is_empty() { (part, " (it is not known if this is only the start page): ") } else {
+            (&*sure, if sure[0].1.size.is_empty() { ", and \"not found\" for others: " } else { ", of another size than the other pages: " })
+        };
         let who = src.map_or_else(|| "Clients behind a shared address".into(), |s| s.to_text().into_owned());
         out.push(row("web-secret-given", "Web server gave a file with secrets", if low { "low".into() } else { p.val("severity") }, &members(win),
             vec![("src_ip", src.cloned().unwrap_or(Val::Null)), ("domain", (&*win[0].1.site).into()), ("url", (&*win[0].1.page).into())],

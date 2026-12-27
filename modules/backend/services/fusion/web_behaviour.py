@@ -116,6 +116,10 @@ class _Answers:
     def __init__(self, visits):
         self.paths: dict = {}
         for v in visits:
+            if (v.ok or v.status in ("404", "410")) and _SECRET.search(v.path):
+                seen = self.paths.setdefault((v.site, "given" if v.ok else "gone"), set())
+                if len(seen) < 4:
+                    seen.add(v.path)
             if v.ok and v.size:
                 secret = bool(_SECRET.search(v.path))      # .env and its copies have one size too: they prove no start page
                 for key in ((v.site, v.size, secret), (v.site, secret)):
@@ -131,9 +135,12 @@ class _Answers:
         return v.size == "0" or bool(v.size) and ("/" in same or len(same) >= 2)
 
     def differs(self, v) -> bool:
-        """Is it known that the answer is no start page? Not without a size, nor without another page to compare,
-        nor when three secret files have one size."""
-        return bool(v.size) and not self.start_page(v) and bool(self._others(v, False)) and len(self._others(v, v.size, True)) < 2
+        """Is it known that the answer is no start page? Without a size: the site gave one or two such files and
+        said "not found" for two others or more. With it: not without another page to compare, nor when three secret
+        files have one size."""
+        if not v.size:
+            return len(self.paths.get((v.site, "given"), ())) <= 2 <= len(self.paths.get((v.site, "gone"), ()))
+        return not self.start_page(v) and bool(self._others(v, False)) and len(self._others(v, v.size, True)) < 2
 
 
 def _least(need, vs):
@@ -163,7 +170,7 @@ def run(rows, ps, off) -> list:
                 win = sure or part
                 add("web-secret-given", "Web server gave a file with secrets", "low" if low else p["severity"], win, {"src_ip": src, "domain": site or win[0].site, "url": win[0].page},
                     f"{src or 'Clients behind a shared address'} asked for a file with passwords, keys or source code and got an answer with success"
-                    + (", of another size than the other pages: " if sure else " (it is not known if this is only the start page): ") + ", ".join(sorted({x.page for x in win})[:5]))
+                    + ((", of another size than the other pages: " if sure[0].size else ', and "not found" for others: ') if sure else " (it is not known if this is only the start page): ") + ", ".join(sorted({x.page for x in win})[:5]))
                 part = []
             if v is not None:
                 part.append(v)

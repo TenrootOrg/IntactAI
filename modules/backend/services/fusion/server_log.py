@@ -73,6 +73,8 @@ _SIGN_IN = {"LOGIN": True, "LOGIN_ERROR": False, "CLIENT_LOGIN": True, "CLIENT_L
 # -- Falco's alert: "10:05:00.123456789: Critical <what> (user=root ...)", or JSON -------
 _FALCO = re.compile(r"\b\d\d:\d\d:\d\d\.\d{9}: (Emergency|Alert|Critical|Error|Warning|Notice|Informational|Debug) (.+)")
 _FALCO_LEVEL = {"emergency": "high", "alert": "high", "critical": "high", "error": "medium", "warning": "medium"}
+# Refused or not found, sent to another address for good, or never given to the server behind a gateway
+NOT_SERVED = re.compile(r"4[0-9][0-9]|30[18]|50[234]|5[23][0-9]")
 _NO_ANSWER_NEEDED = re.compile(r"\$\{|\(\)\s*\{")          # Log4Shell, Shellshock: they work when the server reads or logs them
 
 # -- a command ------------------------------------------------------------------------
@@ -156,7 +158,7 @@ def _web(method, target, query, status, agent, client, referer, row, forwarded=N
         who = _visitor(forwarded)
         if who:
             out["c-ip"] = out["intact.forwarded"] = who
-    if status[0] == "4" and not _NO_ANSWER_NEEDED.search(unquote(said)):
+    if NOT_SERVED.fullmatch(status) and not _NO_ANSWER_NEEDED.search(unquote(said)):
         out["intact.refused"] = "true"
     return out
 

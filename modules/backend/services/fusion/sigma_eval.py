@@ -25,7 +25,7 @@ import ipaddress
 import os
 import re
 
-from . import keys
+from . import keys, server_log
 
 _APP = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Splunk Security Content detections translated to Sigma and proved on their own
@@ -1109,6 +1109,7 @@ def profiles(row) -> set:
     if ev.row.get("intact.edge") == "account":             # Cloudflare's audit log has the method and path of an
         return {("network_device", None, None)}            # API call: read as a request of a web client
     saas = ev.row.get("intact.saas")
+    saas = saas if saas in (*_SAAS_ONLY, "okta", "github", "slack", "salesforce", "snowflake") else None
     out = {(saas, None, "intact")} if saas else set()
     if saas in _SAAS_ONLY:             # the product is known: no guess by its field names
         return out | ({_SAAS_ONLY[saas]} - {None})
@@ -1213,7 +1214,8 @@ def profiles(row) -> set:
     if ev.row.get("intact.kube_event"):                    # what a cluster reports, not a request to its API
         out.add(("kubernetes", None, "events"))
     if ev.row.get("intact.db"):        # a database server's log (db_log.py)
-        out.add(("database", None, ev.row["intact.db"]))
+        if ev.row["intact.db"] in ("postgresql", "mysql", "sqlserver", "mongodb", "redis"):
+            out.add(("database", None, ev.row["intact.db"]))
         out.add(("sql", "application", None))              # SQL errors that show an injection
     if _has(ev, "riskEventType"):
         out.add(("azure", None, "riskdetection"))
@@ -1313,7 +1315,9 @@ def profiles(row) -> set:
     if _has(ev, "_text") and (not out or ev.row.get("intact.line") == "text"):
         # A free-text line: the keyword rules of the syslog services it may come from.
         for svc in (None, "auth", "sshd", "syslog", "sudo", "cron", "vsftpd", "guacamole", "clamav"):
-            out.add(("linux", None, svc))
+            # The cron rule is the one word REPLACE: it matched lower(replace(...)) in each SQL line of a program.
+            if svc != "cron" or "cron" in str(ev.get("_text")).lower():
+                out.add(("linux", None, svc))
         # Application and web-server error logs: keyword rules for exploit fingerprints
         # (JNDI / Log4Shell, OGNL, SpEL, SSTI, SQL errors, segfaults; 11 high). Only the
         # fingerprint text matches, so other lines stay quiet.
@@ -1428,7 +1432,8 @@ def lowered(ev) -> int:
     - The platform's own controllers write most of a cluster's log: what is medium when a person does
       it is context when they do. High stays: an attacker can use their accounts too.
     - One request that a web application firewall judged, or that the web server refused or did not find
-      (4xx), at any level: the internet asks for /.git/config all day. The count rules of
+      (4xx), sent to another address (301, 308) or did not get (502-504, 52x, 53x of a gateway), at any level:
+      the internet asks for /.git/config all day. The count rules of
       config/sigma-network and web_behaviour.py say when it matters. Not for a client inside whose
       request went through a proxy: malware asks there for a page that is gone. Nor for a payload that
       works although the answer is an error (server_log.py: Log4Shell)."""
@@ -1436,7 +1441,7 @@ def lowered(ev) -> int:
         return 4
     if ev.row.get("intact.routine") == "true":
         return 2
-    if re.fullmatch(r"4\d\d", str(ev.get("sc-status") or "").strip()) \
+    if server_log.NOT_SERVED.fullmatch(str(ev.get("sc-status") or "").strip()) \
             and not (ev.row.get("intact.web") and ev.row.get("intact.refused") != "true"):
         if ev._profs is None:
             ev._profs = profiles(ev)

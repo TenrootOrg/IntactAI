@@ -295,7 +295,10 @@ pub fn profiles(ev: &Event) -> Profiles {
         add!(out, "linux", -, "sshd");
         add!(out, "linux", -, "syslog");
         add!(out, "linux", -, "sudo");
-        add!(out, "linux", -, "cron");
+        // The cron rule is the one word REPLACE: it matched lower(replace(...)) in each SQL line of a program.
+        if text(ev.get(n!("_text")).as_deref()).as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"cron")) {
+            add!(out, "linux", -, "cron");
+        }
         add!(out, "linux", -, "vsftpd");
         add!(out, "linux", -, "guacamole");
         add!(out, "linux", -, "clamav");

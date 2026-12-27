@@ -1,0 +1,84 @@
+"""What a finding of an uploaded log says, and what is only context (2026-12-27): 15 guessed passwords by 10
+addresses were one line without a name, and a gateway's 530 was as good as a file with secrets."""
+import os
+import sys
+import unittest
+
+sys.path[:0] = [os.path.dirname(__file__), os.path.join(os.path.dirname(__file__), "..", "modules", "backend")]
+import _optional_deps  # noqa: E402
+
+_optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
+from services.fusion import correlate, sigma_eval as S, web_behaviour as W  # noqa: E402
+from services.fusion import external_logs as X, native  # noqa: E402
+from services.fusion.mappers import external as M  # noqa: E402
+from services.fusion.schema import FusionGraph  # noqa: E402
+
+
+def row(i, ip, rule="Password guessing that worked", by="behaviour: web-login-guessed", **n):
+    return {"n": {"ts": f"2026-12-20T10:{i:02d}:00", "src_ip": ip, "rule": rule, "severity": "high", "detected_by": [by], **n}, "raw": {"a": i}}
+
+
+class Text(unittest.TestCase):
+    def messages(self, rows):
+        out = {"External.web": rows}
+        a = [e.attrs["message"] for e in M.map_external(out, run_id="r", data_type="web", label="x")[0] if e.type == "event"]
+        if native.on():
+            import json
+            import tempfile
+            with tempfile.TemporaryDirectory() as d:
+                p = os.path.join(d, "raw_results.json")
+                with open(p, "w", encoding="utf-8") as f:
+                    json.dump(out, f)
+                got = native.map_external(native.Saved(p, lambda: out), "r", "web", "x")
+                if got is not None:
+                    self.assertEqual([e.attrs["message"] for e in got[0] if e.type == "event"], a)
+        return a
+
+    def test_each_attacker_is_named(self):
+        got = self.messages([row(i, f"203.0.113.{i}", message=f"203.0.113.{i} was refused {i} times") for i in range(1, 9)])
+        self.assertEqual(len(got), 1)
+        self.assertIn("203.0.113.1 was refused 1 times; 203.0.113.2 was refused 2 times", got[0])
+        self.assertTrue(got[0].endswith("; and 2 more address(es)"), got[0])
+
+    def test_addresses_of_a_rule(self):
+        got = self.messages([row(i, f"203.0.113.{i % 2}", "SQL Injection", "sigma: SQL Injection", message="GET /?q=1", user="bob") for i in range(3)])
+        self.assertEqual(got, ["GET /?q=1 | Addresses: 203.0.113.0 x2, 203.0.113.1 x1"])
+
+    def test_the_summary_says_it(self):
+        ents, _ = M.map_external({"External.web": [row(i, f"203.0.113.{i}", message=f"203.0.113.{i} did it") for i in (1, 2)]}, run_id="r", data_type="web", label="x")
+        g = correlate.assemble("c", [(ents, [])], [])
+        self.assertIsInstance(g, FusionGraph)
+        for _ in range(2):                                 # said one time
+            correlate.say_who(g)
+        said = [f.summary for f in g.findings if "guessing" in f.title]
+        self.assertEqual([s.count("203.0.113.2 did it") for s in said], [1], said)
+
+
+class Context(unittest.TestCase):
+    def level(self, status):
+        return S.lowered(S.Event({"cs-uri-stem": "/.git/config", "cs-method": "GET", "sc-status": status, "c-ip": "203.0.113.9"}))
+
+    def test_an_answer_that_gave_nothing(self):
+        for s in ("404", "301", "308", "502", "503", "504", "521", "530"):
+            self.assertEqual(self.level(s), 4, s)
+        for s in ("200", "206", "302", "500", "501", ""):
+            self.assertEqual(self.level(s), 0, s)
+
+    def test_cron_rule_needs_cron(self):
+        types = lambda t: ("linux", None, "cron") in S.profiles(S.Event(X.sigma_event({"text": t})))
+        self.assertFalse(types("SELECT lower(replace(a, 'x', 'y')) FROM t"))
+        self.assertTrue(types("Dec 20 10:00:00 h crontab[812]: (bob) REPLACE (bob)"))
+
+    def test_secret_file_without_a_size(self):
+        def rows(*asked):
+            return [{"n": {"ts": f"2026-12-20T10:00:{i:02d}", "src_ip": "203.0.113.9", "url": f"shop.example.org{p}", "http_method": "GET", "http_status": s}, "raw": {}} for i, (p, s) in enumerate(asked)]
+        def level(*asked):
+            got = [r["n"] for r in W.run(rows(*asked), W.DEFAULTS, ()) if "behaviour: web-secret-given" in str(r["n"].get("detected_by"))]
+            return [r["severity"] for r in got]
+        self.assertEqual(level(("/.env", "200"), ("/.git/config", "404"), ("/.aws/credentials", "404")), ["medium"])
+        self.assertEqual(level(("/.env", "200"), ("/.git/config", "200"), ("/.aws/credentials", "200"), ("/.env.local", "404"), ("/.git/HEAD", "404")), ["low"])
+        self.assertEqual(level(("/.env", "200")), ["low"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -33,7 +33,7 @@ level: high
 title: File With Secrets Served by the Web Server
 id: 3cc2d158-0844-5f67-bf76-b9376baddcc0
 status: experimental
-description: The web server gave out a file that holds passwords, keys or source code. Change what is in it.
+description: The web server gave out a file that can hold passwords, keys or source code, or its start page under that name. web_behaviour.py (web-secret-given) compares the answers and says when it is the file.
 references:
 - https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/NGINX%20HTTP%20Server/Analytic%20Rules/NGINXRequestToSensitiveFiles.yaml
 author: Microsoft Sentinel (condition adapted by Intact.AI)
@@ -51,7 +51,7 @@ detection:
   condition: selection
 falsepositives:
 - A site that answers 200 for every address; the answers then all have one size
-level: medium
+level: low
 ---
 title: Shell Command in a Web Request, Answered
 id: f9e290e5-86d3-5b93-961c-096bd08cfa91
