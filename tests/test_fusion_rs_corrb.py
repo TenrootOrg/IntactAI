@@ -1,6 +1,6 @@
 """correlate.py, lines 2346 to 3480 and 5358 to the end (injection, the rows of single entities and detections, what shows that
 a file ran, known public addresses, remote-access tools), and corr_b.rs give the same: in every call the existing tests make, for
-made-up graphs, and (FUSION_RS_CASES=<folder of captured simulations>) for real ones. The passes of other files that
+made-up graphs, and (FUSION_RS_CASES=<folder of captured simulations>, FUSION_RS_GRAPHS=<folder of stored case graphs>) for real ones. The passes of other files that
 _derive_findings ends with are switched off on both sides."""
 import collections
 import contextlib
@@ -153,7 +153,8 @@ class Checks:
             r = [json.loads(flat(r[0])), r[1]]
             got = [*rs._corrb(name, g, [e.id for e in ents], args, rules)]
             if name in ("_file_ran_index", "_fleet_copies") and got[0]:      # dicts and sets: their order says nothing
-                r[0], got[0] = ([sorted(x, key=str) if isinstance(x, list) else x for x in sorted(l, key=str)] for l in (r[0], got[0]))
+                inner = [[sorted(x, key=str) if isinstance(x, list) else x for x in l] for l in (r[0], got[0])]
+                r[0], got[0] = inner if name == "_file_ran_index" else (sorted(l, key=str) for l in inner)
             self.same(name, r, got)
         text = lambda x: None if x is None else str(x)  # noqa: E731
         both("_file_ran_index", [], [], lambda: (lambda n: [sorted([a, p, s] for (a, p), s in d.items()) for d in (PY["_file_ran_index"](g, n), n)])({}))
@@ -182,7 +183,7 @@ class Checks:
         for f in (g.findings[:200] if g.findings else []):
             f.occ_count = f.occ_count or 1
         both("_first_events", [], [], lambda: [[e.id for e in PY["_first_events"](g, f)] for f in g.findings])
-        both("_first_ids", [], [], lambda: [sorted(PY["_first_ids"](g, f)) for f in g.findings])
+        both("_first_ids", [], [], lambda: [sorted(map(str, PY["_first_ids"](g, f))) for f in g.findings])
         both("_rule_specificity", [], [], lambda: [PY["_rule_specificity"](f) for f in g.findings])
         both("_part_ids", [], [], lambda: [PY["_part_ids"](f) for f in g.findings])
         few = [f for f in g.findings if f.ts][:pick(2, 3, 4, 6, 9)]
@@ -269,6 +270,8 @@ def event(i, odd):
         a.update(cloud_finding=True, rule="Root login", hits=m(.5, lambda: pick(3, "x", 0, -2, "7")), summary_extra=m(.4, lambda: "Extra."), member_eids=m(.4, lambda: ["e1", "e2"]))
         if RND.random() < .7:
             a["provider"] = m(1, lambda: pick("aws", "azure"))
+    if "renamed" in (a["title"], a["detection"]) and not isinstance(a["logged_host"], str):
+        a["logged_host"] = None                              # Python cuts it as a text there and raises; no mapper writes another value
     if kind == "logon":
         a.update(details=m(.8, lambda: f"Type: 10 ¦ SrcIP: {pick(*ADDRESSES)} ¦ User: x"), row_srcips=m(.4, lambda: [pick(*ADDRESSES) for _ in range(RND.randint(1, 3))]),
                  row_srcips_more=m(.04, lambda: True), eid_nums=m(.3, lambda: pick([4624], [4624, "1149"], [4624, 4625])), title="External Remote RDP Logon from Public IP")
@@ -354,6 +357,9 @@ def odd_phases():
 class CorrB(unittest.TestCase):
     maxDiff = 3000
 
+    def setUp(self):
+        RND.seed(int(os.environ.get("FUSION_RS_SEED") or 11))     # each test alone gives what it gives in a row
+
     def report(self, c):
         print(f"{self._testMethodName}: {sum(c.n.values())} compared, {len(c.bad)} differ; {dict(c.n)}")
         for k, (a, b) in c.took.items():
@@ -389,15 +395,17 @@ class CorrB(unittest.TestCase):
         self.report(c)
 
     def test_calls_of_the_other_tests(self):
-        c, at = Checks(), {"busy": False}
-        most = int(os.environ.get("FUSION_RS_CALLS") or 700)
+        c, at = Checks(), {"busy": False, "suite": ""}
+        most = int(os.environ.get("FUSION_RS_CALLS") or 30)              # of one pass in one suite
+        done = collections.Counter()
 
         def quietly(f):
             """One comparison at a time, never inside another, and only for a graph that the model can hold"""
             def g_(name, g, *a):
-                if at["busy"] or c.n[name] >= most or len(g.entities) > 3000 or not all(isinstance(e, Entity) for e in g.entities.values()):
+                if at["busy"] or done[at["suite"], name] >= most or len(g.entities) > 3000 or not all(isinstance(e, Entity) for e in g.entities.values()):
                     return
                 at["busy"] = True
+                done[at["suite"], name] += 1
                 try:
                     f(g, *a)
                 finally:
@@ -412,7 +420,7 @@ class CorrB(unittest.TestCase):
             def f(g, params=None):
                 quietly(lambda g: c.pattern(name, g, params))(name, g)
                 if name == "_egress_logons" and not c.n[name] % 4:
-                    quietly(c.helpers)("_file_ran_index", g)
+                    quietly(c.helpers)("helpers", g)
                 return PASS[name](g, params)
             return f
         suites = [importlib.import_module(s) for s in SUITES]
@@ -420,6 +428,7 @@ class CorrB(unittest.TestCase):
         names = {n: k for k, f in weighting._PATTERNS.items() for n in PATTERNS if f is PASS[n]}
         with mock.patch.object(C, "_derive_findings", derive), mock.patch.dict(weighting._PATTERNS, {names[n]: pattern(n) for n in PATTERNS}):
             for m in suites:
+                at["suite"] = m.__name__
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     unittest.TextTestRunner(stream=out).run(unittest.defaultTestLoader.loadTestsFromModule(m))
         self.report(c)
@@ -447,6 +456,24 @@ class CorrB(unittest.TestCase):
             with mock.patch.object(C, "_derive_findings", derive), mock.patch.dict(weighting._PATTERNS, {names[n]: pattern(n) for n in PATTERNS}):
                 g = C.assemble(*args, **kw)
             print(f"{os.path.basename(f)}: {len(g.entities)} entities, {len(g.relationships)} links, {len(g.findings)} findings")
+            self.report(c)
+
+    def test_stored_graphs(self):
+        """The rows of a stored case made again from its entities"""
+        params = {r["pattern"]: r.get("params") for r in weighting.load().get("pattern_rules") or []}
+        for f in sorted(glob.glob(os.path.join(os.environ.get("FUSION_RS_GRAPHS") or "/nowhere", "*.json"))):
+            with open(f, encoding="utf-8") as fh:
+                g = FusionGraph.from_dict(json.load(fh))
+            c, had = Checks(), g.findings
+            c.pattern("_egress_logons", g, None)
+            g.findings = []
+            base = C.baseline_fingerprint(g)
+            c.derive(g)
+            c.derive(g, json.loads(json.dumps({**base, "finding_titles": [f.title.rsplit(" on ", 1)[0] for f in had[::3]]}, default=list)))
+            c.pattern("_remote_access_tools", g, params["remote_access_tools"])
+            g.findings = had
+            c.helpers(g, 3000)
+            print(f"{len(g.entities)} entities, {len(g.relationships)} links, {len(had)} findings")
             self.report(c)
 
 

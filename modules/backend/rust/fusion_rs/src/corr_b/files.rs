@@ -40,8 +40,9 @@ pub fn first_events<'a>(g: &'a FusionGraph, f: &Finding) -> Vec<&'a Ent> {
 pub fn first_ids(g: &FusionGraph, f: &Finding) -> Raises<Vec<Str>> {
     let mut out = Dict::default();
     for e in first_events(g, f) {
-        for i in words(some(&e.attrs, "win_ids_first").or(e.attrs.get("win_ids")))? {
-            out.insert(i, ());
+        for i in each(some(&e.attrs, "win_ids_first").or(e.attrs.get("win_ids")))? {
+            key(&i)?;
+            out.insert(crate::schema::as_str(i), ());
         }
     }
     Ok(out.into_keys().collect())
