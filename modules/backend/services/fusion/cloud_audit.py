@@ -150,10 +150,18 @@ def _outcome(*vals):
 
 
 def facts(row) -> dict:
-    """The intact.* fields of an Azure / Entra / Microsoft 365 audit row, {} for any other row."""
-    if not any(_norm(k)[1] in _OP_TAILS for k in row) and not any(str(k).startswith("o365.") for k in row):
+    """The intact.* fields of an Azure / Entra / Microsoft 365 / Google / Kubernetes audit row, {} for any other row."""
+    tails = {_norm(k)[1] for k in row}
+    r = None
+    if tails & {"methodname", "verb"} or "id.applicationName" in row:
+        from . import gcp_audit
+        r = _Row(row)
+        got = gcp_audit.facts(r.keys, row)                 # Google Cloud, Kubernetes, Workspace
+        if got:
+            return got
+    if not tails & _OP_TAILS and not any(str(k).startswith("o365.") for k in row):
         return {}
-    r = _Row(row)
+    r = r or _Row(row)
     uri = str(r.get("requesturi", "url.original") or "")
     if "graph.microsoft." in uri[:60].lower():
         m = re.match(r"(?i)https?://[^/]+/(?:v1\.0|beta)/+([A-Za-z0-9]+)", uri)
