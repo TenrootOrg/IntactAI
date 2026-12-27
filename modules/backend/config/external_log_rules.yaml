@@ -469,6 +469,36 @@ layouts:
   - id: apache-error
     reason: "Apache 2.4 error_log: the client and the message"
     line: '^\[(?P<timestamp>[A-Z][a-z]{2} [A-Z][a-z]{2} \d\d \d\d:\d\d:\d\d(\.\d+)? \d{4})\] \[(?P<module>[^\]]*)\] \[pid [^\]]*\] (\[client (?P<client_ip>[^\]]+?)(:(?P<client_port>\d+))?\] )?(?P<message>.*)$'
+  # Database servers: the time, and the whole line for services/fusion/db_log.py, which takes it apart.
+  - id: postgresql-log
+    reason: "PostgreSQL server log (own server, AWS RDS, Azure): any log_line_prefix that starts with the time"
+    line: '^(?P<text>(?P<timestamp>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)? ([A-Z]{3,5}|[+-]\d\d(:?\d\d)?))[: \[-].{0,600}?(LOG|ERROR|FATAL|PANIC|WARNING|NOTICE|INFO|DETAIL|HINT|STATEMENT|CONTEXT|QUERY|DEBUG[1-5]?):  .*)$'
+  - id: postgresql-csv
+    reason: "PostgreSQL csvlog (no header), documented field order"
+    line: '^(?P<csv>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [A-Z+-][\w:]*,("[^"]*")?,("[^"]*")?,\d*,("[^"]*")?,[0-9a-f]+\.[0-9a-f]+,\d+,.*)$'
+    delimiter: ","
+    columns:
+      default: [timestamp, user_name, database_name, process_id, connection_from, session_id, session_line, command_tag, session_start,
+                virtual_transaction_id, transaction_id, error_severity, sql_state_code, message, detail, hint, internal_statement,
+                internal_statement_pos, context, statement, statement_pos, location, application_name, backend_type]
+  - id: mysql-error-log
+    reason: "MySQL 5.7 / 8 and MariaDB error log"
+    line: '^(?P<text>(?P<timestamp>\d{4}-\d\d-\d\d[T ] ?\d{1,2}:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?)\s+\d+ \[\w+\] .*)$'
+  - id: mysql-general-log
+    reason: "MySQL general query log: who connected and each statement"
+    line: '^(?P<text>(?P<timestamp>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+(Z|[+-]\d\d:\d\d))\s+\d+ (Connect|Query|Execute|Prepare|Init DB|Quit|Close stmt|Reset stmt|Statistics|Ping|Field List|Change user)\b.*)$'
+  - id: mysql-audit-log
+    reason: "the audit plugin of MariaDB, AWS RDS and Aurora"
+    line: "^(?P<text>(?P<timestamp>\\d{8} \\d\\d:\\d\\d:\\d\\d|\\d{16}),[^,]*,[^,]*,[^,]*,\\d+,\\d+,[A-Z_]+,.*)$"
+  - id: sqlserver-errorlog
+    reason: "Microsoft SQL Server ERRORLOG"
+    line: '^(?P<text>(?P<timestamp>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d\d) (Logon|Server|Backup|spid\d+s?)\s+.*)$'
+  - id: redis-log
+    reason: "Redis / Valkey server log"
+    line: '^(?P<text>\d+:[XCSM] (?P<timestamp>\d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d)(\.\d+)? [.*#-] .*)$'
+  - id: redis-monitor
+    reason: "the output of Redis' MONITOR command"
+    line: '^(?P<text>(?P<timestamp>\d{10})\.\d+ \[\d+ \S+\] ".*)$'
   - id: panos-csv
     reason: "Palo Alto PAN-OS syslog CSV (TRAFFIC / THREAT), documented field order"
     line: '^(?:.*?\s)?(?P<csv>1,\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2},[^,]*,(?:TRAFFIC|THREAT|URL|WILDFIRE|DECRYPTION),.*)$'

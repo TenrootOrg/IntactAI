@@ -43,3 +43,6 @@ cd3a808c-c7b7-4c50-a2f3-f4cfcd436435: "Google Cloud Kubernetes CronJob -- every 
 a80d927d-ac6e-443f-a867-e8d6e3897318: "Creation Of Pod In System Namespace -- the cluster's own controllers do it all day"
 ad9012a6-e518-4432-9890-f3b82b8fc71f: "Potential Sidecar Injection Into Running Deployment -- every update of a deployment"
 f346bbd5-2c4e-4789-a221-72de7685090d: "Google Cloud SQL Database Modified or Deleted -- every new database and every setting of one"
+# Its keywords are "drop", "truncate", "dump" and "select *" anywhere in the row: each application's log has them.
+# What matters in a statement is judged by config/sigma-cloud/intact_database.yml.
+d84c0ded-edd7-4123-80ed-348bb3ccc4d5: "Suspicious SQL Query -- true for ordinary statements"

@@ -42,8 +42,10 @@ AWS_BUNDLED = os.path.join(_APP, "config", "sigma-aws")
 AZURE_BUNDLED = os.path.join(_APP, "config", "sigma-azure")
 # Google Cloud, Kubernetes, Google Workspace: from services/fusion/gcp_audit.py's facts.
 GCP_BUNDLED = os.path.join(_APP, "config", "sigma-gcp")
+# Databases, Kubernetes events, more of Google Cloud: from services/fusion/db_log.py and gcp_audit.py.
+CLOUD_BUNDLED = os.path.join(_APP, "config", "sigma-cloud")
 RULE_DIRS = (os.path.join(SIGMAHQ, "rules"), os.path.join(SIGMAHQ, "rules-emerging-threats"), BUNDLED, AWS_BUNDLED,
-             AZURE_BUNDLED, GCP_BUNDLED)
+             AZURE_BUNDLED, GCP_BUNDLED, CLOUD_BUNDLED)
 DEMOTE = os.path.join(os.path.dirname(BUNDLED), "sigma_demote.yaml")   # SigmaHQ rules noisy on benign data
 LEVELS = {"informational": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 MIN_LEVEL = "medium"                 # below it a rule is context, never a detection
@@ -1172,6 +1174,9 @@ def profiles(row) -> set:
             out.add(("azure", None, "activitylogs"))
         elif cloud == "entra":
             out.add(("azure", None, "auditlogs"))
+    if ev.row.get("intact.db"):        # a database server's log (db_log.py)
+        out.add(("database", None, ev.row["intact.db"]))
+        out.add(("sql", "application", None))              # SQL errors that show an injection
     if _has(ev, "riskEventType"):
         out.add(("azure", None, "riskdetection"))
     # O365 Management Activity: Workload, or (a field-trimmed export) RecordType /

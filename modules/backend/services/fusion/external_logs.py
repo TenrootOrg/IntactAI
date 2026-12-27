@@ -143,7 +143,8 @@ MAX_ROWS = 2_000_000           # rows kept per file; the rest is said, not silen
 _TFMTS = ("%Y/%m/%d %H:%M:%S", "%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p",
           "%m/%d/%Y, %I:%M:%S %p", "%m/%d/%Y %I:%M %p", "%b %d %Y %H:%M:%S", "%b %d, %Y, %I:%M:%S %p",
           "%b %d, %Y %I:%M:%S %p", "%b %d, %Y %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%a %b %d %H:%M:%S %Y",
-          "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S")
+          "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S",
+          "%Y%m%d %H:%M:%S", "%d %b %Y %H:%M:%S")      # the audit log of MariaDB; Redis
 
 
 def _ts(v) -> str | None:
@@ -1515,9 +1516,9 @@ def recognized(rows) -> bool:
         return True
     if j >= 0.5 * k:
         return True
-    # A cloud audit log of what applications did names no user, host or address column.
+    # A cloud audit log of what applications did, or a database's log, names no user, host or address column.
     head = rows[:50]
-    return sum(1 for r in head if isinstance(r.get("raw"), dict) and "intact.cloud" in sigma_event(r["raw"])) >= 0.5 * len(head)
+    return sum(1 for r in head if isinstance(r.get("raw"), dict) and {"intact.cloud", "intact.db"} & sigma_event(r["raw"]).keys()) >= 0.5 * len(head)
 
 
 _UNNAMED = re.compile(r"c\d+|_line|syslog_header")
@@ -2257,7 +2258,8 @@ def sigma_event(raw):
         # JndiManager error never reached the JNDI rule). The line, rejoined, is its text.
         text = ",".join(str(v) for v in raw.values() if v is not None)
     if text is not None:
-        return {"_text": text, "text": text, **_asa_fields(text)}
+        from . import db_log
+        return {"_text": text, "text": text, **_asa_fields(text), **db_log.of_line(text)}
     more = rule_fields(raw)
     row = {**raw, **more} if more else raw
     # A command from a shell history or a script, in the fields the rules read. For the
@@ -2286,6 +2288,11 @@ def sigma_event(raw):
         got = facts(row)                                   # Azure / Entra / Microsoft 365: intact.* fields
     except Exception:                                      # noqa: BLE001 -- the row as it was
         got = {}
+    try:
+        from . import db_log
+        got = {**got, **db_log.facts(row)}                 # what a database server wrote; its audit entry in a cloud's log too
+    except Exception:                                      # noqa: BLE001 -- the row as it was
+        pass
     return {**row, **got} if got else row
 
 
@@ -2366,7 +2373,7 @@ def sigma_pass(out, log=None, events=None) -> dict:
     saw it, for correlation_pass: to prepare them twice took a third of the time.
     ponytail: one Python pass, ~700 rows/s with 3,300 rules; an index or a
     compiled engine (RSigma) if attachments ever get far past 100 MB."""
-    from . import sigma_eval
+    from . import db_log, sigma_eval
     import time
     log = log or (lambda m, l="info": None)
     loaded = sigma_eval.load()
@@ -2388,6 +2395,8 @@ def sigma_pass(out, log=None, events=None) -> dict:
             ev = sigma_event(raw)
             if ev.get("intact.cloud") in ("entra", "azure"):
                 _cloud_who(r["n"], ev)
+            if "intact.db" in ev:
+                db_log.joins(r["n"], ev)
             ev = sigma_eval.Event(ev)
             if events is not None:
                 events[id(r)] = ev

@@ -145,6 +145,11 @@ def auth_event(r, is_auth=False):
     ts = n.get("ts")
     if not ts:
         return None
+    if n.get("db"):                                      # db_log.py: a statement with "auth" and "invalid" is no sign-in
+        said = str(n.get("action") or "")
+        if not n.get("user") or not said.startswith("login "):
+            return None
+        return ts, str(n["user"]).lower(), n.get("src_ip"), "ok" if said == "login succeeded" else "fail", False
     if _windows_event(raw):
         eid = str(raw.get("EventID")).strip()
         if eid not in _WIN_LOGON:
