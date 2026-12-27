@@ -493,6 +493,9 @@ fn state_since(f: &Row, rec: &Row) -> Raises<Option<String>> {
         v => v.number(),
     };
     let (Some(age), Some(scan)) = (age, scan) else { return Ok(None) };
+    if age.is_nan() {
+        return Err("ValueError: cannot convert float NaN to integer".into());
+    }
     let t = days(age).and_then(|d| scan.checked_sub(d)).ok_or("OverflowError: date value out of range")?;
     if !(-62_135_596_800..253_402_300_800).contains(&t.div_euclid(1_000_000)) {
         return Err("OverflowError: date value out of range".into());
@@ -559,12 +562,12 @@ fn item<'a>(i: usize, f: &'a Row, account: &Val) -> Raises<Item<'a>> {
 /// The own events of each principal, by time
 type ByActor<'a> = FxHashMap<Str, Vec<(f64, &'a Row)>>;
 
-/// `_map_aws`; an error is one that costs the whole pass
 /// The error of a list or a dict as a key
 fn no_key(v: &Val) -> Option<String> {
     matches!(v, Val::List(_) | Val::Dict(_)).then(|| format!("TypeError: unhashable type: '{}'", crate::schema::type_name(v)))
 }
 
+/// `_map_aws`; an error is one that costs the whole pass
 fn map_aws(findings: &[Val], run_id: &str, account: &Val, context: &[Val], alias: &Val) -> Result<Contribution, (Skips, String)> {
     let mut o = Out::new(run_id, "aws");
     let casset = asset_of("aws", account);

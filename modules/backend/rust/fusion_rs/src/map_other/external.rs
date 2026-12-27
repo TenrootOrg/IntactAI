@@ -842,7 +842,7 @@ pub fn map_external(collected: &Row, run_id: &str, data_type: &str, label: &str)
 pub fn map_external_file(path: &Path, run_id: &str, data_type: &str, label: &str) -> Result<Option<Contribution>, Failed> {
     let o = about(run_id, data_type, label);
     let size = 8 << 20;
-    let Some(mut d) = scan(path, &o.art, size * rayon::current_num_threads(), size / 2) else { return Ok(None) };
+    let Some(mut d) = scan(path, &o.art, size * rayon::current_num_threads().min(16), size / 2) else { return Ok(None) };
     if d.odd {
         // shortcut: the whole file in memory; no reader of ours writes a time that is no text
         let Some(again) = scan(path, &o.art, usize::MAX, usize::MAX) else { return Ok(None) };
