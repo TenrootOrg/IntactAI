@@ -133,14 +133,14 @@ fn array(b: &[u8], i: usize, mut f: impl FnMut(usize) -> Checked<usize>) -> Chec
     }
 }
 
-/// The fields of `n` that are read. The first eight are kept for an alert.
+/// The fields of `n` that are read. The first eleven are kept for an alert.
 #[derive(Clone, Copy)]
 enum F {
-    User, DstIp, Process, Cmdline, Hash, Message, Mitre, DetectedBy,
-    Ts, Host, SrcIp, Domain, Ips, Domains, Hashes, Url, Users, Severity, Rule, Action,
+    User, DstIp, Process, Cmdline, Hash, Message, Mitre, DetectedBy, SrcIp, Opened, Session,
+    Ts, Host, Domain, Ips, Domains, Hashes, Url, Users, Severity, Rule, Action,
 }
-const KEPT: usize = 8;
-const FIELDS: usize = 20;
+const KEPT: usize = 11;
+const FIELDS: usize = 22;
 /// The JSON text of each field, None where it is absent
 type Fields<'a> = [Option<&'a str>; FIELDS];
 
@@ -154,6 +154,8 @@ fn field(k: &[u8]) -> Option<F> {
         b"message" => F::Message,
         b"mitre" => F::Mitre,
         b"detected_by" => F::DetectedBy,
+        b"opened" => F::Opened,
+        b"session" => F::Session,
         b"ts" => F::Ts,
         b"host" => F::Host,
         b"src_ip" => F::SrcIp,
@@ -678,6 +680,82 @@ impl All {
     }
 }
 
+// ---- the findings of a rule ------------------------------------------------------------------
+// A person's address is new after this many sessions, when each earlier one served for this many days: some
+// persons have another address each day.
+const KNOWN_AFTER: usize = 20;
+const KNOWN_DAYS: f64 = 3.0;
+
+type Alert = Hit<When, Kept>;
+
+fn said(h: &Alert, f: F) -> Option<String> {
+    h.fields.get(f).map(|v| v.to_text().into_owned())
+}
+
+/// `_new_addresses`: (person, address) that comes up after a long time from other addresses. hits: sessions, oldest first.
+fn new_addresses(hits: &[Alert]) -> FxHashSet<(Option<String>, String)> {
+    let mut seen: FxHashMap<Option<String>, (Moment, usize, Vec<String>)> = FxHashMap::default();
+    let mut new = FxHashSet::default();
+    for h in hits {
+        let (who, Some(ip), Some(t)) = (said(h, F::User), said(h, F::SrcIp), h.ts.1) else { continue };
+        let s = seen.entry(who.clone()).or_insert_with(|| (t, 0, Vec::new()));
+        if !s.2.contains(&ip) {
+            if s.1 >= KNOWN_AFTER && ts::seconds(t) - ts::seconds(s.0) >= KNOWN_DAYS * 86400.0 * s.2.len() as f64 {
+                new.insert((who, ip.clone()));
+            }
+            s.2.push(ip);
+        }
+        s.1 += 1;
+    }
+    new
+}
+
+/// `{:,}`
+fn thousands(n: usize) -> String {
+    let t = n.to_string();
+    t.char_indices().fold(String::new(), |mut o, (i, c)| {
+        if i > 0 && (t.len() - i) % 3 == 0 {
+            o.push(',');
+        }
+        o.push(c);
+        o
+    })
+}
+
+/// `_counts`: "a x3, b x1 and 2 more", the most frequent first
+fn counts(l: impl Iterator<Item = String>, top: usize) -> String {
+    let mut c: Dict<String, usize> = Dict::default();
+    l.for_each(|v| *c.entry(v).or_default() += 1);
+    let mut c: Vec<(String, usize)> = c.into_iter().collect();
+    c.sort_by_key(|x| std::cmp::Reverse(x.1));
+    let more = c.len().saturating_sub(top);
+    let shown: Vec<String> = c.iter().take(top).map(|(v, n)| format!("{v} x{}", thousands(*n))).collect();
+    format!("{}{}", shown.join(", "), if more > 0 { format!(" and {} more", thousands(more)) } else { String::new() })
+}
+
+/// `_findings`: (hits, what tells it apart), one for each episode of a rule. The sessions of one person in one workload
+/// (gcp_audit.session) are one finding however long it goes on; from a new address they are another one.
+fn findings(hits: Vec<Alert>) -> Vec<(Vec<Alert>, String)> {
+    let episodes = |l: Vec<Alert>| keys::split_episodes(l, |h: &Alert| h.ts.1, keys::EPISODE_GAP_HOURS, None);
+    let (mine, rest): (Vec<Alert>, Vec<Alert>) = hits.into_iter().partition(|h| h.fields.get(F::Opened).is_some());
+    let mut out: Vec<(Vec<Alert>, String)> = episodes(rest).into_iter().map(|ep| (ep, String::new())).collect();
+    if mine.is_empty() {
+        return out;
+    }
+    let mine: Vec<Alert> = episodes(mine).into_iter().flatten().collect();         // by time
+    let new = new_addresses(&mine);
+    let mut groups: Dict<String, Vec<Alert>> = Dict::default();
+    for h in mine {
+        let mut apart = said(&h, F::Opened).unwrap_or_default();
+        if let Some(ip) = said(&h, F::SrcIp).filter(|ip| new.contains(&(said(&h, F::User), ip.clone()))) {
+            apart += &format!(", new address {ip}");
+        }
+        groups.entry(apart).or_default().push(h);
+    }
+    out.extend(groups.into_iter().map(|(apart, ep)| (ep, apart)));
+    out
+}
+
 // ---- entities and links ----------------------------------------------------------------------
 struct About<'a> {
     run_id: Str,
@@ -738,7 +816,7 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
     let events: Vec<Raises<Vec<Event>>> = groups.into_par_iter().map(|((asset, rule, level), hits)| {
         let asset = if asset == ANCHOR { &anchor } else { &ids[asset as usize] };
         let (level, weight) = LEVELS[level as usize];
-        keys::split_episodes(hits, |h| h.ts.1, keys::EPISODE_GAP_HOURS, None).into_iter().map(|ep| {
+        findings(hits).into_iter().map(|(ep, apart)| {
             // sorted(): only its two ends are used
             let mut span: Option<(&Val, &Val)> = None;
             for t in ep.iter().map(|h| &h.ts.0).filter(|t| t.truthy()) {
@@ -748,13 +826,24 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
                 });
             }
             let first = span.map_or("".into(), |s| s.0.to_text());
-            let id: Str = keys::event_key(asset, &["external", o.data_type, &rule, level, &first]).into();
-            let title: Str = format!("{}: {rule}", o.dt).into();
+            let mut parts: Vec<&str> = vec!["external", o.data_type, &*rule, level, &*first];
+            let mut title = format!("{}: {rule}", o.dt);
+            // A session is logged at its start and at its end.
+            let mut once: Dict<String, &Alert> = Dict::default();
+            if !apart.is_empty() {
+                parts.push(&apart);
+                title += &format!(" ({apart})");
+                for h in ep.iter().rev() {
+                    once.insert(said(h, F::Session).unwrap_or_else(|| format!("{}/row={}", o.art, h.row)), h);
+                }
+            }
+            let id: Str = keys::event_key(asset, &parts).into();
+            let title: Str = title.into();
             let mut a = Row::new();
             a.0.push((assets.clone(), Val::List(vec![Val::Str(asset.clone())])));
             a.set("title", Val::Str(title.clone()));
             a.set(alert.clone(), Val::Str(rule.clone()));
-            a.set("occurrences", Val::Int(ep.len() as i64));
+            a.set("occurrences", Val::Int(if once.is_empty() { ep.len() } else { once.len() } as i64));
             a.set("data_type", o.data_type.into());
             for (k, f) in [("ev_user", F::User), ("ev_tgtip", F::DstIp), ("ev_proc", F::Process), ("ev_cmdline", F::Cmdline), ("ev_sha256", F::Hash)] {
                 if let Some(v) = ep.iter().find_map(|h| h.fields.get(f)) {
@@ -763,6 +852,17 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
             }
             if let Some(m) = ep.first().and_then(|h| h.fields.get(F::Message)) {
                 a.set("message", head(&m.to_text(), 500).into());
+            }
+            if !apart.is_empty() {
+                let from = counts(once.values().rev().filter_map(|h| said(h, F::SrcIp)), 5);
+                a.set("message", format!("{} session(s) of {apart}. Addresses: {}", thousands(once.len()), if from.is_empty() { "not known" } else { &from }).into());
+            } else {
+                let people: Vec<String> = ep.iter().filter_map(|h| said(h, F::User)).collect();
+                if people.iter().any(|p| *p != people[0]) {   // the finding shows the first one: a new person must not be lost in the count
+                    let old = a.text("message");
+                    let all = format!("{old} | Accounts: {}", counts(people.into_iter(), 5));
+                    a.set("message", all.trim_start_matches([' ', '|']).into());
+                }
             }
             let all = |f: F| -> Raises<Vec<Val>> {
                 let l = ep.iter().filter_map(|h| h.fields.get(f)).map(|v| items(&v).map(Cow::into_owned)).collect::<Raises<Vec<_>>>()?;

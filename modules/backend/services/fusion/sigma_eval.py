@@ -48,8 +48,10 @@ GCP_BUNDLED = os.path.join(_APP, "config", "sigma-gcp")
 NETWORK_BUNDLED = os.path.join(_APP, "config", "sigma-network")
 # Servers, containers and applications: from services/fusion/server_log.py's facts.
 LINUX_BUNDLED = os.path.join(_APP, "config", "sigma-linux")
+# Databases, Kubernetes events, more of Google Cloud: from services/fusion/db_log.py and gcp_audit.py.
+CLOUD_BUNDLED = os.path.join(_APP, "config", "sigma-cloud")
 RULE_DIRS = (os.path.join(SIGMAHQ, "rules"), os.path.join(SIGMAHQ, "rules-emerging-threats"), BUNDLED, AWS_BUNDLED,
-             AZURE_BUNDLED, GCP_BUNDLED, NETWORK_BUNDLED, LINUX_BUNDLED)
+             AZURE_BUNDLED, GCP_BUNDLED, NETWORK_BUNDLED, LINUX_BUNDLED, CLOUD_BUNDLED)
 DEMOTE = os.path.join(os.path.dirname(BUNDLED), "sigma_demote.yaml")   # SigmaHQ rules noisy on benign data
 LEVELS = {"informational": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 MIN_LEVEL = "medium"                 # below it a rule is context, never a detection
@@ -1198,6 +1200,11 @@ def profiles(row) -> set:
             out.add(("azure", None, "activitylogs"))
         elif cloud == "entra":
             out.add(("azure", None, "auditlogs"))
+    if ev.row.get("intact.kube_event"):                    # what a cluster reports, not a request to its API
+        out.add(("kubernetes", None, "events"))
+    if ev.row.get("intact.db"):        # a database server's log (db_log.py)
+        out.add(("database", None, ev.row["intact.db"]))
+        out.add(("sql", "application", None))              # SQL errors that show an injection
     if _has(ev, "riskEventType"):
         out.add(("azure", None, "riskdetection"))
     # O365 Management Activity: Workload, or (a field-trimmed export) RecordType /
@@ -1228,7 +1235,7 @@ def profiles(row) -> set:
         out.add(("cisco", None, "duo"))                     # Duo Admin API administrator log
     if _has(ev, "EventType") and _has(ev, "InitiatorIP") and _has(ev, "DeviceUUID", "ConnectionID"):
         out.add(("cisco", None, "secure_firewall"))         # FTD / FMC eStreamer record
-    if _has(ev, "verb") and _has(ev, "objectRef.resource"):
+    if _has(ev, "verb") and (_has(ev, "objectRef.resource") or _has(ev, "requestURI") and _has(ev, "user.username")):
         out.add(("kubernetes", None, "audit"))              # API server audit event (audit.k8s.io)
         # SigmaHQ files half its Kubernetes rules under category: application (exec into a
         # pod, events deleted, hostPath mounts ...): the same log.

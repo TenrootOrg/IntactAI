@@ -16,6 +16,7 @@ through the same pass as every other detection.
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from .. import keys
 from ..schema import Entity, Relationship, EvidenceRef, map_skip
@@ -40,6 +41,47 @@ _SHARED_NAMES = frozenset({"administrator", "admin", "guest", "user", "root", "s
                            "unknown", "none", "null", "(null)", "localhost", "local service",
                            "network service", "local system", "localsystem"})
 _BARE = "account:bare:"
+
+
+# A person's address is new after this many sessions, when each earlier one served for this many days: some
+# persons have another address each day.
+_KNOWN_AFTER, _KNOWN_DAYS = 20, 3
+
+
+def _new_addresses(hits) -> set:
+    """(person, address) that comes up after a long time from other addresses. hits: sessions, oldest first."""
+    seen, new = {}, set()
+    for ts, _, n, _ in hits:
+        who, ip = n.get("user"), n.get("src_ip")
+        t = keys.to_utc_dt(ts)
+        if not (ip and t):
+            continue
+        s = seen.setdefault(who, [t, 0, []])
+        if ip not in s[2]:
+            if s[1] >= _KNOWN_AFTER and (t - s[0]).total_seconds() >= _KNOWN_DAYS * 86400 * len(s[2]):
+                new.add((who, ip))
+            s[2].append(ip)
+        s[1] += 1
+    return new
+
+
+def _counts(l, top) -> str:
+    """'a x3, b x1 and 2 more', the most frequent first"""
+    c = Counter(l).most_common()
+    return ", ".join(f"{v} x{n:,}" for v, n in c[:top]) + (f" and {len(c) - top:,} more" if len(c) > top else "")
+
+
+def _findings(hits) -> list:
+    """[(hits, what tells it apart)]: one for each episode of a rule. The sessions of one person in one workload
+    (gcp_audit.session) are one finding however long it goes on; from a new address they are another one."""
+    mine = [h for h in hits if h[2].get("opened")]
+    out = [(ep, "") for ep in keys.split_episodes([h for h in hits if not h[2].get("opened")], lambda h: h[0])]
+    mine = [h for ep in keys.split_episodes(mine, lambda h: h[0]) for h in ep]             # by time
+    new, groups = _new_addresses(mine), {}
+    for h in mine:
+        n = h[2]
+        groups.setdefault(str(n["opened"]) + (f", new address {n['src_ip']}" if (n.get("user"), n.get("src_ip")) in new else ""), []).append(h)
+    return out + [(ep, apart) for apart, ep in groups.items()]
 
 
 def map_external(collected: dict, *, run_id: str, data_type: str, label: str) -> tuple[list, list]:
@@ -132,12 +174,14 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
                            first_seen=first, last_seen=last, flags=["detection"] if eid in named else []))
 
     for (asset, rule, sev), hits in alerts.items():
-        for ep in keys.split_episodes(hits, lambda h: h[0]):
+        for ep, apart in _findings(hits):
             tss = sorted(h[0] for h in ep if h[0])
             n0 = ep[0][2]
-            eid = keys.event_key(asset, MODULE, data_type, rule, sev, tss[0] if tss else "")
-            title = f"{dt}: {rule}"
-            attrs = {"_assets": [asset], "title": title, "detection": rule, "occurrences": len(ep),
+            eid = keys.event_key(asset, MODULE, data_type, rule, sev, tss[0] if tss else "", *([apart] if apart else []))
+            title = f"{dt}: {rule}" + (f" ({apart})" if apart else "")
+            # A session is logged at its start and at its end.
+            once = {h[2].get("session") or h[1]: h[2] for h in reversed(ep)} if apart else {}
+            attrs = {"_assets": [asset], "title": title, "detection": rule, "occurrences": len(once) or len(ep),
                      "data_type": data_type}
             for k, f in (("ev_user", "user"), ("ev_tgtip", "dst_ip"), ("ev_proc", "process"),
                          ("ev_cmdline", "cmdline"), ("ev_sha256", "hash")):
@@ -146,6 +190,11 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
                     attrs[k] = v
             if n0.get("message"):
                 attrs["message"] = str(n0["message"])[:500]
+            people = [str(h[2]["user"]) for h in ep if h[2].get("user")]
+            if apart:
+                attrs["message"] = f"{len(once):,} session(s) of {apart}. Addresses: " + (_counts([str(n["src_ip"]) for n in reversed(once.values()) if n.get("src_ip")], 5) or "not known")
+            elif len(set(people)) > 1:                     # the finding shows the first one: a new person must not be lost in the count
+                attrs["message"] = (attrs.get("message", "") + " | Accounts: " + _counts(people, 5)).lstrip(" |")
             mitre = list(dict.fromkeys(t for h in ep for t in (h[2].get("mitre") or [])))
             if mitre:                          # a THOR log names its ATT&CK ids
                 attrs["mitre"] = mitre

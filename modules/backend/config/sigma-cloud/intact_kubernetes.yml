@@ -1,0 +1,415 @@
+# Kubernetes: web sites of the cluster (ingress), callers without a sign-in, keys in workloads, and the events that
+# the cluster itself reports (2026-12-27). The other rules for its audit log are in config/sigma-gcp.
+#   - intact.ingress, intact.pod, intact.role_gives and intact.kube_* come from services/fusion/gcp_audit.py.
+#   - No published rule for these acts that we may ship was found (searched 2026-12-27), so the author is Intact.AI.
+#     The pages in `references` describe the attack or the product's log.
+---
+title: Kubernetes Login Removed From a Web Site
+id: e883ed9e-11d3-51e5-af84-2bf0a7eb828f
+status: experimental
+description: 'The ingress no longer asks for a sign-in: everybody who reaches the address can use the site.'
+references:
+- https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1562.007
+- attack.t1190
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.ingress: login-removed
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'The site now has its own sign-in: confirm that it asks for one'
+level: medium
+---
+title: Kubernetes Address Limit Removed From a Web Site
+id: 4104835f-0b0b-5853-a57b-d64077bb43a1
+status: experimental
+description: The ingress no longer has a list of permitted addresses, or the list permits every address.
+references:
+- https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1562.007
+- attack.t1190
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.ingress: limit-removed
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A site that is made public on purpose
+level: medium
+---
+title: Kubernetes Admin or Job Tool Published Without a Login
+id: e90b37bd-5f20-5d3a-b6b1-520ed4cc550b
+status: experimental
+description: A new ingress to a tool for administration or jobs has no sign-in and no list of addresses. Such tools can often run code.
+references:
+- https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+- attack.t1133
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.ingress: open-admin-tool
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'The tool has its own sign-in: confirm that it is on'
+level: medium
+---
+title: Kubernetes Login Added to a Web Site That Was Open Before
+id: 327b968a-81b1-5621-a5f5-ba795d99fff9
+status: experimental
+description: 'The ingress got a sign-in later than it was made. It was open before: read who used the site in that time.'
+references:
+- https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/annotations/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.ingress: login-added
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A change of the type of sign-in
+level: low
+---
+title: Kubernetes Anonymous Request for Server Data Allowed
+id: 7d2d1f39-b355-5c8d-b816-894ec0a079bf
+status: experimental
+description: The API server gave measurements, logs or debug data to a caller without a sign-in.
+references:
+- https://kubernetes.io/docs/reference/access-authn-authz/authentication/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.initial-access
+- attack.t1613
+- attack.t1190
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.actor_kind: anonymous
+    intact.ok: 'true'
+    requestURI|re: ^/(metrics|logs|debug|configz|stats|apis?/.+|openapi)\b
+  thing:
+    objectRef.resource|re: .
+  condition: selection and not thing
+falsepositives:
+- A monitoring server that reads the measurements without a sign-in
+level: medium
+---
+title: Kubernetes Key File of a Cloud Account in a Workload
+id: 2a319a73-e45c-5110-a8bf-f5dbdd6a5efb
+status: experimental
+description: The workload gets a downloaded key of a cloud account. Who can read the pod or the secret can take the key and use it anywhere.
+references:
+- https://cloud.google.com/iam/docs/best-practices-for-managing-service-account-keys
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.pod: key-file
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Usual for programs without workload identity
+level: low
+---
+title: Kubernetes Scheduled Job With a Public Image Without a Fixed Version
+id: 30a3ba03-7487-51ce-b5db-fe1b873d9001
+status: experimental
+description: Each run takes the newest image of a public registry. Who controls that image runs code in the cluster.
+references:
+- https://kubernetes.io/docs/concepts/containers/images/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1053.007
+- attack.t1195.002
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.pod: loose-image
+    objectRef.resource: cronjobs
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- Small jobs for maintenance
+level: low
+---
+title: Kubernetes Role That Can Change Running Workloads
+id: 2d9ec1af-2c62-5170-a06a-56faaf147697
+status: experimental
+description: The role can change or restart workloads but not make new ones. A changed workload can run any image.
+references:
+- https://kubernetes.io/docs/concepts/security/rbac-good-practices/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.006
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.role_gives: change-workloads
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A job that restarts a program each night
+level: low
+---
+title: Kubernetes Image From a Public IP Address or a Throw-Away Registry
+id: b9c34fee-2dd0-5022-9e28-2917f1500d32
+status: experimental
+description: A pod took its program from a bare public address, a tunnel, or a registry that keeps images for some hours. Ordinary software has a registry with a name.
+references:
+- https://kubernetes.io/docs/concepts/containers/images/
+- https://attack.mitre.org/techniques/T1610/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.initial-access
+- attack.t1610
+- attack.t1204.003
+logsource:
+  product: kubernetes
+  service: events
+detection:
+  selection:
+    intact.kube_event:
+    - Pulling
+    - Pulled
+    - Failed
+    - BackOff
+    intact.kube_image|re: ^((?!10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)\d{1,3}(\.\d{1,3}){3}(:\d+)?/|ttl\.sh/|[\w.-]+\.(ngrok(-free)?\.(io|app|dev)|trycloudflare\.com|loca\.lt|serveo\.net)(:\d+)?/)
+  condition: selection
+falsepositives:
+- A private registry without a name
+level: medium
+---
+title: Kubernetes Debug Pod for a Node Started
+id: bf304a54-2627-5d7b-ba2c-d0b6644a37c3
+status: experimental
+description: 'kubectl debug made a pod with the disk and the processes of a node: full control of that node.'
+references:
+- https://kubernetes.io/docs/tasks/debug/debug-cluster/kubectl-node-debug/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+logsource:
+  product: kubernetes
+  service: events
+detection:
+  selection:
+    intact.kube_event:
+    - Scheduled
+    - Pulling
+    - Pulled
+    - Created
+    - Started
+    intact.kube_kind: Pod
+    intact.kube_name|re: ^(node-debugger|node-shell|nsenter)-
+  condition: selection
+falsepositives:
+- An administrator who repairs a node
+level: medium
+---
+title: Kubernetes Pod Refused by a Security Rule
+id: eecca3f2-e1b7-5d8c-a99f-e19f052d25d7
+status: experimental
+description: The cluster did not make the pod because its settings are not permitted.
+references:
+- https://kubernetes.io/docs/concepts/security/pod-security-admission/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1610
+logsource:
+  product: kubernetes
+  service: events
+detection:
+  selection:
+    intact.kube_says|re: violates podsecurity|admission webhook .* denied the request|unable to validate against any (pod security policy|security context constraint)|denied by .*(gatekeeper|kyverno|binary authorization)
+  condition: selection
+falsepositives:
+- A new version of a program with settings that the rule does not permit
+level: low
+---
+title: Kubernetes Pod Waits for a Secret That Is Not There
+id: 6cae92cc-aa78-54cf-bf0a-c702beecb219
+status: experimental
+description: 'A secret or a setting that the pod needs is missing: deleted, or not made yet.'
+references:
+- https://kubernetes.io/docs/concepts/configuration/secret/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1489
+logsource:
+  product: kubernetes
+  service: events
+detection:
+  selection:
+    intact.kube_event:
+    - FailedMount
+    - Failed
+    - FailedAttachVolume
+    intact.kube_says|re: (secret|configmap)s? \"[^\"]*\" not found|references non-existent (secret|config) key
+  condition: selection
+falsepositives:
+- A deployment that makes the secret after the pod
+level: low
+---
+title: Kubernetes Image Could Not Be Loaded
+id: 60a4fb3b-6a12-58fd-a04c-8caa43076ec4
+status: experimental
+description: The registry refused the image, or does not have it.
+references:
+- https://kubernetes.io/docs/concepts/containers/images/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1204.003
+logsource:
+  product: kubernetes
+  service: events
+detection:
+  selection:
+    intact.kube_event:
+    - Failed
+    - BackOff
+    - ErrImagePull
+    - ImagePullBackOff
+    intact.kube_says|re: failed to pull|errimagepull|back-off pulling image|pull access denied|manifest unknown
+  condition: selection
+falsepositives:
+- A wrong version or an expired sign-in for the registry
+level: low
+---
+title: Kubernetes Node Lost or Short of Resources
+id: f44e3344-a615-571b-a7aa-29f4f0383526
+status: experimental
+description: A node stopped, or removed pods because memory or disk was used up. A program that calculates for an attacker can do this too.
+references:
+- https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1496
+- attack.t1499
+logsource:
+  product: kubernetes
+  service: events
+detection:
+  selection:
+    intact.kube_event:
+    - NodeNotReady
+    - EvictionThresholdMet
+    - Evicted
+    - SystemOOM
+    - OOMKilling
+    - TaintManagerEviction
+    - FreeDiskSpaceFailed
+  condition: selection
+falsepositives:
+- Cheap nodes that the provider takes back; a program that needs more memory
+level: low
+---
+title: Kubernetes Many Failed Health Checks (counted event)
+id: f7152ba9-179a-57c0-b15f-cca184a7ed38
+status: experimental
+description: '100 or more failed health checks in one namespace within 10 minutes: the service is down or overloaded.'
+references:
+- https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1499
+logsource:
+  product: kubernetes
+  service: events
+name: f7152ba9_counted
+detection:
+  selection:
+    intact.kube_event:
+    - Unhealthy
+  condition: selection
+falsepositives:
+- A slow start after an update
+level: informational
+---
+title: Kubernetes Many Failed Health Checks
+id: e84ade7c-1ea6-5089-9ff9-da4346be6725
+status: experimental
+description: '100 or more failed health checks in one namespace within 10 minutes: the service is down or overloaded.'
+references:
+- https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1499
+correlation:
+  type: event_count
+  rules:
+  - f7152ba9_counted
+  group-by:
+  - intact.kube_namespace
+  timespan: 10m
+  condition:
+    gte: 100
+falsepositives:
+- A slow start after an update
+level: low

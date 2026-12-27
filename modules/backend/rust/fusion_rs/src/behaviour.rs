@@ -279,6 +279,14 @@ fn auth_event(r: &Item, is_auth: bool) -> Option<(String, Val, bool, bool)> {
     if source.truthy() && source.to_text().ends_with(".amazonaws.com") && !source.to_text().contains("signin.") {
         return None;
     }
+    if get(n, "db").truthy() {                             // db_log.rs: a statement with "auth" and "invalid" is no sign-in
+        let (user, act) = (get(n, "user"), get(n, "action"));
+        let act = if act.truthy() { act.to_text().into_owned() } else { String::new() };
+        if !user.truthy() || !act.starts_with("login ") {
+            return None;
+        }
+        return Some((lower(&user.to_text()), get(n, "src_ip").clone(), act == "login succeeded", false));
+    }
     let first = match get(n, "users") {
         Val::List(l) => l.first().cloned().unwrap_or_default(),
         Val::Str(s) => s.chars().next().map_or(Val::Null, |c| c.to_string().into()),

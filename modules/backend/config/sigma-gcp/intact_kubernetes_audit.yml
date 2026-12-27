@@ -860,7 +860,10 @@ detection:
     - 403
   platform:
     intact.routine: 'true'
-  condition: selection and not platform
+  # A scanner of the internet, without a sign-in and refused: SigmaHQ's low rule keeps each request as context.
+  scanner:
+    intact.actor_kind: anonymous
+  condition: selection and not platform and not scanner
 falsepositives:
 - A new tool without its rights
 level: informational

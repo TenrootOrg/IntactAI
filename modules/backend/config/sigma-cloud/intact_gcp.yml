@@ -1,0 +1,596 @@
+# Google Cloud: acts that config/sigma-gcp does not have (2026-12-27).
+#   - intact.by_hand: a person, or an exported key; not a workload in Google's cloud (services/fusion/gcp_audit.py).
+#   - Method names: the audit log pages of each product, read 2026-12-27.
+#   - "(condition adapted by Intact.AI)": from Panther panther-analysis (Apache-2.0). "Intact.AI" alone: no
+#     published rule that we may ship was found.
+---
+title: GCP Many Stored Files Read by Hand (counted event)
+id: 277f85c5-fe2c-5d81-8b6b-f389f9f134e5
+status: experimental
+description: A person or an exported key read 300 or more different files of Cloud Storage within 10 minutes.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_gcs_object_exfiltration.yml
+- https://docs.cloud.google.com/storage/docs/audit-logging
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+logsource:
+  product: gcp
+  service: gcp.audit
+name: 277f85c5_counted
+detection:
+  selection:
+    intact.op: storage.objects.get
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- 'A person who copies a folder for their work: confirm the bucket'
+level: informational
+---
+title: GCP Many Stored Files Read by Hand
+id: 9dea4fc9-2c51-52d8-832e-fa5b5d108f30
+status: experimental
+description: A person or an exported key read 300 or more different files of Cloud Storage within 10 minutes.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_gcs_object_exfiltration.yml
+- https://docs.cloud.google.com/storage/docs/audit-logging
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - 277f85c5_counted
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    field: intact.object
+    gte: 300
+falsepositives:
+- 'A person who copies a folder for their work: confirm the bucket'
+level: medium
+---
+title: GCP Cloud SQL Database Copied or Restored by Hand
+id: 8330dff7-2260-5b9b-adbe-590f4ccb6971
+status: experimental
+description: A person or an exported key made a second database with the same data, or put a backup into a database. The copy has its own accounts and its own network settings.
+references:
+- https://docs.cloud.google.com/sql/docs/postgres/audit-logging
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1578
+- attack.t1213.006
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op:
+    - cloudsql.instances.clone
+    - cloudsql.instances.restoreBackup
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- A copy for a test, or a repair
+level: medium
+---
+title: GCP Cloud SQL Data Imported by Hand
+id: 50664c34-a206-5d65-a736-9366e21b57c9
+status: experimental
+description: A person or an exported key ran a file with SQL or data in a database.
+references:
+- https://docs.cloud.google.com/sql/docs/postgres/audit-logging
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.impact
+- attack.t1565.001
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op: cloudsql.instances.import
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- A move of data
+level: low
+---
+title: GCP Cloud SQL Account Created or Changed by Hand
+id: f7e1ea91-0e62-5675-9178-b23bb86493e1
+status: experimental
+description: A new database account, or a new password for one.
+references:
+- https://docs.cloud.google.com/sql/docs/postgres/audit-logging
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.003
+- attack.t1098
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op:
+    - cloudsql.users.create
+    - cloudsql.users.update
+    - cloudsql.users.insert
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- An administrator at work
+level: low
+---
+title: GCP Cloud SQL Audit or Statement Log Turned Off
+id: 2774c49f-4c3f-556c-821d-904b53fb87fe
+status: experimental
+description: The database no longer writes its connections or statements to the log.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_sql_config_changes.yml
+- https://docs.cloud.google.com/sql/docs/postgres/audit-logging
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|startswith: cloudsql.instances.
+    intact.op|endswith:
+    - update
+    - patch
+    intact.ok: 'true'
+    protoPayload.request.body.settings.databaseFlags|re: '"name": ?"(cloudsql\.enable_pgaudit|pgaudit\.log|log_connections|log_statement|general_log|cloudsql_mysql_audit)", ?"value": ?"(off|none|0|)"'
+  condition: selection
+falsepositives:
+- An administrator who limits the size of the log
+level: medium
+---
+title: GCP Cloud SQL Backups or Delete Protection Turned Off
+id: f0c446fb-9052-5813-a7b3-483ad037ffc5
+status: experimental
+description: The database can be deleted, or has no new backups. Small test databases have this setting too.
+references:
+- https://docs.cloud.google.com/sql/docs/postgres/audit-logging
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1490
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  act:
+    intact.op|startswith: cloudsql.instances.
+    intact.op|endswith:
+    - update
+    - patch
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  sel_backup:
+    protoPayload.request.body.settings.backupConfiguration.enabled: 'false'
+  sel_delete:
+    protoPayload.request.body.settings.deletionProtectionEnabled: 'false'
+  condition: act and 1 of sel_*
+falsepositives:
+- Test databases
+level: low
+---
+title: GCP Many Secrets Deleted by Hand (counted event)
+id: 81d6deaf-5c32-541a-a3dc-714ff9113400
+status: experimental
+description: A person or an exported key deleted 5 or more secrets within one hour.
+references:
+- https://docs.cloud.google.com/secret-manager/docs/audit-logging
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1531
+logsource:
+  product: gcp
+  service: gcp.audit
+name: 81d6deaf_counted
+detection:
+  selection:
+    intact.op|contains: SecretManagerService.D
+    intact.op|endswith:
+    - DeleteSecret
+    - DestroySecretVersion
+    - DisableSecretVersion
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- A clean-up of old secrets
+level: informational
+---
+title: GCP Many Secrets Deleted by Hand
+id: 28786f8c-d745-522f-bbec-389b627b25ca
+status: experimental
+description: A person or an exported key deleted 5 or more secrets within one hour.
+references:
+- https://docs.cloud.google.com/secret-manager/docs/audit-logging
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1531
+correlation:
+  type: value_count
+  rules:
+  - 81d6deaf_counted
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    field: intact.object
+    gte: 5
+falsepositives:
+- A clean-up of old secrets
+level: medium
+---
+title: GCP BigQuery Data Exported by Hand
+id: e5c39c06-81e8-58ba-a131-c607aa47fb1d
+status: experimental
+description: A person or an exported key wrote a table to files in a bucket.
+references:
+- https://docs.cloud.google.com/bigquery/docs/reference/auditlogs
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.collection
+- attack.t1537
+- attack.t1530
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  act:
+    protoPayload.metadata.jobChange.job.jobConfig.type:
+    - EXPORT
+    - EXTRACT
+  old:
+    protoPayload.metadata.jobInsertion.job.jobConfig.type:
+    - EXPORT
+    - EXTRACT
+  condition: selection and (act or old)
+falsepositives:
+- Persons who analyse data do this
+level: low
+---
+title: GCP Many BigQuery Tables Read by Hand (counted event)
+id: 935ca4a4-35f8-5d4d-acf7-b731db95c2ee
+status: experimental
+description: A person or an exported key read 50 or more different tables within one hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_bigquery_large_scan.yml
+- https://docs.cloud.google.com/bigquery/docs/reference/auditlogs
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1213.006
+- attack.t1530
+logsource:
+  product: gcp
+  service: gcp.audit
+name: 935ca4a4_counted
+detection:
+  selection:
+    protoPayload.metadata.tableDataRead.reason|re: .
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  daily:
+    intact.object|re: _\d{6,8}$
+  schema:
+    intact.object|contains: INFORMATION_SCHEMA
+  condition: selection and not daily and not schema
+falsepositives:
+- A report tool that runs with a person's account
+level: informational
+---
+title: GCP Many BigQuery Tables Read by Hand
+id: 51b22846-2d0f-5ffe-9a69-c2a86ac908d3
+status: experimental
+description: A person or an exported key read 50 or more different tables within one hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_bigquery_large_scan.yml
+- https://docs.cloud.google.com/bigquery/docs/reference/auditlogs
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1213.006
+- attack.t1530
+correlation:
+  type: value_count
+  rules:
+  - 935ca4a4_counted
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    field: intact.object
+    gte: 50
+falsepositives:
+- A report tool that runs with a person's account
+level: medium
+---
+title: GCP Kubernetes Cluster Log Turned Off
+id: f91d4722-6553-5eda-b08e-8fde8043a4f2
+status: experimental
+description: The cluster no longer sends its logs to Cloud Logging.
+references:
+- https://docs.cloud.google.com/kubernetes-engine/docs/how-to/audit-logging
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  act:
+    intact.op|startswith: google.container.
+    intact.op|endswith:
+    - UpdateCluster
+    - SetLoggingService
+    intact.ok: 'true'
+  sel_service:
+    protoPayload.request.loggingService: none
+  sel_update:
+    protoPayload.request.update.desiredLoggingService: none
+  condition: act and 1 of sel_*
+falsepositives:
+- A test cluster without a log
+level: medium
+---
+title: GCP Kubernetes Cluster Opened to Every Address
+id: 522f7d3c-263b-55a9-ad6f-49a3b7028656
+status: experimental
+description: Every address of the internet can now reach the API server of the cluster.
+references:
+- https://docs.cloud.google.com/kubernetes-engine/docs/how-to/latest/network-isolation
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1562.007
+- attack.t1133
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  act:
+    intact.op|startswith: google.container.
+    intact.op|endswith:
+    - UpdateCluster
+    - SetMasterAuthorizedNetworks
+    - SetMasterAuth
+    intact.ok: 'true'
+  sel_list:
+    protoPayload.request.update.desiredMasterAuthorizedNetworksConfig.cidrBlocks|contains: 0.0.0.0/0
+  sel_off:
+    protoPayload.request.update.desiredMasterAuthorizedNetworksConfig.enabled: 'false'
+  condition: act and 1 of sel_*
+falsepositives:
+- A cluster that people reach from many places
+level: medium
+---
+title: GCP Request Refused by a Service Perimeter
+id: f254f069-9339-50bd-a84b-dcf6b4365c52
+status: experimental
+description: A request came from outside the perimeter that protects the data.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_access_attempts_violating_vpc_service_controls.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1537
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.ok: 'false'
+    protoPayload.status.message|re: (?i)vpc service controls|vpcServiceControlsUniqueIdentifier|SECURITY_POLICY_VIOLATED
+  condition: selection
+falsepositives:
+- A new program or a new office outside the perimeter
+level: low
+---
+title: GCP Many Different Requests Refused by a Service Perimeter (counted event)
+id: 9e708822-c451-57a7-9c76-6566c4462439
+status: experimental
+description: One account got 5 or more different refusals of the perimeter within 10 minutes.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_access_attempts_violating_vpc_service_controls.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.discovery
+- attack.t1537
+- attack.t1580
+logsource:
+  product: gcp
+  service: gcp.audit
+name: 9e708822_counted
+detection:
+  selection:
+    intact.ok: 'false'
+    protoPayload.status.message|re: (?i)vpc service controls|vpcServiceControlsUniqueIdentifier|SECURITY_POLICY_VIOLATED
+  condition: selection
+falsepositives:
+- A new program outside the perimeter
+level: informational
+---
+title: GCP Many Different Requests Refused by a Service Perimeter
+id: bcae6388-96c4-5d21-9c19-d044f3a5be0b
+status: experimental
+description: One account got 5 or more different refusals of the perimeter within 10 minutes.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_access_attempts_violating_vpc_service_controls.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.discovery
+- attack.t1537
+- attack.t1580
+correlation:
+  type: value_count
+  rules:
+  - 9e708822_counted
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    field: intact.op
+    gte: 5
+falsepositives:
+- A new program outside the perimeter
+level: medium
+---
+title: GCP Commands Sent to Machines With OS Config
+id: 17935ec2-3a76-591e-a3e0-ffcd6c45f4cf
+status: experimental
+description: A person or an exported key ran a patch job or a policy. Both can run a script as administrator on many machines at the same time.
+references:
+- https://docs.cloud.google.com/compute/vm-manager/docs/audit-logging
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1651
+- attack.t1072
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|startswith: google.cloud.osconfig.
+    intact.op|endswith:
+    - ExecutePatchJob
+    - CreatePatchDeployment
+    - UpdatePatchDeployment
+    - CreateOSPolicyAssignment
+    - UpdateOSPolicyAssignment
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- 'Planned updates: confirm the script and the machines'
+level: medium
+---
+title: GCP Machine Given Another Service Account by Hand
+id: 7a8aa6d8-5180-5f5b-9b51-c996698f14b3
+status: experimental
+description: Who can sign in to the machine now has the rights of this account.
+references:
+- https://docs.cloud.google.com/compute/docs/logging/audit-logging
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098
+- attack.t1078.004
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: compute.instances.setServiceAccount
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- An administrator who corrects the rights of a program
+level: medium
+---
+title: GCP Deployment Manager Used by Hand
+id: bdb458b0-aae3-5a63-9aa4-cb803a7c1859
+status: experimental
+description: 'A deployment runs with the rights of Google''s own agent, usually Editor: a person with few rights can get more.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_privilege_escalation_by_deployments_create.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1548
+- attack.t1078.004
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|contains: deploymentmanager.deployments.
+    intact.op|endswith:
+    - insert
+    - update
+    - patch
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- Projects that still use Deployment Manager
+level: medium
+---
+title: GCP Tag Attached to a Resource by Hand
+id: f68f06b5-269e-5a8f-b761-78d3088ab01f
+status: experimental
+description: 'Access rules can depend on a tag: a new tag can give or remove rights.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/gcp_audit_rules/gcp_tag_binding_creation.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1098
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: TagBindings.CreateTagBinding
+    intact.ok: 'true'
+    intact.by_hand: 'true'
+  condition: selection
+falsepositives:
+- Work on costs and order
+level: low

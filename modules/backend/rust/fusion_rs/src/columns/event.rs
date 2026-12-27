@@ -1,7 +1,7 @@
 //! A row as the rules see it: `sigma_event`, `rule_fields`, `_asa_fields`; who did it: `_aws_who`,
 //! `_event_who`, `_cloud_who`; and what a log is: `guess_type`, `recognized`.
 use super::text::is_mail;
-use super::{cloud_audit, cloudtrail, network_audit, or_empty, server_log, Raised};
+use super::{cloud_audit, cloudtrail, db_log, network_audit, or_empty, server_log, Raised};
 use crate::pyre::I;
 use crate::value::{head, is_space, lower, strip, Item, Row, Str, Val};
 use crate::{json, lazy_re, ts};
@@ -147,6 +147,9 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
         }
         asa_fields(s, &mut row);
         network_audit::device_line(s, &mut row);
+        for (k, v) in db_log::of_line(s, "").0 {
+            row.set(k, v);
+        }
         return Ok(Event::Whole(row));
     }
     let mut more = rule_fields(raw)?;
@@ -179,22 +182,12 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
         cloudtrail::enrich(&mut row);                      // CloudTrail: the request's facts
         return Ok(Event::Whole(row));
     }
-    // Azure / Entra / Microsoft 365 / Google audit: intact.* fields; else what a server or a container wrote;
-    // else a device or a web edge
-    let mut facts = if more.iter().any(|(k, _)| raw.has(k)) {
+    let facts = if more.iter().any(|(k, _)| raw.has(k)) {
         let row = with(raw, more.clone());
-        let mut got = Some(cloud_audit::facts(&row)).filter(|f| !f.is_empty()).unwrap_or_else(|| server_log::facts_of(|| row.iter()));
-        if got.is_empty() {
-            network(row.iter(), &mut got);
-        }
-        got
+        row_facts(|| row.iter())
     } else {
-        let cells = || raw.iter().chain(more.iter());
-        Some(cloud_audit::facts_of(cells)).filter(|f| !f.is_empty()).unwrap_or_else(|| server_log::facts_of(cells))
+        row_facts(|| raw.iter().chain(more.iter()))
     };
-    if facts.is_empty() {
-        network(raw.iter().chain(more.iter()), &mut facts);
-    }
     for (k, v) in facts.0 {
         more.set(k, v);
     }
@@ -203,6 +196,25 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
 
 /// `_network`: the facts of a firewall, VPN or web application firewall row, added to `out`; a line of the
 /// device kept in one column of a search result gets the fields of the plain line too.
+/// Whose row it is: a cloud's audit log; else a device or a web edge; else what a server or a container wrote.
+/// A database's words are read in each of them.
+fn row_facts<'a, I: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> I) -> Row {
+    let mut got = cloud_audit::facts_of(&cells);
+    if got.is_empty() {
+        network(cells(), &mut got);
+        if !got.iter().any(|(k, _)| k.starts_with("intact.")) {
+            let edge = std::mem::replace(&mut got, server_log::facts_of(&cells));
+            for (k, v) in edge.0 {
+                got.set(k, v);
+            }
+        }
+    }
+    for (k, v) in db_log::facts_of(&cells).0 {
+        got.set(k, v);
+    }
+    got
+}
+
 fn network<'a>(cells: impl Iterator<Item = (&'a Str, &'a Val)>, out: &mut Row) {
     let got = network_audit::facts(cells);
     if let Some(Val::Str(t)) = got.get("_text") {
@@ -462,13 +474,13 @@ pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
     if half(count(&|r| r.n.iter().any(|(k, _)| joins(k))), rows.len()) {
         return Ok(true);
     }
-    // A cloud audit log of what applications did names no user, host or address column; a log service's
-    // wrapper around the lines of programs does not either.
+    // A cloud audit log of what applications did, or a database's log, names no user, host or address column; a
+    // log service's wrapper around the lines of programs does not either.
     let top = &rows[..rows.len().min(50)];
     let mut n = 0;
     for r in top {
         let ev = sigma_event(&r.raw)?;
-        n += usize::from(ev.has("intact.cloud") || !unnamed && ev.has("_text") && !r.raw.has("_line"));
+        n += usize::from(ev.has("intact.cloud") || ev.has("intact.db") || !unnamed && ev.has("_text") && !r.raw.has("_line"));
     }
     Ok(half(n, top.len()))
 }

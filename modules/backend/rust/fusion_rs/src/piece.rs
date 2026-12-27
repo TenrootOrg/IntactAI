@@ -72,6 +72,12 @@ impl pass::Rows for Columns<'_> {
     fn line_joins(&self, n: &mut Row, ev: &Row) {
         columns::server_log::joins(n, ev);
     }
+    fn who_else(&self, n: &mut Row, ev: &Row) {
+        if ev.has("intact.db") {
+            columns::db_log::joins(n, ev);
+        }
+        columns::gcp_audit::session(n, ev);
+    }
 }
 
 /// first_ts and last_ts

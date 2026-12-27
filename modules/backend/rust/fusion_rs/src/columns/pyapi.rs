@@ -134,6 +134,10 @@ fn _facts<'p>(py: Python<'p>, raw: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyD
     row_to(py, &cloud_audit::facts(&row_from(raw)?))
 }
 #[pyfunction]
+fn _db_facts<'p>(py: Python<'p>, raw: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyDict>> {
+    row_to(py, &super::db_log::facts(&row_from(raw)?))
+}
+#[pyfunction]
 fn _enrich<'p>(py: Python<'p>, raw: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyDict>> {
     let mut r = row_from(raw)?;
     cloudtrail::enrich(&mut r);
@@ -198,6 +202,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_sigma_event, m)?)?;
     m.add_function(wrap_pyfunction!(_rule_fields, m)?)?;
     m.add_function(wrap_pyfunction!(_facts, m)?)?;
+    m.add_function(wrap_pyfunction!(_db_facts, m)?)?;
     m.add_function(wrap_pyfunction!(_enrich, m)?)?;
     m.add_function(wrap_pyfunction!(_aws_who, m)?)?;
     m.add_function(wrap_pyfunction!(_event_who, m)?)?;

@@ -21,6 +21,8 @@ pub trait Rows: Sync {
     fn cloud_who(&self, n: &mut Row, ev: &Row);
     /// `server_log.joins`, for a row with an intact.line
     fn line_joins(&self, _n: &mut Row, _ev: &Row) {}
+    /// `db_log.joins` and `gcp_audit.session`, for a row with an intact.db or an objectRef.subresource
+    fn who_else(&self, _n: &mut Row, _ev: &Row) {}
 }
 
 pub type Log<'l> = &'l dyn Fn(&str, &str);
@@ -114,6 +116,9 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
                 rows.cloud_who(n, &row);
             } else if row.has("intact.line") || row.has("intact.web") {
                 rows.line_joins(n, &row);
+            }
+            if row.has("intact.db") || row.has("objectRef.subresource") {
+                rows.who_else(n, &row);
             }
             let ev = Event::new(&row);
             let p = profiles(&ev);

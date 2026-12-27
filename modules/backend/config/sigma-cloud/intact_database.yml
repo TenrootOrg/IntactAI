@@ -1,0 +1,1546 @@
+# What the log of a database server shows: PostgreSQL, MySQL / MariaDB, SQL Server, MongoDB, Redis (2026-12-27).
+# Generic: no organisation, database, account or tool brand name.
+#   - The fields intact.db*, intact.sql and intact.sql_code come from services/fusion/db_log.py, so one rule reads
+#     the server's own file and the forms of Google Cloud SQL, AWS RDS and Azure.
+#   - intact.sql_code has '?' for each value: a word inside a value is not a command.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one (Microsoft Sentinel MIT,
+#     SigmaHQ DRL 1.1). "Intact.AI" alone: no published rule for this log that we may ship (searched 2026-12-27);
+#     the pages in `references` describe the attack.
+# Levels: a command, a secret file or a planted file through SQL is high; one administrator action is medium at most;
+# what applications and backups do all day is low.
+---
+title: PostgreSQL Ran a Command of the Operating System
+id: 6727d2ce-f018-520a-b03e-15545e3d302a
+status: experimental
+description: 'COPY ... PROGRAM, or a file table with a program, starts a command on the database server. The attempt counts too: a refused one shows the same intention.'
+references:
+- https://www.postgresql.org/support/security/CVE-2019-9193/
+- https://www.postgresql.org/docs/current/sql-copy.html
+- https://www.postgresql.org/docs/current/file-fdw.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1059
+- attack.t1190
+logsource:
+  product: database
+  service: postgresql
+detection:
+  sel_copy:
+    intact.sql_code|re: \bcopy\b[^;]*\b(from|to) program\b
+  sel_table:
+    intact.sql_code|re: \bcreate foreign table\b.*\boptions ?\([^)]*\bprogram\b
+  sel_result:
+    intact.db_says|re: ^program ".*" failed|\bcopy to or from an external program
+  condition: 1 of sel*
+falsepositives:
+- 'A load job of the database''s administrator that runs a program: confirm the program'
+level: high
+---
+title: PostgreSQL Function That Can Start Programs
+id: 360cf091-41d0-50ef-b59b-3542a1968f2c
+status: experimental
+description: A function or a code block in a language without limits calls the operating system, or loads a library from outside PostgreSQL's own folder.
+references:
+- https://www.postgresql.org/docs/current/plpython.html
+- https://www.postgresql.org/docs/current/xfunc-c.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1059
+- attack.t1505.001
+logsource:
+  product: database
+  service: postgresql
+detection:
+  make:
+    intact.sql|re: \b(create (or replace )?(function|procedure)|do )\b
+  lang:
+    intact.sql|re: language '?(plpython[23]?u|plperlu|pltclu|plruby|plrubyu)\b
+  calls:
+    intact.sql|re: os\.(system|popen|exec)|subprocess|\bpopen\b|\bpty\b|socket|\bsystem ?\(|\bexec ?\(|\bqx\b|`|open3|runtime
+  shell:
+    intact.sql|re: language '?plsh\b
+  library:
+    intact.sql|re: \bas '((/|\\|\.\./|[a-z]:)[^']*)'.*language '?c\b|language '?c\b.*\bas '(/|\\|\.\./|[a-z]:)
+  condition: make and ((lang and calls) or shell or library)
+falsepositives:
+- An extension that an administrator builds and installs by hand
+level: high
+---
+title: PostgreSQL Function in a Language Without Limits
+id: 98606d6c-c27d-556c-8c15-11b8d9941b68
+status: experimental
+description: Code in this language can read files and start programs with the rights of the server. Only a superuser can make it.
+references:
+- https://www.postgresql.org/docs/current/plpython.html
+- https://www.postgresql.org/docs/current/sql-createlanguage.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505.001
+logsource:
+  product: database
+  service: postgresql
+detection:
+  sel_make:
+    intact.sql|re: \b(create (or replace )?(function|procedure)|do )\b.*language '?(plpython[23]?u|plperlu|pltclu|plrubyu)\b
+  sel_ext:
+    intact.sql_code|re: \bcreate (extension|(trusted |procedural )*language) (if not exists )?"?(plpython[23]?u|plperlu|pltclu|plsh|pljavau|plrubyu)\b
+  condition: 1 of sel*
+falsepositives:
+- An application that uses such functions, at its installation
+level: medium
+---
+title: PostgreSQL Read a Secret File of the Server
+id: 1b7923d9-1433-5859-a3e5-625aad50675d
+status: experimental
+description: A statement reads a system, account or key file of the database server.
+references:
+- https://www.postgresql.org/docs/current/functions-admin.html
+- https://www.postgresql.org/docs/current/lo-funcs.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1005
+- attack.t1552.001
+logsource:
+  product: database
+  service: postgresql
+detection:
+  sel_function:
+    intact.sql|re: \b(pg_read_file|pg_read_binary_file|lo_import|pg_ls_dir|pg_stat_file) ?\( ?e?'[^']*(/etc/|/root|/home/|\.ssh|/proc/|id_(rsa|ed25519|ecdsa)|/secrets?/|\.pgpass|\.my\.cnf|\.aws/|\.kube/|c:[\\/]+windows|c:[\\/]+users)
+  sel_copy:
+    intact.sql|re: \bcopy\b[^;]*\bfrom e?'[^']*(/etc/|/root|/home/|\.ssh|/proc/|id_(rsa|ed25519|ecdsa)|/secrets?/|\.pgpass|\.my\.cnf|\.aws/|\.kube/|c:[\\/]+windows|c:[\\/]+users)
+  condition: 1 of sel*
+falsepositives:
+- A load job that reads its file from a home folder
+level: high
+---
+title: PostgreSQL Read a File of the Server
+id: 747586e9-e442-528e-8389-b10f0c77880a
+status: experimental
+description: A statement reads a file of the database server. Ordinary applications do not need these functions.
+references:
+- https://www.postgresql.org/docs/current/functions-admin.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1005
+logsource:
+  product: database
+  service: postgresql
+detection:
+  selection:
+    intact.sql_code|re: \b(pg_read_file|pg_read_binary_file|lo_import) ?\(
+  secret:
+    intact.sql|re: (/etc/|/root|/home/|\.ssh|/proc/|id_(rsa|ed25519|ecdsa)|/secrets?/|\.pgpass|\.my\.cnf|\.aws/|\.kube/|c:[\\/]+windows|c:[\\/]+users)
+  condition: selection and not secret
+falsepositives:
+- A monitoring or repair tool that reads the server's own files
+level: medium
+---
+title: PostgreSQL Wrote a File on the Server
+id: f7b3c613-adf3-5205-bd8b-5600f8c55ca2
+status: experimental
+description: A statement writes a file on the database server through a large object, or puts a file where a web server, cron or SSH reads it.
+references:
+- https://www.postgresql.org/docs/current/lo-funcs.html
+- https://www.postgresql.org/docs/current/sql-copy.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.command-and-control
+- attack.t1105
+- attack.t1505.003
+logsource:
+  product: database
+  service: postgresql
+detection:
+  sel_object:
+    intact.sql_code|re: \blo_export ?\(
+  sel_copy:
+    intact.sql|re: \bcopy\b[^;]*\bto e?'[^']*(\.php|\.phtml|\.jspx?|\.asp|\.ashx|/www/|/html/|htdocs|wwwroot|cron|\.ssh|/etc/|\.sh'|\.so'|\.dll'|\.exe'|\.bat'|\.service|\.bashrc|\.profile|startup)
+  condition: 1 of sel*
+falsepositives:
+- An application that keeps documents as large objects and exports them on the server
+level: high
+---
+title: PostgreSQL Password Hashes Read
+id: cf4e81b1-82df-52a1-8e79-1578bf964ebf
+status: experimental
+description: A statement reads the password hashes of the database's accounts.
+references:
+- https://www.postgresql.org/docs/current/view-pg-shadow.html
+- https://www.postgresql.org/docs/current/catalog-pg-authid.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1003
+- attack.t1555
+logsource:
+  product: database
+  service: postgresql
+detection:
+  table:
+    intact.sql_code|re: \b(from|join) (pg_catalog\.)?(pg_shadow|pg_authid)\b
+  secret:
+    intact.sql_code|re: \bpasswd\b|\brolpassword\b|\*
+  pooler:
+    intact.sql_code|re: where (\w+\.)?(usename|rolname) ?= ?(\$1|'\?')
+  dump:
+    intact.db_app|startswith:
+    - pg_dumpall
+    - pg_upgrade
+  condition: table and secret and not pooler and not dump
+falsepositives:
+- An administrator who copies the accounts to a new server
+level: medium
+---
+title: PostgreSQL Administrator Rights Given
+id: 1871f7e7-f090-5716-827f-3a723a6e1988
+status: experimental
+description: An account became superuser, or got a role that controls the server, its files or all data.
+references:
+- https://www.postgresql.org/docs/current/predefined-roles.html
+- https://www.postgresql.org/docs/current/role-attributes.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098
+logsource:
+  product: database
+  service: postgresql
+detection:
+  sel_super:
+    intact.sql_code|re: \b(create|alter) (role|user|group) .*(?<!no)\bsuperuser\b
+  sel_grant:
+    intact.sql_code|re: \bgrant [^;]*"?\b(pg_execute_server_program|pg_read_server_files|pg_write_server_files|pg_read_all_data|pg_write_all_data|rds_superuser|cloudsqlsuperuser|alloydbsuperuser|azure_pg_admin)\b"? ?[^;]*\bto\b
+  condition: 1 of sel*
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: PostgreSQL Audit or Statement Logging Turned Off
+id: 6565a9cf-889b-5228-b0e3-cb2a633182d2
+status: experimental
+description: The server, an account or a session no longer writes its connections or statements to the log.
+references:
+- https://www.postgresql.org/docs/current/runtime-config-logging.html
+- https://github.com/pgaudit/pgaudit/blob/main/README.md
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+- attack.t1562.002
+logsource:
+  product: database
+  service: postgresql
+detection:
+  sel_set:
+    intact.sql|re: \bset (session |local )?(log_statement|log_connections|log_disconnections|logging_collector|log_min_error_statement|log_min_messages|log_destination|pgaudit\.log|pgaudit\.role) ?(=|to) ?('?(none|off|false|no|0|panic|fatal)'?|'')( |;|$)
+  sel_changed:
+    intact.db_says|re: ^parameter "(log_statement|log_connections|log_disconnections|logging_collector|pgaudit\.log)" changed to "(none|off)?"
+  sel_drop:
+    intact.sql_code|re: \bdrop extension (if exists )?\"?pgaudit\b
+  condition: 1 of sel*
+falsepositives:
+- A script that hides a new password from the log for one statement
+level: medium
+---
+title: PostgreSQL Setting That Runs Code Changed
+id: 3eeca871-a6ee-537c-807c-988b3c360427
+status: experimental
+description: This setting holds a command or a library that the server runs by itself.
+references:
+- https://www.postgresql.org/docs/current/runtime-config-wal.html
+- https://www.postgresql.org/docs/current/runtime-config-client.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1505.001
+logsource:
+  product: database
+  service: postgresql
+detection:
+  selection:
+    intact.sql|re: \balter (system|role|user|database) .*\bset \b(archive_command|archive_library|restore_command|archive_cleanup_command|recovery_end_command|ssl_passphrase_command|(shared|session|local)_preload_libraries|dynamic_library_path|jit_provider) ?(=|to) ?
+  condition: selection
+falsepositives:
+- The setup of backups, replication or an extension
+level: medium
+---
+title: PostgreSQL Setting Runs a Downloaded or Hidden Command
+id: 35ca36f2-247d-56ed-a268-8c4e4185ae5b
+status: experimental
+description: The command that the server runs by itself opens a network connection, a shell with a script, or hidden code.
+references:
+- https://www.postgresql.org/docs/current/runtime-config-wal.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1505.001
+- attack.t1059.004
+logsource:
+  product: database
+  service: postgresql
+detection:
+  selection:
+    intact.sql|re: \balter (system|role|user|database) .*\bset \b(archive_command|archive_library|restore_command|archive_cleanup_command|recovery_end_command|ssl_passphrase_command|(shared|session|local)_preload_libraries|dynamic_library_path|jit_provider) ?(=|to) ?.*(\bcurl\b|\bwget\b|/dev/tcp/|\bbase64\b|\bncat?\b|bash -[ci]|python[23]? -c|perl -e)
+  condition: selection
+falsepositives:
+- A backup command that sends the archive with curl
+level: high
+---
+title: PostgreSQL Connects to Another Server From a Statement
+id: 9e7dce9e-d86c-537e-a21d-33eb3e8c94a4
+status: experimental
+description: 'dblink or a foreign server: the database opens a connection to an address that the statement names. Data can leave this way.'
+references:
+- https://www.postgresql.org/docs/current/dblink.html
+- https://www.postgresql.org/docs/current/postgres-fdw.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1048
+logsource:
+  product: database
+  service: postgresql
+detection:
+  selection:
+    intact.sql_code|re: \bdblink(_connect)?(_u)? ?\(|\bcreate server .* foreign data wrapper\b
+  condition: selection
+falsepositives:
+- Applications that join two databases
+level: low
+---
+title: PostgreSQL Process Stopped by a Memory Error
+id: a840f52d-e74e-546d-9058-0f47174da572
+status: experimental
+description: A server process ended with a memory error. A fault of an extension does this, and so does an exploit.
+references:
+- https://www.postgresql.org/docs/current/server-shutdown.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1203
+logsource:
+  product: database
+  service: postgresql
+detection:
+  selection:
+    intact.db_says|re: server process .* was terminated by (signal (4|6|7|11)\b|exception)
+  condition: selection
+falsepositives:
+- A fault in an extension or in the hardware
+level: low
+---
+title: Database Deleted
+id: 88bd9faa-1236-531f-b9d9-9a018f6e2fc7
+status: experimental
+description: A whole database was deleted.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Analytic%20Rules/Detection-HotwordsDropStatefulAnomalyOnDatabase.yaml
+- https://www.postgresql.org/docs/current/sql-dropdatabase.html
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: database
+detection:
+  sel_sql:
+    intact.sql_code|re: '\bdrop (database|schema) '
+  sel_mongo:
+    intact.db: mongodb
+    intact.db_says|startswith: dropdatabase
+  schema:
+    intact.db:
+    - postgresql
+    - sqlserver
+    intact.sql_code|re: \bdrop schema (?!.*\bpublic\b)
+  test:
+    intact.sql_code|re: drop database (if exists )?["`\[]?(\w*[_-])?(test|tests|testing|tmp|temp|ci|preview)([_-]?\w*)?["`\]]?( |;|$)
+  test_name:
+    intact.db: mongodb
+    intact.db_name|re: (?i)(^|[_-])(test|tests|testing|tmp|temp|ci|preview)([_-]|$)
+  condition: 1 of sel* and not schema and not test and not test_name
+falsepositives:
+- 'A planned removal: confirm who asked for it'
+level: medium
+---
+title: Test Database or Schema Deleted
+id: b49c12de-7344-5994-87e1-1096decb3f6c
+status: experimental
+description: A database with the name of a test, or one schema, was deleted. Test pipelines do this all day.
+references:
+- https://www.postgresql.org/docs/current/sql-dropdatabase.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: database
+detection:
+  schema:
+    intact.db:
+    - postgresql
+    - sqlserver
+    intact.sql_code|re: \bdrop schema (?!.*\bpublic\b)
+  test:
+    intact.sql_code|re: drop database (if exists )?["`\[]?(\w*[_-])?(test|tests|testing|tmp|temp|ci|preview)([_-]?\w*)?["`\]]?( |;|$)
+  test_name:
+    intact.db: mongodb
+    intact.db_says|startswith: dropdatabase
+    intact.db_name|re: (?i)(^|[_-])(test|tests|testing|tmp|temp|ci|preview)([_-]|$)
+  condition: schema or test or test_name
+falsepositives:
+- Test pipelines
+level: low
+---
+title: Many Database Tables Deleted (counted event)
+id: 6b93c0d5-e86c-5479-aa8e-4fba91699706
+status: experimental
+description: One account deleted 20 or more tables within 10 minutes.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Analytic%20Rules/Detection-HotwordsDropStatefulAnomalyOnDatabase.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/OracleDatabaseAudit/Analytic%20Rules/OracleDBAuditDropManyTables.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: database
+name: 6b93c0d5_counted
+detection:
+  selection:
+    intact.sql_code|re: '(^|; ?)drop table '
+  temporary:
+    intact.sql_code|re: drop table (if exists )?["`\[]?(\w+["`\]]?\.["`\[]?)?(#|pg_temp|tmp|temp|stg_|staging|_|\w*__dbt|\w*_(tmp|temp|old|backup)\b)
+  condition: selection and not temporary
+falsepositives:
+- A test run or an uninstall that removes its own tables
+level: informational
+---
+title: Many Database Tables Deleted
+id: a728b9e1-1fea-5abf-9938-4c4236313a3f
+status: experimental
+description: One account deleted 20 or more tables within 10 minutes.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Analytic%20Rules/Detection-HotwordsDropStatefulAnomalyOnDatabase.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/OracleDatabaseAudit/Analytic%20Rules/OracleDBAuditDropManyTables.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - 6b93c0d5_counted
+  group-by:
+  - intact.db_client
+  - intact.db_user
+  - intact.db_name
+  timespan: 10m
+  condition:
+    field: intact.sql_code
+    gte: 20
+falsepositives:
+- A test run or an uninstall that removes its own tables
+level: medium
+---
+title: Ransom Note Written to a Database
+id: 4b2ffa61-ad3c-5398-9cc7-8780da34a797
+status: experimental
+description: A table, a database or a row with the words of a ransom note. Attackers delete the data of an open server and leave this.
+references:
+- https://attack.mitre.org/techniques/T1486/
+- https://www.mongodb.com/docs/manual/administration/security-checklist/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1486
+- attack.t1485
+- attack.t1491
+logsource:
+  product: database
+detection:
+  sel_table:
+    intact.sql_code|re: \bcreate (table|database|schema) (if not exists )?(["`\[]?\w+["`\]]?\.)?["`\[]?(read_?_?me_?_?(to|for|now|first|important|please)\w*|(__?)?readme(_?_?)?|recover_your_?data|how_to_(recover|restore|decrypt)\w*|your_data_\w+|please_read\w*|ransom_?note|restore_your_?data|hacked_by\w*|all_your_\w*data\w*)["`\]]?( |\(|;|$)
+  sel_mongo:
+    intact.db: mongodb
+    intact.db_says|re: (create|insert)\w* (.*[ .])?(read_?_?me_?_?(to|for|now|first|important|please)\w*|(__?)?readme(_?_?)?|recover_your_?data|how_to_(recover|restore|decrypt)\w*|your_data_\w+|please_read\w*|ransom_?note|restore_your_?data|hacked_by\w*|all_your_\w*data\w*)( |\.|$)
+  sel_words:
+    intact.sql|re: \b(your|all) (\w+ )?(data|databases?|files|tables)\b.{0,80}\b(backed up|backup|encrypted|deleted|downloaded|stolen|dumped|leaked)\b.{0,600}(bitcoin|\bbtc\b|monero|\bxmr\b|\.onion|\btox id\b)|(bitcoin|\bbtc\b|monero|\.onion).{0,600}\b(recover|restore|decrypt) your (data|databases?|files)\b
+  condition: 1 of sel*
+falsepositives:
+- 'A table of an application that is named readme: read its content'
+level: high
+---
+title: Database Copied From the Internet With a Dump Tool
+id: 9c87bb98-9072-597d-bb8f-e0deac2ee720
+status: experimental
+description: A tool that copies a whole database connected from a public address.
+references:
+- https://www.postgresql.org/docs/current/app-pgdump.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.collection
+- attack.t1213.006
+- attack.t1048
+logsource:
+  product: database
+detection:
+  selection:
+    intact.db_app|startswith:
+    - pg_dump
+    - pg_basebackup
+    - mysqldump
+    - mydumper
+    - mongodump
+    - mongoexport
+    intact.db_from: internet
+  condition: selection
+falsepositives:
+- 'A backup service outside the network: confirm the address'
+level: medium
+---
+title: Database Copied With a Dump Tool
+id: bc52ac80-87bd-571f-9ada-a5b6c3b0e8bc
+status: experimental
+description: A tool that copies a whole database connected. Backups do this each night.
+references:
+- https://www.postgresql.org/docs/current/app-pgdump.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1213.006
+logsource:
+  product: database
+detection:
+  sel_app:
+    intact.db_app|startswith:
+    - pg_dump
+    - pg_basebackup
+    - mysqldump
+    - mydumper
+    - mongodump
+    - mongoexport
+  sel_mysql:
+    intact.db: mysql
+    intact.sql|re: '^select sql_no_cache \* from '
+  outside:
+    intact.db_from: internet
+  condition: 1 of sel* and not outside
+falsepositives:
+- The nightly backup
+level: low
+---
+title: Database Account Created or Its Password Changed
+id: 0d34d460-70fe-5a80-a996-91946e56d11d
+status: experimental
+description: A new account of the database, or a new password for one.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20Windows%20SQL%20Server%20Database%20Audit/Hunting%20Queries/SQL-New_UserCreated.yaml
+- https://www.postgresql.org/docs/current/sql-createrole.html
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136
+- attack.t1098
+logsource:
+  product: database
+detection:
+  sel_new:
+    intact.sql_code|re: '\bcreate (user|role|login) '
+  sel_pass:
+    intact.sql_code|re: \balter (role|user|login) .*\b(password|identified)\b|\bset password\b
+  condition: 1 of sel*
+falsepositives:
+- The installation of an application
+level: low
+---
+title: Administrator of the Database Signed In From the Internet
+id: e043f583-4535-55d6-9dd9-ae815714d2e8
+status: experimental
+description: The built-in administrator account of the database signed in from a public address.
+references:
+- https://attack.mitre.org/techniques/T1078/001/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.persistence
+- attack.t1078.001
+- attack.t1133
+logsource:
+  product: database
+detection:
+  selection:
+    intact.db_event: login
+    intact.db_from: internet
+    intact.db_user:
+    - root
+    - sa
+  condition: selection
+falsepositives:
+- An administrator who works from outside, on a server that is open to the internet
+level: medium
+---
+title: PostgreSQL Administrator Signed In From the Internet
+id: f1a2f687-4402-5c7d-909a-e45eae78d51f
+status: experimental
+description: The built-in account postgres signed in from a public address. Small applications in the cloud do this all day.
+references:
+- https://attack.mitre.org/techniques/T1078/001/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1078.001
+- attack.t1133
+logsource:
+  product: database
+  service: postgresql
+detection:
+  selection:
+    intact.db_event: login
+    intact.db_from: internet
+    intact.db_user: postgres
+  condition: selection
+falsepositives:
+- An application or an administrator outside the network
+level: low
+---
+title: Database Does Not Let This Address In
+id: 2e8d955a-312f-51e7-bf34-a3056d8639a0
+status: experimental
+description: The access list of the server has no entry for this address, account and database.
+references:
+- https://www.postgresql.org/docs/current/auth-pg-hba-conf.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: database
+  service: postgresql
+detection:
+  selection:
+    intact.db_event: refused
+  condition: selection
+falsepositives:
+- A new application server that is not in the list
+level: low
+---
+title: One Address Tried Many Accounts or Databases Not Open to It (counted event)
+id: 3c5f2c02-7af0-5240-b2c3-61ea5df7a923
+status: experimental
+description: The access list refused one address for 5 or more different accounts and databases within 30 minutes.
+references:
+- https://www.postgresql.org/docs/current/auth-pg-hba-conf.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1110
+- attack.t1046
+logsource:
+  product: database
+  service: postgresql
+name: 3c5f2c02_counted
+detection:
+  selection:
+    intact.db_event: refused
+  condition: selection
+falsepositives:
+- A new server with several applications that is not in the access list
+level: informational
+---
+title: One Address Tried Many Accounts or Databases Not Open to It
+id: 444e02e0-a84c-5753-9e69-66d29610bfca
+status: experimental
+description: The access list refused one address for 5 or more different accounts and databases within 30 minutes.
+references:
+- https://www.postgresql.org/docs/current/auth-pg-hba-conf.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1110
+- attack.t1046
+correlation:
+  type: value_count
+  rules:
+  - 3c5f2c02_counted
+  group-by:
+  - intact.db_client
+  timespan: 30m
+  condition:
+    field: intact.db_says
+    gte: 5
+falsepositives:
+- A new server with several applications that is not in the access list
+level: medium
+---
+title: Database Refused Many Different Objects to One Account (counted event)
+id: ee88a25a-05b7-5564-b1c4-3a1f919a3f6a
+status: experimental
+description: 'One account was refused 10 or more different tables, functions or commands within 10 minutes: a test of what a stolen account can read.'
+references:
+- https://www.postgresql.org/docs/current/errcodes-appendix.html
+- https://attack.mitre.org/techniques/T1213/006/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1087
+- attack.t1613
+logsource:
+  product: database
+name: ee88a25a_counted
+detection:
+  selection:
+    intact.db_says|re: permission denied (for|to) |permission was denied on the object|command denied to user|not authorized on \S+ to execute
+  own:
+    intact.routine: 'true'
+  condition: selection and not own
+falsepositives:
+- A new application without its rights
+level: informational
+---
+title: Database Refused Many Different Objects to One Account
+id: b0a0b02f-6cfb-5007-8ebe-92ad1b102109
+status: experimental
+description: 'One account was refused 10 or more different tables, functions or commands within 10 minutes: a test of what a stolen account can read.'
+references:
+- https://www.postgresql.org/docs/current/errcodes-appendix.html
+- https://attack.mitre.org/techniques/T1213/006/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1087
+- attack.t1613
+correlation:
+  type: value_count
+  rules:
+  - ee88a25a_counted
+  group-by:
+  - intact.db_client
+  - intact.db_user
+  - intact.db_name
+  timespan: 10m
+  condition:
+    field: intact.db_says
+    gte: 10
+falsepositives:
+- A new application without its rights
+level: medium
+---
+title: Many Names Tried That the Database Does Not Have (counted event)
+id: c4ca8a81-c449-52e5-b984-d6ead5bf16ee
+status: experimental
+description: 'One account asked for 30 or more different tables, columns or functions that do not exist within 10 minutes: a guess of the structure.'
+references:
+- https://www.postgresql.org/docs/current/errcodes-appendix.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.initial-access
+- attack.t1190
+- attack.t1213.006
+logsource:
+  product: database
+name: c4ca8a81_counted
+detection:
+  selection:
+    intact.db_says|re: '^(relation|column|table|function|schema|type) .* does not exist|^invalid (object|column) name|^table ''.*'' doesn''t exist|^unknown column '
+  condition: selection
+falsepositives:
+- An application that runs before its tables are made
+level: informational
+---
+title: Many Names Tried That the Database Does Not Have
+id: 6e90f0a5-66a3-5c28-bea1-818b69f73059
+status: experimental
+description: 'One account asked for 30 or more different tables, columns or functions that do not exist within 10 minutes: a guess of the structure.'
+references:
+- https://www.postgresql.org/docs/current/errcodes-appendix.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.initial-access
+- attack.t1190
+- attack.t1213.006
+correlation:
+  type: value_count
+  rules:
+  - c4ca8a81_counted
+  group-by:
+  - intact.db_client
+  - intact.db_user
+  - intact.db_name
+  timespan: 10m
+  condition:
+    field: intact.db_says
+    gte: 30
+falsepositives:
+- An application that runs before its tables are made
+level: medium
+---
+title: SQL Injection in a Database Statement
+id: 5de450f2-098c-5ba0-9dcc-2a5301a0ed40
+status: experimental
+description: 'The statement has the form of an injection: data added with UNION and the rest cut off, an answer through waiting time, or data moved into an error.'
+references:
+- https://portswigger.net/web-security/sql-injection/cheat-sheet
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Hunting%20Queries/HuntingQuery-BooleanBlindSQLi.yaml
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: database
+detection:
+  sel_union:
+    intact.sql|re: \bunion (all |distinct )?select\b.*(--( ?-)?|-- [a-z]{4}|#)$
+  sel_time:
+    intact.sql_code|re: \bcase when\b.{0,400}\bpg_sleep ?\(|\b(and|or) \d+ ?= ?\(select \d+ from pg_sleep|\|\| ?\(?(select )?pg_sleep ?\(|; ?select pg_sleep ?\([^;]*(--|#)$|\b(and|or|if) ?\(.{0,120}\b(sleep|benchmark) ?\(|'\?' ?(and|or) sleep ?\(|; ?(if ?\(.*\) ?)?waitfor delay '\?' ?--
+  sel_error:
+    intact.sql_code|re: \b(extractvalue|updatexml) ?\( ?[\d@']+ ?.{0,8}, ?concat ?\(|\bfloor ?\( ?rand ?\( ?0? ?\) ?\* ?2 ?\)|\bcast ?\( ?\(? ?(chr ?\(|'\?' ?\|\| ?\(? ?select\b)|\b(query_to_xml|database_to_xml|table_to_xml) ?\(.{0,400}(--( ?-)?|-- [a-z]{4}|#)$
+  sel_encoded:
+    intact.sql_code|re: (\bchr ?\(\d+\) ?\|\| ?){3,}|(\bchar ?\(\d+\) ?\+ ?){3,}|\bconcat ?\(0x7[0-9a-f]{7,}, ?
+  sel_out:
+    intact.sql_code|re: \bdblink\w* ?\([^;]*\|\| ?\(? ?select\b
+  condition: 1 of sel*
+falsepositives:
+- 'A security test: confirm the date and the address with the owner'
+level: high
+---
+title: SQL Statement That Is Always True
+id: d559df1d-c40d-5c0b-928a-b3d28a685b76
+status: experimental
+description: '"or 1=1" or an equal form in a statement: the usual first test for an injection.'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Hunting%20Queries/HuntingQuery-BooleanBlindSQLi.yaml
+- https://portswigger.net/web-security/sql-injection/cheat-sheet
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: database
+detection:
+  selection:
+    intact.sql_code|re: \bor \(?('\?' ?= ?'\?'|(\d+) ?= ?\2)(?!\d)
+  ends:
+    intact.sql|re: \bor \(?('([^']*)' ?= ?'\2|(\d+) ?= ?\3(?!\d))
+  condition: selection and ends
+falsepositives:
+- A report tool that writes "or 1=1" for a filter that is not used
+level: medium
+---
+title: Data Sent Out in a Database Error
+id: 28a5f9dc-f56a-5782-986a-1777bb6d9256
+status: experimental
+description: The error text holds the version, or data between the marks that injection tools set. The attacker read the database through its errors.
+references:
+- https://portswigger.net/web-security/sql-injection/cheat-sheet
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.exfiltration
+- attack.t1190
+logsource:
+  product: database
+detection:
+  selection:
+    intact.db_says|re: 'invalid input syntax for .*: "[^"]*(postgresql \d+|\bq[a-z]{3}q.*q[a-z]{3}q|~[^~"]+~)|xpath syntax error: ''|duplicate entry ''.*'' for key ''?(group_key|<group_key>)|conversion failed when converting the n?varchar value ''[^'']*(microsoft sql server|\bq[a-z]{3}q)'
+  condition: selection
+falsepositives:
+- 'A security test: confirm the date and the address with the owner'
+level: high
+---
+title: SQL Error That an Injection Test Gives
+id: c825bf48-029d-5dba-a34a-eadc4db91f24
+status: experimental
+description: A quote, a UNION or a number did not fit. A person who types SQL gets such errors too.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/application/sql/app_sqlinjection_errors.yml
+- https://www.postgresql.org/docs/current/errcodes-appendix.html
+author: Bjoern Kimminich (SigmaHQ) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: database
+detection:
+  selection:
+    intact.db_says|re: '^(unterminated quoted (string|identifier) at or near|each union query must have the same number of columns|union types .* cannot be matched|syntax error at or near "[''\\;#-]|unterminated /\* comment|invalid input syntax for (type )?(integer|bigint|smallint|numeric|uuid|boolean|double precision): "[^"]*([''();]| or | and | union |--)|order by position \d+ is not in select list|argument of (and|or|where) must be type boolean)|error in your sql syntax.* near ''[''")]|used select statements have a different number of columns|unclosed quotation mark after|all queries combined using a union'
+  condition: selection
+falsepositives:
+- A person who types SQL, or a fault in an application
+level: low
+---
+title: Many Different SQL Errors That an Injection Test Gives (counted event)
+id: 6b52ec1d-36be-51a5-bf7b-f76a787e941d
+status: experimental
+description: 'One account got 5 or more different errors of this kind within 10 minutes: somebody tries an injection through the application.'
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/application/sql/app_sqlinjection_errors.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Analytic%20Rules/Detection-ErrorsSyntaxStatefulAnomalyOnDatabase.yaml
+author: Bjoern Kimminich (SigmaHQ), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: database
+name: 6b52ec1d_counted
+detection:
+  selection:
+    intact.db_says|re: '^(unterminated quoted (string|identifier) at or near|each union query must have the same number of columns|union types .* cannot be matched|syntax error at or near "[''\\;#-]|unterminated /\* comment|invalid input syntax for (type )?(integer|bigint|smallint|numeric|uuid|boolean|double precision): "[^"]*([''();]| or | and | union |--)|order by position \d+ is not in select list|argument of (and|or|where) must be type boolean)|error in your sql syntax.* near ''[''")]|used select statements have a different number of columns|unclosed quotation mark after|all queries combined using a union'
+  condition: selection
+falsepositives:
+- A person who learns or tests SQL
+level: informational
+---
+title: Many Different SQL Errors That an Injection Test Gives
+id: f3fbb45b-4f1d-52b3-b85e-7c828fcae07d
+status: experimental
+description: 'One account got 5 or more different errors of this kind within 10 minutes: somebody tries an injection through the application.'
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/application/sql/app_sqlinjection_errors.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Analytic%20Rules/Detection-ErrorsSyntaxStatefulAnomalyOnDatabase.yaml
+author: Bjoern Kimminich (SigmaHQ), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+correlation:
+  type: value_count
+  rules:
+  - 6b52ec1d_counted
+  group-by:
+  - intact.db_client
+  - intact.db_user
+  - intact.db_name
+  timespan: 10m
+  condition:
+    field: intact.db_says
+    gte: 5
+falsepositives:
+- A person who learns or tests SQL
+level: medium
+---
+title: MySQL Planted a File on the Server
+id: 30e3cca8-704f-56fb-9a81-242a761900ba
+status: experimental
+description: A statement writes a program file, or a file where a web server, cron or SSH reads it.
+references:
+- https://dev.mysql.com/doc/refman/8.4/en/select-into.html
+- https://dev.mysql.com/doc/refman/8.4/en/server-system-variables.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505.003
+- attack.t1105
+logsource:
+  product: database
+  service: mysql
+detection:
+  sel_dump:
+    intact.sql_code|re: \binto dumpfile\b
+  sel_out:
+    intact.sql|re: \binto outfile '[^']*(\.php|\.phtml|\.jspx?|\.asp|\.ashx|/www/|/html/|htdocs|wwwroot|cron|\.ssh|/etc/|\.sh'|\.so'|\.dll'|\.exe'|\.bat'|\.service|\.bashrc|\.profile|startup)
+  sel_log:
+    intact.sql|re: \bset (global |@@global\.|persist )(general_log_file|slow_query_log_file) ?= ?'[^']*(\.php|\.phtml|\.jsp|\.asp|/www/|/html/|htdocs|wwwroot|cron)
+  condition: 1 of sel*
+falsepositives:
+- None is known for a web folder or DUMPFILE
+level: high
+---
+title: MySQL Wrote Data to a File on the Server
+id: 5c803a25-be5e-5be1-b4ff-149a73f2e79c
+status: experimental
+description: 'SELECT ... INTO OUTFILE: a report or an export writes a file.'
+references:
+- https://dev.mysql.com/doc/refman/8.4/en/select-into.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1074
+logsource:
+  product: database
+  service: mysql
+detection:
+  selection:
+    intact.sql_code|re: \binto outfile\b
+  planted:
+    intact.sql|re: \binto outfile '[^']*(\.php|\.phtml|\.jspx?|\.asp|\.ashx|/www/|/html/|htdocs|wwwroot|cron|\.ssh|/etc/|\.sh'|\.so'|\.dll'|\.exe'|\.bat'|\.service|\.bashrc|\.profile|startup)
+  condition: selection and not planted
+falsepositives:
+- Export jobs
+level: low
+---
+title: MySQL Read a Secret File of the Server
+id: a29f3b42-94e1-5904-bd9a-3ce62190bd24
+status: experimental
+description: A statement reads a system, account or key file of the database server.
+references:
+- https://dev.mysql.com/doc/refman/8.4/en/string-functions.html
+- https://dev.mysql.com/doc/refman/8.4/en/load-data.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1005
+- attack.t1552.001
+logsource:
+  product: database
+  service: mysql
+detection:
+  sel_function:
+    intact.sql|re: \bload_file ?\( ?'[^']*(/etc/|/root|/home/|\.ssh|/proc/|id_(rsa|ed25519|ecdsa)|/secrets?/|\.pgpass|\.my\.cnf|\.aws/|\.kube/|c:[\\/]+windows|c:[\\/]+users)
+  sel_hex:
+    intact.sql_code|re: \bload_file ?\( ?(0x|char ?\(|concat ?\(0x)
+  sel_load:
+    intact.sql|re: \bload (data|xml) (local )?infile '[^']*(/etc/|/root|/home/|\.ssh|/proc/|id_(rsa|ed25519|ecdsa)|/secrets?/|\.pgpass|\.my\.cnf|\.aws/|\.kube/|c:[\\/]+windows|c:[\\/]+users)
+  condition: 1 of sel*
+falsepositives:
+- A load job that reads its file from a home folder
+level: high
+---
+title: MySQL Read a File of the Server
+id: b8f66a7d-5fe2-5c20-9a5d-9601d3569554
+status: experimental
+description: LOAD_FILE reads a file of the database server. Ordinary applications do not need it.
+references:
+- https://dev.mysql.com/doc/refman/8.4/en/string-functions.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1005
+logsource:
+  product: database
+  service: mysql
+detection:
+  selection:
+    intact.sql_code|re: \bload_file ?\( ?'
+  secret:
+    intact.sql|re: \bload_file ?\( ?'[^']*(/etc/|/root|/home/|\.ssh|/proc/|id_(rsa|ed25519|ecdsa)|/secrets?/|\.pgpass|\.my\.cnf|\.aws/|\.kube/|c:[\\/]+windows|c:[\\/]+users)
+  condition: selection and not secret
+falsepositives:
+- An application that keeps pictures in the database
+level: medium
+---
+title: MySQL Function From a Library Added
+id: 12d34b58-f572-52e2-b0a4-49318ee11120
+status: experimental
+description: A function from a library file gives SQL the rights to run programs on the server.
+references:
+- https://dev.mysql.com/doc/refman/8.4/en/create-function-loadable.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1505.001
+- attack.t1059
+logsource:
+  product: database
+  service: mysql
+detection:
+  sel_make:
+    intact.sql_code|re: \bcreate (or replace )?(aggregate )?function .*\bsoname\b
+  sel_use:
+    intact.sql_code|re: \b(sys_exec|sys_eval|sys_bineval)\b
+  condition: 1 of sel*
+falsepositives:
+- A monitoring or a caching extension that an administrator installs
+level: high
+---
+title: MySQL Audit Turned Off
+id: 718be0ae-794e-5839-b7da-c2d9a475cc9a
+status: experimental
+description: The server no longer writes its audit log or its binary log.
+references:
+- https://dev.mysql.com/doc/refman/8.4/en/audit-log-reference.html
+- https://mariadb.com/docs/server/reference/plugins/mariadb-audit-plugin
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: database
+  service: mysql
+detection:
+  sel_set:
+    intact.sql|re: \bset (global |@@global\.|persist )(server_audit_logging|audit_log_policy|audit_log_disable|audit_log_connection_policy|audit_log_statement_policy|log_bin|general_log) ?= ?'?(0|off|none|(?<=disable = )on|(?<=disable=)on)\b
+  sel_drop:
+    intact.sql_code|re: \buninstall (plugin|component|soname) .*(audit|'\?')
+  condition: 1 of sel*
+falsepositives:
+- An administrator who ends a search for a fault
+level: medium
+---
+title: MySQL All Rights Given
+id: 6b374f72-42f2-512e-98d5-cd367869ee08
+status: experimental
+description: An account got all rights, or the rights to files and administration, on every database.
+references:
+- https://dev.mysql.com/doc/refman/8.4/en/privileges-provided.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098
+logsource:
+  product: database
+  service: mysql
+detection:
+  selection:
+    intact.sql_code|re: \bgrant (all( privileges)?|[^;]*\b(super|file|shutdown|create user|system_user)\b[^;]*) on ["`]?\*["`]?\.\*
+  condition: selection
+falsepositives:
+- 'The setup of a server: confirm who asked for it'
+level: medium
+---
+title: MySQL Password Hashes Read
+id: 81fd380d-b041-5b33-8d48-28750ed9fbcd
+status: experimental
+description: A statement reads the password hashes of the database's accounts.
+references:
+- https://dev.mysql.com/doc/refman/8.4/en/grant-tables.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1003
+- attack.t1555
+logsource:
+  product: database
+  service: mysql
+detection:
+  selection:
+    intact.sql_code|re: select .*(\bauthentication_string\b|\bpassword\b|\*).* from `?mysql`?\.`?(user|global_priv)\b
+  condition: selection
+falsepositives:
+- An administrator who copies the accounts to a new server
+level: medium
+---
+title: SQL Server Ran a Command of the Operating System
+id: 80b66ea7-9b65-5ced-8371-64b4e4749595
+status: experimental
+description: xp_cmdshell started a command on the database server.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Analytic%20Rules/Detection-HotwordsExecutionStatefulAnomalyOnDatabase.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Hunting%20Queries/HuntingQuery-SuspiciousStoredProcedures.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1059.003
+- attack.t1505.001
+logsource:
+  product: database
+  service: sqlserver
+detection:
+  sel_sql:
+    intact.sql_code|re: (^|[;. ]|\[)xp_cmdshell\]? ?(n?'|@|\()
+  sel_log:
+    intact.db_says|re: execute extended stored procedure 'xp_cmdshell'
+  condition: 1 of sel*
+falsepositives:
+- 'An old maintenance job that uses it: confirm the command'
+level: high
+---
+title: SQL Server Option That Runs Commands Turned On
+id: 9b8ae110-f9d5-507e-8037-a68d2b48a406
+status: experimental
+description: 'xp_cmdshell or OLE automation was turned on: SQL can now start programs on the server.'
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/builtin/application/mssqlserver/win_mssql_xp_cmdshell_change.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Hunting%20Queries/HuntingQuery-SuspiciousStoredProcedures.yaml
+author: Nasreddine Bencherchali (Nextron Systems) (SigmaHQ), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1505.001
+- attack.t1059.003
+logsource:
+  product: database
+  service: sqlserver
+detection:
+  sel_log:
+    intact.db_says|re: configuration option '(xp_cmdshell|ole automation procedures)' changed from 0 to 1
+  sel_sql:
+    intact.sql|re: \bsp_configure n?'(xp_cmdshell|ole automation procedures)' ?, ?'?1
+  condition: 1 of sel*
+falsepositives:
+- An administrator who turns it on for a planned job
+level: high
+---
+title: SQL Server Option for Program Code Turned On
+id: d0f02cfd-0d2c-5377-8c37-d2445831e4e2
+status: experimental
+description: CLR code or scripts in Python and R were turned on, or a database got the rights of its owner on the server.
+references:
+- https://learn.microsoft.com/en-us/sql/database-engine/configure-windows/clr-enabled-server-configuration-option
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505.001
+logsource:
+  product: database
+  service: sqlserver
+detection:
+  sel_log:
+    intact.db_says|re: configuration option '(clr enabled|external scripts enabled|ad hoc distributed queries)' changed from 0 to 1|configuration option 'clr strict security' changed from 1 to 0
+  sel_sql:
+    intact.sql|re: \bsp_configure n?'(clr enabled|external scripts enabled)' ?, ?'?1|\bset trustworthy on\b
+  condition: 1 of sel*
+falsepositives:
+- An application that needs it, at its installation
+level: medium
+---
+title: SQL Server OLE Object Used
+id: bcf2294c-ba65-5f12-9fff-0033a0aaa8bc
+status: experimental
+description: 'A statement makes a COM object: it can write files, send data and start programs.'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Analytic%20Rules/Detection-HotwordsOLEObjectStatefulAnomalyOnDatabase.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1059.005
+- attack.t1505.001
+logsource:
+  product: database
+  service: sqlserver
+detection:
+  selection:
+    intact.sql_code|re: \bsp_oa(create|method|setproperty)\b
+  condition: selection
+falsepositives:
+- An old application that sends mail or writes files this way
+level: medium
+---
+title: SQL Server Sent to a Network Share to Get Its Password Hash
+id: 5b48c953-0264-5968-b51d-9c0d0d3616fe
+status: experimental
+description: This procedure makes the server sign in at the share of the statement. The owner of the share gets the hash of the service account.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Hunting%20Queries/HuntingQuery-SuspiciousStoredProcedures.yaml
+- https://attack.mitre.org/techniques/T1187/
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1187
+logsource:
+  product: database
+  service: sqlserver
+detection:
+  selection:
+    intact.sql|re: \bxp_(dirtree|fileexist|subdirs|getfiledetails)\]? ?\(? ?n?'\\\\
+  condition: selection
+falsepositives:
+- 'A backup tool that looks into its own share: confirm the server name'
+level: high
+---
+title: SQL Server Program Code or Registry Changed From SQL
+id: 3084c568-1086-5b19-b824-b9073252e979
+status: experimental
+description: A statement adds a library or CLR code, writes to the registry, or makes a job step that runs commands.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20SQL%20Database%20solution%20for%20sentinel/Hunting%20Queries/HuntingQuery-SuspiciousStoredProcedures.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1505.001
+- attack.t1053.005
+- attack.t1112
+logsource:
+  product: database
+  service: sqlserver
+detection:
+  sel_proc:
+    intact.sql_code|re: \b(xp_reg(write|deletekey|deletevalue|addmultistring)|sp_addextendedproc|sp_makewebtask)\b
+  sel_clr:
+    intact.sql_code|re: \bcreate assembly .* from (0x|'\?')
+  sel_job:
+    intact.sql|re: \bsp_add_jobstep\b.*@subsystem ?= ?n?'(cmdexec|powershell|activescripting)'
+  sel_script:
+    intact.sql|re: \bsp_execute_external_script\b.*(os\.|subprocess|system ?\(|shell ?\()
+  condition: 1 of sel*
+falsepositives:
+- An installation or a maintenance plan
+level: medium
+---
+title: SQL Server Administrator Role Given
+id: 23cc4de7-3a07-5605-aef1-be13a8c566d3
+status: experimental
+description: An account got a role that controls the server.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20Windows%20SQL%20Server%20Database%20Audit/Hunting%20Queries/SQL-UserAdded_to_SecurityAdmin.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20Windows%20SQL%20Server%20Database%20Audit/Hunting%20Queries/SQL-UserRoleChanged.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098
+logsource:
+  product: database
+  service: sqlserver
+detection:
+  sel_alter:
+    intact.sql_code|re: \balter server role \[?(sysadmin|securityadmin|serveradmin)\]? add member\b
+  sel_old:
+    intact.sql|re: \bsp_addsrvrolemember\b.*'(sysadmin|securityadmin|serveradmin)'
+  sel_grant:
+    intact.sql_code|re: \bgrant (control server|alter any login|impersonate any login)\b
+  condition: 1 of sel*
+falsepositives:
+- 'A planned administrator change: confirm who asked for it'
+level: medium
+---
+title: SQL Server Audit Turned Off
+id: e221effb-6fcb-5df9-9648-56a1c76fa7bb
+status: experimental
+description: The audit of the server or a database was stopped or deleted.
+references:
+- https://learn.microsoft.com/en-us/sql/relational-databases/security/auditing/sql-server-audit-database-engine
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: database
+  service: sqlserver
+detection:
+  selection:
+    intact.sql_code|re: \balter (server|database) audit\b.*\bstate ?= ?off\b|\bdrop (server|database) audit\b|\bsp_trace_setstatus\b.*, ?(@status ?= ?)?[02]\b
+  condition: selection
+falsepositives:
+- 'An administrator who changes the audit: it must start again after it'
+level: medium
+---
+title: MongoDB Runs Without Access Control
+id: 58e60568-100d-58e2-85f5-96209d28c06d
+status: experimental
+description: The server says itself that everybody who reaches it can read and write all data.
+references:
+- https://www.mongodb.com/docs/manual/administration/security-checklist/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+- attack.t1078
+logsource:
+  product: database
+  service: mongodb
+detection:
+  selection:
+    intact.db_says|startswith: access control is not enabled for the database
+  condition: selection
+falsepositives:
+- A test server that only its own machine can reach
+level: medium
+---
+title: Redis Told to Write Into a System Folder
+id: 45232705-4f9b-5378-9f33-77b4100bd86f
+status: experimental
+description: 'The folder or the name of the data file was set to cron, SSH, a web folder or /etc: the way to run code on the server.'
+references:
+- https://redis.io/docs/latest/operate/oss_and_stack/management/security/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1053.003
+- attack.t1098.004
+- attack.t1505.003
+logsource:
+  product: database
+  service: redis
+detection:
+  sel_set:
+    intact.db_says|re: '^command: config set (dir|dbfilename) .*(cron|\.ssh|/etc|/www|/html|htdocs|authorized_keys|/root|\.php|\.jsp|\.so\b)'
+  sel_fail:
+    intact.db_says|re: failed opening the .*file .*(cron|\.ssh|/etc/|/www|/html|authorized_keys|/root\b|\.php)
+  condition: 1 of sel*
+falsepositives:
+- None is known
+level: high
+---
+title: Redis Module Loaded From a Temporary Folder
+id: a23eb3af-f0b6-5afb-981a-126f51260a3b
+status: experimental
+description: A module is program code. This one came from a folder that everybody can write to, or from the data folder.
+references:
+- https://redis.io/docs/latest/operate/oss_and_stack/management/security/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1129
+- attack.t1505
+logsource:
+  product: database
+  service: redis
+detection:
+  sel_log:
+    intact.db_says|re: module '.*' loaded from (/tmp/|/var/tmp/|/dev/shm/|\./|/data/|/var/lib/redis/)
+  sel_cmd:
+    intact.db_says|re: '^command: module (load|loadex) (/tmp/|/var/tmp/|/dev/shm/|\./|/data/|/var/lib/redis/)'
+  condition: 1 of sel*
+falsepositives:
+- A container that keeps its modules in the data folder
+level: high
+---
+title: Redis Told to Copy From Another Server
+id: 6afd14b4-e284-565d-90fd-5aa1115ee3cc
+status: experimental
+description: A client made this server a copy of another one. A false server can send program code this way. A failover does the same.
+references:
+- https://redis.io/docs/latest/operate/oss_and_stack/management/replication/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1190
+logsource:
+  product: database
+  service: redis
+detection:
+  sel_log:
+    intact.db_says|re: ^(replicaof|slave of|slaveof|replica of) .*user request from
+  sel_cmd:
+    intact.db_says|re: '^command: (replicaof|slaveof) (?!no one)'
+  failover:
+    intact.db_says|re: name=sentinel-|name=[\w-]*operator
+  condition: 1 of sel* and not failover
+falsepositives:
+- 'A planned failover: confirm the address of the other server'
+level: medium
+---
+title: Redis Reports a Possible Attack
+id: c998ffbe-fc45-5fd1-b0fa-fcf418973f77
+status: experimental
+description: 'The server got a web request: somebody makes another program or a browser send commands to it. The server closed the connection.'
+references:
+- https://redis.io/docs/latest/operate/oss_and_stack/management/security/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: database
+  service: redis
+detection:
+  selection:
+    intact.db_says|startswith: possible security attack detected
+  condition: selection
+falsepositives:
+- A scanner of your own, or a web check sent to the wrong port
+level: medium
+---
+title: Redis Script Left Its Sandbox
+id: dae9de0c-7b5c-57b9-a4eb-397c60908900
+status: experimental
+description: A script asked for functions that open programs or libraries of the server.
+references:
+- https://redis.io/docs/latest/operate/oss_and_stack/management/security/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1059
+- attack.t1190
+logsource:
+  product: database
+  service: redis
+detection:
+  selection:
+    intact.db_says|re: '^command: (eval|script load) .*(io\.popen|os\.execute|package\.loadlib|luaopen_)'
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Redis All Data Deleted
+id: 99bba72b-4fd7-506c-b358-b6b9b1d1bf79
+status: experimental
+description: A client deleted all data. Caches are emptied this way.
+references:
+- https://redis.io/docs/latest/commands/flushall/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: database
+  service: redis
+detection:
+  selection:
+    intact.db_says|re: '^command: (flushall|flushdb)\b'
+  condition: selection
+falsepositives:
+- An application that empties its cache
+level: low

@@ -145,7 +145,8 @@ MAX_ROWS = 2_000_000           # rows kept per file; the rest is said, not silen
 _TFMTS = ("%Y/%m/%d %H:%M:%S", "%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p",
           "%m/%d/%Y, %I:%M:%S %p", "%m/%d/%Y %I:%M %p", "%b %d %Y %H:%M:%S", "%b %d, %Y, %I:%M:%S %p",
           "%b %d, %Y %I:%M:%S %p", "%b %d, %Y %H:%M:%S", "%d-%b-%Y %H:%M:%S", "%a %b %d %H:%M:%S %Y",
-          "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S")
+          "%d.%m.%Y %H:%M:%S", "%m/%d/%Y-%H:%M:%S", "%d/%b/%Y:%H:%M:%S", "%Y%m%dT%H%M%S",
+          "%Y%m%d %H:%M:%S", "%d %b %Y %H:%M:%S")      # the audit log of MariaDB; Redis
 
 
 def _ts(v) -> str | None:
@@ -1620,10 +1621,10 @@ def recognized(rows) -> bool:
         return True
     if j >= 0.5 * k:
         return True
-    # A cloud audit log of what applications did names no user, host or address column; a log service's
-    # wrapper around the lines of programs does not either.
+    # A cloud audit log of what applications did, or a database's log, names no user, host or address column; a log
+    # service's wrapper around the lines of programs does not either.
     head = [sigma_event(r["raw"]) if isinstance(r.get("raw"), dict) else {} for r in rows[:50]]
-    return sum(1 for ev, r in zip(head, rows) if "intact.cloud" in ev or not unnamed and "_text" in ev and "_line" not in r["raw"]) >= 0.5 * len(head)
+    return sum(1 for ev, r in zip(head, rows) if "intact.cloud" in ev or "intact.db" in ev or not unnamed and "_text" in ev and "_line" not in r["raw"]) >= 0.5 * len(head)
 
 
 _UNNAMED = re.compile(r"c\d+|_line|syslog_header")
@@ -2365,6 +2366,18 @@ def _network(row):
     return {**_asa_fields(got["_text"]), **got} if "_text" in got else got
 
 
+def _row_facts(row):
+    """Whose row it is: a cloud's audit log; else a device or a web edge; else what a server or a container
+    wrote. A database's words are read in each of them."""
+    from . import db_log
+    got = _guarded(cloud_audit.facts, row)
+    if not got:
+        got = _network(row)
+        if not any(k.startswith("intact.") for k in got):
+            got = {**_guarded(server_log.facts, row), **got}
+    return {**got, **_guarded(db_log.facts, row)}
+
+
 def sigma_event(raw):
     """The form of a row a Sigma rule is matched against: the row as the product
     wrote it, or -- for a free-text line -- its text."""
@@ -2385,7 +2398,8 @@ def sigma_event(raw):
         # JndiManager error never reached the JNDI rule). The line, rejoined, is its text.
         text = ",".join(str(v) for v in raw.values() if v is not None)
     if text is not None:
-        return {"_text": text, "text": text, **_guarded(server_log.of_line, text), **_asa_fields(text), **device_line(text)}
+        from . import db_log
+        return {"_text": text, "text": text, **_guarded(server_log.of_line, text), **_asa_fields(text), **device_line(text), **db_log.of_line(text)}
     more = rule_fields(raw)
     row = {**raw, **more} if more else raw
     # A command from a shell history or a script, in the fields the rules read. For the
@@ -2409,9 +2423,7 @@ def sigma_event(raw):
         except Exception:                                  # noqa: BLE001 -- the row as it was
             pass
         return row
-    # Azure / Entra / Microsoft 365 / Google audit: intact.* fields; else what a server or a container wrote;
-    # else a device or a web edge
-    got = _guarded(cloud_audit.facts, row) or _guarded(server_log.facts, row) or _network(row)
+    got = _row_facts(row)
     return {**row, **got} if got else row
 
 
@@ -2499,7 +2511,7 @@ def sigma_pass(out, log=None, events=None) -> dict:
     saw it, for correlation_pass: to prepare them twice took a third of the time.
     ponytail: one Python pass, ~700 rows/s with 3,300 rules; an index or a
     compiled engine (RSigma) if attachments ever get far past 100 MB."""
-    from . import sigma_eval
+    from . import db_log, gcp_audit, sigma_eval
     import time
     log = log or (lambda m, l="info": None)
     loaded = sigma_eval.load()
@@ -2523,6 +2535,10 @@ def sigma_pass(out, log=None, events=None) -> dict:
                 _cloud_who(r["n"], ev)
             elif "intact.line" in ev or "intact.web" in ev:
                 server_log.joins(r["n"], ev)
+            if "intact.db" in ev:
+                db_log.joins(r["n"], ev)
+            if ev.get("objectRef.subresource"):
+                gcp_audit.session(r["n"], ev)
             ev = sigma_eval.Event(ev)
             if events is not None:
                 events[id(r)] = ev

@@ -2,6 +2,7 @@
 //! `sigma_event`, `rule_fields` (external_logs.py), cloud_audit.py, gcp_audit.py, server_log.py, services/aws/cloudtrail_enrich.py.
 pub mod cloud_audit;
 pub mod cloudtrail;
+pub mod db_log;
 pub mod detect;
 pub mod event;
 pub mod gcp_audit;

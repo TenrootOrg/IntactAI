@@ -153,7 +153,8 @@ def facts(row) -> dict:
     """The intact.* fields of an Azure / Entra / Microsoft 365 / Google / Kubernetes audit row, {} for any other row."""
     tails = {_norm(k)[1] for k in row}
     r = None
-    if tails & {"methodname", "verb"} or "id.applicationName" in row:
+    # "reason": what a Kubernetes cluster itself reports
+    if tails & {"methodname", "verb", "reason"} or "id.applicationName" in row:
         from . import gcp_audit
         r = _Row(row)
         got = gcp_audit.facts(r.keys, row)                 # Google Cloud, Kubernetes, Workspace
