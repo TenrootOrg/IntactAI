@@ -970,17 +970,18 @@ def _delimited(lines):
     if not body:
         return None
     if fields:
-        rows, left, names, delim = [], [], None, "\t" if "\t" in body[0] else None
+        rows, left, names, delim, commas = [], [], None, "\t" if "\t" in body[0] else None, False
         for ln in lines[:MAX_ROWS]:
             if re.match(r"#\s*fields:?\s", ln, re.I):
                 head = re.sub(r"#\s*fields:?\s*", "", ln, flags=re.I).strip()
                 # Split the header the way the data is split: IoT-23 writes its
                 # last three label columns space-separated in both.
-                names = head.split("\t") if delim and "\t" in head else head.split()
+                commas = not delim and "," in head and len(head.split()) == 1    # Exchange (message tracking, HttpProxy)
+                names = head.split("\t") if delim and "\t" in head else head.split("," if commas else None)
                 continue
             if ln.startswith("#") or not names:
                 continue
-            vals = ln.split("\t") if delim else ln.split()
+            vals = ln.split("\t") if delim else next(csv.reader([ln]), []) if commas else ln.split()
             if len(vals) < 3:
                 left.append(ln)
                 continue
@@ -2401,7 +2402,7 @@ def sigma_pass(out, log=None, events=None) -> dict:
             ev = sigma_event(raw)
             if ev.get("intact.cloud") in ("entra", "azure"):
                 _cloud_who(r["n"], ev)
-            elif "intact.line" in ev:
+            elif "intact.line" in ev or "intact.web" in ev:
                 server_log.joins(r["n"], ev)
             ev = sigma_eval.Event(ev)
             if events is not None:

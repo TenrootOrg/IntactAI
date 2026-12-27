@@ -236,8 +236,10 @@ pub fn profiles(ev: &Event) -> Profiles {
         add!(out, -, "webserver", -);
         add!(out, "server", -, "web");
     }
-    if is(n!("intact.line")) == Some("keycloak") {
-        add!(out, "server", -, "keycloak");
+    match is(n!("intact.line")) {
+        Some("keycloak") => add!(out, "server", -, "keycloak"),
+        Some("falco") => add!(out, "server", -, "falco"),
+        _ => {}
     }
     if ev.exact(n!("intact.sql")).is_some_and(Val::truthy) {
         add!(out, -, "database", -);
@@ -387,7 +389,9 @@ fn web(ev: &Event, out: &mut Profiles) {
     // A proxy log names the full destination (scheme://host/... or cs-host), a web server log only the
     // path it served; a firewall writes "host/path" next to the two addresses of the connection.
     let urls = [said(ev, n!("c-uri")), said(ev, n!("url")), said(ev, n!("requesturl")), said(ev, n!("url.full")), said(ev, n!("url.original"))];
-    let full_url = urls.iter().any(|u| head(u, 12).contains("://"));
+    // ("next=http://..." is the query of a request to this server: c-uri falls back to the query.)
+    let query = ev.exact(n!("cs-uri-query")).and_then(Val::as_str);
+    let full_url = urls.iter().any(|u| head(u, 12).contains("://") && query != Some(&**u));
     if (full_url || has!(ev, "cs-host", "c-uri"))
         && has!(ev, "c-useragent", "cs-host", "cs-method", "useragent", "user_agent", "method", "http.request.method")
         || urls.iter().any(|u| host_path(u)) && has!(ev, "dst_ip", "dstip", "destination.ip", "dst")

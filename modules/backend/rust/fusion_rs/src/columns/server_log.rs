@@ -11,6 +11,8 @@ use crate::pyre::{I, S};
 use crate::value::{head, is_space, lower, strip, Row, Str, Val};
 use crate::lazy_re;
 use std::cell::RefCell;
+use std::net::IpAddr;
+use std::sync::LazyLock;
 
 // The columns that hold a program's line, first the ones that hold nothing else.
 const LINE: &[&str] = &["textpayload", "logmessage", "syslogmessage", "jsonpayload.message", "jsonpayload.log", "jsonpayload.msg", "event.original"];
@@ -21,6 +23,11 @@ const COLLECTOR: &[&str] = &["logstreamname", "logstream", "loggroup", "loggroup
     "sourcetype", "podname", "kubernetes.podname", "kubernetes.pod.name", "logsource", "logentrysource", "hostname", "message.stream"];
 const PROGRAM: &[&str] = &["syslogidentifier", "processname", "process.name", "program", "syslogtag", "appname", "ident", "comm", "jsonpayload.syslogidentifier",
     "jsonpayload.comm"];
+
+// Who wrote it, for one finding per program: the container, else the program
+const WRITER: &[&str] = &["resource.labels.containername", "kubernetes.containername", "kubernetes.container.name", "containername", "container.name"];
+const FORWARDED: &[&str] = &["cfconnectingip", "trueclientip", "xforwardedfor", "xforwardedfors", "httpxforwardedfor", "csxforwardedfor", "requestxforwardedfor", "xrealip",
+    "forwardedfor", "xff", "clientrealip"];
 
 const STATUS: &[&str] = &["scstatus", "scstatusd", "httpstatus", "httpstatusd", "httprequest.status", "http.response.statuscode", "responsecode", "downstreamstatus",
     "statuscode", "elbstatuscode", "edgeresponsestatus", "status"];
@@ -37,19 +44,21 @@ const SQL_COLUMN: &[&str] = &["sqltext", "statement", "statements", "sqlstatemen
 
 lazy_re!(REQUEST, r"([A-Z]{3,10}) (\S+)(?: HTTP/\d(?:\.\d)?)?");
 lazy_re!(NCSA, concat!(r#"(?:^|\s)(\S+) \S+ (\S+) \[\d\d/[A-Z][a-z]{2}/\d{4}[: ][^\]]+\] "([A-Z]{3,10}) ([^"\s]+)[^"]*" (\d{3})"#,
-    r#"(?: (?:\d+|-)(?: "([^"]*)" "([^"]*)")?)?"#));
+    r#"(?: (?:\d+|-)(?: "([^"]*)" "([^"]*)"(?: "([\da-fA-F.:, ]+)")?)?)?"#));
 lazy_re!(ENVOY, r#"\[\d{4}-\d\d-\d\dT[^\]]+\] "([A-Z]{3,10}) ([^"\s]+)[^"]*" (\d{3}) .*? \d+ \d+ (?:\d+|-) (?:\d+|-) "([^"]*)" "([^"]*)" ""#);
 lazy_re!(HAPROXY, r#"(\S+):\d+ \[\d\d/[A-Z][a-z]{2}/\d{4}:[^\]]+\] \S+ \S+/\S+ [\d/+-]+ (\d{3}) \+?\d+ .*"([A-Z]{3,10}) ([^"\s]+)"#);
 lazy_re!(UVICORN, r#"(?:^|\s)(\[?[0-9a-fA-F.:]+?\]?)(?::\d{1,5})? - "([A-Z]{3,10}) ([^"\s]+) HTTP/[\d.]+" (\d{3})\b"#);
 lazy_re!(PAIR, r#"(\w+)=(?:"([^"]*)"|([^,"\s]*))(?=,|\s|$)"#);
+lazy_re!(FALCO, r"\b\d\d:\d\d:\d\d\.\d{9}: (Emergency|Alert|Critical|Error|Warning|Notice|Informational|Debug) (.+)");
 lazy_re!(NO_ANSWER_NEEDED, r"\$\{|\(\)\s*\{");
 lazy_re!(SUDO, r"\bsudo(?:\[\d+\])?:.*?\bCOMMAND=(.+)$");
 lazy_re!(CRON, r"\bcron[a-z]*(?:\[\d+\])?: ?\([^)]*\) CMD \((.+)\)\s*$", I);
-lazy_re!(USER, r#"\bsasl_username=([^\s,]+)|\b(?:for|user)(?: invalid)?(?: user)?[ =:]+[<'"\[]?([\w.@$\\-]{2,64})"#);
+lazy_re!(USER, r#"\bsasl_username=([^\s,]+)|\b(?:for|user)(?: invalid)?(?: user)?[ =:]+[<'"\[]?([\w.@$\\-]{2,64})"#, I);
 lazy_re!(SQL, concat!(r"\s*(?:select|insert|update|delete|create|alter|drop|grant|revoke|exec|execute|copy|load|set|truncate|backup|restore|show|call|",
     r"declare|with|use|begin|do|merge|attach|flush|reconfigure|install|rename|change)\b"), I);
 lazy_re!(SQL_LINE, concat!(r#"(?:\b(?:LOG|STATEMENT): +(?:(?:statement|execute [^:]*): +)?|\bAUDIT: (?:SESSION|OBJECT),\d+,\d+,\w+,[^,]*,[^,]*,[^,]*,"?"#,
     r"|\b\d+ (?:Query|Execute|Prepare)\s+|,(?:QUERY|QUERY_DDL|QUERY_DML|QUERY_DCL),[^,]*,')(.+)$"), S);
+lazy_re!(SYSLOG_PROGRAM, r"(?:<\d+>)?(?:\d+ )?(?:[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d|\d{4}-\d\d-\d\dT\S+) \S+ ([\w./-]{2,40})(?:\[\d+\])?: ");
 lazy_re!(PROGRAM_NAME, r"[\w./-]{2,40}");
 
 thread_local! {
@@ -57,11 +66,55 @@ thread_local! {
 }
 
 type Has<'h> = &'h dyn Fn(&str) -> bool;
+type Own<'h, 'a> = &'h dyn Fn(&str) -> Option<&'a Val>;
 
 /// `_decoded`: the request as the application reads it
 fn decoded(s: &str) -> String {
     let s = unquote(&unquote(head(s, 4000)));
     lower(&s.replace('+', " ").replace("/**/", " "))
+}
+
+fn number(a: IpAddr) -> u128 {
+    match a {
+        IpAddr::V4(a) => a.to_ipv6_mapped().into(),
+        IpAddr::V6(a) => a.into(),
+    }
+}
+
+/// config/cdn_ranges.yaml, beside the rules: (first, last) of each range, in order
+static CDN: LazyLock<Vec<(u128, u128)>> = LazyLock::new(|| {
+    let mut out: Vec<(u128, u128)> = super::rules::cdn_ranges().iter().filter_map(|n| {
+        let (a, bits) = n.split_once('/')?;
+        let (a, bits): (IpAddr, u32) = (a.parse().ok()?, bits.parse().ok()?);
+        let host = if a.is_ipv4() { 32 } else { 128 } - bits;
+        let last = if host == 128 { u128::MAX } else { (1 << host) - 1 };
+        Some((number(a), number(a) | last))
+    }).collect();
+    out.sort_unstable();
+    out
+});
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Shared {
+    Cdn,
+    Private,
+}
+
+/// `shared_address`: an address that many visitors share, or one that is not on the internet
+pub fn shared_address(ip: &str) -> Option<Shared> {
+    let a: IpAddr = strip(ip).parse().ok()?;
+    let a = a.to_canonical();
+    let n = number(a);
+    let i = CDN.partition_point(|r| r.0 <= n);
+    if i > 0 && CDN[i - 1].1 >= n {
+        return Some(Shared::Cdn);
+    }
+    (crate::keys::public_ip(&a.to_string()) == Some(false)).then_some(Shared::Private)
+}
+
+/// `_visitor`: the first own address from the right of an X-Forwarded-For list
+fn visitor(forwarded: &str) -> Option<String> {
+    forwarded.rsplit(',').find_map(|p| address(strip(p).to_string()).filter(|ip| shared_address(ip).is_none()))
 }
 
 /// What a request's fields are, from a line or from columns
@@ -74,6 +127,7 @@ struct Request {
     agent: Option<Val>,
     client: Option<Val>,
     referer: Option<Val>,
+    forwarded: Option<Val>,
 }
 
 fn web(r: Request, has: Has) -> Row {
@@ -89,6 +143,8 @@ fn web(r: Request, has: Has) -> Row {
     };
     let whole = if q.is_empty() { path.to_string() } else { format!("{path}?{q}") };
     let said = format!("{whole} {} {}", or_empty(r.agent.as_ref()), or_empty(r.referer.as_ref()));
+    let who = r.forwarded.as_ref().filter(|f| f.truthy() && r.client.as_ref().is_some_and(|c| shared_address(&c.to_text()).is_some()))
+        .and_then(|f| visitor(&f.to_text()));
     let mut out = Row::new();
     for (k, v) in [("cs-method", r.method), ("cs-uri-stem", Some(path.into())), ("cs-uri-query", Some(q.into())), ("sc-status", Some(r.status.as_str().into())),
                    ("c-useragent", r.agent), ("c-ip", r.client), ("cs-referer", r.referer)] {
@@ -98,6 +154,10 @@ fn web(r: Request, has: Has) -> Row {
     }
     out.set("intact.web", decoded(&whole).into());
     out.set("intact.web_ok", if r.status.starts_with('2') { "true" } else { "false" }.into());
+    if let Some(who) = who {
+        out.set("c-ip", who.as_str().into());
+        out.set("intact.forwarded", who.into());
+    }
     if r.status.starts_with('4') && !NO_ANSWER_NEEDED.is_match(&unquote(&said)) {
         out.set("intact.refused", "true".into());
     }
@@ -109,20 +169,24 @@ fn web_of_line(s: &str, has: Has) -> Option<Row> {
         return None;
     }
     let (client, method, target, status, agent, referer);
+    let mut forwarded = None;
+    let own;
     if let Some(m) = NCSA.search(s) {
         (client, method, target, status, referer, agent) = (m.get(1), m.get(3), m.get(4), m.get(5), m.get(6), m.get(7));
+        forwarded = m.get(8);
     } else if let Some(m) = UVICORN.search(s) {
         (client, method, target, status, referer, agent) = (m.get(1), m.get(2), m.get(3), m.get(4), None, None);
     } else if let Some(m) = if s.contains("Z] ") { ENVOY.search(s) } else { None } {
         (method, target, status, agent, referer) = (m.get(1), m.get(2), m.get(3), m.get(5), None);
-        client = m.get(4).and_then(|c| c.split(',').next());
+        own = m.get(4).and_then(visitor);
+        client = own.as_deref().or_else(|| m.get(4).and_then(|c| c.split(',').next()));
     } else {
         let m = HAPROXY.search(s)?;
         (client, status, method, target, referer, agent) = (m.get(1), m.get(2), m.get(3), m.get(4), None, None);
     }
     let val = |v: Option<&str>| v.map(Val::from);
     let mut out = web(Request { method: val(method), target: target?.into(), query: None, status: status?.into(), agent: val(agent),
-                                client: val(client.map(|c| c.trim_matches(['[', ']']))), referer: val(referer) }, has);
+                                client: val(client.map(|c| c.trim_matches(['[', ']']))), referer: val(referer), forwarded: val(forwarded) }, has);
     out.set("intact.line", "web".into());
     Some(out)
 }
@@ -146,7 +210,7 @@ fn keycloak(s: &str) -> Option<Row> {
     Some(out)
 }
 
-fn web_of_columns(r: &Fields, has: Has) -> Option<Row> {
+fn web_of_columns(r: &Fields, own: Own, has: Has) -> Option<Row> {
     let status = or_empty(look(r, STATUS)).split('.').next().unwrap_or("").to_string();
     let b = status.as_bytes();
     if b.len() != 3 || !(b'1'..=b'5').contains(&b[0]) || !b.iter().all(u8::is_ascii_digit) {
@@ -163,7 +227,13 @@ fn web_of_columns(r: &Fields, has: Has) -> Option<Row> {
         return None;
     }
     let get = |names| look(r, names).cloned();
-    Some(web(Request { method, target: target.into(), query: get(QUERY), status, agent: get(AGENT), client: get(CLIENT), referer: get(REFERER) }, has))
+    let (client, mut forwarded) = (get(CLIENT), get(FORWARDED).filter(Val::truthy));
+    if let (None, Some(line), Some(c)) = (&forwarded, own("_text"), &client) {
+        if shared_address(&c.to_text()).is_some() {
+            forwarded = NCSA.search(&line.to_text()).and_then(|m| m.get(8).map(Val::from));
+        }
+    }
+    Some(web(Request { method, target: target.into(), query: get(QUERY), status, agent: get(AGENT), client, referer: get(REFERER), forwarded }, has))
 }
 
 /// `of_line`: the facts of one line of text
@@ -179,6 +249,9 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
     if let Some(got) = web_of_line(s, has).or_else(|| keycloak(s)) {
         return Ok(got);
     }
+    if let Some(m) = FALCO.search(s) {
+        return Ok(falco(m.get(1).unwrap_or(""), m.get(2).unwrap_or("")));
+    }
     let mut out = Row::new();
     out.set("intact.line", "text".into());
     if let Some(m) = SUDO.search(s).or_else(|| CRON.search(s)) {
@@ -187,6 +260,9 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
             out.set("CommandLine", cmd.into());
             out.set("Image", cmd.split(' ').next().unwrap_or("").into());
         }
+    }
+    if let Some(m) = SYSLOG_PROGRAM.begin(s) {
+        out.set("intact.program", m.get(1).unwrap_or("").into());
     }
     if let Some(ip) = find_ipv4(s) {
         out.set("intact.client", ip.into());
@@ -201,6 +277,16 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
         }
     }
     Ok(out)
+}
+
+/// A Falco alert: its own priority is the level
+fn falco(priority: &str, what: &str) -> Row {
+    let level = match lower(priority).as_str() {
+        "emergency" | "alert" | "critical" => "high",
+        "error" | "warning" => "medium",
+        _ => "low",
+    };
+    Row(vec![("intact.line".into(), "falco".into()), ("intact.level".into(), level.into()), ("intact.alert".into(), head(what, 300).into())])
 }
 
 fn statement(s: &str) -> String {
@@ -286,12 +372,16 @@ fn audit_columns(r: &Fields, has: Has) -> Result<Option<Row>, Raised> {
 pub fn joins(n: &mut Row, ev: &Row) {
     let text = |k: &str| ev.get(k).filter(|v| v.truthy()).map(|v| v.to_text().into_owned());
     let mut got: Vec<(&str, Option<String>)> = Vec::new();
-    match ev.get("intact.line").and_then(Val::as_str) {
-        Some("web") => {
+    let kind = ev.get("intact.line").and_then(Val::as_str);
+    match kind {
+        _ if kind == Some("web") || ev.has("intact.web") => {
             let path = text("cs-uri-stem").unwrap_or_else(|| "/".into());
             let url = text("cs-uri-query").map_or_else(|| path.clone(), |q| format!("{path}?{q}"));
             got.extend([("src_ip", text("c-ip").and_then(address)), ("url", Some(head(&url, 2000).to_string())), ("http_method", text("cs-method")),
                         ("http_status", text("sc-status")), ("user_agent", text("c-useragent"))]);
+            if kind != Some("web") {                       // a web server's columns: what the reader did not name
+                got.retain(|(k, _)| !n.get(k).is_some_and(Val::truthy) || *k == "src_ip" && ev.has("intact.forwarded"));
+            }
         }
         Some("keycloak") => {
             got.extend([("src_ip", text("ipAddress").and_then(address)), ("user", text("username"))]);
@@ -301,6 +391,7 @@ pub fn joins(n: &mut Row, ev: &Row) {
                 _ => {}
             }
         }
+        Some("falco") => got.extend([("rule", text("intact.alert")), ("severity", text("intact.level"))]),
         Some("text") if ev.has("intact.client") => {
             let Some(s) = text("_text") else { return };
             let own = |v: Option<&str>| v.map(String::from);
@@ -332,7 +423,7 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
     facts(&Fields::new(cells()), &|k| cells().find(|(x, _)| &***x == k).map(|(_, v)| v)).unwrap_or_default()
 }
 
-fn facts<'a>(r: &Fields<'a>, own: &dyn Fn(&str) -> Option<&'a Val>) -> Result<Row, Raised> {
+fn facts<'a>(r: &Fields<'a>, own: Own<'_, 'a>) -> Result<Row, Raised> {
     let has: Has = &|k| own(k).is_some();
     if look(r, &["eventid"]).is_some() || whole(r, "winlog.channel").is_some() {
         return Ok(Row::new());
@@ -340,8 +431,13 @@ fn facts<'a>(r: &Fields<'a>, own: &dyn Fn(&str) -> Option<&'a Val>) -> Result<Ro
     if or_empty(own("syslog_header")).contains("org.keycloak.events") {   // a file of its lines alone: columns already
         return Ok(Row(vec![("intact.line".into(), "keycloak".into())]));
     }
+    if let (Some(p), Some(rule), true) = (look(r, &["priority"]), look(r, &["rule"]), look(r, &["output"]).is_some()) {
+        if r.keys.iter().any(|(k, _)| k.contains("outputfields.")) {
+            return Ok(falco(&p.to_text(), &rule.to_text()));
+        }
+    }
     if let Some(out) = match audit_columns(r, has)? {
-        None => web_of_columns(r, has),
+        None => web_of_columns(r, own, has),
         out => out,
     }.filter(|o| !o.is_empty()) {
         return Ok(out);
@@ -371,6 +467,12 @@ fn facts<'a>(r: &Fields<'a>, own: &dyn Fn(&str) -> Option<&'a Val>) -> Result<Ro
         for (k, v) in more.0 {
             out.set(k, v);
         }
+        let by = match first_whole(r, WRITER) {
+            Some(v) => v.to_text().into_owned(),
+            None if !prog.is_empty() => prog.into(),
+            None => Some(out.text("intact.program")).filter(|p| !p.is_empty()).unwrap_or_else(|| or_empty(whole(r, "logstreamname")).into_owned()),
+        };
+        out.set("intact.program", by.into());
     }
     if let Some(said) = look(r, SQL_COLUMN).and_then(Val::as_str).filter(|s| SQL.is_begin(s)) {
         out.set("intact.sql", statement(said).into());

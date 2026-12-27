@@ -428,7 +428,7 @@ native:
 # (`enabled: false`, or the rule id under `disable:`). Proven by
 # tests/test_external_log_behaviour.py on attack AND clean streams.
 behaviour:
-  brute-force:      {failures: 10, window_s: 600, success_within_s: 1800, severity: medium, severity_with_success: high}
+  brute-force:      {failures: 10, window_s: 600, success_within_s: 1800, period_s: 3600, severity: medium, severity_with_success: high}
   password-spray:   {users: 10, window_s: 1800, severity: high}
   distributed-spray: {users: 20, sources: 3, window_s: 3600, recover_s: 1800, severity: high}
   mfa-fatigue:      {denials: 5, window_s: 900, severity: medium, severity_with_success: high}
@@ -446,7 +446,7 @@ behaviour:
   ad-account-abuse: {severity: high}       # self-add to group, own UPN to a bare name, RID 500 password by another
   cloud-launch-storm: {attempts: 50, window_s: 3600, refused_share: 0.5, severity: medium, regions: 3, severity_with_regions: high}
   web-scan:         {paths: 50, window_s: 600, severity: medium}
-  web-login-brute-force: {posts: 20, window_s: 600, severity: medium}
+  web-login-brute-force: {posts: 20, window_s: 600, period_s: 3600, severity: medium}
   dns-ptr-sweep:    {lookups: 100, window_s: 600, severity: medium}
   dns-tunnel:       {subdomains: 100, window_s: 3600, long_label: 40, long_queries: 20, severity: medium}
 

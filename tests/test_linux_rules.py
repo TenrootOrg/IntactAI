@@ -19,9 +19,10 @@ import _optional_deps  # noqa: F401,E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 
 import yaml  # noqa: E402
-from services.fusion import external_logs as X, sigma_eval as S  # noqa: E402
+from services.fusion import external_logs as X, server_log, sigma_eval as S  # noqa: E402
 
-BAD = "203.0.113.9"
+BAD, CDN = "203.0.113.9", "104.16.0.1"
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLW9mLWFuLWV4YW1wbGU"   # gitleaks:allow (made up)
 
 
 def gke(line, at=0):
@@ -88,6 +89,15 @@ RULES = {
     "Identity Server Event Logging Changed": ([kc_admin("UPDATE", "REALM", "events/config")], [kc_admin("UPDATE", "REALM", "null")]),
     "Identity Server Realm Exported or Removed": ([kc_admin("ACTION", "REALM", "partial-export"), kc_admin("DELETE", "REALM", "null")], [kc_admin("ACTION", "REALM", "clear-user-cache")]),
     "Identity Server Account Created by an Administrator": ([kc_admin("CREATE", "USER", "users/1")], [kc_admin("UPDATE", "USER", "users/1")]),
+    "Passwords or Tokens Written Into a Program's Log": (["user 5 updated, new_password: Winter2026!"], [
+        "password updated for user 5", "Invalid password: attempt 3 of 5", "password: ********", '"password": "[FILTERED]"', '{"password": "required"}', "password must contain at least 8 characters",
+        "access_token_lifespan: 300000", "password_hash_algorithm: pbkdf2-sha256", "password=${DB_PASSWORD_1}", '{"password_changed_at": "2026-12-20T10:00:00Z"}', "secret_key: /run/secrets/key1"]),
+    "Program Accepts an Expired or Invalid Token": (["token expired, accepting anyway", "JWT signature verification disabled"], ["invalid token, request rejected", "expired token not accepted", "token expired for user 5"]),
+    "Identity Server's Admin API Answered a Public Address": ([ingress("GET", "/admin/realms/shop/users?first=0", 200)], [
+        ingress("GET", "/admin/realms/shop/users", 200, "10.0.0.5"), ingress("GET", "/admin/realms/shop/users", 401), ingress("GET", "/realms/shop/account", 200)]),
+    "Identity Server's Admin API Gave a Secret or a User's Session": (
+        [ingress("POST", "/admin/realms/shop/users/9a/impersonation", 200), ingress("GET", "/auth/admin/realms/shop/clients/9a/client-secret", 200), ingress("GET", "/admin/realms/shop/users/9a/credentials", 200)],
+        [ingress("POST", "/admin/realms/shop/users/9a/impersonation", 403), ingress("GET", "/admin/realms/shop/users/9a", 200)]),
     "Identity Server Password Set by an Administrator": ([kc_admin("ACTION", "USER", "users/1/reset-password")], [kc_admin("ACTION", "USER", "users/1/logout")]),
 }
 
@@ -164,6 +174,47 @@ class Lines(unittest.TestCase):
         self.every_wrapper([*many(20, lambda i: keycloak("LOGIN_ERROR", at=i, **wrong)), keycloak("LOGIN", at=25)], "Brute force then success")
         self.every_wrapper(many(20, lambda i: keycloak("LOGIN_ERROR", at=i, user=f"user{i}@example.com", **wrong)), "Password spray")
         self.every_wrapper(many(60, lambda i: keycloak("LOGIN_ERROR", at=i, ip=f"203.0.113.{i % 9}", user=f"user{i}@example.com", **wrong)), "Distributed password spray")
+
+    def test_one_finding_per_address_and_period(self):
+        """Seven accounts that one address tried, some twice within the hour"""
+        found = lambda lines: [r for r in read([gke(x, i) for i, x in lines]) if (r["raw"] or {}).get("behaviour") == "brute-force"]  # noqa: E731
+        tries = [(a * 200 + i, keycloak("LOGIN_ERROR", at=a * 200 + i, user=f"user{a % 7}@example.com", error="invalid_user_credentials")) for a in range(9) for i in range(12)]
+        (one,) = found(tries)
+        self.assertEqual((one["n"]["src_ip"], len(one["n"]["users"]), one["raw"]["count"], one["n"]["severity"]), (BAD, 7, 108, "medium"))
+        (one,) = found([*tries, (1850, keycloak("LOGIN", at=1850, user="user1@example.com"))])
+        self.assertEqual((one["n"]["rule"], one["n"]["severity"], one["raw"]["success_for"]), ("Brute force then success", "high", ["user1@example.com"]))
+        self.assertIn("then a successful one for user1@example.com", one["n"]["message"])
+
+    def test_the_address_of_a_cdn_is_nobody(self):
+        scan = lambda ip, tail="": [gke(ingress("GET", f"/old/{i}.php", 404, ip, at=i).split(" 431 ")[0] + tail, i) for i in range(80)]  # noqa: E731
+        found = lambda rows: [(r["n"].get("src_ip"), r["n"]["severity"]) for r in read(rows) if (r["raw"] or {}).get("behaviour") == "web-scan"]  # noqa: E731
+        self.assertEqual(found(scan(BAD)), [(BAD, "medium")])
+        self.assertEqual(found(scan(CDN)), [])
+        self.assertEqual(found(scan(CDN, f' "198.51.100.7, {BAD}, 10.0.0.1"')), [(BAD, "medium")], "the last own address: what is left of it is the visitor's claim")
+        self.assertEqual(found(scan("10.0.0.1")), [("10.0.0.1", "low")], "often the proxy: lowered, not hidden")
+        self.assertEqual(found(scan("198.51.100.7", f' "{BAD}"')), [("198.51.100.7", "medium")], "no proxy that we know: its header is a claim")
+        rows = [{"@timestamp": f"2026-12-20T10:00:{i % 60:02d}Z", "remote_addr": CDN, "http_x_forwarded_for": BAD, "request": f"GET /old/{i}.php HTTP/1.1", "status": 404, "http_user_agent": "x"} for i in range(80)]
+        self.assertEqual(found(rows), [(BAD, "medium")])
+
+    def test_guesses_through_a_cdn_count_for_the_account(self):
+        wrong = {"error": "invalid_user_credentials"}
+        rows = read([gke(keycloak("LOGIN_ERROR", ip=CDN, at=i, **wrong), i) for i in range(20)])
+        self.assertEqual([(r["n"]["user"], r["n"].get("src_ip")) for r in rows if (r["raw"] or {}).get("behaviour")], [("user1@example.com", None)])
+        rows = read([gke(keycloak("LOGIN_ERROR", ip=CDN, at=i, user=f"user{i}@example.com", **wrong), i) for i in range(20)])
+        self.assertEqual([r for r in rows if (r["raw"] or {}).get("behaviour")], [], "twenty visitors with one typo each")
+
+    def test_the_published_ranges(self):
+        self.assertEqual([server_log.shared_address(a) for a in (CDN, "::ffff:104.16.0.1", "2606:4700::1", "10.0.0.1", BAD, "8.8.8.8", "web1", "")], ["cdn", "cdn", "cdn", "private", None, None, None, None])
+
+    def test_each_secret_once_for_a_program_and_never_repeated(self):
+        lines = ['{"user": "bob", "password": "Tr0ub4dor&3"}', "password_payload={'new': 'abcdefg'}", f"Authorization: Bearer {JWT}", "db is postgres://app:s3cr3tpw@db.example.org/app",
+                 '{\\"api_key\\": \\"k-12345678\\"}', "-----BEGIN RSA " + "PRIVATE KEY-----"]    # in two parts: the commit hook looks for the whole
+        for line in lines:
+            with self.subTest(line):
+                got = [r for r in read([gke(line, i) for i in range(3)]) if "Written Into" in str(r["n"].get("rule"))]
+                self.assertEqual(len(got), 1)
+                self.assertIn("web", got[0]["n"]["message"])
+                self.assertFalse(any(x in json.dumps(got) for x in ("Tr0ub4dor", "abcdefg", JWT, "s3cr3tpw", "k-12345678")))
 
     def test_guesses_at_ssh(self):
         self.every_wrapper(many(20, lambda i: f"Dec 20 10:00:{i:02d} web1 sshd[81]: Failed password for root from {BAD} port 4{i:03d} ssh2"), "Brute force")

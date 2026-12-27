@@ -583,13 +583,16 @@ fn by_fields_line(lines: &[&str], tabs: bool) -> Option<Read> {
     for (n, h) in heads.iter().enumerate() {
         let text = FIELDS_WORD.sub(lines[*h], |_| String::new());
         let text = strip(&text);
-        let names: Vec<Str> = if tabs && text.contains('\t') { text.split('\t').map(Into::into).collect() } else { words(text).map(Into::into).collect() };
+        let commas = !tabs && text.contains(',') && words(text).count() == 1;    // Exchange (message tracking, HttpProxy)
+        let names: Vec<Str> = if tabs && text.contains('\t') { text.split('\t').map(Into::into).collect() }
+                              else if commas { text.split(',').map(Into::into).collect() } else { words(text).map(Into::into).collect() };
         if names.is_empty() {
             continue;
         }
         let part: Vec<&str> = lines[h + 1..*heads.get(n + 1).unwrap_or(&lines.len())].iter().copied().filter(|l| !l.starts_with('#')).collect();
         let (r, l) = super::by_line(&part, |ln, c: &mut Cells| {
-            let vals: Vec<&str> = if tabs { ln.split('\t').collect() } else { words(ln).collect() };
+            let quoted = if commas { Csv::excel(b',').record(&[ln], &mut Fields::default())? } else { vec![] };
+            let vals: Vec<&str> = if commas { quoted.iter().map(|v| &**v).collect() } else if tabs { ln.split('\t').collect() } else { words(ln).collect() };
             if vals.len() < 3 {
                 return Ok(None);
             }

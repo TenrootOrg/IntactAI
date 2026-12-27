@@ -1233,7 +1233,8 @@ def profiles(row) -> set:
     # server log only the path it served. Sigma keeps them apart (a crawler is
     # normal on a web server and odd leaving a workstation).
     urls = [str(ev.get(n) or "") for n in ("c-uri", "url", "requesturl", "url.full", "url.original")]
-    full_url = any("://" in u[:12] for u in urls)
+    # ("next=http://..." is the query of a request to this server: c-uri falls back to the query.)
+    full_url = any("://" in u[:12] and u != ev.row.get("cs-uri-query") for u in urls)
     # A firewall URL log writes "host/path" without a scheme; next to the two
     # addresses of the connection it is the same request a proxy logs.
     host_path = any(re.match(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d+)?/", u) for u in urls)
@@ -1263,8 +1264,8 @@ def profiles(row) -> set:
     if ev.row.get("intact.web"):                            # a request a web server answered (server_log.py)
         out.add((None, "webserver", None))
         out.add(("server", None, "web"))
-    if ev.row.get("intact.line") == "keycloak":
-        out.add(("server", None, "keycloak"))
+    if ev.row.get("intact.line") in ("keycloak", "falco"):
+        out.add(("server", None, ev.row["intact.line"]))
     if ev.row.get("intact.sql"):
         out.add((None, "database", None))
         out.add(("server", None, "sql"))

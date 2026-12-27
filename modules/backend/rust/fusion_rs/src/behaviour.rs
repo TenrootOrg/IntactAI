@@ -1,4 +1,5 @@
 //! The checks over many rows: behaviour.py. The reasons for each rule and threshold stand there.
+use crate::columns::server_log::{shared_address, Shared};
 use crate::keys::{address, classify, dotted_quad, Kind};
 use crate::lazy_re;
 use crate::pyre::I;
@@ -107,7 +108,7 @@ impl P {
 }
 
 fn defaults() -> Row {
-    let text = r#"{"brute-force": {"failures": 10, "window_s": 600, "success_within_s": 1800, "severity": "medium", "severity_with_success": "high"},
+    let text = r#"{"brute-force": {"failures": 10, "window_s": 600, "success_within_s": 1800, "period_s": 3600, "severity": "medium", "severity_with_success": "high"},
     "password-spray": {"users": 10, "window_s": 1800, "severity": "high"},
     "distributed-spray": {"users": 20, "sources": 3, "window_s": 3600, "recover_s": 1800, "severity": "high"},
     "mfa-fatigue": {"denials": 5, "window_s": 900, "severity": "medium", "severity_with_success": "high"},
@@ -119,7 +120,7 @@ fn defaults() -> Row {
     "c2-retry": {"attempts": 200, "window_s": 3600, "failed_share": 0.5, "severity": "medium"},
     "cloud-launch-storm": {"attempts": 50, "window_s": 3600, "refused_share": 0.5, "severity": "medium", "regions": 3, "severity_with_regions": "high"},
     "web-scan": {"paths": 50, "window_s": 600, "severity": "medium"},
-    "web-login-brute-force": {"posts": 20, "window_s": 600, "severity": "medium"},
+    "web-login-brute-force": {"posts": 20, "window_s": 600, "period_s": 3600, "severity": "medium"},
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},
     "suspicious-burst": {"distinct": 3, "window_s": 3600, "severity": "medium"},
     "ad-acl-change": {"severity": "medium"},
@@ -214,6 +215,7 @@ fn entra_outcome(raw: &Row) -> Option<Entra> {
     }
 }
 
+#[derive(Clone)]
 struct Auth {
     ts: Val,
     t: Option<f64>,
@@ -450,7 +452,77 @@ fn brute_force(auth: &[Auth], p: &P, spray: &[Val]) -> Res<Vec<Item>> {
                 format!("{} failed sign-ins for {user}{from}{}", win.len(), if won { " followed by a successful one" } else { "" })));
         }
     }
-    Ok(out)
+    Ok(one_per_source(out, p.num("period_s")?))
+}
+
+fn words(v: Option<&Val>) -> BTreeSet<String> {
+    match v {
+        Some(Val::List(l)) => l.iter().map(|x| x.to_text().into_owned()).collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
+/// One address that tries seven accounts, or that comes back every twenty minutes, is one attack: its
+/// findings become one, until nothing happens for longer than the period.
+fn one_per_source(found: Vec<Item>, period: f64) -> Vec<Item> {
+    let at = |r: &Row, k: &str| ts::to_utc(&get(r, k).to_text()).map_or(0.0, ts::seconds);
+    let mut found: Vec<(f64, Item)> = found.into_iter().map(|f| (at(&f.raw, "first"), f)).collect();
+    by_time(&mut found);
+    let (mut out, mut last) = (Vec::<Item>::new(), FxHashMap::<(String, String), usize>::default());
+    for (first, mut f) in found {
+        let src = text_or(get(&f.n, "src_ip")).into_owned();
+        let user = text_or(get(&f.n, "user")).into_owned();
+        let key = if src.is_empty() { (String::new(), user.clone()) } else { (src.clone(), String::new()) };
+        let Some(p) = last.get(&key).copied().filter(|i| first - at(&out[*i].raw, "last") <= period) else {
+            last.insert(key, out.len());
+            out.push(f);
+            continue;
+        };
+        let p = &mut out[p];
+        let mut won = BTreeSet::new();
+        for x in [&mut *p, &mut f] {                       // who got in, before the two are one
+            if get(&x.n, "rule").to_text().contains("success") && !x.raw.has("success_for") {
+                let who = get(&x.n, "user").clone();
+                x.raw.set("success_for", Val::List(vec![who]));
+            }
+            won.extend(words(x.raw.get("success_for")));
+        }
+        let mut users = words(p.n.get("users"));
+        users.extend([text_or(get(&p.n, "user")).into_owned(), user]);
+        users.retain(|u| !u.is_empty());
+        if !won.is_empty() && !get(&f.n, "rule").equals(get(&p.n, "rule")) {
+            p.n.set("rule", "Brute force then success".into());
+            let rank = |v: &Val| crate::columns::rules::rank(&v.to_text());
+            if rank(get(&f.n, "severity")) > rank(get(&p.n, "severity")) {
+                p.n.set("severity", get(&f.n, "severity").clone());
+            }
+        }
+        let n = [&*p, &f].iter().filter_map(|x| int(get(&x.raw, "count"))).sum::<i64>();
+        p.raw.set("count", n.into());
+        if get(&f.raw, "last").to_text() > get(&p.raw, "last").to_text() {
+            p.raw.set("last", get(&f.raw, "last").clone());
+        }
+        let rows: BTreeSet<i64> = [&*p, &f].iter().filter_map(|x| if let Val::List(l) = get(&x.raw, "example_rows") { Some(l) } else { None }).flatten().filter_map(int).collect();
+        p.raw.set("example_rows", Val::List(rows.into_iter().take(10).map(Val::Int).collect()));
+        if !won.is_empty() {
+            p.raw.set("success_for", list(&won, 1000));
+        }
+        let text = if get(&f.raw, "behaviour").as_str() == Some("web-login-brute-force") {
+            format!("{src} posted {n} times to sign-in pages")
+        } else {
+            let who = if users.len() == 1 { users.iter().next().cloned().unwrap_or_default() } else { format!("{} accounts", users.len()) };
+            if users.len() > 1 {
+                p.n.pop("user");
+                p.n.set("users", list(&users, 50));
+            }
+            let from = if src.is_empty() { String::new() } else { format!(" from {src}") };
+            let got = if won.is_empty() { String::new() } else { format!(", then a successful one for {}", won.iter().take(5).cloned().collect::<Vec<_>>().join(", ")) };
+            format!("{n} failed sign-ins for {who}{from}{got}")
+        };
+        p.n.set("message", text.as_str().into());
+        p.raw.set("summary", text.into());
+    }
+    out
 }
 
 fn password_spray(auth: &[Auth], p: &P) -> Res<Vec<Item>> {
@@ -499,7 +571,7 @@ fn distributed_spray(auth: &[Auth], p: &P, spray: &[Val]) -> Res<Vec<Item>> {
         if users.len() as f64 >= p.num("users")? && srcs.len() as f64 >= p.num("sources")? {
             let why = format!("{} accounts failed without a later success, from {} addresses", users.len(), srcs.len());
             out.push(row("distributed-spray", "Distributed password spray", p.val("severity"), &members(win), vec![("users", list(users, 50)),
-                ("ips", list(srcs, 50))], why));
+                ("ips", list(srcs.iter().filter(|s| shared_address(s) != Some(Shared::Cdn)), 50))], why));
         }
     }
     Ok(out)
@@ -800,13 +872,19 @@ fn web<'a>(rows: &Rows<'a>) -> Vec<(f64, Web<'a>)> {
         let n = &r.n;
         let (src, url, status) = (get(n, "src_ip"), get(n, "url"), get(n, "http_status"));
         let t = (*t)?;
-        (src.truthy() && url.truthy() && status.truthy()).then(|| (t, Web { src, path: url.to_text().split('?').next().unwrap_or("").into(),
+        // A CDN's address is thousands of visitors: a count for it says nothing about one of them.
+        (src.truthy() && url.truthy() && status.truthy() && shared_address(&src.to_text()) != Some(Shared::Cdn)).then(|| (t, Web { src, path: url.to_text().split('?').next().unwrap_or("").into(),
             post: text_or(get(n, "http_method")).to_uppercase() == "POST", refused: status.to_text().starts_with('4'), ts: get(n, "ts"), row: i }))
     }).collect()
 }
 
 fn web_members<'a>(win: &[(f64, Web<'a>)]) -> Vec<Member<'a>> {
     win.iter().map(|w| (w.1.ts, w.1.row)).collect()
+}
+
+/// The level of a count for one web address: a private one is often the proxy in front of the server.
+fn behind(src: &Val, p: &P) -> Val {
+    if shared_address(&src.to_text()) == Some(Shared::Private) { "low".into() } else { p.val("severity") }
 }
 
 fn web_scan(rows: &Rows, p: &P) -> Res<Vec<Item>> {
@@ -822,7 +900,7 @@ fn web_scan(rows: &Rows, p: &P) -> Res<Vec<Item>> {
         by_time(&mut items);
         keyed.extend(items.iter().enumerate().map(|(i, w)| (w.0, i)));
         if let Some((n, win)) = densest(&mut keyed, p.num("window_s")?, p.num("paths")?, |i| &*items[*i].1.path) {
-            out.push(row("web-scan", "Web scanning", p.val("severity"), &web_members(&items[win]), vec![("src_ip", src.0.clone())],
+            out.push(row("web-scan", "Web scanning", behind(src.0, p), &web_members(&items[win]), vec![("src_ip", src.0.clone())],
                 format!("{} asked for {n} different paths that returned 4xx", src.0.to_text())));
         }
     }
@@ -843,13 +921,13 @@ fn web_login_brute_force(rows: &Rows, p: &P) -> Res<Vec<Item>> {
             if win.len() as f64 >= p.num("posts")? {
                 let paths: BTreeSet<&str> = win.iter().map(|w| &*w.1.path).collect();
                 let paths: Vec<&str> = paths.into_iter().collect();
-                out.push(row("web-login-brute-force", "Web login brute force", p.val("severity"), &web_members(win),
+                out.push(row("web-login-brute-force", "Web login brute force", behind(src.0, p), &web_members(win),
                     vec![("src_ip", src.0.clone()), ("url", paths[0].into())],
                     format!("{} posted {} times to {}", src.0.to_text(), win.len(), paths[..paths.len().min(3)].join(", "))));
             }
         }
     }
-    Ok(out)
+    Ok(one_per_source(out, p.num("period_s")?))
 }
 
 /// The names a row asks for: n["domain"] and n["domains"]
@@ -1243,6 +1321,10 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
         let (user, src, ok, mfa) = auth_event(r, is_auth)?;
         Some(Auth { ts: get(&r.n, "ts").clone(), t: *t, user, src, ok, mfa, row: i })
     }).collect();
+    // Behind a CDN the address is not the visitor's: the account counts, not the address. (The spray over many
+    // addresses reads them as they are: the edges of a CDN are many too.)
+    let signs = auth.clone();
+    let auth: Vec<Auth> = auth.into_iter().map(|a| if a.src.truthy() && shared_address(&a.src.to_text()) == Some(Shared::Cdn) { Auth { src: Val::Null, ..a } } else { a }).collect();
     let flows: Vec<Flow> = timed.par_iter().enumerate().filter_map(|(i, (r, t))| flow(i, r, *t)).collect();
     let mut log = Vec::new();
     let mut found = Vec::new();
@@ -1261,7 +1343,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
         let p = &settings[*name];
         on(name).then(|| match *name {
             "brute-force" => brute_force(&auth, p, &spray),
-            "distributed-spray" => distributed_spray(&auth, p, &spray),
+            "distributed-spray" => distributed_spray(&signs, p, &spray),
             "mfa-fatigue" => mfa_fatigue(&auth, p),
             "port-scan" => port_scan(&flows, p),
             "host-sweep" => host_sweep(&flows, p),

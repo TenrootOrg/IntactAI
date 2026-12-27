@@ -112,7 +112,7 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
             };
             if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure")) {
                 rows.cloud_who(n, &row);
-            } else if row.has("intact.line") {
+            } else if row.has("intact.line") || row.has("intact.web") {
                 rows.line_joins(n, &row);
             }
             let ev = Event::new(&row);
