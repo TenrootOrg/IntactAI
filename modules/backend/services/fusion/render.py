@@ -968,7 +968,7 @@ def zoom_targets(graph, *, window=None, min_severity="informational",
             # hosts in that scope, or a busy fleet's other activity in the same days
             # pours back in (the time-only zoom of the old phases).
             "episode": mode in ("episode", "story"),
-            **({"story": True, "story_brief": briefs[len(out)]} if mode == "story" else {}),
+            **({"story": True, "story_brief": briefs[len(out)], "story_id": pairs[len(out)][0].get("id")} if mode == "story" else {}),
             # Rank on what DISCRIMINATES. `severity` is the max in the group, so on a
             # real case every group reads "critical" off a handful of criticals and
             # the column sorts nothing -- measured: all six windows identical. The

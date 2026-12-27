@@ -2280,6 +2280,24 @@ def _script_addresses(script, depth=0) -> list:
     return [a for a in found if not a.startswith(("0.", "127.", "255."))][:8]
 
 
+def _investigated(graph, run_id, mask, master_prompt, should_continue):
+    """The helpers' notebook for this report (report_agents.py), or None: outside a real case, with no
+    story to examine, or after a failure -- the report is then written from the detections, as before."""
+    sp = render._STORIES.get()
+    if not sp or not str(run_id or "").startswith("case_"):
+        return None
+    try:
+        if mask:
+            _build_mask_mapping(graph, mask)
+        return _report_agents.investigate_case(run_id, graph, sp, mask=mask, master_prompt=master_prompt, should_continue=should_continue)
+    except GenerationStopped:
+        raise
+    except Exception as e:                               # noqa: BLE001
+        _case_event(run_id, "Report · investigation skipped", "warning",
+                    f"{_llm_reason_text(_classify_llm_error(e))[0]} The report is written from the detections.")
+        return None
+
+
 def _open_items(sp) -> dict:
     """What the stories leave open, for the report model: the high-severity rules set aside
     as routine (rule, hosts, why) and the strongest leads. Without them it saw nothing of a
@@ -2327,7 +2345,7 @@ def _phase_retries() -> int:
 
 def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
                     eff_detail, run_id, max_output_tokens, mask, master_prompt,
-                    log=None, should_continue=None, analyst=None):
+                    log=None, should_continue=None, analyst=None, notebook=None):
     """One LLM call PER PHASE, in parallel, each over that phase's evidence only.
 
     Why not one call for the whole case (what this replaces): the payload was 258K
@@ -2437,12 +2455,17 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
             p = {**p, "phase_story": z["story_brief"]}
         if analyst:
             p = {**p, **analyst}
+        _inv = _report_agents.payload(notebook, story=z.get("story_id"), chars=bc // 4)
+        if _inv:                                         # what the helpers found for this story: prose, masked strictly
+            p = {**p, **_mask_human(_inv, mask)}
         body = json.dumps(_with_decoded(p))
         if mask:
             body = _apply_mask(body, mask)
         sys_p = _family_skills(PHASE_SYSTEM_PROMPT, graph) + "\n\n" + WEIGHTING_RULE + "\n\n" + READABILITY_RULE + "\n\n" + JUDGEMENT_RULE + "\n\n" + EVIDENCE_RULE
         if (analyst or {}).get("automated_estimates"):
             sys_p = sys_p + "\n\n" + ESTIMATES_RULE
+        if _inv:
+            sys_p = sys_p + "\n\n" + _report_agents.NOTES_RULE
         if master_prompt:
             # The Steering is text the operator typed: masked strictly like their notes
             # (it went into every system prompt in clear).
@@ -2859,6 +2882,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
         # same case can move a hit to the other's note; per-call tokens if that matters.
         _inj_mod.take_hits(run_id)          # start this report's list clean
         try:
+            _nb = _investigated(graph, run_id, mask, master_prompt, should_continue)
             # ALTITUDE: broad scope -> a macro triage map (ranked candidate scenarios
             # + zoom targets); narrow -> one focused explicit theory. Macro also forces
             # summary detail (no per-event evidence dump at scale) — cheaper and the
@@ -2914,6 +2938,8 @@ def generate_report(graph, *, window=None, min_severity="informational",
                 payload["host_roles"] = _roles
             if (_sf := render.settled_facts(graph)):
                 payload["settled_facts"] = _sf
+            if altitude != "macro":
+                payload.update(_report_agents.payload(_nb, whole=True, chars=bc // 4))
             _over = len(json.dumps(payload, default=str)) - bc
             if _over > 0:
                 # The case is trimmed to the budget BEFORE the analyst's triage, the key
@@ -2936,6 +2962,8 @@ def generate_report(graph, *, window=None, min_severity="informational",
                 _log_mask_audit(run_id, mask, payload_str)   # audit BEFORE the send; only what's in the payload
                 # The analyst's own words are prose: strict (every name), then the rest.
                 _analyst = _mask_human(_analyst, mask)
+                if "investigation" in payload:
+                    payload["investigation"] = _mask_human(payload["investigation"], mask)
                 payload_str = _apply_mask(json.dumps({**payload, **_analyst}), mask)
             # SEGMENTED PATH: a broad case is analysed phase by phase, then
             # synthesised -- instead of one call trying to narrate everything, which
@@ -2953,7 +2981,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
                     max_identities=max_identities, eff_detail=eff_detail, run_id=run_id,
                     max_output_tokens=max_output_tokens, mask=mask,
                     master_prompt=master_prompt, log=log, should_continue=should_continue,
-                    analyst=_analyst)
+                    analyst=_analyst, notebook=_nb)
                 _analysable = render.analysable(_zt)
                 _failed = [z for z in _analysable if (_phase_out.get(z["n"]) or {}).get("error")]
                 _stop = next((r["exc"] for r in _phase_out.values()
@@ -3033,6 +3061,8 @@ def generate_report(graph, *, window=None, min_severity="informational",
                            **(_open_items(render._STORIES.get()) if render._STORIES.get() else {}),
                            **({"host_roles": _hr} if (_hr := render.host_roles_payload(graph)) else {}),
                            **({"settled_facts": _sf2} if (_sf2 := render.settled_facts(graph)) else {}),
+                           # The phases carry their own notes; the overview gets the lead's view and all of them, shorter.
+                           **_mask_human(_report_agents.payload(_nb, whole=True, chars=bc // 8), mask),
                            **_analyst}
                 payload_str = json.dumps(_with_decoded(payload))
                 if mask:
@@ -3066,6 +3096,8 @@ def generate_report(graph, *, window=None, min_severity="informational",
                     pass
             if estimates:
                 system = system + "\n\n" + ESTIMATES_RULE
+            if _nb:
+                system += "\n\n" + _report_agents.NOTES_RULE
             if "activity_groups" in payload_str:
                 system += ("\n\n`activity_groups` are the groups of hosts that belong to one activity, "
                            "from the whole case: `rare_links` = an account or indicator seen in only a "
@@ -3192,6 +3224,15 @@ def generate_report(graph, *, window=None, min_severity="informational",
                      "NOT present in the case evidence and may be model artifacts — verify "
                      "before acting: " + ", ".join(f"`{h[:16]}…`" for h in _bad_h) + "\n"
                      if _bad_h else "")
+            if _nb:
+                _told = narrative + "\n".join((r.get("body") or "") for r in _phase_out.values())
+                _bad_v = _report_agents.unsupported(_told, _nb, _unmasked_payload, _revert_mask(payload_str, mask),
+                                                    json.dumps(render.distilled(graph, window=window, min_severity=min_severity), default=str))
+                if _bad_v:
+                    gnote += ("\n\n> ⚠️ **Grounding note:** these addresses or counts were not found in the case evidence. "
+                              "Verify them before you use them: " + ", ".join(f"`{v}`" for v in _bad_v[:20]) + "\n")
+                _miss = _report_agents.uncovered_md(_sp_now, _told)
+                gnote += f"\n\n{_miss}\n" if _miss else ""
             # Injection-looking evidence withheld from the model during this report.
             gnote += _revert_mask(_inj_mod.note(_inj_mod.take_hits(run_id)), mask)
             # The decision model (when enabled): statements the evidence does not support. Same rule
@@ -4159,3 +4200,6 @@ def chat(graph, question: str, history=None, *, window=None, min_severity="infor
             "Try: \"attack path\", \"top 3 hosts\", \"top identities\", \"lateral movement\", "
             "\"timeline\", or a host/account/IP name.\n\nTop findings:")
     return head + "\n" + "\n".join(cite(f) for f in top)
+
+
+from . import report_agents as _report_agents  # noqa: E402 -- it imports this module: last

@@ -527,9 +527,13 @@ def _case_picture(case_id, d) -> str:
     whatever their rank, and attack-technique rules set aside as routine. The lead had none of
     it and found the stories only through tools: on KESTREL (33,453 rows) it reported 4 of the
     7 hosts the stories already held (head-to-head, 2026-12-21)."""
-    from . import autopilot, it_questions
     g = store.view_graph(case_id, d)
-    sp = store.case_stories(case_id, d, g) or {}
+    return ("CASE PICTURE (what the case engine found -- a starting point to check, not a verdict):\n"
+            + json.dumps(_picture(g, store.case_stories(case_id, d, g) or {}), default=str)[:CASE_PICTURE_CHARS] + "\n\n")
+
+
+def _picture(g, sp) -> dict:
+    from . import autopilot, it_questions
     outside = {str(e.label or "").lower() for e in g.entities.values() if e.type == "ioc"}
 
     def judged(st):
@@ -574,12 +578,10 @@ def _case_picture(case_id, d) -> str:
     attacker.sort(key=lambda x: str(x["time"]))
     routine_attack = [{"rule": r["rule"], "hosts": r.get("hosts"), "rows": r.get("rows"), "why": r.get("why")}
                       for r in sp.get("routine_rules") or [] if it_questions.attack_rule(r["rule"])][:10]
-    pic = {"stories": stories, "leads_total": sp.get("leads_total"), "strongest_leads": leads,
-           "attacker_only_detections_outside_the_stories": attacker[:25],
-           "attacker_only_outside_total": len(attacker),
-           "attack_technique_rules_set_aside_as_routine": routine_attack}
-    return ("CASE PICTURE (what the case engine found -- a starting point to check, not a verdict):\n"
-            + json.dumps(pic, default=str)[:CASE_PICTURE_CHARS] + "\n\n")
+    return {"stories": stories, "leads_total": sp.get("leads_total"), "strongest_leads": leads,
+            "attacker_only_detections_outside_the_stories": attacker[:25],
+            "attacker_only_outside_total": len(attacker),
+            "attack_technique_rules_set_aside_as_routine": routine_attack}
 
 
 def _context_text(case_id, d):

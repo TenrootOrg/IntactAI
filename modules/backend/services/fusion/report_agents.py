@@ -1,0 +1,345 @@
+"""The investigation behind an AI report: before anything is written, helpers look the case up.
+
+A report call sees a trimmed copy of the case and can ask nothing. Here a lead gives every
+part of every attack story to a helper (agents.py: the chat's helpers, their tools, masking,
+AI budget), collects what they found in one notebook, connects the notes that name the same
+address, account or host, and may send one more round for the gaps. llm_sim.generate_report
+then writes from the notes.
+
+  units     a story, or a piece of one that fits a call of this model (sizing())
+  lead      the question that decides each unit, and questions that span units
+  helpers   in parallel; a unit the lead forgot still gets one
+  checks    a sentence with an address or hash that no tool and no evidence showed is cut
+  review    the lead reads the notes and their links: one more round, or its view of the case
+
+A note is kept under its story's fingerprint, so a new report investigates only what changed.
+Every failure leaves the report as it was without this module.
+"""
+import contextvars
+import hashlib
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+
+from . import agents, investigate, llm_sim
+
+NOTES_KEPT = 80                # per case, newest last
+_NOTE_CHARS = 2400
+_VALUE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.]*\d)|\b[0-9a-fA-F]{64}\b|\b[0-9a-fA-F]{40}\b|\b[0-9a-fA-F]{32}\b")
+# "10,052 documents", "300 failed sign-ins": a count the reader will repeat
+_COUNT = re.compile(r"\b(\d{1,3}(?:,\d{3})+|\d{2,})\s+(?:[a-z-]+\s+)?(?:requests?|rows?|events?|documents?|records?|files?|users?|accounts?|"
+                    r"hosts?|machines?|attempts?|times|sign-ins?|logons?|sessions?|addresses|alerts?|detections?|findings?)\b", re.I)
+_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+|\d{2,}")
+_SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
+
+GOAL = ("Check this part of an attack story against the raw evidence: what happened, in order; which account and "
+        "which source address did it; did it work; what the same account and address did just before and after; "
+        "and is it an attacker or routine work.")
+OUTSIDE_GOAL = ("Check the detections that no attack story holds: is any of them part of an attack? For a rule set aside as "
+                "routine, count the same rule on the same host and account before.")
+
+PLAN_SYSTEM = (
+    "You are the LEAD investigator of a DFIR case. A report is written after your helpers finish. `units` are the "
+    "parts of the case, each goes to one helper; `shared` lists what the same account, address or host connects.\n"
+    + agents._RULES + "\n\nRoles:\n{roles}\n\nTools:\n{tools}\n\n"
+    "Reply with EXACTLY ONE JSON object, nothing else:\n"
+    '{{"units":{{"<unit id>":{{"role":"<role id>","goal":"<the one question that decides this unit>"}}}},'
+    '"helpers":[{{"role":"<role id>","goal":"<a question that spans units>","tools":["<tool>"],'
+    '"focus":{{"hosts":[],"start":"","end":"","values":[]}}}}]}}\n'
+    "At most {n} entries in `helpers`: only for what no unit answers alone -- how the attacker got in, what one "
+    "address or account did across units, what was read, changed or taken, what evidence is missing.")
+
+REVIEW_SYSTEM = (
+    "You are the LEAD investigator of a DFIR case. `notes` are what your helpers found; `links` are values that "
+    "several notes name -- the only proof that two notes belong together.\n" + agents._RULES + "\n\n"
+    "Reply with EXACTLY ONE JSON object, nothing else. EITHER one more round, only for a gap that changes the "
+    "conclusion and that a narrow lookup can close (at most {n}):\n"
+    '{{"helpers":[{{"role":"<role id>","goal":"<one narrow question>","tools":["<tool>"],'
+    '"focus":{{"hosts":[],"start":"","end":"","values":[]}}}}]}}\n'
+    "OR your view of the case, for the writer of the report:\n"
+    '{{"view":"<at most 250 words: the attack from start to end, which notes are one attacker and through which '
+    'link, what is routine, how sure you are>","open":["<what is still not known and what would show it>"]}}\n'
+    "Tools for a new round:\n{tools}")
+
+NOTES_RULE = (
+    "`investigation` holds what investigators found in the raw evidence for this report, after the detections: "
+    "`notes` (FACT = shown by the evidence, INFERENCE = their reading), `links` (a value that several notes name), "
+    "`view` (the lead's reading of the whole case) and `open` (what is not known). Write from the notes first: they "
+    "say whether an action worked and what came before and after it, which a detection alone does not. Where a note "
+    "says a detection is routine, say so and why. Where a note contradicts an analyst's verdict, the analyst is right. "
+    "Do not mention notes, helpers, units or their ids. Say what is not known instead of filling it in.")
+
+
+def _per_unit(size) -> int:
+    """How many steps of a story one helper takes: what this model reads in one tool result."""
+    return max(5, min(20, int(size.get("result_chars") or 12000) // 600))
+
+
+def _step(x) -> dict:
+    return {"time": x.get("start"), "hosts": (x.get("hosts") or [])[:5], "what": str(x.get("title") or "")[:140],
+            "accounts": (x.get("accounts") or [])[:5], "rated": x.get("belief_word"),
+            "linked_because": str(x.get("linked_because") or "")[:120],
+            **{k: x[k][:6] for k in ("new", "rare") if x.get(k)}, "ids": (x.get("finding_ids") or [])[:6]}
+
+
+def _values(steps) -> list:
+    out = {str(v) for x in steps for k in ("accounts", "new", "rare", "hosts") for v in (x.get(k) or [])
+           if len(str(v)) > 2 and not str(v).startswith("+")}
+    return sorted(out)
+
+
+def units(sp, size, outside=None) -> list:
+    """The parts of the case, strongest story first; a long story in pieces that keep its order."""
+    per, out = _per_unit(size), []
+    for st in (sp or {}).get("stories") or []:
+        steps = [_step(x) for x in st.get("steps") or []]
+        pieces = [steps[i:i + per] for i in range(0, len(steps), per)]
+        for i, p in enumerate(pieces):
+            out.append({"id": f"S{st.get('n')}" + (f".{i + 1}" if len(pieces) > 1 else ""), "story": st.get("id"),
+                        "key": f"{st.get('id')}:{i}:{per}", "strength": st.get("strength"), "steps": p,
+                        "piece": f"{i + 1} of {len(pieces)}", "values": _values(p)})
+    if outside and any(outside.values()):
+        key = hashlib.sha1(json.dumps(outside, sort_keys=True, default=str).encode()).hexdigest()[:16]
+        out.append({"id": "OUT", "story": None, "key": f"out:{key}", "steps": [], "values": [], "outside": outside})
+    return out
+
+
+def shared(items, text=None) -> dict:
+    """{value: [ids]} for each value that two or more items name: what holds the pieces together."""
+    at = {}
+    for it in items:
+        for v in it["values"]:
+            at.setdefault(v, set()).add(it["id"])
+    if text:                                               # a note may name what its unit did not hold
+        for it in items:
+            low = str(it.get(text) or "").lower()
+            for v in at:
+                if v.lower() in low:
+                    at[v].add(it["id"])
+    rows = sorted(((v, sorted(i)) for v, i in at.items() if len(i) > 1), key=lambda r: (-len(r[1]), r[0]))
+    return dict(rows[:60])
+
+
+def _brief(u, links, plan) -> dict:
+    p = plan if isinstance(plan, dict) else {}
+    role = p.get("role") if p.get("role") in agents.ROLES else ("scope" if u["id"] == "OUT" else "")
+    goal = str(p.get("goal") or "").strip()[:500]
+    base = OUTSIDE_GOAL if u["id"] == "OUT" else GOAL
+    part = u.get("outside") or {"piece_of_story": u.get("piece"), "story_rated": u.get("strength"), "steps": u["steps"],
+                                "also_in_other_parts": {v: i for v, i in links.items() if u["id"] in i}}
+    times = sorted(str(x["time"]) for x in u["steps"] if x.get("time"))
+    return {"unit": u, "goal": (goal + "\n" if goal else "") + base + "\nGive the finding ids you used as evidence.\nPART: "
+            + json.dumps(part, default=str), "label": goal or base, "role": role,
+            "tools": list(dict.fromkeys([*(agents.ROLES[role][2] if role else ()), "search", "evidence", "pivot", "logs", "count", "raw_query"])),
+            "focus": {"hosts": sorted({h for x in u["steps"] for h in x["hosts"] if not str(h).startswith("+")})[:10],
+                      "start": times[0] if times else "", "end": times[-1] if times else "", "values": u["values"][:10]}}
+
+
+def _said(text) -> set:
+    """The addresses, hashes and numbers of a text."""
+    return {m.group(0).lower() for m in _VALUE.finditer(text)} | {m.group(0).replace(",", "") for m in _NUMBER.finditer(text)}
+
+
+def _known(graph) -> set:
+    return {m.group(0).lower() for e in graph.entities.values() for m in _VALUE.finditer(f"{e.label} {e.id}")}
+
+
+def checked(masked, seen, mask) -> tuple:
+    """(text, cut): without the sentences that name an address or a hash nothing showed."""
+    keep, cut = [], 0
+    for line in str(masked or "").split("\n"):
+        row = []
+        for s in _SENTENCE.split(line):
+            bad = [m.group(0) for m in _VALUE.finditer(llm_sim._revert_mask(s, mask) or "") if m.group(0).lower() not in seen]
+            cut += bool(bad)
+            row += [] if bad else [s]
+        keep.append(" ".join(row))
+    return "\n".join(keep).strip(), cut
+
+
+def unsupported(text, nb, *sources) -> list:
+    """The addresses and counts in the finished text that neither the evidence sent to the model nor the
+    investigation showed. (A sum of the model's own is one too: the reader is asked to verify it.)"""
+    seen = set((nb or {}).get("seen") or ()).union(*(_said(str(s or "")) for s in sources))
+    return sorted({m.group(0) for m in _VALUE.finditer(text or "") if "." in m.group(0) and m.group(0).lower() not in seen}
+                  | {m.group(0) for m in _COUNT.finditer(text or "") if m.group(1).replace(",", "") not in seen})
+
+
+def uncovered_md(sp, text) -> str:
+    """The attack stories that the text does not mention by any host, account or address, listed anyway."""
+    low, miss = (text or "").lower(), []
+    for st in (sp or {}).get("stories") or []:
+        vals = _values([_step(x) for x in st.get("steps") or []])
+        if vals and not any(v.lower() in low for v in vals):
+            first = (st.get("steps") or [{}])[0]
+            miss.append(f"- **{first.get('title') or 'Activity'}** ({str(st.get('start') or '')[:16]} UTC, "
+                        f"{len(st['steps'])} step(s), {st.get('strength')}): {', '.join(vals[:4])}")
+    return ("## Attack stories the text above does not describe\n\n" + "\n".join(miss) + "\n") if miss else ""
+
+
+def _saved(case_id) -> dict:
+    from . import store
+    c = (store.get_case(case_id) or {}).get("report_notes")
+    return dict(c) if isinstance(c, dict) else {}
+
+
+def _save(case_id, new) -> None:
+    from . import store
+    if new:
+        store._mutate_list_field(case_id, "report_notes", lambda cur: dict(
+            list({**{k: v for k, v in (cur if isinstance(cur, dict) else {}).items() if k not in new}, **new}.items())[-NOTES_KEPT:]))
+
+
+def investigate_case(case_id, graph, sp, *, mask=None, master_prompt=None, should_continue=None):
+    """The notebook {"notes", "links", "view", "open", "not_reached", "seen"}, or None when there is nothing to look up."""
+    size = agents.sizing(case_id)
+    pic = agents._picture(graph, sp or {})
+    parts = units(sp, size, {k: pic[k] for k in ("attacker_only_detections_outside_the_stories",
+                                                 "attack_technique_rules_set_aside_as_routine") if pic.get(k)})
+    if not parts:
+        return None
+    most = size["helpers"] * 4
+    parts, late = parts[:most], [u["id"] for u in parts[most:]]
+    say = lambda title, level, text: llm_sim._case_event(case_id, title, level, text)      # noqa: E731
+    links, seen = shared(parts), _known(graph)
+    seen |= _said(json.dumps(parts, default=str))
+
+    def heard(fn):
+        def run(cid, args):
+            res = fn(cid, args)
+            seen.update(_said(json.dumps(res, default=str)))
+            return res
+        return run
+    # A report changes nothing in the case: no helper gets `propose`.
+    reg = {n: (heard(fn), what) for n, (fn, what) in agents.tools().items() if n != "propose"}
+    tool_list = "\n".join(f"  {n}: {what}" for n, (_f, what) in reg.items())
+    legend = llm_sim._MASK_IDENTITY_LEGEND if mask else ""
+    steer = ("\n\n## OPERATOR CONTEXT — treat as ground truth:\n" + llm_sim._mask_human(master_prompt.strip(), mask)) if master_prompt else ""
+    # The settings and the steering are part of a note: another model, or another focus, investigates again.
+    who = hashlib.sha1(f"{llm_sim._config_id(llm_sim._agentic_cfg())}|{master_prompt or ''}".encode()).hexdigest()[:8]
+
+    def ask(system, body):
+        if should_continue and not should_continue():
+            raise llm_sim.GenerationStopped()
+        body = json.dumps(body, default=str)
+        out = llm_sim._real_llm(legend + system + steer, llm_sim._apply_mask(body, mask) if mask else body,
+                                run_id=case_id, purpose="report")
+        llm_sim._note_progress(case_id)
+        return investigate._parse(out) or {}
+
+    def helper(b):
+        if should_continue and not should_continue():
+            return None
+        out = agents._helper(case_id, b, reg, mask, legend + steer, size["steps"], lambda n: llm_sim._note_progress(case_id),
+                             result_chars=size.get("result_chars"), native=bool(size.get("native")), provider=size.get("provider") or "")
+        text, cut = checked(out["masked"], seen, mask)
+        ok = out["status"] != "failed" and bool(out["steps"]) and bool(text)
+        u = b.get("unit") or {}
+        say("Report · investigation, part answered" if ok else "Report · investigation, part not answered", "success" if ok else "warning",
+            f"{u.get('id') or 'extra question'}: {len(out['steps'])} lookup(s)" + (f"; {cut} sentence(s) without evidence removed" if cut else "")
+            + ("" if ok else f"; {out['result'][:200]}"))
+        return {"id": u.get("id"), "story": u.get("story"), "question": b["label"][:300], "masked": text[:_NOTE_CHARS],
+                "text": llm_sim._revert_mask(text, mask)[:_NOTE_CHARS], "values": u.get("values") or b["focus"]["values"]} if ok else None
+
+    def round_of(briefs):
+        if not briefs:
+            return []
+        with ThreadPoolExecutor(max_workers=max(1, size["helpers"])) as pool:
+            got = [f.result() for f in [pool.submit(contextvars.copy_context().run, helper, b) for b in briefs]]
+        if should_continue and not should_continue():
+            raise llm_sim.GenerationStopped()
+        return got
+
+    old, notes, todo = _saved(case_id), [], []
+    for u in parts:
+        n = old.get(f"{who}:{u['key']}")
+        if n:
+            notes.append({**n, "id": u["id"], "story": u["story"], "values": u["values"],
+                          "masked": llm_sim._mask_human(n["text"], mask) if mask else n["text"]})
+        else:
+            todo.append(u)
+    say("Report · investigation started", "info",
+        f"{len(parts)} part(s) of the case: {len(todo)} to examine, {len(parts) - len(todo)} not changed since the last report"
+        + (f"; {len(late)} smaller part(s) are over the limit of this AI model" if late else ""))
+    extra = []
+    if todo:
+        try:
+            plan = ask(PLAN_SYSTEM.format(roles=agents._roles_text(), tools=tool_list, n=2),
+                       {"units": [{k: u.get(k) for k in ("id", "piece", "strength", "steps", "outside") if u.get(k)} for u in todo], "shared": links})
+        except llm_sim.GenerationStopped:
+            raise
+        except Exception as e:                             # noqa: BLE001 -- each part has its standard question
+            code = llm_sim._classify_llm_error(e)
+            if code not in llm_sim._PHASE_RETRYABLE and code != "model_refused":
+                raise
+            plan = {}
+        asked = plan.get("units") if isinstance(plan.get("units"), dict) else {}
+        extra = [{**b, "label": b["goal"]} for b in agents._plan(json.dumps(plan), reg, 2)]
+        got = round_of([_brief(u, links, asked.get(u["id"])) for u in todo] + extra)
+        _save(case_id, {f"{who}:{u['key']}": {k: n[k] for k in ("text", "question")} for u, n in zip(todo, got) if n})
+        notes += [n for n in got if n]
+    if not notes:
+        say("Report · investigation gave no answer", "warning", "The report is written from the detections alone.")
+        return None
+
+    def named():
+        for i, n in enumerate(notes):
+            n["id"] = n["id"] or f"Q{i + 1}"
+        return shared(notes, "text")
+    view = {}
+    whole = hashlib.sha1("|".join(sorted(n["text"] for n in notes)).encode()).hexdigest()[:16]
+    if not todo and (kept := old.get(f"{who}:view:{whole}")):
+        view, notes = kept["view"], notes + [{**n, "masked": llm_sim._mask_human(n["text"], mask) if mask else n["text"]} for n in kept["more"]]
+    else:
+        more = []
+        for last in (False, True):
+            try:
+                view = ask(REVIEW_SYSTEM.format(n=0 if last else size["helpers"], tools=tool_list) + ("\nThere is no further round: give your view." if last else ""),
+                           {"notes": _fit([{"id": n["id"], "question": n["question"], "found": n["masked"]} for n in notes], size), "links": named()})
+            except llm_sim.GenerationStopped:
+                raise
+            except Exception as e:                         # noqa: BLE001 -- the notes stand without the lead's view
+                say("Report · the lead's review is missing", "warning", llm_sim._llm_reason_text(llm_sim._classify_llm_error(e))[0])
+                break
+            briefs = [] if last else [{**b, "label": b["goal"]} for b in agents._plan(json.dumps(view), reg, size["helpers"])]
+            if not briefs:
+                break
+            say("Report · investigation, second round", "info", f"{len(briefs)} open question(s)")
+            more = [n for n in round_of(briefs) if n]
+            notes += more
+        view = {"view": checked(view.get("view"), seen, mask)[0], "open": [str(x)[:300] for x in view.get("open") or []][:8]
+                if isinstance(view.get("open"), list) else []}
+        named()
+        view = {"view": llm_sim._revert_mask(view["view"], mask), "open": [llm_sim._revert_mask(x, mask) for x in view["open"]]}
+        # Under the notes a later report finds unchanged: the first round's own parts.
+        first = [n["text"] for n in notes if n not in more and not str(n["id"]).startswith("Q")]
+        _save(case_id, {f"{who}:view:" + hashlib.sha1("|".join(sorted(first)).encode()).hexdigest()[:16]: {
+            "view": view, "more": [{k: n[k] for k in ("id", "text", "question", "values", "story")} for n in notes if n["text"] not in first]}})
+    links = named()
+    say("Report · investigation finished", "success", f"{len(notes)} note(s), {len(links)} value(s) connect them")
+    return {"notes": notes, "links": links, **view, "not_reached": late, "seen": seen}
+
+
+def _fit(rows, size) -> list:
+    """All notes, each as long as this model's window allows."""
+    room = 4 * int(size.get("result_chars") or 12000)
+    each = max(300, room // max(1, len(rows)))
+    return [{**r, "found": r["found"][:each]} for r in rows]
+
+
+def payload(nb, *, story=None, whole=False, chars=40000) -> dict:
+    """What a report call reads: one story's notes, or (`whole`) the lead's view with every note."""
+    if not nb:
+        return {}
+    notes = [n for n in nb["notes"] if whole or (story and n.get("story") == story)]
+    if not notes:
+        return {}
+    each = max(300, chars // len(notes))
+    ids = {n["id"] for n in notes}
+    out = {"notes": [{"id": n["id"], "question": n["question"], "found": n["text"][:each]} for n in notes],
+           "links": {v: i for v, i in nb["links"].items() if ids & set(i)}}
+    if whole:
+        out.update({k: nb[k] for k in ("view", "open") if nb.get(k)})
+        if nb.get("not_reached"):
+            out["parts_not_examined"] = len(nb["not_reached"])
+    return {"investigation": out}
