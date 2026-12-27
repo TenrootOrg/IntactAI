@@ -63,7 +63,7 @@ _NAMES = {
           "generatedtime occurred occured idtime timelocal timeiso8601 msg",
     "host": "hostname host computername computerdnsname devicename dvchostname agentcomputername "
             "agentname agenthostname devicehostname computerhostname threattargethostname impactedhost "
-            "machinename endpointname workstation computer endpoint dvchost sourcehost "
+            "machinename endpointname computer endpoint workstation dvchost sourcehost "
             "srchostname clienthostname hostidentifier compromisedentity location source",
     "user": "userprincipalname upn username user_name accountname targetusername subjectusername "
             "user account suser duser deviceusername processuser actoralternateid actoremail "
@@ -158,6 +158,9 @@ def _ts(v) -> str | None:
     if m:
         s = m.group(1)
     m = re.search(r"audit\((\d\d/\d\d/\d{4} \d\d:\d\d:\d\d)", s)  # ausearch -i: audit(MM/DD/YYYY hh:mm:ss.ms:serial)
+    if m:
+        s = m.group(1)
+    m = re.match(r"/Date\((\d{9,14})", s)                      # ConvertTo-Json of PowerShell 5: /Date(1588373756000)/
     if m:
         s = m.group(1)
     if re.fullmatch(r"\d{9,20}(\.\d+)?", s):
@@ -932,6 +935,18 @@ def _xml_rows(text):
     return rows
 
 
+def _snare_row(line):
+    """A Windows event from a syslog agent (Snare's MSWinEventLog form): tab, criticality, log, number, time,
+    EventID, source, user, type, kind, computer, category, data, message. Under the names of Splunk's text."""
+    pre, tag, rest = line.partition("MSWinEventLog")
+    p = rest.replace("#011", "\t").split("\t")
+    if not tag or len(p) < 14 or not p[5].strip().isdigit():
+        return None
+    return {"syslog_header": pre.strip(), "LogName": p[2], "SystemTime": p[4], "EventCode": p[5].strip(), "SourceName": p[6],
+            "User": p[7], "Keywords": p[9], "ComputerName": p[10], "TaskCategory": p[11],
+            "Message": "\t".join(p[13:-1] if len(p) > 14 and p[-1].strip().isdigit() else p[13:])}        # the last is a counter
+
+
 def _guard(fn, ln):
     """One line through one reader; a line that breaks the reader is a leftover,
     never the end of the file."""
@@ -952,7 +967,41 @@ def _is_header(vals) -> bool:
     return sum(1 for v in vals if _cands(v)) >= 0.5 * len(vals)
 
 
+# A first line that names four columns or more. Its separator is certain, so nothing has to be guessed.
+_COLUMNS_LINE = re.compile(r"""("?)@?[^\W\d][\w .()\[\]/@#-]*\1(?:([,\t;|]) ?("?)[\w@#][\w .()\[\]/@#-]*\3)(?:\2 ?("?)[\w@#][\w .()\[\]/@#-]*\4){2,}""")
 _SNIFF_MAX = 200_000                                       # characters of text that the CSV guess reads
+
+
+def _dialect(body):
+    """How the lines of a delimited file are divided, None when nothing tells."""
+    sample, named = body[:50], _COLUMNS_LINE.fullmatch(body[0].rstrip())
+    if named:
+        # Guessed, a command line with "" in it was the end of a cell, and a script's quotes were the
+        # file's: a CSV of Windows events gave no row at all (2026-12-27).
+        class _Named(csv.excel):
+            delimiter = named[2]
+            skipinitialspace = named[2] + " " in body[0]
+        return _Named
+    try:
+        # Its time grows with the square of a line: a cut-off JSON of 1.5 MB on one line took 12 s.
+        text = "\n".join(sample)
+        if len(text) > _SNIFF_MAX:
+            text = text[:max(0, text.rfind("\n", 0, _SNIFF_MAX + 1))]      # whole lines
+        if not text:
+            raise csv.Error
+        dialect = csv.Sniffer().sniff(text, delimiters=",\t;|")
+        dialect.doublequote = True                         # "" in a cell is a quote, in the sample or later
+        return dialect
+    except csv.Error:
+        # The sniffer gives up on rows of different lengths -- exactly the file a
+        # product update leaves behind. Take the separator most lines carry.
+        best = max(",\t;|", key=lambda d: sum(1 for ln in sample if d in ln))
+        if sum(1 for ln in sample if best in ln) < 0.8 * len(sample):
+            return None
+
+        class _D(csv.excel):
+            delimiter = best
+        return _D
 
 
 def _delimited(lines):
@@ -969,6 +1018,8 @@ def _delimited(lines):
     body = [ln for ln in lines if not ln.startswith("#")]
     if not body:
         return None
+    if not fields and _COLUMNS_LINE.fullmatch(body[0].rstrip()):
+        body = lines[lines.index(body[0]):]                # a cell can hold a script with its comment lines
     if fields:
         rows, left, names, delim = [], [], None, "\t" if "\t" in body[0] else None
         for ln in lines[:MAX_ROWS]:
@@ -990,23 +1041,7 @@ def _delimited(lines):
             rows.append(r)
         return ("zeek" if delim else "w3c", rows, left) if rows else None
     sample = body[:50]
-    dialect = None
-    try:
-        # Its time grows with the square of a line: a cut-off JSON of 1.5 MB on one line took 12 s.
-        text = "\n".join(sample)
-        if len(text) > _SNIFF_MAX:
-            text = text[:max(0, text.rfind("\n", 0, _SNIFF_MAX + 1))]      # whole lines
-        if not text:
-            raise csv.Error
-        dialect = csv.Sniffer().sniff(text, delimiters=",\t;|")
-    except csv.Error:
-        # The sniffer gives up on rows of different lengths -- exactly the file a
-        # product update leaves behind. Take the separator most lines carry.
-        best = max(",\t;|", key=lambda d: sum(1 for ln in sample if d in ln))
-        if sum(1 for ln in sample if best in ln) >= 0.8 * len(sample):
-            class _D(csv.excel):
-                delimiter = best
-            dialect = _D
+    dialect = _dialect(body)
     if dialect is not None:
         try:
             first = next(csv.reader([body[0]], dialect))
@@ -1018,9 +1053,12 @@ def _delimited(lines):
             if len(set(names)) == len(names) and all(str(h).strip() for h in names):
                 rows, left = [], []
                 try:
-                    for vals in csv.reader(body[0 if looks_data else 1:][:MAX_ROWS], dialect):
+                    # (With its line end: a cell of several lines keeps them.)
+                    for vals in csv.reader((ln + "\n" for ln in body[0 if looks_data else 1:][:MAX_ROWS]), dialect):
                         if not looks_data and _is_header(vals) and vals != names:
                             names = vals
+                            continue
+                        if vals and vals[0].startswith("#") and len(vals) < len(names):
                             continue
                         if sum(1 for v in vals if str(v).strip()) < 2:
                             if any(str(v).strip() for v in vals):
@@ -1191,13 +1229,14 @@ def read(text) -> tuple[str, list, list]:
             (rows.append(r) if r else left.append(ln))
         return rows, left
     for fmt, fn, need in (("jsonl", _json_obj, 0.8), ("syslog-json", _json_in_line, 0.8),
-                          ("cef", _cef_row, 0.6), ("access-log", _clf_row, 0.6), ("colon-kv", _colon_row, 0.6)):
+                          ("cef", _cef_row, 0.6), ("snare", _snare_row, 0.6), ("access-log", _clf_row, 0.6), ("colon-kv", _colon_row, 0.6)):
         if share(fn) >= need:
             if fmt == "cef" and "CEF:" not in "".join(sample):
                 fmt = "leef"
             return (fmt, *by_line(fn))
     # Delimited before key=value: a CSV of URLs is full of "=".
-    if share(lambda ln: _kv_row(ln) is None) >= 0.5 or any(ln.startswith("#") for ln in lines[:20]):
+    if share(lambda ln: _kv_row(ln) is None) >= 0.5 or any(ln.startswith("#") for ln in lines[:20]) \
+            or _COLUMNS_LINE.fullmatch(sample[0].rstrip()):
         got = _guard(_delimited, lines)
         if got:
             return got
@@ -3213,7 +3252,7 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
     rows that name none; `about` is the file's (and the sheet's) name; events outside
     `window` are left out."""
     given = isinstance(text, tuple)
-    from . import native, timeframe
+    from . import native, timeframe, windows_export
     known = {} if known is None else known
     options = {"quiet": quiet, "where": where or {}, "about": about, "window": window or {}}
     done = native.read_piece(text, log, known, model=use_model, **options)
@@ -3239,6 +3278,7 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
     fmt, rows, left = (*text, []) if given else read(text)
     if rows and "EventLog" in rows[0]:
         rows = _event_table(rows)
+    rows = windows_export.fields(rows)
     mapping = detect_columns(rows) if rows else {}
     if rows:
         have, own = {c for r in _spread(rows, 300) for c in r}, mapping

@@ -741,7 +741,8 @@ ALIASES = {
                  "objectname", "infectedfile", "infected_file"],
     # 86 SigmaHQ rules name the event provider Provider_Name (the EVTX-to-JSON name);
     # Windows event XML, NXLog and Winlogbeat call it Provider / SourceName / provider_name.
-    "provider_name": ["provider", "sourcename", "providername", "winlog.provider_name"],
+    "provider_name": ["provider", "sourcename", "providername", "winlog.provider_name",
+                      "provider.#attributes.name", "provider_attributes.name"],       # evtx_dump
     # Windows events exported through Elastic (Winlogbeat / Elastic Agent): winlog.event_id
     # never matched EventID (the underscore), so no such row reached its Windows category
     # -- a PowerShell 4104 script block got no rule at all (2026-10-20 severity audit).
@@ -821,6 +822,9 @@ def _tails(key) -> tuple:
     return tuple(".".join(parts[i:]) for i in range(1, len(parts)))
 
 
+_NOTHING = (None, "", "-")
+
+
 class Event:
     """A row with Sigma's field lookup: exact name, case-insensitive name, dotted
     suffix ("Image" finds "Event.EventData.Image"), then the taxonomy aliases."""
@@ -856,15 +860,18 @@ class Event:
                     todo.append((lk + ".", v, depth + 1))
                     if pre:
                         continue                  # a nested object is reached by its fields
-                self._low.setdefault(lk, v)
+                if self._low.get(lk) in _NOTHING:
+                    self._low[lk] = v
                 for tail in _tails(lk):
-                    self._last.setdefault(tail, v)
+                    if self._last.get(tail) in _NOTHING and v is not None:
+                        self._last[tail] = v
 
     def get(self, field):
         # Hundreds of rules ask for the same few fields: each is looked up once per row
         # (an auditd row cost 11 ms, most of it here).
-        if field in self.row:
-            return self.row[field]
+        v = self.row.get(field)
+        if v not in _NOTHING:
+            return v
         try:
             return self._got[field]
         except KeyError:
@@ -913,17 +920,20 @@ class Event:
             v = view["_low"].get(f)
             if v not in (None, ""):
                 return v
+        # A table of many kinds of event has every column on every row: an empty Image (Kibana writes
+        # "-") is no value, the row's NewProcessName is. Kept only when no other name has one.
+        weak = None
         for name in [f] + ALIASES.get(f, []):
-            if name in self._low:
-                return self._low[name]
-            if name in self._last:
-                return self._last[name]
-        if f == "targetobject" and "ObjectValueName" in self.row:
+            v = self._low.get(name, self._last.get(name))
+            if v not in _NOTHING:
+                return v
+            weak = v if weak in (None, "") else weak
+        if f == "targetobject" and self.own("ObjectValueName"):
             # Security 4657: \REGISTRY\MACHINE\...\Lsa + "Security Packages", as Sysmon writes it
             # (HKLM\...\Lsa\Security Packages) for the registry rules.
-            key = re.sub(r"^\\REGISTRY\\MACHINE", "HKLM", str(self.row.get("ObjectName") or ""), flags=re.I)
+            key = re.sub(r"^\\REGISTRY\\MACHINE", "HKLM", str(self.own("ObjectName") or ""), flags=re.I)
             key = re.sub(r"^\\REGISTRY\\USER", "HKU", key, flags=re.I)
-            return f"{key}\\{self.row['ObjectValueName']}"
+            return f"{key}\\{self.own('ObjectValueName')}"
         if f in ("protopayload.servicename", "protopayload.metadata.event.eventname", "eventservice", "eventname"):
             # A Workspace Reports API row, read under Cloud Logging's names (the export
             # Sigma's google_workspace.login rules are written for) or the admin rules'
@@ -938,15 +948,15 @@ class Event:
             t = str(self.row.get("@odata.type") or "")
             if t.endswith(("AlertIncident", "AlertConfiguration")):
                 return t.rsplit(".", 1)[-1]
-        if f == "details" and "NewValue" in self.row:
-            return self.row["NewValue"]
+        if f == "details" and self.own("NewValue"):
+            return self.own("NewValue")
         if f == "c-uri":
             # IIS / W3C and nginx keep path and query apart ("/shell.jsp", "cmd=id");
             # a rule on the whole URL ("*.jsp?cmd=*") reads them joined, as a proxy writes it.
             path, query = self.get("c-uri-stem"), self.get("c-uri-query")
             if path not in (None, "", "-"):
                 return f"{path}?{query}" if query not in (None, "", "-") else path
-        return None
+        return weak
 
     def own(self, *names):
         """The first of these fields under the product's OWN name -- no aliases."""
