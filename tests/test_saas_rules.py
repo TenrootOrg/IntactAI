@@ -66,6 +66,27 @@ def kca(what, op, path="x", rep=None, realm="corp", n=0, **more):
             "resourcePath": path, **({"representation": json.dumps(rep)} if rep is not None else {}), **more}
 
 
+# -- Microsoft 365 ------------------------------------------------------------------------------------------
+def m365(op, n=0, workload="Exchange", who=BOB, params=None, **more):
+    return {"CreationTime": f"2026-12-20T10:{n // 60:02d}:{n % 60:02d}", "Id": f"i{n}", "Operation": op, "OrganizationId": "o1", "RecordType": 1, "ResultStatus": "True", "UserKey": "k", "UserType": 0,
+            "Workload": workload, "UserId": who, "ClientIP": IP, **({"Parameters": [{"Name": k, "Value": v} for k, v in params.items()]} if params else {}), **more}
+
+
+def ex(op, n=0, who=BOB, **params):
+    return m365(op, n, who=who, params=params)
+
+
+def spo(op, n=0, name="plan.docx", **more):
+    return {**m365(op, n, "SharePoint", UserAgent="Mozilla/5.0 (Windows NT 10.0) Chrome/120", **more), "RecordType": 6, "ObjectId": f"https://x.sharepoint.com/{n}/{name}", "SourceFileName": name}
+
+
+def changed(op, name, new):
+    return m365(op, workload="SharePoint", ModifiedProperties=[{"Name": name, "NewValue": new, "OldValue": ""}])
+
+
+SYSTEM = "NT AUTHORITY\\SYSTEM (Microsoft.Exchange.Servicehost)"
+ALL_FILES = [spo("FileDownloaded", i) for i in range(100)]
+
 SHIELD, FACTORS = "/attack-protection/brute-force-protection", "/guardian/policies"
 GRANT = {"audience": "https://t.eu.auth0.com/api/v2/", "client_id": "c2", "scope": ["read:users", "update:users"]}
 # rule: (each row fires alone, or all together for a counted rule; none of these does)
@@ -163,6 +184,51 @@ RULES = {
         [kc("LOGIN_ERROR", i, "security-admin-console", "master", "admin", "invalid_user_credentials") for i in range(5)],
         [kc("LOGIN_ERROR", i, "security-admin-console", "master", "admin", "expired_code") for i in range(5)] + [kc("LOGIN_ERROR", i, "security-admin-console", "master", "admin", "invalid_user_credentials") for i in range(3)]),
     "Keycloak Account Locked by Brute-force Protection": ([kc("USER_DISABLED_BY_TEMPORARY_LOCKOUT")], [kc("LOGIN_ERROR", error="user_disabled")]),
+    "M365 Mailbox Forwards All Its Mail": ([ex("Set-Mailbox", Identity="eve", ForwardingSmtpAddress="smtp:x@example.net"), ex("Set-Mailbox", ForwardingAddress="eve2")], [ex("Set-Mailbox", Identity="eve", ForwardingSmtpAddress=""), ex("Set-Mailbox", DisplayName="x")]),
+    "M365 Full Access or Send As Given on a Mailbox": (
+        [ex("Add-MailboxPermission", Identity="eve", User="mal", AccessRights="FullAccess"), ex("Add-RecipientPermission", Identity="eve", Trustee="mal", AccessRights="SendAs"), ex("Set-Mailbox", GrantSendOnBehalfTo="mal")],
+        [ex("Add-MailboxPermission", who=SYSTEM, Identity="eve", User="NT AUTHORITY\\SELF", AccessRights="FullAccess"), ex("Add-MailboxPermission", Identity="eve", User="mal", AccessRights="ReadPermission")]),
+    "M365 Mail Folder Opened to Everybody": (
+        [ex("Add-MailboxFolderPermission", Identity="eve:\\Inbox", User="Default", AccessRights="Reviewer"), ex("Set-MailboxFolderPermission", Identity="eve", User="Anonymous", AccessRights="Owner")],
+        [ex("Set-MailboxFolderPermission", Identity="eve:\\Calendar", User="Default", AccessRights="Reviewer"), ex("Set-MailboxFolderPermission", Identity="eve:\\Inbox", User="Default", AccessRights="None"),
+         ex("Add-MailboxFolderPermission", Identity="eve:\\Inbox", User="bob", AccessRights="Reviewer")]),
+    "M365 Application or Account Can Act as Every Mailbox": (
+        [ex("New-ManagementRoleAssignment", Role="ApplicationImpersonation", User="mal"), ex("New-ManagementRoleAssignment", Role="Application Mail.Read", App="x")],
+        [ex("New-ManagementRoleAssignment", Role="View-Only Recipients", User="x"), ex("New-ManagementRoleAssignment", Role="Application Mail.Read", App="x", CustomResourceScope="Shop")]),
+    "M365 Member Added to a Powerful Exchange or Compliance Role Group": ([ex("Add-RoleGroupMember", Identity="eDiscoveryManager", Member="mal"), ex("Add-RoleGroupMember", Identity="Organization Management", Member="mal")], [ex("Add-RoleGroupMember", Identity="Help Desk", Member="x")]),
+    "M365 Audit Log Turned Off": ([ex("Set-AdminAuditLogConfig", UnifiedAuditLogIngestionEnabled="False"), ex("Set-OrganizationConfig", AuditDisabled="True")], [ex("Set-AdminAuditLogConfig", UnifiedAuditLogIngestionEnabled="True"), ex("Set-OrganizationConfig", Name="x")]),
+    "M365 Mailbox Taken Out of the Audit Log": ([ex("Set-MailboxAuditBypassAssociation", Identity="mal", AuditBypassEnabled="True"), ex("Set-Mailbox", AuditEnabled="False")], [ex("Set-MailboxAuditBypassAssociation", AuditBypassEnabled="False"), ex("Set-Mailbox", AuditEnabled="True")]),
+    "M365 Mail Protection Rule or Policy Removed": ([ex("Disable-AntiPhishRule", Identity="x"), ex("Remove-SafeLinksPolicy", Identity="x")], [ex("New-SafeLinksPolicy", Name="x"), ex("Remove-Mailbox", Identity="x")]),
+    "M365 Senders or Addresses That Pass the Mail Filter": (
+        [ex("New-TransportRule", Name="x", SetSCL="-1"), ex("Set-HostedContentFilterPolicy", AllowedSenderDomains="example.net"), ex("Set-HostedConnectionFilterPolicy", IPAllowList="203.0.113.0/24")],
+        [ex("New-TransportRule", Name="x", SetSCL="9"), ex("Set-HostedContentFilterPolicy", BlockedSenders="x@example.net", AllowedSenders=""), ex("Set-HostedConnectionFilterPolicy", IPAllowList="")]),
+    "M365 Mail Connector Created or Changed": ([ex("New-InboundConnector", Name="x")], [ex("Get-InboundConnector"), ex("New-InboundConnector", who=SYSTEM)]),
+    "M365 Inbox Rule Hides Mail About Money or Security": (
+        [ex("New-InboxRule", Name="x", SubjectContainsWords="invoice;payment", DeleteMessage="True"), ex("Set-InboxRule", SubjectOrBodyContainsWords="phishing", MoveToFolder="RSS Feeds")],
+        [ex("New-InboxRule", Name="News", SubjectContainsWords="newsletter", DeleteMessage="True"), ex("New-InboxRule", Name="Bills", SubjectContainsWords="invoice", MoveToFolder="eve:\\Bills")]),
+    "M365 Inbox Rule Deletes Every Mail": ([ex("New-InboxRule", Name="x", DeleteMessage="True")], [ex("New-InboxRule", Name="x", From="shop@example.net", DeleteMessage="True"), ex("New-InboxRule", Name="x", MarkAsRead="True")]),
+    "M365 Many Mailboxes Read by One Application": (
+        [m365("MailItemsAccessed", i, AppId="a1", ClientAppId="a1", MailboxOwnerUPN=f"u{i}@example.org") for i in range(10)], [m365("MailItemsAccessed", i, AppId="a1", ClientAppId="a1", MailboxOwnerUPN="u1@example.org") for i in range(10)]),
+    "M365 Mass Mail Deleted for Good": ([m365("HardDelete", i) for i in range(50)], [m365("HardDelete", i) for i in range(20)]),
+    "M365 Mail Removed With a Compliance Search": ([ex("New-ComplianceSearchAction", SearchName="x", Purge="True", PurgeType="HardDelete")], [ex("New-ComplianceSearchAction", SearchName="x", Preview="True")]),
+    "M365 Mail or File Retention Turned Off": ([ex("Remove-RetentionCompliancePolicy", Identity="x"), ex("Set-Mailbox", LitigationHoldEnabled="False")], [ex("New-RetentionCompliancePolicy", Name="x"), ex("Set-Mailbox", LitigationHoldEnabled="True")]),
+    "M365 Application Access Policy Removed": ([ex("Remove-ApplicationAccessPolicy", Identity="x")], [ex("New-ApplicationAccessPolicy", AppId="x")]),
+    "M365 Mass File Download": (ALL_FILES, ALL_FILES[:60] + [{**ALL_FILES[1], "Id": f"x{i}"} for i in range(60)]),
+    "M365 Guest Downloaded Many Files": ([{**r, "UserId": "mal_example.net#EXT#@x.onmicrosoft.com"} for r in ALL_FILES[:25]], ALL_FILES[:25]),
+    "M365 Files Downloaded by a Script": ([{**spo("FileDownloaded"), "UserAgent": "python-requests/2.31"}], [spo("FileDownloaded"), {**spo("FileDownloaded"), "UserAgent": "Microsoft SkyDriveSync 23.1 ship; Windows NT 10.0"}]),
+    "M365 Mass File Deletion": ([spo("FileRecycled", i) for i in range(100)], [spo("FileRecycled", i) for i in range(30)]),
+    "M365 Link for Anybody Created": ([spo("AnonymousLinkCreated")], [spo("CompanyLinkCreated"), spo("SecureLinkCreated")]),
+    "M365 Many Links for Anybody Created": ([spo("AnonymousLinkCreated", i) for i in range(20)], [spo("AnonymousLinkCreated", i) for i in range(6)]),
+    "M365 Sharing With the Outside Permitted": ([changed("SharingPolicyChanged", "ShareUsingAnonymousLinks", "Enabled"), changed("SharingPolicyChanged", "AllowDomainList", "example.net")], [changed("SharingPolicyChanged", "ShareUsingAnonymousLinks", "Disabled")]),
+    "M365 Administrator Added to a Site": ([m365("SiteCollectionAdminAdded", workload="OneDrive")], [m365("SiteCollectionAdminAdded", workload="OneDrive", who="app@sharepoint"), m365("SiteCollectionAdminRemoved", workload="OneDrive")]),
+    "M365 Search for Passwords in Files": (
+        [m365("SearchQueryPerformed", i, "SharePoint", SearchQueryText=q) for i, q in enumerate(("password", "vpn config", "admin credentials"))], [m365("SearchQueryPerformed", i, "SharePoint", SearchQueryText=q) for i, q in enumerate(("holiday", "password", "plan"))]),
+    "M365 Program With a Second File Ending Uploaded": ([spo("FileUploaded", name="bill.pdf.exe")], [spo("FileUploaded", name="setup.exe"), spo("FileUploaded", name="plan.v2.pdf")]),
+    "M365 Many Teams Deleted": ([m365("TeamDeleted", i, "MicrosoftTeams", TeamName=f"t{i}") for i in range(10)], [m365("TeamDeleted", i, "MicrosoftTeams", TeamName=f"t{i}") for i in range(3)]),
+    "M365 Teams Chat From Outside in the Name of the Help Desk": (
+        [m365("ChatCreated", workload="MicrosoftTeams", ParticipantInfo={"HasForeignTenantUsers": True}, Members=[{"DisplayName": "Help Desk", "UPN": "a@example.net"}, {"DisplayName": "Eve", "UPN": "eve@example.org"}])],
+        [m365("ChatCreated", workload="MicrosoftTeams", ParticipantInfo={"HasForeignTenantUsers": f}, Members=[{"DisplayName": d, "UPN": "a@example.net"}, {"DisplayName": "Eve", "UPN": "eve@example.org"}]) for f, d in ((True, "Mallory"), (False, "Help Desk"))]),
+    "M365 Teams Open to Other Organisations": ([ex("Set-CsTenantFederationConfiguration", AllowFederatedUsers="True")], [ex("Set-CsTeamsMeetingPolicy", Identity="Global")]),
     "Keycloak Client Secret Guessed": ([kc("CLIENT_LOGIN_ERROR", i, error="invalid_client_credentials") for i in range(10)], [kc("CLIENT_LOGIN_ERROR", i, error="invalid_client_credentials") for i in range(4)]),
 }
 
@@ -231,12 +297,27 @@ class Rules(unittest.TestCase):
     def test_the_same_event_in_other_exports(self):
         """In an envelope, and in Log Analytics (a_b_s for a.b)"""
         for title, (hits, _) in RULES.items():
-            if "correlation" in self.docs[title]:
+            if "correlation" in self.docs[title] or title.startswith("M365"):
                 continue
             law = {re.sub(r"\W", "_", k) + "_s": v for k, v in X._flat(hits[0]).items() if v not in (None, "")}
             for name, r in {"envelope": {"_index": "x", "_source": hits[0]}, "Log Analytics": {"TimeGenerated": at(0), **law}}.items():
                 with self.subTest(f"{title}: {name}"):
                     self.assertIn(title, self.found(r))
+
+    def test_m365_in_its_other_exports(self):
+        sent = {"Workload": "OfficeWorkload", "CreationTime": "TimeGenerated", "ObjectId": "OfficeObjectId", "Id": "OfficeId"}
+        text = lambda v: json.dumps(v) if isinstance(v, (dict, list)) else v  # noqa: E731
+        for title, (hits, _) in RULES.items():
+            if not title.startswith("M365"):
+                continue
+            forms = {"Purview search": [{"CreationDate": r["CreationTime"], "UserIds": r["UserId"], "Operations": r["Operation"], "AuditData": json.dumps(r)} for r in hits],
+                     "Sentinel": [{**{sent.get(k, k): text(v) for k, v in r.items()}, "Type": "OfficeActivity"} for r in hits],
+                     "Elastic": [{"@timestamp": r["CreationTime"], "event": {"action": r["Operation"], "provider": r["Workload"], "outcome": "success"}, "user": {"id": r["UserId"]},
+                                  "o365": {"audit": {**r, **({"Parameters": {p["Name"]: p["Value"] for p in r["Parameters"]}} if "Parameters" in r else {})}}} for r in hits]}
+            for name, rows in forms.items():
+                with self.subTest(f"{title}: {name}"):
+                    for part in ([rows] if "correlation" in self.docs[title] else [[r] for r in rows]):
+                        self.assertIn(title, self.found(*part))
 
     def test_sign_ins_reach_the_behaviour_rules(self):
         for product, row in SIGN_INS.items():

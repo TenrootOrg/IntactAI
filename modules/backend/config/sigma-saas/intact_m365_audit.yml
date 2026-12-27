@@ -1,0 +1,1172 @@
+# Microsoft 365 unified audit log: Exchange, SharePoint, OneDrive, Teams (2026-12-27), beside the
+# SigmaHQ, Splunk and sigma-azure rules that were there. The names are the log's own (Operation, UserId, Parameters.<name>):
+# the engine finds them in the Management API's JSON, in Purview's AuditData column, in Sentinel's OfficeActivity and in Elastic.
+# Generic: no organisation, account, tool or actor name.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see its `references`:
+#     Panther, Google SecOps and Okta (Apache-2.0), Splunk (Apache-2.0), Microsoft Sentinel (MIT), SigmaHQ (DRL 1.1).
+#   - A rule by "Intact.AI" alone has no published counterpart that we may ship (searched 2026-12-27);
+#     `references` is then the product's own description of the event.
+# Levels: an act that switches off protection or opens the organisation to everybody is high; one
+# administrator action that is also ordinary work is medium; what people do all day is low.
+---
+title: M365 Mailbox Forwards All Its Mail
+id: 73937686-cd14-5b10-ac86-0b52a7a2d73a
+status: experimental
+description: A forwarding address was set on the mailbox itself. No inbox rule shows it, and it runs without the owner.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_mailbox_email_forwarding_enabled.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20365/Analytic%20Rules/Office_MailForwarding.yaml
+author: Splunk, Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1114.003
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: Set-Mailbox
+    intact.ok: 'true'
+  to:
+    Parameters.ForwardingSmtpAddress|re: '[\w@]'
+  inside:
+    Parameters.ForwardingAddress|re: '[\w@]'
+  condition: selection and (to or inside)
+falsepositives:
+- A person who left; mail goes to the successor
+level: medium
+---
+title: M365 Full Access or Send As Given on a Mailbox
+id: 14b54e5a-2964-5b7f-8f75-3fb08ef1c2fe
+status: experimental
+description: An account can now read, or send mail as, the mailbox of somebody else.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_elevated_mailbox_permission_assigned.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.collection
+- attack.t1098.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  full:
+    Operation: Add-MailboxPermission
+    Parameters.AccessRights|contains:
+    - FullAccess
+    - ChangePermission
+    - ChangeOwner
+    intact.ok: 'true'
+  send:
+    Operation: Add-RecipientPermission
+    Parameters.AccessRights|contains: SendAs
+    intact.ok: 'true'
+  behalf:
+    Operation: Set-Mailbox
+    Parameters.GrantSendOnBehalfTo|re: '[\w@]'
+    intact.ok: 'true'
+  own:
+    UserId|contains:
+    - NT AUTHORITY
+    - Microsoft.Exchange
+    - NT SERVICE
+  self:
+    Parameters.User|contains: NT AUTHORITY
+  condition: (full or send or behalf) and not own and not self
+falsepositives:
+- A shared mailbox or an assistant
+level: medium
+---
+title: M365 Mail Folder Opened to Everybody
+id: d9e20c62-f829-5cb0-8f41-45aec8bb6728
+status: experimental
+description: Each account of the organisation (Default), or anybody (Anonymous), can read a mail folder. An attacker reads on after the password is changed.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_mailbox_folder_read_permission_granted.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_mailbox_inbox_folder_shared_with_all_users.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.collection
+- attack.t1098.002
+- attack.t1114.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - Add-MailboxFolderPermission
+    - Set-MailboxFolderPermission
+    Parameters.User:
+    - Default
+    - Anonymous
+    intact.ok: 'true'
+  nothing:
+    Parameters.AccessRights:
+    - None
+    - AvailabilityOnly
+    - LimitedDetails
+  calendar:
+    Parameters.Identity|re: (?i):\\(calend|kalend|contact|kontakt|agenda)
+  condition: selection and not nothing and not calendar
+falsepositives:
+- A public folder that is meant for all
+level: high
+---
+title: M365 Application or Account Can Act as Every Mailbox
+id: 4526d518-0fdc-5524-ad83-7c9df411345e
+status: experimental
+description: A management role that works on all mailboxes (impersonation, read, send) was assigned.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_applicationimpersonation_role_assigned.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.002
+- attack.t1098.003
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: New-ManagementRoleAssignment
+    intact.ok: 'true'
+  role:
+    Parameters.Role|re: (?i)^(ApplicationImpersonation|Application (Mail|Exchange|EWS)|Application EWS\.AccessAsApp|Mailbox Import Export)
+  scope:
+    Parameters.CustomResourceScope|re: '[\w@]'
+  write:
+    Parameters.CustomRecipientWriteScope|re: '[\w@]'
+  own:
+    UserId|contains:
+    - NT AUTHORITY
+    - Microsoft.Exchange
+    - NT SERVICE
+  condition: selection and role and not scope and not write and not own
+falsepositives:
+- 'A backup or migration tool, without a scope: give it one'
+level: high
+---
+title: M365 Member Added to a Powerful Exchange or Compliance Role Group
+id: 28483e03-cc6a-586f-8ee2-a393146fcf37
+status: experimental
+description: An account can now manage Exchange or search and export the mail of everybody.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_privileged_role_assigned.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - Add-RoleGroupMember
+    - Add-eDiscoveryCaseAdmin
+    - Update-RoleGroupMember
+    intact.ok: 'true'
+  group:
+    Parameters.Identity|re: (?i)organization ?management|ediscovery|discovery management|compliance|security administrator|exchange|recipient|data investigat|hygiene|records
+  case:
+    Operation: Add-eDiscoveryCaseAdmin
+  own:
+    UserId|contains:
+    - NT AUTHORITY
+    - Microsoft.Exchange
+    - NT SERVICE
+  condition: selection and (group or case) and not own
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: M365 Audit Log Turned Off
+id: 7d30998e-79d4-5c1c-8d1a-7204d1b4670e
+status: experimental
+description: The audit log of the organisation, or of the administrators, was switched off.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20365/Analytic%20Rules/exchange_auditlogdisabled.yaml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/microsoft/o365/o365_logging_disabled.yaral
+author: Microsoft Sentinel, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  unified:
+    Operation:
+    - Set-AdminAuditLogConfig
+    Parameters.UnifiedAuditLogIngestionEnabled: 'false'
+    intact.ok: 'true'
+  admin:
+    Operation: Set-AdminAuditLogConfig
+    Parameters.AdminAuditLogEnabled: 'false'
+    intact.ok: 'true'
+  mailbox:
+    Operation: Set-OrganizationConfig
+    Parameters.AuditDisabled: 'true'
+    intact.ok: 'true'
+  condition: unified or admin or mailbox
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: high
+---
+title: M365 Mailbox Taken Out of the Audit Log
+id: 2f0e01b4-c33a-54ff-89d6-2fe1b049d538
+status: experimental
+description: What one account does in mailboxes is no longer written to the audit log.
+references:
+- https://learn.microsoft.com/en-us/powershell/module/exchange/set-mailboxauditbypassassociation
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  bypass:
+    Operation: Set-MailboxAuditBypassAssociation
+    Parameters.AuditBypassEnabled: 'true'
+    intact.ok: 'true'
+  'off':
+    Operation: Set-Mailbox
+    Parameters.AuditEnabled: 'false'
+    intact.ok: 'true'
+  own:
+    UserId|contains:
+    - NT AUTHORITY
+    - Microsoft.Exchange
+    - NT SERVICE
+  condition: (bypass or off) and not own
+falsepositives:
+- A service account that opens very many mailboxes
+level: high
+---
+title: M365 Mail Protection Rule or Policy Removed
+id: 9aaafff5-90cd-57ff-8c85-4d886362910e
+status: experimental
+description: A rule or policy against phishing, dangerous links, dangerous attachments or malware was deleted or disabled.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20365/Analytic%20Rules/office_policytampering.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1562.001
+- attack.t1566
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - Remove-AntiPhishRule
+    - Remove-AntiPhishPolicy
+    - Remove-SafeAttachmentRule
+    - Remove-SafeAttachmentPolicy
+    - Remove-SafeLinksRule
+    - Remove-SafeLinksPolicy
+    - Remove-MalwareFilterRule
+    - Remove-MalwareFilterPolicy
+    - Remove-HostedContentFilterRule
+    - Remove-HostedContentFilterPolicy
+    - Disable-AntiPhishRule
+    - Disable-AntiPhishPolicy
+    - Disable-SafeAttachmentRule
+    - Disable-SafeAttachmentPolicy
+    - Disable-SafeLinksRule
+    - Disable-SafeLinksPolicy
+    - Disable-MalwareFilterRule
+    - Disable-MalwareFilterPolicy
+    - Disable-HostedContentFilterRule
+    - Disable-HostedContentFilterPolicy
+    intact.ok: 'true'
+  own:
+    UserId|contains:
+    - NT AUTHORITY
+    - Microsoft.Exchange
+    - NT SERVICE
+  condition: selection and not own
+falsepositives:
+- A policy was replaced by a new one
+level: high
+---
+title: M365 Senders or Addresses That Pass the Mail Filter
+id: ccda35d3-d5f5-5863-8500-215f0067aa8b
+status: experimental
+description: Mail from some senders or addresses is no longer judged as spam or phishing.
+references:
+- https://learn.microsoft.com/en-us/defender-office-365/create-safe-sender-lists-in-office-365
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1562.001
+- attack.t1566
+logsource:
+  product: m365
+  service: audit
+detection:
+  rule:
+    Operation:
+    - New-TransportRule
+    - Set-TransportRule
+    Parameters.SetSCL: '-1'
+    intact.ok: 'true'
+  content:
+    Operation:
+    - Set-HostedContentFilterPolicy
+    - New-HostedContentFilterPolicy
+    intact.ok: 'true'
+  senders:
+    Parameters.AllowedSenders|re: '[\w@]'
+  domains:
+    Parameters.AllowedSenderDomains|re: '[\w@]'
+  address:
+    Operation: Set-HostedConnectionFilterPolicy
+    Parameters.IPAllowList|re: \d
+    intact.ok: 'true'
+  condition: rule or (content and (senders or domains)) or address
+falsepositives:
+- A partner whose mail was stopped
+level: medium
+---
+title: M365 Mail Connector Created or Changed
+id: 23cfd1f9-74d1-5880-9055-270e3b3f63f4
+status: experimental
+description: A connector was made for mail that comes in or goes out. It can carry the mail of all users through another server, or let mail in without the filter.
+references:
+- https://learn.microsoft.com/en-us/defender-office-365/connectors-detect-respond-to-compromise
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.collection
+- attack.t1114.003
+- attack.t1566
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - New-InboundConnector
+    - New-OutboundConnector
+    - Set-InboundConnector
+    - Set-OutboundConnector
+    intact.ok: 'true'
+  own:
+    UserId|contains:
+    - NT AUTHORITY
+    - Microsoft.Exchange
+    - NT SERVICE
+  condition: selection and not own
+falsepositives:
+- A mail gateway or a scanner is connected
+level: medium
+---
+title: M365 Inbox Rule Hides Mail About Money or Security
+id: 05329814-619f-50c2-801a-37b994724142
+status: experimental
+description: 'An inbox rule deletes or moves mail that speaks of payments, passwords or warnings: the usual way to keep the victim of a fraud quiet.'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20365/Analytic%20Rules/Malicious_Inbox_Rule.yaml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_new_inbox_rule_created.yml
+author: Microsoft Sentinel, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.collection
+- attack.t1564.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - New-InboxRule
+    - Set-InboxRule
+    intact.ok: 'true'
+  w0:
+    Parameters.SubjectContainsWords|re: (?i)invoice|payment|payroll|bank|wire|iban|remittance|password|hack|phish|spam|malware|virus|fraud|security|suspicious|compromis|help ?desk|unusual sign|docusign|gehalt|rechnung|factur|virement
+  w1:
+    Parameters.SubjectOrBodyContainsWords|re: (?i)invoice|payment|payroll|bank|wire|iban|remittance|password|hack|phish|spam|malware|virus|fraud|security|suspicious|compromis|help ?desk|unusual sign|docusign|gehalt|rechnung|factur|virement
+  w2:
+    Parameters.BodyContainsWords|re: (?i)invoice|payment|payroll|bank|wire|iban|remittance|password|hack|phish|spam|malware|virus|fraud|security|suspicious|compromis|help ?desk|unusual sign|docusign|gehalt|rechnung|factur|virement
+  delete:
+    Parameters.DeleteMessage: 'true'
+  read:
+    Parameters.MarkAsRead: 'true'
+  away:
+    Parameters.MoveToFolder|re: (?i)(^|[\\/:])(rss|conversation history|archive|deleted|junk|trash|notes)
+  condition: selection and (w0 or w1 or w2) and (delete or read or away)
+falsepositives:
+- A user who sorts newsletters
+level: high
+---
+title: M365 Inbox Rule Deletes Every Mail
+id: 533a37c4-101b-5daf-9eb7-cfe0511437ee
+status: experimental
+description: An inbox rule without a condition deletes all mail that comes in.
+references:
+- https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1564.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: New-InboxRule
+    Parameters.DeleteMessage: 'true'
+    intact.ok: 'true'
+  f0:
+    Parameters.From|exists: true
+  f1:
+    Parameters.FromAddressContainsWords|exists: true
+  f2:
+    Parameters.SubjectContainsWords|exists: true
+  f3:
+    Parameters.SubjectOrBodyContainsWords|exists: true
+  f4:
+    Parameters.BodyContainsWords|exists: true
+  f5:
+    Parameters.HeaderContainsWords|exists: true
+  f6:
+    Parameters.SentTo|exists: true
+  f7:
+    Parameters.RecipientAddressContainsWords|exists: true
+  f8:
+    Parameters.MessageTypeMatches|exists: true
+  f9:
+    Parameters.WithImportance|exists: true
+  f10:
+    Parameters.Conditions|exists: true
+  f11:
+    Parameters.HasAttachment|exists: true
+  f12:
+    Parameters.FlaggedForAction|exists: true
+  condition: selection and not (f0 or f1 or f2 or f3 or f4 or f5 or f6 or f7 or f8 or f9 or f10 or f11 or f12)
+falsepositives:
+- A mailbox that is no longer used
+level: medium
+---
+title: M365 Many Mailboxes Read by One Application (counted event)
+id: 25c04817-840b-5fa0-984f-5409175d3e0f
+name: intact_m365_many_mailboxes_read_by_one_application
+status: experimental
+description: One application opened the mail of five or more mailboxes within 10 minutes.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_multiple_mailboxes_accessed_via_api.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1114.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: MailItemsAccessed
+  app:
+    AppId|exists: true
+  client:
+    ClientAppId|exists: true
+  condition: selection and (app or client)
+falsepositives:
+- A backup, archive or security product
+level: informational
+---
+title: M365 Many Mailboxes Read by One Application
+id: 20fc6940-bba9-521e-aa0d-04abc100ff94
+status: experimental
+description: One application opened the mail of five or more mailboxes within 10 minutes.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_multiple_mailboxes_accessed_via_api.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1114.002
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_many_mailboxes_read_by_one_application
+  group-by:
+  - AppId
+  timespan: 10m
+  condition:
+    gte: 5
+    field: MailboxOwnerUPN
+falsepositives:
+- A backup, archive or security product
+level: medium
+---
+title: M365 Mass Mail Deleted for Good (counted event)
+id: 7de92701-0b76-5dae-8ad7-b6fa03ebabf7
+name: intact_m365_mass_mail_deleted_for_good
+status: experimental
+description: One account removed mail beyond the reach of the user 50 or more times within an hour.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_hard_delete_excessive_volume.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1070.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: HardDelete
+  condition: selection
+falsepositives:
+- A user cleans up the mailbox
+level: informational
+---
+title: M365 Mass Mail Deleted for Good
+id: 3741ed3c-bedb-5073-9748-183cdb01ae64
+status: experimental
+description: One account removed mail beyond the reach of the user 50 or more times within an hour.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_email_hard_delete_excessive_volume.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1070.008
+correlation:
+  type: event_count
+  rules:
+  - intact_m365_mass_mail_deleted_for_good
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 50
+falsepositives:
+- A user cleans up the mailbox
+level: medium
+---
+title: M365 Mail Removed With a Compliance Search
+id: b266613d-5b0d-5a44-a3ed-bbead5166e9a
+status: experimental
+description: 'A purge deletes mail from all mailboxes: an administrator removes phishing, or an attacker removes traces.'
+references:
+- https://learn.microsoft.com/en-us/purview/ediscovery-delete-exchange-email
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1070.008
+- attack.t1485
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: New-ComplianceSearchAction
+    Parameters.Purge|exists: true
+  condition: selection
+falsepositives:
+- Clean-up after a phishing mail
+level: medium
+---
+title: M365 Mail or File Retention Turned Off
+id: 98cb0c74-70c6-5636-8ab7-38494c29a573
+status: experimental
+description: A hold or a retention policy that keeps deleted items was removed.
+references:
+- https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562
+- attack.t1490
+logsource:
+  product: m365
+  service: audit
+detection:
+  policy:
+    Operation:
+    - Remove-RetentionCompliancePolicy
+    - Remove-RetentionComplianceRule
+    - Remove-CaseHoldPolicy
+    - Remove-CaseHoldRule
+    intact.ok: 'true'
+  hold:
+    Operation: Set-Mailbox
+    Parameters.LitigationHoldEnabled: 'false'
+    intact.ok: 'true'
+  single:
+    Operation: Set-Mailbox
+    Parameters.SingleItemRecoveryEnabled: 'false'
+    intact.ok: 'true'
+  own:
+    UserId|contains:
+    - NT AUTHORITY
+    - Microsoft.Exchange
+    - NT SERVICE
+  condition: (policy or hold or single) and not own
+falsepositives:
+- The end of a legal case
+level: medium
+---
+title: M365 Application Access Policy Removed
+id: b80b0c58-2088-5c15-b70d-a5d31a43fecd
+status: experimental
+description: 'The policy that kept an application to a few mailboxes was removed: it can now open all of them.'
+references:
+- https://learn.microsoft.com/en-us/graph/auth-limit-mailbox-access
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: Remove-ApplicationAccessPolicy
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: M365 Mass File Download (counted event)
+id: c234a3ca-0575-5036-99fc-0a174c15ec01
+name: intact_m365_mass_file_download
+status: experimental
+description: One account downloaded 100 or more different files within an hour.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20365/Analytic%20Rules/sharepoint_file_transfer_above_threshold.yaml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_exfiltration_via_file_download.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_exfiltration_via_file_sync_download.yml
+author: Microsoft Sentinel, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1213.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - FileDownloaded
+    - FileSyncDownloadedFull
+  condition: selection
+falsepositives:
+- The first synchronisation of a new computer, a backup product
+level: informational
+---
+title: M365 Mass File Download
+id: a2ce79a5-61e0-512c-971b-c256c5fb0bcc
+status: experimental
+description: One account downloaded 100 or more different files within an hour.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20365/Analytic%20Rules/sharepoint_file_transfer_above_threshold.yaml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_exfiltration_via_file_download.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_exfiltration_via_file_sync_download.yml
+author: Microsoft Sentinel, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1213.002
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_mass_file_download
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 100
+    field: ObjectId
+falsepositives:
+- The first synchronisation of a new computer, a backup product
+level: medium
+---
+title: M365 Guest Downloaded Many Files (counted event)
+id: 2d9140b3-655b-5fa2-a2be-95c0ad3eefa0
+name: intact_m365_guest_downloaded_many_files
+status: experimental
+description: An account from outside the organisation downloaded 25 or more different files within an hour.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_exfiltration_via_file_download.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1213.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - FileDownloaded
+    - FileSyncDownloadedFull
+    UserId|contains: '#ext#'
+  condition: selection
+falsepositives:
+- A partner takes over a project
+level: informational
+---
+title: M365 Guest Downloaded Many Files
+id: d0d363fc-3b33-5f85-9bd4-abc0e6f7ffce
+status: experimental
+description: An account from outside the organisation downloaded 25 or more different files within an hour.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_exfiltration_via_file_download.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1213.002
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_guest_downloaded_many_files
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 25
+    field: ObjectId
+falsepositives:
+- A partner takes over a project
+level: medium
+---
+title: M365 Files Downloaded by a Script
+id: ccabfc53-a752-5f80-b05c-5ab214594274
+status: experimental
+description: A script, not a browser or Office, downloaded a file.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20365/Analytic%20Rules/SharePoint_Downloads_byNewUserAgent.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1213.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - FileDownloaded
+    - FileAccessed
+    UserAgent|re: (?i)^(python|curl|wget|go-http-client|java/|okhttp|axios|node-fetch|ruby|perl|libwww|mozilla/5\.0 \(windows nt; windows nt [\d.]+; \S+\) windowspowershell)
+  condition: selection
+falsepositives:
+- An automation of the organisation
+level: medium
+---
+title: M365 Mass File Deletion (counted event)
+id: 69d3ddbf-6e04-5be9-9d74-9ab5e7f0c777
+name: intact_m365_mass_file_deletion
+status: experimental
+description: One account deleted 100 or more different files within an hour.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/cloud/m365/threat_management/microsoft365_unusual_volume_of_file_deletion.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - FileDeleted
+    - FileRecycled
+    - FileDeletedFirstStageRecycleBin
+    - FileDeletedSecondStageRecycleBin
+  condition: selection
+falsepositives:
+- A site is cleaned up; the synchronisation of a deleted folder
+level: informational
+---
+title: M365 Mass File Deletion
+id: d0f42bde-d3df-5fdd-ace4-a660896047b7
+status: experimental
+description: One account deleted 100 or more different files within an hour.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/cloud/m365/threat_management/microsoft365_unusual_volume_of_file_deletion.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_mass_file_deletion
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 100
+    field: ObjectId
+falsepositives:
+- A site is cleaned up; the synchronisation of a deleted folder
+level: medium
+---
+title: M365 Link for Anybody Created
+id: 4213d0c0-8148-5651-8cce-94f5693c8a03
+status: experimental
+description: A file or folder can be opened with a link and without an account.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/microsoft/o365/o365_onedrive_anonymous_link_created_updated.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - AnonymousLinkCreated
+    - AnonymousLinkUpdated
+  condition: selection
+falsepositives:
+- Ordinary work, if the organisation permits such links
+level: low
+---
+title: M365 Many Links for Anybody Created (counted event)
+id: d78c38a9-c696-5d42-a572-3bf1e83292cf
+name: intact_m365_many_links_for_anybody_created
+status: experimental
+description: One account made links without a sign-in for 20 or more files within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/microsoft/o365/o365_onedrive_anonymous_link_created_updated.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: AnonymousLinkCreated
+  condition: selection
+falsepositives:
+- A project that is shared with a client
+level: informational
+---
+title: M365 Many Links for Anybody Created
+id: 09a1d9ac-0454-5be6-942d-1aed34a408b5
+status: experimental
+description: One account made links without a sign-in for 20 or more files within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/microsoft/o365/o365_onedrive_anonymous_link_created_updated.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_many_links_for_anybody_created
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 20
+    field: ObjectId
+falsepositives:
+- A project that is shared with a client
+level: medium
+---
+title: M365 Sharing With the Outside Permitted
+id: 20e384a2-a435-5278-a2ba-0c6c426276d1
+status: experimental
+description: The sharing policy of the organisation or of a site was changed to permit more people from outside.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_sharepoint_allowed_domains_policy_changed.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/microsoft_rules/microsoft365_external_sharing.yml
+author: Splunk, Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.exfiltration
+- attack.t1562
+- attack.t1567.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  policy:
+    Operation:
+    - SharingPolicyChanged
+    - SharingPolicyUpdated
+  links:
+    ModifiedProperties.ShareUsingAnonymousLinks.NewValue|re: (?i)^(enabled|true)
+  guests:
+    ModifiedProperties.ShareUsingClaims.NewValue|re: (?i)^(enabled|true)
+  domains:
+    ModifiedProperties.AllowDomainList.NewValue|re: '[\w@]'
+  named:
+    ModifiedProperties.SharingCapability.NewValue|re: (?i)external|guest|anyone
+  condition: policy and (links or guests or domains or named)
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: M365 Administrator Added to a Site
+id: 3a13ef12-36c0-5e54-ab7a-2578b9cebb5e
+status: experimental
+description: An account became the administrator of a SharePoint site or of the OneDrive of somebody else.
+references:
+- https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.collection
+- attack.t1098
+- attack.t1213.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: SiteCollectionAdminAdded
+  own:
+    UserId|re: (?i)^(app@sharepoint|SHAREPOINT\\system|Microsoft\\ServiceOperator|S-1-0-0$)
+  condition: selection and not own
+falsepositives:
+- 'A person who left: the manager reads the files'
+level: medium
+---
+title: M365 Search for Passwords in Files (counted event)
+id: 22e12419-6d21-5e6c-9e8f-ccf42f3562a1
+name: intact_m365_search_for_passwords_in_files
+status: experimental
+description: One account searched SharePoint three or more times within an hour for words such as password, secret or VPN.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_sharepoint_suspicious_search_behavior.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1213.002
+- attack.t1552.001
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation|startswith: SearchQuer
+    SearchQueryText|re: (?i)passw|passwd|credential|\bsecret|\bvpn\b|private key|\bapi.?key|\baws_|\bpwd\b|kennwort|mot de passe|contrase
+  condition: selection
+falsepositives:
+- A user looks for a guide
+level: informational
+---
+title: M365 Search for Passwords in Files
+id: 9b846888-0ebb-5366-a1b4-0efbf4c7f8f8
+status: experimental
+description: One account searched SharePoint three or more times within an hour for words such as password, secret or VPN.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/o365_sharepoint_suspicious_search_behavior.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1213.002
+- attack.t1552.001
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_search_for_passwords_in_files
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 3
+    field: SearchQueryText
+falsepositives:
+- A user looks for a guide
+level: medium
+---
+title: M365 Program With a Second File Ending Uploaded
+id: a60719ec-ab4c-5fbb-adfe-a08c13aadf66
+status: experimental
+description: A program that looks like a document (x.pdf.exe) was put on SharePoint, OneDrive or Teams.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20365/Hunting%20Queries/double_file_ext_exes.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.lateral-movement
+- attack.t1036.007
+- attack.t1080
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - FileUploaded
+    - FileRenamed
+    SourceFileName|re: (?i)\.(pdf|docx?|xlsx?|pptx?|txt|jpe?g|png|zip)\.(exe|scr|com|js|jse|vbs|vbe|wsf|hta|lnk|ps1|bat|cmd|iso|img|msi)$
+  condition: selection
+falsepositives:
+- None is known
+level: medium
+---
+title: M365 Many Teams Deleted (counted event)
+id: 1849f596-4df1-5c34-b9d9-d75e5823079b
+name: intact_m365_many_teams_deleted
+status: experimental
+description: One account deleted ten or more teams within an hour.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20365/Analytic%20Rules/MultipleTeamsDeletes.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: TeamDeleted
+  condition: selection
+falsepositives:
+- A clean-up of old teams
+level: informational
+---
+title: M365 Many Teams Deleted
+id: 6f9b7e96-9608-5c58-8c1d-14d719c0eace
+status: experimental
+description: One account deleted ten or more teams within an hour.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Microsoft%20365/Analytic%20Rules/MultipleTeamsDeletes.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_m365_many_teams_deleted
+  group-by:
+  - UserId
+  timespan: 1h
+  condition:
+    gte: 10
+    field: TeamName
+falsepositives:
+- A clean-up of old teams
+level: high
+---
+title: M365 Teams Chat From Outside in the Name of the Help Desk
+id: 22517b30-639a-576c-a390-04749f67cd7f
+status: experimental
+description: A person of another organisation, whose name says help desk or IT support, started a chat.
+references:
+- https://learn.microsoft.com/en-us/purview/audit-teams-audit-log-events
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1566.003
+- attack.t1656
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - ChatCreated
+    - MemberAdded
+    ParticipantInfo.HasForeignTenantUsers: 'true'
+    Members|re: '(?i)"DisplayName": ?"[^"]*(help ?-?desk|(it|tech\w*|microsoft|security|service) (support|team|admin\w*|desk))'
+  condition: selection
+falsepositives:
+- The help desk of a partner
+level: medium
+---
+title: M365 Teams Open to Other Organisations
+id: 32f227b9-e738-535f-89ec-416e0f320e21
+status: experimental
+description: The rule for chats with other organisations was changed.
+references:
+- https://learn.microsoft.com/en-us/purview/audit-log-activities
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1562
+- attack.t1566.003
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation:
+    - Set-CsTenantFederationConfiguration
+    - Set-CsExternalAccessPolicy
+    - Set-CsTeamsClientConfiguration
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: low
