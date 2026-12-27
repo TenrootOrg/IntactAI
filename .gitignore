@@ -324,3 +324,6 @@ AGENTS.override.md
 # Per-box nginx snippets (modules/nginx/config/local/*.conf, written at install).
 modules/nginx/config/local/*
 !modules/nginx/config/local/.gitkeep
+
+# built from modules/backend/rust/fusion_rs
+modules/backend/services/fusion/fusion_rs.abi3.so

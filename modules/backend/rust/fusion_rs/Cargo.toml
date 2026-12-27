@@ -1,0 +1,33 @@
+[package]
+name = "fusion_rs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "fusion_rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# abi3: one file for every Python from 3.11, built without a Python in the build image.
+pyo3 = { version = "0.26", features = ["abi3-py311"], optional = true }
+regex = "1"
+fancy-regex = "0.16"
+aho-corasick = "1"
+rayon = "1"
+rustc-hash = "2"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+base64 = "0.22"
+serde_yaml_ng = "0.10"
+unicode-general-category = "1"
+
+[features]
+default = ["module"]
+# without it (cargo test) nothing of Python is linked
+module = ["dep:pyo3", "pyo3/extension-module"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "unwind"            # a panic becomes a Python exception, never the end of the backend
