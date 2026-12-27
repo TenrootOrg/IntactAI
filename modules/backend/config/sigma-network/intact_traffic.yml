@@ -1,0 +1,296 @@
+# Rules for firewalls, VPN gateways, web gateways and web application firewalls beside the installed SigmaHQ
+# and Splunk ones (2026-12-27). Generic: no organisation, tool or actor name; a product name only where its
+# log format needs it.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see
+#     `references`: Microsoft Sentinel (MIT), Panther (Apache-2.0), Splunk (Apache-2.0). Its condition is
+#     written on the product's own export and on the intact.* fields of services/fusion/network_audit.py.
+#   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27).
+# Levels: one administrator action that is also ordinary work is medium; high is for an act that opens
+# the device or the network to everybody, switches off protection, or is a clear attack.
+---
+title: VPN Sign-in with Its Country (counted event)
+id: 52654600-74dc-56c7-8fe6-0e9425221fbc
+name: network_vpn_region
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  product: network_device
+detection:
+  selection:
+    type: GLOBALPROTECT
+    status: success
+    src_region|re: ^[A-Z]{2}$
+    src_user|exists: true
+  condition: selection
+level: low
+---
+title: VPN User Signed in from Two Countries
+id: fc7864b6-d43d-52de-82ff-86140adcfc61
+status: experimental
+description: One account used the VPN from two countries within two hours.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1078
+- attack.t1133
+correlation:
+  type: value_count
+  rules:
+  - network_vpn_region
+  group-by:
+  - src_user
+  timespan: 2h
+  condition:
+    gte: 2
+    field: src_region
+falsepositives:
+- A telephone network or another VPN that ends in a neighbour country
+level: medium
+---
+title: Large Transfer to the Internet (counted event)
+id: abb69f96-59ff-58f9-b6d6-9d860488973a
+name: network_large_transfer
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  category: firewall
+detection:
+  in:
+    src_ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+  big:
+  - sentbyte|gte: 5000000000
+  - bytes_sent|gte: 5000000000
+  - orig_bytes|gte: 5000000000
+  - sent|gte: 5000000000
+  - out|gte: 5000000000
+  - BytesSent|gte: 5000000000
+  - SentBytes|gte: 5000000000
+  private:
+    dst_ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 224.0.0.0/3
+    - fc00::/7
+    - fe80::/10
+    - ff00::/8
+    - ::1/128
+  condition: in and 1 of big* and not private
+level: low
+---
+title: Large Transfer to the Internet
+id: fade867a-f1e1-552f-a430-c53141df3d87
+status: experimental
+description: A machine sent five gigabytes or more to one public address in one connection.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1048
+- attack.t1567
+correlation:
+  type: event_count
+  rules:
+  - network_large_transfer
+  group-by:
+  - src_ip
+  - dst_ip
+  timespan: 24h
+  condition:
+    gte: 1
+falsepositives:
+- A backup to a cloud service
+level: medium
+---
+title: Windows File Sharing or Directory Traffic to the Internet (counted event)
+id: afea469e-5536-531c-8e7c-e0f2bcf0e8da
+name: network_smb_out
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  category: firewall
+detection:
+  selection:
+    src_ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    dst_port:
+    - 445
+    - 139
+    - 389
+  private:
+    dst_ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 224.0.0.0/3
+    - fc00::/7
+    - fe80::/10
+    - ff00::/8
+    - ::1/128
+  refused:
+  - action|re: (?i)den|drop|block|reset|reject|refus|timeout|S0
+  - conn_state|re: (?i)den|drop|block|reset|reject|refus|timeout|S0
+  - disposition|re: (?i)den|drop|block|reset|reject|refus|timeout|S0
+  - status|re: (?i)den|drop|block|reset|reject|refus|timeout|S0
+  condition: selection and not private and not refused
+level: low
+---
+title: Windows File Sharing or Directory Traffic to the Internet
+id: 88c55e09-58f1-516d-b34b-fc65b54670e5
+status: experimental
+description: The firewall let file sharing (SMB) or LDAP out to a public address. A link in a mail makes Windows
+  send its password hash this way, and Log4Shell fetches its code over LDAP.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/network/detect_outbound_ldap_traffic.yml
+- https://github.com/splunk/security_content/blob/develop/detections/network/detect_outbound_smb_traffic.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.exfiltration
+- attack.t1187
+- attack.t1048
+correlation:
+  type: event_count
+  rules:
+  - network_smb_out
+  group-by:
+  - src_ip
+  timespan: 24h
+  condition:
+    gte: 1
+falsepositives:
+- A cloud file share that is used on purpose
+level: medium
+---
+title: Name That Does Not Exist (counted event)
+id: ee265984-90f8-5c90-a7ed-36c5b01d2e9e
+name: network_nxdomain
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  category: dns
+detection:
+  selection:
+  - rcode_name: NXDOMAIN
+  - response_code: NXDOMAIN
+  - dns.rcode: NXDOMAIN
+  - dns.response_code: NXDOMAIN
+  - rcode:
+    - '3'
+    - NXDOMAIN
+  local:
+    query|re: (?i)\.(arpa|local|lan|corp|internal|home|localdomain|intranet|test|invalid)\.?$|dnsbl|spamhaus|surbl|^[^.]+\.?$
+  condition: selection and not local
+level: low
+---
+title: Many Names That Do Not Exist
+id: 801fd305-26f8-5537-a1e6-63ed1c8c1dd9
+status: experimental
+description: 'One machine asked for a hundred or more different names that do not exist within 15 minutes: malware
+  that tries the names its generator makes.'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/DNS%20Essentials/Analytic%20Rules/ExcessiveNXDOMAINDNSQueriesStaticThresholdBased.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.command-and-control
+- attack.t1568.002
+correlation:
+  type: value_count
+  rules:
+  - network_nxdomain
+  group-by:
+  - src_ip
+  timespan: 15m
+  condition:
+    gte: 100
+    field: query
+falsepositives:
+- A mail filter or a resolver that asks for others
+level: medium
+---
+title: Site of a Malicious Kind Let Through (counted event)
+id: 4d227eb1-33d2-5dcd-9e55-8ba611f94aca
+name: network_bad_site
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  category: proxy
+detection:
+  selection:
+  - urlcategory|re: (?i)\b(malware|phishing|command[ -]and[ -]control|botnets?|spyware|ransomware|malicious (sites?|content|web
+      ?sites?)|crypto-?mining)\b
+  - url_category|re: (?i)\b(malware|phishing|command[ -]and[ -]control|botnets?|spyware|ransomware|malicious (sites?|content|web
+      ?sites?)|crypto-?mining)\b
+  - urlclass|re: (?i)\b(malware|phishing|command[ -]and[ -]control|botnets?|spyware|ransomware|malicious (sites?|content|web
+      ?sites?)|crypto-?mining)\b
+  - urlsupercategory|re: (?i)\b(malware|phishing|command[ -]and[ -]control|botnets?|spyware|ransomware|malicious
+      (sites?|content|web ?sites?)|crypto-?mining)\b
+  - categories|re: (?i)\b(malware|phishing|command[ -]and[ -]control|botnets?|spyware|ransomware|malicious (sites?|content|web
+      ?sites?)|crypto-?mining)\b
+  - category|re: (?i)\b(malware|phishing|command[ -]and[ -]control|botnets?|spyware|ransomware|malicious (sites?|content|web
+      ?sites?)|crypto-?mining)\b
+  - catdesc|re: (?i)\b(malware|phishing|command[ -]and[ -]control|botnets?|spyware|ransomware|malicious (sites?|content|web
+      ?sites?)|crypto-?mining)\b
+  kind:
+  - url|exists: true
+  - hostname|exists: true
+  refused:
+  - action|re: (?i)den|drop|block|reset|reject|caution|isolat|sinkhole
+  - umbrella_action|re: (?i)den|drop|block|reset|reject|caution|isolat|sinkhole
+  - reason|re: (?i)den|drop|block|reset|reject|caution|isolat|sinkhole
+  - status|re: (?i)den|drop|block|reset|reject|caution|isolat|sinkhole
+  condition: selection and kind and not refused
+level: low
+---
+title: Site of a Malicious Kind Let Through
+id: d5a2f26a-535a-53af-b732-935a0b82c0a3
+status: experimental
+description: The web gateway knew that the site spreads malware, steals passwords or steers infected machines, and
+  let the request pass.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/CiscoUmbrella/Analytic%20Rules/CiscoUmbrellaRequestAllowedHarmfulMaliciousURICategory.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.command-and-control
+- attack.initial-access
+- attack.t1566.002
+- attack.t1071.001
+correlation:
+  type: event_count
+  rules:
+  - network_bad_site
+  group-by:
+  - src_ip
+  timespan: 24h
+  condition:
+    gte: 1
+falsepositives:
+- A site with the wrong category
+level: medium

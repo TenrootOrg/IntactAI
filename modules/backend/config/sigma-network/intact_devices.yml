@@ -1,0 +1,385 @@
+# Rules for firewalls, VPN gateways, web gateways and web application firewalls beside the installed SigmaHQ
+# and Splunk ones (2026-12-27). Generic: no organisation, tool or actor name; a product name only where its
+# log format needs it.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see
+#     `references`: Microsoft Sentinel (MIT), Panther (Apache-2.0), Splunk (Apache-2.0). Its condition is
+#     written on the product's own export and on the intact.* fields of services/fusion/network_audit.py.
+#   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27).
+# Levels: one administrator action that is also ordinary work is medium; high is for an act that opens
+# the device or the network to everybody, switches off protection, or is a clear attack.
+#
+# Administrators and settings of the device itself. Beside SigmaHQ's own rules for FortiGate (new
+# administrator, user, policy, address, VPN portal) and Cisco (logging, local accounts, captures).
+---
+title: Administrator of a Network Device Signed in from the Internet (counted event)
+id: 86b15c65-3ac3-59c0-ab36-c52ae177b131
+name: network_admin_outside
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  product: network_device
+detection:
+  s_fortigate:
+    logid|endswith: '00032001'
+    intact.from: internet
+  s_text:
+    intact.from: internet
+    intact.says|re: '(?i)logged in via (web|cli|ssh)|%(ASA|FTD)-\d-605005: Login permitted|%SEC_LOGIN-\d-LOGIN_SUCCESS|administrator
+      login allowed|authentication successful for \S+/Administrators from|\bUI_LOGIN_EVENT\b|CMD_EXECUTED .*Command
+      \"login .*Status \"Success\"'
+  s_sophos:
+    log_component:
+    - GUI
+    - CLI
+    log_subtype: Admin
+    status: Successful
+    message|contains: logged in
+    intact.from: internet
+  s_checkpoint:
+    operation: Log In
+    product:
+    - SmartConsole
+    - WEB_API
+    - Web-UI
+    intact.from: internet
+  condition: 1 of s_*
+level: low
+---
+title: Administrator of a Network Device Signed in from the Internet
+id: 0db35f6b-6eaa-5590-9bb5-64c4a859c2bd
+status: experimental
+description: The administration page or shell of a firewall, VPN gateway or router took a sign-in from a public
+  address. Attackers use stolen or guessed administrator passwords there, and the flaws of these pages.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1133
+- attack.t1078
+correlation:
+  type: event_count
+  rules:
+  - network_admin_outside
+  group-by:
+  - intact.source
+  timespan: 24h
+  condition:
+    gte: 1
+falsepositives:
+- An administrator or provider who works from a fixed public address
+level: medium
+---
+title: FortiGate Console Session with a False Address
+id: 1acb59d5-d06e-55dc-bb05-898561ec89f0
+status: experimental
+description: The web console of FortiOS wrote an address that no administrator has (a loop-back address or a public
+  name server). The exploit of the authentication bypass CVE-2024-55591 leaves this line.
+references:
+- https://www.fortiguard.com/psirt/FG-IR-24-535
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: network_device
+detection:
+  s_1:
+    ui|re: ^jsconsole\((127\.0\.0\.1|8\.8\.8\.8|8\.8\.4\.4|1\.1\.1\.1|2\.2\.2\.2|13\.37\.13\.37)\)
+  condition: 1 of s_*
+falsepositives:
+- None known
+level: high
+---
+title: New Administrator on a Network Device
+id: 9c28b562-48b2-5bd7-af1d-f96a56a6ec2c
+status: experimental
+description: Somebody made or changed an administrator account of a firewall, router or gateway.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1136.001
+logsource:
+  product: network_device
+detection:
+  s_panos:
+    type: CONFIG
+    path|contains: mgt-config users
+    command:
+    - set
+    - edit
+    - clone
+    result: Succeeded
+  s_checkpoint:
+    operation: Create Object
+    objecttype|contains: administrator
+  s_text:
+    intact.device: 'true'
+    intact.says|re: '(?i)\bUI_CFG_AUDIT_\w+: .*\bset: \[system login user|CMD_EXECUTED .*Command \"(add system user|bind
+      system user) .*Status \"Success\"'
+  s_zscaler:
+    event.auditlogtype|exists: true
+    event.action: CREATE
+    event.category: ADMINISTRATOR_MANAGEMENT
+  condition: 1 of s_*
+falsepositives:
+- A new colleague, or a planned change
+level: medium
+---
+title: Configuration of a Network Device Taken
+id: 210f39f4-be1d-58dc-bf89-5fef7b41c767
+status: experimental
+description: 'The whole configuration was downloaded or copied away: it holds password hashes, VPN keys and the
+  plan of the network.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1602.002
+logsource:
+  product: network_device
+detection:
+  s_fortigate:
+    logid|endswith: 00032095
+    action: download
+  s_text:
+    intact.device: 'true'
+    intact.says|re: (?i)CMD_EXECUTED .*Command \"create system backup|\bexport(ed)? (the )?(running |device |system
+      )?config
+  s_panos:
+    type: CONFIG
+    command:
+    - export
+  condition: 1 of s_*
+falsepositives:
+- A scheduled backup of the configuration
+level: medium
+---
+title: Logging of a Network Device Switched Off
+id: 7309e2c0-e679-5b7f-8c35-3027a1ad7579
+status: experimental
+description: The device no longer writes or sends its log. What is done next leaves no record.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: network_device
+detection:
+  s_fortigate:
+    cfgpath|startswith: log
+    cfgattr|re: (?i)status\[enable->disable\]
+  s_panos:
+    type: CONFIG
+    command: delete
+    path|contains: log-settings
+    result: Succeeded
+  s_text:
+    intact.device: 'true'
+    intact.says|re: '(?i)CMD_EXECUTED .*Command \"(rm audit (syslog|nslog)|unbind (system|audit) global)|\bUI_CFG_AUDIT_\w+:
+      .*\bdelete: \[system syslog'
+  s_zscaler:
+    event.auditlogtype|exists: true
+    event.action: DELETE
+    event.category|contains: NSS
+  condition: 1 of s_*
+falsepositives:
+- The log server was replaced by another one
+level: high
+---
+title: Log of a Network Device Cleared
+id: 2034e898-dcb4-5b91-94af-923b7a331533
+status: experimental
+description: The log that the device keeps itself was emptied.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1070
+logsource:
+  product: network_device
+detection:
+  s_sonicwall:
+    sn|re: ^\w{6,}$
+    m:
+    - '5'
+  s_panos:
+    type: SYSTEM
+    description|re: (?i)\blogs? (was |were )?cleared by\b
+  condition: 1 of s_*
+falsepositives:
+- An administrator who frees space on the device
+level: high
+---
+title: Firewall Policy Opened to Everybody
+id: b92dac1b-ccda-5fbe-9052-968ec4e2dee8
+status: experimental
+description: A policy lets every address of the internet reach every address and service behind the firewall.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: network_device
+detection:
+  s_fortigate:
+    cfgpath: firewall.policy
+    action:
+    - Add
+    - Edit
+    cfgattr|re: (?i)^(?=.*srcintf\[[^\]]*(wan|outside|internet|untrust|public|any))(?=.*srcaddr\[([^\]]*->)?all\])(?=.*dstaddr\[([^\]]*->)?all\])(?=.*service\[([^\]]*->)?ALL\])(?=.*action\[([^\]]*->)?accept\])
+  s_panos:
+    type: CONFIG
+    path|contains: rulebase security rules
+    result: Succeeded
+    after_change|re: (?i)^(?=.*\bfrom \[ [^\]]*(wan|outside|internet|untrust|public|any))(?=.*\bsource \[ any \])(?=.*\bdestination
+      \[ any \])(?=.*\bapplication \[ any \])(?=.*\baction allow;)
+  condition: 1 of s_*
+falsepositives:
+- A test of a new firewall before it is in use
+level: high
+---
+title: Firewall Rule Permits All Traffic
+id: 3d8895b2-43ad-5881-9f4e-ddf80f141c0a
+status: experimental
+description: An access list got a line that permits every address and service. It is much too wide, except on an
+  inside interface.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: network_device
+detection:
+  s_1:
+    intact.device: 'true'
+    intact.says|re: (?i)access-list \S+ (line \d+ )?(extended )?permit ip any4? any4?\b
+  cmd:
+    intact.says|re: '%ASA-\d-1110(08|10)|%PARSER-\d-CFGLOG'
+  condition: s_1 and cmd
+falsepositives:
+- An access list of an inside interface
+level: medium
+---
+title: Administration of a Firewall Opened to the Internet
+id: 0b305ee2-82b2-5343-81a9-483d3602cd8c
+status: experimental
+description: The administration page or shell answers on the outside interface to everybody.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1133
+- attack.t1562.007
+logsource:
+  product: network_device
+detection:
+  s_fortigate:
+    cfgpath: system.interface
+    cfgobj|re: (?i)^(wan|outside|internet|untrust)
+    cfgattr|re: (?i)allowaccess\[(?:[^\]]*->|(?![^\]]*->))[^\]]*\b(https?|ssh|telnet)\b
+  s_asa:
+    intact.device: 'true'
+    intact.says|re: '(?i)%ASA-\d-1110(08|10): .*''(ssh|http|telnet) 0(\.0\.0\.0)? 0(\.0\.0\.0)? (outside|wan|internet|untrust)'
+  condition: 1 of s_*
+falsepositives:
+- A device whose administrators have no other way in
+level: high
+---
+title: Second Factor Switched Off on a Firewall
+id: 0fac430f-5632-5e4e-95d9-56a0a84d2ad9
+status: experimental
+description: An administrator or a VPN user can sign in with the password alone.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: network_device
+detection:
+  s_1:
+    cfgpath:
+    - system.admin
+    - user.local
+    cfgattr|re: (?i)two-factor\[[^\]]+->disable\]
+  condition: 1 of s_*
+falsepositives:
+- A user who gets a new token
+level: medium
+---
+title: Inspection Removed from a Firewall Policy
+id: f50f3931-b329-55c9-affe-6ac1341ee649
+status: experimental
+description: A policy no longer checks its traffic for malware, attacks or bad web sites.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: network_device
+detection:
+  s_1:
+    cfgpath: firewall.policy
+    action: Edit
+    cfgattr|re: (?i)(utm-status\[enable->disable\]|(av-profile|ips-sensor|webfilter-profile|dnsfilter-profile|application-list)\[[^\]>]+->\])
+  condition: 1 of s_*
+falsepositives:
+- A policy that broke an application
+level: medium
+---
+title: VPN Gateway Found Changed Files on Itself
+id: ee873d61-17b9-55dd-8085-afd95e358873
+status: experimental
+description: 'The integrity check of an Ivanti gateway found files that the maker did not ship, or that were changed:
+  so do the implants that were left there after an exploit.'
+references:
+- https://www.cisa.gov/news-events/cybersecurity-advisories/aa24-060b
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505.003
+- attack.t1554
+logsource:
+  product: network_device
+detection:
+  s_1:
+    intact.device: 'true'
+    intact.says|re: (?i)integrity (scan|check).*(newly detected|new|mismatched|modified) files:? *[1-9]
+  condition: 1 of s_*
+falsepositives:
+- A file of a hot fix that the check does not know yet
+level: high
+---
+title: Router Opened for Changes over SNMP
+id: 8a0099a3-dad1-5755-9853-d45e0d9c2d27
+status: experimental
+description: 'A community name with write access was set on a router or switch: with it, anybody who knows the name
+  can read and change the configuration.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1602.001
+logsource:
+  product: network_device
+detection:
+  s_1:
+    intact.device: 'true'
+    intact.says|re: '(?i)%(PARSER|HA_EM|ASA|SYS)-\d-\S+: .*snmp-server community .* RW\b'
+  condition: 1 of s_*
+falsepositives:
+- An old management system
+level: medium
