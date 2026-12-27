@@ -452,6 +452,9 @@ impl Entity {
     /// `sanitize_entity`: false when it has no usable id. Every entity goes through it before it enters a graph.
     pub fn sanitize(&mut self) -> bool {
         self.attrs.0.iter_mut().for_each(|x| json_safe(&mut x.1, 1));
+        if let Some(v) = self.attrs.get_mut("mitre").filter(|v| !matches!(v, Val::List(_))) {
+            *v = if let Val::Str(s) = std::mem::take(v) { texts(&[s]) } else { texts(&[]) };
+        }
         if let Some(v) = self.attrs.get_mut("_assets") {
             let mut l: Vec<Str> = match std::mem::take(v) {
                 Val::Str(s) => vec![s],
