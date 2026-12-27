@@ -59,11 +59,11 @@ _NAMES = {
           "detecttime detectiontime alerttime activitydatetime published recordedat eventtimestamp "
           "metadataeventtimestamp messagetime edgestarttimestamp eventgeneratedtime alarmdate "
           "receivetime received messagetime systemtime timecreated utctime datetime date "
-          "eventcreated receipttime rt devicereceipttime start starttime firstseen logtime "
+          "eventcreated receipttime rt devicereceipttime devicetimestamp start starttime firstseen logtime "
           "generatedtime occurred occured idtime timelocal timeiso8601 msg",
-    "host": "hostname host computername computerdnsname devicename dvchostname agentcomputername "
+    "host": "endpointhostname hostname host computername computerdnsname devicename dvchostname agentcomputername "
             "agentname agenthostname devicehostname computerhostname threattargethostname impactedhost "
-            "machinename endpointname computer endpoint workstation dvchost sourcehost "
+            "machinename endpointname agentdetectioninfoname metahostname computer endpoint workstation dvchost sourcehost "
             "srchostname clienthostname hostidentifier compromisedentity location source",
     "user": "userprincipalname upn username user_name accountname targetusername subjectusername "
             "user account suser duser deviceusername processuser actoralternateid actoremail "
@@ -170,6 +170,7 @@ def _ts(v) -> str | None:
         if n is None:
             return None
         return _dt.datetime.fromtimestamp(n, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    s = re.sub(r"([+-]\d{4}) UTC$", r"\1", s)                  # Carbon Black: 2026-05-02 02:55:56.12 +0000 UTC
     t = re.sub(r"(?<!\s)\s*\b(GMT|UTC|Z)\s*$", "", s.replace(" ", " ")).strip()
     iso = re.match(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})?$",
                    s.strip())
@@ -1339,7 +1340,9 @@ def _fits_values(field, vals, col) -> bool:
     if field == "severity":
         return sum(1 for v in vals if _severity(v, _sev_scale(col, vals))) >= 0.5 * k
     if field == "host":
-        bad = sum(1 for x in shapes if x in ("ip", "user", "time", "url"))
+        # CORP\\WS01 (Carbon Black) is a machine, unless the column may as well name an account
+        machine = not any(f == "user" for f, _ in _cands(col))
+        bad = sum(1 for x, v in zip(shapes, vals) if x in ("ip", "user", "time", "url") and not (machine and x == "user" and "\\" in str(v)))
         return bad < 0.5 * k and all(len(str(v)) <= 255 for v in vals)
     if field == "user":
         # A "...id" column of bare numbers is a database id (Cisco eStreamer UserID 9999997

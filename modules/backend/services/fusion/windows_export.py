@@ -137,7 +137,7 @@ def _payload(v) -> dict:
     """EvtxECmd's Payload: {"EventData": {"Data": [{"@Name": "Image", "#text": "..."}]}}"""
     try:
         o = json.loads(v)
-    except ValueError:
+    except (ValueError, TypeError):
         return {}
     out, todo = {}, [o]
     while todo:
@@ -173,6 +173,9 @@ def _event_viewer(r):
     return None
 
 
+_TREND_LOG = {"4103": "Microsoft-Windows-PowerShell/Operational", "4104": "Microsoft-Windows-PowerShell/Operational", "7045": "System"}
+
+
 def _one(r) -> dict:
     """What to add to this row, {} when it is no Windows event or has its fields already."""
     more = _event_viewer(r) or {}
@@ -188,6 +191,15 @@ def _one(r) -> dict:
                 "Message": r["Message"]}
     if not more and "InstanceId" in r and r.get("Source") and "Message" in r:                          # Get-EventLog
         more = {"EventID": r.get("EventID"), "Provider_Name": r["Source"], "Message": r["Message"]}
+    if not more and r.get("action_evtlog_event_id") not in (None, ""):                                # Cortex XDR
+        more = {"EventID": r["action_evtlog_event_id"], "Provider_Name": r.get("action_evtlog_provider_name"), "Message": r.get("action_evtlog_message"),
+                **_payload(r.get("action_evtlog_data_fields"))}
+    if not more and r.get("winEventId") not in (None, "") and str(r.get("eventId")) in ("10", "TELEMETRY_WINDOWS_EVENT"):           # Trend Vision One
+        eid = str(r["winEventId"])
+        more = {"EventID": eid, "Channel": _TREND_LOG.get(eid) or ("Security" if len(eid) == 4 and eid[0] in "45" else None),
+                **{k[9:]: v for k, v in r.items() if k.startswith("eventData") and len(k) > 9}}
+        if more.get("ServiceFileName"):
+            more["ImagePath"] = more["ServiceFileName"]
     if not more and r.get("EventCode") not in (None, ""):                                             # Splunk
         m = re.match(r"(?:Xml)?WinEventLog:(.+)$", str(r.get("source") or r.get("Source") or ""))
         more = {"EventID": r["EventCode"], "Channel": r.get("LogName") or (m[1] if m else None),
@@ -195,9 +207,11 @@ def _one(r) -> dict:
     if not more:
         return {}
     chan = more.get("Channel") or _channel(more.get("Provider_Name"))
+    eid = str(more["EventID"]).strip()
+    if not chan and str(more.get("Provider_Name")).lower() == "microsoft-windows-eventlog":
+        chan = {"1102": "Security", "104": "System"}.get(eid)                # a cleared log: the provider writes to both
     if chan:
         more["Channel"] = chan
-    eid = str(more["EventID"]).strip()
     if not more.get("Provider_Name") and not r.get("Provider"):
         more["Provider_Name"] = _WRITER.get((str(chan or "").lower(), eid))
     if more.get("Message"):
@@ -210,7 +224,8 @@ def _double(v):
     return v.replace("\\\\", "\\").replace('\\"', '"') if isinstance(v, str) and "\\" in v else v
 
 
-_ASKED = {"_extra1", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "data.win.system.eventID"}      # what _one reads, and Wazuh
+_ASKED = {"_extra1", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "data.win.system.eventID", "action_evtlog_event_id",
+          "winEventId"}      # what _one reads, and Wazuh
 
 
 def fields(rows) -> list:

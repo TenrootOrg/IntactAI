@@ -823,6 +823,8 @@ def _tails(key) -> tuple:
 
 
 _NOTHING = (None, "", "-")
+# An EDR has these under Windows' name, with values of its own ("RemoteInteractive" for 10, 16384 for "System").
+_OWN_VALUES = {"LogonType", "IntegrityLevel"}
 
 
 class Event:
@@ -870,7 +872,7 @@ class Event:
         # Hundreds of rules ask for the same few fields: each is looked up once per row
         # (an auditd row cost 11 ms, most of it here).
         v = self.row.get(field)
-        if v not in _NOTHING:
+        if v not in _NOTHING and field not in _OWN_VALUES:
             return v
         try:
             return self._got[field]
@@ -977,7 +979,7 @@ class Event:
         from .edr_telemetry import view
         v = view(self.own)
         if v:
-            v["_low"] = {k.lower(): x for k, x in v.items() if k not in ("category", "os")}
+            v["_low"] = {k.lower(): x for k, x in v.items() if k not in ("category", "os", "numbered")}
         self._ef = v
         return v
 
@@ -1099,6 +1101,9 @@ def profiles(row) -> set:
     prov = str(ev.get("Provider") or ev.get("Provider.#attributes.Name") or ev.get("Provider_Name")
                or ev.get("SourceName") or ev.get("ProviderName") or ev.get("provider_name")
                or "").lower()                         # NXLog, PowerShell, Winlogbeat names for the provider
+    view = ev.edr()
+    if view and view.get("numbered"):                      # Sysmon's number for an EDR's event: it has no Windows log
+        eid = None
     if eid not in (None, "") and (chan or prov):
         try:
             eid = int(float(str(eid).strip()))             # "4688.0": a number column with a gap in it
@@ -1144,13 +1149,16 @@ def profiles(row) -> set:
         return out
     # Process telemetry from an EDR export (no Windows event envelope): a command
     # line next to an image path is a process creation, on Windows when the path is.
-    view = ev.edr()
     if view:
-        out.add((view["os"], view["category"], None))
-        if view["category"].startswith("registry_"):
-            out.add((view["os"], "registry_event", None))
-        if view["category"] == "file_rename":
-            out.add((view["os"], "file_event", None))
+        # Sysmon's own service name too: Splunk's rules for its categories ask for it.
+        for svc in (None, "sysmon") if view["os"] == "windows" else (None,):
+            out.add((view["os"], view["category"], svc))
+            if view["category"].startswith("registry_"):
+                out.add((view["os"], "registry_event", svc))
+            if view["category"] == "file_rename":
+                out.add((view["os"], "file_event", svc))
+        if view["category"] == "dns_query":
+            out.add((None, "dns", None))
     cmd = ev.get("CommandLine")
     proc = ev.get("Image") or ev.get("FileName") or ev.get("process.name") or ev.get("ProcessName")
     # (An EDR's own non-process event -- a logon, a connection -- is never guessed into one.)
