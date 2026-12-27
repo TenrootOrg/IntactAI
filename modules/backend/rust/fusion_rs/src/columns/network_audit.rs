@@ -1,0 +1,273 @@
+//! services/fusion/network_audit.py: firewall, VPN, proxy, web application firewall and Cloudflare rows,
+//! what happened under one set of names. Facts, never a verdict: levels live in the rules.
+use crate::keys::public_ip;
+use crate::value::{lower, Row, Str, Val};
+use crate::{lazy_re, pyre::I};
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+
+// -- web application firewall
+const ACTION: &[&str] = &["action", "action_s", "properties.action", "securityaction", "securityactions", "jsonpayload.enforcedsecuritypolicy.outcome",
+    "request_status", "req_status", "act", "deviceaction"];
+const RULE: &[&str] = &["ruleid", "ruleid_s", "properties.ruleid", "rulename", "rulename_s", "properties.rulename"];
+const CLIENT: &[&str] = &["clientip", "clientip_s", "properties.clientip", "httprequest.clientip", "httprequest.remoteip", "ip_client", "src", "sourceip"];
+const URI: &[&str] = &["requesturi", "requesturi_s", "properties.requesturi", "clientrequestpath", "clientrequesturi"];
+const SITE: &[&str] = &["clientrequesthttphost", "hostname_s", "properties.hostname", "host_s", "properties.host", "clientrequesthost", "sourceservicename",
+    "http_host", "web_application_name", "vs_name", "destinationhostname", "hostname", "dhost", "dst", "webaclid"];
+/// What names the attack: the rule and its message, never the request (an attacker writes that).
+const WORDS: &[&str] = &["message", "properties.message", "details_msg_s", "properties.details.msg", "details_message_s", "filedetails", "details_file_s",
+    "properties.details.file", "rulegroup", "properties.rulegroup", "description", "attack_type", "sig_names", "main_type", "sub_type", "cefname", "msg",
+    "filetype", "activity", "terminatingruleid", "terminatingrulematchdetails", "jsonpayload.enforcedsecuritypolicy.preconfiguredexprids",
+    "jsonpayload.previewsecuritypolicy.preconfiguredexprids", "nonterminatingmatchingrules", "rulegrouplist"];
+lazy_re!(WAF_PRODUCT, r"appfw|netscaler|siemintegration|securesphere|\basm\b|fortiweb|\bwaf\b|web application|appwall|advanced waf", I);
+// The numbers of the OWASP Core Rule Set, which most products write.
+lazy_re!(CRS, r"(?<!\d)9(13|30|31|32|33|34|41|42|43|44|49|80)\d{3}(?!\d)");
+lazy_re!(JAVA, r"log4j|log4shell|jndi|spring4shell|java (injection|attack|deserial)|struts", I);
+lazy_re!(SQL, r"sql[ _-]?i(nj|\b)|sqli|\bsql\b", I);
+lazy_re!(XSS, r"cross[ -]?site[ -]?script|\bxss|_xss", I);
+lazy_re!(COMMAND, r"command[ _]?(inj|exec)|remote (code|command)|\brce\b|_rce|os command|shell", I);
+lazy_re!(REMOTE_FILE, r"remote file incl|\brfi\b|_rfi", I);
+lazy_re!(FILE, r"(path|directory) traversal|local file|file inclu|\blfi\b|_lfi|restricted file", I);
+lazy_re!(PHP, r"php (inj|code)|_php", I);
+lazy_re!(CODE, r"(server[ -]side|code|template|ldap|xpath|xml|xxe)[ -]?(template )?(inj|external)|\bssrf\b|server[ -]side request", I);
+lazy_re!(SCANNER, r"vulnerability scan|security scanner|web scanner|scanner detect", I);
+// (Not a challenge that a person solved.)
+lazy_re!(BLOCKED, r"(?!.*(solved|bypass))(alert_?)?(force_?)?(req_)?(block|den(y|ied)|drop|reset|reject|bad_|prevent|(managed_?|js_?)?challenge|captcha|connection_?close|period_block)");
+lazy_re!(SCORED, r"matched|anomalyscoring");
+lazy_re!(PASSED, r"detect|log|alert|monitor|notblocked|simulat|count");
+lazy_re!(LET, r"(req_)?(pass|cached|allow)");              // let through, and also the word for each ordinary request
+lazy_re!(ACTION_MARKS, r#"[\["\s]"#);
+lazy_re!(HOST_HEADER, r#""name": ?"host", ?"value": ?"([^"]+)""#, I);
+
+fn crs_kind(n: &str) -> &'static str {
+    match n {
+        "13" => "scanner",
+        "30" => "file inclusion",
+        "31" => "remote file inclusion",
+        "32" => "command injection",
+        "33" => "php injection",
+        "34" => "code injection",
+        "41" => "cross-site scripting",
+        "42" => "sql injection",
+        "43" => "session fixation",
+        "44" => "java injection",
+        _ => "anomaly score",
+    }
+}
+
+/// The columns by name, in lower case and without spaces; of two with one name the last counts.
+struct Low<'a>(FxHashMap<Str, &'a Val>);
+
+thread_local! {
+    static NAMES: RefCell<FxHashMap<Str, Str>> = RefCell::default();
+}
+
+fn low_name(k: &Str) -> Str {
+    NAMES.with_borrow_mut(|m| {
+        if let Some(n) = m.get(k) {
+            return n.clone();
+        }
+        if m.len() > 100_000 {
+            m.clear();
+        }
+        let n: Str = lower(k).replace(' ', "").into();
+        m.insert(k.clone(), n.clone());
+        n
+    })
+}
+
+impl<'a> Low<'a> {
+    fn get(&self, k: &str) -> Option<&'a Val> {
+        self.0.get(k).copied()
+    }
+    fn has(&self, k: &str) -> bool {
+        self.0.contains_key(k)
+    }
+    fn truthy(&self, k: &str) -> bool {
+        self.get(k).is_some_and(Val::truthy)
+    }
+    /// `_first`
+    fn first(&self, names: &[&str]) -> String {
+        names.iter().filter_map(|n| self.get(n)).find(|v| !v.blank() && !matches!(v.as_str(), Some("-" | "N/A")))
+            .map_or_else(String::new, |v| v.to_text().into_owned())
+    }
+    /// The values that say something, a space between them
+    fn words(&self, names: impl Iterator<Item = &'static &'static str>) -> String {
+        names.filter_map(|n| self.get(n)).filter(|v| v.truthy()).map(|v| v.to_text().into_owned()).collect::<Vec<_>>().join(" ")
+    }
+}
+
+fn set(out: &mut Row, k: &str, v: &str) {
+    out.set(k, v.into());
+}
+
+/// `waf`: what the web application firewall did with the request, and what it took it for
+fn waf(low: &Low) -> Row {
+    let mut out = Row::new();
+    let action = ACTION_MARKS.sub(&lower(&low.first(ACTION)), |_| String::new());
+    let client = low.first(CLIENT);
+    if action.is_empty() || client.is_empty() {
+        return out;
+    }
+    let ruled = !low.first(RULE).is_empty() && !low.first(URI).is_empty();     // Azure, Cloudflare: "allow" there is a rule of the owner
+    let armor = low.has("jsonpayload.enforcedsecuritypolicy.outcome");
+    if !(ruled || armor || low.truthy("webaclid") || low.truthy("rayname") || low.truthy("rayid") || low.has("main_type")
+        || (low.has("request_status") || low.has("req_status")) && (low.has("attack_type") || low.has("violations"))
+        || WAF_PRODUCT.is_match(&format!("{} {}", low.first(&["product", "deviceproduct"]),
+            low.get("signature_id").filter(|v| v.truthy()).map_or(Default::default(), |v| v.to_text())))) {
+        return out;
+    }
+    let words = low.words(RULE.iter().chain(WORDS));
+    let kind = match CRS.search(&words) {
+        Some(m) => crs_kind(m.get(1).unwrap_or("")),
+        None => [("java injection", &JAVA), ("sql injection", &SQL), ("cross-site scripting", &XSS), ("command injection", &COMMAND),
+            ("remote file inclusion", &REMOTE_FILE), ("file inclusion", &FILE), ("php injection", &PHP), ("code injection", &CODE), ("scanner", &SCANNER)]
+            .iter().find(|(_, rx)| rx.is_match(&words)).map_or("", |(k, _)| *k),
+    };
+    let did = if BLOCKED.is_begin(&action) {
+        "blocked"
+    } else if SCORED.is_begin(&action) {
+        "scored"
+    } else if !kind.is_empty() && (PASSED.is_begin(&action) || !ruled && LET.is_begin(&action) || armor && action == "accept") {
+        "passed"                                           // Cloud Armor: only its preview rule names an attack here
+    } else {
+        return out;
+    };
+    set(&mut out, "intact.waf", did);
+    if !kind.is_empty() {
+        set(&mut out, "intact.attack", kind);
+    }
+    set(&mut out, "intact.source", &client);
+    let headers = low.get("httprequest.headers").filter(|v| v.truthy()).map_or(Default::default(), |v| v.to_text());
+    let site = HOST_HEADER.search(&headers).and_then(|m| m.get(1).map(String::from)).unwrap_or_else(|| low.first(SITE));
+    set(&mut out, "intact.site", &site);
+    out
+}
+
+// -- web requests at the edge of a cloud
+/// `web_row`: a request that Cloudflare or a Google Cloud load balancer logged, under the names of a web
+/// server log beside its own; an account audit event of Cloudflare gets its time and person.
+pub fn web_row(r: &mut Row) {
+    let at = |k: &str| r.get(k).filter(|v| v.truthy()).cloned();
+    let text = |v: Option<Val>| v.map_or_else(String::new, |v| v.to_text().into_owned());
+    let p = if r.has("dimensions.clientRequestPath") { "dimensions." } else { "" };     // GraphQL's grouped rows
+    let own = |k: &str| at(&format!("{p}{k}"));
+    let mut new: Vec<(&str, Option<Val>)> = Vec::new();
+    if let Some(path) = own("clientRequestPath").or_else(|| at("ClientRequestPath")).or_else(|| at("ClientRequestURI")) {
+        let host = text(own("clientRequestHTTPHost").or_else(|| at("ClientRequestHost")));
+        let query = text(own("clientRequestQuery").or_else(|| at("ClientRequestQuery")));
+        let path = path.to_text();
+        let (path, more) = path.split_once('?').unwrap_or((&path, ""));
+        let query = if query.is_empty() { more } else { &query }.trim_start_matches('?');
+        let url = if query.is_empty() { format!("{host}{path}") } else { format!("{host}{path}?{query}") };
+        new.extend([("url", Some(url.into())), ("cs-uri-stem", Some(path.into())), ("cs-uri-query", Some(query.into())),
+            ("cs-method", own("clientRequestHTTPMethodName").or_else(|| at("ClientRequestMethod"))),
+            ("sc-status", own("edgeResponseStatus").or_else(|| at("EdgeResponseStatus"))),
+            ("c-useragent", own("userAgent").or_else(|| at("ClientRequestUserAgent")))]);
+    } else if let (Some(url), Some(_)) = (at("httpRequest.requestUrl"), at("httpRequest.remoteIp")) {
+        let url = url.to_text();
+        let url = url.split_once("://").map_or(&*url, |(_, u)| u);     // no scheme: a server's log, not a proxy's
+        let (path, query) = url.find('/').map_or(("/", ""), |i| url[i..].split_once('?').unwrap_or((&url[i..], "")));
+        new.extend([("url", Some(url.into())), ("cs-uri-stem", Some(path.into())), ("cs-uri-query", Some(query.into())),
+            ("cs-method", at("httpRequest.requestMethod")), ("sc-status", at("httpRequest.status")), ("c-useragent", at("httpRequest.userAgent"))]);
+    } else if at("action.type").is_some() && ACTOR.iter().any(|k| at(k).is_some()) {
+        new.extend([("timestamp", at("action.time").or_else(|| at("when"))), ("username", at("actor.email"))]);
+    } else {
+        return;
+    }
+    for (k, v) in new {
+        if let Some(v) = v.filter(|v| !v.blank()) {
+            r.set_default(k, v);
+        }
+    }
+}
+
+const ACTOR: [&str; 4] = ["actor.email", "actor.ip", "actor.ip_address", "actor.token_id"];
+const AUDIT: &[&str] = &["action.type", "action.description", "resource.type", "resource.product", "raw.method", "raw.uri", "actiontype", "actiondescription",
+    "resourcetype", "resourceproduct", "metadata.type", "metadata.name"];
+
+/// Cloudflare's account audit log: v1 (rec_add), v2 (create + the API path), Logpush of both
+fn account_event(low: &Low) -> Row {
+    let mut out = Row::new();
+    if !(low.truthy("action.type") && ACTOR.iter().any(|k| low.truthy(k))
+        || low.truthy("actiontype") && low.truthy("actortype") && (low.truthy("actoremail") || low.truthy("actorid"))) {
+        return out;
+    }
+    let ok = !matches!(lower(&low.first(&["action.result", "actionresult"])).as_str(), "false" | "failure" | "fail" | "error");
+    let who = low.first(&["actor.ip_address", "actor.ip", "actoripaddress", "actorip"]);
+    for (k, v) in [("intact.device", "true"), ("intact.edge", "account"), ("intact.ok", if ok { "true" } else { "false" })] {
+        set(&mut out, k, v);
+    }
+    place(&mut out, Some(&who));
+    set(&mut out, "intact.source", &who);
+    set(&mut out, "intact.says", &lower(&low.words(AUDIT.iter())));
+    out
+}
+
+// -- devices
+/// Any of these sets of columns is of one product only.
+const MARKS: &[&[&str]] = &[&["devid", "logid"], &["devname", "logid"], &["sn", "fw", "m"], &["log_component", "log_subtype"], &["loguid", "origin"],
+    &["vendor", "product", "version"], &["devicevendor", "deviceproduct"], &["umbrella_action"], &["auditlogtype"], &["event.auditlogtype"], &["audit_log_event"]];
+lazy_re!(DEVICE_LINE, concat!(r"%(?:ASA|FTD)-\d-\d{6}|%[A-Z][A-Z0-9_]+-\d-[A-Z0-9_]+: |PulseSecure: | \d+-PPE-\d+ : |\bCMD_EXECUTED \d",
+    r"|\bUI_[A-Z_]+\b| events (?:client_vpn|anyconnect_vpn)_connect "));
+const TEXT: [&str; 6] = ["_raw", "syslogmessage", "event.original", "message", "msg", "rawdata"];
+const FROM: &[&str] = &["remip", "remote_ip", "srcip", "src_ip", "src", "client_ip", "clientip", "event.clientip", "public_ip", "admin_ip", "sourceip",
+    "actorip", "actoripaddress", "host_ip", "ui"];
+lazy_re!(FROM_TEXT, concat!(r#"(?:\bfrom:? |\bRemote_ip |\bClient_ip |\bremote_ip |\bfrom host |address="|\bIP[ =]+<?| - \[|\[Source: |remote address:? )"#,
+    r#"(?:[\w-]+[:/])?"?(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])"#));
+const SAYS: &[&str] = &["description", "msg", "message", "additional_info", "details"];
+lazy_re!(ADDRESS, r"\d{1,3}(?:\.\d{1,3}){3}(?![\d.])|[0-9a-fA-F]*:[0-9a-fA-F:.]+");
+
+fn place(out: &mut Row, ip: Option<&str>) {
+    if let Some(p) = ip.filter(|i| !i.is_empty()).and_then(public_ip) {
+        set(out, "intact.from", if p { "internet" } else { "inside" });
+    }
+}
+
+/// `device_line`: the facts of a line of text, when a network product wrote it
+pub fn device_line(text: &str, out: &mut Row) -> bool {
+    if !DEVICE_LINE.is_match(text) {
+        return false;
+    }
+    set(out, "intact.device", "true");
+    set(out, "intact.says", text);
+    place(out, FROM_TEXT.search(text).and_then(|m| m.get(1)));
+    true
+}
+
+/// `facts`: the intact.* fields of a structured row, empty for a row of no network product. `_text` is
+/// the device's own line when the row is a search result around it.
+pub fn facts<'a>(cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Row {
+    let low = Low(cells.map(|(k, v)| (low_name(k), v)).collect());
+    let got = account_event(&low);
+    if !got.is_empty() {
+        return got;
+    }
+    let mut out = waf(&low);
+    let panos = if low.truthy("serial") || low.truthy("serial#") { low.get("type").map_or_else(String::new, |v| v.to_text().to_uppercase()) } else { String::new() };
+    let known = matches!(panos.as_str(), "SYSTEM" | "CONFIG" | "GLOBALPROTECT");
+    if known || MARKS.iter().any(|m| m.iter().all(|k| low.get(k).is_some_and(|v| !v.blank()))) {
+        let from = low.first(if panos == "CONFIG" { &["host"] } else { FROM });
+        let says = low.first(SAYS);
+        set(&mut out, "intact.device", "true");
+        if !says.is_empty() {
+            set(&mut out, "intact.says", &says);
+        }
+        let ip = ADDRESS.search(&from).and_then(|m| m.get(0).map(String::from))
+            .or_else(|| FROM_TEXT.search(&says).and_then(|m| m.get(1).map(String::from)));
+        place(&mut out, ip.as_deref());
+        return out;
+    }
+    if !low.has("text") {
+        for k in TEXT {
+            if let Some(Val::Str(t)) = low.get(k) {
+                if device_line(t, &mut out) {
+                    out.set("_text", Val::Str(t.clone()));
+                    out.set("text", Val::Str(t.clone()));
+                    break;
+                }
+            }
+        }
+    }
+    out
+}

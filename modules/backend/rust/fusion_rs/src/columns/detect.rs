@@ -242,7 +242,10 @@ impl Table {
 }
 
 lazy_re!(GCP_AUDIT, r"(?:^|\.)protoPayload\.methodName$");
-lazy_re!(GCP_BODY, r"(?:^|\.)(?:protoPayload\.(?:request|response|serviceData|resourceLocation|serviceName)|operation|resource\.labels\.(?:location|zone|region))(?:\.|$)");
+lazy_re!(GCP_BODY, r"(?:^|\.)(?:protoPayload\.(?:request|response|serviceData|resourceLocation|serviceName)|operation)(?:\.|$)");
+// An ID of 32 hex digits (Cloudflare's ruleId) is no hash of a file, a type ("dns.record") no web site.
+lazy_re!(NO_HASH, r"(?:Id|ID|_id|\.id|^id)s?$");
+lazy_re!(NO_DOMAIN, r"[Tt]ype$");
 lazy_re!(TRANSLATED, "nat|egress|xlat|translated", I);
 lazy_re!(SAYS_SEVERITY, "sev|prio|risk|score|critic|threat|alert", I);
 lazy_re!(NO_SEVERITY, "integrity|trust|imperson|elevat|token", I);
@@ -289,10 +292,11 @@ pub fn detect_columns(rows: &[Row], sample: usize) -> Result<Mapping, Raised> {
     const MESSAGE: usize = field("message");
     const SEVERITY: usize = field("severity");
     const HOST: usize = field("host");
-    // The bodies of a Google Cloud API call, its products and its region are no fields of the event.
+    // The bodies of a Google Cloud API call and its products are no fields of the event, nor is the region of any row.
     if cols.iter().any(|c| GCP_AUDIT.is_match(&c.name)) {
         used.extend((0..cols.len()).filter(|i| GCP_BODY.is_match(&cols[*i].name)));
     }
+    used.extend((0..cols.len()).filter(|i| ["location", "zone", "region"].iter().any(|l| cols[*i].name.strip_suffix(l).is_some_and(|n| n.ends_with("resource.labels.")))));
     // A "date" AND a "time" column: the moment is the two together, joined in normalize().
     let named = |n: &str| cols.iter().position(|c| c.norm == n);
     if let (Some(d), Some(t)) = (named("date"), named("time")) {
@@ -323,7 +327,9 @@ pub fn detect_columns(rows: &[Row], sample: usize) -> Result<Mapping, Raised> {
     }
     let kinds: Vec<Option<usize>> = cols.par_iter().enumerate().with_min_len(4).map(|(i, c)| {
         // A translated / egress address is neither end of the connection.
-        if used.contains(&i) || &*c.name == "_line" || c.vals.is_empty() || TRANSLATED.is_match(&c.name) { None } else { c.main_shape() }
+        if used.contains(&i) || &*c.name == "_line" || c.vals.is_empty() || TRANSLATED.is_match(&c.name) { None } else {
+            c.main_shape().filter(|k| !(KINDS[*k] == Shape::Hash && NO_HASH.is_match(&c.name) || KINDS[*k] == Shape::Domain && NO_DOMAIN.is_match(&c.name)))
+        }
     }).collect();
     let mut by_shape: [Vec<usize>; KINDS.len()] = Default::default();
     for (i, k) in kinds.iter().enumerate() {

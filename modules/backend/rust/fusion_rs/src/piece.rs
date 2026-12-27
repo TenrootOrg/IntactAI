@@ -138,6 +138,7 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
     if rows.first().is_some_and(|r| r.has("EventLog")) {
         parse::event_table(&mut rows);
     }
+    rows.par_iter_mut().with_min_len(256).for_each(columns::network_audit::web_row);
     let mut mapping = if rows.is_empty() { Mapping::default() } else { columns::detect_columns(&rows, 300)? };
     if !rows.is_empty() {
         if let Some(before) = known.mapping.as_ref().filter(|m| !m.cols.is_empty() || !m.alt.is_empty()) {

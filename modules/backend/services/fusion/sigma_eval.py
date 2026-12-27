@@ -42,8 +42,10 @@ AWS_BUNDLED = os.path.join(_APP, "config", "sigma-aws")
 AZURE_BUNDLED = os.path.join(_APP, "config", "sigma-azure")
 # Google Cloud, Kubernetes, Google Workspace: from services/fusion/gcp_audit.py's facts.
 GCP_BUNDLED = os.path.join(_APP, "config", "sigma-gcp")
+# Firewalls, VPN gateways, proxies, web application firewalls: from services/fusion/network_audit.py's facts.
+NETWORK_BUNDLED = os.path.join(_APP, "config", "sigma-network")
 RULE_DIRS = (os.path.join(SIGMAHQ, "rules"), os.path.join(SIGMAHQ, "rules-emerging-threats"), BUNDLED, AWS_BUNDLED,
-             AZURE_BUNDLED, GCP_BUNDLED)
+             AZURE_BUNDLED, GCP_BUNDLED, NETWORK_BUNDLED)
 DEMOTE = os.path.join(os.path.dirname(BUNDLED), "sigma_demote.yaml")   # SigmaHQ rules noisy on benign data
 LEVELS = {"informational": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 MIN_LEVEL = "medium"                 # below it a rule is context, never a detection
@@ -800,7 +802,7 @@ ALIASES = {
     "cs-method": ["method", "http_method", "http.request.method", "clientrequestmethod", "request_method"],
     "sc-status": ["status", "http.response.status_code", "edgeresponsestatus", "status_code"],
     "cs-referrer": ["referer", "referrer", "cs(referer)", "http.request.referrer"],
-    "c-ip": ["clientip", "src_ip", "source.ip", "srcip"],
+    "c-ip": ["clientip", "src_ip", "source.ip", "srcip", "httprequest.remoteip"],
     "query": ["dns.question.name", "queryname", "qname", "domain"],
     "dst_ip": ["dstip", "destination.ip", "dest_ip", "id.resp_h", "dst"],
     "src_ip": ["srcip", "source.ip", "id.orig_h", "src"],
@@ -1079,6 +1081,8 @@ def profiles(row) -> set:
     """{(product, category, service)} this row is evidence for. Unknown parts are
     None; a rule matches when every part it names is in one of the tuples."""
     ev = row if isinstance(row, Event) else Event(row)
+    if ev.row.get("intact.edge") == "account":             # Cloudflare's audit log has the method and path of an
+        return {("network_device", None, None)}            # API call: read as a request of a web client
     out = set()
     chan = str(ev.get("Channel") or ev.get("LogName") or ev.get("log_name") or "").lower()
     eid = ev.get("EventID") or ev.get("EventCode") or (ev.get("Id") if _has(ev, "LogName", "ProviderName") else None)
@@ -1240,7 +1244,8 @@ def profiles(row) -> set:
             or (_has(ev, "url", "c-uri") and _has(ev, "urlcategory", "url_category", "urlclass", "urlsupercategory")):
         # (A URL with its category: only a secure web gateway / URL filter writes one --
         # Zscaler NSS logs "host" without a path and the server as "serverip".)
-        out.add((None, "proxy", None))
+        if not _has(ev, "httprequest.remoteip"):            # Google's load balancer: a server's log
+            out.add((None, "proxy", None))
     # HTTP seen on the wire (Suricata http / fileinfo, Zeek http.log): both ends of
     # the request are in it, so the proxy AND web server rules are about it.
     if _has(ev, "http.url", "uri") and _has(ev, "http.http_user_agent", "http.hostname", "user_agent", "host") \
@@ -1254,8 +1259,8 @@ def profiles(row) -> set:
         out.add((None, "dns", None))
     if _has(ev, "src_ip", "srcip", "source.ip", "src", "sourceaddress", "source address", "srcaddr") \
             and _has(ev, "dst_ip", "dstip", "destination.ip", "dst", "destinationaddress", "destination address",
-                     "dstaddr") \
-            and _has(ev, "dst_port", "dstport", "destination.port", "dpt", "action", "destination port", "dstport"):
+                     "dstaddr", "dest_ip") \
+            and _has(ev, "dst_port", "dstport", "destination.port", "dpt", "dest_port", "action", "destination port", "dstport"):
         out.add((None, "firewall", None))
     if _has(ev, "_text") and not out:
         # A free-text line: the keyword rules of the syslog services it may come from.
@@ -1317,6 +1322,8 @@ def profiles(row) -> set:
         out.add(("cisco", None, "aaa"))
     if _has(ev, "_text") and _has(ev, "message_id") and re.search(r"%(ASA|FTD)-\d-", str(ev.get("_text"))):
         out.add(("cisco", None, "asa"))                     # ASA / FTD syslog (fields from sigma_event)
+    if ev.row.get("intact.device") or ev.row.get("intact.waf"):
+        out.add(("network_device", None, None))             # config/sigma-network, facts from network_audit.py
     return out
 
 
@@ -1373,10 +1380,14 @@ def evaluate(row, rules=None, _cache=None) -> list:
     ev = row if isinstance(row, Event) else Event(row)
     index = _index_for(enumerate(rules), ev, _cache if _cache is not None else {})
     hits = _matching(index.candidates(ev), ev) if index else []
-    if ev.row.get("intact.routine") == "true":
+    waf = bool(ev.row.get("intact.waf"))
+    if waf or ev.row.get("intact.routine") == "true":
         # The platform's own controllers write most of a cluster's log: what is medium when a person
         # does it is context when they do. High stays: an attacker can use their accounts too.
-        hits = [(i, {**r, "level": "low", "burst": False} if LEVELS.get(r["level"], 0) <= 2 else r) for i, r in hits]
+        # One request that a web application firewall judged is context at any level: the count rules
+        # of config/sigma-network say when it matters (let through, one source with many attacks).
+        hits = [(i, {**r, "level": "low", "burst": False} if waf or LEVELS.get(r["level"], 0) <= 2 else r)
+                for i, r in hits]
     return [r for _, r in sorted(hits, key=lambda x: -LEVELS.get(x[1]["level"], 0))]
 
 

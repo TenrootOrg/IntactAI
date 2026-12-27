@@ -1,0 +1,146 @@
+# Rules for firewalls, VPN gateways, web gateways and web application firewalls beside the installed SigmaHQ
+# and Splunk ones (2026-12-27). Generic: no organisation, tool or actor name; a product name only where its
+# log format needs it.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see
+#     `references`: Microsoft Sentinel (MIT), Panther (Apache-2.0), Splunk (Apache-2.0). Its condition is
+#     written on the product's own export and on the intact.* fields of services/fusion/network_audit.py.
+#   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27).
+# Levels: one administrator action that is also ordinary work is medium; high is for an act that opens
+# the device or the network to everybody, switches off protection, or is a clear attack.
+#
+# One request that a web application firewall judged is never an alert by itself (sigma_eval.evaluate): the
+# internet sends attacks all day. These rules count: an attack that was let through, one source that tries
+# many kinds of attack, a source that was blocked and then got an attack through.
+---
+title: Web Attack Seen by a Web Application Firewall (counted event)
+id: 121786ca-6d2d-5ee8-9c0c-0181a655aacd
+name: network_waf_attack
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.waf|exists: true
+    intact.attack|re: ^(?!anomaly).
+  condition: selection
+level: low
+---
+title: Web Attack Let Through by a Web Application Firewall (counted event)
+id: e7b5a2f5-7b51-55de-b6d8-e34343c4536f
+name: network_waf_passed
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.waf: passed
+    intact.attack|re: .
+  condition: selection
+level: low
+---
+title: Web Attack Judged by a Web Application Firewall (counted event)
+id: edb7f258-1b77-55d4-9b2f-c208e6bbbaf9
+name: network_waf_judged
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  product: network_device
+detection:
+  selection:
+    intact.waf:
+    - blocked
+    - passed
+    intact.attack|re: .
+  condition: selection
+level: low
+---
+title: One Source Tried Many Kinds of Web Attack
+id: 94cc57fe-4f3b-5c85-a8f2-4756ce67dead
+status: experimental
+description: 'One address sent four or more kinds of web attack to the web application firewall within an hour:
+  somebody tests the site, not one broken client.'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20Web%20Application%20Firewall%20(WAF)/Analytic%20Rules/MaliciousWAFSessions.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20Web%20Application%20Firewall%20(WAF)/Analytic%20Rules/App-GW-WAF-Scanner-detection.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.reconnaissance
+- attack.t1190
+- attack.t1595.002
+correlation:
+  type: value_count
+  rules:
+  - network_waf_attack
+  group-by:
+  - intact.source
+  timespan: 1h
+  condition:
+    gte: 4
+    field: intact.attack
+falsepositives:
+- A vulnerability scan that the owner of the site ordered
+level: medium
+---
+title: Web Attacks Let Through by the Web Application Firewall
+id: 19995740-e187-5aee-b7bd-cfa8284e0e52
+status: experimental
+description: The firewall recognised an attack on this site and did not block it (detection or logging mode). Look
+  at what the server answered.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20Web%20Application%20Firewall%20(WAF)/Analytic%20Rules/App-GW-WAF-SQLiDetection.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Azure%20Web%20Application%20Firewall%20(WAF)/Analytic%20Rules/App-GW-WAF-Code-Injection.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Cloudflare/Analytic%20Rules/CloudflareWafThreatAllowed.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/ImpervaCloudWAF/Analytic%20Rules/ImpervaAttackNotBlocked.yaml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/aws_waf_rules/aws_waf_managed_sql_database.yml
+author: Microsoft Sentinel, Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+correlation:
+  type: event_count
+  rules:
+  - network_waf_passed
+  group-by:
+  - intact.site
+  - intact.attack
+  timespan: 1h
+  condition:
+    gte: 1
+falsepositives:
+- A firewall in detection mode that marks ordinary requests of the application
+level: medium
+---
+title: Web Attack Let Through after Blocked Ones
+id: 6e4f7d22-8db5-5861-9613-eaf55b4d5454
+status: experimental
+description: The firewall blocked attacks of this address on this site and then let one through.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+correlation:
+  type: value_count
+  rules:
+  - network_waf_judged
+  group-by:
+  - intact.source
+  - intact.site
+  timespan: 1h
+  condition:
+    gte: 2
+    field: intact.waf
+falsepositives:
+- A rule in logging mode beside rules that block
+level: medium

@@ -6,6 +6,7 @@ pub mod detect;
 pub mod event;
 pub mod gcp_audit;
 pub mod names;
+pub mod network_audit;
 pub mod normalize;
 #[cfg(feature = "module")]
 mod pyapi;

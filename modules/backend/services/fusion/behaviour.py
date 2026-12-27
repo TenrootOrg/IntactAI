@@ -69,12 +69,21 @@ _AUTH = re.compile(r"\b(log ?(in|on)|sign.?in|auth|authenticat\w*|password|sessi
 # is also "git push".
 _MFA_AUTH = re.compile(r"\b(mfa|2fa|multi.?factor|factor|push verification|verify push|verification push|"
                        r"otp|authenticator|duo push)\b", re.I)
-_TEXT_AUTH = re.compile(r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9._@\\$-]{1,64})\s+from\s+"
+# "for jdoe/Active Directory from 1.2.3.4": an SSL VPN gateway names the realm after the user.
+_TEXT_AUTH = re.compile(r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9._@\\$-]{1,64})(?:/[\w -]{1,64})?\s+from\s+"
                         r"((?:\d{1,3}\.){3}\d{1,3})", re.I)
 # Cisco ASA 113005 / 113004: "AAA user authentication Rejected : ... : user = jdoe : user IP = 1.2.3.4"
 _TEXT_AAA = re.compile(r"user\s*=\s*([A-Za-z0-9._@\\$-]{1,64})\s*:\s*user IP\s*=\s*((?:\d{1,3}\.){3}\d{1,3})", re.I)
+# VPN gateways: "User jdoe - Client_ip 1.2.3.4", "User <jdoe> IP <1.2.3.4>",
+# "for user 'jdoe'. Reason: ... From: 1.2.3.4", "[user: admin] [Source: 1.2.3.4]"
+_TEXT_VPN = re.compile(r"\buser:?\s+[<'\[]?(?!agent\b|authentication\b|name\b|login\b|is\b)([A-Za-z0-9._@\\$-]{1,64})[>'\]]?.{0,200}?"
+                       r"(?:\bclient_ip|\bIP|\bfrom:|\[Source:)\s+<?((?:\d{1,3}\.){3}\d{1,3})", re.I)
+# Cisco ASA 605004 / 605005: 'Login denied from 1.2.3.4/50123 to outside:5.6.7.8/https for user "admin"'
+_TEXT_ADMIN = re.compile(r'''\bfrom\s+((?:\d{1,3}\.){3}\d{1,3})(?:/\d+)? to \S+ for user "([^"]{1,64})"''', re.I)
 # PAM: "authentication failure; logname= uid=0 ... rhost=1.2.3.4  user=root"
 _TEXT_PAM = re.compile(r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._@\\$-]{1,64}))?", re.I)
+# Where a row keeps the line of the device: free text, PAN-OS, a search result of Splunk, Sentinel, Elastic
+_LINE_KEYS = ("text", "_line", "_raw", "SyslogMessage", "event.original", "description")
 _IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
 _OUTCOME_KEYS = ("outcome", "result", "status", "resulttype", "errorcode", "action", "disposition",
                  "reason", "eventid", "eventtype", "type", "message", "displaymessage")
@@ -170,11 +179,13 @@ def auth_event(r, is_auth=False):
         return None                                      # CloudTrail: a refused API call is no failed sign-in
     user, src = n.get("user") or (n.get("users") or [None])[0], n.get("src_ip")
     phrase = False                     # user + source read from a sign-in phrase in free text
-    if (not user or not src) and isinstance(raw, dict) and (raw.get("text") or raw.get("_line")):
-        line = str(raw.get("text") or raw.get("_line"))
-        m = _TEXT_AUTH.search(line) or _TEXT_AAA.search(line)
-        if m:
-            user, src, phrase = user or m.group(1), src or m.group(2), True
+    line = next((str(raw[k]) for k in _LINE_KEYS if raw.get(k)), "") if isinstance(raw, dict) else ""
+    if (not user or not src) and line:
+        m = _TEXT_AUTH.search(line) or _TEXT_AAA.search(line) or _TEXT_VPN.search(line)
+        a = None if m else _TEXT_ADMIN.search(line)
+        if m or a:
+            # The address of the phrase, not the first one of the line: that is the gateway's own.
+            user, src, phrase = user or (m.group(1) if m else a.group(2)), m.group(2) if m else a.group(1), True
         else:
             m = _TEXT_PAM.search(line)
             if m:
@@ -187,7 +198,7 @@ def auth_event(r, is_auth=False):
     outcome = _entra_outcome(raw)
     if outcome == "step":
         return None
-    text = _outcome_text(n, raw)
+    text = _outcome_text(n, raw) + (" " + line if phrase else "")
     if outcome is None:
         if _FAIL.search(text):
             outcome = "fail"
@@ -572,13 +583,19 @@ _LOGIN_PATH = re.compile(r"(log[_-]?in|log[_-]?on|sign[_-]?in|wp-login\.php|xmlr
                          r"/token\b|j_security_check|owa/auth|/api/v\d+/login|/user/login|/account/login)", re.I)
 
 
+def _sampled(raw) -> int:
+    """How many requests a row stands for: Cloudflare's analytics keep one of `sampleInterval`."""
+    v = str((raw or {}).get("sampleInterval") or 1)
+    return max(1, int(v)) if v.isdigit() and len(v) < 7 else 1
+
+
 def _web(rows):
     for i, r in enumerate(rows):
         n = r.get("n") or {}
         t = _t(n.get("ts"))
         if t is not None and n.get("src_ip") and n.get("url") and n.get("http_status"):
             yield t, n.get("src_ip"), str(n["url"]).split("?")[0], str(n.get("http_method") or "").upper(), \
-                str(n["http_status"]), n.get("ts"), i
+                str(n["http_status"]), n.get("ts"), i, _sampled(r.get("raw"))
 
 
 def web_scan(rows, p):
@@ -589,7 +606,9 @@ def web_scan(rows, p):
         if w[4].startswith("4"):
             groups.setdefault(w[1], []).append(w)
     for src, items in groups.items():
-        best = _densest(items, p["window_s"], lambda i: i[2], p["paths"])
+        # One row of ten kept: the scanner asked for about ten times the paths that are left.
+        best = _densest(items, p["window_s"], lambda i: i[2], max(10, p["paths"] // min(i[7] for i in items)) if p["paths"] > 10
+                        else p["paths"])
         if best:
             out.append(_row("web-scan", "Web scanning", p["severity"], [(i[5], i[6]) for i in best[1]],
                             {"src_ip": src}, f"{src} asked for {best[0]} different paths that returned 4xx"))
@@ -604,11 +623,12 @@ def web_login_brute_force(rows, p):
             groups.setdefault(w[1], []).append((w[0], w))
     for src, items in groups.items():
         for win in _windows(items, p["window_s"]):
-            if len(win) >= p["posts"]:
+            posts = sum(w[1][7] for w in win)
+            if posts >= p["posts"]:
                 paths = sorted({w[1][2] for w in win})
                 out.append(_row("web-login-brute-force", "Web login brute force", p["severity"],
                                 [(w[1][5], w[1][6]) for w in win], {"src_ip": src, "url": paths[0]},
-                                f"{src} posted {len(win)} times to {', '.join(paths[:3])}"))
+                                f"{src} posted {posts} times to {', '.join(paths[:3])}"))
     return out
 
 

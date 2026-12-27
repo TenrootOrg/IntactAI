@@ -145,20 +145,27 @@ impl Engine {
     }
     pub fn hits(&self, ev: &Event, p: Profiles) -> Vec<u32> {
         let mut l = self.matching(ev, p);
-        let routine = is_routine(ev.row);
-        l.sort_by_key(|i| -rank(level_on(&self.rules[*i as usize], routine).0));
+        let to = lowered(ev.row);
+        l.sort_by_key(|i| -rank(level_on(&self.rules[*i as usize], to).0));
         l
     }
 }
 
-/// Is it the platform's own controller (gcp_audit.rs)?
-pub fn is_routine(row: &Row) -> bool {
-    row.get("intact.routine").and_then(Val::as_str) == Some("true")
+/// The highest level that is only context on this row, 0 for none. What is medium when a person does it is
+/// context when the platform's own controllers do (gcp_audit.rs); high stays. One request that a web
+/// application firewall judged is context at any level: the count rules of config/sigma-network say when it matters.
+pub fn lowered(row: &Row) -> i32 {
+    if row.has("intact.waf") {
+        4
+    } else if row.get("intact.routine").and_then(Val::as_str) == Some("true") {
+        2
+    } else {
+        0
+    }
 }
-/// The level of a rule on a row, and does it count toward a burst: `evaluate`. What is medium when a
-/// person does it is context when the platform's own controllers do; high stays.
-pub fn level_on(r: &Rule, routine: bool) -> (&str, bool) {
-    if routine && rank(&r.level) <= 2 { ("low", false) } else { (&r.level, r.burst) }
+/// The level of a rule on a row, and does it count toward a burst: `evaluate`. `to`: from `lowered`
+pub fn level_on(r: &Rule, to: i32) -> (&str, bool) {
+    if to > 0 && rank(&r.level) <= to { ("low", false) } else { (&r.level, r.burst) }
 }
 
 impl Waiting {

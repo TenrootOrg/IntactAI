@@ -1,0 +1,118 @@
+# Rules for firewalls, VPN gateways, web gateways and web application firewalls beside the installed SigmaHQ
+# and Splunk ones (2026-12-27). Generic: no organisation, tool or actor name; a product name only where its
+# log format needs it.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see
+#     `references`: Microsoft Sentinel (MIT), Panther (Apache-2.0), Splunk (Apache-2.0). Its condition is
+#     written on the product's own export and on the intact.* fields of services/fusion/network_audit.py.
+#   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27).
+# Levels: one administrator action that is also ordinary work is medium; high is for an act that opens
+# the device or the network to everybody, switches off protection, or is a clear attack.
+---
+title: File with Secrets Asked for by a Script and Answered (counted event)
+id: 60f16bde-4824-552a-9182-b818eef00d3a
+name: web_secret_answered
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-uri-stem|re: (?i)/(\.env(\.[\w-]+)?|\.git/(config|HEAD|index|logs/HEAD)|\.svn/(entries|wc\.db)|\.aws/credentials|\.ssh/[\w.]+|\.htpasswd|\.npmrc|\.docker/config\.json|id_rsa|terraform\.tfstate|(actuator|manage)/(env|heapdump|configprops)|wp-config\.php[.~]\w*|(config|configuration|settings|database|db|backup|dump|site|www|web|public_html)\.(php\.(bak|old|save|swp|txt)|sql|sql\.gz|zip|tar\.gz|tgz|rar|7z|bak))(\?|$)
+    sc-status|re: ^2
+    c-useragent|re: (?i)^-?$|curl|wget|python|aiohttp|httpx|go-http-client|libwww|^java/|okhttp|axios|node-fetch|undici|scrapy|httpie|powershell|nuclei|zgrab|masscan|nmap|nikto|sqlmap|gobuster|dirbuster|feroxbuster|ffuf|fuzz
+  judged:
+    intact.waf|exists: true
+  watch:
+    c-useragent|re: (?i)uptime|pingdom|statuscake|site24x7|health|probe|monitor|prometheus|datadog|newrelic|zabbix|nagios
+  inside:
+    c-ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 100.64.0.0/10
+  condition: selection and not judged and not watch and not inside
+level: low
+---
+title: Interface Description or Status Page Asked for by a Script and Answered (counted event)
+id: f9311bfe-db56-5e6e-94dc-131d20a6b12b
+name: web_map_answered
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-uri-stem|re: (?i)/(openapi\.(json|ya?ml)|swagger(\.json|\.ya?ml|-ui(\.html|/)|/)|v[23]/api-docs|api-docs|server-status|server-info|phpmyadmin/?|phpinfo\.php|actuator/?|actuator/(mappings|beans|metrics)|metrics|_profiler|debug/pprof|elmah\.axd|trace\.axd)|\.js\.map(\?|$)
+    sc-status|re: ^2
+    c-useragent|re: (?i)^-?$|curl|wget|python|aiohttp|httpx|go-http-client|libwww|^java/|okhttp|axios|node-fetch|undici|scrapy|httpie|powershell|nuclei|zgrab|masscan|nmap|nikto|sqlmap|gobuster|dirbuster|feroxbuster|ffuf|fuzz
+  judged:
+    intact.waf|exists: true
+  watch:
+    c-useragent|re: (?i)uptime|pingdom|statuscake|site24x7|health|probe|monitor|prometheus|datadog|newrelic|zabbix|nagios
+  inside:
+    c-ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 100.64.0.0/10
+  condition: selection and not judged and not watch and not inside
+level: low
+---
+title: Web Server Gave a File with Secrets to a Script
+id: a6c558dd-ccf8-5b7b-9a70-f0ce6f60d147
+status: experimental
+description: 'A script asked for a file that holds passwords, keys or source code (.env, .git, a backup, a memory
+  dump) and the server answered with success. Compare the size of the answer with the start page: some sites answer
+  every path.'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Cloudflare/Analytic%20Rules/CloudflareUnexpectedRequest.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.reconnaissance
+- attack.t1552.001
+- attack.t1595.003
+correlation:
+  type: event_count
+  rules:
+  - web_secret_answered
+  group-by:
+  - c-ip
+  timespan: 1h
+  condition:
+    gte: 1
+falsepositives:
+- A site that answers each path with its start page
+level: medium
+---
+title: Script Mapped a Web Application
+id: b7058643-99c6-5419-8a16-a4862c79ce46
+status: experimental
+description: One address asked with a script for three or more pages that describe the application or its server
+  (API description, status page, source map) and got them.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.reconnaissance
+- attack.t1595.002
+- attack.t1595.003
+correlation:
+  type: value_count
+  rules:
+  - web_map_answered
+  group-by:
+  - c-ip
+  timespan: 1h
+  condition:
+    gte: 3
+    field: cs-uri-stem
+falsepositives:
+- A developer or an API client that reads the description of its own interface
+level: medium
