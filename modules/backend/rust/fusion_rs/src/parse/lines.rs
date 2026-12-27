@@ -607,7 +607,7 @@ impl Layout {
             body.ok_or(())?.split(delimiter).collect()
         } else {
             let &[delim] = delimiter.as_bytes() else { return Err(()) };
-            read = match body.map(|b| Csv::excel(delim).record(&[b], fields)) {
+            read = match body.map(|b| Csv::excel(delim).record(&[b], false, fields)) {
                 Some(Ok(v)) => v,
                 _ => return Ok(None),
             };
