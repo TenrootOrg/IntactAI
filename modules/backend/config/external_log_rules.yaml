@@ -447,6 +447,14 @@ behaviour:
   cloud-launch-storm: {attempts: 50, window_s: 3600, refused_share: 0.5, severity: medium, regions: 3, severity_with_regions: high}
   web-scan:         {paths: 50, window_s: 600, severity: medium}
   web-login-brute-force: {posts: 20, window_s: 600, severity: medium}
+  web-host-sweep:   {hosts: 100, answered: 3, window_s: 3600, severity: medium, severity_with_answers: high}
+  web-attack-kinds: {kinds: 3, window_s: 3600, severity: medium}
+  web-login-guessed: {failures: 10, window_s: 3600, severity: high}
+  web-bulk-read:    {objects: 200, window_s: 3600, severity: medium}      # from inside or a robot: low
+  web-page-walk:    {pages: 20, window_s: 600, severity: medium, severity_after_guess: high}
+  web-changes-after: {writes: 5, severity: high, severity_after_scan: medium}
+  web-blind-write:  {refused: 20, severity: medium}         # fewer refused: low
+  web-file-taken:   {severity: medium}                      # an address that did nothing else: low
   dns-ptr-sweep:    {lookups: 100, window_s: 600, severity: medium}
   dns-tunnel:       {subdomains: 100, window_s: 3600, long_label: 40, long_queries: 20, severity: medium}
 
@@ -470,8 +478,8 @@ layouts:
     reason: "Apache 2.4 error_log: the client and the message"
     line: '^\[(?P<timestamp>[A-Z][a-z]{2} [A-Z][a-z]{2} \d\d \d\d:\d\d:\d\d(\.\d+)? \d{4})\] \[(?P<module>[^\]]*)\] \[pid [^\]]*\] (\[client (?P<client_ip>[^\]]+?)(:(?P<client_port>\d+))?\] )?(?P<message>.*)$'
   - id: panos-csv
-    reason: "Palo Alto PAN-OS syslog CSV (TRAFFIC / THREAT), documented field order"
-    line: '^(?:.*?\s)?(?P<csv>1,\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2},[^,]*,(?:TRAFFIC|THREAT|URL|WILDFIRE|DECRYPTION),.*)$'
+    reason: "Palo Alto PAN-OS syslog CSV, documented field order. SYSTEM calls a failed login medium and a cable high, so its level is no severity here"
+    line: '^(?:.*?\s)?(?P<csv>1,\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2},[^,]*,(?:TRAFFIC|THREAT|URL|WILDFIRE|DECRYPTION|SYSTEM|CONFIG|GLOBALPROTECT),.*)$'
     delimiter: ","
     key_column: 3
     default: TRAFFIC
@@ -489,6 +497,15 @@ layouts:
                file_digest, cloud, url_index, user_agent, file_type, x_forwarded_for, referer, sender, subject,
                recipient, report_id, dg_1, dg_2, dg_3, dg_4, vsys_name, device_name, future_use_6, src_vm_uuid,
                dst_vm_uuid, http_method]
+      SYSTEM: [future_use_1, receive_time, serial, type, subtype, future_use_2, generated_time, vsys, event_id, object,
+               future_use_3, future_use_4, module, panos_level, description, sequence, action_flags]
+      CONFIG: [future_use_1, receive_time, serial, type, subtype, future_use_2, generated_time, host, vsys, command,
+               admin, client, result, path, before_change, after_change, sequence, action_flags]
+      GLOBALPROTECT: [future_use_1, receive_time, serial, type, subtype, future_use_2, generated_time, vsys, event_id,
+                      stage, auth_method, tunnel_type, src_user, src_region, machine_name, public_ip, public_ipv6,
+                      private_ip, private_ipv6, host_id, machine_serial, client_version, client_os, client_os_version,
+                      repeat_count, reason, error, description, status, location, login_duration, connect_method,
+                      error_code, portal, sequence, action_flags]
   - id: squid-native
     reason: "Squid access.log, native format (no header). Unnamed, no web rule could read its URL or method"
     line: '^\d{9,10}(\.\d{3})?\s+\d+ \S+ [A-Z_]+/\d{3} -?\d+ [A-Z_]+ \S+ \S+ [A-Z_]+/\S+ \S+\s*$'
@@ -514,6 +531,21 @@ layouts:
     columns:
       default: [timestamp, identity, identity_type, generator_id, signature_id, signature_msg, signature_list_id,
                 severity, classification, cve, protocol, session_id, src_ip, src_port, dst_ip, dst_port, action]
+  - id: umbrella-proxy-csv
+    reason: "Cisco Umbrella web proxy log export (no header), documented field order. Unnamed, no web rule could read its URL"
+    line: '^"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}","[^"]*","[\da-fA-F.:]*","[\da-fA-F.:]*","[\da-fA-F.:]*","[^"]*","(ALLOWED|BLOCKED|PROXIED)[^"]*","[^"]*://'
+    delimiter: ","
+    columns:
+      default: [timestamp, identity, src_ip, egress_ip, dst_ip, content_type, umbrella_action, url, referer, user_agent,
+                status, bytes_sent, bytes_received, response_body_size, sha256, categories, av_detections, puas,
+                amp_disposition, amp_malware_name, amp_score, identity_type, blocked_categories, identities,
+                identity_types, method]
+  - id: umbrella-audit-csv
+    reason: "Cisco Umbrella administrator audit log export (no header), documented field order"
+    line: '^"?\d+"?,"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}","[^"]*@[^"]*","[^"]*","[^"]*","(create|update|delete|[a-z ]+)","[\da-fA-F.:]*",'
+    delimiter: ","
+    columns:
+      default: [audit_id, timestamp, email, user, umbrella_type, umbrella_action, src_ip, before_change, after_change]
   - id: umbrella-dns-csv
     reason: "Cisco Umbrella DNS log export (no header), documented field order"
     line: '^"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}","[^"]*","[^"]*","[\d.]+","[\d.]+","(?:Allowed|Blocked)"'

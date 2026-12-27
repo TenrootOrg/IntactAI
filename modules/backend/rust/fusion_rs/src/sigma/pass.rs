@@ -115,10 +115,11 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
             let p = profiles(&ev);
             let hits = rules.engine.hits(&ev, p);
             // The internet sends attacks all day: one upload of a web application firewall gave 25,000 alerts.
-            if row.has("intact.waf") && rank(&n.text("severity")) >= 2 {
+            let to = lowered(&ev, p);
+            if to == 4 && rank(&n.text("severity")) >= 2 {
                 n.set("severity", "low".into());
             }
-            mark(n, &hits.iter().map(|i| &rules.engine.rules[*i as usize]).collect::<Vec<_>>(), lowered(&row));
+            mark(n, &hits.iter().map(|i| &rules.engine.rules[*i as usize]).collect::<Vec<_>>(), to);
             (hits, Ok(if with_counts { seen(rules, &ev, p) } else { Vec::new() }))
         }).collect();
         for (hits, c) in done {

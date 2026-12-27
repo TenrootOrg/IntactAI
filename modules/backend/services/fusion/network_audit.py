@@ -11,6 +11,8 @@ Rust twin: rust/fusion_rs/src/columns/network_audit.rs.
   intact.says    the device's own message, or its whole line of text
   intact.from    internet | inside           where the administrator or the VPN user came from
 """
+import functools
+import ipaddress
 import re
 
 from .keys import _public_ip
@@ -88,10 +90,76 @@ def waf(low) -> dict:
 
 
 # -- web requests at the edge of a cloud --------------------------------------------------
+# The published ranges of the large content delivery networks (Cloudflare, Fastly, CloudFront, Azure Front
+# Door, Google's front ends): such an address in a server's log stands for thousands of visitors.
+# shortcut: Akamai publishes no list; when a log behind it gives a finding about one of its addresses.
+_CDN = [ipaddress.ip_network(n) for n in """
+173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20
+197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22
+2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+23.235.32.0/20 43.249.72.0/22 103.244.50.0/24 103.245.222.0/23 103.245.224.0/24 104.156.80.0/20 140.248.64.0/18 140.248.128.0/17
+146.75.0.0/17 151.101.0.0/16 157.52.64.0/18 167.82.0.0/17 167.82.128.0/20 167.82.160.0/20 167.82.224.0/20 172.111.64.0/18
+185.31.16.0/22 199.27.72.0/21 199.232.0.0/16 2a04:4e40::/31
+13.32.0.0/15 13.35.0.0/16 13.224.0.0/14 13.249.0.0/16 18.64.0.0/14 52.84.0.0/15 54.182.0.0/16 54.192.0.0/16 54.230.0.0/16
+54.239.128.0/18 65.8.0.0/16 65.9.0.0/17 99.84.0.0/16 99.86.0.0/16 108.138.0.0/15 108.156.0.0/14 143.204.0.0/16 205.251.192.0/19
+147.243.0.0/16 2a01:111:2050::/44 35.191.0.0/16 130.211.0.0/22""".split()]
+
+
+@functools.lru_cache(maxsize=65536)
+def cdn(ip) -> bool:
+    try:
+        a = ipaddress.ip_address(str(ip).strip("[]"))
+    except ValueError:
+        return False
+    return any(a.version == n.version and a in n for n in _CDN)
+
+
+_FORWARDED = {"cfconnectingip", "httpcfconnectingip", "httptrueclientip", "xforwardedfor", "httpxforwardedfor", "xrealip", "httpxrealip",
+              "xoriginalforwardedfor", "xff"}
+_PEER = {"cip", "clientip", "remoteaddr", "remoteip", "remoteaddress", "clientaddress", "srcip", "sourceip"}
+# "GET / HTTP/1.1" 200 12 "referer" "agent" "203.0.113.7, 10.0.0.1"  (the usual log format of nginx behind a proxy)
+_TAIL = re.compile(r'"\s+"([\d.]{7,15}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]+)((?:,[^"]*)?)"')
+
+
+@functools.lru_cache(maxsize=65536)
+def _role(col) -> str:
+    n = re.sub(r"[\W_]", "", str(col).rsplit(".", 1)[-1]).lower()
+    return "for" if n in _FORWARDED else "peer" if n in _PEER else ""
+
+
+def _true_client(r):
+    """The visitor's own address, where the row's client is a CDN or an inner proxy and a header names
+    whom it asked for. The header of a direct visitor is never used: anybody can write one."""
+    peer, given = None, []
+    for k, v in r.items():
+        role = _role(k)
+        if role == "for" and v not in (None, "", "-"):
+            given += v if isinstance(v, list) else str(v).split(",")
+        elif role == "peer" and peer is None and v:
+            peer = str(v)
+    if peer is None or not (cdn(peer) or _public_ip(peer) is False):
+        return None
+    if not given and "c-ip" in r and "_line" in r:
+        m = _TAIL.findall(str(r["_line"]))
+        given = (m[-1][0] + m[-1][1]).split(",") if m else []
+    # From the right: each proxy adds the address it saw, and the left part is what the visitor claimed.
+    return next((ip for ip in (str(g).strip() for g in reversed(given)) if _public_ip(ip) and not cdn(ip)), None)
+
+
+_ASKED = ("request_method", "method", "request", "http_method", "requestMethod", "request_uri", "request.method", "request.uri")
+
+
 def web_row(r):
     """A request that Cloudflare or a Google Cloud load balancer logged, under the names of a web
     server log beside its own: no rule and no count found the path, so 90,000 attack requests gave
-    not one alert. An account audit event of Cloudflare gets its time, person and address."""
+    not one alert. An account audit event of Cloudflare gets its time, person and address. A request
+    behind a CDN or a proxy gets the address of its visitor."""
+    ip = _true_client(r)
+    if ip:
+        r.setdefault("true_client_ip", ip)
+    # "status": 401 in a web server's JSON is the answer's code; the columns took it for the action.
+    if any(k in r for k in _ASKED) and re.fullmatch(r"[1-5]\d\d", str(r.get("status") or "")):
+        r.setdefault("sc-status", r["status"])
     p = "dimensions." if "dimensions.clientRequestPath" in r else ""       # GraphQL's grouped rows
     path = r.get(p + "clientRequestPath") or r.get("ClientRequestPath") or r.get("ClientRequestURI")
     if path:
@@ -108,7 +176,7 @@ def web_row(r):
         path, _, query = url[url.find("/"):].partition("?") if "/" in url else ("/", "", "")
         new = {"url": url, "cs-uri-stem": path, "cs-uri-query": query, "cs-method": r.get("httpRequest.requestMethod"),
                "sc-status": r.get("httpRequest.status"), "c-useragent": r.get("httpRequest.userAgent")}
-    elif r.get("action.type") and any(r.get(k) for k in _ACTOR):
+    elif r.get("action.type") and (r.get("action.time") or r.get("when")) and any(str(k).startswith("actor.") for k in r):
         new = {"timestamp": r.get("action.time") or r.get("when"), "username": r.get("actor.email")}
     else:
         return
@@ -117,14 +185,14 @@ def web_row(r):
             r.setdefault(k, v)
 
 
-_ACTOR = ("actor.email", "actor.ip", "actor.ip_address", "actor.token_id")
 _AUDIT = ("action.type", "action.description", "resource.type", "resource.product", "raw.method", "raw.uri",
           "actiontype", "actiondescription", "resourcetype", "resourceproduct", "metadata.type", "metadata.name")
 
 
 def _account_event(low) -> dict:
     """Cloudflare's account audit log: v1 (rec_add), v2 (create + the API path), Logpush of both."""
-    if not (low.get("action.type") and any(low.get(k) for k in _ACTOR)
+    # (An act of Cloudflare itself has no address and no email of an actor.)
+    if not (low.get("action.type") and (low.get("action.time") or low.get("when")) and any(k.startswith("actor.") for k in low)
             or low.get("actiontype") and low.get("actortype") and (low.get("actoremail") or low.get("actorid"))):
         return {}
     ok = _first(low, ("action.result", "actionresult")).lower() not in ("false", "failure", "fail", "error")
@@ -173,6 +241,8 @@ def facts(row) -> dict:
     if got:
         return got
     out = waf(low)
+    if low.get("true_client_ip"):
+        out["c-ip"] = low["true_client_ip"]                # what the web rules count by
     panos = str(low.get("type")).upper() if low.get("serial") or low.get("serial#") else ""
     if panos in ("SYSTEM", "CONFIG", "GLOBALPROTECT") or any(all(low.get(k) not in (None, "") for k in m) for m in _MARKS):
         m = _ADDRESS.search(_first(low, ("host",) if panos == "CONFIG" else _FROM))

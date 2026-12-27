@@ -19,7 +19,7 @@ import ipaddress
 import re
 import statistics
 
-from . import keys
+from . import keys, web_behaviour
 
 DEFAULTS = {
     "brute-force": {"failures": 10, "window_s": 600, "success_within_s": 1800,
@@ -40,8 +40,7 @@ DEFAULTS = {
     "c2-retry": {"attempts": 200, "window_s": 3600, "failed_share": 0.5, "severity": "medium"},
     "cloud-launch-storm": {"attempts": 50, "window_s": 3600, "refused_share": 0.5, "severity": "medium",
                            "regions": 3, "severity_with_regions": "high"},
-    "web-scan": {"paths": 50, "window_s": 600, "severity": "medium"},
-    "web-login-brute-force": {"posts": 20, "window_s": 600, "severity": "medium"},
+    **web_behaviour.DEFAULTS,
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},
     # Splunk-style risk adding: low "anomaly" signals (whoami, a cron edit, a hidden
     # file) are noise alone; several DIFFERENT ones on one host within the hour are an
@@ -555,7 +554,7 @@ def beaconing(flows, p):
     for f in flows:
         dest = f[4] if f[4] and keys.classify_indicator(f[4]) == "domain" else \
             f[2] if f[2] and keys.classify_indicator(f[2]) == "ip" else None
-        if dest:
+        if dest and not _public(f[1]):                     # a web visitor that is blocked at a regular pace is no beacon
             groups.setdefault((f[1], dest), []).append(f)
     for (src, dest), items in groups.items():
         if len(items) < p["connections"]:
@@ -576,59 +575,6 @@ def beaconing(flows, p):
                          "domain": dest if keys.classify_indicator(dest) == "domain" else None},
                         f"{len(ts)} connections from {src} to {dest} every ~{mean:.0f}s (jitter {jitter:.2f}) "
                         f"over {(ts[-1] - ts[0]) / 60:.0f} min"))
-    return out
-
-
-_LOGIN_PATH = re.compile(r"(log[_-]?in|log[_-]?on|sign[_-]?in|wp-login\.php|xmlrpc\.php|/auth\b|/session|"
-                         r"/token\b|j_security_check|owa/auth|/api/v\d+/login|/user/login|/account/login)", re.I)
-
-
-def _sampled(raw) -> int:
-    """How many requests a row stands for: Cloudflare's analytics keep one of `sampleInterval`."""
-    v = str((raw or {}).get("sampleInterval") or 1)
-    return max(1, int(v)) if v.isdigit() and len(v) < 7 else 1
-
-
-def _web(rows):
-    for i, r in enumerate(rows):
-        n = r.get("n") or {}
-        t = _t(n.get("ts"))
-        if t is not None and n.get("src_ip") and n.get("url") and n.get("http_status"):
-            yield t, n.get("src_ip"), str(n["url"]).split("?")[0], str(n.get("http_method") or "").upper(), \
-                str(n["http_status"]), n.get("ts"), i, _sampled(r.get("raw"))
-
-
-def web_scan(rows, p):
-    """One source asking for many different paths that do not exist (4xx): a
-    scanner walking a wordlist, not a visitor."""
-    out, groups = [], {}
-    for w in _web(rows):
-        if w[4].startswith("4"):
-            groups.setdefault(w[1], []).append(w)
-    for src, items in groups.items():
-        # One row of ten kept: the scanner asked for about ten times the paths that are left.
-        best = _densest(items, p["window_s"], lambda i: i[2], max(10, p["paths"] // min(i[7] for i in items)) if p["paths"] > 10
-                        else p["paths"])
-        if best:
-            out.append(_row("web-scan", "Web scanning", p["severity"], [(i[5], i[6]) for i in best[1]],
-                            {"src_ip": src}, f"{src} asked for {best[0]} different paths that returned 4xx"))
-    return out
-
-
-def web_login_brute_force(rows, p):
-    """One source posting to a login page over and over."""
-    out, groups = [], {}
-    for w in _web(rows):
-        if w[3] == "POST" and _LOGIN_PATH.search(w[2]):
-            groups.setdefault(w[1], []).append((w[0], w))
-    for src, items in groups.items():
-        for win in _windows(items, p["window_s"]):
-            posts = sum(w[1][7] for w in win)
-            if posts >= p["posts"]:
-                paths = sorted({w[1][2] for w in win})
-                out.append(_row("web-login-brute-force", "Web login brute force", p["severity"],
-                                [(w[1][5], w[1][6]) for w in win], {"src_ip": src, "url": paths[0]},
-                                f"{src} posted {posts} times to {', '.join(paths[:3])}"))
     return out
 
 
@@ -977,7 +923,6 @@ def run(rows, params=None, log=None, about="") -> list:
                                                                      for x in found if x["raw"]["behaviour"] ==
                                                                      "outbound-flood"}), flows),
                            ("cloud-launch-storm", cloud_launch_storm, rows),
-                           ("web-scan", web_scan, rows), ("web-login-brute-force", web_login_brute_force, rows),
                            ("dns-ptr-sweep", dns_ptr_sweep, rows),
                            ("suspicious-burst", suspicious_burst, rows),
                            ("ad-acl-change", ad_acl_change, rows),
@@ -994,6 +939,10 @@ def run(rows, params=None, log=None, about="") -> list:
             log(f"behaviour rule {name} failed: {e}", "warning")
             continue
         found += got
+    try:
+        found += web_behaviour.run(rows, ps, off)
+    except Exception as e:                                 # noqa: BLE001
+        log(f"behaviour rules for web logs failed: {e}", "warning")
     log(f"behaviour: {len(auth):,} sign-in row(s), {len(flows):,} connection row(s) checked — "
         f"{len(found)} pattern(s) found" + (": " + "; ".join(f["n"]["rule"] for f in found[:5]) if found else ""),
         "info")

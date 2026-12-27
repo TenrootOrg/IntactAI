@@ -24,7 +24,7 @@ const OTHER_NAMES: &str = "hostname host computername computerdnsname devicename
     accountname targetusername subjectusername user account suser usr duser deviceusername processuser actoralternateid actoremail \
     actorusername actorsusername useremailaddress principalemail threattargetusername originlogin csusername srcusername srcuser \
     initiatedbyusername accountupn initiatingprocessaccountname targetuseruserid userid login loginname principal principalname email \
-    recipientaddress recipient actor authorname sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress \
+    recipientaddress recipient actor authorname trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress \
     srcendpointip srcaddr sourceipaddress clientipaddress requestip principalip idorigh actionlocalip localaddressip4 devicelocalip \
     deviceinternalip senderip fromip useripaddress originip ipaddr accessdeviceip threattargetipv4address localipaddress ip srchost \
     destinationip destip dstip dst dest destinationaddress serverip sip dstendpointip remoteip remoteaddress remoteipaddress \

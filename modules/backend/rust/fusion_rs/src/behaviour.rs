@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::net::IpAddr;
 
+mod web;
+
 /// The rule cannot run on this input (Python raises): the others still do.
 type Res<T> = Result<T, String>;
 static NONE: Val = Val::Null;
@@ -120,6 +122,14 @@ fn defaults() -> Row {
     "cloud-launch-storm": {"attempts": 50, "window_s": 3600, "refused_share": 0.5, "severity": "medium", "regions": 3, "severity_with_regions": "high"},
     "web-scan": {"paths": 50, "window_s": 600, "severity": "medium"},
     "web-login-brute-force": {"posts": 20, "window_s": 600, "severity": "medium"},
+    "web-host-sweep": {"hosts": 100, "answered": 3, "window_s": 3600, "severity": "medium", "severity_with_answers": "high"},
+    "web-attack-kinds": {"kinds": 3, "window_s": 3600, "severity": "medium"},
+    "web-login-guessed": {"failures": 10, "window_s": 3600, "severity": "high"},
+    "web-bulk-read": {"objects": 200, "window_s": 3600, "severity": "medium"},
+    "web-page-walk": {"pages": 20, "window_s": 600, "severity": "medium", "severity_after_guess": "high"},
+    "web-changes-after": {"writes": 5, "severity": "high", "severity_after_scan": "medium"},
+    "web-blind-write": {"refused": 20, "severity": "medium"},
+    "web-file-taken": {"severity": "medium"},
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},
     "suspicious-burst": {"distinct": 3, "window_s": 3600, "severity": "medium"},
     "ad-acl-change": {"severity": "medium"},
@@ -719,7 +729,8 @@ fn beaconing(flows: &Flows, p: &P) -> Res<Vec<Item>> {
     let mut groups = Groups::new();
     for f in flows {
         let named = f.domain.truthy() && classify(&f.domain.to_text()) == Some(Kind::Domain);
-        if named || f.dst_public() {
+        // A web visitor that is blocked at a regular pace is no beacon.
+        if (named || f.dst_public()) && !f.src_public {
             groups.push((K::of(f.src)?, K::of(if named { f.domain } else { f.dst })?), f);
         }
     }
@@ -788,86 +799,6 @@ fn cloud_launch_storm(rows: &Rows, p: &P) -> Res<Vec<Item>> {
             vec![("user", user.0.clone()), ("src_ip", src.0.clone())],
             format!("{} asked for new cloud machines {} times within {} min in {} region(s), {} refused", user.0.to_text(), thousands(win.len()),
                 p.minutes("window_s")?, regions.len().max(1), thousands(refused))));
-    }
-    Ok(out)
-}
-
-lazy_re!(LOGIN_PATH, r"(log[_-]?in|log[_-]?on|sign[_-]?in|wp-login\.php|xmlrpc\.php|/auth\b|/session|/token\b|j_security_check|owa/auth|/api/v\d+/login|/user/login|/account/login)", I);
-
-struct Web<'a> {
-    src: &'a Val,
-    path: String,
-    post: bool,
-    refused: bool,
-    ts: &'a Val,
-    row: usize,
-    weight: usize,
-}
-
-/// `_sampled`: how many requests a row stands for: Cloudflare's analytics keep one of `sampleInterval`
-fn sampled(raw: &Row) -> usize {
-    let v = raw.text("sampleInterval");
-    if v.len() < 7 && v.bytes().all(|c| c.is_ascii_digit()) { v.parse().unwrap_or(1).max(1) } else { 1 }
-}
-
-fn web<'a>(rows: &Rows<'a>) -> Vec<(f64, Web<'a>)> {
-    rows.par_iter().enumerate().filter_map(|(i, (r, t))| {
-        let n = &r.n;
-        let (src, url, status) = (get(n, "src_ip"), get(n, "url"), get(n, "http_status"));
-        let t = (*t)?;
-        (src.truthy() && url.truthy() && status.truthy()).then(|| (t, Web { src, path: url.to_text().split('?').next().unwrap_or("").into(),
-            post: text_or(get(n, "http_method")).to_uppercase() == "POST", refused: status.to_text().starts_with('4'), ts: get(n, "ts"), row: i, weight: sampled(&r.raw) }))
-    }).collect()
-}
-
-fn web_members<'a>(win: &[(f64, Web<'a>)]) -> Vec<Member<'a>> {
-    win.iter().map(|w| (w.1.ts, w.1.row)).collect()
-}
-
-fn web_scan(rows: &Rows, p: &P) -> Res<Vec<Item>> {
-    let mut groups = Groups::new();
-    for w in web(rows) {
-        if w.1.refused {
-            groups.push(K::of(w.1.src)?, w);
-        }
-    }
-    let mut out = Vec::new();
-    for (src, mut items) in groups.1 {
-        let mut keyed: Vec<(f64, usize)> = Vec::with_capacity(items.len());
-        by_time(&mut items);
-        keyed.extend(items.iter().enumerate().map(|(i, w)| (w.0, i)));
-        // One row of ten kept: the scanner asked for about ten times the paths that are left.
-        let paths = p.num("paths")?;
-        let least = items.iter().map(|w| w.1.weight).min().unwrap_or(1);
-        let need = if paths > 10.0 { (paths / least as f64).floor().max(10.0) } else { paths };
-        if let Some((n, win)) = densest(&mut keyed, p.num("window_s")?, need, |i| &*items[*i].1.path) {
-            out.push(row("web-scan", "Web scanning", p.val("severity"), &web_members(&items[win]), vec![("src_ip", src.0.clone())],
-                format!("{} asked for {n} different paths that returned 4xx", src.0.to_text())));
-        }
-    }
-    Ok(out)
-}
-
-fn web_login_brute_force(rows: &Rows, p: &P) -> Res<Vec<Item>> {
-    let mut groups = Groups::new();
-    for w in web(rows) {
-        if w.1.post && LOGIN_PATH.is_match(&w.1.path) {
-            groups.push(K::of(w.1.src)?, w);
-        }
-    }
-    let mut out = Vec::new();
-    for (src, mut items) in groups.1 {
-        for win in windows(&mut items, p.num("window_s")?) {
-            let win = &items[win];
-            let posts: usize = win.iter().map(|w| w.1.weight).sum();
-            if posts as f64 >= p.num("posts")? {
-                let paths: BTreeSet<&str> = win.iter().map(|w| &*w.1.path).collect();
-                let paths: Vec<&str> = paths.into_iter().collect();
-                out.push(row("web-login-brute-force", "Web login brute force", p.val("severity"), &web_members(win),
-                    vec![("src_ip", src.0.clone()), ("url", paths[0].into())],
-                    format!("{} posted {} times to {}", src.0.to_text(), posts, paths[..paths.len().min(3)].join(", "))));
-            }
-        }
     }
     Ok(out)
 }
@@ -1274,7 +1205,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
     }
     let spray: Vec<Val> = found.iter().map(|f| get(&f.n, "src_ip").clone()).collect();
     const RULES: &[&str] = &["brute-force", "distributed-spray", "mfa-fatigue", "port-scan", "host-sweep", "beaconing", "outbound-flood", "inbound-remote-admin",
-        "c2-retry", "cloud-launch-storm", "web-scan", "web-login-brute-force", "dns-ptr-sweep", "suspicious-burst", "ad-acl-change", "ad-account-abuse",
+        "c2-retry", "cloud-launch-storm", "dns-ptr-sweep", "suspicious-burst", "ad-acl-change", "ad-account-abuse",
         "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel"];
     let flood = || outbound_flood(&flows, &settings["outbound-flood"]);
     let got: Vec<Option<Res<Vec<Item>>>> = RULES.par_iter().map(|name| {
@@ -1295,8 +1226,6 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
                 c2_retry(&flows, p, &pairs)
             }
             "cloud-launch-storm" => cloud_launch_storm(&timed, p),
-            "web-scan" => web_scan(&timed, p),
-            "web-login-brute-force" => web_login_brute_force(&timed, p),
             "dns-ptr-sweep" => dns_ptr_sweep(&timed, p),
             "suspicious-burst" => suspicious_burst(&timed, p),
             "ad-acl-change" => ad_acl_change(&timed, p),
@@ -1313,6 +1242,10 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
             Some(Err(e)) => log.push((format!("behaviour rule {name} failed: {e}"), "warning")),
             None => {}
         }
+    }
+    match web::run(&timed, &|name| on(name).then(|| &settings[name])) {
+        Ok(got) => found.extend(got),
+        Err(e) => log.push((format!("behaviour rules for web logs failed: {e}"), "warning")),
     }
     let names: Vec<_> = found.iter().take(5).map(|f| get(&f.n, "rule").to_text()).collect();
     log.push((format!("behaviour: {} sign-in row(s), {} connection row(s) checked — {} pattern(s) found{}{}", thousands(auth.len()), thousands(flows.len()),

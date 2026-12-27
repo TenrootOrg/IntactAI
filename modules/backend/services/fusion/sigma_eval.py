@@ -25,6 +25,8 @@ import ipaddress
 import os
 import re
 
+from . import keys
+
 _APP = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Splunk Security Content detections translated to Sigma and proved on their own
 # attack_data recordings (scripts/dev/escu_to_sigma.py, escu_prove.py). Bundled in
@@ -1374,20 +1376,36 @@ def _edr_family(ev) -> bool:
     return not_a_process(ev.own)
 
 
+def lowered(ev) -> int:
+    """The highest level that is only context on this row, 0 for none.
+    - The platform's own controllers write most of a cluster's log: what is medium when a person does
+      it is context when they do. High stays: an attacker can use their accounts too.
+    - One request that a web application firewall judged, or that the web server refused or did not find
+      (4xx), at any level: the internet asks for /.git/config all day. The count rules of
+      config/sigma-network and web_behaviour.py say when it matters. Not for a client inside whose
+      request went through a proxy: malware asks there for a page that is gone."""
+    if ev.row.get("intact.waf"):
+        return 4
+    if ev.row.get("intact.routine") == "true":
+        return 2
+    if re.fullmatch(r"4\d\d", str(ev.get("sc-status") or "").strip()):
+        if ev._profs is None:
+            ev._profs = profiles(ev)
+        if (None, "webserver", None) in ev._profs and ((None, "proxy", None) not in ev._profs
+                                                       or keys._public_ip(str(ev.get("c-ip") or ""))):
+            return 4
+    return 0
+
+
 def evaluate(row, rules=None, _cache=None) -> list:
     """The rules (level >= medium) that match one row, best first."""
     rules = load()["rules"] if rules is None else rules
     ev = row if isinstance(row, Event) else Event(row)
     index = _index_for(enumerate(rules), ev, _cache if _cache is not None else {})
     hits = _matching(index.candidates(ev), ev) if index else []
-    waf = bool(ev.row.get("intact.waf"))
-    if waf or ev.row.get("intact.routine") == "true":
-        # The platform's own controllers write most of a cluster's log: what is medium when a person
-        # does it is context when they do. High stays: an attacker can use their accounts too.
-        # One request that a web application firewall judged is context at any level: the count rules
-        # of config/sigma-network say when it matters (let through, one source with many attacks).
-        hits = [(i, {**r, "level": "low", "burst": False} if waf or LEVELS.get(r["level"], 0) <= 2 else r)
-                for i, r in hits]
+    to = lowered(ev)
+    if to:
+        hits = [(i, {**r, "level": "low", "burst": False} if LEVELS.get(r["level"], 0) <= to else r) for i, r in hits]
     return [r for _, r in sorted(hits, key=lambda x: -LEVELS.get(x[1]["level"], 0))]
 
 

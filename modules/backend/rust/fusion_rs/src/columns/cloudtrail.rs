@@ -34,7 +34,7 @@ lazy_re!(TWELVE_DIGITS, r"\d{12}");
 type V<'a> = Option<&'a Val>;
 
 /// urllib.parse.unquote
-fn unquote(s: &str) -> String {
+pub(crate) fn unquote(s: &str) -> String {
     let b = s.as_bytes();
     let hex = |i: usize| b.get(i).and_then(|c| (*c as char).to_digit(16));
     let mut out = Vec::with_capacity(b.len());

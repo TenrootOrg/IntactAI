@@ -1,10 +1,12 @@
 //! services/fusion/network_audit.py: firewall, VPN, proxy, web application firewall and Cloudflare rows,
 //! what happened under one set of names. Facts, never a verdict: levels live in the rules.
-use crate::keys::public_ip;
-use crate::value::{lower, Row, Str, Val};
+use crate::keys::{address, public_ip};
+use crate::value::{lower, strip, Row, Str, Val};
 use crate::{lazy_re, pyre::I};
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
+use std::net::IpAddr;
+use std::sync::LazyLock;
 
 // -- web application firewall
 const ACTION: &[&str] = &["action", "action_s", "properties.action", "securityaction", "securityactions", "jsonpayload.enforcedsecuritypolicy.outcome",
@@ -145,9 +147,108 @@ fn waf(low: &Low) -> Row {
 }
 
 // -- web requests at the edge of a cloud
+/// The published ranges of the large content delivery networks: such an address in a server's log stands
+/// for thousands of visitors.
+const CDN: &str = "173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 \
+    197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 \
+    2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32 \
+    23.235.32.0/20 43.249.72.0/22 103.244.50.0/24 103.245.222.0/23 103.245.224.0/24 104.156.80.0/20 140.248.64.0/18 140.248.128.0/17 \
+    146.75.0.0/17 151.101.0.0/16 157.52.64.0/18 167.82.0.0/17 167.82.128.0/20 167.82.160.0/20 167.82.224.0/20 172.111.64.0/18 \
+    185.31.16.0/22 199.27.72.0/21 199.232.0.0/16 2a04:4e40::/31 \
+    13.32.0.0/15 13.35.0.0/16 13.224.0.0/14 13.249.0.0/16 18.64.0.0/14 52.84.0.0/15 54.182.0.0/16 54.192.0.0/16 54.230.0.0/16 \
+    54.239.128.0/18 65.8.0.0/16 65.9.0.0/17 99.84.0.0/16 99.86.0.0/16 108.138.0.0/15 108.156.0.0/14 143.204.0.0/16 205.251.192.0/19 \
+    147.243.0.0/16 2a01:111:2050::/44 35.191.0.0/16 130.211.0.0/22";
+/// (the address as a number, is it IPv4)
+fn number(a: IpAddr) -> (u128, bool) {
+    match a {
+        IpAddr::V4(a) => (u128::from(u32::from(a)) << 96, true),
+        IpAddr::V6(a) => (u128::from(a), false),
+    }
+}
+static CDN_NETS: LazyLock<Vec<(u128, bool, u32)>> = LazyLock::new(|| CDN.split_whitespace().filter_map(|n| {
+    let (a, len) = n.split_once('/')?;
+    let (a, v4) = number(address(a)?);
+    Some((a, v4, len.parse().ok()?))
+}).collect());
+
+pub fn cdn(ip: &str) -> bool {
+    let Some((a, v4)) = address(ip.trim_matches(['[', ']'])).map(number) else { return false };
+    CDN_NETS.iter().any(|(n, four, len)| *four == v4 && (a ^ n) >> (128 - len) == 0)
+}
+
+const FORWARDED: [&str; 9] = ["cfconnectingip", "httpcfconnectingip", "httptrueclientip", "xforwardedfor", "httpxforwardedfor", "xrealip", "httpxrealip",
+    "xoriginalforwardedfor", "xff"];
+const PEER: [&str; 8] = ["cip", "clientip", "remoteaddr", "remoteip", "remoteaddress", "clientaddress", "srcip", "sourceip"];
+const ASKED: [&str; 8] = ["request_method", "method", "request", "http_method", "requestMethod", "request_uri", "request.method", "request.uri"];
+// "GET / HTTP/1.1" 200 12 "referer" "agent" "203.0.113.7, 10.0.0.1"
+lazy_re!(TAIL, r#""\s+"([\d.]{7,15}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]+)((?:,[^"]*)?)""#);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    For,
+    Peer,
+    Other,
+}
+
+thread_local! {
+    static ROLES: RefCell<FxHashMap<Str, Role>> = RefCell::default();
+}
+
+fn role(k: &Str) -> Role {
+    ROLES.with_borrow_mut(|m| {
+        if let Some(r) = m.get(k) {
+            return *r;
+        }
+        if m.len() > 100_000 {
+            m.clear();
+        }
+        let n: String = lower(k.rsplit('.').next().unwrap_or("")).chars().filter(|c| c.is_alphanumeric()).collect();
+        let r = if FORWARDED.contains(&&*n) { Role::For } else if PEER.contains(&&*n) { Role::Peer } else { Role::Other };
+        m.insert(k.clone(), r);
+        r
+    })
+}
+
+/// `_true_client`: the visitor's own address, where the row's client is a CDN or an inner proxy and a
+/// header names whom it asked for. The header of a direct visitor is never used: anybody can write one.
+fn true_client(r: &Row) -> Option<String> {
+    let (mut peer, mut given) = (None, Vec::<String>::new());
+    for (k, v) in r.iter() {
+        match role(k) {
+            Role::For if !v.blank() && v.as_str() != Some("-") => match v {
+                Val::List(l) => given.extend(l.iter().map(|x| x.to_text().into_owned())),
+                v => given.extend(v.to_text().split(',').map(String::from)),
+            },
+            Role::Peer if peer.is_none() && v.truthy() => peer = Some(v.to_text().into_owned()),
+            _ => {}
+        }
+    }
+    let peer = peer?;
+    if !cdn(&peer) && public_ip(&peer) != Some(false) {
+        return None;
+    }
+    if given.is_empty() && r.has("c-ip") {
+        if let Some(m) = r.get("_line").and_then(|l| TAIL.all(l.as_str()?).pop()) {
+            given.extend(format!("{}{}", m.get(1).unwrap_or(""), m.get(2).unwrap_or("")).split(',').map(String::from));
+        }
+    }
+    // From the right: each proxy adds the address it saw, and the left part is what the visitor claimed.
+    given.iter().rev().map(|g| strip(g)).find(|ip| public_ip(ip) == Some(true) && !cdn(ip)).map(String::from)
+}
+
 /// `web_row`: a request that Cloudflare or a Google Cloud load balancer logged, under the names of a web
 /// server log beside its own; an account audit event of Cloudflare gets its time and person.
 pub fn web_row(r: &mut Row) {
+    if let Some(ip) = true_client(r) {
+        r.set_default("true_client_ip", ip.into());
+    }
+    // "status": 401 in a web server's JSON is the answer's code; the columns took it for the action.
+    if let Some(s) = r.get("status").filter(|s| s.truthy() && ASKED.iter().any(|k| r.has(k)) && {
+        let t = s.to_text();
+        t.len() == 3 && matches!(t.as_bytes()[0], b'1'..=b'5') && t.bytes().all(|c| c.is_ascii_digit())
+    }).cloned() {
+        r.set_default("sc-status", s);
+    }
     let at = |k: &str| r.get(k).filter(|v| v.truthy()).cloned();
     let text = |v: Option<Val>| v.map_or_else(String::new, |v| v.to_text().into_owned());
     let p = if r.has("dimensions.clientRequestPath") { "dimensions." } else { "" };     // GraphQL's grouped rows
@@ -170,7 +271,7 @@ pub fn web_row(r: &mut Row) {
         let (path, query) = url.find('/').map_or(("/", ""), |i| url[i..].split_once('?').unwrap_or((&url[i..], "")));
         new.extend([("url", Some(url.into())), ("cs-uri-stem", Some(path.into())), ("cs-uri-query", Some(query.into())),
             ("cs-method", at("httpRequest.requestMethod")), ("sc-status", at("httpRequest.status")), ("c-useragent", at("httpRequest.userAgent"))]);
-    } else if at("action.type").is_some() && ACTOR.iter().any(|k| at(k).is_some()) {
+    } else if at("action.type").is_some() && (at("action.time").is_some() || at("when").is_some()) && r.iter().any(|(k, _)| k.starts_with("actor.")) {
         new.extend([("timestamp", at("action.time").or_else(|| at("when"))), ("username", at("actor.email"))]);
     } else {
         return;
@@ -182,14 +283,14 @@ pub fn web_row(r: &mut Row) {
     }
 }
 
-const ACTOR: [&str; 4] = ["actor.email", "actor.ip", "actor.ip_address", "actor.token_id"];
 const AUDIT: &[&str] = &["action.type", "action.description", "resource.type", "resource.product", "raw.method", "raw.uri", "actiontype", "actiondescription",
     "resourcetype", "resourceproduct", "metadata.type", "metadata.name"];
 
 /// Cloudflare's account audit log: v1 (rec_add), v2 (create + the API path), Logpush of both
 fn account_event(low: &Low) -> Row {
     let mut out = Row::new();
-    if !(low.truthy("action.type") && ACTOR.iter().any(|k| low.truthy(k))
+    // (An act of Cloudflare itself has no address and no email of an actor.)
+    if !(low.truthy("action.type") && (low.truthy("action.time") || low.truthy("when")) && low.0.keys().any(|k| k.starts_with("actor."))
         || low.truthy("actiontype") && low.truthy("actortype") && (low.truthy("actoremail") || low.truthy("actorid"))) {
         return out;
     }
@@ -244,6 +345,9 @@ pub fn facts<'a>(cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Row {
         return got;
     }
     let mut out = waf(&low);
+    if let Some(ip) = low.get("true_client_ip").filter(|v| v.truthy()) {
+        out.set("c-ip", ip.clone());                       // what the web rules count by
+    }
     let panos = if low.truthy("serial") || low.truthy("serial#") { low.get("type").map_or_else(String::new, |v| v.to_text().to_uppercase()) } else { String::new() };
     let known = matches!(panos.as_str(), "SYSTEM" | "CONFIG" | "GLOBALPROTECT");
     if known || MARKS.iter().any(|m| m.iter().all(|k| low.get(k).is_some_and(|v| !v.blank()))) {

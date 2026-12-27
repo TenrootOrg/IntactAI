@@ -72,7 +72,7 @@ _NAMES = {
             "initiatingprocessaccountname targetuseruserid userid login loginname principal "
             "principalname email recipientaddress recipient actor source "
             "authorname",            # Atlassian (Bitbucket / Jira / Confluence) audit: author.name
-    "src_ip": "sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress "
+    "src_ip": "trueclientip sourceip srcip src sourceaddress clientip httprequestremoteip cip callerip callersourceip ipaddress "
               "srcendpointip srcaddr sourceipaddress clientipaddress requestip principalip idorigh "
               "actionlocalip localaddressip4 devicelocalip deviceinternalip senderip fromip "
               "useripaddress originip ipaddr accessdeviceip threattargetipv4address localipaddress ip "
@@ -2413,7 +2413,7 @@ def sigma_pass(out, log=None, events=None) -> dict:
             continue
         # A web application firewall judges each request, and the internet sends attacks all day: one
         # upload gave 25,000 alerts. The row keeps its rule names; config/sigma-network counts them.
-        if ev.row.get("intact.waf") and _SEV_RANK.get(r["n"].get("severity") or "", 0) >= 2:
+        if sigma_eval.lowered(ev) == 4 and _SEV_RANK.get(r["n"].get("severity") or "", 0) >= 2:
             r["n"]["severity"] = "low"
         if not hits:
             continue

@@ -6,7 +6,8 @@ use super::profiles::{profiles, Profiles};
 use super::tables::Triple;
 use super::yaml::{self, Y};
 use crate::sigma_name as n;
-use crate::value::{lower, Row, Val};
+use crate::keys::public_ip;
+use crate::value::{lower, strip, Val};
 use aho_corasick::AhoCorasick;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -145,7 +146,7 @@ impl Engine {
     }
     pub fn hits(&self, ev: &Event, p: Profiles) -> Vec<u32> {
         let mut l = self.matching(ev, p);
-        let to = lowered(ev.row);
+        let to = lowered(ev, p);
         l.sort_by_key(|i| -rank(level_on(&self.rules[*i as usize], to).0));
         l
     }
@@ -154,14 +155,20 @@ impl Engine {
 /// The highest level that is only context on this row, 0 for none. What is medium when a person does it is
 /// context when the platform's own controllers do (gcp_audit.rs); high stays. One request that a web
 /// application firewall judged is context at any level: the count rules of config/sigma-network say when it matters.
-pub fn lowered(row: &Row) -> i32 {
-    if row.has("intact.waf") {
-        4
-    } else if row.get("intact.routine").and_then(Val::as_str) == Some("true") {
-        2
-    } else {
-        0
+/// So is one that the web server refused or did not find (4xx), but not for a client inside whose request went
+/// through a proxy: malware asks there for a page that is gone.
+pub fn lowered(ev: &Event, p: Profiles) -> i32 {
+    if ev.row.has("intact.waf") {
+        return 4;
     }
+    if ev.row.get("intact.routine").and_then(Val::as_str) == Some("true") {
+        return 2;
+    }
+    let status = ev.get(n!("sc-status")).map_or(String::new(), |v| v.to_text().into_owned());
+    let refused = matches!(strip(&status).as_bytes(), [b'4', a, b] if a.is_ascii_digit() && b.is_ascii_digit());
+    let is = |c: &str| p.triples().iter().any(|t| *t == (None, Some(c), None));
+    let public = || ev.get(n!("c-ip")).and_then(|v| public_ip(&v.to_text())) == Some(true);
+    if refused && is("webserver") && (!is("proxy") || public()) { 4 } else { 0 }
 }
 /// The level of a rule on a row, and does it count toward a burst: `evaluate`. `to`: from `lowered`
 pub fn level_on(r: &Rule, to: i32) -> (&str, bool) {

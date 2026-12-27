@@ -116,3 +116,70 @@ correlation:
 falsepositives:
 - A developer or an API client that reads the description of its own interface
 level: medium
+---
+title: Impersonation, Client Secret or Credentials Asked for at a Sign-in Service (counted event)
+id: 66c03529-8b96-5a77-9242-ec16b0e6136a
+name: web_identity_secret
+status: experimental
+description: Counted by a rule below.
+author: Intact.AI
+date: '2026-12-27'
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-uri-stem|re: (?i)/(admin/realms/[^/]+|api/v\d+|auth/admin|management/v\d+|scim/v2|oauth2?)/(.*/)?(impersonat(e|ion)|client[-_]?secret|(users|clients|service-?accounts)/[^/]+/(credentials|keys|tokens?))(/|$)
+    sc-status|re: ^2
+  judged:
+    intact.waf: blocked
+  condition: selection and not judged
+level: low
+---
+title: Secrets of a Sign-in Service Read over Its Administration Interface
+id: 989a38c4-86ee-5bec-b5fe-d842f7cc04a6
+status: experimental
+description: An address used the administration interface of an identity service to act as another user, or to read
+  a client secret or credentials, and the server answered with success. With these somebody signs in as any user
+  or application.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.privilege-escalation
+- attack.t1552
+- attack.t1134
+correlation:
+  type: event_count
+  rules:
+  - web_identity_secret
+  group-by:
+  - c-ip
+  timespan: 24h
+  condition:
+    gte: 1
+falsepositives:
+- An administrator who opens the credentials page of an application
+level: medium
+---
+title: Administration Interface of a Sign-in Service Used
+id: ace5aae1-29a9-59d3-b69e-9b90c175a63e
+status: experimental
+description: 'Context: users, applications or roles of an identity service were read or changed over its administration
+  interface.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1087
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-uri-stem|re: (?i)/admin/realms/[^/]+/(users|clients|roles|groups|identity-provider|components|authentication)(/|$)
+    sc-status|re: ^2
+  take:
+    cs-uri-stem|re: (?i)/(admin/realms/[^/]+|api/v\d+|auth/admin|management/v\d+|scim/v2|oauth2?)/(.*/)?(impersonat(e|ion)|client[-_]?secret|(users|clients|service-?accounts)/[^/]+/(credentials|keys|tokens?))(/|$)
+  condition: selection and not take
+falsepositives:
+- Each administrator
+level: low

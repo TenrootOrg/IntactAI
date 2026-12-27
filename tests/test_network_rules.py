@@ -102,6 +102,12 @@ RULES = {
         [edge(p, ua="curl/8", at=i) for i, p in enumerate(["/openapi.json", "/server-status", "/static/app.js.map"])],
         [edge("/openapi.json", ua="python-requests/2", at=i) for i in range(20)] + [edge(p, ua="Uptime-Kuma/1.23", at=i) for i, p in enumerate(["/metrics", "/server-status", "/openapi.json"])]
         + [edge(p, at=i) for i, p in enumerate(["/swagger/", "/openapi.json", "/static/app.js.map"])]),
+    "Secrets of a Sign-in Service Read over Its Administration Interface": (
+        [edge(f"/auth/admin/realms/shop/clients/{i}/client-secret", at=i) for i in range(3)] + [edge("/admin/realms/shop/users/7/impersonation", method="POST")],
+        [edge("/admin/realms/shop/users"), edge("/admin/realms/shop/clients/7/client-secret", status=403), edge("/realms/shop/protocol/openid-connect/token", method="POST"), edge("/api/v1/keys/help")]),
+    "Administration Interface of a Sign-in Service Used": (
+        [edge("/admin/realms/shop/users"), edge("/auth/admin/realms/shop/clients/7")],
+        [edge("/admin/realms/shop/users", status=401), edge("/realms/shop/account")]),
     "Cloudflare Account Member Added": (
         [v1("member_add"), v2("create", "members", "member", "POST", "/accounts/a1/members")],
         [v1("login", "user"), v2("view", "members", "member", "GET", "/accounts/a1/members"), v1("member_add", ok=False)]),
@@ -240,13 +246,111 @@ class Rules(_Read):
             self.assertEqual(S.profiles(X.sigma_event(X._flat(row))), {("network_device", None, None)})
 
 
-class Fast(Rules):
+def log(path="/", status=200, method="GET", at=0, ip=OUT, ua=BROWSER, host="shop.example.com", ref="-", tail=""):
+    """A line of a web server (combined format behind the name of the site)."""
+    return f'{host}:443 {ip} - - [20/Dec/2026:{10 + at // 3600:02d}:{at // 60 % 60:02d}:{at % 60:02d} +0000] "{method} {path} HTTP/1.1" {status} 512 "{ref}" "{ua}"{tail}'
+
+
+def guess(fails, then=200, path="/auth/token", at=0, **k):
+    return [log(path, 401, "POST", at + i * 5, **k) for i in range(fails)] + ([log(path, then, "POST", at + fails * 5, **k)] if then else [])
+
+
+UUID = "0b9f0a52-7d3e-4c1a-9d10-00000000{:04d}"
+SWEEP, BULK, KINDS_, GUESS, WALK, CHANGE, BLIND, FILE = (
+    "One address asked for many host names", "One client read many objects of one kind", "One address tried several kinds of web attack", "Password guessing that worked",
+    "One client copied a list page by page", "Changes by an address that attacked the web site", "Setting changed by an address with no sign-in", "Export, backup or debug page read")
+
+# (what it is, the rows, {finding: level}); every other finding of the web checks is a fault
+WEB = [
+    ("a sweep, nothing answered", [edge(at=i, status=404, clientRequestHTTPHost=f"a{i}.example.com") for i in range(120)], {SWEEP: "medium"}),
+    ("a sweep with answers", [edge(at=i, status=200 if i % 10 else 404, clientRequestHTTPHost=f"a{i}.example.com") for i in range(120)], {SWEEP: "high"}),
+    ("a monitor of the owner's sites", [edge(at=i, ua="UptimeRobot/2.0", clientRequestHTTPHost=f"a{i}.example.com") for i in range(120)], {SWEEP: "medium"}),
+    ("a visitor of many sites", [edge(at=i, clientRequestHTTPHost=f"a{i % 43}.example.com") for i in range(300)], {}),
+    ("users of a gateway behind one address", [{"datetime": ts(i), "ClientIP": OUT, "url": f"www.site{i}.com/", "urlcategory": "News", "status": 200, "requestmethod": "GET", "useragent": BROWSER, "serverip": "198.51.100.9"} for i in range(150)], {}),
+    ("channels of each app", [edge(f"/apps/{i}/channels", at=i) for i in range(250)], {BULK: "medium"}),
+    ("a UUID in the path", [log(f"/files/{UUID.format(i)}/preview", at=i) for i in range(250)], {BULK: "medium"}),
+    ("a number in the query", [log(f"/invoice?id={i}", at=i) for i in range(250)], {BULK: "medium"}),
+    ("a search engine", [log(f"/product/{i}", at=i, ua="Mozilla/5.0 (compatible; Googlebot/2.1)") for i in range(250)], {BULK: "low"}),
+    ("a program inside", [log(f"/orders/{i}", at=i, ip=IN, ua="okhttp/4") for i in range(250)], {BULK: "low"}),
+    ("pictures of a page", [log(f"/img/{i}.png", at=i) for i in range(300)] + [log(f"/apps/{i % 50}/channels", at=i) for i in range(300)], {}),
+    ("refused objects", [log(f"/apps/{i}/channels", 403, at=i * 60) for i in range(250)], {}),
+    ("three kinds of payload", [log(p, 404, at=i * 9) for i, p in enumerate(["/a?id=1%27%20OR%20%271", "/a?q=%3Cscript%3Ealert(1)", "/a?f=../../../etc/passwd"])], {KINDS_: "medium"}),
+    ("one kind of payload", [log("/a?f=../../../etc/passwd", 404, at=i * 60) for i in range(9)], {}),
+    ("guessing that worked", guess(12), {GUESS: "high"}),
+    ("a form that answers with a redirect", guess(12, 302, "/login"), {GUESS: "high"}),
+    ("guessing that failed", guess(15, None), {}),
+    ("a preflight is no sign-in", guess(12, None) + [log("/auth/token", 204, "OPTIONS", 70)], {}),
+    ("one forgotten password", guess(4), {}),
+    ("a school behind one address", [log("/auth/token", 401 if i % 8 == 0 else 200, "POST", i * 5, ua=f"{BROWSER} {i % 60}") for i in range(200)], {}),
+    ("changes after the guess", guess(12) + [log(f"/api/users/{i}", 200, "PUT", 70 + i) for i in range(3)], {GUESS: "high", CHANGE: "high"}),
+    ("changes after a scan", [log(f"/x{i}.php", 404, at=i) for i in range(60)] + [log("/upload", 201, "POST", 70 + i) for i in range(6)], {"Web scanning": "medium", CHANGE: "medium"}),
+    ("a page sends its measurements", guess(12) + [log("/cdn-cgi/rum", 204, "POST", 70 + i) for i in range(9)], {GUESS: "high"}),
+    ("changes of a user", [log("/auth/token", 200, "POST")] + [log(f"/api/orders/{i}", 200, "PUT", i) for i in range(50)], {}),
+    ("a list, page by page", [edge("/api/users", f"?limit=100&offset={i * 100}", at=i * 3) for i in range(25)], {WALK: "medium"}),
+    ("a list, after the guess", guess(12) + [log(f"/api/users?page={i}", at=70 + i * 3) for i in range(25)], {GUESS: "high", WALK: "high"}),
+    ("a reader of a blog", [log(f"/blog?page={i % 8}", at=i * 3) for i in range(60)], {}),
+    ("a list in no order", [log(f"/item?start={(i * 7919) % 1000 if i % 2 else 999 - i}", at=i * 3) for i in range(4)], {}),
+    ("payloads until one worked", [log("/admin/settings", 400, "POST", i) for i in range(25)] + [log("/admin/settings", 200, "POST", 30)], {BLIND: "medium"}),
+    ("the log starts in a session", [log("/api/settings", 200, "PUT")], {BLIND: "low"}),
+    ("an administrator", [log("/login", 302, "POST"), log("/admin/settings", 200, "POST", 9)], {}),
+    ("an export", [log("/export/users.csv")], {FILE: "low"}),
+    ("an export after the guess", guess(12) + [log("/api/exports/2026/users.csv", at=70), log("/debug/vars", at=71)], {GUESS: "high", FILE: "medium"}),
+    ("a file of the site", [log("/files/price-list.xlsx"), log("/import/form"), log("/js/debug.js")], {}),
+]
+
+
+class Web(_Read):
+    """What one address did over many requests (services/fusion/web_behaviour.py)."""
+
+    def web(self, rows):
+        titles = {SWEEP, BULK, KINDS_, GUESS, WALK, CHANGE, BLIND, FILE, "Web scanning"}
+        return {r["n"]["rule"]: r["n"]["severity"] for r in self.read(rows) if r["n"].get("rule") in titles}
+
+    def test_each_check(self):
+        for name, rows, want in WEB:
+            with self.subTest(name):
+                self.assertEqual(self.web(rows), want)
+
+    def test_the_finding_names_the_kind_and_the_count(self):
+        n = next(r["n"] for r in self.read(WEB[5][1]) if r["n"].get("rule") == BULK)
+        self.assertEqual((n["src_ip"], n["domain"], n["message"]),
+                         (OUT, "shop.example.com", f"{OUT} read within 60 min from shop.example.com: 250 different objects of /apps/#/channels"))
+
+    def test_an_address_that_many_share_gives_no_finding(self):
+        cdn = "172.68.1.2"
+        self.assertEqual(self.web(guess(12, ip=cdn)), {})
+        self.assertEqual(self.web([log(f"/x{i}.php", 404, at=i, ip=cdn) for i in range(80)]), {})
+        self.assertEqual(self.web([log("/auth/token", 401 if i < 12 else 200, "POST", i, ip=IN, ua=f"{BROWSER} {i}") for i in range(13)]), {}, "an inner proxy with many browsers")
+        self.assertEqual(self.web(guess(12, ip=IN)), {GUESS: "high"}, "one machine inside")
+
+    def test_the_visitor_behind_a_proxy(self):
+        for name, rows in {"nginx": guess(12, ip=IN, tail=f' "198.51.100.1, {OUT}"'), "Cloudflare": guess(12, ip="172.68.1.2", tail=f' "{OUT}"'),
+                           "JSON": [{"time": ts(i), "remote_addr": "172.68.1.2", "request_method": "POST", "url": "/auth/token", "status": 401 if i < 12 else 200, "http_cf_connecting_ip": OUT} for i in range(13)]}.items():
+            with self.subTest(name):
+                got = [r["n"] for r in self.read(rows) if r["n"].get("rule") == GUESS]
+                self.assertEqual([n["src_ip"] for n in got], [OUT])
+        direct = self.read([log(ip="198.51.100.9", tail=f' "{OUT}"')])[0]["n"]
+        self.assertEqual(direct["src_ip"], "198.51.100.9", "anybody can write the header")
+        self.assertIn("Web Server Gave a File with Secrets to a Script", self.found([log("/.env", ua="curl/8", ip=IN, tail=f' "{OUT}"')]))
+
+    def test_a_refused_payload_is_context(self):
+        for status, level in ((200, "high"), (500, "high"), (403, "low"), (404, "low")):
+            for make in (log, push):
+                self.assertEqual([r["n"]["severity"] for r in self.read([make("/a?f=../../../etc/passwd", status)])], [level], (make, status))
+        proxy = {"time": ts(0), "src_ip": IN, "url": "http://evil.example.com/a?f=../../../etc/passwd", "method": "GET", "status": 404, "user_agent": "curl/8"}
+        self.assertEqual([r["n"]["severity"] for r in self.read([proxy])], ["high"], "a machine inside asked for it")
+
+    def test_a_blocked_visitor_is_no_beacon(self):
+        self.assertEqual(self.alerts([edge_fw("block", "Bot", at=i * 60) for i in range(60)]), [])
+
+
+class Fast(Rules, Web):
     fast = True
 
     def test_both_readers_say_the_same(self):
         lib = native.lib
-        for title, (hits, quiet) in RULES.items():
-            for rows in (hits, quiet):
+        for title, both in [*RULES.items(), *((name, [rows]) for name, rows, _ in WEB)]:
+            for rows in both:
                 with self.subTest(title):
                     a = self.read(rows)
                     native.lib = None
