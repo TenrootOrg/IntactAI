@@ -131,6 +131,11 @@ def map_memory(payload, run_id, asset, hostname):
     return _tried(f"memory {run_id}", lambda: lib._map_memory(payload, run_id, asset, hostname))
 
 
+def candidates(graph):
+    done = _tried("the identity links", lambda: lib.People(graph).candidates())
+    return done and done[0]
+
+
 def assemble(case_id, contributions, run_ids, **options):
     """correlate.assemble, or None: `contributions` can then be used up, and the errors it noted are gone again."""
     from . import weighting

@@ -20,6 +20,8 @@ import re
 from difflib import SequenceMatcher
 from functools import lru_cache
 
+from . import native
+
 try:
     from .llm_sim import _MASK_STOPWORDS as _STOP     # reuse the generic-word filter
 except Exception:                                     # pragma: no cover - defensive
@@ -548,6 +550,9 @@ def compute_candidates(graph) -> list:
     """Propose identity links from the graph. Pure — returns a list of candidate dicts;
     the caller decides/persists. auto=True only when the match is unambiguous (unique
     for BOTH sides) AND auto-eligible, OR a 100% strong-id; anything else needs a human."""
+    done = native.candidates(graph)
+    if done is not None:
+        return done
     buckets = case_buckets(graph)
     accounts = [e for e in graph.entities.values()
                 if e.type == "account" and _is_person(e.label)]
