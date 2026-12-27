@@ -1,0 +1,451 @@
+# Attacks on web servers and web applications that were ANSWERED WITH SUCCESS (2026-12-27). A scanner tries
+# thousands of addresses a day and gets 404 or 403 for them: those stay with SigmaHQ's rules, one level lower.
+# `intact.web` is the decoded, lower-case path and query of a request, whatever server, proxy, ingress or log
+# service wrote it (services/fusion/server_log.py). `intact.web_ok` is true for a 2xx answer.
+# The Sentinel rules named below are MIT; a rule by "Intact.AI" has no published counterpart we may ship.
+---
+title: System File Asked For in a Web Request, Answered
+id: 577b9d16-6d11-5a14-813c-247023679831
+status: experimental
+description: The request leaves the folder of the web site and names a file of the system, and the server answered with success. The size of the answer shows if the file was
+  in it.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/ApacheHTTPServer/Analytic%20Rules/ApacheRequestToSensitiveFiles.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/ApacheHTTPServer/Analytic%20Rules/ApacheCVE-2021-41773.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+- attack.t1552.001
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: (?:\.\.[/\\]|file://|=/|php://[^ ]*).*(?:etc/(?:passwd|shadow|hosts)\b|proc/self/|win\.ini|boot\.ini|windows/system32|web\.config|wp-config\.php|\.ssh/|id_rsa|\.aws/credentials)|/cgi-bin/(?:\.\./)+
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- An application that answers 200 with an error page
+level: high
+---
+title: File With Secrets Served by the Web Server
+id: 3cc2d158-0844-5f67-bf76-b9376baddcc0
+status: experimental
+description: The web server gave out a file that holds passwords, keys or source code. Change what is in it.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/NGINX%20HTTP%20Server/Analytic%20Rules/NGINXRequestToSensitiveFiles.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: ^[^?]*/(?:\.env(?:\.\w+)?|\.git/(?:config|head|index)|\.aws/credentials|\.ssh/\w+|id_rsa|\.htpasswd|\.npmrc|\.docker/config\.json|\.kube/config|wp-config\.php[.~]\w*|web\.config|database\.yml|[\w-]*(?:dump|backup)[\w-]*\.sql(?:\.gz)?)(?:\?|$)
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A site that answers 200 for every address; the answers then all have one size
+level: medium
+---
+title: Shell Command in a Web Request, Answered
+id: f9e290e5-86d3-5b93-961c-096bd08cfa91
+status: experimental
+description: A parameter ends one command and starts another, and the server answered with success.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/ApacheHTTPServer/Analytic%20Rules/ApacheCommandInURI.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/NGINX%20HTTP%20Server/Analytic%20Rules/NGINXCommandsInRequest.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: (?:[;|`\n]|&&|\$\()\s*(?:/(?:usr/)?bin/)?(?:id|whoami|uname|cat|ls|wget|curl|nc|ncat|bash|sh|ping|nslookup|python3?|perl|powershell|certutil|ipconfig|ifconfig|net
+      user|systeminfo|type|dir)(?:\s+[-/.\w'\"]|\s*[;|`)]|\s*$)
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A page for text with such signs in it, such as a paste or search page
+level: high
+---
+title: Web Shell Command, Answered
+id: f0abe158-de91-59fe-b29c-aa834cc170f2
+status: experimental
+description: A script on the web server got a system command as its parameter and answered with success.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505.003
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: \.(?:php\d?|phtml|phar|jspx?|jspf|aspx?|ashx|asmx|cfm|cgi|pl)\?(?:[^ ]*&)?\w{1,20}=(?:/(?:usr/)?bin/)?(?:id|whoami(?:\s+/\w+)?|uname(?:\s+-\w+)?|ls\s+-\w+|cat\s+/\S+|ipconfig(?:\s+/all)?|ifconfig|systeminfo|net\s+user.*|cmd(?:\.exe)?\s+/c.*|powershell.*|tasklist|netstat.*|pwd)(?:&|$)
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- An administration page made for this
+level: high
+---
+title: Script Called in a Folder for Uploads or Pictures
+id: 8c9725e3-11b3-5e81-86da-cd51c63b7719
+status: experimental
+description: A folder for pictures or uploads holds files that are read, not programs. A script that runs there was most often put there by an attacker.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Detections/W3CIISLog/ProxyShellPwn2Own.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Detections/W3CIISLog/Supernovawebshell.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505.003
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: ^[^?]*/(?:uploads?|images?|img|pictures|css|fonts?|te?mp|cache|media|attachments?|avatars?|aspnet_client|owa/auth|ecp/auth)/(?:[^?]*/)?[^/?]+\.(?:php\d?|phtml|phar|jspx?|jspf|aspx?|ashx|asmx|cfm|cgi|pl)(?:[/?]|$)
+    intact.web_ok: 'true'
+  own:
+    intact.web|re: /(?:owa|ecp)/auth/(?:logon|logoff|errorfe|signout|expiredpassword|timeoutlogout|redirsuiteserviceproxy|owaauth|getclientaccess\w*|outlookcn|frowny|casredirect)\.aspx|/(?:image|img|thumb|resize|timthumb|captcha|css|style|load-styles|minify|index)\.(?:php|aspx|ashx|jsp)
+  condition: selection and not own
+falsepositives:
+- An application that keeps its own scripts in such a folder
+level: high
+---
+title: Exchange's Inner Pages Reached Through Autodiscover
+id: 1b801272-cb06-509f-b2df-3e233c3b1a8b
+status: experimental
+description: A mail address in the wrong place of the request makes the mail server open pages that only the server itself may use, and it answered with success. Install the
+  updates and look for new .aspx files.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Detections/W3CIISLog/ProxyShellPwn2Own.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: /autodiscover/autodiscover\.json\?(?=.*@)(?=.*(?:powershell|/mapi/|/ews/|/ecp/|/owa/))
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- None known
+level: high
+---
+title: Script File Written Through the Web Server
+id: f2f017a6-7ffd-5671-841f-cc8ccbb842d3
+status: experimental
+description: The server accepted a script with PUT, MOVE or COPY. Who can do this can run a program on the server.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Tomcat/Analytic%20Rules/TomcatPutAndGetFileFromSameIP.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/ApacheHTTPServer/Analytic%20Rules/ApachePutSuspiciousFiles.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505.003
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: ^[^?]*\.(?:php\d?|phtml|phar|jspx?|jspf|aspx?|ashx|asmx|cfm|cgi|pl)(?:[/ .%:]*|::\$data)(?:\?|$)
+    intact.web_ok: 'true'
+    cs-method:
+    - PUT
+    - MOVE
+    - COPY
+  condition: selection
+falsepositives:
+- A developer who publishes a site with WebDAV
+level: high
+---
+title: Application Deployed Through the Tomcat Manager
+id: 76a5c622-f85a-5e6b-8025-1cc401c7024d
+status: experimental
+description: A new application was put on the server through its manager page. Compare with the releases of that day.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505.003
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: ^/manager/(?:html/upload|(?:text/|html/)?deploy)
+    intact.web_ok: 'true'
+    cs-method:
+    - POST
+    - PUT
+    - GET
+  condition: selection
+falsepositives:
+- A release by hand or by a build server
+level: medium
+---
+title: Memory or Commands Reached Through a Debug Page
+id: b91a17be-3faf-59a4-ae32-5cbd1c7c3fb0
+status: experimental
+description: A page for developers gave out the memory or the log of the application, or ran something in it. The memory holds passwords and sessions.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1190
+- attack.t1552
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: /(?:actuator/)(?:heapdump|threaddump|gateway/routes/\w|jolokia/(?:exec|write)|logfile)|/jolokia/(?:exec|write)/|/_ignition/execute-solution|/(?:heapdump|hystrix\.stream)$|/debug/pprof/heap|/telescope/requests
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A developer or a monitoring program inside the network
+level: high
+---
+title: Settings of the Server Shown to a Public Address
+id: 12222ac5-37ae-5bfe-b571-aa6cfd2c60cc
+status: experimental
+description: A page that lists settings, data or versions can be read from the internet.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1592
+- attack.t1082
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: /actuator/(?:env|configprops|mappings|beans)(?:[/?]|$)|/phpinfo\.php|/server-status(?:\?|$)|/\.ds_store$|^/_cat/indices|^/_all/_search|/solr/admin/cores|^/v2/_catalog
+    intact.web_ok: 'true'
+    c-ip|contains:
+    - .
+    - ':'
+  inside:
+    c-ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+    - ::1/128
+    - fc00::/7
+    - fe80::/10
+  condition: selection and not inside
+falsepositives:
+- A page that is meant to be public
+level: medium
+---
+title: Cloud Metadata Address in a Web Request, Answered
+id: 3a8a8032-5849-5a15-9fb7-b9f614601853
+status: experimental
+description: The request makes the server itself ask the cloud for its own keys, and the server answered with success. Look for the use of the server's account from other addresses.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.005
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: '[=/@](?:https?:)?(?:/{0,2})(?:169\.254\.169\.254|\[?fd00:ec2::254\]?|metadata\.google\.internal|100\.100\.100\.200|0xa9fea9fe|2852039166)'
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A test of the application
+level: high
+---
+title: Code Injection Text in a Web Request, Answered
+id: 86f5a91a-5973-54c0-b43f-29703b9061c6
+status: experimental
+description: The request holds program text that runs in a weak application, and the server answered with success.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: 'php://(?:input|filter)|data://text/plain|allow_url_include|auto_prepend_file|expect://|eval-stdin\.php|invokefunction|class\.module\.classloader|\bt\(java\.lang\.|getruntime\(|processbuilder|__globals__|__subclasses__|\bbash\s+-i\b|/dev/tcp/|<\?php|\beval\(\s*(?:base64_decode|\$_)|\$\{jndi:|\$\{script:'
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A security test, or an application that answers 200 with an error page
+level: high
+---
+title: Database Read or Delay in a Web Request, Answered
+id: e69c9e24-a99d-5be4-84b8-cac1a29c3cec
+status: experimental
+description: The request holds the text of a database command, and the server answered with success. The size of the answers shows how much was read.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Tomcat/Analytic%20Rules/TomcatSQLiPattern.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/NGINX%20HTTP%20Server/Analytic%20Rules/NGINXSqlPattern.yaml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/OracleDatabaseAudit/Analytic%20Rules/OracleDBAuditSQLInjectionPatterns.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: \bunion\b.{0,20}\bselect\b.{0,200}(?:\bfrom\b|\bnull\b|,\s*\d|--|@@version)|\b(?:sleep|pg_sleep|benchmark)\(\s*\d|waitfor\s+delay|extractvalue\(|updatexml\(|\binformation_schema\b|\bxp_cmdshell\b|\binto\s+(?:out|dump)file\b|\bload_file\(|\bdbms_(?:pipe|lock|ldap)\b|\butl_(?:http|inaddr)\b
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A search page that gets such words; an application that answers 200 with an error page
+level: high
+---
+title: WordPress Theme, Plugin or File Changed Through the Site
+id: aa3e52b4-4bc4-5e44-9e21-bff9486c72ac
+status: experimental
+description: A program file of the site was added or changed from the administration pages.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1505.003
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: /wp-admin/(?:update\.php\?(?:[^ ]*&)?action=upload-(?:plugin|theme)|(?:theme|plugin)-editor\.php\?(?:[^ ]*&)?(?:file|action)=)
+    intact.web_ok: 'true'
+    cs-method: POST
+  condition: selection
+falsepositives:
+- An administrator who installs a plugin
+level: medium
+---
+title: Many Calls to WordPress XML-RPC From One Address
+id: 89a1b528-b080-5fbe-99c5-c733749dc7ab
+status: experimental
+description: One call can try hundreds of passwords.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+correlation:
+  type: event_count
+  rules:
+  - intact_web_xmlrpc
+  group-by:
+  - c-ip
+  timespan: 10m
+  condition:
+    gte: 50
+falsepositives:
+- The mobile application or a plugin of the site
+level: medium
+---
+title: WordPress XML-RPC Call (counted event)
+name: intact_web_xmlrpc
+id: 3d0c5765-3246-5b4b-ad2c-d229d6a4a338
+status: experimental
+description: The base of the count above.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: /xmlrpc\.php(?:\?|$)
+    cs-method: POST
+    c-ip|contains:
+    - .
+    - ':'
+  condition: selection
+falsepositives:
+- Any use
+level: low
+---
+title: Many Names of Secret Files Tried by One Address
+id: 225eca38-9a74-59bf-8998-ee3adb99aa22
+status: experimental
+description: One address asked for many files that hold passwords or source code. Look at the ones that were answered with success.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.reconnaissance
+- attack.t1595.003
+correlation:
+  type: value_count
+  rules:
+  - intact_web_secret_name
+  group-by:
+  - c-ip
+  timespan: 10m
+  condition:
+    gte: 10
+    field: cs-uri-stem
+falsepositives:
+- A scan that you ordered
+level: medium
+---
+title: Name of a Secret File Tried (counted event)
+name: intact_web_secret_name
+id: cba32051-7c2e-5ac7-8029-c36f3ca36221
+status: experimental
+description: The base of the count above.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.reconnaissance
+- attack.t1595.003
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: ^[^?]*/(?:\.env|\.git/|\.aws/|\.ssh/|\.svn/|\.docker/|\.kube/|\.htpasswd|\.npmrc|id_rsa|wp-config|web\.config|phpinfo|config\.(?:json|ya?ml|php|js)|credentials|secrets?\.(?:json|ya?ml)|backup|dump|database\.)[^/?]*(?:\?|$)
+    c-ip|contains:
+    - .
+    - ':'
+  condition: selection
+falsepositives:
+- Any use
+level: low
