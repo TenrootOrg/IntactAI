@@ -1,0 +1,329 @@
+# Salesforce: setup audit trail, login history, event log files, real-time events (2026-12-27).
+# Read on the facts of services/fusion/saas_audit.py. In the console's CSV the column Action holds the text that the API calls Display.
+# Generic: no organisation, account, tool or actor name.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see its `references`:
+#     Panther, Google SecOps and Okta (Apache-2.0), Splunk (Apache-2.0), Microsoft Sentinel (MIT), SigmaHQ (DRL 1.1).
+#   - A rule by "Intact.AI" alone has no published counterpart that we may ship (searched 2026-12-27);
+#     `references` is then the product's own description of the event.
+# Levels: an act that switches off protection or opens the organisation to everybody is high; one
+# administrator action that is also ordinary work is medium; what people do all day is low.
+---
+title: Salesforce Reported a Stolen Session or Password Attack
+id: 5f0ed063-bcc7-5172-a11c-84baf45a5ca5
+status: experimental
+description: Salesforce itself found a hijacked session or a sign-in with stolen passwords.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/salesforce_rules/salesforce_api_anomaly_passthrough.yml
+- https://help.salesforce.com/s/articleView?id=xcloud.real_time_em_threat_detection.htm
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1539
+- attack.t1110.004
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  type:
+    saas.eventtype|re: ^(SessionHijacking|CredentialStuffing)Event(Store)?$
+  name:
+    saas.type|re: ^(SessionHijacking|CredentialStuffing)Event(Store)?$
+  table:
+    saas.attributestype|re: ^(SessionHijacking|CredentialStuffing)Event(Store)?$
+  condition: type or name or table
+falsepositives:
+- A new browser of the user
+level: high
+---
+title: Salesforce Reported Unusual Data Access
+id: 3454e974-8a2e-5418-8444-d3e0ad7561bd
+status: experimental
+description: Salesforce itself says that a report, the API or a guest read data in an unusual way.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/salesforce_rules/salesforce_api_anomaly_passthrough.yml
+- https://help.salesforce.com/s/articleView?id=xcloud.real_time_em_threat_detection.htm
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1213.004
+- attack.t1530
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  type:
+    saas.eventtype|re: ^(ApiAnomaly|ReportAnomaly|GuestUserAnomaly)Event(Store)?$
+  name:
+    saas.type|re: ^(ApiAnomaly|ReportAnomaly|GuestUserAnomaly)Event(Store)?$
+  table:
+    saas.attributestype|re: ^(ApiAnomaly|ReportAnomaly|GuestUserAnomaly)Event(Store)?$
+  condition: type or name or table
+falsepositives:
+- A new report or a new integration
+level: medium
+---
+title: Salesforce Administrator Signed In as Another User
+id: 3a20b687-bc82-5563-9c8f-430c832f7512
+status: experimental
+description: An administrator, or the support, opened a session as another user.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/salesforce_rules/salesforce_admin_login_as_user.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.lateral-movement
+- attack.t1078.004
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  log:
+    saas.eventtype: LoginAs
+  code:
+    saas.action|re: (?i)^su(Org|Network)AdminLog(in|out)$
+  text:
+    saas.display|re: (?i)login-?as access
+  console:
+    saas.action|re: (?i)login-?as access
+  condition: log or code or text or console
+falsepositives:
+- Support for a user who asked for it
+level: medium
+---
+title: Salesforce User Became System Administrator
+id: 0cc4e976-9bdc-5d12-a992-cbe6a0cf6e8f
+status: experimental
+description: The profile of an account was changed to System Administrator.
+references:
+- https://help.salesforce.com/s/articleView?id=xcloud.admin_monitorsetup.htm
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  text:
+    saas.display|re: (?i)profile.* to system administrator|system administrator.* (assigned|granted)
+  console:
+    saas.action|re: (?i)profile.* to system administrator|system administrator.* (assigned|granted)
+  condition: text or console
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Salesforce Right to Read or Change All Data Given
+id: 938b37e6-df5c-53dd-b121-53b9a37b1194
+status: experimental
+description: A profile or a permission set got the right to all data or to the management of users.
+references:
+- https://help.salesforce.com/s/articleView?id=xcloud.admin_monitorsetup.htm
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  text:
+    saas.display|re: '(?i)(enabled|granted|changed|added|assigned|turned on).*(modify all data|view all data|manage users|author apex|customize application|modifyalldata|viewalldata)|(modify all data|view all data|manage users).*(from disabled to enabled|enabled|was: ?no|turned on)'
+  console:
+    saas.action|re: '(?i)(enabled|granted|changed|added|assigned|turned on).*(modify all data|view all data|manage users|author apex|customize application|modifyalldata|viewalldata)|(modify all data|view all data|manage users).*(from disabled to enabled|enabled|was: ?no|turned on)'
+  condition: text or console
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Salesforce Connected Application Added
+id: 102ea4fa-b263-5976-8d7c-b1b811874528
+status: experimental
+description: An application can now read the data of the organisation through the API with a token.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/salesforce_rules/salesforce_third_party_integration.yml
+- https://help.salesforce.com/s/articleView?id=xcloud.admin_monitorsetup.htm
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.collection
+- attack.t1550.001
+- attack.t1528
+- attack.t1199
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  code:
+    saas.action|re: (?i)^(insert|install|created?)(ed)?_?(ConnectedApp|ExternalClientApp)
+  text:
+    saas.display|re: (?i)(created|installed|added|enabled).*(connected app|external client app)|(connected app|external client app).*(created|installed|added)
+  console:
+    saas.action|re: (?i)(created|installed|added|enabled) .*(connected app|external client app)|(connected app|external client app).* (created|installed|added)
+  condition: code or text or console
+falsepositives:
+- 'A new integration: check its name and who made it'
+level: medium
+---
+title: Salesforce Sign-in Protection Weakened
+id: 239a4bed-efdc-51ef-8847-80d43695a39c
+status: experimental
+description: The second factor, the check of new devices or the address limits were switched off or opened.
+references:
+- https://help.salesforce.com/s/articleView?id=xcloud.admin_monitorsetup.htm
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556.006
+- attack.t1562.007
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  text:
+    saas.display|re: (?i)(multi-?factor|two-?factor|mfa|identity verification).*(disabled|turned off|removed|off$|from (enabled|on|true|yes) to)|(disabled|turned off|removed).*(multi-?factor|two-?factor|mfa|identity verification)|(added|created).*(trusted ip|ip range|network access)|(trusted ip|ip range).*(added|created)
+  console:
+    saas.action|re: (?i)(multi-?factor|two-?factor|mfa|identity verification).*(disabled|turned off|removed|off$|from (enabled|on|true|yes) to)|(disabled|turned off|removed).*(multi-?factor|two-?factor|mfa|identity verification)|(added|created).*(trusted ip|ip range|network access)|(trusted ip|ip range).*(added|created)
+  condition: text or console
+falsepositives:
+- A new office
+level: medium
+---
+title: Salesforce Single Sign-on Settings Changed
+id: 5687df22-4b33-52c0-925c-217ee9560b78
+status: experimental
+description: The identity provider that Salesforce trusts was added or changed.
+references:
+- https://help.salesforce.com/s/articleView?id=xcloud.admin_monitorsetup.htm
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1484.002
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  code:
+    saas.section|re: (?i)single sign-?on|identity provider|auth\. provider|saml
+  text:
+    saas.display|re: (?i)(created|changed|enabled|added|updated).*(saml|single sign-?on|auth\. provider|identity provider)|(saml|single sign-?on|auth\. provider|identity provider).*(created|changed|enabled|added|updated)
+  condition: code or text
+falsepositives:
+- A new certificate
+level: medium
+---
+title: Salesforce Export of All Data
+id: f7692b0b-475f-56bd-a80a-f9471c38fe07
+status: experimental
+description: An export of the data of the organisation was asked for or downloaded.
+references:
+- https://help.salesforce.com/s/articleView?id=xcloud.admin_monitorsetup.htm
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.004
+- attack.t1567
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  section:
+    saas.section|re: (?i)^data export
+  text:
+    saas.display|re: (?i)(requested|scheduled|downloaded).*(data )?export
+  condition: section or text
+falsepositives:
+- The weekly backup
+level: medium
+---
+title: Salesforce Many Reports Exported (counted event)
+id: b9f22eaf-228a-5c8b-bc04-47537ed967a4
+name: intact_salesforce_many_reports_exported
+status: experimental
+description: One account exported ten or more reports within an hour.
+references:
+- https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_eventlogfile.htm
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.004
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  log:
+    saas.eventtype: ReportExport
+  live:
+    saas.eventtype|startswith: ReportEvent
+    saas.operation|contains: Export
+  condition: log or live
+falsepositives:
+- The end of a quarter
+level: informational
+---
+title: Salesforce Many Reports Exported
+id: 7bc447ad-0c81-549c-973e-42d8990bed1a
+status: experimental
+description: One account exported ten or more reports within an hour.
+references:
+- https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_eventlogfile.htm
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.004
+correlation:
+  type: event_count
+  rules:
+  - intact_salesforce_many_reports_exported
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+falsepositives:
+- The end of a quarter
+level: medium
+---
+title: Salesforce Very Many Records Read Through the API
+id: cc131f71-3d4d-573f-bf3a-9f650cff673b
+status: experimental
+description: One request of the API gave 100,000 records or more.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/salesforce_rules/salesforce_bulk_data_exfiltration.yml
+- https://developer.salesforce.com/docs/atlas.en-us.object_reference.meta/object_reference/sforce_api_objects_eventlogfile.htm
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.004
+- attack.t1530
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  selection:
+    saas.eventtype|re: ^(API|RestApi|BulkApi2?|BulkApiRequest|BulkApiResult(Event(Store)?)?|ApiEvent|ApiTotalUsage|VisualforceRequest)$
+    saas.rowsprocessed|gte: 100000
+  condition: selection
+falsepositives:
+- 'A data warehouse or a backup: compare the address and the client'
+level: medium

@@ -1,0 +1,445 @@
+# Slack audit log (2026-12-27). Read on the facts of services/fusion/saas_audit.py.
+# Generic: no organisation, account, tool or actor name.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see its `references`:
+#     Panther, Google SecOps and Okta (Apache-2.0), Splunk (Apache-2.0), Microsoft Sentinel (MIT), SigmaHQ (DRL 1.1).
+#   - A rule by "Intact.AI" alone has no published counterpart that we may ship (searched 2026-12-27);
+#     `references` is then the product's own description of the event.
+# Levels: an act that switches off protection or opens the organisation to everybody is high; one
+# administrator action that is also ordinary work is medium; what people do all day is low.
+---
+title: Slack Ownership Transferred
+id: 94d52f28-6d9b-5573-a6cc-988ad3aaeba6
+status: experimental
+description: The primary owner of the workspace or organisation is another account now.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_service_owner_transferred.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_user_privilege_escalation.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - owner_transferred
+    - service_owner_transferred
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: high
+---
+title: Slack User Became Administrator or Owner
+id: b17707ae-d838-5787-8360-15ec9f299fe0
+status: experimental
+description: An account got administrator or owner rights.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_user_privilege_escalation.yml
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/SlackAudit/Analytic%20Rules/SlackAuditUserChangedToAdminOrOwner.yaml
+author: Panther Labs, Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - role_change_to_admin
+    - role_change_to_owner
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Slack Encryption With Own Keys Turned Off
+id: e02799e2-4745-5901-99ff-dbaa2226adaf
+status: experimental
+description: The organisation no longer encrypts its messages with its own keys.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_ekm_unenrolled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event: ekm_unenrolled
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: high
+---
+title: Slack Sign-in Settings Changed
+id: 2a1b74d2-96ce-5866-90b1-4bb506db92f4
+status: experimental
+description: The second factor, single sign-on or the identity provider was changed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_mfa_settings_changed.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_sso_settings_changed.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_idp_configuration_change.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556
+- attack.t1556.006
+- attack.t1484.002
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - pref.two_factor_auth_changed
+    - pref.sso_setting_changed
+    - idp_configuration_added
+    - idp_configuration_deleted
+    - idp_prod_configuration_updated
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Slack Protection of Data or Devices Turned Off
+id: d173a04e-79d7-5e4d-984d-24dc8d665b45
+status: experimental
+description: A rule against data loss, the key log or the control of telephones was switched off.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_dlp_modified.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_intune_mdm_disabled.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_ekm_config_changed.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_information_barrier_modified.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - native_dlp_rule_deactivated
+    - intune_disabled
+    - ekm_logging_config_set
+    - barrier_deleted
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Slack Legal Hold Released
+id: b428c0d2-5619-56bd-8d98-b104b9028dba
+status: experimental
+description: Messages that were kept for a legal case can be deleted again.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_legal_hold_policy_modified.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562
+- attack.t1485
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - legal_hold_policy_released
+    - legal_hold_policy_entities_deleted
+    - legal_hold_policy_exclusion_added
+  condition: selection
+falsepositives:
+- The end of a legal case
+level: medium
+---
+title: Slack Messages Exported
+id: 9a41d7ff-e6e6-5e0b-85a0-fa69ffabbc19
+status: experimental
+description: An export of the messages of the workspace was started or downloaded.
+references:
+- https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213.005
+- attack.t1567
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - manual_export_started
+    - manual_export_completed
+    - manual_export_downloaded
+    - manual_user_export_started
+    - manual_user_export_downloaded
+    - scheduled_export_started
+    - corporate_exports_approved
+  condition: selection
+falsepositives:
+- A planned archive
+level: medium
+---
+title: Slack Private Channel Made Public
+id: c472d52a-f79c-5c51-822a-be946a7731fc
+status: experimental
+description: Each member of the workspace can now read what was written in a private channel.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_private_channel_made_public.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1213.005
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event: private_channel_converted_to_public
+  condition: selection
+falsepositives:
+- The project is no longer secret
+level: medium
+---
+title: Slack Dangerous File Found
+id: 51b7cb4b-d1e6-5e6d-8815-46389e69cb0c
+status: experimental
+description: Slack itself found malicious content in a file that was shared.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_potentially_malicious_file_shared.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.lateral-movement
+- attack.t1566.003
+- attack.t1080
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event: file_malicious_content_detected
+  condition: selection
+falsepositives:
+- A test file
+level: high
+---
+title: Slack Reported Unusual Behaviour
+id: 5915efdc-8720-5073-9192-769c4bd427f6
+status: experimental
+description: Slack itself says that a session, a download or an administrator act is unusual.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_passthrough_anomaly.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.collection
+- attack.t1078.004
+- attack.t1539
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event: anomaly
+  condition: selection
+falsepositives:
+- A user who travels; a new tool
+level: medium
+---
+title: Slack Application Installed or Given More Rights
+id: aee81dda-b6b6-5e93-86f1-8b2dd35f543e
+status: experimental
+description: An application can now read or write in the workspace.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_app_added.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_app_access_expanded.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1550.001
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - app_installed
+    - app_approved
+    - app_scopes_expanded
+    - bot_token_upgraded
+  condition: selection
+falsepositives:
+- 'Ordinary work: read the rights it asked for'
+level: low
+---
+title: Slack Mass File Download (counted event)
+id: 4407a099-f9d3-5152-8dbf-77e23740f8da
+name: intact_slack_mass_file_download
+status: experimental
+description: One account downloaded 50 or more different files within an hour.
+references:
+- https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1213.005
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event: file_downloaded
+  condition: selection
+falsepositives:
+- A user who leaves a project and keeps the plans
+level: informational
+---
+title: Slack Mass File Download
+id: ed22e377-42d4-52e0-bb0e-b68c16776367
+status: experimental
+description: One account downloaded 50 or more different files within an hour.
+references:
+- https://docs.slack.dev/reference/audit-logs-api/methods-actions-reference/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1213.005
+correlation:
+  type: value_count
+  rules:
+  - intact_slack_mass_file_download
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 50
+    field: saas.entityfileid
+falsepositives:
+- A user who leaves a project and keeps the plans
+level: medium
+---
+title: Slack Many Archives Uploaded (counted event)
+id: c428e27e-0696-5126-bc6f-3bc50b919b97
+name: intact_slack_many_archives_uploaded
+status: experimental
+description: One account uploaded ten or more archives within an hour.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/SlackAudit/Analytic%20Rules/SlackAuditMultipleArchivedFilesUploadedInShortTimePeriod.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1567
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event: file_uploaded
+    saas.entityfilename|re: (?i)\.(zip|7z|rar|tar|tgz|gz|bz2|xz|zst)$
+  condition: selection
+falsepositives:
+- A release is shared
+level: informational
+---
+title: Slack Many Archives Uploaded
+id: 771b1700-5651-5354-adca-3d4abbb11f6d
+status: experimental
+description: One account uploaded ten or more archives within an hour.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/SlackAudit/Analytic%20Rules/SlackAuditMultipleArchivedFilesUploadedInShortTimePeriod.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1567
+correlation:
+  type: event_count
+  rules:
+  - intact_slack_many_archives_uploaded
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+falsepositives:
+- A release is shared
+level: medium
+---
+title: Slack All Sessions Ended by an Administrator
+id: c1804fd5-8f6c-56b4-8f50-3930eea7d1ff
+status: experimental
+description: All users, or many of them, were signed out.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/slack_rules/slack_application_dos.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1531
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event: bulk_session_reset_by_admin
+  condition: selection
+falsepositives:
+- The answer to an incident
+level: medium
+---
+title: Slack Program Shared
+id: add58ac6-d7ca-51ab-9b2d-c52dee0c9b76
+status: experimental
+description: A program or a script was downloaded from Slack.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/SlackAudit/Analytic%20Rules/SlackAuditSuspiciousFileDownloaded.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.lateral-movement
+- attack.t1566.003
+- attack.t1204.002
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event: file_downloaded
+    saas.entityfilename|re: (?i)\.(exe|scr|com|hta|vbs|vbe|jse|wsf|lnk|ps1|bat|cmd|iso|img|msi|dll)$
+  condition: selection
+falsepositives:
+- A tool that a colleague made
+level: medium

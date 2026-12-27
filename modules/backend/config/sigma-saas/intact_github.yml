@@ -1,0 +1,606 @@
+# GitHub audit log (2026-12-27), beside the SigmaHQ and Splunk rules that were there. Read on the facts of
+# services/fusion/saas_audit.py, so the export, the stream, Log Analytics and Elastic say the same.
+# Generic: no organisation, account, tool or actor name.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see its `references`:
+#     Panther, Google SecOps and Okta (Apache-2.0), Splunk (Apache-2.0), Microsoft Sentinel (MIT), SigmaHQ (DRL 1.1).
+#   - A rule by "Intact.AI" alone has no published counterpart that we may ship (searched 2026-12-27);
+#     `references` is then the product's own description of the event.
+# Levels: an act that switches off protection or opens the organisation to everybody is high; one
+# administrator action that is also ordinary work is medium; what people do all day is low.
+---
+title: GitHub Audit Log Stream Deleted or Paused
+id: 23651735-0e42-596a-aa69-4b8417a709f8
+status: experimental
+description: The stream that sends the audit log to a SIEM was deleted or paused.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_enterprise_audit_log_stream_destroyed.yaral
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/github_enterprise_disable_audit_log_event_stream.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/github_enterprise_pause_audit_log_event_stream.yml
+author: Google (Security Operations), Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: github
+  service: intact
+detection:
+  gone:
+    intact.event: audit_log_streaming.destroy
+  stopped:
+    intact.event: audit_log_streaming.update
+    saas.auditlogstreamenabled: 'false'
+  said:
+    intact.event: audit_log_streaming.update
+    saas.reason|contains: pause
+  condition: gone or stopped or said
+falsepositives:
+- The SIEM was replaced
+level: high
+---
+title: GitHub Single Sign-on Turned Off
+id: f7cabd31-f0c6-5b65-813d-2666ff3fb1cb
+status: experimental
+description: Accounts can open the organisation without the identity provider of the company.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_sso_configuration_modified.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/github_rules/github_org_auth_modified.yml
+author: Google (Security Operations), Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556
+- attack.t1562
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - org.disable_saml
+    - org.saml_disabled
+    - business.disable_saml
+    - business.disable_oidc
+    - org.disable_oidc
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: high
+---
+title: GitHub Single Sign-on Settings Changed
+id: 8eb05185-c2cd-5520-a2e2-879ecc33a8f0
+status: experimental
+description: The identity provider that GitHub trusts was changed.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_sso_configuration_modified.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/github_rules/github_org_auth_modified.yml
+author: Google (Security Operations), Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1484.002
+- attack.t1556
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - org.update_saml_provider_settings
+    - business.update_saml_provider_settings
+    - business.enable_saml
+    - org.enable_saml
+    - business.enable_oidc
+  condition: selection
+falsepositives:
+- A new certificate
+level: medium
+---
+title: GitHub Address Allow List Turned Off
+id: 8683a143-1791-5400-98a9-5a4a20790dba
+status: experimental
+description: The organisation can be opened from each address again.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/github_rules/github_org_ip_allowlist.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/github_enterprise_disable_ip_allow_list.yml
+author: Panther Labs, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - ip_allow_list.disable
+    - ip_allow_list.disable_for_installed_apps
+    - ip_allow_list.disable_user_level_enforcement
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: GitHub Private Repository Made Public
+id: 44685787-9c82-51d1-a8bb-c0a4df4c0d59
+status: experimental
+description: A repository that was private or internal can now be read by everybody.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_repository_visibility_changed_to_public.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/github_rules/github_repo_visibility_change.yml
+author: Google (Security Operations), Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.exfiltration
+- attack.t1567.001
+- attack.t1213.003
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - repo.access
+    - repo.visibility_change
+  now:
+    saas.visibility: public
+  flag:
+    saas.publicrepo: 'true'
+  was:
+    saas.previousvisibility:
+    - private
+    - internal
+  asked:
+    saas.previousvisibility: public
+  condition: selection and (now or (flag and was)) and not asked
+falsepositives:
+- A project is published
+level: medium
+---
+title: GitHub Many Repositories Cloned (counted event)
+id: ab365e9c-8051-5595-92d4-30158b3c23ca
+name: intact_github_many_repositories_cloned
+status: experimental
+description: One account cloned 20 or more repositories that are not public within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_high_number_of_non_public_github_repositories_cloned.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1213.003
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event: git.clone
+  public:
+    saas.repositorypublic: 'true'
+  bot:
+    saas.actorisbot: 'true'
+  condition: selection and not public and not bot
+falsepositives:
+- A build system or a new computer of a developer
+level: informational
+---
+title: GitHub Many Repositories Cloned
+id: 60fdc82f-34e1-5ea3-9191-1897985de118
+status: experimental
+description: One account cloned 20 or more repositories that are not public within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_high_number_of_non_public_github_repositories_cloned.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1213.003
+correlation:
+  type: value_count
+  rules:
+  - intact_github_many_repositories_cloned
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 20
+    field: intact.object
+falsepositives:
+- A build system or a new computer of a developer
+level: medium
+---
+title: GitHub Many Repositories Downloaded (counted event)
+id: 90e3725a-306f-545b-89a5-5177ca45dd63
+name: intact_github_many_repositories_downloaded
+status: experimental
+description: One account downloaded ten or more repositories that are not public as an archive within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_high_number_of_non_public_github_repositories_downloaded.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1213.003
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event: repo.download_zip
+  public:
+    saas.publicrepo: 'true'
+  condition: selection and not public
+falsepositives:
+- A backup
+level: informational
+---
+title: GitHub Many Repositories Downloaded
+id: 2be98f6b-3633-5fcf-9e63-e1e8a936a901
+status: experimental
+description: One account downloaded ten or more repositories that are not public as an archive within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_high_number_of_non_public_github_repositories_downloaded.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.collection
+- attack.t1213.003
+correlation:
+  type: value_count
+  rules:
+  - intact_github_many_repositories_downloaded
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- A backup
+level: medium
+---
+title: GitHub Many Repositories Deleted (counted event)
+id: 702f97e4-018f-5047-8c50-069e330042bb
+name: intact_github_many_repositories_deleted
+status: experimental
+description: One account deleted five or more repositories within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_repository_archived_or_deleted.yaral
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GitHub/Hunting%20Queries/Mass%20Deletion%20of%20Repositories%20.yaml
+author: Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event: repo.destroy
+  condition: selection
+falsepositives:
+- A clean-up of test repositories
+level: informational
+---
+title: GitHub Many Repositories Deleted
+id: 00ee28a1-850e-5d1a-ac7b-b0409f2c4c7f
+status: experimental
+description: One account deleted five or more repositories within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_repository_archived_or_deleted.yaral
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GitHub/Hunting%20Queries/Mass%20Deletion%20of%20Repositories%20.yaml
+author: Google (Security Operations), Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: value_count
+  rules:
+  - intact_github_many_repositories_deleted
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- A clean-up of test repositories
+level: high
+---
+title: GitHub Branch Protection Removed in Many Repositories (counted event)
+id: c28c6ef6-253f-5b22-8640-38abe0cb28d2
+name: intact_github_branch_protection_removed_in_many_repositories
+status: experimental
+description: One account removed the branch rules of three or more repositories within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_repository_branch_protection_rules_disabled.yaral
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/github_enterprise_disable_classic_branch_protection_rule.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/github_enterprise_delete_branch_ruleset.yml
+author: Google (Security Operations), Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1195.002
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - protected_branch.destroy
+    - repository_ruleset.destroy
+    - repository_branch_protection_evaluation.disable
+  condition: selection
+falsepositives:
+- A move from branch protection to rulesets
+level: informational
+---
+title: GitHub Branch Protection Removed in Many Repositories
+id: 07ebe2ba-db98-5e44-b9a0-28e997c7492a
+status: experimental
+description: One account removed the branch rules of three or more repositories within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_repository_branch_protection_rules_disabled.yaral
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/github_enterprise_disable_classic_branch_protection_rule.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/github_enterprise_delete_branch_ruleset.yml
+author: Google (Security Operations), Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1195.002
+correlation:
+  type: value_count
+  rules:
+  - intact_github_branch_protection_removed_in_many_repositories
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 3
+    field: intact.object
+falsepositives:
+- A move from branch protection to rulesets
+level: medium
+---
+title: GitHub Branch Rule Overridden
+id: 3eecbc65-6c30-5dc4-998f-ae708939766d
+status: experimental
+description: An administrator wrote to a protected branch against its rule.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/github_rules/github_branch_policy_override.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1195.002
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event: protected_branch.policy_override
+  condition: selection
+falsepositives:
+- An urgent repair
+level: low
+---
+title: GitHub Enterprise Deleted
+id: c63e08e2-7fb2-55e6-b008-bd5bf634f73f
+status: experimental
+description: The enterprise account was deleted.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_enterprise_deleted.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event: business.delete
+  condition: selection
+falsepositives:
+- The contract ended
+level: high
+---
+title: GitHub Owner of the Organisation Added
+id: 3ae44ea2-101d-513c-ad12-af00d7757a6c
+status: experimental
+description: A member became an owner of the organisation or of the enterprise.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/github_rules/github_user_role_updated.yml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_invitation_sent_to_non_company_email_domain.yaral
+author: Panther Labs, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: github
+  service: intact
+detection:
+  member:
+    intact.event:
+    - org.update_member
+    - org.add_member
+    saas.permission:
+    - admin
+    - owner
+  admin:
+    intact.event:
+    - business.add_admin
+    - business.invite_admin
+  condition: member or admin
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: GitHub Recovery Codes of the Organisation Opened
+id: 1c679f5c-4265-517e-98a3-c3f251370cad
+status: experimental
+description: Codes that open the organisation without single sign-on were shown, printed, downloaded or made.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_enterprise_or_organization_recovery_codes_activity.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1552
+- attack.t1556.006
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - business.recovery_codes_downloaded
+    - business.recovery_codes_generated
+    - business.recovery_codes_printed
+    - business.recovery_codes_viewed
+    - org.recovery_codes_downloaded
+    - org.recovery_codes_generated
+    - org.recovery_codes_printed
+    - org.recovery_codes_viewed
+    - business.recovery_code_used
+    - org.recovery_code_used
+  condition: selection
+falsepositives:
+- The first set-up of single sign-on
+level: medium
+---
+title: GitHub Access Tokens Approved Without a Review
+id: 46ffcb22-2098-52da-9b94-e49bedd7f199
+status: experimental
+description: Personal access tokens get into the organisation without the consent of an owner.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_personal_access_token_auto_approve_policy_modified.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1562
+- attack.t1098.001
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - auto_approve_personal_access_token_requests.enable
+    - forbid_auto_approve_personal_access_token_requests.disable
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: GitHub Deploy Key With Write Rights Created
+id: b6c749c1-9171-51a7-b70a-7e2384e90035
+status: experimental
+description: A key that can write to a repository, and that belongs to no person, was added.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_repository_deploy_key_created_or_modified.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.004
+- attack.t1195.002
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event: public_key.create
+  write:
+    saas.readonly: 'false'
+  condition: selection and write
+falsepositives:
+- A new deployment
+level: medium
+---
+title: GitHub Webhook Created
+id: 7e413de5-0672-5f22-ba01-6d5c7597f5c5
+status: experimental
+description: Each event of the repository or organisation is now sent to an address outside.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/github_rules/github_webhook_modified.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/github_rules/github_repo_hook_modified.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.exfiltration
+- attack.t1546
+- attack.t1567
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event: hook.create
+  condition: selection
+falsepositives:
+- A new integration
+level: low
+---
+title: GitHub Token of Workflows Can Write
+id: 4567d465-0f20-5b55-ac3d-5d0db7224825
+status: experimental
+description: The default rights of the token that each workflow gets were changed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/github_rules/github_workflow_permission_modified.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1195.002
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - org.set_default_workflow_permissions
+    - business.set_default_workflow_permissions
+    - repo.set_default_workflow_permissions
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: GitHub Secret Found in a Repository
+id: c15f5c04-0112-520f-a2aa-9523362a7aad
+status: experimental
+description: GitHub itself found a password or key in the code.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/github/github_secret_scanning_alert.yaral
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/github_rules/github_secret_scanning_alert_created.yml
+author: Google (Security Operations), Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event: secret_scanning_alert.create
+  condition: selection
+falsepositives:
+- A key of a test
+level: medium

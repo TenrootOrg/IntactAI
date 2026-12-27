@@ -1,4 +1,4 @@
-"""SaaS and sign-in products (Auth0, JumpCloud, Ping, Duo, Keycloak, ...): what happened, under one set of names.
+"""SaaS and sign-in products (Okta, Auth0, GitHub, Slack, Snowflake, ...): what happened, under one set of names.
 
 One event has another spelling in each export: actor.alternateId (API, CSV), actor_alternateId_s
 (Log Analytics), okta.actor.alternate_id (Elastic), data.actor... (a webhook). fields() reads them all
@@ -22,8 +22,10 @@ _UTC_MARK = re.compile(r"\s*\[UTC\]$", re.I)                # ... and its CSV ex
 # What a transport puts around the event. (Not "source" or "result": Ping has fields of these names.)
 _ENVELOPE = {"_source", "json", "data", "detail", "event", "body", "attributes", "payload"}
 # Elastic puts the product's own fields under its name and the kind of log: auth0.logs.data.type
-_ELASTIC = {"auth0", "jumpcloud", "ping_one", "ping_federate", "cisco_duo", "keycloak"}
-_KIND = _ENVELOPE | {"logs", "audit", "auth", "admin", "activity", "events"}
+_ELASTIC = {"auth0", "jumpcloud", "ping_one", "ping_federate", "cisco_duo", "keycloak", "okta", "github", "slack", "gitlab", "salesforce", "snowflake",
+            "atlassian_jira", "atlassian_confluence", "atlassian_cloud", "cloudflare", "box_events", "dropbox", "zoom", "1password", "onepassword", "bitwarden", "lastpass", "onelogin"}
+_KIND = _ENVELOPE | {"logs", "audit", "auth", "admin", "activity", "events", "setup_audit_trail", "login", "item_usages", "signin_attempts", "audit_events",
+                     "detailed_shared_folder", "user", "operation"}
 
 
 @functools.lru_cache(100_000)
@@ -40,15 +42,28 @@ def _name(key):
     return re.sub(r"[^a-z0-9]", "", "".join(parts).lower()), n
 
 
+# Microsoft's name in OktaV2_CL: Okta's own
+_RENAMED = {"eventoriginaltype": "eventtype", "originaloutcomeresult": "outcomeresult", "eventoriginalresultdetails": "outcomereason", "originalactoralternateid": "actoralternateid",
+            "actorsessionid": "authenticationcontextexternalsessionid", "srcipaddr": "clientipaddress", "srcdvcos": "clientuseragentos", "srcgeocountry": "clientgeographicalcontextcountry",
+            "httpuseragent": "clientuseragentrawuseragent", "eventmessage": "displaymessage", "originaltarget": "target"}
+
+
 def fields(row) -> dict:
     """{name: value} of the cells that are not empty; of two with one name, the one with the shorter path"""
     out, depth = {}, {}
     for k, v in row.items():
-        if v in (None, ""):
+        if v in (None, "", "null"):
             continue
         n, d = _name(k)
         if n not in out or d < depth[n]:
             out[n], depth[n] = v, d
+    if "eventoriginaltype" in out:
+        for theirs, name in _RENAMED.items():
+            if theirs in out:
+                out.setdefault(name, out[theirs])
+        out["eventtype"] = out["eventoriginaltype"]
+        for n in [n for n in out if n.startswith("debugdata")]:
+            out["debugcontextdebugdata" + n[9:]] = out[n]
     return out
 
 
@@ -65,20 +80,53 @@ _PRODUCTS = (
     ("duo", ("factor", "result"), ("txid", "accessdeviceip", "accessip", "applicationname", "integration", "authdevicename")),
     ("jumpcloud", ("eventtype",), ("initiatedbytype", "initiatedbyid", "initiatedbyemail", "initiatedbyusername")),
     ("jumpcloud", ("eventtype", "service", "organization"), ("timestamp", "id")),
+    ("okta", ("eventtype",), ("actoralternateid", "outcomeresult", "legacyeventtype")),
+    ("github", ("action",), ("org", "repo", "business", "repository", "actorid", "documentid")),
+    ("slack", ("action", "entitytype"), ("actortype", "actorusername", "actoruseremail", "contextlocationid", "contextipaddress")),
+    ("salesforce", ("action", "section"), ("display", "delegateuser", "createdbyid", "createddate", "sourcenamespaceprefix")),
+    ("salesforce", ("action", "display"), ("delegateuser", "createdbyid", "createddate")),
+    ("salesforce", ("logintype", "status"), ("loginurl", "sourceip", "loginid")),
+    ("salesforce", ("eventtype", "organizationid"), ("useridderived", "requestid", "cputime")),
+    ("salesforce", ("eventidentifier",), ("policyoutcome", "loginkey", "sessionkey", "evaluationtime")),
+    ("snowflake", ("querytext",), ("querytype", "executionstatus", "rolename", "warehousename")),
+    ("snowflake", ("eventtype", "clientip", "issuccess"), ("reportedclienttype", "firstauthenticationfactor", "username")),
+    ("gitlab", ("entityid", "entitytype"), ("authorid", "authorname")),
+    ("onelogin", ("eventtypeid",), ("accountid", "actoruserid", "ipaddr", "actorusername")),
+    ("atlassian", ("action", "actorid"), ("locationip", "containertype", "contexttype", "processedat")),
+    ("confluence", ("summary", "category"), ("affectedobjectname", "affectedobjectobjecttype", "authordisplayname", "superadmin")),
+    ("jira", ("summary", "category"), ("authorkey", "authoraccountid", "objectitemname", "objectitemtypename")),
+    ("cloudflare", ("actiontype", "resourcetype"), ("when", "actoremail", "actorip", "actoripaddress", "interface")),
+    ("box", ("eventtype",), ("createdbylogin", "createdbyid")),
+    ("dropbox", ("eventtypetag",), ("eventcategorytag", "actortag", "actoruseremail")),
+    ("zoom", ("operator", "operationdetail"), ("categorytype", "action")),
+    ("1password", ("actoruuid", "action", "objecttype"), ("objectuuid", "uuid")),
+    ("1password", ("itemuuid", "vaultuuid"), ("action", "useruuid", "useremail")),
+    ("1password", ("category", "type", "targetuseruuid"), ("sessionuuid", "clientappname")),
+    ("bitwarden", ("object", "type"), ("actinguserid", "memberid", "ipaddress")),
+    ("lastpass", ("action", "data", "username", "ipaddress"), ("time", "timestamp")),
+    ("keeper", ("auditevent",), ("remoteaddress", "username", "enterpriseid")),
     ("auth0", ("type",), ("logid", "clientid", "clientname", "connection", "connectionid", "strategy", "classification")),
 )
+# Where the two names are common ones: what the value must look like
+_LOOKS = {("keycloak", "type"): r"[A-Z][A-Z_]+", ("github", "action"): r"[a-z0-9_]+\.[a-z0-9_]+", ("bitwarden", "object"): "event", ("bitwarden", "type"): r"[12]\d{3}"}
 # product: {our name: the name that the installed rules read}
 _OLD_NAMES = {
     "duo": {"eventtype": "event_type", "reason": "reason", "result": "result", "action": "action"},
+    "okta": {"eventtype": "eventType", "outcomeresult": "outcome.result", "outcomereason": "outcome.reason", "actoralternateid": "actor.alternateId", "targetdisplayname": "target.displayName",
+             "displaymessage": "displayMessage", "legacyeventtype": "legacyEventType", "securitycontextisproxy": "securityContext.isProxy",
+             "debugcontextdebugdatarequesturi": "debugContext.debugData.requestUri", "debugcontextdebugdatabehaviors": "debugContext.debugData.behaviors",
+             "debugcontextdebugdatalogonlysecuritydata": "debugContext.debugData.logOnlySecurityData", "debugcontextdebugdatafactor": "debugContext.debugData.factor"},
+    "github": {"action": "action", "reason": "reason"},
 }
 
 
-def product_of(f):
+def product_of(f, empty=()):
+    """`empty`: the columns of the export that have no value in this row; they name the product too"""
     for p, every, one in _PRODUCTS:
-        if all(n in f for n in every) and any(n in f for n in one):
+        if all(n in f for n in every) and any(n in f or n in empty for n in one):
             if p == "auth0" and not ("logid" in f and "date" in f or _AUTH0_TYPE.fullmatch(str(f["type"]))):
                 continue
-            if p == "keycloak" and "type" in every and not re.fullmatch(r"[A-Z][A-Z_]+", str(f["type"])):
+            if any((p, n) in _LOOKS and not re.fullmatch(_LOOKS[p, n], str(f[n])) for n in every):
                 continue
             return p
     return ""
@@ -198,12 +246,69 @@ def _auth0(f):
             "false" if fail or t[:1] == "f" or t.startswith("limit") else "true", sign, mfa)
 
 
-_READ = {"keycloak": _keycloak, "pingone": _pingone, "pingfederate": _pingfederate, "duo": _duo, "jumpcloud": _jumpcloud, "auth0": _auth0}
+def _snowflake(f):
+    if "querytext" in f:
+        return (_first(f, "querytype"), _first(f, "username"), _first(f, "databasename", "rolename"), "", _good(_first(f, "executionstatus")), "", False)
+    ok = _good(_first(f, "issuccess"))
+    return ("LOGIN", _first(f, "username"), _first(f, "reportedclienttype"), _first(f, "clientip"), ok, "ok" if ok == "true" else "fail", "secondauthenticationfactor" in f)
+
+
+def _gitlab(f):
+    for n in [n for n in f if n.startswith("details")]:     # the API's own envelope
+        f.setdefault(n[7:], f[n])
+    act = next((f"{w} {_first(f, w)}" for w in ("change", "add", "remove") if _first(f, w)), "")
+    return (_first(f, "custommessage", "eventname") or act or _first(f, "with", "eventtype"), _first(f, "authorname", "authoremail", "authorid"),
+            _first(f, "entitypath", "targetdetails"), _first(f, "ipaddress"), "false" if _first(f, "failedlogin") else "true",
+            "fail" if _first(f, "failedlogin") else "ok" if _first(f, "with") else "", False)
+
+
+def _good(v):
+    return "false" if re.match(r"(?i)(fail|error|deny|denied|forbid|unauth|false|no$|invalid|block|reject|login_error|incident)", v) else "true"
+
+
+# The other products say it in one field each: event, actor, object, address, result; a good sign-in, a bad one (the event and the result, "x|y")
+_SAYS = {
+    "okta": (("eventtype",), ("actoralternateid", "actordisplayname", "actorid"), ("targetdisplayname", "targetalternateid"), ("clientipaddress", "clientip"), ("outcomeresult",),
+             r"user\.(session\.start|authentication\.auth_via_(mfa|radius))\|(SUCCESS|ALLOW)", r"user\.(session\.start|authentication\.auth_via_(mfa|radius))\|(FAILURE|DENY)|user\.mfa\.okta_verify\.deny_push.*"),
+    "github": (("action",), ("actor", "username", "user"), ("repo", "repository", "org", "business"), ("actorip", "clientip", "sourceip"), (), "", r"user\.failed_login.*"),
+    "slack": (("action",), ("actoruseremail", "actorusername", "actoruserid"), ("entityusername", "entityfilename", "entitychannelname", "entityappname", "entityworkspacename", "entityid"),
+              ("contextipaddress", "sourceip"), (), r"user_login\|.*", r"user_login_failed\|.*"),
+    "salesforce": (("eventtype", "action", "eventname", "logintype"), ("username", "createdbyusername", "createdbyname", "createdby", "user", "useridderived", "userid"),
+                   ("queriedentities", "entityname", "reportid", "delegateuser", "application"), ("sourceip", "clientip"), ("status", "loginstatus"),
+                   r"[^|]*(application|login|sso|remote access|oauth|api)[^|]*\|(success|login_no_error)", r"[^|]*(application|login|sso|remote access|oauth|api)[^|]*\|.*(invalid|fail|lock|restricted|error).*"),
+    "onelogin": (("eventtypeid",), ("username", "actorusername", "userid"), ("appname", "rolename", "username"), ("ipaddr",), (), r"5\|.*", r"[69]\|.*"),
+    "atlassian": (("action",), ("actoremail", "actorname", "actorid"), ("contextattributesname", "contextid", "containerid"), ("locationip",), (), "", ""),
+    "jira": (("summary",), ("authorkey", "authoraccountid"), ("objectitemname",), ("remoteaddress",), (), "", ""),
+    "confluence": (("summary",), ("authordisplayname", "authorusername"), ("affectedobjectname",), ("remoteaddress",), (), "", ""),
+    "cloudflare": (("actiontype",), ("actoremail", "actorid"), ("resourceid", "resourcetype"), ("actorip", "actoripaddress"), ("actionresult",), r"login\|(true|success)?", r"login\|(false|failure)"),
+    "box": (("eventtype",), ("createdbylogin", "createdbyname", "createdbyid"), ("sourceitemname", "sourcename", "sourcelogin"), ("ipaddress",), (), r"(LOGIN|ADMIN_LOGIN)\|.*", r"FAILED_LOGIN\|.*"),
+    "dropbox": (("eventtypetag",), ("actoruseremail", "actoradminemail"), ("assetspathcontextual", "assetsdisplayname", "participantsuseremail"), ("origingeolocationipaddress",), (), r"login_success\|.*", r"login_fail\|.*"),
+    "zoom": (("action",), ("operator",), ("categorytype",), (), (), "", ""),
+    "1password": (("action", "category"), ("actordetailsemail", "useremail", "targetuseremail", "actoruuid"), ("objectuuid", "itemuuid"), ("sessionip", "clientipaddress", "clientip"), (),
+                  r"success\|.*", r"(credentials|mfa|modern_version|firewall)[a-z_]*failed[a-z_]*\|.*"),
+    "bitwarden": (("type",), ("actinguserid", "memberid"), ("itemid", "collectionid", "memberid", "groupid"), ("ipaddress",), (), r"1000\|.*", r"100[56]\|.*"),
+    "lastpass": (("action",), ("username",), ("data",), ("ipaddress",), (), r"log in\|.*", r"failed login attempt\|.*"),
+    "keeper": (("auditevent",), ("username",), ("sharedfolderuid", "recorduid", "tousername"), ("remoteaddress",), (), r"login\|.*", r"login_failure\|.*"),
+}
+
+
+def _says(p, f):
+    event, who, what, ip, result, good, bad = _SAYS[p]
+    e, res = _first(f, *event), _first(f, *result)
+    both = f"{e}|{res}"
+    sign = "ok" if good and re.fullmatch(good, both, re.I) else "fail" if bad and re.fullmatch(bad, both, re.I) else ""
+    return (e, _first(f, *who), _first(f, *what), _first(f, *ip), "false" if sign == "fail" else _good(res), sign,
+            bool(re.search(r"(?i)mfa|push", both)) and _first(f, "debugcontextdebugdatafactor") != "PASSWORD_AS_FACTOR")
+
+
+_READ = {"keycloak": _keycloak, "pingone": _pingone, "pingfederate": _pingfederate, "duo": _duo, "jumpcloud": _jumpcloud, "auth0": _auth0, "snowflake": _snowflake, "gitlab": _gitlab}
 
 
 def facts(row) -> dict:
     """The saas.* and intact.* fields of a row of a known product, {} for any other row."""
     f = fields(row)
+    if "entityentitytype" in f:
+        f.setdefault("entitytype", f["entityentitytype"])
     if "typeid" in f and "type" in f:                      # Elastic: "Failed login" is the type, its code is the id
         f["type"] = f["typeid"]
     if "event" in f and ("trackingid" in f and "status" in f or "ping_federate.audit.event" in row):
@@ -214,17 +319,17 @@ def facts(row) -> dict:
             got = _first(f, *old)
             if got:
                 f[new] = got
-    p = product_of(f)
+    p = product_of(f, {_name(k)[0] for k, v in row.items() if v in (None, "")})
     if not p:
         return {}
     more = {}
     for n, v in f.items():
-        if isinstance(v, list) or isinstance(v, str) and v[:1] == "[" and "{" in v[:4]:
+        if isinstance(v, list) or isinstance(v, str) and v[:1] == "[" and "{" in v[:20]:
             _flat_items(v, n, more)
     for n, v in more.items():
         f.setdefault(n, v)
-    event, who, what, ip, ok, sign, mfa = _READ[p](f)
-    out = {"intact.saas": p, "intact.event": event, "intact.actor": who, "intact.object": what, "intact.ip": ip, "intact.ok": ok,
+    event, who, what, ip, ok, sign, mfa = _READ[p](f) if p in _READ else _says(p, f)
+    out = {"intact.saas": p, "intact.event": event, "intact.actor": who, "intact.object": what, "intact.ip": ip, "intact.ok": ok, "intact.reason": _first(f, "outcomereason"),
            "intact.sign_in": sign, "intact.mfa": "true" if mfa else ""}
     out = {k: v for k, v in out.items() if v != ""}
     out.update((f"saas.{n}", v) for n, v in f.items())

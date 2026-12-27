@@ -1,0 +1,710 @@
+# Okta System Log (2026-12-27), beside the SigmaHQ and Splunk rules that were there. Read on the facts of
+# services/fusion/saas_audit.py, so the API, Log Analytics (Okta_CL, OktaV2_CL), Splunk and Elastic say the same.
+# Generic: no organisation, account, tool or actor name.
+#   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see its `references`:
+#     Panther, Google SecOps and Okta (Apache-2.0), Splunk (Apache-2.0), Microsoft Sentinel (MIT), SigmaHQ (DRL 1.1).
+#   - A rule by "Intact.AI" alone has no published counterpart that we may ship (searched 2026-12-27);
+#     `references` is then the product's own description of the event.
+# Levels: an act that switches off protection or opens the organisation to everybody is high; one
+# administrator action that is also ordinary work is medium; what people do all day is low.
+---
+title: Okta Super Administrator Role Given
+id: 387e303a-0d59-59bb-80c9-878b9a9b112d
+status: experimental
+description: 'An account or a group got the super or organisation administrator role: it can now do everything in the organisation.'
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/new_super_admin_added_or_removed.yml
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/okta_rules/okta_admin_role_assigned.yml
+author: Okta, Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user.account.privilege.grant
+    - group.privilege.grant
+    intact.ok: 'true'
+  granted:
+    saas.debugcontextdebugdataprivilegegranted|re: (?i)super admin|organization admin|super organization
+  role:
+    saas.targetdisplayname|re: (?i)^(super (organization )?admin|organization admin)
+  condition: selection and (granted or role)
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: high
+---
+title: Okta Log Stream Deleted or Stopped
+id: 4da149c7-6916-5788-920d-10b82ba457e2
+status: experimental
+description: The stream that sends the system log to a SIEM was deleted or switched off.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/log_stream_tampering.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - system.log_stream.lifecycle.delete
+    - system.log_stream.lifecycle.deactivate
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The SIEM was replaced
+level: high
+---
+title: Okta Sign-in Rule No Longer Asks for Two Factors
+id: 8d33dfee-8cf7-555b-8634-f6e0646c6900
+status: experimental
+description: A rule of an authentication policy was changed from two factors to one.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/authentication_policy_mfa_downgrade.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556.006
+- attack.t1556.009
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: policy.rule.update
+    saas.targetchangedetailsfrompolicyruleactionjson|re: 'factorMode\\?" ?: ?\\?"2FA'
+    saas.targetchangedetailstopolicyruleactionjson|re: 'factorMode\\?" ?: ?\\?"1FA'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: high
+---
+title: Okta Session Probably Stolen
+id: e35118da-ed3c-5611-a08b-bee2ae6647bc
+status: experimental
+description: Okta itself says that a session is used by somebody else.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/itp_suspected_session_hijacking.yml
+- https://github.com/okta/customer-detections/blob/master/detections/user_denied_access_due_to_session_binding.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1539
+- attack.t1550.004
+logsource:
+  product: okta
+  service: intact
+detection:
+  risk:
+    intact.event: user.risk.detect
+    saas.debugcontextdebugdatarisk|contains: suspected to be hijacked
+  other:
+    intact.event: security.session.detect_client_roaming
+  condition: risk or other
+falsepositives:
+- A user behind a changing VPN address
+level: high
+---
+title: Okta User Risk Is High
+id: aa3b0a16-103d-556f-90bd-6381b10b159e
+status: experimental
+description: Okta itself set the risk of a user to high.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/itp_user_risk_changed_to_high.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1078.004
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: user.risk.detect
+    saas.debugcontextdebugdatarisk|re: (?i)level=HIGH
+  condition: selection
+falsepositives:
+- A user who travels
+level: medium
+---
+title: Okta Session Used on Two Operating Systems (counted event)
+id: 57497a54-7557-53cd-8096-79858d884527
+name: intact_okta_session_used_on_two_operating_systems
+status: experimental
+description: 'One session identifier came from two or more operating systems within a day: a stolen session cookie. (The telephone that answers a push request writes its own system: those events do not count.)'
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/suspicious_use_of_an_okta_session_cookie.yml
+- https://github.com/splunk/security_content/blob/develop/detections/application/okta_suspicious_use_of_a_session_cookie.yml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/okta/okta_suspicious_use_of_a_session_cookie.yaral
+author: Okta, Splunk, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1539
+- attack.t1550.004
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user.authentication.sso
+    - user.session.start
+    - user.session.access_admin_app
+    - policy.evaluate_sign_on
+    saas.authenticationcontextexternalsessionid|re: ^[A-Za-z0-9_-]{8,}$
+    saas.clientuseragentos|exists: true
+  none:
+    saas.clientuseragentos: Unknown
+  word:
+    saas.authenticationcontextexternalsessionid: unknown
+  condition: selection and not none and not word
+falsepositives:
+- A browser that shows itself as a telephone (developer tools)
+level: informational
+---
+title: Okta Session Used on Two Operating Systems
+id: a950304a-d023-5bb1-a7b9-62ec30d9f91e
+status: experimental
+description: 'One session identifier came from two or more operating systems within a day: a stolen session cookie. (The telephone that answers a push request writes its own system: those events do not count.)'
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/suspicious_use_of_an_okta_session_cookie.yml
+- https://github.com/splunk/security_content/blob/develop/detections/application/okta_suspicious_use_of_a_session_cookie.yml
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/okta/okta_suspicious_use_of_a_session_cookie.yaral
+author: Okta, Splunk, Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1539
+- attack.t1550.004
+correlation:
+  type: value_count
+  rules:
+  - intact_okta_session_used_on_two_operating_systems
+  group-by:
+  - saas.authenticationcontextexternalsessionid
+  timespan: 1d
+  condition:
+    gte: 2
+    field: saas.clientuseragentos
+falsepositives:
+- A browser that shows itself as a telephone (developer tools)
+level: medium
+---
+title: Okta User Signed In From Two Countries (counted event)
+id: cb3f1c59-5fbc-5986-a703-a2c1574d28e8
+name: intact_okta_user_signed_in_from_two_countries
+status: experimental
+description: One user signed in from two or more countries within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/okta/okta_user_logins_from_multiple_cities.yaral
+- https://github.com/splunk/security_content/blob/develop/detections/application/okta_user_logins_from_multiple_cities.yml
+author: Google (Security Operations), Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1078.004
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: user.session.start
+    intact.ok: 'true'
+    saas.clientgeographicalcontextcountry|exists: true
+  condition: selection
+falsepositives:
+- A VPN of the organisation or of the user
+level: informational
+---
+title: Okta User Signed In From Two Countries
+id: ed41f672-29c4-535d-a261-0b28d1dcfca2
+status: experimental
+description: One user signed in from two or more countries within an hour.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/okta/okta_user_logins_from_multiple_cities.yaral
+- https://github.com/splunk/security_content/blob/develop/detections/application/okta_user_logins_from_multiple_cities.yml
+author: Google (Security Operations), Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1078.004
+correlation:
+  type: value_count
+  rules:
+  - intact_okta_user_signed_in_from_two_countries
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 2
+    field: saas.clientgeographicalcontextcountry
+falsepositives:
+- A VPN of the organisation or of the user
+level: medium
+---
+title: Okta Administrator Console Refused
+id: fac5fc97-3251-50f0-ac15-8961b2a591ea
+status: experimental
+description: An account without the right tried to open the administrator console.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/access_to_admin_console_denied.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.t1078.004
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: user.session.access_admin_app
+    intact.ok: 'false'
+  condition: selection
+falsepositives:
+- A new administrator before the role is given
+level: medium
+---
+title: Okta Administrator Console Opened With a Weak Factor
+id: edb7cf96-799b-59da-b3fb-2e4b75c9706d
+status: experimental
+description: The administrator console was opened with a password, an SMS, a mail or a security question only.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/admin_console_login_weak_mfa.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.t1078.004
+- attack.t1556.006
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: user.authentication.verify
+    intact.ok: 'true'
+    saas.targetdisplayname|re: (?i)okta admin
+  weak:
+    saas.targetdetailentrymethodtypeused|re: (?i)password|email|sms|security.question
+  strong:
+    saas.targetdetailentrymethodtypeused|re: (?i)fastpass|signed.nonce|webauthn|fido|passkey|security key|push|totp|otp
+  condition: selection and weak and not strong
+falsepositives:
+- 'An organisation that permits it: change the policy'
+level: medium
+---
+title: Okta One Device for Several Users (counted event)
+id: 8c6bdb15-4484-5ec9-8c2e-d6af8a563c4e
+name: intact_okta_one_device_for_several_users
+status: experimental
+description: The same device was registered for three or more users within a day.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/device_registered_to_multiple_users.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.005
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: device.user.add
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A shared computer
+level: informational
+---
+title: Okta One Device for Several Users
+id: 7c512324-9757-54ca-b161-cde0079aa3cc
+status: experimental
+description: The same device was registered for three or more users within a day.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/device_registered_to_multiple_users.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.005
+correlation:
+  type: value_count
+  rules:
+  - intact_okta_one_device_for_several_users
+  group-by:
+  - saas.targetdetailentryoktadeviceid
+  timespan: 1d
+  condition:
+    gte: 3
+    field: intact.actor
+falsepositives:
+- A shared computer
+level: medium
+---
+title: Okta One Telephone Number for Several Users (counted event)
+id: 2af4198f-f1b5-5da6-9ca2-2ff6fe014b27
+name: intact_okta_one_telephone_number_for_several_users
+status: experimental
+description: The same telephone number got the codes of three or more users within a day.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/phone_number_registered_to_multiple_users.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.005
+- attack.t1556.006
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: system.sms.send_phone_verification_message
+    saas.debugcontextdebugdataphonenumber|exists: true
+  condition: selection
+falsepositives:
+- A shared telephone of a team
+level: informational
+---
+title: Okta One Telephone Number for Several Users
+id: 3115d92b-cedb-5443-b1cc-8ac43f263e10
+status: experimental
+description: The same telephone number got the codes of three or more users within a day.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/phone_number_registered_to_multiple_users.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.t1098.005
+- attack.t1556.006
+correlation:
+  type: value_count
+  rules:
+  - intact_okta_one_telephone_number_for_several_users
+  group-by:
+  - saas.debugcontextdebugdataphonenumber
+  timespan: 1d
+  condition:
+    gte: 3
+    field: intact.actor
+falsepositives:
+- A shared telephone of a team
+level: medium
+---
+title: Okta Directory Agent Added
+id: 88f76bef-2657-5bc0-8a28-4a4263679f2d
+status: experimental
+description: A new Active Directory agent was connected. It sees the passwords of the users and can answer for them.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/new_ad_agent_created.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.007
+- attack.t1484.002
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: system.agent.ad.create
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A second agent for a planned change
+level: medium
+---
+title: Okta Organisation Connected to Another Okta
+id: 35684184-251a-5871-81f7-af3be41159a2
+status: experimental
+description: 'An Org2Org application was made or changed: another organisation can get the users, or their passwords.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/okta_rules/okta_org2org_creation_modification.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1484.002
+- attack.t1556
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - application.lifecycle.create
+    - application.lifecycle.update
+    - application.lifecycle.activate
+    saas.targetdisplayname|contains: Org2Org
+  condition: selection
+falsepositives:
+- A merger of two companies
+level: medium
+---
+title: Okta Passwords Sent to an Application
+id: ba479db3-88a7-5b95-b9f5-4e6c50c4613b
+status: experimental
+description: The provisioning of an application was changed so that it gets the passwords of the users.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/okta_rules/okta_password_extraction_via_scim.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1556
+- attack.t1552
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: application.lifecycle.update
+    intact.reason|contains: Pushing user passwords
+  condition: selection
+falsepositives:
+- An old application that needs it
+level: medium
+---
+title: Okta Protected Action Rule Changed
+id: eaf60117-5ce3-587f-b5c3-252ebaaf9ac2
+status: experimental
+description: The setting that asks administrators to sign in again before a dangerous act was changed.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/protected_action_settings_update.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.defense-evasion
+- attack.t1562
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: security.protected_action.settings.update
+  condition: selection
+falsepositives:
+- 'A planned change: confirm who asked for it'
+level: medium
+---
+title: Okta Password of a Super Administrator Reset
+id: 9f6c4782-9d4c-58c0-b3a0-24610fe1671c
+status: experimental
+description: An administrator set or expired the password of a super administrator.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/protected_action_super_admin_password_reset.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: security.protected_action.attempt
+    saas.targetid|re: ^(RESET|EXPIRE)_PASSWORD_ON_SUPER_ADMIN$
+  condition: selection
+falsepositives:
+- The super administrator forgot the password
+level: medium
+---
+title: Okta Many Applications Opened in One Minute (counted event)
+id: 89351b8f-f173-5e6e-be08-e9afa492b489
+name: intact_okta_many_applications_opened_in_one_minute
+status: experimental
+description: 'One user opened ten or more applications within a minute: a program walks through the start page.'
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/rapid_application_access.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.lateral-movement
+- attack.discovery
+- attack.t1550.004
+- attack.t1538
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: user.authentication.sso
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A user who opens all tabs at once
+level: informational
+---
+title: Okta Many Applications Opened in One Minute
+id: cf8de172-6058-58dd-a1ea-66761ec47a42
+status: experimental
+description: 'One user opened ten or more applications within a minute: a program walks through the start page.'
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/rapid_application_access.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.lateral-movement
+- attack.discovery
+- attack.t1550.004
+- attack.t1538
+correlation:
+  type: value_count
+  rules:
+  - intact_okta_many_applications_opened_in_one_minute
+  group-by:
+  - intact.actor
+  timespan: 1m
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- A user who opens all tabs at once
+level: medium
+---
+title: Okta Client Secrets of Many Applications Read (counted event)
+id: d60fb142-ff18-51f3-9265-783adb5ac09c
+name: intact_okta_client_secrets_of_many_applications_read
+status: experimental
+description: One administrator read the secrets of five or more applications within an hour.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/oauth_client_secret_read.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: app.oauth2.client.read_client_secret
+  condition: selection
+falsepositives:
+- A move to another tool
+level: informational
+---
+title: Okta Client Secrets of Many Applications Read
+id: a93fa316-3fec-5a17-8e08-54d87dd16f77
+status: experimental
+description: One administrator read the secrets of five or more applications within an hour.
+references:
+- https://github.com/okta/customer-detections/blob/master/detections/oauth_client_secret_read.yml
+author: Okta (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552
+correlation:
+  type: value_count
+  rules:
+  - intact_okta_client_secrets_of_many_applications_read
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 5
+    field: intact.object
+falsepositives:
+- A move to another tool
+level: medium
+---
+title: Okta Refresh Token Used Twice
+id: fcda755a-1c89-5c59-82a4-b2426deab9ac
+status: experimental
+description: 'A token that was already exchanged was used again: two parties hold it.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/okta_rules/okta_app_refresh_access_token_reuse.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1528
+- attack.t1550.001
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - app.oauth2.as.token.detect_reuse
+    - app.oauth2.token.detect_reuse
+  condition: selection
+falsepositives:
+- An application that sends the same request twice
+level: medium
+---
+title: Okta Second Factor Prompts Refused by the User (counted event)
+id: 10fb202b-3a9c-525b-bead-58f6ef1b36ca
+name: intact_okta_second_factor_prompts_refused_by_the_user
+status: experimental
+description: 'A user refused five or more push requests within 15 minutes: somebody has the password.'
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/okta/okta_user_rejected_multiple_push_notifications.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1621
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: user.mfa.okta_verify.deny_push
+  condition: selection
+falsepositives:
+- A user who taps the wrong button
+level: informational
+---
+title: Okta Second Factor Prompts Refused by the User
+id: 3fec207d-562d-59e6-9509-56fb5a6a4002
+status: experimental
+description: 'A user refused five or more push requests within 15 minutes: somebody has the password.'
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/okta/okta_user_rejected_multiple_push_notifications.yaral
+author: Google (Security Operations) (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1621
+correlation:
+  type: event_count
+  rules:
+  - intact_okta_second_factor_prompts_refused_by_the_user
+  group-by:
+  - intact.actor
+  timespan: 15m
+  condition:
+    gte: 5
+falsepositives:
+- A user who taps the wrong button
+level: medium

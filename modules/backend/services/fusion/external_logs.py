@@ -165,7 +165,10 @@ def _ts(v) -> str | None:
         # seconds, ms, us or ns: the unit that lands between 1979 and 2103
         n = next((n / d for d in (1, 1e3, 1e6, 1e9) if 3e8 <= n / d < 4.2e9), None)
         if n is None:
-            return None
+            try:                                             # Salesforce event log file: 20261220100000.123
+                return _dt.datetime.strptime(s[:14], "%Y%m%d%H%M%S").strftime("%Y-%m-%dT%H:%M:%S") if re.fullmatch(r"20\d{12}(\.\d+)?", s) else None
+            except ValueError:
+                return None
         return _dt.datetime.fromtimestamp(n, _dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
     t = re.sub(r"(?<!\s)\s*\b(GMT|UTC|Z)\s*$", "", s.replace(" ", " ")).strip()
     iso = re.match(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})?$",
@@ -182,7 +185,10 @@ def _ts(v) -> str | None:
             return None
     t = re.sub(r"(\d{1,2}:\d{2}:\d{2})\.\d+", r"\1", t)          # drop fractions in text forms
     t = re.sub(r"\s+", " ", t)
-    m = re.match(r"(.*\d{2}:\d{2}:\d{2})\s*([+-]\d{2}):?(\d{2})$", t)
+    m = re.match(r"(.* [AP]M) ([ECMP])([SD])T$", t)           # "12/20/2026, 10:00:00 AM PST": the zones of the United States
+    if m:
+        t = f"{m.group(1)} -0{'ECMP'.index(m.group(2)) + (5 if m.group(3) == 'S' else 4)}00"
+    m = re.match(r"(.*\d{2}:\d{2}:\d{2}(?: [AP]M)?)\s*([+-]\d{2}):?(\d{2})$", t)
     if m:                                                    # "30/Nov/2015:06:39:00 -0800": to UTC
         for f in _TFMTS:
             try:

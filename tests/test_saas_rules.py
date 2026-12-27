@@ -89,6 +89,43 @@ ALL_FILES = [spo("FileDownloaded", i) for i in range(100)]
 
 SHIELD, FACTORS = "/attack-protection/brute-force-protection", "/guardian/policies"
 GRANT = {"audience": "https://t.eu.auth0.com/api/v2/", "client_id": "c2", "scope": ["read:users", "update:users"]}
+# -- Okta, GitHub, Slack, Salesforce, Snowflake -------------------------------------------------------------
+def okta(event, n=0, *targets, who=BOB, result="SUCCESS", reason=None, debug=None, os="Windows 10", country="France", session="102SessionA", **more):
+    return {"actor": {"id": "00u1", "type": "User", "alternateId": who, "displayName": "Bob"}, "client": {"userAgent": {"rawUserAgent": "x", "os": os, "browser": "CHROME"}, "device": "Computer", "ipAddress": IP,
+            "geographicalContext": {"city": "x", "country": country}}, "authenticationContext": {"externalSessionId": session}, "displayMessage": "x", "eventType": event, "outcome": {"result": result, "reason": reason},
+            "published": at(n), "severity": "INFO", "debugContext": {"debugData": debug or {}}, "legacyEventType": "x", "uuid": f"u{n}", "version": "0", "target": list(targets), **more}
+
+
+def app(name, **more):
+    return {"id": "0oa" + name, "type": "AppInstance", "alternateId": name, "displayName": name, **more}
+
+
+def gh(action, n=0, repo="acme/web", actor="bob", **more):
+    return {"@timestamp": 1797760800000 + n * 1000, "_document_id": f"d{n}", "action": action, "actor": actor, "actor_ip": IP, "org": "acme", **({"repo": repo} if repo else {}), **more}
+
+
+def slack(action, n=0, what="user", details=None, **entity):
+    return {"id": f"s{n}", "date_create": 1797760800 + n, "action": action, "actor": {"type": "user", "user": {"id": "W1", "name": "Bob", "email": BOB}}, "entity": {"type": what, what: {"id": f"E{n}", "name": "x", **entity}},
+            "context": {"location": {"type": "workspace", "id": "T1", "name": "acme"}, "ua": "x", "ip_address": IP}, "details": details or {}}
+
+
+def sf(action, section, display, n=0, **more):
+    return {"attributes": {"type": "SetupAuditTrail"}, "Action": action, "Section": section, "Display": display, "CreatedDate": at(n), "CreatedById": "0051", "CreatedBy": {"Username": BOB}, "DelegateUser": None, **more}
+
+
+def sf_log(event, n=0, **more):
+    return {"EVENT_TYPE": event, "TIMESTAMP": f"20261220100{n // 60}{n % 60:02d}.000", "REQUEST_ID": f"r{n}", "ORGANIZATION_ID": "00D1", "USER_ID": "0051", "USER_ID_DERIVED": "0051AAA", "CLIENT_IP": IP, **more}
+
+
+def snow(text, n=0, kind="SELECT", ok=True):
+    return {"QUERY_ID": f"q{n}", "QUERY_TEXT": text, "DATABASE_NAME": "PROD", "QUERY_TYPE": kind, "USER_NAME": "BOB", "ROLE_NAME": "SYSADMIN", "EXECUTION_STATUS": "SUCCESS" if ok else "FAIL", "START_TIME": at(n)}
+
+
+def snow_in(who="BOB", n=0, ok=True, second=None, first="PASSWORD"):
+    return {"EVENT_ID": n, "EVENT_TIMESTAMP": at(n), "EVENT_TYPE": "LOGIN", "USER_NAME": who, "CLIENT_IP": IP, "REPORTED_CLIENT_TYPE": "SNOWFLAKE_UI", "FIRST_AUTHENTICATION_FACTOR": first,
+            "SECOND_AUTHENTICATION_FACTOR": second, "IS_SUCCESS": "YES" if ok else "NO", "ERROR_MESSAGE": None if ok else "INCORRECT_USERNAME_PASSWORD"}
+
+
 # rule: (each row fires alone, or all together for a counted rule; none of these does)
 RULES = {
     "Auth0 Attack Protection Turned Off": (
@@ -230,6 +267,112 @@ RULES = {
         [m365("ChatCreated", workload="MicrosoftTeams", ParticipantInfo={"HasForeignTenantUsers": f}, Members=[{"DisplayName": d, "UPN": "a@example.net"}, {"DisplayName": "Eve", "UPN": "eve@example.org"}]) for f, d in ((True, "Mallory"), (False, "Help Desk"))]),
     "M365 Teams Open to Other Organisations": ([ex("Set-CsTenantFederationConfiguration", AllowFederatedUsers="True")], [ex("Set-CsTeamsMeetingPolicy", Identity="Global")]),
     "Keycloak Client Secret Guessed": ([kc("CLIENT_LOGIN_ERROR", i, error="invalid_client_credentials") for i in range(10)], [kc("CLIENT_LOGIN_ERROR", i, error="invalid_client_credentials") for i in range(4)]),
+    # Okta
+    "Okta Super Administrator Role Given": ([okta("user.account.privilege.grant", 0, {"id": "u2", "type": "User", "alternateId": "eve@example.org", "displayName": "Eve"}, debug={"privilegeGranted": "Super administrator"}),
+                                             okta("group.privilege.grant", 1, debug={"privilegeGranted": "Organization administrator"})],
+                                            [okta("user.account.privilege.grant", 0, debug={"privilegeGranted": "Help Desk administrator"})]),
+    "Okta Log Stream Deleted or Stopped": ([okta("system.log_stream.lifecycle.delete"), okta("system.log_stream.lifecycle.deactivate")], [okta("system.log_stream.lifecycle.create"), okta("system.log_stream.lifecycle.activate")]),
+    "Okta Sign-in Rule No Longer Asks for Two Factors": (
+        [okta("policy.rule.update", 0, {"id": "r1", "type": "PolicyRule", "displayName": "Catch-all", "changeDetails": {"from": {"policyRuleActionJson": '{"appSignOn":{"verificationMethod":{"factorMode":"2FA"}}}'},
+                                                                                                                       "to": {"policyRuleActionJson": '{"appSignOn":{"verificationMethod":{"factorMode":"1FA"}}}'}}})],
+        [okta("policy.rule.update", 0, {"id": "r1", "type": "PolicyRule", "displayName": "Catch-all", "changeDetails": {"from": {"policyRuleActionJson": '{"appSignOn":{"verificationMethod":{"factorMode":"1FA"}}}'},
+                                                                                                                       "to": {"policyRuleActionJson": '{"appSignOn":{"verificationMethod":{"factorMode":"2FA"}}}'}}})]),
+    "Okta Session Probably Stolen": ([okta("user.risk.detect", debug={"risk": "{level=HIGH, detectionName=Session suspected to be hijacked}"}), okta("security.session.detect_client_roaming", result="DENY")],
+                                     [okta("user.risk.detect", debug={"risk": "{level=LOW, detectionName=Entity Critical Action From High Threat IP}"})]),
+    "Okta User Risk Is High": ([okta("user.risk.detect", debug={"risk": "{level=HIGH, detectionName=Suspicious App Access}"})], [okta("user.risk.detect", debug={"risk": "{level=MEDIUM, detectionName=x}"})]),
+    "Okta Session Used on Two Operating Systems": ([okta("user.authentication.sso", 0), okta("user.authentication.sso", 60, os="Linux")],
+                                                   [okta("user.authentication.sso", 0), okta("user.authentication.sso", 60), okta("user.session.start", 90, os="iOS", session="102SessionB"), okta("user.authentication.auth_via_mfa", 95, os="iOS"), okta("user.authentication.sso", 95, os="Unknown"),
+                                                    okta("user.authentication.sso", 96, os="Linux", session="unknown"), okta("user.authentication.sso", 97, session="unknown")]),
+    "Okta User Signed In From Two Countries": ([okta("user.session.start", 0), okta("user.session.start", 600, country="Brazil")],
+                                               [okta("user.session.start", 0), okta("user.session.start", 60), okta("user.session.start", 90, country="Brazil", who="eve@example.org"), okta("user.session.start", 95, country="Brazil", result="FAILURE")]),
+    "Okta Administrator Console Refused": ([okta("user.session.access_admin_app", result="FAILURE")], [okta("user.session.access_admin_app")]),
+    "Okta Administrator Console Opened With a Weak Factor": ([okta("user.authentication.verify", 0, app("Okta Admin Console"), {"id": "f", "type": "AuthenticatorEnrollment", "displayName": "Password", "detailEntry": {"methodTypeUsed": "Password"}})],
+                                                             [okta("user.authentication.verify", 0, app("Okta Admin Console"), {"id": "f", "type": "AuthenticatorEnrollment", "displayName": "Okta Verify", "detailEntry": {"methodTypeUsed": "Use Okta FastPass"}}),
+                                                              okta("user.authentication.verify", 1, app("Wiki"), {"id": "f", "type": "AuthenticatorEnrollment", "displayName": "Password", "detailEntry": {"methodTypeUsed": "Password"}})]),
+    "Okta One Device for Several Users": ([okta("device.user.add", i, {"id": "g1", "type": "UDDevice", "displayName": "PC", "detailEntry": {"oktaDeviceId": "guo1"}}, who=f"u{i}@example.org") for i in range(3)],
+                                          [okta("device.user.add", i, {"id": "g1", "type": "UDDevice", "displayName": "PC", "detailEntry": {"oktaDeviceId": f"guo{i}"}}, who=f"u{i}@example.org") for i in range(3)]),
+    "Okta One Telephone Number for Several Users": ([okta("system.sms.send_phone_verification_message", i, who=f"u{i}@example.org", debug={"phoneNumber": "+15550100"}) for i in range(3)],
+                                                    [okta("system.sms.send_phone_verification_message", i, who=f"u{i}@example.org", debug={"phoneNumber": f"+1555010{i}"}) for i in range(3)]),
+    "Okta Directory Agent Added": ([okta("system.agent.ad.create")], [okta("system.agent.ad.start"), okta("system.agent.ad.import_user")]),
+    "Okta Organisation Connected to Another Okta": ([okta("application.lifecycle.create", 0, app("Okta Org2Org"))], [okta("application.lifecycle.create", 0, app("Wiki"))]),
+    "Okta Passwords Sent to an Application": ([okta("application.lifecycle.update", 0, app("Wiki"), reason="Pushing user passwords")], [okta("application.lifecycle.update", 0, app("Wiki"), reason="Pushing profile updates")]),
+    "Okta Protected Action Rule Changed": ([okta("security.protected_action.settings.update")], [okta("security.protected_action.attempt", 0, {"id": "CREATE_API_TOKEN", "type": "ProtectedAction"})]),
+    "Okta Password of a Super Administrator Reset": ([okta("security.protected_action.attempt", 0, {"id": "RESET_PASSWORD_ON_SUPER_ADMIN", "type": "ProtectedAction"})], [okta("security.protected_action.attempt", 0, {"id": "CREATE_API_TOKEN", "type": "ProtectedAction"})]),
+    "Okta Many Applications Opened in One Minute": ([okta("user.authentication.sso", i, app(f"App {i}")) for i in range(10)], [okta("user.authentication.sso", i, app(f"App {i % 5}")) for i in range(20)]),
+    "Okta Client Secrets of Many Applications Read": ([okta("app.oauth2.client.read_client_secret", i, app(f"App {i}")) for i in range(5)], [okta("app.oauth2.client.read_client_secret", i, app("App")) for i in range(5)]),
+    "Okta Refresh Token Used Twice": ([okta("app.oauth2.as.token.detect_reuse"), okta("app.oauth2.token.detect_reuse")], [okta("app.oauth2.as.token.grant.refresh_token")]),
+    "Okta Second Factor Prompts Refused by the User": ([okta("user.mfa.okta_verify.deny_push", i * 60) for i in range(5)], [okta("user.mfa.okta_verify.deny_push", i * 60) for i in range(2)]),
+    # GitHub
+    "GitHub Audit Log Stream Deleted or Paused": ([gh("audit_log_streaming.destroy", repo=None, business="acme"), gh("audit_log_streaming.update", repo=None, business="acme", audit_log_stream_enabled=False),
+                                                   gh("audit_log_streaming.update", repo=None, reason="User initiated pause")],
+                                                  [gh("audit_log_streaming.create", repo=None), gh("audit_log_streaming.update", repo=None, audit_log_stream_enabled=True)]),
+    "GitHub Single Sign-on Turned Off": ([gh("org.disable_saml", repo=None), gh("business.disable_oidc", repo=None)], [gh("org.enable_saml", repo=None), gh("org.sso_response", repo=None)]),
+    "GitHub Single Sign-on Settings Changed": ([gh("org.update_saml_provider_settings", repo=None)], [gh("org.sso_response", repo=None)]),
+    "GitHub Address Allow List Turned Off": ([gh("ip_allow_list.disable", repo=None)], [gh("ip_allow_list.enable", repo=None), gh("ip_allow_list_entry.create", repo=None)]),
+    "GitHub Private Repository Made Public": ([gh("repo.access", visibility="public"), gh("repo.access", public_repo=True, previous_visibility="internal")], [gh("repo.access", visibility="private"), gh("repo.create", visibility="public")]),
+    "GitHub Many Repositories Cloned": ([gh("git.clone", i, f"acme/r{i}", repository_public=False) for i in range(20)],
+                                        [gh("git.clone", i, f"acme/r{i}", repository_public=True) for i in range(20)] + [gh("git.clone", i, "acme/web", repository_public=False) for i in range(25)]),
+    "GitHub Many Repositories Downloaded": ([gh("repo.download_zip", i, f"acme/r{i}", public_repo=False) for i in range(10)], [gh("repo.download_zip", i, f"acme/r{i % 3}", public_repo=False) for i in range(12)]),
+    "GitHub Many Repositories Deleted": ([gh("repo.destroy", i, f"acme/r{i}") for i in range(5)], [gh("repo.destroy", i, f"acme/r{i}") for i in range(2)] + [gh("repo.create", i, f"acme/n{i}") for i in range(9)]),
+    "GitHub Branch Protection Removed in Many Repositories": ([gh("protected_branch.destroy", i, f"acme/r{i}") for i in range(3)], [gh("protected_branch.destroy", i, "acme/web") for i in range(3)]),
+    "GitHub Branch Rule Overridden": ([gh("protected_branch.policy_override")], [gh("protected_branch.create"), gh("git.push")]),
+    "GitHub Enterprise Deleted": ([gh("business.delete", repo=None, business="acme")], [gh("business.create", repo=None, business="acme")]),
+    "GitHub Owner of the Organisation Added": ([gh("org.update_member", repo=None, user="eve", permission="admin"), gh("business.invite_admin", repo=None, user="eve")],
+                                               [gh("org.update_member", repo=None, user="eve", permission="read"), gh("org.add_member", repo=None, user="eve", permission="read")]),
+    "GitHub Recovery Codes of the Organisation Opened": ([gh("org.recovery_codes_downloaded", repo=None), gh("business.recovery_code_used", repo=None)], [gh("two_factor_authentication.recovery_codes_regenerated", repo=None)]),
+    "GitHub Access Tokens Approved Without a Review": ([gh("auto_approve_personal_access_token_requests.enable", repo=None)], [gh("auto_approve_personal_access_token_requests.disable", repo=None), gh("personal_access_token.request_created", repo=None)]),
+    "GitHub Deploy Key With Write Rights Created": ([gh("public_key.create", read_only=False)], [gh("public_key.create", read_only=True), gh("public_key.create", repo=None)]),
+    "GitHub Webhook Created": ([gh("hook.create")], [gh("hook.config_changed"), gh("hook.destroy")]),
+    "GitHub Token of Workflows Can Write": ([gh("org.set_default_workflow_permissions", repo=None)], [gh("workflows.created_workflow_run")]),
+    "GitHub Secret Found in a Repository": ([gh("secret_scanning_alert.create")], [gh("secret_scanning_alert.resolve")]),
+    # Slack
+    "Slack Ownership Transferred": ([slack("owner_transferred"), slack("service_owner_transferred")], [slack("user_created")]),
+    "Slack User Became Administrator or Owner": ([slack("role_change_to_admin"), slack("role_change_to_owner")], [slack("role_change_to_user"), slack("role_change_to_guest")]),
+    "Slack Encryption With Own Keys Turned Off": ([slack("ekm_unenrolled", 0, "workspace")], [slack("ekm_enrolled", 0, "workspace")]),
+    "Slack Sign-in Settings Changed": ([slack("pref.two_factor_auth_changed", 0, "workspace"), slack("idp_configuration_added", 0, "workspace")], [slack("pref.who_can_create_channels_changed", 0, "workspace")]),
+    "Slack Protection of Data or Devices Turned Off": ([slack("native_dlp_rule_deactivated", 0, "workspace"), slack("intune_disabled", 0, "workspace")], [slack("native_dlp_rule_created", 0, "workspace"), slack("intune_enabled", 0, "workspace")]),
+    "Slack Legal Hold Released": ([slack("legal_hold_policy_released", 0, "workspace")], [slack("legal_hold_policy_created", 0, "workspace")]),
+    "Slack Messages Exported": ([slack("manual_export_started", 0, "workspace"), slack("manual_user_export_downloaded")], [slack("file_downloaded", 0, "file", name="plan.pdf")]),
+    "Slack Private Channel Made Public": ([slack("private_channel_converted_to_public", 0, "channel")], [slack("public_channel_created", 0, "channel"), slack("public_channel_converted_to_private", 0, "channel")]),
+    "Slack Dangerous File Found": ([slack("file_malicious_content_detected", 0, "file")], [slack("file_uploaded", 0, "file", name="plan.pdf")]),
+    "Slack Reported Unusual Behaviour": ([slack("anomaly", details={"reason": ["asn", "ip_address"]})], [slack("user_login")]),
+    "Slack Application Installed or Given More Rights": ([slack("app_installed", 0, "app"), slack("app_scopes_expanded", 0, "app")], [slack("app_uninstalled", 0, "app")]),
+    "Slack Mass File Download": ([slack("file_downloaded", i, "file", name=f"plan{i}.pdf") for i in range(50)], [slack("file_downloaded", i, "file", id="F1", name="plan.pdf") for i in range(60)]),
+    "Slack Many Archives Uploaded": ([slack("file_uploaded", i, "file", name=f"part{i}.zip") for i in range(10)], [slack("file_uploaded", i, "file", name=f"photo{i}.png") for i in range(20)] + [slack("file_uploaded", 30, "file", name="a.zip")]),
+    "Slack All Sessions Ended by an Administrator": ([slack("bulk_session_reset_by_admin")], [slack("user_session_reset_by_admin"), slack("user_logout")]),
+    "Slack Program Shared": ([slack("file_downloaded", 0, "file", name="Update.exe"), slack("file_downloaded", 1, "file", name="run.PS1")], [slack("file_downloaded", 0, "file", name="exe-plan.pdf"), slack("file_downloaded", 1, "file", name="img.mov")]),
+    # Salesforce
+    "Salesforce Reported a Stolen Session or Password Attack": ([{"attributes": {"type": "SessionHijackingEventStore"}, "EventIdentifier": "e1", "SessionKey": "k", "LoginKey": "l", "PolicyOutcome": None, "Username": BOB, "SourceIp": IP, "Score": 0.9, "EventDate": at(0)}],
+                                                                [{"attributes": {"type": "LoginEventStream"}, "EventIdentifier": "e1", "SessionKey": "k", "LoginKey": "l", "Username": BOB, "SourceIp": IP, "EventDate": at(0)}]),
+    "Salesforce Reported Unusual Data Access": ([sf_log("ApiAnomalyEvent"), sf_log("ReportAnomalyEventStore")], [sf_log("API"), sf_log("Report")]),
+    "Salesforce Administrator Signed In as Another User": ([sf("suOrgAdminLogin", "Manage Users", "Logged in as Eve", DelegateUser="Bob"), sf_log("LoginAs", DELEGATED_USER_NAME="bob"), sf("grantedLoginAs", "", "User granted Login-As access to eve")],
+                                                           [sf("changedpassword", "Manage Users", "Changed password for user Eve"), sf_log("Login")]),
+    "Salesforce User Became System Administrator": ([sf("changedprofileforuser", "Manage Users", "Changed profile for user Eve from Standard User to System Administrator")], [sf("changedprofileforuser", "Manage Users", "Changed profile for user Eve from Standard User to Sales")]),
+    "Salesforce Right to Read or Change All Data Given": ([sf("PermSetEnableUserPerm", "Manage Users", "Changed permission set Export: Modify All Data was changed from disabled to enabled")],
+                                                          [sf("PermSetEnableUserPerm", "Manage Users", "Changed permission set Export: Run Reports was changed from disabled to enabled")]),
+    "Salesforce Connected Application Added": ([sf("insertConnectedApplication", "Connected Apps", "For Connected App My Loader, installed the application")], [sf("createdcf", "Customize Accounts", "Created custom field: Region (Text)")]),
+    "Salesforce Sign-in Protection Weakened": ([sf("x", "Session Settings", "Multi-factor authentication for all users was disabled"), sf("x", "Network Access", "Added trusted IP range from 198.51.100.0 to 198.51.100.255")],
+                                               [sf("x", "Session Settings", "Multi-factor authentication for all users was enabled"), sf("x", "Session Settings", "Changed session timeout from 2 hours to 4 hours")]),
+    "Salesforce Single Sign-on Settings Changed": ([sf("x", "Single Sign-On Settings", "Created SAML configuration Partner")], [sf("x", "Customize Accounts", "Changed page layout Partner")]),
+    "Salesforce Export of All Data": ([sf("dataExport", "Data Export", "Requested an export")], [sf("x", "Manage Users", "Changed role of Eve")]),
+    "Salesforce Many Reports Exported": ([sf_log("ReportExport", i, URI=f"/00O{i}") for i in range(10)], [sf_log("ReportExport", i, URI=f"/00O{i}") for i in range(3)] + [sf_log("Report", i) for i in range(20)]),
+    "Salesforce Very Many Records Read Through the API": ([sf_log("BulkApi", ROWS_PROCESSED="250000", ENTITY_TYPE="Contact"), sf_log("RestApi", ROWS_PROCESSED=100000)], [sf_log("BulkApi", ROWS_PROCESSED="2000", ENTITY_TYPE="Contact"), sf_log("RestApi", ROWS_PROCESSED="")]),
+    # Snowflake
+    "Snowflake Administrator Role Given": ([snow("GRANT ROLE ACCOUNTADMIN TO USER eve", 0, "GRANT"), snow('-- x\ngrant role "SECURITYADMIN" to role dev;', 1, "GRANT")], [snow("GRANT ROLE analyst TO USER eve", 0, "GRANT"), snow("SHOW GRANTS OF ROLE ACCOUNTADMIN", 1, "SHOW"),
+                                            snow("GRANT ROLE ACCOUNTADMIN TO USER eve", 2, "GRANT", False)]),
+    "Snowflake Rights Given to Everybody": ([snow("grant select on all tables in schema prod.crm to role public", 0, "GRANT")], [snow("grant select on table t to role analyst", 0, "GRANT")]),
+    "Snowflake Table Copied to a Place Outside": ([snow("COPY INTO 's3://other-bucket/x/' FROM prod.crm.customers CREDENTIALS=(AWS_KEY_ID='***')", 0, "UNLOAD")], [snow("COPY INTO customers FROM 's3://acme-in/x/'", 0, "COPY"), snow("COPY INTO @nightly/x FROM customers", 1, "UNLOAD")]),
+    "Snowflake Many Tables Written to a Stage": ([snow(f"copy into @~/x{i} from t{i}", i, "UNLOAD") for i in range(5)], [snow(f"copy into t{i} from @in/x{i}", i, "COPY") for i in range(9)]),
+    "Snowflake Many Files Downloaded From a Stage": ([snow(f"GET @~/x{i} file:///tmp/", i, "GET_FILES") for i in range(10)], [snow(f"GET '@~/worksheet_data/{i}' 'file:///x'", i, "GET_FILES") for i in range(12)] + [snow("get @~/a file:///tmp", 20, "GET_FILES")]),
+    "Snowflake Data Shared With Another Account": ([snow("ALTER SHARE crm ADD ACCOUNTS = ab12345", 0, "ALTER")], [snow("SHOW SHARES", 0, "SHOW"), snow("alter share crm set comment = 'x'", 1, "ALTER")]),
+    "Snowflake Network Policy Removed": ([snow("ALTER ACCOUNT UNSET NETWORK_POLICY", 0, "ALTER"), snow("drop network policy office", 1, "DROP")], [snow("ALTER ACCOUNT SET NETWORK_POLICY = office", 0, "ALTER")]),
+    "Snowflake User Needs No Second Factor or Address Limit": ([snow("ALTER USER eve SET DISABLE_MFA = TRUE", 0, "ALTER_USER"), snow("alter user eve unset network_policy", 1, "ALTER_USER")], [snow("ALTER USER eve SET DEFAULT_ROLE = analyst", 0, "ALTER_USER"), snow("alter user eve set disable_mfa = false", 1, "ALTER_USER")]),
+    "Snowflake Sign-in Key or Password of a User Changed": ([snow("ALTER USER eve SET RSA_PUBLIC_KEY_2='MIIB'", 0, "ALTER_USER")], [snow("ALTER USER eve SET EMAIL = 'eve@example.org'", 0, "ALTER_USER")]),
+    "Snowflake User Created or Enabled": ([snow("CREATE USER eve DEFAULT_ROLE = analyst", 0, "CREATE_USER"), snow("alter user eve set disabled = false", 1, "ALTER_USER")], [snow("alter user eve set disabled = true", 0, "ALTER_USER")]),
+    "Snowflake Connection to an Outside Service Created": ([snow("CREATE OR REPLACE STORAGE INTEGRATION s3x TYPE = EXTERNAL_STAGE", 0, "CREATE")], [snow("DESC INTEGRATION s3x", 0, "DESCRIBE")]),
+    "Snowflake Many Objects Dropped": ([snow(f"DROP TABLE crm.t{i}", i, "DROP") for i in range(10)], [snow(f"DROP TABLE tmp_{i}", i, "DROP") for i in range(12)] + [snow("DROP TABLE crm.t1", 20, "DROP")]),
+    "Snowflake Recovery of Deleted Data Turned Off": ([snow("ALTER TABLE crm.customers SET DATA_RETENTION_TIME_IN_DAYS = 0", 0, "ALTER")], [snow("ALTER TABLE crm.customers SET DATA_RETENTION_TIME_IN_DAYS = 30", 0, "ALTER")]),
+    "Snowflake Sign-in With a Password Only": ([snow_in()], [snow_in(second="DUO_PUSH"), snow_in(first="RSA_KEYPAIR"), snow_in(ok=False)]),
 }
 
 # product: a sign-in of this user (n seconds after ten), good or bad, with or without a second factor
@@ -239,6 +382,10 @@ SIGN_INS = {
     "pingone": lambda who, n, ok, mfa: p1(("OTP.CHECK_" + ("SUCCESS" if ok else "FAILED")) if mfa else "PASSWORD.CHECK_" + ("SUCCEEDED" if ok else "FAILED"), n, ("USER", who), who=None),
     "duo": lambda who, n, ok, mfa: duo_auth("success" if ok else "denied", "user_approved" if ok else "no_response" if mfa else "denied_by_policy", n, who),
     "keycloak": lambda who, n, ok, mfa: kc("LOGIN" if ok else "LOGIN_ERROR", n, who=who, error=None if ok else "invalid_user_credentials", **({"credential_type": "otp"} if mfa else {})),
+    "okta": lambda who, n, ok, mfa: okta("user.authentication.auth_via_mfa" if mfa else "user.session.start", n, who=who, result="SUCCESS" if ok else "FAILURE", debug={"factor": "OKTA_VERIFY_PUSH"} if mfa else None),
+    "salesforce": lambda who, n, ok, mfa: {"LoginType": "Application", "Status": "Success" if ok else "Invalid Password", "SourceIp": IP, "LoginTime": at(n), "UserId": who, "LoginUrl": "login.salesforce.com", "Application": "Browser"},
+    "snowflake": lambda who, n, ok, mfa: snow_in(who, n, ok),
+    "slack": lambda who, n, ok, mfa: {**slack("user_login" if ok else "user_login_failed", n), "actor": {"type": "user", "user": {"id": who, "name": who, "email": who}}},
 }
 
 
@@ -325,7 +472,8 @@ class Rules(unittest.TestCase):
                 got = lambda *rows: set(self.found(*rows, kind="behaviour"))  # noqa: E731
                 self.assertIn("password-spray", got(*(row(f"u{i}", i, False, False) for i in range(12))))
                 self.assertIn("brute-force", got(*(row("eve", i, False, False) for i in range(12))))
-                self.assertIn("mfa-fatigue", got(*(row("eve", i * 5, False, True) for i in range(6))))
+                if product not in ("salesforce", "snowflake", "slack"):      # their logs do not have the refused prompts
+                    self.assertIn("mfa-fatigue", got(*(row("eve", i * 5, False, True) for i in range(6))))
                 self.assertEqual(got(*(row(f"u{i}", i, True, False) for i in range(12))), set())
                 r = self.read(row("eve", 1, False, False))[0]["n"]
                 self.assertEqual((r["user"], r["src_ip"]), ("eve", IP))
@@ -334,6 +482,18 @@ class Rules(unittest.TestCase):
         line = lambda i, st="failure": f"2026-12-20 10:00:{i:02d},123| tid:ae14b5ce8{i}| AUTHN_ATTEMPT| u{i}| {IP} | | sp:shop| SAML20| sso.example.org| IdP| {st}| Form| x| 12"  # noqa: E731
         self.assertIn("password-spray", self.found("\n".join(map(line, range(12))), kind="behaviour"))
         self.assertEqual(self.found("\n".join(line(i, "success") for i in range(12)), kind="behaviour"), {})
+
+    def test_salesforce_console_exports(self):
+        """The setup page and the login page as CSV: the act stands in Action, the time has the name of a zone"""
+        setup = ('Date,User,Source Namespace Prefix,Action,Section,Delegate User\n'
+                 '"12/20/2026, 10:00:00 AM PST",bob@example.org,,Changed profile for user Eve from Standard User to System Administrator,Manage Users,\n')
+        self.assertIn("Salesforce User Became System Administrator", self.found(setup))
+        self.assertEqual(self.read(setup)[0]["n"]["ts"], "2026-12-20T18:00:00")
+        logins = "Username,Login Time,Source IP,Login Type,Status,Browser,Application,Login URL\n" + "".join(
+            f'u{i}@example.org,"12/20/2026, 10:00:{i:02d} AM PDT",{IP},Application,Invalid Password,Chrome,Browser,login.salesforce.com\n' for i in range(12))
+        self.assertIn("password-spray", self.found(logins, kind="behaviour"))
+        self.assertEqual(X._ts("20261220100000.123"), "2026-12-20T10:00:00")
+        self.assertIsNone(X._ts("20269920100000"))
 
     def test_the_rules_are_generic_and_say_their_source(self):
         self.assertEqual(len({d["id"] for d in self.docs.values()}), len(self.docs))
