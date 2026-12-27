@@ -77,8 +77,9 @@ fn codes(s: &str) -> Cow<'_, [u8]> {
     }).collect())
 }
 
+/// A match is ASCII only.
 fn text(b: &[u8]) -> String {
-    b.iter().map(|c| *c as char).collect()
+    String::from_utf8(b.to_vec()).unwrap_or_default()
 }
 
 /// How many from `i` on are of this class
@@ -97,33 +98,22 @@ fn border(b: &[u8], i: usize) -> bool {
 
 lazy_re!(IPV4, r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])");
 
-/// The next address from `i` on. (`IPV4`; a text with digits of other scripts goes to the expression.)
-fn next_ipv4(b: &[u8], mut i: usize) -> Option<(usize, usize)> {
-    while i < b.len() {
-        if !is(b[i], DIGIT) {
-            i += 1;
-            continue;
-        }
-        let from = i;
-        i += run(b, i, DIGIT);
-        if i - from > 3 || from > 0 && b[from - 1] == b'.' {
-            continue;
-        }
-        let mut end = i;
-        let mut n = 1;
-        while n < 4 && b.get(end) == Some(&b'.') {
-            let d = run(b, end + 1, DIGIT);
-            if !(1..=3).contains(&d) {
-                break;
-            }
-            end += 1 + d;
-            n += 1;
-        }
-        if n == 4 && b.get(end) != Some(&b'.') {
-            return Some((from, end));
-        }
+/// The address whose first dot is at `d` (`IPV4`; a text with digits of other scripts goes to the expression).
+fn ipv4_at(b: &[u8], d: usize) -> Option<(usize, usize)> {
+    let n = b[..d].iter().rev().take(4).take_while(|c| is(**c, DIGIT)).count();
+    let from = d - n;
+    if !(1..=3).contains(&n) || from > 0 && b[from - 1] == b'.' {
+        return None;
     }
-    None
+    let mut end = d;
+    for _ in 0..3 {
+        let n = if b.get(end) == Some(&b'.') { run(b, end + 1, DIGIT) } else { 0 };
+        if !(1..=3).contains(&n) {
+            return None;
+        }
+        end += 1 + n;
+    }
+    (b.get(end) != Some(&b'.')).then_some((from, end))
 }
 
 /// _IPV4.search(s)
@@ -132,34 +122,49 @@ pub fn find_ipv4(s: &str) -> Option<String> {
         return None;
     }
     let b = codes(s);
-    if b.contains(&OTHER_DIGIT) && !s.is_ascii() {
+    if !s.is_ascii() && b.contains(&OTHER_DIGIT) {
         return IPV4.search(s).map(|c| c.get(0).unwrap_or("").to_string());
     }
-    next_ipv4(&b, 0).map(|(x, y)| text(&b[x..y]))
+    (0..b.len()).filter(|i| b[*i] == b'.').find_map(|d| ipv4_at(&b, d)).map(|(x, y)| text(&b[x..y]))
 }
 
-/// Each word that is `\b(?:[a-fA-F0-9]{64}|[a-fA-F0-9]{40}|[a-fA-F0-9]{32})\b`; `f` says if to go on.
-fn hashes(b: &[u8], mut f: impl FnMut(&[u8]) -> bool) {
-    let mut i = 0;
-    while i < b.len() {
-        let n = run(b, i, WORD);
-        if matches!(n, 32 | 40 | 64) && b[i..i + n].iter().all(|c| is(*c, HEX)) && !f(&b[i..i + n]) {
-            return;
+/// Where a text has the characters that each search starts from; and its hashes, words that are
+/// `\b(?:[a-fA-F0-9]{64}|[a-fA-F0-9]{40}|[a-fA-F0-9]{32})\b`. One walk over the text for all of them.
+#[derive(Default)]
+struct Marks {
+    dots: Vec<usize>,
+    ats: Vec<usize>,
+    slashes: Vec<usize>,
+    hashes: Vec<(usize, usize)>,
+}
+
+impl Marks {
+    fn of(b: &[u8]) -> Marks {
+        let mut m = Marks::default();
+        let mut from = 0;
+        for i in 0..=b.len() {
+            let c = b.get(i).copied().unwrap_or(b' ');
+            if is(c, WORD) {
+                continue;
+            }
+            if matches!(i - from, 32 | 40 | 64) && b[from..i].iter().all(|c| is(*c, HEX)) {
+                m.hashes.push((from, i));
+            }
+            from = i + 1;
+            match c {
+                b'.' => m.dots.push(i),
+                b'@' => m.ats.push(i),
+                b'\\' => m.slashes.push(i),
+                _ => {}
+            }
         }
-        i += n + 1;
+        m
     }
 }
 
 /// _HASH.search(s) is not None
 pub fn has_hash(s: &str) -> bool {
-    let mut got = false;
-    if s.len() >= 32 {
-        hashes(&codes(s), |_| {
-            got = true;
-            false
-        });
-    }
-    got
+    s.len() >= 32 && !Marks::of(&codes(s)).hashes.is_empty()
 }
 
 fn is_hash(s: &str) -> bool {
@@ -173,9 +178,9 @@ fn last_label(b: &[u8], i: usize) -> Option<usize> {
 }
 
 /// `\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b`
-fn mails(b: &[u8], mut f: impl FnMut(&[u8])) {
+fn mails(b: &[u8], ats: &[usize], mut f: impl FnMut(&[u8])) {
     let mut last = 0;
-    for q in (0..b.len()).filter(|i| b[*i] == b'@') {
+    for &q in ats {
         if q < last {
             continue;
         }
@@ -199,9 +204,9 @@ fn mails(b: &[u8], mut f: impl FnMut(&[u8])) {
 }
 
 /// `(?<![\\/\w:.%$}-])([A-Za-z][A-Za-z0-9_.-]{0,40})\\([A-Za-z0-9_.$-]{1,64})(?![\w\\])`
-fn domain_users(b: &[u8], mut f: impl FnMut(&[u8], &[u8])) {
+fn domain_users(b: &[u8], slashes: &[usize], mut f: impl FnMut(&[u8], &[u8])) {
     let mut last = 0;
-    for q in (0..b.len()).filter(|i| b[*i] == b'\\') {
+    for &q in slashes {
         let mut p = q;
         while p > last && q - p <= 41 && is(b[p - 1], DOMAIN) {
             p -= 1;
@@ -219,31 +224,32 @@ fn domain_users(b: &[u8], mut f: impl FnMut(&[u8], &[u8])) {
 }
 
 /// `(?<![^/]/)(?<![\w-]\.)\b(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}\b`
-fn names(b: &[u8], mut f: impl FnMut(&[u8])) {
-    let mut ends: Vec<usize> = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        if !is(b[i], LABEL) || !border(b, i) || i > 1 && (b[i - 1] == b'/' && b[i - 2] != b'/'
-            || b[i - 1] == b'.' && (is(b[i - 2], WORD) || b[i - 2] == b'-')) {
-            i += 1;
+fn names(b: &[u8], dots: &[usize], mut f: impl FnMut(&[u8])) {
+    let mut last = 0;
+    for (n, &d) in dots.iter().enumerate() {
+        if d < last {
             continue;
         }
-        ends.clear();
-        let mut j = i;
-        loop {
-            let n = run(b, j, LABEL);
-            if !(1..=63).contains(&n) || b.get(j + n) != Some(&b'.') {
+        // The first label ends at this dot: where in it can a name start?
+        let mut i = d;
+        while i > last && d - i < 63 && is(b[i - 1], LABEL) {
+            i -= 1;
+        }
+        let starts = |i: usize| border(b, i) && !(i > 1 && (b[i - 1] == b'/' && b[i - 2] != b'/' || b[i - 1] == b'.' && (is(b[i - 2], WORD) || b[i - 2] == b'-')));
+        let Some(i) = (i..d).find(|i| starts(*i)) else { continue };
+        // The labels behind it, as far as they go; the last one that can end the name ends it.
+        let mut end = None;
+        let mut at = d;
+        for &next in dots[n + 1..].iter().chain([&usize::MAX]) {
+            end = last_label(b, at + 1).or(end);
+            if next == usize::MAX || !(2..=64).contains(&(next - at)) || !b[at + 1..next].iter().all(|c| is(*c, LABEL)) {
                 break;
             }
-            j += n + 1;
-            ends.push(j);
+            at = next;
         }
-        match ends.iter().rev().find_map(|e| last_label(b, *e)) {
-            Some(e) => {
-                f(&b[i..e]);
-                i = e;
-            }
-            None => i += 1,
+        if let Some(e) = end {
+            f(&b[i..e]);
+            last = e;
         }
     }
 }
@@ -260,44 +266,28 @@ pub const LISTS: [&str; 4] = ["ips", "users", "hashes", "domains"];
 pub fn indicators(s: &str) -> [Vec<String>; 4] {
     let b = codes(s);
     let b = &*b;
-    let (mut ips, mut users, mut hash, mut doms): (Vec<String>, Vec<String>, Vec<String>, Vec<String>) = Default::default();
-    if s.contains('.') {
-        if !s.is_ascii() && b.contains(&OTHER_DIGIT) {
-            ips = IPV4.find_all(s).into_iter().map(str::to_string).collect();
-        } else {
-            let mut i = 0;
-            while let Some((x, y)) = next_ipv4(b, i) {
-                ips.push(text(&b[x..y]));
-                i = y;
-            }
+    let m = Marks::of(b);
+    let mut ips: Vec<String> = Vec::new();
+    if !m.dots.is_empty() && !s.is_ascii() && b.contains(&OTHER_DIGIT) {
+        ips = IPV4.find_all(s).into_iter().map(str::to_string).collect();
+    } else {
+        ips.extend(m.dots.iter().filter_map(|d| ipv4_at(b, *d)).map(|(x, y)| text(&b[x..y])));
+    }
+    let mut users: Vec<String> = Vec::new();
+    mails(b, &m.ats, |m| users.push(text(m)));
+    domain_users(b, &m.slashes, |d, u| {
+        let u = text(u);
+        if !is_file_name(&u) {
+            users.push(format!("{}\\{u}", text(d)));
         }
-        if s.contains('@') {
-            mails(b, |m| users.push(text(m)));
-        }
-    }
-    if s.contains('\\') {
-        domain_users(b, |d, u| {
-            let u = text(u);
-            if !is_file_name(&u) {
-                users.push(format!("{}\\{u}", text(d)));
-            }
-        });
-    }
-    if b.len() >= 32 {
-        hashes(b, |h| {
-            hash.push(text(h).to_ascii_lowercase());
-            true
-        });
-    }
-    if s.contains('.') {
-        let low: Vec<String> = users.iter().map(|u| u.to_ascii_lowercase()).collect();
-        names(b, |d| {
-            let d = text(d).to_ascii_lowercase();
-            if is_domain(&d) && !low.iter().any(|u| u.contains(&d)) {
-                doms.push(d);
-            }
-        });
-    }
+    });
+    let hash = m.hashes.iter().map(|(x, y)| text(&b[*x..*y]).to_ascii_lowercase()).collect();
+    let mut doms: Vec<String> = Vec::new();
+    names(b, &m.dots, |d| doms.push(text(d).to_ascii_lowercase()));
+    doms.sort_unstable();
+    doms.dedup();
+    let low: Vec<String> = users.iter().map(|u| u.to_ascii_lowercase()).collect();
+    doms.retain(|d| is_domain(d) && !low.iter().any(|u| u.contains(d)));
     let mut out = [ips, users, hash, doms];
     for l in &mut out {
         l.sort_unstable();
@@ -411,6 +401,23 @@ pub enum Shape {
     None,
 }
 
+/// _UPN.fullmatch(s)
+pub fn is_mail(s: &str) -> bool {
+    let mut whole = false;
+    if let Some(q) = s.find('@').filter(|_| s.is_ascii()) {
+        mails(s.as_bytes(), &[q], |m| whole = m.len() == s.len());
+    }
+    whole
+}
+/// _DOMUSER.fullmatch(s)
+fn is_domain_user(s: &str) -> bool {
+    let mut whole = false;
+    if let Some(q) = s.find('\\').filter(|_| s.is_ascii()) {
+        domain_users(s.as_bytes(), &[q], |d, u| whole = d.len() + u.len() + 1 == s.len());
+    }
+    whole
+}
+
 /// `_shape`: what one value looks like, given as its text
 pub fn shape(v: &str) -> Shape {
     let s = strip(v).trim_matches('"');
@@ -418,7 +425,8 @@ pub fn shape(v: &str) -> Shape {
         return Shape::None;
     }
     let b = s.as_bytes();
-    if s.contains('.') && (if s.is_ascii() { next_ipv4(b, 0) == Some((0, b.len())) } else { IPV4.is_full(s) }) {
+    let dot = s.find('.');
+    if dot.is_some_and(|d| if s.is_ascii() { ipv4_at(b, d) == Some((0, b.len())) } else { IPV4.is_full(s) }) {
         return Shape::Ip;
     }
     if is_hash(s) {
@@ -431,23 +439,13 @@ pub fn shape(v: &str) -> Shape {
         || s.contains(':') && chars(s) <= 40 && YEAR.is_match(s)) && ts_text(s).ok().flatten().is_some() {
         return Shape::Time;
     }
-    if s.is_ascii() {
-        let whole = |m: &[u8]| m.len() == b.len();
-        let mut user = false;
-        if s.contains('@') {
-            mails(b, |m| user |= whole(m));
-        }
-        if s.contains('\\') {
-            domain_users(b, |d, u| user |= d.len() + u.len() + 1 == b.len());
-        }
-        if user {
-            return Shape::User;
-        }
+    if is_mail(s) || is_domain_user(s) {
+        return Shape::User;
     }
-    if severity_word(&lower(s)).is_some() {
+    if s.len() <= 16 && severity_word(&lower(s)).is_some() {
         return Shape::Severity;
     }
-    if is_domain(s.trim_end_matches('.')) && !CODE_NAME.is_match(s) {
+    if dot.is_some() && is_domain(s.trim_end_matches('.')) && !CODE_NAME.is_match(s) {
         return Shape::Domain;
     }
     Shape::None

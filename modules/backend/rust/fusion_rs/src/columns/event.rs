@@ -1,10 +1,11 @@
 //! A row as the rules see it: `sigma_event`, `rule_fields`, `_asa_fields`; who did it: `_aws_who`,
 //! `_event_who`, `_cloud_who`; and what a log is: `guess_type`, `recognized`.
+use super::text::is_mail;
 use super::{cloud_audit, cloudtrail, or_empty, Raised};
 use crate::pyre::I;
 use crate::value::{head, is_space, lower, strip, Item, Row, Str, Val};
 use crate::{json, lazy_re, ts};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 
 thread_local! {
@@ -21,7 +22,7 @@ pub(crate) fn loads(v: &str) -> Result<Option<Val>, Raised> {
     }
 }
 
-/// A dict that is asked for many keys: with an index.
+/// A dict that takes many keys: with an index.
 #[derive(Default)]
 struct Dict {
     row: Row,
@@ -29,10 +30,6 @@ struct Dict {
 }
 
 impl Dict {
-    fn of(row: Row) -> Dict {
-        let at = row.0.iter().enumerate().map(|(i, (k, _))| (k.clone(), i as u32)).collect();
-        Dict { row, at }
-    }
     fn set(&mut self, k: Str, v: Val) {
         match self.at.get(&k) {
             Some(i) => self.row.0[*i as usize].1 = v,
@@ -92,17 +89,44 @@ fn is_text_line(raw: &Row) -> bool {
 lazy_re!(BEFORE_COMMAND, r"^(?:sudo|nohup|time|exec|start|call|@)\s+(?:-\S+\s+)*");
 lazy_re!(WINDOWS_COMMAND, r"\.(exe|bat|cmd)\b|\s/[a-z]\b", I);
 
+/// What a Sigma rule is matched against, without a copy of the row
+pub enum Event {
+    /// This, not the row
+    Whole(Row),
+    /// The row with these over it
+    More(Row),
+}
+
 /// `sigma_event`: the row a Sigma rule is matched against
 pub fn sigma_event(raw: &Row) -> Result<Row, Raised> {
+    Ok(match sigma_extra(raw)? {
+        Event::Whole(r) => r,
+        Event::More(m) => with(raw, m),
+    })
+}
+
+/// {**raw, **more}
+fn with(raw: &Row, more: Row) -> Row {
+    let mut out = Row(Vec::with_capacity(raw.len() + more.len()));
+    out.0.extend(raw.0.iter().cloned());
+    for (k, v) in more.0 {
+        match out.0[..raw.len()].iter_mut().find(|(x, _)| *x == k) {
+            Some(x) => x.1 = v,
+            None => out.0.push((k, v)),
+        }
+    }
+    out
+}
+
+/// `sigma_event`, as the difference from the row
+pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
     let mut text = if is_text_line(raw) { raw.get("text").filter(|v| !matches!(v, Val::Null)).cloned() } else { None };
     if text.is_none() {
         if let Some(line) = raw.get("_line").filter(|v| v.truthy()) {
             // A line split on spaces has no field a rule can name: the line is its only form.
             if !raw.iter().all(|(k, _)| is_unnamed(k)) {
-                let mut row = raw.clone();                 // named fields AND a message: rules may read either
-                row.set("_text", line.clone());
-                row.set("text", line.clone());
-                return Ok(row);
+                // Named fields AND a message: rules may read either.
+                return Ok(Event::More(Row(vec![("_text".into(), line.clone()), ("text".into(), line.clone())])));
             }
             text = Some(line.clone());
         }
@@ -116,23 +140,16 @@ pub fn sigma_event(raw: &Row) -> Result<Row, Raised> {
         let Val::Str(s) = &t else { return Err(Raised) };
         let mut row = Row(vec![("_text".into(), t.clone()), ("text".into(), t.clone())]);
         asa_fields(s, &mut row);
-        return Ok(row);
+        return Ok(Event::Whole(row));
     }
-    let mut row = match rule_fields_of(raw)? {
-        Some(more) => {
-            let mut d = Dict::of(raw.clone());
-            more.row.0.into_iter().for_each(|(k, v)| d.set(k, v));
-            d.row
-        }
-        None => raw.clone(),
-    };
+    let mut more = rule_fields(raw)?;
     // A command from a shell history or a script, in the fields the rules read.
     if let Some(c) = raw.get("powershell_command").filter(|v| v.truthy()) {
-        row.set("EventID", 4104.into());
-        row.set("Channel", "Microsoft-Windows-PowerShell/Operational".into());
-        row.set("Provider_Name", "Microsoft-Windows-PowerShell".into());
-        row.set("ScriptBlockText", c.clone());
-        return Ok(row);
+        more.set("EventID", 4104.into());
+        more.set("Channel", "Microsoft-Windows-PowerShell/Operational".into());
+        more.set("Provider_Name", "Microsoft-Windows-PowerShell".into());
+        more.set("ScriptBlockText", c.clone());
+        return Ok(Event::More(more));
     }
     if let Some(c) = raw.get("shell_command").filter(|v| v.truthy()) {
         let Val::Str(cmd) = c else { return Err(Raised) };
@@ -145,18 +162,26 @@ pub fn sigma_event(raw: &Row) -> Result<Row, Raised> {
         } else {
             format!("/{prog}")
         };
-        row.set("Image", exe.into());
-        row.set("CommandLine", c.clone());
-        return Ok(row);
+        more.set("Image", exe.into());
+        more.set("CommandLine", c.clone());
+        return Ok(Event::More(more));
     }
-    if row.has("eventName") && row.has("eventSource") {
+    let has = |k: &str| raw.has(k) || more.has(k);
+    if has("eventName") && has("eventSource") {
+        let mut row = with(raw, more);
         cloudtrail::enrich(&mut row);                      // CloudTrail: the request's facts
-        return Ok(row);
+        return Ok(Event::Whole(row));
     }
-    for (k, v) in cloud_audit::facts(&row).0 {             // Azure / Entra / Microsoft 365: intact.* fields
-        row.set(k, v);
+    // Azure / Entra / Microsoft 365: intact.* fields
+    let facts = if more.iter().any(|(k, _)| raw.has(k)) {
+        cloud_audit::facts(&with(raw, more.clone()))
+    } else {
+        cloud_audit::facts_of(|| raw.iter().chain(more.iter()))
+    };
+    for (k, v) in facts.0 {
+        more.set(k, v);
     }
-    Ok(row)
+    Ok(Event::More(more))
 }
 
 fn first<'a>(d: &'a Row, keys: &[&str]) -> Option<&'a Val> {
@@ -235,20 +260,13 @@ fn is_json(v: &Val) -> Option<&str> {
 
 /// `rule_fields`: fields the rules name that live inside a value. For the rules only, never normalize().
 pub fn rule_fields(raw: &Row) -> Result<Row, Raised> {
-    Ok(rule_fields_of(raw)?.map(|d| d.row).unwrap_or_default())
+    inner_fields(raw, 0)
 }
 
-fn rule_fields_of(raw: &Row) -> Result<Option<Dict>, Raised> {
-    if !raw.iter().any(|(_, v)| is_json(v).is_some()) {
-        return Ok(None);
-    }
-    let more = inner_fields(&Dict::of(raw.clone()), 0)?;
-    Ok(Some(more).filter(|d| !d.row.is_empty()))
-}
-
-fn inner_fields(raw: &Dict, depth: usize) -> Result<Dict, Raised> {
+fn inner_fields(raw: &Row, depth: usize) -> Result<Row, Raised> {
+    let mut have: FxHashSet<&str> = FxHashSet::default();
     let mut more = Dict::default();
-    for (k, v) in raw.row.iter() {
+    for (k, v) in raw.iter() {
         let Some(s) = is_json(v) else { continue };
         let Some(mut o) = loads(s)? else { continue };
         if let Val::List(l) = &mut o {
@@ -259,12 +277,15 @@ fn inner_fields(raw: &Dict, depth: usize) -> Result<Dict, Raised> {
         }
         match o {
             Val::Dict(_) => {
-                let mut all = Dict::default();
-                flat(o, &mut k.to_string(), 0, &mut |k, v| if !raw.at.contains_key(&k) { all.set(k, v) });
-                all.row.iter().for_each(|(k, v)| more.set(k.clone(), v.clone()));
-                if depth < 3 && all.row.iter().any(|(_, v)| is_json(v).is_some()) {      // its own change lists
-                    inner_fields(&all, depth + 1)?.row.0.into_iter().for_each(|(k, v)| more.set_default(k, v));
+                if have.is_empty() {
+                    have = raw.iter().map(|(k, _)| &**k).collect();
                 }
+                let mut all = Dict::default();
+                flat(o, &mut k.to_string(), 0, &mut |k, v| if !have.contains(&*k) { all.set(k, v) });
+                // Its own change lists
+                let inner = if depth < 3 && all.row.iter().any(|(_, v)| is_json(v).is_some()) { inner_fields(&all.row, depth + 1)? } else { Row::new() };
+                all.row.0.into_iter().for_each(|(k, v)| more.set(k, v));
+                inner.0.into_iter().for_each(|(k, v)| more.set_default(k, v));
             }
             Val::List(l) => {
                 for (n, v) in name_value_pairs(&l).unwrap_or_default().0 {
@@ -274,7 +295,7 @@ fn inner_fields(raw: &Dict, depth: usize) -> Result<Dict, Raised> {
             _ => {}
         }
     }
-    Ok(more)
+    Ok(more.row)
 }
 
 /// `_cloud_who`: who did it and to which account, for a cloud audit row whose columns do not say
@@ -295,11 +316,6 @@ pub fn cloud_who(n: &mut Row, ev: &Row) {
         users.dedup();
         n.set("users", Val::List(users.into_iter().map(Val::from).collect()));
     }
-}
-
-lazy_re!(UPN, r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b");
-fn is_mail(s: &str) -> bool {
-    s.contains('@') && UPN.is_full(s)
 }
 
 /// `_aws_who`: an IAM user, the person of an SSO session, a role, or root

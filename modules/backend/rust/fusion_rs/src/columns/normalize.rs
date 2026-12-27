@@ -8,7 +8,7 @@ use crate::pyre::I;
 use crate::value::{head, lower, parse_float, parse_int, strip, Item, Row, Str, Val};
 use crate::{json, lazy_re};
 use rayon::prelude::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `_sev_scale`: how a severity column counts
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -89,10 +89,35 @@ const NONE: u16 = u16::MAX;
 struct Info {
     key: Str,
     rules: Vec<u16>,
+    ands: Vec<u16>,
+    clean: Clean,
     slot: u16,
     mapped: bool,
     zone: bool,
     bits: u8,
+}
+
+/// Short values that no rule of this name matches: most names have few values, many times.
+#[derive(Default)]
+struct Clean(FxHashSet<Box<str>>);
+
+impl Clean {
+    fn has(&self, v: &str) -> bool {
+        v.len() <= 64 && self.0.contains(v)
+    }
+    fn add(&mut self, v: &str) {
+        if v.len() <= 64 && self.0.len() < 256 {
+            self.0.insert(v.into());
+        }
+    }
+}
+
+/// A key inside nested JSON
+#[derive(Default)]
+struct Key {
+    rules: Vec<u16>,
+    ands: Vec<u16>,
+    clean: Clean,
 }
 
 /// The columns seen so far, and those of the row at hand.
@@ -103,6 +128,7 @@ pub struct Names<'r> {
     infos: Vec<Info>,
     at: FxHashMap<Str, u32>,
     row: Vec<u32>,
+    nested: FxHashMap<Box<str>, Key>,
 }
 
 impl<'r> Names<'r> {
@@ -111,7 +137,7 @@ impl<'r> Names<'r> {
     }
     /// `slots`: the columns to give a place; the first `mapped` of them hold a field
     fn with(rules: &'r Rules, slots: &'r [Str], mapped: usize) -> Self {
-        Names { rules, slots, mapped, infos: Vec::new(), at: FxHashMap::default(), row: Vec::new() }
+        Names { rules, slots, mapped, infos: Vec::new(), at: FxHashMap::default(), row: Vec::new(), nested: FxHashMap::default() }
     }
     fn read(&mut self, r: &Row) {
         if self.infos.len() > 100_000 {                    // free-form keys
@@ -138,15 +164,19 @@ impl<'r> Names<'r> {
     }
     fn info(&self, k: &Str) -> Info {
         let (name, last) = (norm(k), norm(last_part(k)));
-        let of = |n: &str| self.rules.by_field.get(n).map_or(&[][..], Vec::as_slice);
-        let mut rules: Vec<u16> = of(&name).iter().chain(of(&last)).copied().filter(|i| !self.rules.native[*i as usize].nested_only).collect();
-        rules.sort_unstable();
-        rules.dedup();
+        let of = |m: &FxHashMap<String, Vec<u16>>| {
+            let mut l: Vec<u16> = [&name, &last].iter().filter_map(|n| m.get(*n)).flatten().copied().collect();
+            l.sort_unstable();
+            l.dedup();
+            l
+        };
+        let mut rules = of(&self.rules.by_field);
+        rules.retain(|i| !self.rules.native[*i as usize].nested_only);
         let slot = self.slots.iter().position(|s| s == k);
-        Info { key: k.clone(), rules, slot: slot.map_or(NONE, |i| i as u16), mapped: slot.is_some_and(|i| i < self.mapped),
+        Info { key: k.clone(), rules, ands: of(&self.rules.ands), clean: Clean::default(), slot: slot.map_or(NONE, |i| i as u16), mapped: slot.is_some_and(|i| i < self.mapped),
                zone: matches!(name.as_str(), "timezone" | "tz" | "timezoneoffset"), bits: leaf_bits(&last) }
     }
-    fn cells<'a>(&'a self, r: &'a Row) -> impl Iterator<Item = (&'a Info, &'a Val)> {
+    fn cells<'a>(&'a self, r: &'a Row) -> impl Iterator<Item = (&'a Info, &'a Val)> + Clone {
         self.row.iter().zip(&r.0).map(|(i, (_, v))| (&self.infos[*i as usize], v))
     }
 }
@@ -178,20 +208,17 @@ fn nested_pairs(s: &str) -> Vec<(&str, &str)> {
             v += 1;
         }
         let rest = &s[v..];
-        let val = head(&rest[..rest.find(['"', '\n', ',', '}', ']']).unwrap_or(rest.len())], 300);
+        let end = rest.bytes().position(|c| matches!(c, b'"' | b'\n' | b',' | b'}' | b']')).unwrap_or(rest.len());
+        let val = head(&rest[..end], 300);
         out.push((&s[from..from + n], val));
         i = v + val.len();
     }
     out
 }
 
-/// `_and_holds`: another field of the same row must match too
-fn and_holds<'a>(rule: &Rule, cells: impl Fn() -> Vec<(&'a str, std::borrow::Cow<'a, str>)>) -> bool {
-    if rule.and.is_empty() {
-        return true;
-    }
-    let cells: Vec<_> = cells().into_iter().map(|(k, v)| (norm(k), norm(last_part(k)), v)).collect();
-    rule.and.iter().all(|c| cells.iter().any(|(k, l, v)| (c.fields.contains(k) || c.fields.contains(l)) && c.rx.is_full(strip(v))))
+/// `_and_holds`: another field of the same row must match too. `cells`: the conditions that a field's name is in, and its value
+fn and_holds<'a>(rule: &Rule, cells: impl Iterator<Item = (&'a [u16], &'a Val)> + Clone) -> bool {
+    rule.and.iter().all(|c| cells.clone().any(|(ids, v)| ids.contains(&c.id) && !v.blank() && c.rx.is_full(strip(&v.to_text()))))
 }
 
 /// `native_hits`: the product's own verdicts in one raw row
@@ -200,50 +227,78 @@ pub fn native_hits<'r>(raw: &Row, names: &mut Names<'r>) -> Vec<Hit<'r>> {
     hits_of(raw, names)
 }
 
-fn hits_of<'r>(raw: &Row, names: &Names<'r>) -> Vec<Hit<'r>> {
+fn hits_of<'r>(raw: &Row, names: &mut Names<'r>) -> Vec<Hit<'r>> {
     let rules: &'r Rules = names.rules;
     let mut hits = Vec::new();
     if rules.native.is_empty() {
         return hits;
     }
-    for (info, v) in names.cells(raw) {
+    for (c, (_, v)) in raw.0.iter().enumerate() {
         if v.blank() || matches!(v, Val::Dict(_) | Val::List(_)) {
             continue;
         }
         if let Val::Str(s) = v {
             let s = strip(s);
             if s.len() > 2 && (s.starts_with("{\"") || s.starts_with("[{") || s.starts_with("[\"")) {   // nested findings: scan their keys
-                let pairs = nested_pairs(head(s, 20_000));
-                let mut name = String::new();
-                for (k, v) in &pairs {
-                    name.clear();
-                    name.extend(k.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()));
-                    for r in rules.by_field.get(&name).map_or(&[][..], Vec::as_slice).iter().map(|i| &rules.native[*i as usize]) {
-                        // An `and:` must hold inside the same blob, not in the row.
-                        if r.rx.is_full(strip(v)) && and_holds(r, || {
-                            let mut last: FxHashMap<&str, &str> = FxHashMap::default();
-                            last.extend(pairs.iter().copied());
-                            last.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k, v.into())).collect()
-                        }) {
-                            hits.push(Hit { rule: r, value: strip(v).into(), field: k.to_string() });
-                        }
-                    }
-                }
+                nested_hits(rules, head(s, 20_000), &mut names.nested, &mut hits);
                 continue;
             }
         }
+        let info = &names.infos[names.row[c] as usize];
         if info.rules.is_empty() {
             continue;
         }
         let text = v.to_text();
         let s = strip(&text);
-        for r in info.rules.iter().map(|i| &rules.native[*i as usize]) {
-            if r.rx.is_full(s) && and_holds(r, || raw.iter().filter(|(_, v)| !v.blank()).map(|(k, v)| (&**k, v.to_text())).collect()) {
+        if info.clean.has(s) {
+            continue;
+        }
+        let mut clean = true;
+        for r in info.rules.iter().map(|i| &rules.native[*i as usize]).filter(|r| r.rx.is_full(s)) {
+            clean = false;
+            if and_holds(r, names.cells(raw).map(|(x, v)| (x.ands.as_slice(), v))) {
                 hits.push(Hit { rule: r, value: s.into(), field: info.key.to_string() });
             }
         }
+        if clean {
+            names.infos[names.row[c] as usize].clean.add(s);
+        }
     }
     hits
+}
+
+fn nested_hits<'r>(rules: &'r Rules, s: &str, names: &mut FxHashMap<Box<str>, Key>, hits: &mut Vec<Hit<'r>>) {
+    if names.len() > 20_000 {
+        names.clear();
+    }
+    let pairs = nested_pairs(s);
+    for (k, _) in &pairs {
+        if !names.contains_key(*k) {
+            let of = |m: &FxHashMap<String, Vec<u16>>, n: &str| m.get(&norm(n)).cloned().unwrap_or_default();
+            let mut ands = of(&rules.ands, k);
+            ands.extend(of(&rules.ands, last_part(k)));
+            names.insert((*k).into(), Key { rules: of(&rules.by_field, k), ands, clean: Clean::default() });
+        }
+    }
+    for (k, v) in &pairs {
+        let key = &names[*k];
+        let v = strip(v);
+        if key.rules.is_empty() || key.clean.has(v) {
+            continue;
+        }
+        let mut clean = true;
+        for r in key.rules.iter().map(|i| &rules.native[*i as usize]).filter(|r| r.rx.is_full(v)) {
+            clean = false;
+            // An `and:` must hold inside the same blob, not in the row; of a key that is there twice the last value counts.
+            if r.and.iter().all(|c| pairs.iter().enumerate().any(|(i, (k, v))| names[*k].ands.contains(&c.id) && !v.is_empty() && c.rx.is_full(strip(v))
+                && !pairs[i + 1..].iter().any(|(x, _)| x == k))) {
+                hits.push(Hit { rule: r, value: v.into(), field: k.to_string() });
+            }
+        }
+        if let (true, Some(key)) = (clean, names.get_mut(*k)) {
+            key.clean.add(v);
+        }
+    }
 }
 
 /// Has it as many ASCII letters in a row?

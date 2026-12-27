@@ -112,11 +112,20 @@ def compare(name, *a):
 
 def watch():
     """Compare every call from here on: for the existing suites (`FUSION_RS_SUITES`)."""
+    ts, inside = X._ts, []
+
     def around(name, fn, args):
         def call(*a, **k):
-            paths()
-            compare(name, *args(*a, **k))
-            return fn(*a, **k)
+            # Not what a compared function calls itself, and not with a `_ts` that a test put in its place.
+            if inside or X._ts is not ts:
+                return fn(*a, **k)
+            inside.append(1)
+            try:
+                paths()
+                compare(name, *args(*a, **k))
+                return fn(*a, **k)
+            finally:
+                inside.pop()
         return call
     for name in ("detect_columns", "sigma_event", "rule_fields", "_aws_who", "_event_who", "_cloud_who"):
         setattr(X, name, around(name, ORIGINAL[name], lambda *a, **k: a))

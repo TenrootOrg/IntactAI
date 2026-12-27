@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 pub struct And {
+    pub id: u16,
     pub fields: FxHashSet<String>,
     pub rx: Re,
 }
@@ -34,6 +35,8 @@ pub struct Rules {
     pub layouts: Vec<(Row, Re)>,
     /// Normalized field name -> the native rules that name it, in order
     pub by_field: FxHashMap<String, Vec<u16>>,
+    /// Normalized field name -> the ids of the `and:` conditions that name it
+    pub ands: FxHashMap<String, Vec<u16>>,
 }
 
 /// `_SEV_RANK`
@@ -114,7 +117,7 @@ fn native(r: &Row) -> Result<Rule, String> {
         reason: Some(r.text("reason")).filter(|t| !t.is_empty()).unwrap_or_else(|| id.clone()),
         title: r.get("title").cloned().unwrap_or(Val::Null),
         and: list(r, "and").iter().filter_map(|c| if let Val::Dict(c) = c { Some(c) } else { None }).filter(|c| full(c, "fields") && full(c, "match"))
-            .map(|c| Ok(And { fields: fields(c), rx: rx(c)? })).collect::<Result<_, String>>()?,
+            .map(|c| Ok(And { id: 0, fields: fields(c), rx: rx(c)? })).collect::<Result<_, String>>()?,
         fields: fields(r),
         rx: rx(r)?,
         severity: Some(r.text("severity")).filter(|s| rank(s).is_some()).unwrap_or_else(|| "medium".into()),
@@ -146,6 +149,12 @@ fn build(paths: &[PathBuf]) -> Rules {
         match native(r) {
             Ok(x) => out.native.push(x),
             Err(e) => println!("[EXTERNAL-LOGS] rule {} skipped, bad match: {e}", r.text("id")),
+        }
+    }
+    for (i, c) in out.native.iter_mut().flat_map(|r| &mut r.and).enumerate() {
+        c.id = i as u16;
+        for f in &c.fields {
+            out.ands.entry(f.clone()).or_default().push(c.id);
         }
     }
     for (i, r) in out.native.iter().enumerate() {
