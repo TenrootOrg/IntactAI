@@ -57,6 +57,7 @@ pub fn norm(key: &str) -> String {
 /// A column name's normal form; does its last part name an act?
 struct Name {
     norm: Str,
+    tail: u64,
     act: bool,
 }
 
@@ -75,7 +76,7 @@ fn name(k: &Str) -> Arc<Name> {
         let norm = norm(k);
         let act = matches!(norm.rsplit('.').next().unwrap_or(""), "operation" | "operationname" | "operationnamevalue" | "activitydisplayname" | "requesturi"
             | "resourcedisplayname");
-        let n = Arc::new(Name { norm: norm.into(), act });
+        let n = Arc::new(Name { tail: tail(&norm).0, norm: norm.into(), act });
         m.insert(k.clone(), n.clone());
         n
     })
@@ -135,28 +136,45 @@ fn new_of<'a>(ch: &'a Changes, k: &str) -> &'a str {
 }
 
 struct Fields<'a> {
-    row: &'a Row,
     keys: Vec<(Str, &'a Val)>,
-    at: FxHashMap<Str, u32>,
+    /// The last eight bytes of each name: a look for a name reads these, and few of the names
+    tails: Vec<u64>,
+}
+
+/// The last eight bytes, and which of them count
+fn tail(s: &str) -> (u64, u64) {
+    let b = s.as_bytes();
+    let b = &b[b.len().saturating_sub(8)..];
+    (b.iter().fold(0, |a, c| a << 8 | u64::from(*c)), if b.len() == 8 { u64::MAX } else { (1 << (8 * b.len())) - 1 })
 }
 
 impl<'a> Fields<'a> {
-    fn new(row: &'a Row) -> Self {
-        let mut f = Fields { row, keys: Vec::with_capacity(row.len()), at: FxHashMap::default() };
-        for (k, v) in row.iter().filter(|(_, v)| !v.blank()) {
-            let n = name(k).norm.clone();
-            f.at.entry(n.clone()).or_insert_with(|| {
-                f.keys.push((n, v));
-                f.keys.len() as u32 - 1
-            });
+    fn new(cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Self {
+        let mut f = Fields { keys: Vec::new(), tails: Vec::new() };
+        for (k, v) in cells.filter(|(_, v)| !v.blank()) {
+            let n = name(k);
+            if !f.tails.iter().zip(&f.keys).any(|(t, (k, _))| *t == n.tail && *k == n.norm) {
+                f.keys.push((n.norm.clone(), v));
+                f.tails.push(n.tail);
+            }
         }
         f
     }
     /// The first value whose name is, or ends in, one of these
     fn get(&self, names: &[&str]) -> Option<&'a Val> {
-        names.iter().find_map(|n| match self.at.get(*n) {
-            Some(i) => Some(self.keys[*i as usize].1),
-            None => self.keys.iter().find(|(k, _)| k.len() > n.len() && k.ends_with(n) && k.as_bytes()[k.len() - n.len() - 1] == b'.').map(|(_, v)| *v),
+        names.iter().find_map(|n| {
+            let (t, mask) = tail(n);
+            let mut ends = None;
+            for (i, _) in self.tails.iter().enumerate().filter(|(_, x)| (**x ^ t) & mask == 0) {
+                let k = &*self.keys[i].0;
+                if k == *n {
+                    return Some(self.keys[i].1);
+                }
+                if ends.is_none() && k.len() > n.len() && k.ends_with(n) && k.as_bytes()[k.len() - n.len() - 1] == b'.' {
+                    ends = Some(self.keys[i].1);
+                }
+            }
+            ends
         })
     }
     /// Has it one that is not empty, zero or false?
@@ -263,11 +281,15 @@ fn truth(b: bool) -> Val {
 }
 
 /// `facts`: the intact.* fields of an Azure / Entra / Microsoft 365 audit row, {} for any other row
-pub fn facts(row_: &Row) -> Row {
-    if !row_.iter().any(|(k, _)| k.starts_with("o365.") || name(k).act) {
+pub fn facts(row: &Row) -> Row {
+    facts_of(|| row.iter())
+}
+
+pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> C) -> Row {
+    if !cells().any(|(k, _)| k.starts_with("o365.") || name(k).act) {
         return Row::new();
     }
-    let r = Fields::new(row_);
+    let r = Fields::new(cells());
     let uri = r.text(&["requesturi", "url.original"]);
     if lower(head(&uri, 60)).contains("graph.microsoft.") {
         let word = GRAPH_PATH.begin(&uri).and_then(|m| m.get(1).map(lower)).unwrap_or_default();
@@ -303,7 +325,7 @@ pub fn facts(row_: &Row) -> Row {
         op = "Sign-in activity";
     }
     if !m365 && ARM.is_begin(op) {
-        return azure(&r, op);
+        return azure(&r, op, cells());
     }
     if !m365 && VAULT.is_begin(op) && OF_VAULT.is_match(&(r.text(&["resourceprovider", "resource.provider"]) + &r.text(&["category"]) + &r.text(&["resourceid"]))) {
         // Sentinel's identity_claim_appid_g, ..._claims_upn_s; the portal's identity.claim.appid
@@ -343,7 +365,7 @@ fn app_sign_in(r: &Fields) -> Row {
              ("intact.secret", match code { "0" => "right", "7000215" => "wrong", _ => "" }.into())])
 }
 
-fn azure(r: &Fields, op: &str) -> Row {
+fn azure<'a>(r: &Fields, op: &str, cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Row {
     let low = lower(op);
     let mut out = row(vec![("intact.cloud", "azure".into()), ("intact.op", low.as_str().into()),
         ("intact.object", lower(&r.text(&["resourceid", "resource.id", "authorization.scope", "properties.entity"])).into()),
@@ -353,7 +375,7 @@ fn azure(r: &Fields, op: &str) -> Row {
         // The rules written for the portal's own name read operationName; Sentinel keeps it beside a localized one.
         ("operationName", op.into())]);
     if low.ends_with("/roleassignments/write") {
-        let all = lower(&r.row.iter().map(|(_, v)| v.to_text()).collect::<Vec<_>>().join(" "));
+        let all = lower(&cells.map(|(_, v)| v.to_text()).collect::<Vec<_>>().join(" "));
         let ids: FxHashSet<&str> = GUID.find_all(&all).into_iter().collect();
         let top: Vec<&str> = TOP_RBAC.iter().filter(|(i, _)| ids.contains(i)).map(|(_, n)| *n).collect();
         out.set("intact.act", "azure-role-added".into());
