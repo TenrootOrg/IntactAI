@@ -23,6 +23,7 @@ pub struct Re {
     flags: String,
     fancy: bool,
     dollar: bool,
+    loose: OnceLock<Option<Regex>>,   // see `can`
     odd: bool,              // has a \b, or letters without case: see `is_odd`
     search_odd: OnceLock<Prog>,
     begin_odd: OnceLock<Prog>,
@@ -45,6 +46,49 @@ const LETTER_I: char = '\u{f8fc}';
 fn is_odd(text: &str) -> bool {
     !text.is_ascii() && text.chars().any(|c| !c.is_ascii() && (matches!(c, 'ı' | 'İ' | '\u{200c}' | '\u{200d}') || matches!(get_general_category(c),
         G::NonspacingMark | G::SpacingMark | G::EnclosingMark | G::OtherNumber | G::ConnectorPunctuation | G::OtherSymbol)))
+}
+
+/// The pattern without its looks ahead and behind, borders and ends: each of them only refuses. (One that
+/// refers back is no pattern of the fast engine, and has no loose form.)
+fn loosen(body: &str) -> String {
+    let c: Vec<char> = body.chars().collect();
+    let (mut out, mut i, mut class, mut depth) = (String::new(), 0, 0, 0);
+    let mut skip: Option<i32> = None;                      // inside a look: the depth it began at
+    while i < c.len() {
+        let from = i;
+        i += 1;
+        match c[from] {
+            '\\' => i += 1,
+            '[' => class += 1,
+            ']' if class > 0 => class -= 1,
+            _ if class > 0 => {}
+            '(' => {
+                depth += 1;
+                let at = |s: &str| s.chars().enumerate().all(|(k, x)| c.get(from + k) == Some(&x));
+                if skip.is_none() && ["(?=", "(?!", "(?<=", "(?<!"].iter().any(|s| at(s)) {
+                    skip = Some(depth);
+                    out.push_str("(?:)");
+                }
+            }
+            ')' => {
+                depth -= 1;
+                if skip == Some(depth + 1) {
+                    skip = None;
+                    continue;
+                }
+            }
+            END | BORDER | NO_BORDER if skip.is_none() => {
+                out.push_str("(?:)");
+                continue;
+            }
+            LETTER_I => continue,
+            _ => {}
+        }
+        if skip.is_none() {
+            out.extend(&c[from..i.min(c.len())]);
+        }
+    }
+    out
 }
 
 pub type Span = (usize, usize);
@@ -91,7 +135,7 @@ impl Re {
                 f.push(c);
             }
         }
-        let r = Re { body: t.out, flags: f, fancy: t.fancy, dollar: t.dollar, odd: t.odd, search_odd: OnceLock::new(),
+        let r = Re { body: t.out, flags: f, fancy: t.fancy, dollar: t.dollar, odd: t.odd, loose: OnceLock::new(), search_odd: OnceLock::new(),
                      begin_odd: OnceLock::new(), full_odd: OnceLock::new(), search: OnceLock::new(), search_nl: OnceLock::new(),
                      begin: OnceLock::new(), begin_nl: OnceLock::new(), full: OnceLock::new() };
         // Compiled now, so that a bad pattern is an error here and not at its first text.
@@ -137,9 +181,18 @@ impl Re {
         }
     }
 
+    /// Can the text hold a match? The pattern without what it looks around for matches at least the same texts,
+    /// and the fast engine reads it: 5 us a log line where the look alone took 270 (2026-12-27).
+    fn can(&self, text: &str) -> bool {
+        !self.fancy || self.odd && is_odd(text) || self.loose.get_or_init(|| {
+            let flags = if self.flags.is_empty() { String::new() } else { format!("(?{})", self.flags) };
+            regex::RegexBuilder::new(&(flags + &loosen(&self.body))).size_limit(64 << 20).dfa_size_limit(8 << 20).build().ok()
+        }).as_ref().is_none_or(|r| r.is_match(text))
+    }
+
     /// re.search(...) is not None
     pub fn is_match(&self, text: &str) -> bool {
-        is(self.prog(text), text)
+        self.can(text) && is(self.prog(text), text)
     }
     /// re.match(...) is not None
     pub fn is_begin(&self, text: &str) -> bool {
@@ -157,6 +210,9 @@ impl Re {
     }
     /// The span of re.search
     pub fn find(&self, text: &str) -> Option<Span> {
+        if !self.can(text) {
+            return None;
+        }
         match self.prog(text) {
             Prog::Plain(r) => r.find(text).map(|m| (m.start(), m.end())),
             Prog::Fancy(r) => r.find(text).ok().flatten().map(|m| (m.start(), m.end())),
@@ -164,7 +220,7 @@ impl Re {
     }
     /// re.search
     pub fn search<'t>(&self, text: &'t str) -> Option<Caps<'t>> {
-        caps(self.prog(text), text, 0)
+        if self.can(text) { caps(self.prog(text), text, 0) } else { None }
     }
     /// pattern.search(text, at): what is before `at` is still seen by \b and a look back
     pub fn search_at<'t>(&self, text: &'t str, at: usize) -> Option<Caps<'t>> {
@@ -184,6 +240,9 @@ impl Re {
         let mut at = 0;
         // Python: an empty match may follow a match, but not start where an empty one was.
         let mut last_empty = None;
+        if !self.can(text) {
+            return out;
+        }
         while at <= text.len() {
             let Some(c) = caps(self.prog(text), text, at) else { break };
             let (a, b) = c.spans[0].unwrap();
@@ -496,6 +555,16 @@ fn class(c: &[char], mut i: usize, nocase: bool, out: &mut String) -> Result<usi
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_look_only_refuses() {
+        for (p, l) in [(r"a(?!b|\)|[)(])c", "a(?:)c"), (r"(?<=x)[(?=]{2}(?:d|e(?=f(g)))", "(?:)[(?=]{2}(?:d|e(?:))"), (r"\(?=x", r"\(?=x")] {
+            assert_eq!(loosen(p), l);
+        }
+        let r = re(r"key=(?!null)(?=\S*\d)\S{4,}$", I);
+        for (t, want) in [("KEY=ab12", true), ("key=null1", false), ("key=abcd", false), ("no", false), ("x key=a123\n", true)] {
+            assert_eq!((r.is_match(t), r.find(t).is_some(), r.search(t).is_some(), r.all(t).len()), (want, want, want, want as usize), "{t}");
+        }
+    }
     #[test]
     fn reads_a_pattern_as_python_does() {
         assert!(re("a$", 0).is_match("a\n") && !re(r"a\Z", 0).is_match("a\n") && !re("a$", 0).is_match("a\n\n"));

@@ -3192,10 +3192,11 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
             nonlocal copies
             for text in texts:
                 if waste:
-                    text, n = waste.cut(text, number)
+                    left, n = waste.cut(text, number)      # None: it has no copies
                     copies += n
-                    if n and not text.strip():
+                    if n and not left.strip():
                         continue
+                    text = text if left is None else left
                 yield text
 
         say = log if alone else (lambda msg, level="info": None)
