@@ -130,6 +130,8 @@ fn defaults() -> Row {
     "web-changes-after": {"writes": 5, "severity": "high", "severity_after_scan": "medium"},
     "web-blind-write": {"refused": 20, "severity": "medium"},
     "web-file-taken": {"severity": "medium"},
+    "web-secret-given": {"quiet_s": 3600, "severity": "medium"},
+    "web-mapped": {"pages": 3, "window_s": 3600, "severity": "medium"},
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},
     "suspicious-burst": {"distinct": 3, "window_s": 3600, "severity": "medium"},
     "ad-acl-change": {"severity": "medium"},

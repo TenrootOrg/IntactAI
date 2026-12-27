@@ -23,6 +23,8 @@ DEFAULTS = {
     "web-changes-after": {"writes": 5, "severity": "high", "severity_after_scan": "medium"},
     "web-blind-write": {"refused": 20, "severity": "medium"},
     "web-file-taken": {"severity": "medium"},
+    "web-secret-given": {"quiet_s": 3600, "severity": "medium"},
+    "web-mapped": {"pages": 3, "window_s": 3600, "severity": "medium"},
 }
 
 _LOGIN_PATH = re.compile(r"(log[_-]?in|log[_-]?on|sign[_-]?in|wp-login\.php|xmlrpc\.php|/auth\b|/session|"
@@ -38,6 +40,17 @@ _SETTINGS = re.compile(r"/(?:admin\w*|settings?|config\w*|preferences|manage\w*|
 _CHATTER = re.compile(r"/cdn-cgi/|/(?:rum|collect|analytics|beacon|telemetry|metrics|events?|logs?|track\w*|logout|heartbeat|ping)(?:/|$)", re.I)
 _FILE = re.compile(r"/[^/]*(?:import|export|backup|dump)[^/]*/.*\.(?:csv|sql|bak|zip|xlsx|gz|7z|tar|rar)$|/[^/]*(?:export|backup|dump)[^/]*\.(?:csv|sql|bak|zip|xlsx|gz|7z|tar|rar)$"
                    r"|/[^/]*\bdebug\b", re.I)
+_SECRET = re.compile(r"/(?:\.env(?:\.[\w-]+)?|\.git/(?:config|HEAD|index|logs/HEAD)|\.svn/(?:entries|wc\.db)|\.aws/credentials|"
+                     r"\.ssh/[\w.]+|\.htpasswd|\.npmrc|\.docker/config\.json|id_rsa|terraform\.tfstate|(?:actuator|manage)/(?:env|"
+                     r"heapdump|configprops)|wp-config\.php[.~]\w*|(?:config|configuration|settings|database|db|backup|dump|site|www|"
+                     r"web|public_html)\.(?:php\.(?:bak|old|save|swp|txt)|sql|sql\.gz|zip|tar\.gz|tgz|rar|7z|bak))$", re.I)
+_MAP = re.compile(r"/(?:openapi\.(?:json|ya?ml)|swagger(?:\.json|\.ya?ml|-ui(?:\.html|/)|/)|v[23]/api-docs|api-docs|server-status|"
+                     r"server-info|phpmyadmin/?|phpinfo\.php|actuator/?|actuator/(?:mappings|beans|metrics)|metrics|_profiler|"
+                     r"debug/pprof|elmah\.axd|trace\.axd)$|\.js\.map$", re.I)
+_TOOL = re.compile(r"^-?$|curl|wget|python|aiohttp|httpx|go-http-client|libwww|^java/|okhttp|axios|node-fetch|undici|scrapy|httpie|"
+                     r"powershell|nuclei|zgrab|masscan|nmap|nikto|sqlmap|gobuster|dirbuster|feroxbuster|ffuf|fuzz", re.I)
+_SIZES = ("sc-bytes", "body_bytes_sent", "bytes_sent", "bytes", "size", "response_size", "ResponseSize", "edgeResponseBytes", "EdgeResponseBytes",
+          "EdgeResponseBodyBytes", "sent_bytes", "response_body_len", "httpRequest.responseSize")
 # Columns of a forward proxy or web gateway: its users ask for the hosts of everybody.
 _GATEWAY = {"urlcategory", "urlclass", "urlsupercategory", "curi", "hierarchy", "umbrellaaction", "ccl"}
 # What a payload in the address is an attempt at. One kind is one broken link or one curious person.
@@ -57,7 +70,7 @@ def _norm(k):
 
 class Visit:
     """One request. `page` is host and path, `path` the path alone, `query` with its question mark."""
-    __slots__ = ("t", "src", "page", "path", "query", "site", "method", "status", "ts", "row", "weight", "raw")
+    __slots__ = ("t", "src", "page", "path", "query", "site", "method", "status", "ts", "row", "weight", "raw", "size")
 
     def __init__(self, t, i, r):
         n, raw = r["n"], r.get("raw") or {}
@@ -70,6 +83,7 @@ class Visit:
         self.path = slash + path or "/"
         self.site = host.split(":")[0].lower() or str(n.get("domain") or "").lower()
         self.method, self.status = str(n.get("http_method") or "").upper(), str(n["http_status"])
+        self.size = next((str(raw[k]) for k in _SIZES if raw.get(k) not in (None, "", "-")), "")
         v = str(raw.get("sampleInterval") or 1)            # Cloudflare's analytics keep one of so many requests
         self.weight = max(1, int(v)) if v.isdigit() and v.isascii() and len(v) < 7 else 1
 
@@ -94,6 +108,34 @@ def _agents(vs):
     return {str(v) for x in vs for k, v in x.raw.items() if v and _norm(k).endswith(("useragent", "useragentoriginal"))}
 
 
+class _Answers:
+    """The size of what each site gave for which path. Many sites answer EVERY path with their start page
+    and 200: /.env with the size of / is that page, no file with secrets.
+    shortcut: a start page whose size changes with each answer is not recognised, compare a range when it shows."""
+
+    def __init__(self, visits):
+        self.paths: dict = {}
+        for v in visits:
+            if v.ok and v.size:
+                secret = bool(_SECRET.search(v.path))      # .env and its copies have one size too: they prove no start page
+                for key in ((v.site, v.size, secret), (v.site, secret)):
+                    seen = self.paths.setdefault(key, set())
+                    if len(seen) < 4 or v.path == "/":     # enough to see two others
+                        seen.add(v.path)
+
+    def _others(self, v, *key):
+        return self.paths.get((v.site, *key), set()) - {v.path}
+
+    def start_page(self, v) -> bool:
+        same = self._others(v, v.size, False)
+        return v.size == "0" or bool(v.size) and ("/" in same or len(same) >= 2)
+
+    def differs(self, v) -> bool:
+        """Is it known that the answer is no start page? Not without a size, nor without another page to compare,
+        nor when three secret files have one size."""
+        return bool(v.size) and not self.start_page(v) and bool(self._others(v, False)) and len(self._others(v, v.size, True)) < 2
+
+
 def _least(need, vs):
     """The count that is enough in a sampled log: one row of ten kept, so about a tenth is left."""
     return max(10, need // min(v.weight for v in vs)) if need > 10 else need
@@ -109,13 +151,31 @@ def run(rows, ps, off) -> list:
             t = _t(n.get("ts"))
             if t is not None:
                 by_src.setdefault(n["src_ip"], []).append(Visit(t, i, r))
-    out = []
+    out, answers, shared_secrets = [], _Answers(v for vs in by_src.values() for v in vs), {}
+
+    def secrets(p, vs, src, site):
+        """One finding for each time that the address came back after an hour of quiet"""
+        part: list = []
+        for v in [*vs, None]:
+            if part and (v is None or v.t - part[-1].t > p["quiet_s"]):
+                sure = [x for x in part if answers.differs(x)]
+                low = not sure or src and (not _public(src) or any(_ROBOT.search(a) for a in _agents(sure[:1])))
+                win = sure or part
+                add("web-secret-given", "Web server gave a file with secrets", "low" if low else p["severity"], win, {"src_ip": src, "domain": site or win[0].site, "url": win[0].page},
+                    f"{src or 'Clients behind a shared address'} asked for a file with passwords, keys or source code and got an answer with success"
+                    + (", of another size than the other pages: " if sure else " (it is not known if this is only the start page): ") + ", ".join(sorted({x.page for x in win})[:5]))
+                part = []
+            if v is not None:
+                part.append(v)
 
     def add(rule, title, sev, vs, extra, text):
         out.append(_row(rule, title, sev, [(v.ts, v.row) for v in vs], extra, text))
 
     def densest(vs, p, key, need):
         return _densest([(v.t, v) for v in vs], p["window_s"], lambda x: key(x[1]), need)
+
+    def on(name):
+        return None if name in off else ps[name]
 
     for src, vs in by_src.items():
         vs.sort(key=lambda v: v.t)
@@ -137,9 +197,6 @@ def run(rows, ps, off) -> list:
             return _public(src) and not robot
 
         after = {}                                         # what the address did -> since when
-
-        def on(name):
-            return None if name in off else ps[name]
 
         # Many different paths that do not exist: a scanner walking a word list, not a visitor. (The same path on
         # many hosts is the sweep below.)
@@ -259,11 +316,34 @@ def run(rows, ps, off) -> list:
                 + ", ".join(sorted({v.site + v.shape for v in done})[:5]))
 
         p = on("web-file-taken")
-        files = [v for v in vs if v.ok and v.method in ("GET", "") and _FILE.search(v.path) and not _STATIC.search(v.path)] if p else []
+        files = [v for v in vs if v.ok and v.method in ("GET", "") and _FILE.search(v.path) and not _STATIC.search(v.path)
+                 and not answers.start_page(v)] if p else []
         if files and lone():
             add("web-file-taken", "Export, backup or debug page read", p["severity"] if after else "low", files, {"src_ip": src, "url": files[0].page},
                 f"{src} read {len({v.page for v in files}):,} export, backup or debug address(es)" + (", and it attacked the web site too" if after else "") + ": "
                 + ", ".join(sorted({v.page for v in files})[:5]))
+
+        p = on("web-secret-given")
+        given = [v for v in vs if v.ok and v.method in ("GET", "") and _SECRET.search(v.path) and not answers.start_page(v)] if p else []
+        if given and lone():
+            secrets(p, given, src, "")
+        elif given:
+            for v in given:
+                shared_secrets.setdefault(v.site, []).append(v)
+
+        # A script that reads what describes the application or its server
+        p = on("web-mapped")
+        pages = [v for v in vs if v.ok and v.method in ("GET", "") and _MAP.search(v.path) and not answers.start_page(v)] if p else []
+        best = densest(pages, p, lambda v: v.path, p["pages"]) if len(pages) >= 2 else None
+        if best and lone() and _public(src):
+            win = [x[1] for x in best[1]]
+            agents = _agents(win) or {""}
+            if any(_TOOL.search(a) for a in agents) and not any(_ROBOT.search(a) for a in agents):
+                sure = sum(map(answers.differs, win)) >= p["pages"]
+                add("web-mapped", "Script mapped a web application", p["severity"] if sure else "low", win, {"src_ip": src, "url": win[0].page},
+                    f"{src} read {best[0]:,} pages that describe the application or its server: " + ", ".join(sorted({v.page for v in win})[:5]))
+    for site, vs in shared_secrets.items():
+        secrets(on("web-secret-given"), sorted(vs, key=lambda v: v.t), "", site)
     return out
 
 
