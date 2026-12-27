@@ -132,6 +132,12 @@ fn _known(name: &str) -> Option<bool> {
     table::known(name)
 }
 
+#[pyfunction]
+fn _name_value_pairs<'p>(py: Python<'p>, items: &Bound<'p, PyList>) -> PyResult<Option<Bound<'p, PyDict>>> {
+    let Val::List(l) = from_py(items)? else { return Ok(None) };
+    name_value_pairs(&l).map(|r| row_to(py, &r)).transpose()
+}
+
 #[pyclass]
 struct _Window(Window);
 
@@ -175,5 +181,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_sniff, m)?)?;
     m.add_function(wrap_pyfunction!(_unescape, m)?)?;
     m.add_function(wrap_pyfunction!(_known, m)?)?;
+    m.add_function(wrap_pyfunction!(_name_value_pairs, m)?)?;
     m.add_function(wrap_pyfunction!(_window, m)?)
 }

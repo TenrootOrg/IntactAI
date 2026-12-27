@@ -1,5 +1,6 @@
 //! The readers that take one line at a time.
-use super::table::Csv;
+use super::flatten::Cells;
+use super::table::{Csv, Fields};
 use super::{chunk, concat, flat, is_word, words, Line, Read, CHUNK, MAX_ROWS};
 use crate::json::Names;
 use crate::lazy_re;
@@ -12,14 +13,31 @@ use std::sync::{Arc, RwLock};
 // -- CEF / LEEF -----------------------------------------------------------------------
 lazy_re!(CEF, r"(CEF|LEEF):(\d+(?:\.\d+)?)\|");
 
-pub fn cef_row(line: &str, names: &mut Names) -> Line {
-    if !line.contains("EF:") {
-        return Ok(None);
+/// Where the expression matches first
+fn cef_start(line: &str) -> Option<(usize, usize)> {
+    if !line.is_ascii() {
+        return line.contains("EF:").then(|| CEF.search(line))?.map(|m| (m.start(), m.end()));
     }
-    let Some(m) = CEF.search(line) else { return Ok(None) };
-    let body = &line[m.end()..];
-    let mut row = Row::new();
-    if m.get(1) == Some("CEF") {                           // Vendor|Product|Version|SignatureID|Name|Severity|ext
+    let b = line.as_bytes();
+    line.match_indices("EF:").find_map(|(i, _)| {
+        let start = if b[..i].ends_with(b"C") { i - 1 } else if b[..i].ends_with(b"LE") { i - 2 } else { return None };
+        let digits = |i: usize| i + b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+        let mut e = digits(i + 3);
+        if e == i + 3 {
+            return None;
+        }
+        if b.get(e) == Some(&b'.') && digits(e + 1) > e + 1 {
+            e = digits(e + 1);
+        }
+        (b.get(e) == Some(&b'|')).then_some((start, e + 1))
+    })
+}
+
+pub fn cef_row(line: &str, c: &mut Cells) -> Line {
+    let Some((start, end)) = cef_start(line) else { return Ok(None) };
+    let body = &line[end..];
+    let mut row = c.start();
+    if line[start..].starts_with('C') {                           // Vendor|Product|Version|SignatureID|Name|Severity|ext
         let (mut parts, mut from) = (vec![], 0);
         for (i, _) in body.match_indices('|') {
             if parts.len() < 6 && (i == 0 || body.as_bytes()[i - 1] != b'\\') {
@@ -32,10 +50,10 @@ pub fn cef_row(line: &str, names: &mut Names) -> Line {
             return Ok(None);
         }
         for (k, v) in ["vendor", "product", "version", "signature_id", "cefname", "cefseverity"].iter().zip(&parts) {
-            row.set(names.get(k), (*v).into());
+            c.put(&mut row, k, v);
         }
         for (k, v) in cef_pairs(parts.get(6).unwrap_or(&"")) {
-            row.set(names.get(k), if v.contains("\\=") { strip(&v.replace("\\=", "=")).into() } else { strip(v).into() });
+            if v.contains("\\=") { c.put(&mut row, k, strip(&v.replace("\\=", "="))) } else { c.put(&mut row, k, strip(v)) }
         }
     } else {                                               // LEEF:1.0|Vendor|Product|Version|EventID|attrs (tab)
         let parts: Vec<&str> = body.splitn(5, '|').collect();
@@ -43,23 +61,23 @@ pub fn cef_row(line: &str, names: &mut Names) -> Line {
             return Ok(None);
         }
         for (k, v) in ["vendor", "product", "version", "eventname"].iter().zip(&parts) {
-            row.set(names.get(k), (*v).into());
+            c.put(&mut row, k, v);
         }
         let mut ext = *parts.get(4).unwrap_or(&"");
         if !parts[3].contains('=') {
             if let Some((a, b)) = ext.split_once('|').filter(|(a, _)| !a.contains('=')) {
-                row.set("eventname", a.into());            // LEEF 2.0 adds a delimiter field
+                c.put(&mut row, "eventname", a);           // LEEF 2.0 adds a delimiter field
                 ext = b;
             }
         }
         for kv in ext.split(['\t', '^']) {
             let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
             if !strip(k).is_empty() {
-                row.set(names.get(strip(k)), strip(v).into());
+                c.put(&mut row, strip(k), strip(v));
             }
         }
     }
-    header(&mut row, names, &line[..m.start()]);
+    header(&mut row, &mut c.names, &line[..start]);
     Ok(Some(row))
 }
 
@@ -72,7 +90,11 @@ fn header(row: &mut Row, names: &mut Names, pre: &str) {
 /// `(?<!\w)(\w+)=((?:[^=\\]|\\.)*?)(?=\s+\w+=|$)`: a value holds spaces, it runs to the next " key=".
 fn cef_pairs(s: &str) -> Vec<(&str, &str)> {
     let b = s.as_bytes();
-    let word_end = |i: usize| i + s[i..].find(|c| !is_word(c)).unwrap_or(s.len() - i);
+    let ascii_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let word_end = |i: usize| {
+        let e = i + b[i..].iter().take_while(|c| ascii_word(**c)).count();
+        if b.get(e).is_some_and(|c| !c.is_ascii()) { e + s[e..].find(|c| !is_word(c)).unwrap_or(s.len() - e) } else { e }
+    };
     let (mut out, mut i) = (vec![], 0);
     while i < s.len() {
         let c = s[i..].chars().next().unwrap();
@@ -87,6 +109,7 @@ fn cef_pairs(s: &str) -> Vec<(&str, &str)> {
         }
         let mut p = e + 1;
         let end = loop {
+            p += b[p..].iter().take_while(|c| **c > b' ' && c.is_ascii() && **c != b'=' && **c != b'\\').count();
             let Some(c) = s[p..].chars().next() else { break Some(p) };
             if is_space(c) {
                 let to = p + s[p..].find(|c| !is_space(c)).unwrap_or(s.len() - p);
@@ -117,26 +140,43 @@ fn cef_pairs(s: &str) -> Vec<(&str, &str)> {
 
 // -- key=value and auditd --------------------------------------------------------------
 
+/// Where the name `[A-Za-z_][\w.\-]{0,60}` that ends at `e` starts: at the first letter among the last 61
+/// characters that a name can hold, not before `from`.
+fn name_before(s: &str, from: usize, e: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let (mut i, mut start) = (e, None);
+    for _ in 0..61 {
+        if i <= from {
+            break;
+        }
+        let c = b[i - 1];
+        if c.is_ascii() {
+            if !(c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-')) {
+                break;
+            }
+            i -= 1;
+            if c.is_ascii_alphabetic() || c == b'_' {
+                start = Some(i);
+            }
+        } else {
+            let c = s[from..i].chars().next_back()?;
+            if !is_word(c) {
+                break;
+            }
+            i -= c.len_utf8();
+        }
+    }
+    start
+}
+
 /// `([A-Za-z_][\w.\-]{0,60})=("[^"]*"|'[^']*'|\S*)`: (name, value, end)
-fn kv_pairs(s: &str) -> Vec<(&str, &str, usize)> {
+pub fn kv_pairs(s: &str) -> Vec<(&str, &str, usize)> {
     let b = s.as_bytes();
     let (mut out, mut from, mut at) = (vec![], 0, 0);
     while let Some(n) = s[at..].find('=') {
         let e = at + n;
         at = e + 1;
-        // The name: the first letter among the last 61 characters that a name can hold.
-        let (mut i, mut start) = (e, None);
-        for _ in 0..61 {
-            let Some(c) = s[from..i].chars().next_back() else { break };
-            if !(is_word(c) || c == '.' || c == '-') {
-                break;
-            }
-            i -= c.len_utf8();
-            if c.is_ascii_alphabetic() || c == '_' {
-                start = Some(i);
-            }
-        }
-        let Some(start) = start else { continue };
+        let Some(start) = name_before(s, from, e) else { continue };
         let quoted = b.get(at).filter(|q| matches!(q, b'"' | b'\'')).and_then(|q| s[at + 1..].find(*q as char)).map(|n| at + n + 2);
         let end = quoted.unwrap_or_else(|| at + s[at..].find(is_space).unwrap_or(s.len() - at));
         out.push((&s[start..e], &s[at..end], end));
@@ -150,15 +190,16 @@ fn bare(v: &str) -> &str {
     v.trim_matches(['"', '\''])
 }
 
-pub fn kv_row(line: &str, names: &mut Names) -> Line {
+pub fn kv_row(line: &str, c: &mut Cells) -> Line {
     let pairs = kv_pairs(line);
     if pairs.len() < 3 {
         return Ok(None);
     }
-    let mut row = Row(Vec::with_capacity(pairs.len() + 4));
+    let mut row = c.start();
     for (k, v, _) in &pairs {
-        row.set(names.get(k), bare(v).into());
+        c.put(&mut row, k, bare(v));
     }
+    let names = &mut c.names;
     if row.has("type") && line.contains("msg=audit(") {
         // A user-space record carries its fields in a second msg='...'.
         let inner = row.text("msg");
@@ -282,7 +323,26 @@ pub fn auditd_paths(rows: &mut [Row]) {
 }
 
 // -- colon pairs, access logs, JSON behind a header ---------------------------------------
-lazy_re!(QUOTED_PAIR, r#"([A-Za-z_][\w.\-]{0,60}):"((?:[^"\\]|\\.)*)""#);
+/// `([A-Za-z_][\w.\-]{0,60}):"((?:[^"\\]|\\.)*)"`
+fn quoted_pairs(s: &str) -> Vec<(&str, &str)> {
+    let b = s.as_bytes();
+    let (mut out, mut from, mut at) = (vec![], 0, 0);
+    while let Some(n) = s[at..].find(":\"") {
+        let e = at + n;
+        at = e + 2;
+        let Some(start) = name_before(s, from, e) else { continue };
+        let mut i = at;
+        while b.get(i).is_some_and(|c| *c != b'"') {
+            i += if b[i] == b'\\' { 2 } else { 1 };
+        }
+        if i < b.len() {
+            out.push((&s[start..e], &s[at..i]));
+            from = i + 1;
+            at = from;
+        }
+    }
+    out
+}
 
 /// `(?:(?<=,)|(?<=: )|^)\s*([A-Za-z][A-Za-z0-9 _./()-]{0,40}?):\s+([^,]*)`
 fn plain_pairs(s: &str) -> Vec<(&str, &str)> {
@@ -308,10 +368,9 @@ fn plain_pairs(s: &str) -> Vec<(&str, &str)> {
     out
 }
 
-pub fn colon_row(line: &str, names: &mut Names) -> Line {
-    let mut row = Row::new();
-    let quoted = if line.matches(":\"").count() < 4 { vec![] } else { QUOTED_PAIR.all(line) };
-    let mut pairs: Vec<(&str, &str)> = quoted.iter().map(|c| (c.get(1).unwrap(), c.get(2).unwrap())).collect();
+pub fn colon_row(line: &str, c: &mut Cells) -> Line {
+    let mut row = c.start();
+    let mut pairs = quoted_pairs(line);
     if pairs.len() < 4 {
         pairs = plain_pairs(line).into_iter().map(|(k, v)| (strip(k), strip(v).trim_matches('"'))).collect();
         if pairs.len() < 4 {
@@ -320,12 +379,12 @@ pub fn colon_row(line: &str, names: &mut Names) -> Line {
     }
     for (k, v) in &pairs {
         if !matches!(*v, "" | "-") {
-            row.set(names.get(k), (*v).into());
+            c.put(&mut row, k, v);
         }
     }
     let pre = line[..line.find(pairs[0].0).unwrap_or(0)].trim_matches([' ', ',', '[']);
     if !pre.is_empty() {
-        row.set(names.get("syslog_header"), pre.into());
+        row.set(c.names.get("syslog_header"), pre.into());
     }
     Ok(Some(row))
 }
@@ -334,32 +393,96 @@ lazy_re!(CLF, concat!(r#"^(?:(?P<vhost>\S+:\d+)\s+)?(?P<ip>\S+)\s+\S+\s+(?P<user
     r#""(?P<method>[A-Z]{2,10}|-)?\s*(?P<target>[^"\s]*)?(?:\s+(?P<proto>[^"]*))?"\s+"#,
     r#"(?P<status>\d{3}|-)\s+(?P<bytes>\d+|-)(?:\s+"(?P<ref>[^"]*)"\s+"(?P<ua>[^"]*)")?"#));
 
-pub fn clf_row(line: &str, names: &mut Names) -> Line {
+/// The text up to the next space, taken off the front
+fn token<'a>(rest: &mut &'a str) -> Option<&'a str> {
+    let (a, b) = rest.split_once(' ')?;
+    *rest = b;
+    (!a.is_empty() && a.bytes().all(|c| c > b' ')).then_some(a)
+}
+
+/// The usual line, without the expression. None: the expression decides.
+fn plain_clf(line: &str) -> Option<[&str; 11]> {
+    if !line.is_ascii() {
+        return None;
+    }
+    let mut rest = line;
+    let mut ip = token(&mut rest)?;
+    let mut user = (token(&mut rest)?, token(&mut rest)?).1;
+    let mut host = "";
+    if !rest.starts_with('[') && ip.rsplit_once(':').is_some_and(|(a, n)| !a.is_empty() && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())) {
+        // One word more in front: "host:port". The second word was the address then.
+        let mut words = line.split(' ');
+        (host, ip) = (words.next()?, words.next()?);
+        user = token(&mut rest)?;
+    }
+    let (time, r) = rest.strip_prefix('[')?.split_once(']')?;
+    // A second token with a [ could be the time too, and the first one then a host.
+    if time.is_empty() || time.split(is_space).skip(1).any(|t| t.starts_with('[')) {
+        return None;
+    }
+    let (request, r) = r.strip_prefix(" \"")?.split_once('"')?;
+    let (method, target) = request.split_once(' ')?;
+    if !(2..11).contains(&method.len()) || !method.bytes().all(|c| c.is_ascii_uppercase()) {
+        return None;
+    }
+    let target = target.trim_start_matches(is_space);
+    let end = target.find(is_space).unwrap_or(target.len());
+    let (target, proto) = (&target[..end], target[end..].trim_start_matches(is_space));
+    let r = r.strip_prefix(' ')?;
+    let digits = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+    let (status, r) = r.split_at_checked(3).filter(|(s, _)| digits(s) == 3)?;
+    let r = r.strip_prefix(' ')?;
+    let n = if r.starts_with('-') { 1 } else { digits(r) };
+    if n == 0 {
+        return None;
+    }
+    let (bytes, r) = r.split_at(n);
+    let quoted = |r: &'_ str| -> Option<(usize, usize)> {
+        let t = r.trim_start_matches(is_space);
+        let from = r.len() - t.len();
+        (from > 0 && t.starts_with('"')).then_some(())?;
+        Some((from + 1, from + 1 + t[1..].find('"')?))
+    };
+    let (mut referer, mut agent) = ("", "");
+    if let Some((a, b)) = quoted(r) {
+        if let Some((x, y)) = quoted(&r[b + 1..]) {
+            (referer, agent) = (&r[a..b], &r[b + 1..][x..y]);
+        }
+    }
+    Some([host, ip, user, time, method, target, proto, status, bytes, referer, agent])
+}
+
+pub fn clf_row(line: &str, c: &mut Cells) -> Line {
     if !line.contains('[') || !line.contains('"') {
         return Ok(None);
     }
-    let Some(m) = CLF.begin(strip(line)) else { return Ok(None) };
-    let g = |i: usize| m.get(i).unwrap_or("");
-    let (path, query) = g(6).split_once('?').unwrap_or((g(6), ""));
-    let mut row = Row(Vec::with_capacity(12));
-    for (k, v) in [("c-ip", g(2)), ("cs-username", g(3)), ("time", g(4)), ("cs-method", g(5)), ("cs-uri-stem", path), ("cs-uri-query", query),
-                   ("cs-protocol", g(7)), ("sc-status", g(8)), ("sc-bytes", g(9)), ("cs-referer", g(10)), ("c-useragent", g(11)), ("_line", line),
-                   ("cs-host", g(1))] {
+    let g = match plain_clf(strip(line)) {
+        Some(g) => g,
+        None => {
+            let Some(m) = CLF.begin(strip(line)) else { return Ok(None) };
+            std::array::from_fn(|i| m.get(i + 1).unwrap_or(""))
+        }
+    };
+    let (path, query) = g[5].split_once('?').unwrap_or((g[5], ""));
+    let mut row = c.start();
+    for (k, v) in [("c-ip", g[1]), ("cs-username", g[2]), ("time", g[3]), ("cs-method", g[4]), ("cs-uri-stem", path), ("cs-uri-query", query),
+                   ("cs-protocol", g[6]), ("sc-status", g[7]), ("sc-bytes", g[8]), ("cs-referer", g[9]), ("c-useragent", g[10]), ("_line", line),
+                   ("cs-host", g[0])] {
         if !matches!(v, "" | "-") {
-            row.0.push((names.get(k), v.into()));
+            c.put(&mut row, k, v);
         }
     }
     Ok(Some(row))
 }
 
-pub fn json_in_line(line: &str, names: &mut Names) -> Line {
+pub fn json_in_line(line: &str, c: &mut Cells) -> Line {
     let Some(i) = line.find('{') else { return Ok(None) };
     if !line.trim_end_matches(is_space).ends_with('}') {
         return Ok(None);
     }
-    let Ok(Val::Dict(d)) = crate::json::loads(&line[i..], names) else { return Ok(None) };
-    let mut row = flat(&d, names);
-    header(&mut row, names, &line[..i]);
+    let Ok(Val::Dict(d)) = crate::json::loads(&line[i..], &mut c.names) else { return Ok(None) };
+    let mut row = flat(&d, &mut c.names);
+    header(&mut row, &mut c.names, &line[..i]);
     Ok(Some(row))
 }
 
@@ -435,9 +558,10 @@ pub fn layout_rows(lines: &[&str]) -> Option<Read> {
     let sample = &lines[..lines.len().min(200)];
     let lo = layouts.iter().find(|lo| sample.iter().filter(|l| lo.rx.is_begin(l)).count() as f64 >= 0.8 * sample.len() as f64)?;
     let parts: Option<Vec<_>> = lines[..lines.len().min(MAX_ROWS)].par_chunks(chunk(lines.len())).map(|part| {
-        let (mut names, mut rows, mut left) = (Names::default(), Vec::with_capacity(part.len()), vec![]);
+        let (mut cells, mut rows, mut left) = (Cells::default(), Vec::with_capacity(part.len()), vec![]);
+        let mut fields = Fields::default();
         for ln in part {
-            match lo.row(ln, &mut names).ok()? {
+            match lo.row(ln, &mut cells, &mut fields).ok()? {
                 Some(r) => rows.push(r),
                 None => left.push(ln.to_string()),
             }
@@ -455,60 +579,73 @@ impl Layout {
         self.columns.iter().find(|(k, _)| k.equals(key)).map(|(_, l)| l).filter(|l| !l.is_empty())
     }
 
-    fn row(&self, ln: &str, names: &mut Names) -> Line {
-        let Some(m) = self.rx.begin(ln) else { return Ok(None) };
-        let mut row = Row::new();
+    fn row(&self, ln: &str, c: &mut Cells, fields: &mut Fields) -> Line {
+        let mut row = c.start();
         if self.columns.is_empty() {                       // the line's own named parts
+            let Some(m) = self.rx.begin(ln) else { return Ok(None) };
             for (k, i) in &self.groups {
                 if let Some(v) = m.get(*i).filter(|v| !matches!(*v, "" | "-")) {
-                    row.0.push((k.clone(), v.into()));
+                    c.put(&mut row, k, v);
                 }
             }
             return Ok(Some(row));
         }
-        let csv = self.groups.iter().find(|(k, _)| &**k == "csv").map(|(_, i)| *i);
-        let body = csv.map_or(Some(ln), |i| m.get(i));
+        // What the groups matched is asked only when one of them is the part to split: that is slower.
+        let (body, pre) = match self.groups.iter().find(|(k, _)| &**k == "csv") {
+            Some((_, i)) => {
+                let Some(m) = self.rx.begin(ln) else { return Ok(None) };
+                (m.get(*i), m.spans.get(*i).copied().flatten().map_or("", |(a, _)| &ln[..a]))
+            }
+            None if !self.rx.is_begin(ln) => return Ok(None),
+            None => (Some(ln), ""),
+        };
         let delimiter = self.delimiter.as_deref().unwrap_or(",");
-        let vals: Vec<Str> = if delimiter == "whitespace" {
-            words(body.ok_or(())?).map(Into::into).collect()
+        let read;
+        let vals: Vec<&str> = if delimiter == "whitespace" {
+            words(body.ok_or(())?).collect()
         } else if self.no_quotes {
-            body.ok_or(())?.split(delimiter).map(Into::into).collect()
+            body.ok_or(())?.split(delimiter).collect()
         } else {
             let &[delim] = delimiter.as_bytes() else { return Err(()) };
-            match body.map(|b| Csv::excel(delim).record(&[b])) {
+            read = match body.map(|b| Csv::excel(delim).record(&[b], fields)) {
                 Some(Ok(v)) => v,
                 _ => return Ok(None),
-            }
+            };
+            read.iter().map(|v| &**v).collect()
         };
         let key = match self.key_column {
             Some(k) if k < vals.len() as i64 => {
                 let i = if k < 0 { k + vals.len() as i64 } else { k };
-                Val::Str(vals.get(usize::try_from(i).map_err(|_| ())?).ok_or(())?.clone())
+                Val::from(*vals.get(usize::try_from(i).map_err(|_| ())?).ok_or(())?)
             }
             _ => Val::Null,
         };
         let cols = self.named(&key).or_else(|| self.named(&self.default)).or_else(|| self.named(&"default".into())).map_or(&[][..], |c| c);
         let kept = |v: &str| !v.is_empty() && !self.empty.contains(v);
+        let mut two = vec![];
         for (i, v) in vals.into_iter().enumerate().filter(|(_, v)| kept(v)) {
             match cols.get(i) {
-                Some(n) => row.set(n.clone().ok_or(())?, Val::Str(v)),
-                None => row.set(names.get(&format!("c{}", i + 1)), Val::Str(v)),
+                Some(n) => {
+                    let n = n.as_ref().ok_or(())?;
+                    if n.contains('/') && !two.contains(&n) {
+                        two.push(n);
+                    }
+                    c.put(&mut row, n, v);
+                }
+                None => c.put(&mut row, &format!("c{}", i + 1), v),
             }
         }
         // "action/status": TCP_MISS/200 holds two fields
-        let two: Vec<Str> = row.iter().filter(|(k, _)| k.contains('/')).map(|(k, _)| k.clone()).collect();
         for n in two {
-            let v = row.pop(&n).map(|v| v.to_text().into_owned()).unwrap_or_default();
+            let v = row.pop(n).map(|v| v.to_text().into_owned()).unwrap_or_default();
             let ((a, b), (va, vb)) = (n.split_once('/').unwrap(), v.split_once('/').unwrap_or((&v, "")));
             for (k, v) in [(a, va), (b, vb)] {
                 if kept(v) {
-                    row.set(names.get(k), v.into());
+                    row.set(c.names.get(k), v.into());
                 }
             }
         }
-        if let Some((a, _)) = csv.and_then(|i| m.spans.get(i).copied().flatten()) {
-            header(&mut row, names, &ln[..a]);
-        }
+        header(&mut row, &mut c.names, pre);
         Ok(Some(row))
     }
 }

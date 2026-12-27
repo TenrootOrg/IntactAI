@@ -1,4 +1,5 @@
 //! CSV, TSV and columns of spaces, as Python's csv module reads them, and what a column's name and value look like.
+use super::flatten::Cells;
 use super::{chunk, concat, words, Read, FIELDS_LINE, MAX_ROWS};
 use crate::json::Names;
 use crate::lazy_re;
@@ -206,9 +207,11 @@ impl Sink for () {
     fn save(&mut self) {}
 }
 #[derive(Default)]
-struct Fields {
+pub struct Fields {
     field: String,
     done: Vec<Str>,
+    /// The last value of each column: a log often has the same one again.
+    last: Vec<Str>,
 }
 impl Sink for Fields {
     fn add(&mut self, s: &str) -> Result<(), ()> {
@@ -219,7 +222,15 @@ impl Sink for Fields {
         Ok(())
     }
     fn save(&mut self) {
-        self.done.push(self.field.as_str().into());
+        let n = self.done.len();
+        if self.last.get(n).is_none_or(|l| **l != *self.field) {
+            let new: Str = self.field.as_str().into();
+            match self.last.get_mut(n) {
+                Some(l) => *l = new,
+                None => self.last.push(new),
+            }
+        }
+        self.done.push(self.last[n].clone());
         self.field.clear();
     }
 }
@@ -284,19 +295,20 @@ impl Csv {
     }
 
     /// The fields of one record; Err: the field size limit.
-    pub fn record(&self, lines: &[&str]) -> Result<Vec<Str>, ()> {
-        let mut f = Fields::default();
+    pub fn record(&self, lines: &[&str], f: &mut Fields) -> Result<Vec<Str>, ()> {
+        f.field.clear();
+        f.done = Vec::with_capacity(f.last.len());
         let mut open = false;
         for l in lines {
             if l.is_empty() && !open {
                 return Ok(vec![]);
             }
-            open = self.line(l, open, &mut f)?;
+            open = self.line(l, open, f)?;
         }
         if open {
             f.save();
         }
-        Ok(f.done)
+        Ok(std::mem::take(&mut f.done))
     }
 
     /// The records of these lines: a quoted field can hold line ends.
@@ -507,7 +519,7 @@ fn named(names: &[Str], vals: Vec<Str>, unique: bool, cache: &mut Names) -> Row 
     row
 }
 fn unique(names: &[Str]) -> bool {
-    names.iter().collect::<FxHashSet<_>>().len() == names.len() && !names.iter().any(|n| n.starts_with("_extra") || &**n == "_line")
+    names.iter().collect::<FxHashSet<_>>().len() == names.len() && !names.iter().any(|n| n.starts_with("_extra"))
 }
 fn numbered(n: usize) -> Vec<Str> {
     (1..=n).map(|i| format!("c{i}").into()).collect()
@@ -541,15 +553,13 @@ pub fn delimited(lines: &[&str]) -> Option<Read> {
     let has_names = head.iter().all(|t| is_name(t)) && head.iter().collect::<FxHashSet<_>>().len() == head.len();
     let names = if has_names { head } else { numbered(n) };
     let rest = &body[usize::from(has_names)..];
-    let uniq = unique(&names);
-    let (rows, left) = super::by_line(&rest[..rest.len().min(MAX_ROWS)], |ln, cache| {
-        let mut vals: Vec<Str> = words(ln).map(Into::into).collect();
-        if vals.len() != n {
+    let (rows, left) = super::by_line(&rest[..rest.len().min(MAX_ROWS)], |ln, c: &mut Cells| {
+        if words(ln).count() != n {
             return Ok(None);
         }
-        vals.truncate(names.len());                        // zip: nothing past the names
-        let mut row = named(&names, vals, uniq, cache);
-        row.set(cache.get("_line"), ln.into());
+        let mut row = c.start();
+        names.iter().zip(words(ln)).for_each(|(k, v)| c.put(&mut row, k, v));
+        c.put(&mut row, "_line", ln);
         Ok(Some(row))
     });
     (!rows.is_empty()).then(|| ("space".into(), rows, left))
@@ -569,11 +579,20 @@ fn by_fields_line(lines: &[&str], tabs: bool) -> Option<Read> {
         if names.is_empty() {
             continue;
         }
-        let uniq = unique(&names);
         let part: Vec<&str> = lines[h + 1..*heads.get(n + 1).unwrap_or(&lines.len())].iter().copied().filter(|l| !l.starts_with('#')).collect();
-        let (r, l) = super::by_line(&part, |ln, cache| {
-            let vals: Vec<Str> = if tabs { ln.split('\t').map(Into::into).collect() } else { words(ln).map(Into::into).collect() };
-            Ok((vals.len() >= 3).then(|| named(&names, vals, uniq, cache)))
+        let (r, l) = super::by_line(&part, |ln, c: &mut Cells| {
+            let vals: Vec<&str> = if tabs { ln.split('\t').collect() } else { words(ln).collect() };
+            if vals.len() < 3 {
+                return Ok(None);
+            }
+            let mut row = c.start();
+            for (i, v) in vals.into_iter().enumerate() {
+                match names.get(i) {
+                    Some(k) => c.put(&mut row, k, v),
+                    None => c.put(&mut row, &format!("_extra{}", i + 1 - names.len()), v),
+                }
+            }
+            Ok(Some(row))
         });
         rows.push(r);
         left.push(l);
@@ -590,7 +609,7 @@ enum Rec {
 }
 
 fn by_dialect(d: &Csv, body: &[&str]) -> Option<Read> {
-    let first = d.record(&body[..1]).unwrap_or_default();
+    let first = d.record(&body[..1], &mut Fields::default()).unwrap_or_default();
     if first.len() < 2 {
         return None;
     }
@@ -602,9 +621,9 @@ fn by_dialect(d: &Csv, body: &[&str]) -> Option<Read> {
     let lines = &body[usize::from(!looks_data)..];
     let lines = &lines[..lines.len().min(MAX_ROWS)];
     let parts: Vec<(Vec<Rec>, bool)> = d.records(lines).par_chunks(chunk(lines.len())).map(|part| {
-        let mut out = Vec::with_capacity(part.len());
+        let (mut out, mut fields) = (Vec::with_capacity(part.len()), Fields::default());
         for (a, b) in part {
-            let Ok(vals) = d.record(&lines[*a..*b]) else { return (out, false) };
+            let Ok(vals) = d.record(&lines[*a..*b], &mut fields) else { return (out, false) };
             out.push(if !looks_data && is_header(&vals) {
                 Rec::Header(vals)
             } else {

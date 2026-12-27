@@ -6,28 +6,93 @@ use crate::json::{raw_decode, Names};
 use crate::value::{Row, Str, Val};
 use rustc_hash::FxHashMap;
 
+/// The columns that one thread has seen, and the last value of each.
 #[derive(Default)]
-pub struct Flattener {
-    /// Every way to a member seen so far ("a", "a.b"), and its number.
+pub struct Cells {
     ways: Vec<Way>,
     number: FxHashMap<Str, u32>,
     row: u32,
-    path: String,
-    /// The objects are the entries of one JSON list.
-    in_list: bool,
+    last: Option<u32>,
+    width: usize,
     pub names: Names,
 }
 
 struct Way {
-    path: Str,
-    /// The way that came after this one the last time.
+    name: Str,
+    /// The column that came after this one the last time.
     next: u32,
-    /// The last row that had it: twice in one row is a key set twice.
+    /// The last row that had it.
     row: u32,
     value: Val,
 }
 
 const MANY: usize = 100_000;
+
+impl Cells {
+    /// A new row, as wide as the one before it.
+    pub fn start(&mut self) -> Row {
+        self.row += 1;
+        self.last = None;
+        Row(Vec::with_capacity(std::mem::take(&mut self.width) + 2))
+    }
+
+    /// The number of a column, and is it new in this row? None: there are too many.
+    fn way(&mut self, name: &str) -> Option<(usize, bool)> {
+        let guess = self.last.map_or(0, |n| self.ways[n as usize].next);
+        let n = if self.ways.get(guess as usize).is_some_and(|w| *w.name == *name) {
+            guess
+        } else {
+            let n = match self.number.get(name) {
+                Some(n) => *n,
+                None if self.ways.len() < MANY => {
+                    let n = self.ways.len() as u32;
+                    let name = self.names.get(name);
+                    self.number.insert(name.clone(), n);
+                    self.ways.push(Way { name, next: n + 1, row: 0, value: Val::Null });
+                    n
+                }
+                None => return None,
+            };
+            if let Some(l) = self.last {
+                self.ways[l as usize].next = n;
+            }
+            n
+        };
+        self.last = Some(n);
+        let w = &mut self.ways[n as usize];
+        Some((n as usize, std::mem::replace(&mut w.row, self.row) != self.row))
+    }
+
+    /// A text of this column: the one before it when it is the same.
+    fn text(&mut self, n: usize, t: &str) -> Val {
+        let way = &mut self.ways[n];
+        if !matches!(&way.value, Val::Str(v) if **v == *t) {
+            way.value = t.into();
+        }
+        way.value.clone()
+    }
+
+    /// `row[name] = t`. In one row, nothing else sets a name before this does.
+    pub fn put(&mut self, row: &mut Row, name: &str, t: &str) {
+        match self.way(name) {
+            Some((n, true)) => {
+                self.width += 1;
+                let v = self.text(n, t);
+                row.0.push((self.ways[n].name.clone(), v));
+            }
+            _ => row.set(self.names.get(name), t.into()),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Flattener {
+    pub cells: Cells,
+    /// The way to the member that is read: "a.b"
+    path: String,
+    /// The objects are the entries of one JSON list.
+    in_list: bool,
+}
 
 /// The number of plain bytes in front: no quote, no backslash, no control character.
 fn plain(b: &[u8]) -> usize {
@@ -52,42 +117,14 @@ impl Flattener {
 
     /// The object that starts at byte `at`: (its row, the place behind it).
     pub fn object(&mut self, s: &str, at: usize) -> Option<(Row, usize)> {
-        self.row += 1;
+        let mut out = self.cells.start();
         self.path.clear();
-        let mut out = Row(Vec::with_capacity(self.ways.len().min(256)));
-        let mut last = u32::MAX;
-        let end = self.members(s, at, 0, &mut last, &mut out)?;
+        let end = self.members(s, at, 0, &mut out)?;
+        self.cells.width = out.len();
         Some((out, end))
     }
 
-    /// The number of the way in `self.path`, which comes after the way `last`.
-    fn way(&mut self, last: &mut u32) -> Option<usize> {
-        let guess = self.ways.get(*last as usize).map_or(0, |w| w.next);
-        let n = if self.ways.get(guess as usize).is_some_and(|w| *w.path == *self.path) {
-            guess
-        } else {
-            let n = match self.number.get(self.path.as_str()) {
-                Some(n) => *n,
-                None if self.ways.len() < MANY => {
-                    let n = self.ways.len() as u32;
-                    let path = self.names.get(&self.path);
-                    self.number.insert(path.clone(), n);
-                    self.ways.push(Way { path, next: n + 1, row: 0, value: Val::Null });
-                    n
-                }
-                None => return None,
-            };
-            if let Some(w) = self.ways.get_mut(*last as usize) {
-                w.next = n;
-            }
-            n
-        };
-        *last = n;
-        let w = &mut self.ways[n as usize];
-        (std::mem::replace(&mut w.row, self.row) != self.row).then_some(n as usize)
-    }
-
-    fn members(&mut self, s: &str, at: usize, depth: usize, last: &mut u32, out: &mut Row) -> Option<usize> {
+    fn members(&mut self, s: &str, at: usize, depth: usize, out: &mut Row) -> Option<usize> {
         let b = s.as_bytes();
         let skip = |mut i: usize| {
             while b.get(i).is_some_and(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r')) {
@@ -121,27 +158,23 @@ impl Flattener {
             if depth == 0 && self.in_list && key == "_source" {
                 return None;                               // it stands for the whole record
             }
-            let n = self.way(last)?;
+            let (n, true) = self.cells.way(&self.path)? else { return None };
             let c = *b.get(i)?;
             if c == b'{' && depth < 7 {
                 if depth == 0 && key == "result" {
                     return None;                           // it can stand for the whole record
                 }
-                i = self.members(s, i, depth + 1, last, out)?;
+                i = self.members(s, i, depth + 1, out)?;
             } else {
-                let way = &mut self.ways[n];
                 let rest = &b[i..];
                 let v = if c == b'"' {
                     let e = i + 1 + plain(&rest[1..]);
                     if b.get(e) == Some(&b'"') {
                         let t = &s[i + 1..e];
                         i = e + 1;
-                        if !matches!(&way.value, Val::Str(v) if **v == *t) {
-                            way.value = t.into();
-                        }
-                        way.value.clone()
+                        self.cells.text(n, t)
                     } else {
-                        let (v, end) = raw_decode(s, i, &mut self.names).ok()?;
+                        let (v, end) = raw_decode(s, i, &mut self.cells.names).ok()?;
                         i = end;
                         v
                     }
@@ -149,11 +182,11 @@ impl Flattener {
                     i += 4;
                     Val::Null
                 } else {
-                    let (v, end) = raw_decode(s, i, &mut self.names).ok()?;
+                    let (v, end) = raw_decode(s, i, &mut self.cells.names).ok()?;
                     i = end;
                     if let Val::List(l) = v { list_text(&l) } else { v }
                 };
-                out.0.push((way.path.clone(), v));
+                out.0.push((self.cells.ways[n].name.clone(), v));
             }
             self.path.truncate(before);
             i = skip(i);
