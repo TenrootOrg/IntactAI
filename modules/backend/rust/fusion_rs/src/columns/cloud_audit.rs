@@ -33,8 +33,24 @@ lazy_re!(VAULT, r"^(Secret|Key|Certificate|Vault)[A-Z][A-Za-z]+$");
 lazy_re!(OF_VAULT, r"(?i)keyvault|auditevent");
 lazy_re!(VAULT_ITEM, r"(?i)https?://[^?]*?/(?:secrets|keys|certificates)/[^/?]+");
 lazy_re!(HIDING_FOLDER, r"(?i)(^|[\\/:])(rss|conversation history|archive)");
-lazy_re!(GRAPH_PATH, r"(?i)https?://[^/]+/(?:v1\.0|beta)/+([A-Za-z0-9]+)");
+// users/<id>/members/$ref -> (users, members); applications(appId='...')/addPassword -> (applications, addPassword)
+lazy_re!(GRAPH_PATH, r"(?i)https?://[^/]+/(?:v1\.0|beta)/+([A-Za-z0-9]+)(?:\([^)]*\)|/+[^/?]+)?(?:/+([A-Za-z0-9.]+))?");
+// Microsoft's own portals (Microsoft 365, Entra, Azure): the server of the portal asks for the person who has it open, and names no browser.
+const PORTALS: [&str; 3] = ["00000006-0000-0ff1-ce00-000000000000", "74658136-14ec-4630-ad9b-26e160ff0fc6", "c44b4083-3bb0-49c1-b47d-974e53cbdf3c"];   // gitleaks:allow (public application ids)
+// A program that is no Azure library: what is typed or written on a machine that was broken into.
+lazy_re!(SCRIPT, r"(?i)(curl|wget|python-(requests|urllib)|python/|aiohttp|go-http-client|mozilla.*powershell|powershell)");
 lazy_re!(OUTLOOK_FORWARD, r"(?i)(forward|redirect)\w*recipients\w*action");
+
+/// What opens a machine, a storage account or a cluster to one who holds only an Azure role.
+const REACH: [(&str, &str); 6] = [("/storageaccounts/listkeys/action", "storage key"), ("/virtualmachines/runcommand/action", "command on a machine"),
+    ("/virtualmachines/runcommands/write", "command on a machine"), ("/managedclusters/listclusteradmincredential/action", "cluster credential"),
+    ("/sites/publishxml/action", "publishing credential"), ("/vaults/accesspolicies/write", "vault access")];
+
+/// A whole text that is one id: an application's or a managed identity's, not a person's name
+fn is_id(s: &str) -> bool {
+    let low = lower(s);
+    GUID.find(&low).is_some_and(|(a, b)| a == 0 && b == low.len())
+}
 
 /// The first word of a Graph path that maps a tenant
 fn maps_tenant(w: &str) -> bool {
@@ -315,14 +331,27 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
     }
     let uri = r.text(&["requesturi", "url.original"]);
     if lower(head(&uri, 60)).contains("graph.microsoft.") {
-        let word = GRAPH_PATH.begin(&uri).and_then(|m| m.get(1).map(lower)).unwrap_or_default();
+        let path = GRAPH_PATH.begin(&uri);
+        let part = |i: usize| path.as_ref().and_then(|m| m.get(i).map(lower)).unwrap_or_default();
+        let word = part(1);
+        let user = r.text(&["properties.userid", "userid", "user.id"]);
+        let service = r.text(&["serviceprincipalid"]);
+        let method = r.text(&["requestmethod", "properties.requestmethod", "http.request.method"]).to_uppercase();
+        let code = r.text(&["responsestatuscode", "properties.responsestatuscode", "response.statuscode", "resultsignature"]);
+        let code = strip(&code);
+        let app = r.text(&["properties.appid", "appid"]);
         let mut out = row(vec![("intact.cloud", "graph".into()), ("intact.op", if word.is_empty() { "other" } else { &word }.into()),
-            ("intact.actor", format!("{}|{}", r.text(&["properties.appid", "appid"]),
-                                     r.text(&["properties.userid", "userid", "user.id", "serviceprincipalid"])).into()),
-            ("intact.ok", outcome(&r, &["responsestatuscode", "response.statuscode", "resultsignature"]).into()),
-            ("intact.browser", truth(r.text(&["useragent", "useragent.original"]).starts_with("Mozilla/")))]);
+            ("intact.actor", format!("{app}|{}", if user.is_empty() { &service } else { &user }).into()),
+            ("intact.ok", outcome_of(Some(&code.into())).into()),
+            ("intact.browser", truth(PORTALS.contains(&app.as_str()) || r.text(&["useragent", "useragent.original"]).starts_with("Mozilla/"))),
+            ("intact.app", truth(user.is_empty() && !service.is_empty())),
+            // 401 / 403: not permitted. A 404 or a 400 is a question that was wrong.
+            ("intact.refused", truth(matches!(code, "401" | "403")))]);
         if maps_tenant(&word) {
-            out.set("intact.graph_map", word.into());
+            out.set("intact.graph_map", word.as_str().into());
+            if matches!(method.as_str(), "POST" | "PATCH" | "PUT" | "DELETE") {
+                out.set("intact.change", format!("{word}/{}", part(2)).into());
+            }
         }
         return out;
     }
@@ -357,8 +386,14 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
             .map(|(_, v)| *v).filter(|v| v.truthy()).or_else(|| r.get(&["calleripaddress", "source.ip"]));
         let what = r.text(&["ids", "requesturis", "properties.id", "properties.requesturi", "resource"]);
         let item = VAULT_ITEM.find(&what).map_or(&*what, |(a, b)| &what[a..b]);       // without its version
-        return row(vec![("intact.cloud", "keyvault".into()), ("intact.op", op.into()), ("intact.actor", or_empty(who).as_ref().into()),
-                        ("intact.object", lower(item).into()), ("intact.ok", outcome(&r, &["resultsignature", "resulttype"]).into())]);
+        let who = or_empty(who);
+        let said = r.text(&["resultsignature", "resulttype"]);
+        return row(vec![("intact.cloud", "keyvault".into()), ("intact.op", op.into()), ("intact.actor", who.as_ref().into()),
+                        ("intact.object", lower(item).into()), ("intact.ok", outcome_of(Some(&said.as_str().into())).into()),
+                        ("intact.ip", r.text(&["calleripaddress", "source.ip"]).into()),
+                        // A person's row has a user name. "Unauthorized" is the vault's normal first answer, before the token.
+                        ("intact.app", truth(is_id(&who))), ("intact.refused", truth(matches!(lower(strip(&said)).as_str(), "forbidden" | "403"))),
+                        ("intact.script", truth(SCRIPT.is_begin(&r.text(&["clientinfos", "properties.clientinfo", "clientinfo"]))))]);
     }
     if lower(op) == "sign-in activity" || r.has(&["resourcedisplayname"]) && !r.has(&["targetresources", "initiatedby"]) {
         return app_sign_in(&r);
@@ -410,6 +445,11 @@ fn azure<'a>(r: &Fields, op: &str, cells: impl Iterator<Item = (&'a Str, &'a Val
         ("intact.ok", outcome(r, &["activitystatusvalue", "status", "properties.statuscode", "resulttype", "event.outcome"]).into()),
         // The rules written for the portal's own name read operationName; Sentinel keeps it beside a localized one.
         ("operationName", op.into())]);
+    if let Some((_, reach)) = REACH.iter().find(|(k, _)| low.ends_with(k)) {
+        let app = out.get("intact.actor").is_some_and(|v| is_id(&v.to_text()));
+        out.set("intact.reach", (*reach).into());
+        out.set("intact.app", truth(app));
+    }
     if low.ends_with("/roleassignments/write") {
         let all = lower(&cells.map(|(_, v)| v.to_text()).collect::<Vec<_>>().join(" "));
         let ids: FxHashSet<&str> = GUID.find_all(&all).into_iter().collect();

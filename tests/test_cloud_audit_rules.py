@@ -360,6 +360,47 @@ class OverTime(Case):
         self.assertEqual(self.found(*[g(p, i, "Mozilla/5.0") for i, p in enumerate(parts)]), {}, "the portal itself")
         self.assertEqual(self.found(*[g("users", i) for i in range(50)]), {}, "a directory sync")
 
+    def test_wrong_secrets_of_several_applications(self):
+        wrong = [app_sign_in(code=7000215, app=f"app-{i}", t=T % (i, 0)) for i in range(3)]
+        self.assertFires("One Address Tried Wrong Secrets Of Several Applications", "medium", *wrong)
+        self.assertEqual(self.found(*wrong[:2], *wrong[:2]), {}, "two jobs with an old secret")
+
+    def test_changes_that_graph_refuses(self):
+        def g(method, path, i, code=403, **who):
+            return {"TimeGenerated": T % (i, 0), "RequestMethod": method, "RequestUri": f"https://graph.microsoft.com/v1.0/{path}", "ResponseStatusCode": code,
+                    "IPAddress": "203.0.113.9", "AppId": "a", "UserAgent": "python-requests/2.32", **(who or {"UserId": "u"})}
+        ways = ["directoryRoles/1/members/$ref", "applications(appId='1')/addPassword", "servicePrincipals/1/appRoleAssignedTo"]
+        self.assertFires("Several Kinds Of Directory Change Refused Within 15 Minutes", "high", *[g("POST", w, i) for i, w in enumerate(ways)])
+        self.assertEqual(self.found(*[g("POST", w, i, 404) for i, w in enumerate(ways)]), {}, "a wrong question is no refusal")
+        self.assertEqual(self.found(*[g("PATCH", f"users/{i}", i % 9) for i in range(40)]), {}, "a sync without its permission")
+        app = {"ServicePrincipalId": "s"}
+        parts = [g("GET", p, i, **app) for i, p in enumerate(("users", "groups", "organization"))]
+        self.assertFires("Application Refused Several Parts Of The Directory Within 10 Minutes", "medium", *parts)
+        self.assertEqual(self.found(*parts[:2]), {})
+
+    def test_vault_and_an_application(self):
+        ids = [f"{i}1111111-1111-4111-8111-111111111111" for i in range(3)]
+        def v(op, who, said="OK", tool="azsdk-net-Security.KeyVault", claim="identity_claim_appid_g"):  # noqa: E306
+            return {"TimeGenerated": T % (0, 0), "ResourceProvider": "MICROSOFT.KEYVAULT", "Category": "AuditEvent", "OperationName": op, claim: who,
+                    "ResultSignature": said, "CallerIPAddress": "203.0.113.9", "clientInfo_s": tool, "requestUri_s": "https://v.vault.azure.net/secrets"}
+        listed = "Vault Content Listed By A Script As An Application"
+        self.assertFires(listed, "medium", v("SecretList", ids[0], tool="curl/8.5"))
+        for row in (v("SecretList", ids[0]), v("SecretGet", ids[0], tool="curl/8.5"),
+                    v("SecretList", "al@example.org", tool="curl/8.5", claim="identity_claim_upn_s")):
+            self.assertEqual(self.found(row), {})
+        self.assertFires("Vault Refused Several Applications From One Address", "medium", v("SecretGet", ids[0], "Forbidden"), v("SecretGet", ids[1], "Forbidden"))
+        self.assertEqual(self.found(*[v("SecretGet", ids[0], "Forbidden")] * 5), {}, "one service without its access")
+        self.assertEqual(self.found(v("SecretGet", ids[0], "Unauthorized"), v("SecretGet", ids[1], "Unauthorized")), {}, "the first answer, before the token")
+
+    def test_application_with_several_ways_in(self):
+        who = "11111111-1111-4111-8111-111111111111"
+        keys, run = "Microsoft.Storage/storageAccounts/listKeys/action", "Microsoft.Compute/virtualMachines/runCommand/action"
+        two = lambda who: [{**azure(op, "/s/x", T % (0, i)), "caller": who} for i, op in enumerate((keys, run))]  # noqa: E731
+        title = "Application Used Several Ways Into Azure Resources Within An Hour"
+        self.assertIn(title, self.found(*two(who)))
+        self.assertNotIn(title, self.found(*two("al@example.org")))
+        self.assertNotIn(title, self.found(two(who)[1]))
+
 
 class Reading(unittest.TestCase):
     def test_a_log_level_is_no_severity(self):

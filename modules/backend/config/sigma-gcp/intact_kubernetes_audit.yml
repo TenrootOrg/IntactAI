@@ -997,3 +997,156 @@ detection:
 falsepositives:
 - An administrator at work, or a pipeline that runs under a person's account
 level: low
+---
+title: Kubernetes Workload Account Tries What It May List (counted event)
+id: a9f89041-147f-4884-804b-0e40de3bbad6
+status: experimental
+description: 'Counted by: Kubernetes Workload Account Tries What It May List'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_secret_access_denied.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_access_scanning.yml
+author: Panther Labs, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1613
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    verb: list
+    intact.ok: 'false'
+    responseStatus.code: 403
+    intact.actor_kind: workload
+    userAgent|startswith:
+    - curl/
+    - kubectl
+    - Wget
+    - python-requests
+    - Python-urllib
+  condition: selection
+falsepositives:
+- A pipeline without its rights
+level: informational
+name: intact_kubernetes_workload_tries_lists
+---
+title: Kubernetes Workload Account Tries What It May List
+id: b0351af7-976e-425d-9332-6f49a1eec31c
+status: experimental
+description: 'The account of a workload was refused 3 or more different lists (secrets of other namespaces, nodes, namespaces ...) within 10 minutes, asked with curl, kubectl or Python. The workload itself knows what it needs; a person who took its token does not.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/kubernetes_rules/k8s_secret_access_denied.yml
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_access_scanning.yml
+author: Panther Labs, Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.credential-access
+- attack.t1613
+- attack.t1552.007
+correlation:
+  type: value_count
+  rules:
+  - intact_kubernetes_workload_tries_lists
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 3
+    field: intact.object
+falsepositives:
+- A pipeline that is new in the cluster
+level: high
+---
+title: Kubernetes Secrets Listed With the Account of a Workload
+id: da8a66d0-fe91-403a-bd51-ec92481e8163
+status: experimental
+description: 'The answer has all secrets of the namespace. It was asked with curl, kubectl or Python and the account of a workload: an operator uses a library of its own, and a deployment asks for a secret by its name.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/kubernetes_abuse_of_secret_by_unusual_user_agent.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.007
+- attack.t1078.004
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource: secrets
+    verb: list
+    intact.ok: 'true'
+    intact.actor_kind: workload
+    userAgent|startswith:
+    - curl/
+    - kubectl
+    - Wget
+    - python-requests
+    - Python-urllib
+  condition: selection
+falsepositives:
+- A backup script of the administrators
+level: medium
+---
+title: Kubernetes Workload Account Asks for the List of Its Rights
+id: ba3d870b-b7f8-4048-ba74-bc6720ef761d
+status: experimental
+description: 'The account of a workload asked, with curl, kubectl or Python, for everything that it may do in the cluster.'
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/application/kubernetes/audit/kubernetes_audit_rbac_permisions_listing.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1069.003
+- attack.t1613
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource: selfsubjectrulesreviews
+    verb: create
+    intact.ok: 'true'
+    intact.actor_kind: workload
+    userAgent|startswith:
+    - curl/
+    - kubectl
+    - Wget
+    - python-requests
+    - Python-urllib
+  condition: selection
+falsepositives:
+- A script that tests a new role
+level: medium
+---
+title: Kubernetes Pod Created With a Bare Web Request
+id: 8f413546-41e7-469f-a77a-42f1f8e3b226
+status: experimental
+description: 'A pod was created with curl, wget or a bare Python request, not with kubectl, a controller or a Kubernetes library.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.execution
+- attack.t1610
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource: pods
+    verb: create
+    intact.what: create pods/
+    intact.ok: 'true'
+    userAgent|startswith:
+    - curl/
+    - Wget
+    - python-requests
+    - Python-urllib
+  condition: selection
+falsepositives:
+- A test of the administrators
+level: medium

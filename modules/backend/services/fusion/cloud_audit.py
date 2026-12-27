@@ -43,6 +43,18 @@ _HIDING_FOLDER = re.compile(r"(?i)(^|[\\/:])(rss|conversation history|archive)")
 _GRAPH_MAP = {"users", "groups", "applications", "serviceprincipals", "directoryroles", "rolemanagement", "devices",
               "organization", "domains", "oauth2permissiongrants", "directoryobjects", "administrativeunits",
               "contacts", "policies", "identity"}
+# users/<id>/members/$ref -> (users, members); applications(appId='...')/addPassword -> (applications, addPassword)
+_GRAPH_PATH = re.compile(r"(?i)https?://[^/]+/(?:v1\.0|beta)/+([A-Za-z0-9]+)(?:\([^)]*\)|/+[^/?]+)?(?:/+([A-Za-z0-9.]+))?")
+# Microsoft's own portals: the server of the portal asks for the person who has it open, and names no browser.
+_PORTALS = {"00000006-0000-0ff1-ce00-000000000000": "Microsoft 365 admin center", "74658136-14ec-4630-ad9b-26e160ff0fc6": "Entra admin center",
+            "c44b4083-3bb0-49c1-b47d-974e53cbdf3c": "Azure portal"}   # gitleaks:allow (public application ids)
+# A program that is no Azure library: what is typed or written on a machine that was broken into.
+_SCRIPT = re.compile(r"(?i)^(curl|wget|python-(requests|urllib)|python/|aiohttp|go-http-client|mozilla.*powershell|powershell)")
+# What opens a machine, a storage account or a cluster to one who holds only an Azure role.
+_REACH = {"/storageaccounts/listkeys/action": "storage key", "/virtualmachines/runcommand/action": "command on a machine",
+          "/virtualmachines/runcommands/write": "command on a machine",
+          "/managedclusters/listclusteradmincredential/action": "cluster credential",
+          "/sites/publishxml/action": "publishing credential", "/vaults/accesspolicies/write": "vault access"}
 _OP_TAILS = {"operation", "operationname", "operationnamevalue", "activitydisplayname", "requesturi",
              "resourcedisplayname"}
 # Azure renews a managed identity's certificate itself: a new credential nobody added.
@@ -165,14 +177,24 @@ def facts(row) -> dict:
     r = r or _Row(row)
     uri = str(r.get("requesturi", "url.original") or "")
     if "graph.microsoft." in uri[:60].lower():
-        m = re.match(r"(?i)https?://[^/]+/(?:v1\.0|beta)/+([A-Za-z0-9]+)", uri)
+        m = _GRAPH_PATH.match(uri)
         word = m.group(1).lower() if m else ""
-        return {"intact.cloud": "graph", "intact.op": word or "other",
-                "intact.actor": str(r.get("properties.appid", "appid") or "") + "|"
-                                + str(r.get("properties.userid", "userid", "user.id", "serviceprincipalid") or ""),
-                "intact.ok": _outcome(r.get("responsestatuscode", "response.statuscode", "resultsignature")),
-                "intact.browser": str(str(r.get("useragent", "useragent.original") or "").startswith("Mozilla/")).lower(),
-                **({"intact.graph_map": word} if word in _GRAPH_MAP else {})}
+        user = r.get("properties.userid", "userid", "user.id")
+        method = str(r.get("requestmethod", "properties.requestmethod", "http.request.method") or "").upper()
+        code = str(r.get("responsestatuscode", "properties.responsestatuscode", "response.statuscode", "resultsignature") or "").strip()
+        app = str(r.get("properties.appid", "appid") or "")
+        out = {"intact.cloud": "graph", "intact.op": word or "other",
+               "intact.actor": app + "|" + str(user or r.get("serviceprincipalid") or ""),
+               "intact.ok": _outcome(code),
+               "intact.browser": str(app in _PORTALS or str(r.get("useragent", "useragent.original") or "").startswith("Mozilla/")).lower(),
+               "intact.app": str(not user and bool(r.get("serviceprincipalid"))).lower(),
+               # 401 / 403: not permitted. A 404 or a 400 is a question that was wrong.
+               "intact.refused": str(code in ("401", "403")).lower()}
+        if word in _GRAPH_MAP:
+            out["intact.graph_map"] = word
+            if method in ("POST", "PATCH", "PUT", "DELETE"):
+                out["intact.change"] = word + "/" + (m.group(2) or "").lower()
+        return out
     elastic365 = any(k.startswith("o365.") for k in r.keys)
     op = r.get("activitydisplayname")
     m365 = False
@@ -198,9 +220,14 @@ def facts(row) -> dict:
             or r.get("calleripaddress", "source.ip")
         what = str(r.get("ids", "requesturis", "properties.id", "properties.requesturi", "resource") or "")
         m = re.search(r"(?i)https?://[^?]*?/(?:secrets|keys|certificates)/[^/?]+", what)       # without its version
+        said = str(r.get("resultsignature", "resulttype") or "")
         return {"intact.cloud": "keyvault", "intact.op": op, "intact.actor": str(who or ""),
-                "intact.object": (m.group(0) if m else what).lower(),
-                "intact.ok": _outcome(r.get("resultsignature", "resulttype"))}
+                "intact.object": (m.group(0) if m else what).lower(), "intact.ok": _outcome(said),
+                "intact.ip": str(r.get("calleripaddress", "source.ip") or ""),
+                # A person's row has a user name. "Unauthorized" is the vault's normal first answer, before the token.
+                "intact.app": str(_GUID.fullmatch(str(who or "").lower()) is not None).lower(),
+                "intact.refused": str(said.strip().lower() in ("forbidden", "403")).lower(),
+                "intact.script": str(bool(_SCRIPT.match(str(r.get("clientinfos", "properties.clientinfo", "clientinfo") or "")))).lower()}
     if op.lower() == "sign-in activity" or (r.get("resourcedisplayname") and not r.get("targetresources", "initiatedby")):
         return _app_sign_in(r)
     # Sentinel's OfficeActivity: the rules ask for the log's own names, Workload and ObjectId.
@@ -239,6 +266,10 @@ def _azure(r, op):
            # The rules written for the portal's own name read operationName; Sentinel keeps
            # it beside a localized one ("Create role assignment").
            "operationName": op}
+    reach = next((v for k, v in _REACH.items() if op.lower().endswith(k)), "")
+    if reach:
+        out["intact.reach"] = reach
+        out["intact.app"] = str(_GUID.fullmatch(out["intact.actor"].lower()) is not None).lower()
     if op.lower().endswith("/roleassignments/write"):
         ids = set(_GUID.findall(" ".join(str(v) for v in r.row.values()).lower()))
         top = [n for i, n in _TOP_RBAC.items() if i in ids]

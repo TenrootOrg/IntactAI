@@ -1,0 +1,316 @@
+# Commands on Windows and Linux that no SigmaHQ or Splunk rule names (2026-12-27).
+---
+title: Program Started From a Web Site's Upload Folder
+id: 9ef3e4e1-4c67-4d0d-9b85-582518a5a549
+status: experimental
+description: A program ran from a folder where the web site keeps files of its visitors. Somebody sent the program to the site and started it.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.persistence
+- attack.t1190
+- attack.t1505.003
+logsource:
+  category: process_creation
+detection:
+  selection:
+    Image|re: (?i)[\\/](inetpub|wwwroot|htdocs|webapps|www)[\\/].*[\\/](uploads?|files|attachments|images|img|media|tmp|temp|cache)[\\/][^\"]*
+  condition: selection
+falsepositives:
+- A web application that ships its own converter in such a folder
+level: high
+---
+title: Keys of a User's Saved Passwords Copied
+id: 728ee456-95df-4c92-95e4-bc59a368cde5
+status: experimental
+description: A command copies the DPAPI keys of a user (Microsoft\Protect). With them, saved browser and Windows passwords can be opened on another computer.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/file/file_access/file_access_win_susp_dpapi_master_key_access.yml
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1555.004
+- attack.t1555.003
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  path:
+    CommandLine|contains:
+    - \Microsoft\Protect\S-1-5-
+    - \Microsoft\Protect\CREDHIST
+  copy:
+    CommandLine|re: (?i)\b(robocopy|xcopy|copy|copy-item|cpi|move|tar|compress-archive|7za?|rar|makecab|esentutl)(\.exe)?\b
+  condition: path and copy
+falsepositives:
+- A backup or a move of a user profile
+level: high
+---
+title: Folder Shared With Everyone by Command
+id: 5fe7ca7b-627d-4c08-bd7f-bae488f9fd0c
+status: experimental
+description: A command made a network share that every account can open. Attackers use one to hand out tools and to collect files.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.lateral-movement
+- attack.collection
+- attack.t1021.002
+- attack.t1074.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)\bnet1?(\.exe)?\"?\s+share\s+\S+=.*/grant:\"?(everyone|\*?S-1-1-0|jeder|tout le monde|todos)\b|New-SmbShare\b.*-(Full|Change|Read)Access\s+['\"]?everyone
+  condition: selection
+falsepositives:
+- An administrator who makes a public share
+level: medium
+---
+title: Cloud Identity of the Machine Requested by Command
+id: 9faac6cf-f3fa-4745-9fec-10f7e23f0e82
+status: experimental
+description: A command asked the cloud's metadata address for the access token or key of this machine. Who has it can act as the machine from anywhere.
+references:
+- https://www.elastic.co/guide/en/security/8.19/suspicious-instance-metadata-service-imds-api-command-line-execution.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.005
+logsource:
+  category: process_creation
+detection:
+  address:
+    CommandLine|contains:
+    - 169.254.169.254
+    - metadata.google.internal
+  token:
+    CommandLine|contains:
+    - /metadata/identity
+    - /iam/security-credentials
+    - /service-accounts/
+  condition: address and token
+falsepositives:
+- A setup script of the administrators
+level: medium
+---
+title: Registry of Another User Saved to a File
+id: d5a98965-f177-4cb8-8dd6-c9848b6643b1
+status: experimental
+description: A command saved the registry of a user to a file. It holds the saved settings and encrypted passwords of programs.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1003
+- attack.t1552.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)\breg(\.exe)?\"?\s+(save|export)\s+\"?(hku|hkey_users)\\S-1-5-21-
+  condition: selection
+falsepositives:
+- A profile backup
+level: medium
+---
+title: Stored Secrets of Windows Looked Up in the Registry
+id: 492c3ee6-283b-4950-a0f7-f530724e951b
+status: experimental
+description: A command asked for the account database or the LSA secrets in the registry. Only the system itself reads them, so this tests if a theft is possible.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1003.002
+- attack.t1003.004
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)\breg(\.exe)?\"?\s+query\s+\"?(hklm|hkey_local_machine)\\(sam|security)\b
+  condition: selection
+falsepositives:
+- A security audit script
+level: medium
+---
+title: Domain Password Set by Command
+id: 9decfd16-d0b8-4a42-a468-b3803f735ad8
+status: experimental
+description: The net command set a new password for an account of the domain.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.persistence
+- attack.impact
+- attack.t1098
+- attack.t1531
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection:
+    CommandLine|re: (?i)\bnet1?(\.exe)?\"?\s+user\s+(\"[^\"]+\"|[^\s/]+)\s+[^\s/]\S*\s+(/\S+\s+)*/dom
+  condition: selection
+falsepositives:
+- A help desk that works with commands
+level: medium
+---
+title: Domain Controllers Looked Up From Linux
+id: 9d0f9a69-9653-4a0c-9ad9-204625ba5dfb
+status: experimental
+description: A command asked the name server for the domain controllers. A Linux server that belongs to the domain does this in its own services, not with these tools.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_nslookup_domain_discovery.yml
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1018
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  tool:
+    Image|endswith:
+    - /nslookup
+    - /dig
+    - /host
+  name:
+    CommandLine|contains:
+    - _ldap._tcp
+    - _kerberos._tcp
+    - _gc._tcp
+  condition: tool and name
+falsepositives:
+- An administrator who joins a server to the domain
+level: medium
+---
+title: Kubernetes Secret Values Printed With kubectl
+id: c0dde81a-5c6a-4e22-841c-6f4a3975a245
+status: experimental
+description: kubectl printed the content of a secret, not only its name.
+references:
+- https://www.elastic.co/docs/reference/security/prebuilt-rules/rules/cross-platform/discovery_kubectl_secrets_all_namespaces
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1552.007
+logsource:
+  category: process_creation
+detection:
+  tool:
+    Image|endswith:
+    - /kubectl
+    - \kubectl.exe
+    - /k3s
+    - /oc
+  what:
+    CommandLine|re: (?i)\b(get|describe)\b.*\bsecrets?\b
+  value:
+    CommandLine|re: (?i)\s(-o|--output)[ =]?\"?(json|yaml|jsonpath|go-template|custom-columns)
+  condition: tool and what and value
+falsepositives:
+- An administrator or a setup script
+level: medium
+---
+title: Password Hashes of the Database Read by Command
+id: 9176eae6-a20e-4fd8-8965-89e407454a2a
+status: experimental
+description: A command read the password hashes of the PostgreSQL accounts.
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1003
+- attack.t1555
+logsource:
+  category: process_creation
+detection:
+  tool:
+    CommandLine|contains: psql
+  what:
+    CommandLine|re: (?i)\brolpassword\b.*\bpg_authid\b|\bpasswd\b.*\bpg_shadow\b
+  condition: tool and what
+falsepositives:
+- A move of the accounts to a new server
+level: medium
+---
+title: Remote Computers Trusted for WinRM by Command
+id: 0a25b3c2-73d6-495d-a78c-925bc8164c06
+status: experimental
+description: A command added computers to the list that WinRM trusts without a certificate or Kerberos. It is necessary before a jump to them with a stolen password.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/powershell_remote_services_add_trustedhost.yml
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.lateral-movement
+- attack.defense-evasion
+- attack.t1021.006
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  command:
+    CommandLine|re: (?i)\bset(-item)?\b.*(winrm/config/client|WSMan:).*TrustedHosts
+  condition: command
+falsepositives:
+- The setup of a management computer
+level: medium
+---
+title: Netcat Tests Many Addresses or Ports (counted event)
+id: 6d9411dc-517a-496b-8b05-8f5ece7ccb4b
+status: experimental
+description: 'Counted by: Netcat Tests Many Addresses or Ports'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1046
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  tool:
+    Image|re: /(nc|ncat|netcat|nc\.(openbsd|traditional))$
+  test:
+    CommandLine|re: \s-\w*z
+  condition: tool and test
+falsepositives:
+- A health check
+level: low
+name: intact_netcat_test
+---
+title: Netcat Tests Many Addresses or Ports
+id: 10ad4308-09cd-44d3-a45f-bf19ac0e108c
+status: experimental
+description: 'One account tested 20 or more different addresses or ports within 10 minutes: a scan from this machine.'
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/linux/process_creation/proc_creation_lnx_susp_network_utilities_execution.yml
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1046
+correlation:
+  type: value_count
+  rules:
+  - intact_netcat_test
+  group-by:
+  - User
+  timespan: 10m
+  condition:
+    gte: 20
+    field: CommandLine
+falsepositives:
+- A monitoring script that tests many services
+level: high

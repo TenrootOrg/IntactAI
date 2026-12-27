@@ -37,6 +37,8 @@ pub struct Hit<'r> {
     pub rule: &'r Correlation,
     /// Field: value, a field named twice once
     pub group: Vec<(&'r str, Box<str>)>,
+    /// The number of the correlation and the values of its group, as in `Seen`
+    pub key: (u32, Vec<Box<str>>),
     pub count: usize,
     pub first: f64,
     pub last: f64,
@@ -53,7 +55,7 @@ pub fn correlate<'r>(rules: &'r Rules, rows: &[(Option<f64>, &[Seen])]) -> Vec<H
         }
     }
     let mut hits = Vec::new();
-    for (c, mut l) in rules.correlations.iter().zip(mine) {
+    for (k, (c, mut l)) in rules.correlations.iter().zip(mine).enumerate() {
         l.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut at: FxHashMap<&[Box<str>], usize> = FxHashMap::default();
         let mut groups: Vec<Vec<(f64, usize, &Seen)>> = Vec::new();
@@ -76,7 +78,7 @@ pub fn correlate<'r>(rules: &'r Rules, rows: &[(Option<f64>, &[Seen])]) -> Vec<H
                     None => group.push((&f.raw, v.clone())),
                 }
             }
-            hits.push(Hit { rule: c, group, count, first: g[lo].0, last: g[hi].0, members: g[lo..=hi].iter().take(50).map(|x| x.1).collect() });
+            hits.push(Hit { rule: c, group, key: (k as u32, g[0].2.group.clone()), count, first: g[lo].0, last: g[hi].0, members: g[lo..=hi].iter().take(50).map(|x| x.1).collect() });
         }
     }
     hits

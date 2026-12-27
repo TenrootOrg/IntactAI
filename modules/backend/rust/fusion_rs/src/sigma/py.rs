@@ -174,7 +174,7 @@ impl SigmaRules {
             let log = |m: &str, l: &str| lines.borrow_mut().push((m.to_owned(), l.to_owned()));
             let mut counted: Vec<Counted> = Vec::new();
             let sum = sigma_pass(&mut items, &self.0, &Ready, &log, Some(&mut counted));
-            let found = correlation_pass(&items, &self.0, &counted, &log);
+            let found = correlation_pass(&items, &self.0, &counted, &log).map(|(l, _)| l);
             (sum, found, lines.into_inner())
         });
         let d = PyDict::new(py);

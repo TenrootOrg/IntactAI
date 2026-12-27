@@ -22,7 +22,7 @@ _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 import yaml  # noqa: E402
 from services.fusion import external_logs as X, native, sigma_eval as S  # noqa: E402
 
-BOB, SA = "bob@example.org", "deploy@proj.iam.gserviceaccount.com"
+BOB, SA, POD = "bob@example.org", "deploy@proj.iam.gserviceaccount.com", "system:serviceaccount:shop:web"
 GKE_AGENT, SCHEDULER = "service-1234@container-engine-robot.iam.gserviceaccount.com", "system:kube-scheduler"
 CM = "cloudresourcemanager.googleapis.com"
 KEY = {"serviceAccountKeyName": f"//iam.googleapis.com/projects/proj/serviceAccounts/{SA}/keys/1"}
@@ -248,6 +248,11 @@ RULES = {
     "Kubernetes All Events of a Namespace Deleted": ([gke("deletecollection", "core/v1/namespaces/shop/events")], [gke("deletecollection", "core/v1/namespaces/shop/events", who="system:serviceaccount:kube-system:namespace-controller")]),
     "Kubernetes Many Different Requests Denied": (many(10, lambda i: gke("list", f"apps/v1/x{i}", at=i, code=7, allow=False)), many(40, lambda i: gke("list", "apps/v1/x", at=i, code=7, allow=False))),
     "Kubernetes Many Workloads or Namespaces Deleted by a Person": (many(10, lambda i: gke("delete", f"apps/v1/namespaces/shop/deployments/d{i}", at=i)), many(30, lambda i: gke("delete", f"apps/v1/namespaces/shop/deployments/d{i}", at=i, who=SA))),
+    "Kubernetes Workload Account Tries What It May List": (many(3, lambda i: gke("list", f"core/v1/namespaces/n{i}/secrets", who=POD, at=i, code=7, allow=False)),
+                                                           many(9, lambda i: gke("list", f"core/v1/namespaces/n{i}/secrets", who=POD, at=i, code=7, allow=False, agent="operator/v2 client-go")) + many(9, lambda i: gke("list", "core/v1/secrets", who=POD, at=i, code=7, allow=False))),
+    "Kubernetes Secrets Listed With the Account of a Workload": ([gke("list", "core/v1/namespaces/shop/secrets", who=POD, agent="curl/8")], [gke("list", "core/v1/secrets", who=POD, agent="operator/v2 client-go"), gke("get", "core/v1/namespaces/shop/secrets/s", who=POD, agent="curl/8")]),
+    "Kubernetes Workload Account Asks for the List of Its Rights": ([gke("create", "authorization.k8s.io/v1/selfsubjectrulesreviews", who=POD)], [gke("create", "authorization.k8s.io/v1/selfsubjectrulesreviews"), gke("create", "authorization.k8s.io/v1/selfsubjectaccessreviews", who=POD)]),
+    "Kubernetes Pod Created With a Bare Web Request": ([gke("create", PODS, pod(), who=POD, agent="curl/8")], [gke("create", PODS, pod()), gke("create", PODS + "/eviction", {}, agent="curl/8")]),
 
     "Google Workspace Account Disabled After a Password Leak": ([ws("login", "account_disabled_password_leak")], [ws("login", "login_success")]),
     "Google Workspace Account Disabled as Hijacked or Spamming": ([ws("login", "account_disabled_hijacked")], [ws("login", "logout")]),

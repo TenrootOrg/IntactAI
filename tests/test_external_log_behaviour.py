@@ -28,12 +28,16 @@ def iso(t):
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def found(text):
+def behaviour_rows(text):
     fmt, rows, left = X.read(text)
     norm = X.normalize(rows, X.detect_columns(rows)) if rows else []
     if not (norm and X.recognized(norm)):
         norm = X.indicator_rows(text.splitlines())
-    return [(f["n"]["rule"], f["n"]["severity"]) for f in B.run(norm)]
+    return B.run(norm)
+
+
+def found(text):
+    return [(f["n"]["rule"], f["n"]["severity"]) for f in behaviour_rows(text)]
 
 
 def jl(objs):
@@ -46,6 +50,24 @@ def okta(t, user, ip, result, event="user.session.start", msg="User login to Okt
 
 
 class SignIns(unittest.TestCase):
+    def test_a_refused_call_to_the_cluster_is_no_failed_sign_in(self):
+        rows = [{"kind": "Event", "apiVersion": "audit.k8s.io/v1", "stage": "ResponseComplete", "verb": "list", "requestURI": "/api/v1/secrets", "sourceIPs": ["10.42.0.2"],
+                 "user": {"username": "system:serviceaccount:shop:web"}, "objectRef": {"resource": "secrets"}, "responseStatus": {"code": 403 if i < 30 else 200, "reason": "Forbidden"},
+                 "requestReceivedTimestamp": f"2026-10-20T10:00:{i:02d}Z", "annotations": {"authorization.k8s.io/decision": "forbid"}} for i in range(40)]
+        self.assertEqual([], [f for f in found(jl(rows)) if "Brute" in f[0]])
+
+    def test_a_guessing_address_that_gets_in_with_another_account(self):
+        def e(m, user, code, ip="203.0.113.9"):
+            return {"createdDateTime": f"2026-12-20T10:{m:02}:00Z", "userPrincipalName": f"{user}@example.org", "ipAddress": ip,
+                    "appDisplayName": "Azure CLI", "status": {"errorCode": code}}
+        guessed = [e(0, "bob", 50126)] + [e(i // 2, "al", 50126) for i in range(12)]
+        got = behaviour_rows(jl(guessed + [e(30, "temp", 0)]))
+        self.assertEqual([(r["n"]["rule"], r["n"]["severity"]) for r in got], [("Brute force then success", "high")])
+        self.assertIn("temp@example.org", got[0]["n"]["users"])
+        for quiet, why in ((guessed, "nobody got in"), (guessed[1:] + [e(30, "temp", 0)], "one account: a phone with an old password"),
+                           ([e(0, "temp", 0)] + guessed + [e(30, "temp", 0)], "the address of an office"),
+                           (guessed + [e(30, "temp", 0, "203.0.113.77")], "another address")):
+            self.assertIn(("Brute force", "medium"), found(jl(quiet)), why)
 
     def test_okta_brute_force_then_success(self):
         evs = [okta(BASE + i * 15, "jdoe@corp.com", ATK, "FAILURE") for i in range(15)]

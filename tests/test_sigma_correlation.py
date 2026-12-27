@@ -11,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 for _p in (os.path.dirname(os.path.abspath(__file__)),
            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modules/backend")):
@@ -176,11 +177,35 @@ class IngestPass(unittest.TestCase):
         self.assertEqual(["Many failed logons for one account"], [f["n"]["rule"] for f in found])
         self.assertEqual("alice", found[0]["n"]["user"])
 
+    def test_a_count_that_only_the_parts_of_a_file_reach_together(self):
+        all_, joined = self.rows([f"user{i}" for i in range(6)]), self.X._Counts()
+        for part in (all_[:3], all_[3:]):
+            self.assertEqual([], self.X.correlation_pass(part, left=(left := [])))
+            joined.add(left)
+        got, want = joined.rows(), self.X.correlation_pass(all_)
+        self.assertEqual([f["n"] for f in want], [f["n"] for f in got])
+        self.assertEqual(got, joined.rows(), "each one time")
+        # A part that reports the group itself: no second row for it.
+        joined = self.X._Counts()
+        for part in (all_, all_[3:]):
+            self.X.correlation_pass(part, left=(left := []))
+            joined.add(left)
+        self.assertEqual([], joined.rows())
+
+    def test_many_counted_events_do_not_fill_the_memory(self):
+        with mock.patch.object(self.X._Counts, "MOST", 4):
+            joined = self.X._Counts()
+            for r in self.rows([f"user{i}" for i in range(6)]) + self.rows(["bob"] * 40, ip="10.0.0.8", step=3600 // 40):
+                self.X.correlation_pass([r], left=(left := []))
+                joined.add(left)
+            self.assertTrue(all(len(l) <= 9 for l in joined.of.values()), {k: len(l) for k, l in joined.of.items()})
+            self.assertIn("One source failing against many accounts", [f["n"]["rule"] for f in joined.rows()])
+
     def test_ingest_runs_it_before_the_behaviour_rules(self):
         with open(self.X.__file__) as fh:
             src = fh.read()
         body = src[src.index("summary[\"sigma\"] = {k: v for k, v in sigma_pass("):]
-        self.assertLess(body.index("correlation_pass(out, log, events)"), body.index("behaviour.run(out,"))
+        self.assertLess(body.index("correlation_pass(out, log, events, "), body.index("behaviour.run(out,"))
 
 
 if __name__ == "__main__":

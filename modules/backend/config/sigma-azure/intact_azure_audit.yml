@@ -1105,3 +1105,271 @@ correlation:
 falsepositives:
 - 'Identity-governance, inventory and security-posture products'
 level: medium
+---
+title: 'Counted: graph change refused'
+id: b3354c64-498a-4a1f-a173-f0e53c883e33
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'graph'
+    intact.change|re: '.+'
+    intact.refused: 'true'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_graph_change_refused
+---
+title: Several Kinds Of Directory Change Refused Within 15 Minutes
+id: c523fa53-fc0b-4248-9f07-c183a575e8a1
+status: experimental
+description: 'Microsoft Graph refused one identity 3 or more different kinds of change (a role member, a secret of an application, a permission, an owner, a password ...) within 15 minutes: a person or a tool that tries one way to more rights after the other.'
+references:
+- https://techcommunity.microsoft.com/blog/identity/microsoft-graph-activity-log-is-now-available-in-public-preview/3848269
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.001
+- attack.t1098.003
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_graph_change_refused
+  group-by:
+  - intact.actor
+  timespan: 15m
+  condition:
+    gte: 3
+    field: intact.change
+falsepositives:
+- 'A new administration tool whose permissions are not complete'
+level: high
+---
+title: 'Counted: graph read refused'
+id: 6230c514-030e-4013-9bfe-443e32e379a8
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'graph'
+    intact.graph_map|re: '.+'
+    intact.app: 'true'
+    intact.refused: 'true'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_graph_read_refused
+---
+title: Application Refused Several Parts Of The Directory Within 10 Minutes
+id: 5bfcffaf-4ae5-4713-9308-7fe576420c42
+status: experimental
+description: 'Microsoft Graph refused one application 3 or more different parts of the directory (users, groups, applications ...) within 10 minutes: an application knows what it may read, a person who took its secret or token does not.'
+references:
+- https://www.elastic.co/guide/en/security/8.19/microsoft-graph-application-directory-reconnaissance-with-denied-requests.html
+- https://techcommunity.microsoft.com/blog/identity/microsoft-graph-activity-log-is-now-available-in-public-preview/3848269
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+- attack.t1087.004
+- attack.t1069.003
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_graph_read_refused
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 3
+    field: intact.graph_map
+falsepositives:
+- 'A new application whose permissions nobody approved yet'
+level: medium
+---
+title: 'Counted: vault refused'
+id: 89b09d23-3b64-47f5-ae17-977a60596082
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'keyvault'
+    intact.app: 'true'
+    intact.refused: 'true'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_vault_refused
+---
+title: Vault Refused Several Applications From One Address
+id: 17e82e3e-1ce7-4b2a-85e5-0c5f72012ff2
+status: experimental
+description: 'A key vault refused 2 or more different applications or managed identities that came from one address within 4 hours: one address that tries the identities it has collected.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1555.006
+- attack.t1078.004
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_vault_refused
+  group-by:
+  - intact.ip
+  timespan: 4h
+  condition:
+    gte: 2
+    field: intact.actor
+falsepositives:
+- 'Several new services behind one address that have no access to the vault yet'
+level: medium
+---
+title: Vault Content Listed By A Script As An Application
+id: e8a96a78-e021-4ff6-87d2-45f1b0a72479
+status: experimental
+description: 'An application or a managed identity asked for the list of secrets, keys or certificates of a vault with curl, wget, PowerShell or a bare Python request. An application knows the name of its secret and uses an Azure library; the list is what a person asks for who holds its token.'
+references:
+- https://cortex-docs.paloaltonetworks.com/analytics-alerts/alerts-by-name/remote-usage-of-an-azure-managed-identity-token
+- https://servtep.github.io/MCADDF/07_Lateral/LM-AUTH-016_ManagedID_Cross.html
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.discovery
+- attack.t1555.006
+- attack.t1552.005
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'keyvault'
+    intact.op:
+    - 'SecretList'
+    - 'KeyList'
+    - 'CertificateList'
+    intact.app: 'true'
+    intact.script: 'true'
+  condition: selection
+falsepositives:
+- 'An inventory or renewal script of the administrators'
+level: medium
+---
+title: 'Counted: way into a resource'
+id: 2dd7b3f6-fa2c-409a-81ae-147eb0b3ab56
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'azure'
+    intact.reach|re: '.+'
+    intact.app: 'true'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_reach
+---
+title: Application Used Several Ways Into Azure Resources Within An Hour
+id: 22337f05-8c94-4822-8791-263949fb0c24
+status: experimental
+description: 'One application used 2 or more different ways past the sign-in of a resource within an hour: the key of a storage account, a command on a machine, the administrator credential of a cluster, a publishing credential, a change of who may read a vault.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1552
+- attack.t1651
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_reach
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 2
+    field: intact.reach
+falsepositives:
+- 'A deployment pipeline that does all of this itself'
+level: medium
+---
+title: 'Counted: wrong app secret'
+id: 9063fce8-e1d0-41a4-b90d-528f0ac49a3c
+status: experimental
+description: 'A base for a count over time.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.discovery
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: 'app-sign-in'
+    intact.secret: 'wrong'
+  condition: selection
+falsepositives:
+- 'Counted, never a detection by itself'
+level: informational
+name: intact_azure_wrong_secret
+---
+title: One Address Tried Wrong Secrets Of Several Applications
+id: ad579f83-9e03-4b3a-a3e2-492d357f1941
+status: experimental
+description: 'One address used a wrong secret for 3 or more different applications within an hour: a list of applications that is tried one after the other. A job with an old secret fails for its own application only.'
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.credential-access
+- attack.t1110.003
+- attack.t1078.004
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_wrong_secret
+  group-by:
+  - intact.ip
+  timespan: 1h
+  condition:
+    gte: 3
+    field: intact.actor
+falsepositives:
+- 'A server that runs several jobs, after all their secrets were changed on one day'
+level: medium

@@ -157,6 +157,7 @@ lazy_re!(pub(crate) TEXT_AUTH, r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9.
 lazy_re!(TEXT_AAA, r"user\s*=\s*([A-Za-z0-9._@\\$-]{1,64})\s*:\s*user IP\s*=\s*((?:\d{1,3}\.){3}\d{1,3})", I);
 lazy_re!(TEXT_VPN, r"\buser:?\s+[<'\[]?(?!agent\b|authentication\b|name\b|login\b|is\b)([A-Za-z0-9._@\\$-]{1,64})[>'\]]?.{0,200}?(?:\bclient_ip|\bIP|\bfrom:|\[Source:)\s+<?((?:\d{1,3}\.){3}\d{1,3})", I);
 lazy_re!(TEXT_ADMIN, r#"(?:\bfrom\s+|\bPeer IP=)((?:\d{1,3}\.){3}\d{1,3})(?:/\d+)? .{1,100}? for user ?["\[]([^"\]]{1,64})["\]]"#, I);
+const KUBE_KEYS: [&str; 4] = ["apiVersion", "k8s.audit.apiVersion", "kubernetes.audit.apiVersion", "protoPayload.serviceName"];
 const LINE_KEYS: [&str; 6] = ["text", "_line", "_raw", "SyslogMessage", "event.original", "description"];
 lazy_re!(pub(crate) TEXT_PAM, r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._@\\$-]{1,64}))?", I);
 lazy_re!(ABOUT_AUTH, r"(?i)(?<![a-z])(sign|log|failed)[ _-]?(in|on)s?(?![a-z])|authentications?(?![a-z])");
@@ -280,6 +281,9 @@ fn auth_event(r: &Item, is_auth: bool) -> Option<(String, Val, bool, bool)> {
     let source = get(raw, "eventSource");
     if source.truthy() && source.to_text().ends_with(".amazonaws.com") && !source.to_text().contains("signin.") {
         return None;
+    }
+    if KUBE_KEYS.iter().any(|k| get(raw, k).as_str().is_some_and(|v| v.starts_with("audit.k8s.io/") || v.starts_with("k8s.io"))) {
+        return None;                                       // Kubernetes audit log: a refused API call is no failed sign-in
     }
     if get(n, "db").truthy() {                             // db_log.rs: a statement with "auth" and "invalid" is no sign-in
         let (user, act) = (get(n, "user"), get(n, "action"));
@@ -483,7 +487,45 @@ fn brute_force(auth: &[Auth], p: &P, spray: &[Val]) -> Res<Vec<Item>> {
                 format!("{} failed sign-ins for {user}{from}{}", win.len(), if won { " followed by a successful one" } else { "" })));
         }
     }
-    Ok(one_per_source(out, p.num("period_s")?))
+    another_account(one_per_source(out, p.num("period_s")?), auth, p)
+}
+
+/// An address that only guessed, at two accounts or more, and then signed in with one more. The address of
+/// an office also has a colleague who gets in, but that address signs in before its ten failures, not after.
+fn another_account(mut found: Vec<Item>, auth: &[Auth], p: &P) -> Res<Vec<Item>> {
+    let (need, period) = (p.num("failures")?, p.num("period_s")?);
+    let at = |r: &Row, k: &str| ts::to_utc(&get(r, k).to_text()).map_or(0.0, ts::seconds);
+    let mut done: Vec<Val> = Vec::new();
+    for f in found.iter_mut().rev() {                      // the last burst before the sign-in
+        let src = get(&f.n, "src_ip").clone();
+        if !src.truthy() || sprayed(&done, &src) {
+            continue;
+        }
+        let mut evs: Vec<(f64, &Auth)> = auth.iter().filter(|a| a.src.equals(&src)).filter_map(|a| Some((a.t?, a))).collect();
+        by_time(&mut evs);
+        let Some(i) = evs.iter().position(|e| e.1.ok) else { continue };
+        let (t, user) = (evs[i].0, &evs[i].1.user);
+        let guessed: BTreeSet<&str> = evs[..i].iter().map(|e| &*e.1.user).collect();
+        if (i as f64) < need || guessed.len() < 2 || t < at(&f.raw, "first") || t - evs[i - 1].0 > period {
+            continue;
+        }
+        done.push(src);
+        if get(&f.n, "rule").to_text().contains("success") {
+            continue;
+        }
+        let mut users = words(f.n.get("users"));
+        users.extend([text_or(get(&f.n, "user")).into_owned(), user.clone()]);
+        users.retain(|u| !u.is_empty());
+        let text = format!("{}, then a successful one for {user}", get(&f.n, "message").to_text());
+        f.n.pop("user");
+        f.n.set("rule", "Brute force then success".into());
+        f.n.set("severity", p.val("severity_with_success"));
+        f.n.set("users", list(&users, 50));
+        f.n.set("message", text.as_str().into());
+        f.raw.set("summary", text.into());
+        f.raw.set("success_for", Val::List(vec![user.as_str().into()]));
+    }
+    Ok(found)
 }
 
 fn words(v: Option<&Val>) -> BTreeSet<String> {

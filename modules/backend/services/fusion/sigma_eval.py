@@ -680,36 +680,43 @@ def correlate(items, correlations=None, max_members=50) -> list:
     ponytail: one episode per group -- two separate floods by the same source read
     as one hit with the larger count; split by gap if an analyst needs both."""
     correlations = load()["correlations"] if correlations is None else correlations
-    if not correlations:
-        return []
-    rules = [(k, b) for k, c in enumerate(correlations) for b in c["bases"]]
+    return [h for c, mine in zip(correlations, counted(items, correlations)) for h in counts(c, mine, max_members)]
+
+
+def counted(items, correlations) -> list:
+    """For each correlation the rows that count for it: [(time, item index, group, value), ...]"""
     events, cache = [[] for _ in correlations], {}
+    if not correlations:
+        return events
+    rules = [(k, b) for k, c in enumerate(correlations) for b in c["bases"]]
     for i, (t, row) in enumerate(items):
         if t is None:
             continue
         ev = row if isinstance(row, Event) else Event(row)
         index = _index_for(rules, ev, cache)
         for k in {k for k, _ in _matching(index.candidates(ev), ev)} if index else ():
-            events[k].append((t, i, ev))
-    hits = []
-    for c, mine in zip(correlations, events):
-        groups: dict = {}
-        for t, i, ev in sorted(mine, key=lambda e: e[0]):
-            key = tuple(str(ev.get(f) if ev.get(f) is not None else "") for f in c["group_by"])
-            val = None
+            c, val = correlations[k], None
             if c["field"]:
                 val = ev.get(c["field"])
                 if val in (None, "", "-"):
                     continue
                 val = str(val).lower()
-            groups.setdefault(key, []).append((t, i, val))
-        for key, seq in groups.items():
-            best = _densest_window(seq, c["timespan"], c["type"] == "value_count")
-            if best and _OPS[c["op"]](best[0], c["n"]):
-                n, lo, hi = best
-                hits.append({"rule": c, "group": dict(zip(c["group_by"], key)), "count": n,
-                             "first": seq[lo][0], "last": seq[hi][0],
-                             "members": [seq[j][1] for j in range(lo, hi + 1)][:max_members]})
+            events[k].append((t, i, tuple(str(ev.get(f) if ev.get(f) is not None else "") for f in c["group_by"]), val))
+    return events
+
+
+def counts(c, mine, max_members=50) -> list:
+    """The hits of one correlation over its rows (see `counted`)."""
+    hits, groups = [], {}
+    for t, i, key, val in sorted(mine, key=lambda e: e[0]):
+        groups.setdefault(key, []).append((t, i, val))
+    for key, seq in groups.items():
+        best = _densest_window(seq, c["timespan"], c["type"] == "value_count")
+        if best and _OPS[c["op"]](best[0], c["n"]):
+            n, lo, hi = best
+            hits.append({"rule": c, "group": dict(zip(c["group_by"], key)), "key": key, "count": n,
+                         "first": seq[lo][0], "last": seq[hi][0],
+                         "members": [seq[j][1] for j in range(lo, hi + 1)][:max_members]})
     return hits
 
 

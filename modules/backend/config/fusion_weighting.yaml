@@ -356,6 +356,26 @@ entity_rules:
          attrs: {title: "Powershell WMI Persistence", details: "ScriptBlock: function wmi { $FilterArgs = @{name='x'; Query='SELECT * FROM __InstanceCreationEvent'} }"},
          expect: medium}
 
+  # A security product can send test alerts of its own ("[SAMPLE ALERT] Detected ... ransomware",
+  # about a machine that does not exist): 5 of them were high and medium findings of one case.
+  - id: vendor-sample-alert
+    reason: "the alert says itself that it is a sample: the product made it to test the alert route, and nothing of it occurred"
+    when: {type: [event], attr_regex: {message: '(?i)\bthis is a sample alert\b|^\[sample alert\]'}}
+    then: {anomaly: 1, only_lower: true}
+    examples:
+      - {type: event, flags: [detection], anomaly: 40, attrs: {detection: "[SAMPLE ALERT] Detected ransomware indicators", message: "[SAMPLE ALERT] Detected ransomware indicators. THIS IS A SAMPLE ALERT: Analysis of host data detected indicators."}, expect: low}
+      - {type: event, flags: [detection], anomaly: 40, attrs: {detection: "Detected ransomware indicators", message: "Detected ransomware indicators. A sample was sent for analysis."}, expect: high}
+
+  # The audit log of an alert console: each change of an incident repeats the incident's severity.
+  # 38 records of one Microsoft 365 log were one high finding with no name and no machine.
+  - id: severity-without-a-detection
+    reason: "the record states a severity and nothing else: no rule, no alert name, no text. The alert itself is in the log of the product that raised it"
+    when: {type: [event], attr_regex: {detection: '(?i)^[\w. ]*severity: ?\w+$', message: '^((Addresses|Accounts|Hosts): .*)?$', detected_by: 'stated severity'}}
+    then: {anomaly: 1, only_lower: true}
+    examples:
+      - {type: event, flags: [detection], anomaly: 40, attrs: {detection: "AuditData.Severity: High", message: "Addresses: 10.0.0.9 x17", detected_by: ["stated severity"]}, expect: low}
+      - {type: event, flags: [detection], anomaly: 40, attrs: {detection: "Severity: High", message: "Trojan found in C:\\Users\\bob\\a.exe", detected_by: ["stated severity"]}, expect: high}
+
   # An "outbound" detection whose own event says the connection was NOT initiated by this
   # host (Initiated: false) is the other side: an inbound connection to the local service.
   # Inbound RDP from a hypervisor and the DCs was read as 36 rows of "Outbound RDP ... Lateral

@@ -85,6 +85,7 @@ _TEXT_PAM = re.compile(r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._
 # Where a row keeps the line of the device: free text, PAN-OS, a search result of Splunk, Sentinel, Elastic
 _LINE_KEYS = ("text", "_line", "_raw", "SyslogMessage", "event.original", "description")
 _IPV4 = re.compile(r"(?:\d{1,3}\.){3}\d{1,3}")
+_KUBE_KEYS = ("apiVersion", "k8s.audit.apiVersion", "kubernetes.audit.apiVersion", "protoPayload.serviceName")
 _OUTCOME_KEYS = ("outcome", "result", "status", "resulttype", "errorcode", "action", "disposition",
                  "reason", "eventid", "eventtype", "type", "message", "displaymessage")
 
@@ -182,6 +183,8 @@ def auth_event(r, is_auth=False):
         return ts, str(user).lower(), src, outcome, False
     if str(raw.get("eventSource") or "signin.").endswith(".amazonaws.com") and "signin." not in raw["eventSource"]:
         return None                                      # CloudTrail: a refused API call is no failed sign-in
+    if any(str(raw.get(k) or "").startswith(("audit.k8s.io/", "k8s.io")) for k in _KUBE_KEYS):
+        return None                                      # Kubernetes audit log: the same
     user, src = n.get("user") or (n.get("users") or [None])[0], n.get("src_ip")
     phrase = False                     # user + source read from a sign-in phrase in free text
     line = next((str(raw[k]) for k in _LINE_KEYS if raw.get(k)), "") if isinstance(raw, dict) else ""
@@ -313,7 +316,35 @@ def brute_force(auth, p, spray_srcs=()):
             out.append(_row("brute-force", title, sev, members, {"user": user, "src_ip": src},
                             f"{len(members)} failed sign-ins for {who}"
                             + (" followed by a successful one" if won is not None else "")))
-    return _one_per_source(out, p["period_s"])
+    return _another_account(_one_per_source(out, p["period_s"]), auth, p)
+
+
+def _another_account(found, auth, p):
+    """An address that only guessed, at two accounts or more, and then signed in with one more. The address of
+    an office also has a colleague who gets in, but that address signs in before its ten failures, not after."""
+    seen: dict = {}
+    for a in auth:
+        if a[2] and _t(a[0]) is not None:
+            seen.setdefault(a[2], []).append((_t(a[0]), a[3], a[1]))
+    done = set()
+    for f in reversed(found):                              # the last burst before the sign-in
+        n, raw = f["n"], f["raw"]
+        if not n.get("src_ip") or n["src_ip"] in done:
+            continue
+        evs = sorted(seen[n["src_ip"]], key=lambda e: e[0])
+        i = next((i for i, e in enumerate(evs) if e[1] == "ok"), None)
+        if i is None or i < p["failures"] or len({e[2] for e in evs[:i]}) < 2 \
+                or evs[i][0] < _t(raw["first"]) or evs[i][0] - evs[i - 1][0] > p["period_s"]:
+            continue
+        done.add(n["src_ip"])
+        if "success" in n["rule"]:
+            continue
+        user = evs[i][2]
+        n.update(rule="Brute force then success", severity=p["severity_with_success"],
+                 users=sorted({*(n.get("users") or [n.pop("user", None)]), user} - {None})[:50],
+                 message=n["message"] + f", then a successful one for {user}")
+        raw.update(summary=n["message"], success_for=[user])
+    return found
 
 
 def _one_per_source(found, period_s):

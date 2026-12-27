@@ -2600,13 +2600,39 @@ def sigma_pass(out, log=None, events=None) -> dict:
     return {"rules": len(loaded["rules"]), "rows_hit": hit_rows, "titles": titles}
 
 
-def correlation_pass(out, log=None, events=None) -> list:
+_ABOUT = ("host", "user", "src_ip", "dst_ip", "domain", "url")
+
+
+def _count_row(h, ms) -> dict:
+    """The detection row of one count over a time window; `ms`: what its members say."""
+    from datetime import datetime, timezone
+    iso = lambda t: datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    c = h["rule"]
+    # What every member agrees on is what the hit is ABOUT (the account sprayed,
+    # the source spraying); a field that varies across members is the counted one.
+    shared = {f: ms[0].get(f) for f in _ABOUT
+              if ms[0].get(f) and all(m.get(f) == ms[0].get(f) for m in ms)}
+    span = c["timespan"]
+    span_text = f"{span // 3600} h" if span % 3600 == 0 else f"{span // 60} min" if span % 60 == 0 else f"{span} s"
+    what = f"{h['count']} different {c['field']}" if c["type"] == "value_count" else f"{h['count']} events"
+    grp = ", ".join(f"{k} {v}" for k, v in h["group"].items() if v)
+    summary = f"{what} within {span_text}" + (f" for {grp}" if grp else "")
+    n = {"ts": iso(h["first"]), "severity": c["level"], "rule": c["title"],
+         "detected_by": [f"sigma{'' if c['burst'] else ' (context)'}: {c['title']}"],
+         "message": summary, **({"mitre": c["mitre"]} if c["mitre"] else {}), **shared}
+    if h["last"] > h["first"]:
+        n["until"] = iso(h["last"])
+    return {"n": n, "raw": {"correlation": c["id"], "summary": summary, "first": iso(h["first"]),
+                            "last": iso(h["last"]), "count": h["count"],
+                            "example_rows": h["members"][:10]}}
+
+
+def correlation_pass(out, log=None, events=None, left=None) -> list:
     """Sigma correlation rules -- a count over a time window ("10 failed sign-ins for
     one account in 10 minutes", "one source against 5 accounts") -- over every row.
     One detection row per hit, to append; its members stay as they are. Runs before
     the behaviour rules so a low hit counts toward a host's burst like any low
-    Sigma signal."""
-    from datetime import datetime, timezone
+    Sigma signal. `left` gets what the other parts of the upload need: see _Counts."""
     from . import sigma_eval
     log = log or (lambda m, l="info": None)
     corrs = sigma_eval.load().get("correlations") or []
@@ -2616,31 +2642,52 @@ def correlation_pass(out, log=None, events=None) -> list:
     for r in out:
         d = keys.to_utc_dt(r["n"].get("ts")) if r["n"].get("ts") else None
         items.append((d.timestamp() if d else None, (events or {}).get(id(r)) or sigma_event(r.get("raw") or {})))
-    iso = lambda t: datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
     found = []
-    for h in sigma_eval.correlate(items, corrs):
-        c, ms = h["rule"], [out[i]["n"] for i in h["members"]]
-        # What every member agrees on is what the hit is ABOUT (the account sprayed,
-        # the source spraying); a field that varies across members is the counted one.
-        shared = {f: ms[0].get(f) for f in ("host", "user", "src_ip", "dst_ip", "domain", "url")
-                  if ms[0].get(f) and all(m.get(f) == ms[0].get(f) for m in ms)}
-        span = c["timespan"]
-        span_text = f"{span // 3600} h" if span % 3600 == 0 else f"{span // 60} min" if span % 60 == 0 else f"{span} s"
-        what = f"{h['count']} different {c['field']}" if c["type"] == "value_count" else f"{h['count']} events"
-        grp = ", ".join(f"{k} {v}" for k, v in h["group"].items() if v)
-        summary = f"{what} within {span_text}" + (f" for {grp}" if grp else "")
-        n = {"ts": iso(h["first"]), "severity": c["level"], "rule": c["title"],
-             "detected_by": [f"sigma{'' if c['burst'] else ' (context)'}: {c['title']}"],
-             "message": summary, **({"mitre": c["mitre"]} if c["mitre"] else {}), **shared}
-        if h["last"] > h["first"]:
-            n["until"] = iso(h["last"])
-        found.append({"n": n, "raw": {"correlation": c["id"], "summary": summary, "first": iso(h["first"]),
-                                      "last": iso(h["last"]), "count": h["count"],
-                                      "example_rows": h["members"][:10]}})
+    for c, mine in zip(corrs, sigma_eval.counted(items, corrs)):
+        hits = sigma_eval.counts(c, mine)
+        found += [_count_row(h, [out[i]["n"] for i in h["members"]]) for h in hits]
+        if left is not None:
+            done = {h["key"]: None for h in hits}
+            left += [[c["id"], None, list(k), None, []] for k in done]
+            left += [[c["id"], t, list(k), v, [out[i]["n"].get(f) for f in _ABOUT]]
+                     for t, i, k, v in mine if k not in done][:_Counts.MOST]
     log(f"Sigma correlations: {len(corrs)} rule(s) over {len(out):,} row(s) — {len(found)} hit(s)"
         + (": " + "; ".join(f"{f['n']['rule']} ({f['raw']['summary']})" for f in found[:5]) if found else ""),
         "info")
     return found
+
+
+class _Counts:
+    """The counts over a time window that no part of an upload reaches alone: a large file is read in
+    parts, and an export can have one small file for each 5 minutes. Each part leaves here the events
+    that it counted without a hit, and the groups that it did report ([rule, None, group, ...])."""
+    MOST = 20_000                                          # events kept for one rule
+
+    def __init__(self):
+        self.of, self.done, self.found = {}, set(), []
+
+    def add(self, left):
+        for rule, t, key, value, about in left or ():
+            if t is None:
+                self.done.add((rule, tuple(key)))
+            else:
+                self.of.setdefault(rule, []).append((t, about, tuple(key), value))
+        for rule in [k for k, l in self.of.items() if len(l) > 2 * self.MOST]:
+            self._count(rule)
+            self.of[rule] = sorted(self.of[rule], key=lambda e: e[0])[-self.MOST:]
+
+    def _count(self, rule):
+        from . import sigma_eval
+        c = next((c for c in sigma_eval.load().get("correlations") or () if c["id"] == rule), None)
+        mine = [e for e in self.of[rule] if (rule, e[2]) not in self.done]
+        for h in sigma_eval.counts(c, mine) if c else ():
+            self.done.add((rule, h["key"]))
+            self.found.append(_count_row({**h, "members": []}, [dict(zip(_ABOUT, m)) for m in h["members"]]))
+
+    def rows(self) -> list:
+        for rule in self.of:
+            self._count(rule)
+        return self.found
 
 
 def _free_text(lines, model, log, what):
@@ -3152,7 +3199,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
     first, files = True, {}
     _inside[run_id] = files
     # An export often has its events twice (packed and unpacked), and a program's line a million times.
-    waste, numbers = native.waste(), itertools.count(1)
+    waste, numbers, counts = native.waste(), itertools.count(1), _Counts()
     read_rows = copied = 0
     packed, seen, entry = {}, 0, None                      # sizes in the zip; those of the finished files; the file of the zip now read
 
@@ -3217,6 +3264,7 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
             out, s = done or _read_piece(case_id, run_id, batch, say, use_model=use_model, known=cols,
                                          quiet=part.quiet or key in fr.QUIET_SETS, where=known, about=f"{part.name} {key or ''}",
                                          window=None if key in fr.QUIET_SETS else limit)
+            counts.add(s.pop("counted", None))
             outside += s.get("outside_window", 0)
             ours = isinstance(out, list)                   # else the Rust reader's
             if not ours:
@@ -3317,6 +3365,11 @@ def _file_batches(case_id, run_id, path, name, work, log, helper, window=None):
         copied += copies
     if first:
         raise ValueError("there are no files in it")
+    together = counts.rows()
+    if together:
+        log(f"Counted over all parts: {'; '.join(r['n']['rule'] + ' (' + r['raw']['summary'] + ')' for r in together[:5])}", "info")
+        yield together, {"format": "correlation", "via": "rules", "rows": len(together), "row_errors": 0,
+                         "alerts": sum(r["n"]["severity"] in ("medium", "high", "critical") for r in together)}
     repeats = waste.repeats() if waste else []
     if repeats:
         yield [{"n": {k: v for k, v in (("ts", a), ("host", host), ("message", f"{n:,} more rows with this line, until {b}: {text}")) if v},
@@ -3562,9 +3615,10 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
         return out, summary
     _stopped_by_shutdown(out)
     events: dict = {}
+    left = summary["counted"] = []
     summary["sigma"] = {k: v for k, v in sigma_pass(out, log, events).items() if k != "titles"}
     try:
-        corr = correlation_pass(out, log, events)
+        corr = correlation_pass(out, log, events, left)
     except Exception as e:                                 # noqa: BLE001 -- the rows are kept either way
         corr = []
         log(f"Sigma correlations failed: {e}", "warning")

@@ -158,17 +158,41 @@ fn iso(t: f64) -> String {
     ts::of_seconds(t).map(ts::iso).unwrap_or_default() + "Z"
 }
 
-/// One detection row per count over a time window, to append. The error is the one that ends the
+/// What the other parts of the upload need: the events that count for a rule without a hit here, and
+/// the groups that have one ([rule, None, group, None, []]). `_Counts` in external_logs.py joins them.
+const MOST: usize = 20_000;
+const ABOUT: [&str; 6] = ["host", "user", "src_ip", "dst_ip", "domain", "url"];
+fn left(items: &[Item], rules: &Rules, rows: &[(Option<f64>, &[Seen])], done: Vec<(u32, Vec<Box<str>>)>) -> Val {
+    let texts = |l: &[Box<str>]| Val::List(l.iter().map(|x| (&**x).into()).collect());
+    let mut of: Vec<(Vec<Val>, Vec<Val>)> = rules.correlations.iter().map(|_| Default::default()).collect();
+    for (k, g) in &done {
+        of[*k as usize].0.push(Val::List(vec![rules.correlations[*k as usize].id.as_str().into(), Val::Null, texts(g), Val::Null, Val::List(Vec::new())]));
+    }
+    let done: rustc_hash::FxHashSet<(u32, Vec<Box<str>>)> = done.into_iter().collect();
+    for (x, (t, l)) in items.iter().zip(rows) {
+        let Some(t) = t else { continue };
+        for s in l.iter() {
+            let to = &mut of[s.rule as usize].1;
+            if to.len() < MOST && !done.contains(&(s.rule, s.group.clone())) {
+                to.push(Val::List(vec![rules.correlations[s.rule as usize].id.as_str().into(), Val::Float(*t), texts(&s.group), s.value.as_deref().map_or(Val::Null, Val::from),
+                                       Val::List(ABOUT.iter().map(|f| x.n.get(f).cloned().unwrap_or(Val::Null)).collect())]));
+            }
+        }
+    }
+    Val::List(of.into_iter().flat_map(|(a, b)| a.into_iter().chain(b)).collect())
+}
+
+/// One detection row per count over a time window, to append, and `left`. The error is the one that ends the
 /// Python function: a row that has no event.
-pub fn correlation_pass(items: &[Item], rules: &Rules, counted: &[Counted], log: Log) -> Result<Vec<Item>, String> {
+pub fn correlation_pass(items: &[Item], rules: &Rules, counted: &[Counted], log: Log) -> Result<(Vec<Item>, Val), String> {
     if rules.correlations.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Val::List(Vec::new())));
     }
     let rows: Vec<(Option<f64>, &[Seen])> = items.iter().zip(counted).map(|(x, c)| {
         let t = x.n.get("ts").filter(|v| v.truthy()).and_then(|v| ts::to_utc(&v.to_text())).map(ts::seconds);
         c.as_ref().map(|c| (t, c.as_slice())).map_err(Clone::clone)
     }).collect::<Result<_, _>>()?;
-    let mut found = Vec::new();
+    let (mut found, mut done) = (Vec::new(), Vec::new());
     for h in correlate(rules, &rows) {
         let c = h.rule;
         let ms: Vec<&Row> = h.members.iter().map(|i| &items[*i].n).collect();
@@ -194,7 +218,7 @@ pub fn correlation_pass(items: &[Item], rules: &Rules, counted: &[Counted], log:
             n.set("mitre", Val::List(c.mitre.iter().map(|m| m.as_str().into()).collect()));
         }
         // What every member agrees on is what the hit is about; what varies is the counted field.
-        for f in ["host", "user", "src_ip", "dst_ip", "domain", "url"] {
+        for f in ABOUT {
             if let Some(v) = ms[0].get(f).filter(|v| v.truthy()) {
                 if ms.iter().all(|m| m.get(f).is_some_and(|w| w.equals(v))) {
                     n.set(f, v.clone());
@@ -212,9 +236,11 @@ pub fn correlation_pass(items: &[Item], rules: &Rules, counted: &[Counted], log:
         raw.set("count", Val::Int(h.count as i64));
         raw.set("example_rows", Val::List(h.members.iter().take(10).map(|i| Val::Int(*i as i64)).collect()));
         found.push(Item { n, raw });
+        done.push(h.key);
     }
     let some: Vec<String> = found.iter().take(5).map(|f| format!("{} ({})", f.n.text("rule"), f.raw.text("summary"))).collect();
     log(&format!("Sigma correlations: {} rule(s) over {} row(s) — {} hit(s){}{}", rules.correlations.len(), thousands(items.len()), found.len(),
         if some.is_empty() { "" } else { ": " }, some.join("; ")), "info");
-    Ok(found)
+    let left = left(items, rules, &rows, done);
+    Ok((found, left))
 }

@@ -351,7 +351,7 @@ pub fn profiles(ev: &Event) -> Profiles {
         add!(out, "cisco", -, "asa");
     }
     // config/sigma-network, facts from network_audit.rs
-    if ev.row.has("intact.device") || ev.row.has("intact.waf") {
+    if ["intact.device", "intact.waf"].iter().any(|k| ev.row.get(k).is_some_and(Val::truthy)) {
         add!(out, "network_device", -, -);
     }
     out

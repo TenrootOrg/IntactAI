@@ -102,6 +102,12 @@ RULES = {
 }
 
 
+def cmd(image, line, at=0, **more):
+    """A process start as Sysmon writes it (Linux when the path has slashes)"""
+    return {"Channel": "Linux-Sysmon/Operational" if "/" in image[:2] else "Microsoft-Windows-Sysmon/Operational", "EventID": 1, "UtcTime": f"2026-12-20 10:{at // 60:02d}:{at % 60:02d}",
+            "Computer": "h1", "User": "svc", "Image": image, "CommandLine": line, **more}
+
+
 def read(rows):
     """The rows of an upload, with what the rules and the behaviours said"""
     text = "\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows)
@@ -160,6 +166,23 @@ RULES.update({
     "Falco Alert of Critical Level": ([falco("Critical")], [falco("Notice"), falco("Error")]),
     "Falco Alert of Error or Warning Level": ([falco("Warning")], [falco("Notice")]),
     "Falco Notice": ([falco("Notice")], [falco("Critical")]),
+})
+
+
+S32 = "C:\\Windows\\System32\\"
+RULES.update({
+    "Program Started From a Web Site's Upload Folder": ([cmd("C:\\inetpub\\shop\\uploads\\7\\a.exe", "a.exe -c whoami"), cmd("/var/www/shop/uploads/a", "./a")], [cmd("C:\\inetpub\\shop\\bin\\convert.exe", "convert.exe a.png"), cmd(S32 + "cmd.exe", "cmd /c dir C:\\inetpub\\shop\\uploads")]),
+    "Keys of a User's Saved Passwords Copied": ([cmd(S32 + "Robocopy.exe", "Robocopy.exe C:\\Users\\bob\\AppData\\Roaming\\Microsoft\\Protect\\S-1-5-21-1-2-3-1114 C:\\Temp\\x /E")], [cmd(S32 + "Robocopy.exe", "Robocopy.exe C:\\Users\\bob\\Documents D:\\b /E")]),
+    "Folder Shared With Everyone by Command": ([cmd(S32 + "net.exe", '"net.exe" share x=C:\\Temp\\x /grant:Everyone,READ')], [cmd(S32 + "net.exe", "net share x=C:\\Temp\\x /grant:Finance,READ"), cmd(S32 + "net.exe", "net share")]),
+    "Cloud Identity of the Machine Requested by Command": ([cmd("/usr/bin/curl", "curl -s -H Metadata:true http://169.254.169.254/metadata/identity/oauth2/token?resource=x"), cmd("/usr/bin/curl", "curl http://169.254.169.254/latest/meta-data/iam/security-credentials/r")], [cmd("/usr/bin/curl", "curl http://169.254.169.254/latest/meta-data/instance-id")]),
+    "Registry of Another User Saved to a File": ([cmd(S32 + "reg.exe", '"reg.exe" save HKU\\S-1-5-21-1-2-3-1114 C:\\Temp\\n.dat /y')], [cmd(S32 + "reg.exe", "reg export HKCU\\Software\\Shop C:\\Temp\\n.reg")]),
+    "Stored Secrets of Windows Looked Up in the Registry": ([cmd(S32 + "reg.exe", "reg.exe query hklm\\sam"), cmd(S32 + "reg.exe", '"reg.exe" query HKLM\\SECURITY\\Policy\\Secrets')], [cmd(S32 + "reg.exe", "reg query HKLM\\SOFTWARE\\Shop"), cmd(S32 + "reg.exe", "reg query HKLM\\SYSTEM\\Setup")]),
+    "Domain Password Set by Command": ([cmd(S32 + "net.exe", '"net.exe" user bob ********** /domain')], [cmd(S32 + "net.exe", "net user bob /domain"), cmd(S32 + "net.exe", "net user /domain")]),
+    "Domain Controllers Looked Up From Linux": ([cmd("/usr/bin/nslookup", "nslookup -type=SRV _ldap._tcp.corp.example 10.0.0.1")], [cmd("/usr/bin/nslookup", "nslookup shop.example")]),
+    "Kubernetes Secret Values Printed With kubectl": ([cmd("/usr/local/bin/kubectl", "kubectl -n shop get secret db -o jsonpath={.data}")], [cmd("/usr/local/bin/kubectl", "kubectl -n shop get secrets"), cmd("/usr/local/bin/kubectl", "kubectl -n shop get pods -o yaml")]),
+    "Password Hashes of the Database Read by Command": ([cmd("/usr/bin/psql", 'psql -U postgres -c "select rolname, rolpassword from pg_authid"')], [cmd("/usr/bin/psql", 'psql -c "select rolname from pg_roles"')]),
+    "Remote Computers Trusted for WinRM by Command": ([cmd(S32 + "cmd.exe", 'cmd.exe /c "winrm.cmd" set winrm/config/client @{TrustedHosts="10.0.0.1"}')], [cmd(S32 + "cmd.exe", "winrm.cmd get winrm/config/client")]),
+    "Netcat Tests Many Addresses or Ports": (many(25, lambda i: cmd("/usr/bin/nc.openbsd", f"nc -z -w1 10.0.0.{i} 22", at=i)), many(60, lambda i: cmd("/usr/bin/nc.openbsd", "nc -z -w1 10.0.0.1 5432", at=i))),
 })
 
 
