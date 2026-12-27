@@ -346,8 +346,8 @@ services:
     depends_on:
       - intact_volweb_backend
     # No host port — the frontend stays on the internal docker
-    # network. The main IntactAI nginx terminates TLS on host port
-    # 8002 (see modules/nginx/config/nginx.conf) and proxies through.
+    # network. The main IntactAI nginx serves it at /volweb/ on 443
+    # (see modules/nginx/config/nginx.conf).
     expose:
       - 80
     volumes:

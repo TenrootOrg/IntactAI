@@ -219,31 +219,29 @@ def register(runner, cfg):
                            "fresh box can never be claimed")
 
         # ---------------------------------------------------------- 7 ----
-        # The dashboard's "Open" buttons. window.services is a hand-written port
-        # map; a compose port change breaks every button with no error anywhere.
+        # The dashboard's "Open" buttons. window.services is a hand-written path
+        # map; a path nginx does not route opens the dashboard again, no error.
         app_js = _text(c, "/js/stores/app.js?v=1", expect=(200, 404))
-        ports = {k: int(v) for k, v in
-                 re.findall(r"(\w+):\s*\{\s*port:\s*(\d+)", app_js)}
-        detail["service_ports"] = ports
-        ctx.check("the dashboard declares its service port map", bool(ports),
-                  actual=ports)
-        dead = []
-        for name, port in sorted(ports.items()):
-            if not _tcp_open(cfg.platform_host, port):
-                dead.append(f"{name}:{port}")
-        detail["dead_service_ports"] = dead
-        ctx.check("every service the dashboard links to is listening", not dead,
-                  expected="every declared port open",
-                  actual=", ".join(dead) or f"{len(ports)} open",
-                  note="window.services is hand-written; when a module's "
-                       "published port moves, the Open button points at nothing "
-                       "and the only symptom is a browser that hangs")
+        paths = dict(re.findall(r"(\w+):\s*\{\s*path:\s*'([^']+)'", app_js))
+        detail["service_paths"] = paths
+        ctx.check("the dashboard declares its service path map", bool(paths),
+                  actual=paths)
+        anon = api_lib.Client(cfg.platform_host, tl=None, scheme="https")
+        # Asked without a session: a routed path redirects to the login, an unknown
+        # one is the SPA fallback (200). It holds for a stopped tool too.
+        dead = [f"{name}:{path}" for name, path in sorted(paths.items())
+                if anon.status_of(path) != 302]
+        detail["dead_service_paths"] = dead
+        ctx.check("every service the dashboard links to is routed by nginx", not dead,
+                  expected="302 to the login for every path",
+                  actual=", ".join(dead) or f"{len(paths)} routed",
+                  note="window.services is hand-written; when a path moves in "
+                       "nginx.conf, the Open button shows the dashboard again")
 
         # ---------------------------------------------------------- 8 ----
         # The one non-/api/ path nginx gates. Authorised through, unauthorised
         # turned away — the pair IS the assertion, as in the API sweep.
         code_auth = c.status_of(VELO_PATH)
-        anon = api_lib.Client(cfg.platform_host, tl=None, scheme="https")
         try:
             code_anon = anon.s.get(anon.base + VELO_PATH, timeout=30,
                                    allow_redirects=False).status_code
@@ -274,13 +272,3 @@ def register(runner, cfg):
             "which IS gated. Asserted for /velociraptor/ above because that one "
             "proxies a live service.")
         return detail
-
-
-def _tcp_open(host, port, timeout=5):
-    """Is something listening? Mirrors the probe platform.py uses for 9300."""
-    import socket
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
