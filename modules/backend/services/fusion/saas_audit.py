@@ -108,7 +108,7 @@ def product_of(f, empty=()):
     """`empty`: the columns of the export that have no value in this row; they name the product too"""
     for p, every, one in _PRODUCTS:
         if all(n in f for n in every) and any(n in f or n in empty for n in one):
-            if p == "auth0" and not ("logid" in f and "date" in f or _AUTH0_TYPE.fullmatch(str(f["type"]))):
+            if p == "auth0" and not ("logid" in f and "date" in f and "time" not in f or _AUTH0_TYPE.fullmatch(str(f["type"]))):
                 continue
             if any((p, n) in _LOOKS and not re.fullmatch(_LOOKS[p, n], str(f[n])) for n in every):
                 continue

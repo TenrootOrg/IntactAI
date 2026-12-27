@@ -163,7 +163,8 @@ fn fits(i: usize, have: u128, empty: u128) -> bool {
 fn product_of(f: &Row, empty: u128) -> Option<&'static str> {
     let have = f.iter().fold(0, |m, (k, _)| m | bit(k));
     PRODUCTS.iter().enumerate().find(|(i, (p, every, _))| fits(*i, have, empty) && match *p {
-        "auth0" => f.has("logid") && f.has("date") || AUTH0_TYPE.is_full(&said(f, "type")),
+        "auth0" => f.has("logid") && f.has("date") && !f.has("time") ||      // FortiGate has all three
+             AUTH0_TYPE.is_full(&said(f, "type")),
         "keycloak" if every.contains(&"type") => KEYCLOAK_TYPE.is_full(&said(f, "type")),
         "github" => GITHUB_ACTION.is_full(&said(f, "action")),
         _ => true,
