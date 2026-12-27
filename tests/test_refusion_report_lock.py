@@ -48,6 +48,7 @@ class OneReportRunPerCase(unittest.TestCase):
             mock.patch.object(store, "_members_for_case", return_value=[]),
             mock.patch.object(store, "_write_graph_sidecar", return_value=True),
             mock.patch.object(store, "_report_watchdog"),
+            mock.patch.object(store.native, "assemble", return_value=None),   # the fake graph below, not the one of Rust
             mock.patch.object(store.correlate, "assemble", return_value=_g()),
             mock.patch.object(store.llm_sim, "generate_report",
                               side_effect=lambda *a, **k: (calls.append(k.get("prefer_llm")),
