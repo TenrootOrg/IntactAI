@@ -106,6 +106,7 @@ const Pilot = (()=>{
         onError:e=>fail(e instanceof Error?e:Error(String(e)))}).upload(item.file);
     });
     (async()=>{
+      if(!await _diskAllows(id,d.files.map(x=>x.file))) return;      // the files stay in the draft
       const failed=[];
       if(small.length){
         const fd=new FormData();

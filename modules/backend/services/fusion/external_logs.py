@@ -2959,8 +2959,9 @@ def _file_batches(case_id, run_id, path, name, work, log, helper):
 def _room(run_id, need=0):
     """The rows are kept as text on the disk Elasticsearch shares: it goes read-only at 95%."""
     import shutil
+    from .storage_check import keep
     du = shutil.disk_usage(downloads_dir(run_id))
-    if du.free - need < max(2 << 30, du.total // 20):
+    if du.free - need < keep(du.total):
         raise ValueError(f"the appliance has only {du.free / 1e9:.1f} GB of free disk space, and 5% is kept so the "
                          f"search engine can still write: free disk space, or add a smaller part of the log")
 
@@ -3212,6 +3213,11 @@ def start(case_id, item, data_type) -> str:
         "file_id": item["id"], "file_name": item["file_name"], "data_type": data_type,
         "use_in_analysis": True})
     path = case_files.path_of(case_id, item["id"])
+    from . import storage_check
+    try:                                                   # the next file counts this one's rows too
+        storage_check.reading(rid, storage_check.needs_of(path, item["file_name"]) - os.path.getsize(path))
+    except Exception as e:                                 # noqa: BLE001 -- an estimate, never the reason a file is not read
+        print(f"[EXTLOG] {rid}: its disk space was not estimated: {e}", flush=True)
 
     def log(msg, level="info"):
         add_log_to_run(rid, msg, level)
@@ -3233,6 +3239,7 @@ def start(case_id, item, data_type) -> str:
             log(f"could not read the file: {e}", "error")
             update_run_status(rid, "failed", error=str(e))
         finally:
+            storage_check.reading(rid)
             unregister_cancel(rid)
     threading.Thread(target=work, daemon=True, name=f"extlog-{rid}").start()
     return rid

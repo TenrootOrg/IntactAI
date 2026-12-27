@@ -912,10 +912,11 @@ def upload_case_file(case_id):
 @case_bp.route("/api/cases/<case_id>/files/identify", methods=["POST"])
 def identify_case_files(case_id):
     """What each file is, before it is uploaded. multipart: `files` = JSON
-    [{name, size}], and for number i the parts `head<i>` (its first 64 KB) and, for a
-    zip, `tail<i>` (its last 256 KB). Answers in the same order; nothing is kept."""
+    [{name, size}], and for number i the parts `head<i>` (its first 64 KB, or 1 MB of a
+    large .gz) and, for a zip or a .gz, `tail<i>` (its last bytes, 256 KB at most). Answers in the same order; nothing is kept.
+    `needs` is the disk space each one takes, `disk` what the disk has."""
     import json
-    from services.fusion import file_types
+    from services.fusion import file_types, storage_check
     if not store.get_case(case_id):
         return jsonify({"error": "case not found"}), 404
     try:
@@ -928,11 +929,12 @@ def identify_case_files(case_id):
         return f.stream.read(cap) if f else b""
     out = []
     for i, (name, size) in enumerate(files):
+        head, tail = part(f"head{i}", storage_check.HEAD), part(f"tail{i}", storage_check.TAIL)
         try:
-            out.append(file_types.identify(name, size, part(f"head{i}", 64 << 10), part(f"tail{i}", 256 << 10)))
+            out.append({**file_types.identify(name, size, head, tail), "needs": storage_check.needs(name, size, head, tail)})
         except Exception as e:                             # noqa: BLE001 -- one odd file, not the folder
-            out.append({"kind": "skip", "type": "unknown", "why": f"its type could not be read: {e}"})
-    return jsonify({"files": out})
+            out.append({"kind": "skip", "type": "unknown", "why": f"its type could not be read: {e}", "needs": size})
+    return jsonify({"files": out, "disk": storage_check.disk()})
 
 
 @case_bp.route("/api/cases/<case_id>/files/<file_id>", methods=["GET"])

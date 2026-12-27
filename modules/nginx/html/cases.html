@@ -391,7 +391,7 @@
   .pilotDialog .against ul{margin:4px 0;padding-inline-start:18px}
 </style>
 <!-- MUST be first: installs the X-Case-Id fetch hook before any /api call -->
-<script src="js/pilot.js?v=14"></script>
+<script src="js/pilot.js?v=15"></script>
 <script src="js/active-case.js?v=25"></script>
 <!-- Role-based hiding (data-needs) + the 403 toast / re-auth prompt -->
 <script src="js/access.js?v=6"></script>
@@ -1787,8 +1787,13 @@ function evSubmit(pre, findingId){
       if(!v('desc').trim()){ toast('Enter a description.'); return; }
       if(window._dtUp||window._dtQ){ toast('The upload of a different file is in progress. Wait until it is complete.'); return; }
       if(sent.length && !confirm(`Add ${sent.length.toLocaleString()} file(s) (${_evSize(sent.reduce((n,f)=>n+f.size,0))}) from the folder to this case?`)) return;
-      window._dtSkip=dir?dir.files.filter(f=>!sent.includes(f)):null; window._dtDir=null;
-      _dtAddMany([...files,...sent], v('dtype'), v('desc').trim()); return;
+      const cid=curInfo.case_id, dtype=v('dtype'), desc=v('desc').trim();
+      _diskAllows(cid,[...files,...sent]).then(ok=>{
+        if(!ok||window._dtUp||window._dtQ||!curInfo||curInfo.case_id!==cid) return;
+        window._dtSkip=dir?dir.files.filter(f=>!sent.includes(f)):null; window._dtDir=null;
+        _dtAddMany([...files,...sent], dtype, desc);
+      });
+      return;
     }
   }
   const fe=document.getElementById(pre+'-file'), file=(fe&&fe.files&&fe.files[0])||(pre==='evn'&&window._evPasted)||null;
@@ -1796,11 +1801,13 @@ function evSubmit(pre, findingId){
   if(!findingId && (!v('name').trim()||!v('desc').trim())){ toast('Enter a name and a description.'); return; }
   // External data: a Velociraptor offline collection goes through the Velociraptor
   // import's own resumable upload, which has no 100 MB cap.
-  if(pre==='dtn' && v('dtype')!==EV_NOTES && /\.zip$/i.test(file.name) && !window._dtUp){
-    _isVeloZip(file).then(yes=>{ if(yes) _dtVeloUpload(file, v('name').trim(), v('desc').trim()); else _evPost(pre, findingId, file); });
-    return;
-  }
-  _evPost(pre, findingId, file);
+  if(pre!=='dtn'){ _evPost(pre, findingId, file); return; }
+  const cid=curInfo.case_id;
+  _diskAllows(cid,[file]).then(async ok=>{
+    const velo=ok && v('dtype')!==EV_NOTES && /\.zip$/i.test(file.name) && !window._dtUp && await _isVeloZip(file);
+    if(!ok||!curInfo||curInfo.case_id!==cid||!document.getElementById('dtn-file')) return;
+    if(velo) _dtVeloUpload(file, v('name').trim(), v('desc').trim()); else _evPost(pre, findingId, file);
+  });
 }
 // Several files chosen or dropped at once (ClickUp: "the system support upload only 1
 // file at a time"): each is added exactly as it would be alone, one after the other.
@@ -1830,6 +1837,36 @@ async function _dtWalk(entries){
   return out;
 }
 const DT_MAX=500;
+function _identify(cid, part){
+  const fd=new FormData();
+  fd.append('files',JSON.stringify(part.map(f=>({name:f._path||f.name,size:f.size}))));
+  // The last bytes of a .gz say how large it is unpacked, up to 4 GB; above that the server compares a longer start.
+  part.forEach((f,k)=>{ const gz=/\.t?gz$/i.test(f.name); fd.append('head'+k,f.slice(0,gz&&f.size>2e7?1048576:65536));
+    if(gz||/\.zip$/i.test(f.name)) fd.append('tail'+k,f.slice(Math.max(0,f.size-(gz?8:262144)))); });
+  return fetch('/api/cases/'+encodeURIComponent(cid)+'/files/identify',{method:'POST',body:fd}).then(_evJson);
+}
+// Before files are sent (External data and the chat): do they fit on the disk? An error stops
+// them, a warning asks. The numbers come from services/fusion/storage_check.py, and the server
+// examines each file again when it arrives, so a failed question here stops nothing.
+async function _diskAllows(cid, files){
+  let need=0, disk=null;
+  try{
+    const ask=files.filter(f=>!f._is), known=files.filter(f=>f._is);
+    known.forEach(f=>{ need+=f._is.needs||f.size; });
+    for(let i=0;!i||i<ask.length;i+=40){
+      const got=await _identify(cid, ask.slice(i,i+40));
+      got.files.forEach((x,k)=>{ need+=x.needs||ask[i+k].size; }); disk=got.disk;
+    }
+  }catch(e){ return true; }
+  if(!disk) return true;
+  const gb=n=>(Math.max(0,n)/1073741824).toFixed(1)+' GB', left=disk.free-disk.waiting-need, pct=Math.round(100*(disk.used+disk.waiting+need)/disk.total);
+  const wait=disk.waiting>1073741824?` Files that Intact did not read yet need ${gb(disk.waiting)}.`:'';
+  if(left<disk.keep){
+    alert(`There is not enough disk space on the Intact server. Intact did not upload the files.\n\nThe files need approximately ${gb(need)}. Intact can use ${gb(disk.free-disk.waiting-disk.keep)}, because ${gb(disk.keep)} must stay free.${wait}\n\nMake ${gb(disk.keep-left)} of disk space free in Settings, or add fewer files.`);
+    return false;
+  }
+  return pct<disk.warn_pct || confirm(`The disk of the Intact server will be approximately ${pct}% full.\n\nThe files need approximately ${gb(need)}. After that, ${gb(left)} stay free.${wait}\n\nUpload the files?`);
+}
 // The server says what each file is from its first bytes (services/fusion/file_types.py),
 // so only what a reader knows is sent.
 async function dtFolder(list){
@@ -1839,10 +1876,7 @@ async function dtFolder(list){
   draw();
   try{
     for(let i=0;i<dir.files.length;i+=40){
-      const part=dir.files.slice(i,i+40), fd=new FormData();
-      fd.append('files',JSON.stringify(part.map(f=>({name:f._path,size:f.size}))));
-      part.forEach((f,k)=>{ fd.append('head'+k,f.slice(0,65536)); if(/\.zip$/i.test(f.name)) fd.append('tail'+k,f.slice(Math.max(0,f.size-262144))); });
-      const got=(await fetch('/api/cases/'+encodeURIComponent(cid)+'/files/identify',{method:'POST',body:fd}).then(_evJson)).files;
+      const part=dir.files.slice(i,i+40), got=(await _identify(cid,part)).files;
       part.forEach((f,k)=>{ f._is=got[k]; });
       if(window._dtDir!==dir) return;                       // closed, or a different folder
       dir.done=i+part.length; draw();

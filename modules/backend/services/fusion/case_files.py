@@ -320,6 +320,11 @@ def add(case_id, stream, file_name, *, name, description, host="", time="", sour
                     out.write(chunk)
         if not size:
             raise ValueError("the file is empty")
+        if data_type and data_type != external_logs.NOTES:
+            from .storage_check import refusal
+            full = refusal(tmp, fname)
+            if full:
+                raise ValueError(full)
         os.replace(tmp, dest)
     except ValueError as e:
         _unlink(tmp)

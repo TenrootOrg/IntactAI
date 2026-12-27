@@ -6,9 +6,10 @@ const html=fs.readFileSync(root+'cases.html','utf8');
 const dom=new JSDOM(html,{url:'https://example.test/cases.html?view=analysis',pretendToBeVisual:true,runScripts:'outside-only'});
 const w=dom.window, $=s=>w.document.querySelector(s);
 const until=async(f,what)=>{ for(let i=0;i<200;i++){ if(f()) return; await new Promise(r=>setTimeout(r,5)); } assert.fail('timed out: '+what); };
-const identified=[], posts=[], ups=[], stored=[]; let live=0, most=0, asked=0;
+const identified=[], posts=[], ups=[], stored=[], alerts=[], asks=[]; let live=0, most=0, asked=0, disk=null, yes=true;
 w.HTMLElement.prototype.scrollIntoView=()=>{};
-w.confirm=()=>{ asked++; return true; };
+w.confirm=m=>{ if(m.includes('% full')){ asks.push(m); return yes; } asked++; return true; };
+w.alert=m=>alerts.push(m);
 w.TextDecoder=TextDecoder;                                       // jsdom has none
 w.ActiveCase={get:()=>'a'};
 w.fetch=async(url,opt={})=>{
@@ -16,7 +17,7 @@ w.fetch=async(url,opt={})=>{
   if(url.endsWith('/files/identify')){
     const names=JSON.parse(opt.body.get('files')).map(f=>f.name); identified.push(...names);
     data={files:names.map(n=>n.endsWith('.cap')?{kind:'skip',type:'network capture',why:'network capture: Intact does not read captures'}
-      :n.endsWith('.txt')?{kind:'skip',type:'text',why:'text or settings, not a log'}:{kind:n.endsWith('.zip')?'velociraptor':'log',type:'log'})};
+      :n.endsWith('.txt')?{kind:'skip',type:'text',why:'text or settings, not a log'}:{kind:n.endsWith('.zip')?'velociraptor':'log',type:'log',needs:5*2**30}),disk};
   } else if(opt.method==='POST' && url.endsWith('/files')){
     most=Math.max(most,++live); await new Promise(r=>setTimeout(r,10)); live--;
     const f=Object.fromEntries(opt.body.entries()); posts.push([url,f]);
@@ -37,14 +38,15 @@ const file=(name,body='a,b\n1,2\n',size)=>{ const f=new w.File([body],name); if(
 const pick=(files,desc='export from the customer')=>{
   w.openForm();
   Object.defineProperty($('#dtn-file'),'files',{value:files,configurable:true}); w.dtPicked(); $('#dtn-desc').value=desc; };
-const reset=()=>{ posts.length=ups.length=stored.length=0; most=asked=0; };
+const reset=()=>{ w._dtQ=undefined; posts.length=ups.length=stored.length=identified.length=0; most=asked=0; };
 (async()=>{
   w.setCase('a',null);
   // three files: each its own item, named after its file, one at a time
   pick([file('fw.csv'),file('edr.ndjson'),file('idp.json.gz')]);
   assert.ok($('#dtn-name').disabled); assert.ok($('#dtn-picked').textContent.includes('3 files'));
   $('#dtn-dtype').value='firewall'; w.evSubmit('dtn','');
-  assert.ok($('#tabc button').disabled, 'no second batch while one runs');
+  w.evSubmit('dtn','');                                          // a double click
+  await until(()=>w._dtQ,'the start'); assert.ok($('#tabc button').disabled, 'no second batch while one runs');
   await until(()=>!w._dtQ,'the batch');
   assert.deepEqual(posts.map(([u,f])=>[u,f.name,f.file.name,f.description,f.data_type]),
     ['fw.csv','edr.ndjson','idp.json.gz'].map(n=>['/api/cases/a/files',n,n,'export from the customer','firewall']));
@@ -94,5 +96,18 @@ const reset=()=>{ posts.length=ups.length=stored.length=0; most=asked=0; };
   // too many files: nothing is sent
   reset(); w._dtSkip=null; w.openForm(); await w.dtFolder(Array.from({length:501},(_,i)=>[file('f'+i+'.csv'),'big/f'+i+'.csv']));
   $('#dtn-desc').value='x'; w.evSubmit('dtn',''); assert.ok(said.includes('501')); assert.equal(posts.length,0);
+  // the disk: enough says nothing, tight asks, too tight stops; the form stays as it is
+  const GB=2**30, pause=()=>new Promise(r=>setTimeout(r,40)), space=(used,waiting=0)=>({total:100*GB,used:used*GB,free:(100-used)*GB,waiting:waiting*GB,keep:5*GB,warn_pct:80});
+  w._dtDir=null; const two=()=>{ reset(); alerts.length=asks.length=0; w._dtFail=null; pick([file('one.csv'),file('two.csv')]); w.evSubmit('dtn',''); };
+  disk=space(60); two(); await until(()=>posts.length===2,'enough space'); assert.equal(alerts.length+asks.length,0); await until(()=>w._dtQ===null,'its end');
+  disk=space(75); two(); await until(()=>posts.length===2,'tight, and confirmed'); assert.ok(asks[0].includes('85% full')); assert.ok(asks[0].includes('10.0 GB')); await until(()=>w._dtQ===null,'its end');
+  yes=false; two(); await pause(); assert.equal(posts.length,0,'tight, and cancelled'); assert.equal(asks.length,1); assert.ok($('#dtn-desc').value);
+  yes=true; disk=space(88); two(); await pause(); assert.equal(posts.length,0,'too tight'); assert.equal(asks.length,0); assert.ok(alerts[0].includes('Make 3.0 GB'));
+  disk=space(60,26); two(); await pause(); assert.equal(posts.length,0,'files that wait count'); assert.ok(alerts[0].includes('did not read yet need 26.0 GB'));
+  // one file
+  reset(); alerts.length=0; disk=space(94); pick([file('one.csv')]); $('#dtn-name').value='F'; w.evSubmit('dtn',''); await pause(); assert.equal(posts.length,0); assert.equal(alerts.length,1);
+  // the chat: the same answer, and the files stay in the draft
+  w.setCase('a',null); alerts.length=0; assert.equal(await w._diskAllows('a',[file('c.csv')]),false); assert.equal(alerts.length,1);
+  disk=null; assert.equal(await w._diskAllows('a',[file('c.csv')]),true,'unknown disk: the server decides');
   console.log('many files: ok'); process.exit(0);
 })().catch(e=>{console.error(e);process.exit(1);});

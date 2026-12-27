@@ -155,25 +155,27 @@ def identify(name, size, head, tail=b"") -> dict:
     return _yes("log" if _has_log_rows(text, base, cut) else "text")
 
 
-def _zip_names(tail):
-    """The names in the zip's own list of files. A file stored inside has names of its own."""
+def zip_files(tail) -> tuple:
+    """([(name, packed size, full size)], how many files the zip has), from the zip's own list
+    of files. `tail` can hold only the end of a long list."""
     end = tail.rfind(b"PK\x05\x06")
     if end < 0 or end + 22 > len(tail):
-        return None
+        return [], 0
     size, out = struct.unpack_from("<I", tail, end + 12)[0], []
     at = max(0, end - size)
     if at == 0 and size > end:                             # the list starts before what was sent
         at = tail.find(b"PK\x01\x02")
     while 0 <= at and tail[at:at + 4] == b"PK\x01\x02" and at + 46 <= end:
-        n, x, c = struct.unpack_from("<HHH", tail, at + 28)
-        out.append(tail[at + 46:at + 46 + n])
+        packed, full, n, x, c = struct.unpack_from("<IIHHH", tail, at + 20)
+        out.append((tail[at + 46:at + 46 + n], packed, full))
         at += 46 + n + x + c
-    return out or None
+    return out, max(len(out), struct.unpack_from("<H", tail, end + 10)[0])
 
 
 def _zip(head, tail) -> dict:
     names = head + tail
-    own = _zip_names(tail)
+    # A file stored inside has names of its own: the zip's list comes first.
+    own = [n for n, _, _ in zip_files(tail)[0]]
     if own:
         names = b"\0" + b"\0".join(own) + b"\0"
     if b"hunt_info.json" in names:

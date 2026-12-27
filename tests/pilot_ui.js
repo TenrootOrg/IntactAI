@@ -65,6 +65,15 @@ w.eval(fs.readFileSync(root+'js/pilot.js','utf8')+'\n'+script.split('(async func
   assert.equal(bigSent.length,1);
   assert.equal(bigSent[0][1].body.get('upload_id'),'0123456789abcdef0123');
   assert.equal(bigSent[0][1].body.get('file_name'),'export.json');
+  // the disk is too full: nothing is sent, and the file stays in the draft with its message
+  const real=w.fetch, before=calls.length; let said='';
+  w.alert=m=>{said=m;};
+  w.fetch=async(url,opt)=>url.endsWith('/files/identify')?{ok:true,json:async()=>({files:[{kind:'log',type:'log',needs:2**33}],disk:{total:2**36,used:2**36-2**32,free:2**32,waiting:0,keep:2**31,warn_pct:80}})}:real(url,opt);
+  w.p.stage('a',[new w.File(['x'],'big.json')]); $('#q').value='from the firewall';
+  assert.ok(w.p.send('a')); await tick();
+  assert.ok(said.includes('not enough disk space')); assert.ok(!calls.slice(before).some(([url])=>url.endsWith('/chat/files')));
+  assert.ok($('#draftFiles').textContent.includes('big.json')); assert.equal($('#q').value,'from the firewall'); assert.equal($('#q').readOnly,false);
+  $('#draftFiles button').click(); $('#q').value=''; w.fetch=real;
   w.document.documentElement.classList.add('embed');
   await w.p.review();
   const close=$('dialog header button[aria-label="Close"]');
