@@ -1,10 +1,10 @@
 //! `_quiet_detections`: every detection at medium or above reaches a row, or is exempt by name.
 use super::common::{assets_of, fid, fleet_of, host_label, phase_cfg};
 use super::joint::{blank_user, ep_bounds, file_name, file_ran_index, on_disk_row, run_source, shows_run, Ent, Ran, EXEC_ARTIFACTS};
-use super::marks::{baseline_sigs, baseline_titles, first_evidence, lower_for_baseline, sources_of};
+use super::marks::{baseline_sigs, baseline_titles, first_evidence, hashable, lower_for_baseline, sources_of};
 use crate::lazy_re;
 use crate::rules_process::win_path;
-use crate::schema::{Dict, Entity, Finding, FusionGraph, Raises};
+use crate::schema::{type_name, Dict, Entity, Finding, FusionGraph, Raises};
 use crate::severity::{self as sev, LEVELS};
 use crate::value::{digit, head, lower, Row, Str, Val};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -258,9 +258,15 @@ pub fn quiet_detections(g: &mut FusionGraph, baseline: Option<&Row>) -> Raises<(
         (f.ts, f.occ_count, f.occ_latest) = (first, evs.len() as i64, last);
         let mut seen = FxHashSet::default();
         for e in evs {
-            if let Some(Val::List(l)) = e.attrs.get("mitre") {
-                f.mitre.extend(l.iter().map(|t| Str::from(&*t.to_text())).filter(|t| seen.insert(t.clone())));
-            }
+            // A text is its characters and a dict its names, as in Python: such a value comes only from a broken row.
+            let l: Vec<Str> = match e.attrs.get("mitre").filter(|v| v.truthy()) {
+                None => continue,
+                Some(Val::List(l)) => l.iter().map(|t| hashable(t).map(|()| t.to_text().as_ref().into())).collect::<Raises<_>>()?,
+                Some(Val::Str(s)) => s.chars().map(|c| c.to_string().into()).collect(),
+                Some(Val::Dict(d)) => d.iter().map(|(k, _)| k.clone()).collect(),
+                Some(v) => return Err(format!("TypeError: '{}' object is not iterable", type_name(v))),
+            };
+            f.mitre.extend(l.into_iter().filter(|t| seen.insert(t.clone())));
         }
         // The same rule on the same file as on the clean baseline, never rule and file name alone: an attacker names the file.
         let t = f.title.rsplit_once(" on ").map_or(&*f.title, |x| x.0);
