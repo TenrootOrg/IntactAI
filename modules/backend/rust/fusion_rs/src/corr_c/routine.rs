@@ -499,10 +499,7 @@ fn hide_host(s: String, name: &str) -> String {
         if !name.is_empty() && name.is_ascii() && !s.contains(['ſ', '\u{212a}', 'ı', 'İ']) && !s.to_ascii_lowercase().contains(name) {
             return s;
         }
-        return match crate::pyre::Re::new(&format!(r"(?i)(?<![\w-]){}(?![\w-])", crate::pyre::escape(name)), 0) {
-            Ok(r) => r.sub(&s, |_| "#host".into()),
-            Err(_) => s,
-        };
+        return host_sub(&s, format!(r"(?i)(?<![\w-]){}(?![\w-])", crate::pyre::escape(name)), |_| "#host".into());
     }
     let low = s.to_ascii_lowercase();
     let part = |i: Option<usize>| i.and_then(|i| low.as_bytes().get(i)).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'));
@@ -530,10 +527,19 @@ fn empty_domain(s: String, domain: &str) -> String {
         return s;
     }
     let d = crate::pyre::escape(domain);
-    match crate::pyre::Re::new(&format!(r#"(?i)"{d}"|'{d}'"#), 0) {
-        Ok(r) => r.sub(&s, |m| m.get(0).unwrap_or("").chars().next().map(|q| format!("{q}{q}")).unwrap_or_default()),
-        Err(_) => s,
-    }
+    host_sub(&s, format!(r#"(?i)"{d}"|'{d}'"#), |m| m.get(0).unwrap_or("").chars().next().map(|q| format!("{q}{q}")).unwrap_or_default())
+}
+
+/// re.sub with a pattern made of a host's name; the last ones are kept, for the many rows of one host.
+fn host_sub(s: &str, pattern: String, with: impl FnMut(&crate::pyre::Caps) -> String) -> String {
+    thread_local!(static LAST: std::cell::RefCell<FxHashMap<String, Option<crate::pyre::Re>>> = Default::default());
+    LAST.with_borrow_mut(|l| {
+        if l.len() >= 64 && !l.contains_key(&pattern) {
+            l.clear();
+        }
+        // A name of many thousand characters is too big for a pattern: the text stays.
+        l.entry(pattern).or_insert_with_key(|p| crate::pyre::Re::new(p, 0).ok()).as_ref().map_or_else(|| s.to_string(), |r| r.sub(s, with))
+    })
 }
 
 lazy_re!(USER_DIR, r"(?i)([\\/]users[\\/])[^\\/]+");

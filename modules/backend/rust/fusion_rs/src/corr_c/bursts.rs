@@ -377,7 +377,7 @@ fn fold_fleet_bursts(g: &mut FusionGraph, made: &[(usize, Vec<Str>)], cfg: &Phas
         let mut at = 0;
         while at < fs.len() {
             let t0 = fs[at].0;
-            let end = at + fs[at..].partition_point(|x| x.0 - t0 <= cfg.burst_hours * HOUR);
+            let end = at + fs[at..].partition_point(|x| x.0 - t0 <= cfg.burst_hours.saturating_mul(HOUR)).max(1);   // the first is always in
             let cl: Vec<&Finding> = fs[at..end].iter().map(|x| &g.findings[x.1]).collect();
             at = end;
             let rows = || cl.iter().copied();
