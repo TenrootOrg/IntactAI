@@ -53,6 +53,22 @@ _NODE_PATH = re.compile(r"^(/|/(var/)?run/(docker|containerd|crio)(/[\w.-]+)?\.s
 _KEY_PATH = re.compile(r"^/(etc|root|home|boot|var|var/lib|var/lib/(kubelet|docker|containerd)|etc/kubernetes)(/(pki|manifests|admin))?/?$")
 _DOWNLOAD = re.compile(r"(?i)\b(curl|wget)\b.{0,400}?(\|\s*(sudo\s+)?(/(usr/)?bin/)?(ba|da|z|a)?sh\b|chmod\s+(\+x|[0-7]*7[0-7]*)\s)"
                        r"|\bbase64\s+(-d|-D|--decode)\b.{0,200}?\|\s*(/(usr/)?bin/)?(ba|da|z|a)?sh\b")
+# A key file of a cloud account in a pod: the program's own setting for it, or a secret with such a name.
+_KEY_FILE = re.compile(r'"name": ?"(GOOGLE_APPLICATION_CREDENTIALS|AWS_SHARED_CREDENTIALS_FILE|AZURE_CLIENT_CERTIFICATE_PATH)", ?"value": ?"')
+_KEY_SECRET = re.compile(r'(?i)"secretName": ?"[^"]*((gcp|gcs|google|gsa|service-?account|sa)-?(key|cred|json)|(key|credentials?)-?json)')
+# Docker Hub (no registry in the name) or another registry for everybody; without a version, or "latest".
+_LOOSE_IMAGE = re.compile(r'"image": ?"((docker\.io|quay\.io|ghcr\.io|gcr\.io/google-samples|public\.ecr\.aws)/[^"@:]+|[^"@:/.]+(/[^"@:/]+)?)(:latest)?"')
+# The annotations of the usual ingress controllers, as _norm writes them. What Traefik's and Kong's plug-ins do is not
+# in the ingress: they count as a login, so that no protected site is called open.
+_LOGIN = re.compile(r"(authtype|authurl|authsecret|authsignin|authtlssecret|authidpoidc|authidpcognito|router\.middlewares|konghq\.complugins)$")
+_LIMIT = re.compile(r"(whitelistsourcerange|allowlistsourcerange|haproxy\.orgallowlist|haproxy\.orgwhitelist|inboundcidrs)$")
+_LOGIN_PROXY = re.compile(r"oauth2?-?proxy|authelia|authentik|pomerium|forward-?auth")
+_ADMIN_TOOL = re.compile(r"(?<![a-z])(airflow|argo|argocd|jenkins|grafana|prefect|dashboard|admin|kibana|prometheus|alertmanager|flower|jupyter(hub|lab)?|mlflow|"
+                         r"adminer|pgadmin|phpmyadmin)(?![a-z])")
+_OPENED = {"exec": "exec", "attach": "attach", "portforward": "port-forward"}
+# The random end that a controller gives a pod's name (Kubernetes uses no vowels, 0, 1 or 3 in it).
+_POD_END = re.compile(r"(-[0-9b-df-hj-np-tv-z]{8,10})?-[24-9b-df-hj-np-tv-z]{5}$|-\d{1,3}$")
+_IMAGE = re.compile(r'image:? "?([\w./:@-]+)')
 _DEFAULT_PUBLIC = {"system:public-info-viewer", "system:discovery", "system:basic-user"}
 
 
@@ -102,6 +118,12 @@ def facts(keys, row) -> dict:
                 return _google(keys, p, row)
         elif n.endswith("objectref.resource") and n[:-18] + "verb" in keys:
             return _kubernetes_row(keys, n[:-18], row)
+        elif n.endswith("requesturi") and n[:-10] + "verb" in keys and n[:-10] + "user.username" in keys:
+            return _kubernetes_row(keys, n[:-10], row)     # /metrics, /healthz: no object
+        elif n.endswith(("involvedobject.kind", "regarding.kind")):
+            got = _kube_event(keys, n[:n.rfind("involvedobject" if "involvedobject" in n else "regarding")])
+            if got:
+                return got
         elif n == "id.applicationname":
             return _workspace(keys, _text(keys[n]).lower(), "")
     return {}
@@ -144,7 +166,7 @@ def _google(keys, p, row):
                     "protoPayload.authenticationInfo.principalEmail": who})
     low = method.lower()
     if service == "k8s.io" or low.startswith("io.k8s."):
-        out.update(_gke(k, method, res, who, kind, ok, code, row, _text(keys.get(top + "operation.id") or keys.get(top + "insertid") or "-"), g))
+        out.update(_gke(k, method, res, who, kind, ok, code, row, _text(keys.get(top + "operation.id") or keys.get(top + "insertid") or "-"), g, t("timestamp")))
     elif service in ("admin.googleapis.com", "login.googleapis.com"):
         out.update(_workspace(k, service, method))
     else:
@@ -253,7 +275,39 @@ def _compute(k, low, service, res, g):
 
 
 # -- Kubernetes ------------------------------------------------------------------------
-def _gke(k, method, res, who, kind, ok, code, row, op, g):
+def _kube_event(keys, p):
+    """What the cluster itself reports (kubectl get events; Google's logName .../events), not a request to its API."""
+    def g(*names):
+        return next((_text(keys[p + n]) for n in names if p + n in keys), "")
+    if not g("reason"):
+        return {}
+    o = "involvedobject." if p + "involvedobject.kind" in keys else "regarding."
+    said = g("message", "note")
+    image = _IMAGE.search(said)
+    out = {"intact.cloud": "kubernetes", "intact.kube_event": g("reason"), "intact.kube_says": " ".join(said.lower().split())[:2000], "intact.kube_kind": g(o + "kind"),
+           "intact.kube_namespace": g(o + "namespace"), "intact.kube_name": g(o + "name"), "intact.kube_image": image.group(1) if image else "",
+           "intact.object": "/".join(x for x in (g(o + "namespace"), g(o + "kind"), g(o + "name")) if x)}
+    return {a: b for a, b in out.items() if b}
+
+
+def session(n, ev) -> None:
+    """A shell, an attach or a port-forward: who in which workload, and which session. It is logged at its start and at
+    its end, and a script opens thousands: the mapper makes one finding of all sessions of one person in one workload."""
+    what = _OPENED.get(_text(ev.get("objectRef.subresource")))
+    who = _text(ev.get("intact.actor"))
+    if not what or not who or ev.get("objectRef.resource") != "pods" or ev.get("intact.ok") == "false":
+        return
+    name = _POD_END.sub("", _text(ev.get("objectRef.name")))
+    n["opened"] = f"{who} in {'/'.join(x for x in (_text(ev.get('objectRef.namespace')), name) if x)}"
+    if ev.get("auditID") not in (None, "", "-"):
+        n["session"] = _text(ev["auditID"])
+    n.setdefault("user", who)
+    ip = _text(ev.get("sourceIPs")).split(",")[0].strip()
+    if ip:
+        n.setdefault("src_ip", ip)
+
+
+def _gke(k, method, res, who, kind, ok, code, row, op, g, when):
     """One Kubernetes request of a cluster in Google's cloud, under the API server's own names."""
     parts, ns, group, version = res.split("/"), "", "", ""
     if len(parts) > 2 and _VERSION.search(parts[1]):
@@ -276,6 +330,8 @@ def _gke(k, method, res, who, kind, ok, code, row, op, g):
         if m:
             out.setdefault("requestObject." + m.group(1), v)
     req = {n[8:]: v for n, v in k.items() if n.startswith("request.")}
+    if what == "ingresses":
+        out.update(_ingress(req, _emptied(row, ".request."), k.get("request"), verb, f"{ns}/{name}", when, g("response.metadata.creationtimestamp")))
     return {**out, **_request(req, verb, what, sub, ns, name, who, kind)}
 
 
@@ -296,7 +352,40 @@ def _kubernetes_row(keys, p, row):
     req = {n[len(p) + 14:]: v for n, v in keys.items() if n.startswith(p + "requestobject.")}
     out.update(_request(req, g("verb"), g("objectref.resource"), g("objectref.subresource"), g("objectref.namespace"),
                         g("objectref.name"), who, kind))
+    if g("objectref.resource") == "ingresses":
+        out.update(_ingress(req, _emptied(row, "requestobject."), keys.get(p + "requestobject"), g("verb"), f"{g('objectref.namespace')}/{g('objectref.name')}",
+                            g("requestreceivedtimestamp"), g("responseobject.metadata.creationtimestamp")))
     return {a: b for a, b in out.items() if b not in ("", [])}
+
+
+def _emptied(row, part):
+    """The annotations that a patch sets to null: it removes them."""
+    names = (_norm(n)[0] for n, v in row.items() if v in (None, ""))
+    return [n for n in names if (part in n or n.startswith(part)) and ".annotations." in n]
+
+
+def _ingress(req, emptied, patch, verb, name, when, created):
+    """The doors of a web site of the cluster: a login and a list of addresses, set or taken away."""
+    notes = {n: _text(v).lower() for n, v in req.items() if ".annotations." in n}
+    steps = [(_norm(_text(o.get("path")).replace("~1", "/"))[0], o) for o in _objects(patch)] if isinstance(patch, str) else []    # a JSON patch is a list
+    gone = emptied + [n for n, o in steps if o.get("op") == "remove"]
+    off = {n for n, v in notes.items() if _LOGIN.search(n) and v in ("none", "false") or _LIMIT.search(n) and "0.0.0.0/0" in v}
+    login = any(_LOGIN.search(n) for n in notes if n not in off) or any(_LOGIN.search(n) for n, o in steps if o.get("op") in ("add", "replace"))
+    limit = any(_LIMIT.search(n) for n in notes if n not in off)
+    got = set()
+    if verb in ("patch", "update", "replace"):
+        gone += off
+        got |= {"login-removed"} if any(_LOGIN.search(n) for n in gone) and not login else set()
+        got |= {"limit-removed"} if any(_LIMIT.search(n) for n in gone) and not limit else set()
+        # An update sends the whole object, a patch only what is new.
+        if verb == "patch" and login and not (created and created[:10] == when[:10]):
+            got.add("login-added")
+    elif verb == "create" and not login and not limit:
+        words = " ".join([name.lower(), *(_text(v).lower() for n, v in req.items() if n.startswith(("spec.", "metadata.name")))])
+        inside = "internal" in " ".join(v for n, v in notes.items() if n.endswith(("class", "scheme"))) or "internal" in _text(req.get("spec.ingressclassname")).lower()
+        if _ADMIN_TOOL.search(words) and not _LOGIN_PROXY.search(words) and not inside:
+            got.add("open-admin-tool")
+    return {"intact.ingress": sorted(got)}
 
 
 def _request(req, verb, what, sub, ns, name, who, kind):
@@ -322,9 +411,15 @@ def _request(req, verb, what, sub, ns, name, who, kind):
                     traits.add("privileged")
                 if _DOWNLOAD.search(v):
                     traits.add("download")
+                if _KEY_FILE.search(v):
+                    traits.add("key-file")
+                if _LOOSE_IMAGE.search(v):
+                    traits.add("loose-image")
                 caps += [c for c in _CAPS.findall(v) if c.strip()]
             elif last == "volumes":
                 paths += _HOST_PATH.findall(v)
+                if _KEY_SECRET.search(v):
+                    traits.add("key-file")
         if any(_STRONG_CAPS.search(c) for c in caps):
             traits.add("capabilities")
         if any(_NODE_PATH.search(x) for x in paths):
@@ -349,6 +444,8 @@ def _request(req, verb, what, sub, ns, name, who, kind):
                 gives.add("node-proxy")
             if verbs & {"escalate", "bind", "impersonate"}:
                 gives.add("more-rights")
+            if things & {"deployments", "statefulsets", "daemonsets"} and verbs & {"patch", "update"} and not verbs & {"create", "*"}:
+                gives.add("change-workloads")
             if "serviceaccounts/token" in things and verbs & {"create", "*"}:
                 gives.add("tokens")
         out["intact.role_gives"] = sorted(gives)

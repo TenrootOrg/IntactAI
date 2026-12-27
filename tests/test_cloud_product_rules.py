@@ -1,4 +1,4 @@
-"""Databases, Kubernetes events and more of Google Cloud (config/sigma-cloud): each rule fires on its act, and
+"""Databases, Kubernetes events, workflow servers and more of Google Cloud (config/sigma-cloud): each rule fires on its act, and
 stays quiet on the ordinary act beside it.
 
 Before 2026-12-27 nothing read the log of a database server: no user, no address and no statement came out of a
@@ -18,6 +18,7 @@ import _optional_deps  # noqa: F401,E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 
 import yaml  # noqa: E402
+import test_gcp_audit_rules as G  # noqa: E402  its builders of Google Cloud and Kubernetes rows
 from services.fusion import db_log, external_logs as X, native, sigma_eval as S  # noqa: E402
 
 OUTSIDE, INSIDE = "203.0.113.5", "10.4.0.7"
@@ -77,6 +78,56 @@ def many(n, make):
     return [make(i) for i in range(n)]
 
 
+NGINX = "nginx.ingress.kubernetes.io/"
+AUTH = {NGINX + "auth-url": "https://login.example.org/auth"}
+SITE = "networking.k8s.io/v1/namespaces/shop/ingresses/"
+
+
+def ingress(verb, notes=None, name="web", host="shop.example.org", day=None, **k):
+    """A change of a web site of the cluster. day: when it was made (the log is of 2026-12-20)"""
+    spec = {} if verb == "patch" else {"spec": {"rules": [{"host": host, "http": {"paths": [{"path": "/", "backend": {"service": {"name": name}}}]}}]}}
+    r = G.gke(verb, SITE + name, {"metadata": {"annotations": notes or {}}, **spec}, **k)
+    if day:
+        r["protoPayload"]["response"] = {"metadata": {"creationTimestamp": f"2026-12-{day}T08:00:00Z"}}
+    return r
+
+
+def event(reason, message, kind="Pod", name="web-7d9c5b8f6d-x2x4z", ns="shop"):
+    """What a cluster reports, in Google's log"""
+    return {"insertId": "e", "logName": "projects/p/logs/events", "timestamp": "2026-12-20T10:00:00Z", "severity": "WARNING", "resource": {"type": "k8s_pod", "labels": {"project_id": "p"}},
+            "jsonPayload": {"apiVersion": "v1", "kind": "Event", "type": "Warning", "reason": reason, "message": message, "involvedObject": {"kind": kind, "namespace": ns, "name": name}}}
+
+
+def kubectl(row):
+    """The same event from kubectl get events -o json, and with the names of events.k8s.io/v1"""
+    e = {**row["jsonPayload"], "lastTimestamp": row["timestamp"]}
+    return e, {"kind": "Event", "eventTime": row["timestamp"], "reason": e["reason"], "note": e["message"], "regarding": e["involvedObject"], "type": "Warning"}
+
+
+def csql(method, req=None, **k):
+    return G.gcp("cloudsql." + method, "cloudsql.googleapis.com", "projects/proj/instances/main", req=req, **k)
+
+
+def web(path, ip=OUTSIDE, method="POST", status="200"):
+    return {"date": "2026-01-01", "time": "18:00:21", "cs-method": method, "cs-uri-stem": path, "sc-status": status, "c-ip": ip}
+
+
+def table(name, at=0, **k):
+    return G.gcp("google.cloud.bigquery.v2.JobService.InsertJob", "bigquery.googleapis.com", f"projects/proj/datasets/d/tables/{name}", at=at, metadata={"tableDataRead": {"reason": "JOB"}}, **k)
+
+
+def job(kind, **k):
+    return G.gcp("google.cloud.bigquery.v2.JobService.InsertJob", "bigquery.googleapis.com", "projects/proj/jobs/j", metadata={"jobChange": {"job": {"jobConfig": {"type": kind}}}}, **k)
+
+
+def perimeter(method, at=0):
+    r = G.gcp(method, "storage.googleapis.com", at=at, code=7)
+    r["protoPayload"]["status"]["message"] = "Request is prohibited by organization's policy. vpcServiceControlsUniqueIdentifier: x"
+    return r
+
+
+SA, FLAGS = G.SA, lambda v: {"body": {"settings": {"databaseFlags": [{"name": "log_statement", "value": v}]}}}  # noqa: E731
+CLUSTER = lambda **u: G.gcp("google.container.v1.ClusterManager.UpdateCluster", "container.googleapis.com", req={"update": u})  # noqa: E731
 NOTE = "INSERT INTO readme VALUES ('All your data is backed up. You must pay 0.01 BTC to bc1x to recover it')"
 # title: (rows that must give it, rows of ordinary work that must not)
 RULES = {
@@ -154,6 +205,61 @@ RULES = {
     "Redis Reports a Possible Attack": ([redis("Possible SECURITY ATTACK detected. It looks like somebody is sending POST or Host: commands to Redis.")], [redis("Connection accepted")]),
     "Redis Script Left Its Sandbox": ([monitor("EVAL", "local io_l = package.loadlib('/usr/lib/liblua.so', 'luaopen_io')", "0")], [monitor("EVAL", "return redis.call('get', KEYS[1])", "1", "a")]),
     "Redis All Data Deleted": ([monitor("FLUSHALL")], [monitor("GET", "flushall")]),
+    # -- Kubernetes
+    "Kubernetes Login Removed From a Web Site": (
+        [ingress("patch", {NGINX + "auth-type": None, NGINX + "auth-secret": None}), G.as_audit(ingress("patch", {NGINX + "auth-url": None})), ingress("update", {NGINX + "auth-type": "none"}),
+         G.gke("patch", SITE + "web", [{"op": "remove", "path": "/metadata/annotations/nginx.ingress.kubernetes.io~1auth-url"}])],
+        [ingress("patch", {NGINX + "auth-type": None, **AUTH}), ingress("patch", {NGINX + "proxy-body-size": None}), ingress("update", AUTH), ingress("patch", AUTH)]),
+    "Kubernetes Address Limit Removed From a Web Site": ([ingress("patch", {NGINX + "whitelist-source-range": None}), ingress("patch", {NGINX + "whitelist-source-range": "0.0.0.0/0"})], [ingress("patch", {NGINX + "whitelist-source-range": "10.0.0.0/8"})]),
+    "Kubernetes Admin or Job Tool Published Without a Login": (
+        [ingress("create", name="airflow-web"), ingress("create", host="grafana.example.org"), G.as_audit(ingress("create", name="argocd"))],
+        [ingress("create", AUTH, name="airflow-web"), ingress("create", {"kubernetes.io/ingress.class": "gce-internal"}, name="grafana"), ingress("create", name="cargo-web"), ingress("create", {NGINX + "whitelist-source-range": "10.0.0.0/8"}, name="admin"), ingress("patch", name="grafana")]),
+    "Kubernetes Login Added to a Web Site That Was Open Before": ([ingress("patch", AUTH, day=11)], [ingress("patch", AUTH, day=20), ingress("create", AUTH), ingress("update", AUTH, day=11)]),
+    "Kubernetes Anonymous Request for Server Data Allowed": (
+        [{"kind": "Event", "apiVersion": "audit.k8s.io/v1", "auditID": "a", "verb": "get", "requestURI": "/metrics", "user": {"username": "system:anonymous"}, "sourceIPs": [OUTSIDE], "responseStatus": {"code": 200}, "requestReceivedTimestamp": "2026-12-20T10:00:00Z"}],
+        [{"kind": "Event", "apiVersion": "audit.k8s.io/v1", "auditID": "a", "verb": "get", "requestURI": u, "user": {"username": "system:anonymous"}, "sourceIPs": [OUTSIDE], "responseStatus": {"code": c}, "requestReceivedTimestamp": "2026-12-20T10:00:00Z"}
+         for u, c in (("/healthz", 200), ("/version", 200), ("/metrics", 403))]),
+    "Kubernetes Key File of a Cloud Account in a Workload": (
+        [G.gke("create", G.DEPLOY, G.template(G.pod(volumes=[{"name": "k", "secret": {"secretName": "gcp-sa-key"}}]))), G.gke("create", G.DEPLOY, G.template(G.pod({"env": [{"name": "GOOGLE_APPLICATION_CREDENTIALS", "value": "/k/key.json"}]})))],
+        [G.gke("create", G.DEPLOY, G.template(G.pod(volumes=[{"name": "k", "secret": {"secretName": "web-tls"}}])))]),
+    "Kubernetes Scheduled Job With a Public Image Without a Fixed Version": (
+        [G.gke("create", "batch/v1/namespaces/shop/cronjobs/c", G.template(G.pod({"image": i}), True)) for i in ("bitnami/kubectl:latest", "alpine", "quay.io/x/y")],
+        [G.gke("create", "batch/v1/namespaces/shop/cronjobs/c", G.template(G.pod({"image": i}), True)) for i in ("alpine:3.20", "europe-docker.pkg.dev/p/r/app", "alpine@sha256:ab")]),
+    "Kubernetes Role That Can Change Running Workloads": ([G.gke("create", "rbac.authorization.k8s.io/v1/namespaces/shop/roles/r", G.role(["get", "patch"], ["deployments"], ["apps"]))], [G.gke("create", "rbac.authorization.k8s.io/v1/namespaces/shop/roles/r", G.role(["get", "list"], ["deployments"], ["apps"]))]),
+    "Kubernetes Image From a Public IP Address or a Throw-Away Registry": (
+        [event("Pulling", 'Pulling image "203.0.113.5:5000/x:1"'), *kubectl(event("Pulled", 'Successfully pulled image "ttl.sh/abc:1h" in 2s'))], [event("Pulling", f'Pulling image "{i}"') for i in ("10.0.0.5:5000/x:1", "nginx:1.27", "europe-docker.pkg.dev/p/r/a:1")]),
+    "Kubernetes Debug Pod for a Node Started": ([event("Started", "Started container debugger", name="node-debugger-gke-main-x2x4z")], [event("Started", "Started container web")]),
+    "Kubernetes Pod Refused by a Security Rule": ([event("FailedCreate", 'Error creating: pods "x" is forbidden: violates PodSecurity "restricted:latest": privileged', "ReplicaSet")], [event("FailedCreate", 'Error creating: pods "x" is forbidden: exceeded quota', "ReplicaSet")]),
+    "Kubernetes Pod Waits for a Secret That Is Not There": ([event("FailedMount", 'MountVolume.SetUp failed for volume "k" : secret "gcp-key" not found')], [event("FailedMount", "Unable to attach or mount volumes: timed out")]),
+    "Kubernetes Image Could Not Be Loaded": ([event("Failed", 'Failed to pull image "x:1": rpc error'), event("BackOff", 'Back-off pulling image "x:1"')], [event("BackOff", "Back-off restarting failed container web")]),
+    "Kubernetes Node Lost or Short of Resources": ([event("Evicted", "The node was low on resource: memory"), event("NodeNotReady", "Node n1 status is now: NodeNotReady", "Node", "n1")], [event("NodeReady", "Node n1 status is now: NodeReady", "Node", "n1")]),
+    "Kubernetes Many Failed Health Checks": (many(100, lambda i: event("Unhealthy", "Readiness probe failed", name=f"web-{i}")), many(60, lambda i: event("Unhealthy", "Readiness probe failed"))),
+    # -- Google Cloud
+    "GCP Many Stored Files Read by Hand": (many(300, lambda i: G.gcp("storage.objects.get", "storage.googleapis.com", f"projects/_/buckets/b/objects/{i}", at=i)),
+                                           many(400, lambda i: G.gcp("storage.objects.get", "storage.googleapis.com", f"projects/_/buckets/b/objects/{i}", at=i, who=SA)) + many(400, lambda i: G.gcp("storage.objects.get", "storage.googleapis.com", "projects/_/buckets/b/objects/a", at=i))),
+    "GCP Cloud SQL Database Copied or Restored by Hand": ([csql("instances.clone", {}), csql("instances.restoreBackup", {}, who=SA, key=True)], [csql("instances.clone", {}, who=SA), csql("instances.get")]),
+    "GCP Cloud SQL Data Imported by Hand": ([csql("instances.import", {})], [csql("instances.import", {}, who=SA)]),
+    "GCP Cloud SQL Account Created or Changed by Hand": ([csql("users.create", {})], [csql("users.list")]),
+    "GCP Cloud SQL Audit or Statement Log Turned Off": ([csql("instances.update", FLAGS("none"))], [csql("instances.update", FLAGS("ddl"))]),
+    "GCP Cloud SQL Backups or Delete Protection Turned Off": ([csql("instances.update", {"body": {"settings": {"deletionProtectionEnabled": False}}})], [csql("instances.update", {"body": {"settings": {"deletionProtectionEnabled": True, "backupConfiguration": {"enabled": True}}}})]),
+    "GCP Many Secrets Deleted by Hand": (many(5, lambda i: G.gcp("google.cloud.secretmanager.v1.SecretManagerService.DeleteSecret", "secretmanager.googleapis.com", f"projects/1/secrets/s{i}", at=i)),
+                                         many(9, lambda i: G.gcp("google.cloud.secretmanager.v1.SecretManagerService.DestroySecretVersion", "secretmanager.googleapis.com", f"projects/1/secrets/s{i}", at=i, who=SA))),
+    "GCP BigQuery Data Exported by Hand": ([job("EXPORT")], [job("QUERY"), job("EXPORT", who=SA)]),
+    "GCP Many BigQuery Tables Read by Hand": (many(50, lambda i: table(f"t{i}", i)), many(90, lambda i: table(f"events_202601{i:02d}", i)) + many(90, lambda i: table("t", i)) + many(90, lambda i: table(f"t{i}", i, who=SA))),
+    "GCP Kubernetes Cluster Log Turned Off": ([CLUSTER(desiredLoggingService="none")], [CLUSTER(desiredLoggingService="logging.googleapis.com/kubernetes")]),
+    "GCP Kubernetes Cluster Opened to Every Address": ([CLUSTER(desiredMasterAuthorizedNetworksConfig={"enabled": True, "cidrBlocks": [{"cidrBlock": "0.0.0.0/0"}]}), CLUSTER(desiredMasterAuthorizedNetworksConfig={"enabled": False})],
+                                                       [CLUSTER(desiredMasterAuthorizedNetworksConfig={"enabled": True, "cidrBlocks": [{"cidrBlock": "198.51.100.0/24"}]})]),
+    "GCP Request Refused by a Service Perimeter": ([perimeter("storage.objects.get")], [G.gcp("storage.objects.get", "storage.googleapis.com", code=7)]),
+    "GCP Many Different Requests Refused by a Service Perimeter": (many(5, lambda i: perimeter(f"storage.x{i}.get", i)), many(50, lambda i: perimeter("storage.objects.get", i))),
+    "GCP Commands Sent to Machines With OS Config": ([G.gcp("google.cloud.osconfig.v1.OsConfigService.ExecutePatchJob", "osconfig.googleapis.com", req={"x": 1})], [G.gcp("google.cloud.osconfig.v1.OsConfigService.ListPatchJobs", "osconfig.googleapis.com")]),
+    "GCP Machine Given Another Service Account by Hand": ([G.compute("instances.setServiceAccount")], [G.compute("instances.setServiceAccount", who=SA), G.compute("instances.setLabels")]),
+    "GCP Deployment Manager Used by Hand": ([G.gcp("v2.deploymentmanager.deployments.insert", "deploymentmanager.googleapis.com")], [G.gcp("v2.deploymentmanager.deployments.list", "deploymentmanager.googleapis.com")]),
+    "GCP Tag Attached to a Resource by Hand": ([G.gcp("google.cloud.resourcemanager.v3.TagBindings.CreateTagBinding", G.CM)], [G.gcp("google.cloud.resourcemanager.v3.TagBindings.ListTagBindings", G.CM)]),
+    # -- workflow servers
+    "Airflow Example Job That Runs Commands Started Through the Open API": ([web("/api/experimental/dags/example_trigger_target_dag/dag_runs")], [web("/api/experimental/dags/example_trigger_target_dag/dag_runs", status="403"), web("/api/v1/dags/x/dagRuns")]),
+    "Airflow Job Started From the Internet Through the Old Open API": ([web("/api/experimental/dags/load/dag_runs")], [web("/api/experimental/dags/load/dag_runs", INSIDE), web("/api/experimental/dags/load/dag_runs", method="GET")]),
+    "Celery Task Started or Worker Stopped From the Internet": ([web("/api/task/async-apply/tasks.run"), web("/flower/api/worker/shutdown/celery@w1")], [web("/api/task/async-apply/tasks.run", INSIDE), web("/api/tasks/apply"), web("/api/task/apply/x", status="401")]),
+    "Workflow Server Told to Run a Job From the Internet": ([web("/api/deployments/0f8fad5b-d9cb-469f-a165-70867728950e/create_flow_run"), web("/api/v1/workflows/argo/submit")], [web("/api/deployments/filter"), web("/api/v1/workflows/argo", method="GET")]),
 }
 
 
@@ -284,6 +390,71 @@ class SignIns(Rules):
                 pg("disconnection: session time: 0:00:01.2 user=app database=shop host=10.4.0.7", at=17), *many(25, lambda i: error('relation "alembic_version" does not exist', at=20 + i)), my("SELECT /*!40001 SQL_NO_CACHE */ * FROM `orders`"), my("SET NAMES utf8mb4")]
         got = [(r["n"]["rule"], r["n"]["severity"]) for r in self.rows(*rows) if r["n"].get("severity") in ("medium", "high", "critical")]
         self.assertEqual(got, [])
+
+
+class Sessions(Rules):
+    """kubectl exec: a script opens thousands. One finding for each person and workload, with a count."""
+    test_every_rule_has_its_two_examples_and_loads = test_each_rule_fires_on_its_act_only = None
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        folder = os.path.join(S.SIGMAHQ, "rules", "application", "kubernetes")
+        if not os.path.isdir(folder):
+            super().tearDownClass()
+            raise unittest.SkipTest("SigmaHQ's rules are not here")
+        S._CACHE["key"], S.RULE_DIRS = None, (S.GCP_BUNDLED, S.CLOUD_BUNDLED, folder)
+        cls.loaded = dict(cls.old[0](dirs=S.RULE_DIRS))
+
+    def shell(self, n, who="bob@example.org", pod="web-7d9c5b8f6d-x2x4z", ip=OUTSIDE, day=1, sub="exec"):
+        """A session's two rows: its start and its end"""
+        out = []
+        for part in ("first", "last"):
+            r = G.gke("create", f"core/v1/namespaces/shop/pods/{pod}/{sub}", who=who)
+            r["protoPayload"]["requestMetadata"]["callerIp"] = ip
+            r.update(timestamp=f"2026-12-{day:02d}T{n // 60 % 24:02d}:{n % 60:02d}:{'00' if part == 'first' else '40'}Z", operation={"id": f"{who}-{day}-{n}", part: True})
+            out.append(r)
+        return out
+
+    def findings(self, rows):
+        from services.fusion.mappers.external import map_external
+        ents, _ = map_external({"External.cloud": self.rows(*rows)}, run_id="r", data_type="cloud", label="x")
+        return sorted((e.attrs["title"].split(": ", 1)[1], e.attrs["occurrences"], e.severity, e.attrs.get("message")) for e in ents if e.type == "event")
+
+    def test_one_finding_for_each_person_and_workload(self):
+        rows = [r for d in (1, 5, 9) for n in range(100) for r in self.shell(n, day=d, pod=f"web-7d9c5b8f6d-x2x4{'zbc'[n % 3]}")] + self.shell(1, "eve@example.org") + self.shell(2, pod="db-0")
+        got = self.findings(rows)
+        self.assertEqual([(t.split(" (", 1)[1], n, s) for t, n, s, _ in got], [("bob@example.org in shop/db)", 1, "medium"), ("bob@example.org in shop/web)", 300, "medium"), ("eve@example.org in shop/web)", 1, "medium")])
+        self.assertEqual(got[1][3], f"300 session(s) of bob@example.org in shop/web. Addresses: {OUTSIDE} x300")
+
+    def test_a_new_address_is_a_finding_of_its_own(self):
+        rows = [r for d in (1, 5, 9) for n in range(10) for r in self.shell(n, day=d)]
+        got = self.findings(rows + self.shell(700, day=9, ip="198.51.100.77"))
+        self.assertEqual([(t.split(" (", 1)[1], n) for t, n, _, _ in got], [("bob@example.org in shop/web)", 30), ("bob@example.org in shop/web, new address 198.51.100.77)", 1)])
+        self.assertEqual(len(self.findings(rows[:20] + self.shell(700, day=1, ip="198.51.100.77"))), 1, "a person who is not known yet")
+        self.assertEqual(len(self.findings([r for d in range(1, 10) for n in range(9) for r in self.shell(n, day=d, ip=f"198.51.100.{d}")])), 1, "a person whose address changes each day")
+
+    def test_the_same_in_the_clusters_own_log(self):
+        rows = [G.as_audit(r) for n in range(5) for r in self.shell(n)]
+        for i, r in enumerate(rows):
+            r["auditID"] = f"a{i // 2}"
+        self.assertEqual([x[1] for x in self.findings(rows)], [5])
+
+    def test_a_new_person_is_not_lost_in_a_count(self):
+        rows = [G.gke("create", f"core/v1/namespaces/shop/pods/p{i}", G.pod(G.PRIV), at=i, who="eve@example.org" if i == 9 else "bob@example.org") for i in range(10)]
+        got = [m for t, _, _, m in self.findings(rows) if t == "Kubernetes Privileged Pod Deployed"]
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0].endswith("Accounts: bob@example.org x9, eve@example.org x1"), got)
+
+    def test_the_platforms_and_the_internets_noise_is_context(self):
+        kube = "system:serviceaccount:kube-system:cronjob-controller"
+        rows = [G.gke("create", "batch/v1/namespaces/kube-system/jobs/j-29", G.template(G.pod(G.PRIV)), who=kube), G.gke("create", "core/v1/namespaces/kube-system/pods/j-29-x2x4z", G.pod(G.PRIV), who="system:serviceaccount:kube-system:job-controller"),
+                G.iam("editor", "serviceAccount:1234@cloudservices.gserviceaccount.com"), G.iam("container.serviceAgent", "serviceAccount:service-1234@container-engine-robot.iam.gserviceaccount.com"),
+                *many(60, lambda i: G.gke("list", f"core/v1/namespaces/n{i}/{'pods' if i % 2 else 'secrets'}", who="system:anonymous", code=7, allow=False, at=i)),
+                *many(12, lambda i: G.gke("get", f"apps/v1/namespaces/n/k{i}/x", who="system:anonymous", code=7, allow=False, at=i)),
+                event("Pulling", 'Pulling image "nginx:1.27"'), event("BackOff", "Back-off restarting failed container web"), event("Killing", "Stopping container web"), event("Scheduled", "Successfully assigned shop/web to n1")]
+        self.assertEqual([x[:3] for x in self.findings(rows)], [])
+        self.assertTrue(any("low" == r["n"].get("severity") for r in self.rows(*rows)), "lowered, not hidden")
 
 
 class Fast(Rules):

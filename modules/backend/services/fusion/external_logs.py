@@ -2373,7 +2373,7 @@ def sigma_pass(out, log=None, events=None) -> dict:
     saw it, for correlation_pass: to prepare them twice took a third of the time.
     ponytail: one Python pass, ~700 rows/s with 3,300 rules; an index or a
     compiled engine (RSigma) if attachments ever get far past 100 MB."""
-    from . import db_log, sigma_eval
+    from . import db_log, gcp_audit, sigma_eval
     import time
     log = log or (lambda m, l="info": None)
     loaded = sigma_eval.load()
@@ -2397,6 +2397,8 @@ def sigma_pass(out, log=None, events=None) -> dict:
                 _cloud_who(r["n"], ev)
             if "intact.db" in ev:
                 db_log.joins(r["n"], ev)
+            if ev.get("objectRef.subresource"):
+                gcp_audit.session(r["n"], ev)
             ev = sigma_eval.Event(ev)
             if events is not None:
                 events[id(r)] = ev

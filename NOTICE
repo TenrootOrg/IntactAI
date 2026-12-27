@@ -71,7 +71,8 @@ modules/backend/config/sigma-gcp and modules/backend/config/sigma-cloud)
   License: MIT
   Source:  https://github.com/Azure/Azure-Sentinel
 
-Panther panther-analysis (detections adapted to Sigma in modules/backend/config/sigma-gcp)
+Panther panther-analysis (detections adapted to Sigma in modules/backend/config/sigma-gcp
+and modules/backend/config/sigma-cloud)
   Copyright 2023 Panther Labs, Inc.
   License: Apache-2.0
   Source:  https://github.com/panther-labs/panther-analysis

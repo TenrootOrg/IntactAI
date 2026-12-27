@@ -1,0 +1,141 @@
+# Workflow servers (Airflow, Celery's Flower, Prefect, Argo Workflows) in the log of a web server or a load balancer:
+# a request of theirs that runs code, answered to an address of the internet (2026-12-27).
+# Author Intact.AI: no published rule that we may ship was found. `references`: the weakness.
+---
+title: Airflow Example Job That Runs Commands Started Through the Open API
+id: ee801eff-f913-5a6d-bab4-c2500045ce86
+status: experimental
+description: The old API without a sign-in started an example job that runs a command of the caller.
+references:
+- https://github.com/advisories/GHSA-hhx9-p69v-cx2j
+- https://github.com/advisories/GHSA-rvmq-4x66-q7j3
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-method: POST
+    sc-status|startswith: '2'
+    cs-uri-stem|re: /api/experimental/dags/example_\w+/dag_runs/?$
+  condition: selection
+falsepositives:
+- None is known
+level: high
+---
+title: Airflow Job Started From the Internet Through the Old Open API
+id: d98d4bda-cc4a-55f9-a2de-6a68e3e067ea
+status: experimental
+description: This API has no sign-in in its first setting. A caller from the internet started a job.
+references:
+- https://github.com/advisories/GHSA-hhx9-p69v-cx2j
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-method: POST
+    sc-status|startswith: '2'
+    c-ip|re: '[\d:]'
+    cs-uri-stem|re: /api/experimental/dags/(?!example_)[^/]+/dag_runs/?$
+  inside:
+    c-ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+    - fc00::/7
+    - fe80::/10
+    - ::1/128
+  condition: selection and not inside
+falsepositives:
+- 'A partner that starts a job this way: confirm the address'
+level: medium
+---
+title: Celery Task Started or Worker Stopped From the Internet
+id: f2b660ea-7afb-52b1-9289-3546cb0f11df
+status: experimental
+description: Flower's API ran a task for a caller from the internet. Without a sign-in, everybody can run each task.
+references:
+- https://github.com/advisories/GHSA-q4qm-xhf9-4p8f
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-method: POST
+    sc-status|startswith: '2'
+    c-ip|re: '[\d:]'
+    cs-uri-stem|re: /api/(task/(async-apply|apply|send-task)/[^/]+|worker/shutdown/[^/]+)/?$
+  inside:
+    c-ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+    - fc00::/7
+    - fe80::/10
+    - ::1/128
+  condition: selection and not inside
+falsepositives:
+- An administrator who works from outside
+level: medium
+---
+title: Workflow Server Told to Run a Job From the Internet
+id: e96f91d9-15d3-517e-8b04-967344211f84
+status: experimental
+description: A caller from the internet started a job of Prefect or Argo Workflows. Confirm that the server asks for a sign-in.
+references:
+- https://docs.prefect.io/v3/advanced/security-settings
+- https://argo-workflows.readthedocs.io/en/latest/argo-server-auth-mode/
+author: Intact.AI
+date: '2026-12-27'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-method: POST
+    sc-status|startswith: '2'
+    c-ip|re: '[\d:]'
+    cs-uri-stem|re: /api/deployments/([0-9a-f-]{36}/create_flow_run)?$|/api/v1/workflows/[^/]+/submit$
+  inside:
+    c-ip|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.0/8
+    - 100.64.0.0/10
+    - 169.254.0.0/16
+    - fc00::/7
+    - fe80::/10
+    - ::1/128
+  condition: selection and not inside
+falsepositives:
+- The people who use the server
+level: low
