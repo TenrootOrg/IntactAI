@@ -261,7 +261,10 @@ fn numbered<'k>(k: &'k str, list: &str) -> Option<(&'k str, &'k str)> {
 
 /// `_outcome`: true / false / started. An Azure operation is logged when it starts and again when it ends.
 fn outcome(r: &Fields, names: &[&str]) -> &'static str {
-    let s = r.get(names).map(|v| lower(strip(&v.to_text()))).unwrap_or_default();
+    outcome_of(r.get(names))
+}
+pub(super) fn outcome_of(v: Option<&Val>) -> &'static str {
+    let s = v.map(|v| lower(strip(&v.to_text()))).unwrap_or_default();
     if matches!(s.as_str(), "" | "none" | "null") {
         return "true";
     }
@@ -322,7 +325,7 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
     let truthy = |v: Option<&Val>| v.filter(|v| v.truthy()).cloned();
     let mut op = truthy(r.get(&["activitydisplayname"]));
     let mut m365 = false;
-    if op.is_none() && r.has(&["operation"]) && (r.has(&["workload"]) || elastic365 || r.has(&["userid"]) && r.has(&["recordtype", "organizationid"])) {
+    if op.is_none() && r.has(&["operation"]) && (r.has(&["workload", "officeworkload"]) || elastic365 || r.has(&["userid"]) && r.has(&["recordtype", "organizationid"])) {
         (op, m365) = (truthy(r.get(&["operation"])), true);
     }
     if op.is_none() && elastic365 {
@@ -355,12 +358,25 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
     if lower(op) == "sign-in activity" || r.has(&["resourcedisplayname"]) && !r.has(&["targetresources", "initiatedby"]) {
         return app_sign_in(&r);
     }
-    if m365 && !matches!(lower(&r.text(&["workload", "event.provider"])).as_str(), "azureactivedirectory" | "") {
-        return office(&r, op);
+    // Sentinel's OfficeActivity: the rules ask for the log's own names, Workload and ObjectId.
+    let mut named = Row::new();
+    if m365 && r.has(&["officeworkload"]) {
+        for (k, own, theirs) in [("Workload", "workload", "officeworkload"), ("ObjectId", "objectid", "officeobjectid")] {
+            if !r.has(&[own]) {
+                named.set(k, r.text(&[theirs]).into());
+            }
+        }
+    }
+    let with_named = |mut out: Row| {
+        named.0.iter().for_each(|(k, v)| out.set(k.clone(), v.clone()));
+        out
+    };
+    if m365 && !matches!(lower(&r.text(&["workload", "officeworkload", "event.provider"])).as_str(), "azureactivedirectory" | "") {
+        return with_named(office(&r, op));
     }
     if m365 || r.has(&["targetresources", "initiatedby", "loggedbyservice", "targetresources.0.id", "initiatedby.user.userprincipalname",
                        "initiatedby.app.displayname"]) {
-        return entra(&r, op, &said);
+        return with_named(entra(&r, op, &said));
     }
     Row::new()
 }

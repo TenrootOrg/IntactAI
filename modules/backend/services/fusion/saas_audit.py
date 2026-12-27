@@ -22,10 +22,9 @@ _UTC_MARK = re.compile(r"\s*\[UTC\]$", re.I)                # ... and its CSV ex
 # What a transport puts around the event. (Not "source" or "result": Ping has fields of these names.)
 _ENVELOPE = {"_source", "json", "data", "detail", "event", "body", "attributes", "payload"}
 # Elastic puts the product's own fields under its name and the kind of log: auth0.logs.data.type
-_ELASTIC = {"auth0", "jumpcloud", "ping_one", "ping_federate", "cisco_duo", "keycloak", "okta", "github", "slack", "gitlab", "salesforce", "snowflake",
-            "atlassian_jira", "atlassian_confluence", "atlassian_cloud", "cloudflare", "box_events", "dropbox", "zoom", "1password", "onepassword", "bitwarden", "lastpass", "onelogin"}
-_KIND = _ENVELOPE | {"logs", "audit", "auth", "admin", "activity", "events", "setup_audit_trail", "login", "item_usages", "signin_attempts", "audit_events",
-                     "detailed_shared_folder", "user", "operation"}
+_ELASTIC = {"auth0", "jumpcloud", "ping_one", "ping_federate", "cisco_duo", "keycloak", "okta", "github", "slack", "salesforce", "snowflake"}
+_KIND = _ENVELOPE | {"logs", "audit", "auth", "admin", "activity", "events", "setup_audit_trail", "login"}
+
 
 
 @functools.lru_cache(100_000)
@@ -90,25 +89,10 @@ _PRODUCTS = (
     ("salesforce", ("eventidentifier",), ("policyoutcome", "loginkey", "sessionkey", "evaluationtime")),
     ("snowflake", ("querytext",), ("querytype", "executionstatus", "rolename", "warehousename")),
     ("snowflake", ("eventtype", "clientip", "issuccess"), ("reportedclienttype", "firstauthenticationfactor", "username")),
-    ("gitlab", ("entityid", "entitytype"), ("authorid", "authorname")),
-    ("onelogin", ("eventtypeid",), ("accountid", "actoruserid", "ipaddr", "actorusername")),
-    ("atlassian", ("action", "actorid"), ("locationip", "containertype", "contexttype", "processedat")),
-    ("confluence", ("summary", "category"), ("affectedobjectname", "affectedobjectobjecttype", "authordisplayname", "superadmin")),
-    ("jira", ("summary", "category"), ("authorkey", "authoraccountid", "objectitemname", "objectitemtypename")),
-    ("cloudflare", ("actiontype", "resourcetype"), ("when", "actoremail", "actorip", "actoripaddress", "interface")),
-    ("box", ("eventtype",), ("createdbylogin", "createdbyid")),
-    ("dropbox", ("eventtypetag",), ("eventcategorytag", "actortag", "actoruseremail")),
-    ("zoom", ("operator", "operationdetail"), ("categorytype", "action")),
-    ("1password", ("actoruuid", "action", "objecttype"), ("objectuuid", "uuid")),
-    ("1password", ("itemuuid", "vaultuuid"), ("action", "useruuid", "useremail")),
-    ("1password", ("category", "type", "targetuseruuid"), ("sessionuuid", "clientappname")),
-    ("bitwarden", ("object", "type"), ("actinguserid", "memberid", "ipaddress")),
-    ("lastpass", ("action", "data", "username", "ipaddress"), ("time", "timestamp")),
-    ("keeper", ("auditevent",), ("remoteaddress", "username", "enterpriseid")),
     ("auth0", ("type",), ("logid", "clientid", "clientname", "connection", "connectionid", "strategy", "classification")),
 )
 # Where the two names are common ones: what the value must look like
-_LOOKS = {("keycloak", "type"): r"[A-Z][A-Z_]+", ("github", "action"): r"[a-z0-9_]+\.[a-z0-9_]+", ("bitwarden", "object"): "event", ("bitwarden", "type"): r"[12]\d{3}"}
+_LOOKS = {("keycloak", "type"): r"[A-Z][A-Z_]+", ("github", "action"): r"[a-z0-9_]+\.[a-z0-9_]+"}
 # product: {our name: the name that the installed rules read}
 _OLD_NAMES = {
     "duo": {"eventtype": "event_type", "reason": "reason", "result": "result", "action": "action"},
@@ -253,17 +237,8 @@ def _snowflake(f):
     return ("LOGIN", _first(f, "username"), _first(f, "reportedclienttype"), _first(f, "clientip"), ok, "ok" if ok == "true" else "fail", "secondauthenticationfactor" in f)
 
 
-def _gitlab(f):
-    for n in [n for n in f if n.startswith("details")]:     # the API's own envelope
-        f.setdefault(n[7:], f[n])
-    act = next((f"{w} {_first(f, w)}" for w in ("change", "add", "remove") if _first(f, w)), "")
-    return (_first(f, "custommessage", "eventname") or act or _first(f, "with", "eventtype"), _first(f, "authorname", "authoremail", "authorid"),
-            _first(f, "entitypath", "targetdetails"), _first(f, "ipaddress"), "false" if _first(f, "failedlogin") else "true",
-            "fail" if _first(f, "failedlogin") else "ok" if _first(f, "with") else "", False)
-
-
 def _good(v):
-    return "false" if re.match(r"(?i)(fail|error|deny|denied|forbid|unauth|false|no$|invalid|block|reject|login_error|incident)", v) else "true"
+    return "false" if re.match(r"(?i)(fail|error|deny|denied|forbid|unauth|false|no$|invalid|block|reject|incident)", v) else "true"
 
 
 # The other products say it in one field each: event, actor, object, address, result; a good sign-in, a bad one (the event and the result, "x|y")
@@ -276,19 +251,6 @@ _SAYS = {
     "salesforce": (("eventtype", "action", "eventname", "logintype"), ("username", "createdbyusername", "createdbyname", "createdby", "user", "useridderived", "userid"),
                    ("queriedentities", "entityname", "reportid", "delegateuser", "application"), ("sourceip", "clientip"), ("status", "loginstatus"),
                    r"[^|]*(application|login|sso|remote access|oauth|api)[^|]*\|(success|login_no_error)", r"[^|]*(application|login|sso|remote access|oauth|api)[^|]*\|.*(invalid|fail|lock|restricted|error).*"),
-    "onelogin": (("eventtypeid",), ("username", "actorusername", "userid"), ("appname", "rolename", "username"), ("ipaddr",), (), r"5\|.*", r"[69]\|.*"),
-    "atlassian": (("action",), ("actoremail", "actorname", "actorid"), ("contextattributesname", "contextid", "containerid"), ("locationip",), (), "", ""),
-    "jira": (("summary",), ("authorkey", "authoraccountid"), ("objectitemname",), ("remoteaddress",), (), "", ""),
-    "confluence": (("summary",), ("authordisplayname", "authorusername"), ("affectedobjectname",), ("remoteaddress",), (), "", ""),
-    "cloudflare": (("actiontype",), ("actoremail", "actorid"), ("resourceid", "resourcetype"), ("actorip", "actoripaddress"), ("actionresult",), r"login\|(true|success)?", r"login\|(false|failure)"),
-    "box": (("eventtype",), ("createdbylogin", "createdbyname", "createdbyid"), ("sourceitemname", "sourcename", "sourcelogin"), ("ipaddress",), (), r"(LOGIN|ADMIN_LOGIN)\|.*", r"FAILED_LOGIN\|.*"),
-    "dropbox": (("eventtypetag",), ("actoruseremail", "actoradminemail"), ("assetspathcontextual", "assetsdisplayname", "participantsuseremail"), ("origingeolocationipaddress",), (), r"login_success\|.*", r"login_fail\|.*"),
-    "zoom": (("action",), ("operator",), ("categorytype",), (), (), "", ""),
-    "1password": (("action", "category"), ("actordetailsemail", "useremail", "targetuseremail", "actoruuid"), ("objectuuid", "itemuuid"), ("sessionip", "clientipaddress", "clientip"), (),
-                  r"success\|.*", r"(credentials|mfa|modern_version|firewall)[a-z_]*failed[a-z_]*\|.*"),
-    "bitwarden": (("type",), ("actinguserid", "memberid"), ("itemid", "collectionid", "memberid", "groupid"), ("ipaddress",), (), r"1000\|.*", r"100[56]\|.*"),
-    "lastpass": (("action",), ("username",), ("data",), ("ipaddress",), (), r"log in\|.*", r"failed login attempt\|.*"),
-    "keeper": (("auditevent",), ("username",), ("sharedfolderuid", "recorduid", "tousername"), ("remoteaddress",), (), r"login\|.*", r"login_failure\|.*"),
 }
 
 
@@ -301,7 +263,7 @@ def _says(p, f):
             bool(re.search(r"(?i)mfa|push", both)) and _first(f, "debugcontextdebugdatafactor") != "PASSWORD_AS_FACTOR")
 
 
-_READ = {"keycloak": _keycloak, "pingone": _pingone, "pingfederate": _pingfederate, "duo": _duo, "jumpcloud": _jumpcloud, "auth0": _auth0, "snowflake": _snowflake, "gitlab": _gitlab}
+_READ = {"keycloak": _keycloak, "pingone": _pingone, "pingfederate": _pingfederate, "duo": _duo, "jumpcloud": _jumpcloud, "auth0": _auth0, "snowflake": _snowflake}
 
 
 def facts(row) -> dict:

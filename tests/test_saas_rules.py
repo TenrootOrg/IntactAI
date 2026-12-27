@@ -389,6 +389,22 @@ SIGN_INS = {
 }
 
 
+PING_LINE = f"2026-12-20 10:00:00,123| tid:ae14b5ce8| AUTHN_ATTEMPT| eve| {IP} | | sp:shop| SAML20| sso.example.org| IdP| failure| Form| x| 12"
+# Rows that give their fields other names: for the comparison of the two readers
+OTHER_FORMS = [
+    {"EventOriginalType": "user.session.start", "OriginalOutcomeResult": "FAILURE", "OriginalActorAlternateId": BOB, "SrcIpAddr": IP, "DebugData": {"factor": "x"}, "SecurityContextIsProxy": True},
+    {"okta": {"event_type": "user.session.start", "outcome": {"result": "SUCCESS"}, "actor": {"alternate_id": BOB}}, "event": {"type": ["start"]}, "client": {"ip": IP}},
+    {"auth0": {"logs": {"data": {"type": "Failed login", "type_id": "fp", "client_id": "c", "user_name": BOB}}}, "event": {"type": "info"}},
+    {"slack": {"audit": {"action": "user_login", "entity": {"entity_type": "user"}, "actor": {"user": {"email": BOB}, "type": "user"}}}},
+    {"deviceProduct": "PingFederate", "name": "AUTHN_ATTEMPT", "duser": "eve", "src": IP, "msg": "failure"},
+    {"ping_federate": {"audit": {"event": "SSO", "status": "success", "subject": "eve"}}},
+    {"event": "SSO", "trackingid": "t", "status": "failure", "subject": "eve", "ip": IP},
+    {"Action": "x", "Section": "y", "Delegate User": "", "User": BOB},
+    {"OfficeWorkload": "SharePoint", "Operation": "FileDownloaded", "UserId": BOB, "OfficeObjectId": "https://x/y", "RecordType": "SharePointFileOperation"},
+    {"OfficeWorkload": "AzureActiveDirectory", "Operation": "Update user.", "UserId": BOB, "OfficeObjectId": "eve@example.org"},
+]
+
+
 class Rules(unittest.TestCase):
     """With the Python reader. `Fast` runs the same with the library."""
     fast = False
@@ -507,7 +523,7 @@ class Fast(Rules):
 
     def test_the_facts_are_the_same(self):
         odd = [None, "", "x", 0, 7, True, [], {}, "[", '[{"a": 1}, {"b', ["a", 1], {"a": {"b": 1}}, '[{"type": "USER", "x": {"y": 1}}]', "fp"]
-        rows = [r for hits, quiet in RULES.values() for r in (*hits[:3], *quiet[:3])]
+        rows = [r for hits, quiet in RULES.values() for r in (*hits[:3], *quiet[:3])] + OTHER_FORMS + [row("eve", 1, ok, mfa) for row in SIGN_INS.values() for ok in (True, False) for mfa in (True, False)]
         for i, r in enumerate(rows):
             for shape in (r, {"data": r}):
                 keys = list(X._flat(shape))
@@ -517,6 +533,11 @@ class Fast(Rules):
                         flat.pop(keys[(i * 7 + j * 3) % len(keys)])
                         flat[keys[(i * 5 + j) % len(keys)]] = odd[(i + j) % len(odd)]
                     self.assertEqual(native.lib._saas_facts(flat), saas_audit.facts(flat), flat)
+                    self.assertEqual(native.lib._sigma_event(flat), X.sigma_event(flat), flat)
+
+    def test_a_line_of_text_is_the_same(self):
+        for line in (PING_LINE, PING_LINE.replace("failure", "inprogress"), PING_LINE.replace("AUTHN_ATTEMPT", ""), "a|b" * 12, "%ASA-5-111008: User 'bob' executed the 'x' command."):
+            self.assertEqual(native.lib._sigma_event({"text": line}), X.sigma_event({"text": line}), line)
 
 
 class Reading(unittest.TestCase):

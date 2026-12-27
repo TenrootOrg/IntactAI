@@ -295,7 +295,10 @@ lazy_re!(ZONE_NAME, r"(?<!\s)\s*\b(GMT|UTC|Z)\s*$");
 lazy_re!(ISO_TS, r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})?$");
 lazy_re!(FRACTION, r"(\d{1,2}:\d{2}:\d{2})\.\d+");
 lazy_re!(SPACES, r"\s+");
-lazy_re!(OFFSET, r"(.*\d{2}:\d{2}:\d{2})\s*([+-]\d{2}):?(\d{2})$");
+lazy_re!(OFFSET, r"(.*\d{2}:\d{2}:\d{2}(?: [AP]M)?)\s*([+-]\d{2}):?(\d{2})$");
+lazy_re!(FOURTEEN, r"20\d{12}(\.\d+)?");
+// "12/20/2026, 10:00:00 AM PST": the zones of the United States
+lazy_re!(US_ZONE, r"(.* [AP]M) ([ECMP])([SD])T$");
 
 /// `_ts`: any time an export writes -> "YYYY-MM-DDTHH:MM:SS" in UTC
 pub fn ts(v: &Val) -> Option<String> {
@@ -347,7 +350,11 @@ pub fn ts_text(v: &str) -> Option<String> {
     }
     if EPOCH.is_full(s) {
         let n = parse_float(s)?;
-        let n = [1.0, 1e3, 1e6, 1e9].iter().map(|d| n / d).find(|n| (3e8..4.2e9).contains(n))?;
+        let Some(n) = [1.0, 1e3, 1e6, 1e9].iter().map(|d| n / d).find(|n| (3e8..4.2e9).contains(n)) else {
+            // Salesforce event log file: 20261220100000.123
+            static F: LazyLock<Fmt> = LazyLock::new(|| fmt("%Y%m%d%H%M%S"));
+            return FOURTEEN.is_full(s).then(|| F.read(head(s, 14))).flatten().map(iso);
+        };
         return of_seconds(n).map(iso);
     }
     if let Some(c) = ISO_TS.begin(s) {
@@ -365,6 +372,11 @@ pub fn ts_text(v: &str) -> Option<String> {
     let t = ZONE_NAME.sub(&t, |_| String::new());
     let t = FRACTION.sub(strip(&t), |c| c.get(1).unwrap().to_string());
     let t = SPACES.sub(&t, |_| " ".into());
+    let zoned = US_ZONE.begin(&t).and_then(|c| {
+        let hours = "ECMP".find(c.get(2)?)? + if c.get(3)? == "S" { 5 } else { 4 };
+        Some(format!("{} -0{hours}00", c.get(1)?))
+    });
+    let t = zoned.unwrap_or(t);
     if let Some(c) = OFFSET.begin(&t) {
         let (h, m) = (parse_int(c.get(2)?)?, parse_int(&format!("{}{}", &c.get(2)?[..1], c.get(3)?))?);
         let off = h * 60 + m;

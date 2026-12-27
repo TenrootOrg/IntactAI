@@ -1,7 +1,7 @@
 //! A row as the rules see it: `sigma_event`, `rule_fields`, `_asa_fields`; who did it: `_aws_who`,
 //! `_event_who`, `_cloud_who`; and what a log is: `guess_type`, `recognized`.
 use super::text::is_mail;
-use super::{cloud_audit, cloudtrail, or_empty, Raised};
+use super::{cloud_audit, cloudtrail, or_empty, saas_audit, Raised};
 use crate::pyre::I;
 use crate::value::{head, is_space, lower, strip, Item, Row, Str, Val};
 use crate::{json, lazy_re, ts};
@@ -139,7 +139,12 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
     if let Some(t) = text {
         let Val::Str(s) = &t else { return Err(Raised) };
         let mut row = Row(vec![("_text".into(), t.clone()), ("text".into(), t.clone())]);
-        asa_fields(s, &mut row);
+        let ping = saas_audit::ping_line(s);
+        let got = if ping.is_empty() { ping } else { saas_audit::facts(&ping) };
+        if got.is_empty() {
+            asa_fields(s, &mut row);
+        }
+        got.0.into_iter().for_each(|(k, v)| row.set(k, v));
         return Ok(Event::Whole(row));
     }
     let mut more = rule_fields(raw)?;
@@ -172,11 +177,13 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
         cloudtrail::enrich(&mut row);                      // CloudTrail: the request's facts
         return Ok(Event::Whole(row));
     }
-    // Azure / Entra / Microsoft 365: intact.* fields
+    // Azure / Entra / Microsoft 365, then SaaS: intact.* fields
     let facts = if more.iter().any(|(k, _)| raw.has(k)) {
-        cloud_audit::facts(&with(raw, more.clone()))
+        let row = with(raw, more.clone());
+        Some(cloud_audit::facts(&row)).filter(|f| !f.is_empty()).unwrap_or_else(|| saas_audit::facts(&row))
     } else {
-        cloud_audit::facts_of(|| raw.iter().chain(more.iter()))
+        let cells = || raw.iter().chain(more.iter());
+        Some(cloud_audit::facts_of(cells)).filter(|f| !f.is_empty()).unwrap_or_else(|| saas_audit::facts_of(cells))
     };
     for (k, v) in facts.0 {
         more.set(k, v);
@@ -300,6 +307,9 @@ fn inner_fields(raw: &Row, depth: usize) -> Result<Row, Raised> {
 
 /// `_cloud_who`: who did it and to which account, for a cloud audit row whose columns do not say
 pub fn cloud_who(n: &mut Row, ev: &Row) {
+    if ev.has("intact.saas") && !matches!(ev.text("intact.cloud").as_str(), "entra" | "azure") {
+        return saas_audit::who(n, ev);
+    }
     if let Some(who) = ev.get("intact.actor").filter(|v| v.truthy()) {
         if !n.get("user").is_some_and(Val::truthy) {
             n.set("user", who.clone());
@@ -437,7 +447,8 @@ pub fn recognized(rows: &[Item]) -> Result<bool, Raised> {
     let top = &rows[..rows.len().min(50)];
     let mut n = 0;
     for r in top {
-        n += usize::from(sigma_event(&r.raw)?.has("intact.cloud"));
+        let ev = sigma_event(&r.raw)?;
+        n += usize::from(ev.has("intact.cloud") || ev.has("intact.saas"));
     }
     Ok(half(n, top.len()))
 }
