@@ -153,6 +153,8 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
     if rows.iter().take(300).any(|r| r.has("EventLog")) {
         parse::event_table(&mut rows);
     }
+    parse::windows::fields(&mut rows);
+    crate::sigma::edr::name_rows(&mut rows);
     rows.par_iter_mut().with_min_len(256).for_each(columns::network_audit::web_row);
     let mut mapping = if rows.is_empty() { Mapping::default() } else { columns::detect_columns(&rows, 300)? };
     if !rows.is_empty() {

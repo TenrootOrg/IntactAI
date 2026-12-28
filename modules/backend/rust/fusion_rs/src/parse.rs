@@ -17,6 +17,7 @@ mod module;
 mod table;
 mod text;
 mod window;
+pub(crate) mod windows;
 mod xml;
 
 pub use lines::{set_layouts, Layout};
@@ -525,7 +526,7 @@ pub fn read(text: &str, names: &mut Names) -> Read {
     if let Some((rows, left)) = by_format(&lines, &sample, 0.8, json_obj) {
         return ("jsonl".into(), rows, left);
     }
-    let formats: [(&str, Reader, f64); 4] = [("syslog-json", lines::json_in_line, 0.8), ("cef", lines::cef_row, 0.6),
+    let formats: [(&str, Reader, f64); 5] = [("syslog-json", lines::json_in_line, 0.8), ("cef", lines::cef_row, 0.6), ("snare", windows::snare_row, 0.6),
                                              ("access-log", lines::clf_row, 0.6), ("colon-kv", lines::colon_row, 0.6)];
     for (fmt, f, need) in formats {
         if let Some((rows, left)) = by_format(&lines, &sample, need, f) {
@@ -542,7 +543,7 @@ pub fn read(text: &str, names: &mut Names) -> Read {
     };
     // Delimited before key=value: a CSV of URLs is full of "=".
     let mut tried = false;
-    if share(|r| matches!(r, Ok(None))) >= 0.5 || first.iter().any(|l| l.starts_with('#')) {
+    if share(|r| matches!(r, Ok(None))) >= 0.5 || first.iter().any(|l| l.starts_with('#')) || table::names_columns(sample[0]) {
         if let Some(got) = table::delimited(&lines) {
             return got;
         }

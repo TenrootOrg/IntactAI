@@ -19,6 +19,7 @@ the row's first non-empty column among `names`, under the product's own names.
 """
 import json
 import re
+import threading
 
 _HIVES = (("HKEY_LOCAL_MACHINE", "HKLM"), ("\\REGISTRY\\MACHINE", "HKLM"), ("HKEY_USERS", "HKU"),
           ("\\REGISTRY\\USER", "HKU"), ("HKEY_CURRENT_USER", "HKCU"), ("HKEY_CLASSES_ROOT", "HKCR"))
@@ -141,12 +142,12 @@ def _extra(own, key):
 
 _OS_COLUMNS = ("host.os.type", "host.os.family", "host.os.platform", "device_os", "os.platform", "OSPlatform",
                "endpoint.os", "EndpointOS", "agent.os", "event_platform", "#event_platform", "agent_os_type", "osName", "platform", "os")
-_OWN = {"f": None}                     # the row's own() while view() runs -- one row at a time per call
+_OWN = threading.local()               # .f: the row's own() while view() runs; two files are read at the same time
 
 
 def _row_os():
     """The OS a row says it is from, when no path tells: None if it does not say."""
-    own = _OWN["f"]
+    own = getattr(_OWN, "f", None)
     v = str(own(*_OS_COLUMNS) or "").lower() if own else ""
     if "mac" in v or "darwin" in v or "os x" in v or "osx" in v or v == "2":        # 1, 2, 4: Cortex XDR
         return "macos"
@@ -592,8 +593,10 @@ def named(rows) -> list:
     theirs ("binary", "pn", "udid") say nothing without the product."""
     if not any("fv" in r or any(k.startswith(("process_exec.", "process_connect.")) for k in r) for r in rows[:50]):
         return rows
+    from .sigma_eval import Event
     for r in rows:
-        v = _tetragon(r.get) if "node_name" in r else _flow(r.get)
+        own = _OWN.f = Event(r).own
+        v = _tetragon(own) if "node_name" in r else _flow(own)
         if v:
             for ours, theirs in (("ProcessName", "Image"), ("CommandLine", "CommandLine"), ("UserName", "User")):
                 if v.get(theirs):
@@ -647,7 +650,7 @@ _NUMBER = {"process_creation": 1, "network_connection": 3, "driver_load": 6, "im
 
 
 def view(own):
-    _OWN["f"] = own
+    _OWN.f = own
     for fn in _PRODUCTS:
         try:
             v = fn(own)

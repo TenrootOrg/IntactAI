@@ -292,6 +292,7 @@ static FORMATS: LazyLock<Vec<Fmt>> = LazyLock::new(|| {
 lazy_re!(AUDIT, r"audit\((\d{9,11}(?:\.\d+)?):");
 lazy_re!(AUSEARCH, r"audit\((\d\d/\d\d/\d{4} \d\d:\d\d:\d\d)");
 lazy_re!(EPOCH, r"\d{9,20}(\.\d+)?");
+lazy_re!(PS_DATE, r"/Date\((\d{9,14})");
 lazy_re!(ZONE_NAME, r"(?<!\s)\s*\b(GMT|UTC|Z)\s*$");
 lazy_re!(ISO_TS, r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(\.\d+)?\s*(Z|UTC|GMT|[+-]\d{2}:?\d{2})?$");
 lazy_re!(FRACTION, r"(\d{1,2}:\d{2}:\d{2})\.\d+");
@@ -351,6 +352,11 @@ pub fn ts_text(v: &str) -> Option<String> {
             s = c.get(1).unwrap();
         }
         if let Some(c) = AUSEARCH.search(s) {
+            s = c.get(1).unwrap();
+        }
+    }
+    if s.starts_with("/Date(") {                       // ConvertTo-Json of PowerShell 5: /Date(1588373756000)/
+        if let Some(c) = PS_DATE.begin(s) {
             s = c.get(1).unwrap();
         }
     }

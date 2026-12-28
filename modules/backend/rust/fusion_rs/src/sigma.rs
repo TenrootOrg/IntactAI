@@ -9,7 +9,7 @@ pub mod pattern;
 pub mod profiles;
 #[cfg(feature = "module")]
 mod py;
-mod tables;
+pub(crate) mod tables;
 pub mod text;
 pub mod yaml;
 

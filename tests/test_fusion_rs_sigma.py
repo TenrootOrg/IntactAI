@@ -249,22 +249,17 @@ def odd_rule():
     return doc
 
 
-def python_only(row) -> bool:
-    """An export that the library never reads (native._PYTHON_ONLY)"""
-    return bool(re.search(native._PYTHON_ONLY.pattern.replace("(?i:", "(?:"), json.dumps(row, default=str), re.I))
-
-
 @unittest.skipUnless(rs, "fusion_rs is not built (modules/backend/rust/fusion_rs/build.sh)")
 class Sigma(unittest.TestCase):
     maxDiff = 3000
 
     def same_hits(self, rows, rules, handle, what=None):
-        rules, rows = list(rules), [r for r in rows if not python_only(r)]
-        at = {id(r): i for i, r in enumerate(rules)}
+        rules, rows = list(rules), list(rows)
+        at = {id(r["searches"]): i for i, r in enumerate(rules)}      # a lowered rule is a copy
         t = time.time()
         cache, want = {}, []
         for r in rows:
-            want.append([at[id(h)] for h in PY["evaluate"](r, rules, cache)])
+            want.append([at[id(h["searches"])] for h in PY["evaluate"](r, rules, cache)])
         t1 = time.time()
         got = handle.evaluate(rows)
         t2 = time.time()
@@ -278,8 +273,6 @@ class Sigma(unittest.TestCase):
                           + "\n".join(str({k: v for k, v in source(rules[i]).items() if k != "description"})[:900] for i in bad if DOCS))
 
     def same_row(self, row, names):
-        if python_only(row):
-            return
         got, profs, view, other = rs._sigma_event(row, names)
         ev = PY["Event"](row)
         for n, g in zip(names, got):
@@ -287,6 +280,7 @@ class Sigma(unittest.TestCase):
             self.assertEqual((type(g), repr(g)), (type(w), repr(w)), f"{n} of {str(row)[:300]}")
         self.assertEqual(set(profs), PY["profiles"](ev), str(row)[:600])
         want = edr_telemetry.view(ev.own)
+        (want or {}).pop("numbered", None)                # it decides the profiles, compared above
         self.assertEqual((view and list(view.items()).__repr__(), other), (want and list(want.items()).__repr__(), edr_telemetry.not_a_process(ev.own)), str(row)[:600])
 
     def same_passes(self, items):

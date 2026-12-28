@@ -4,7 +4,6 @@ Each function here has the same result as the Python code it stands for. That co
 runs when the library is not there, when it cannot do a part, and when it fails on one."""
 from __future__ import annotations
 
-import re
 import os
 
 try:
@@ -58,31 +57,12 @@ def waste():
     return lib.Waste() if on() and hasattr(lib, "Waste") else None
 
 
-# Forms that only the Python reader knows (windows_export.py, edr_telemetry.py since 2026-12-27): the names
-# they are known by. shortcut: Python is slower; take a name out when its reader is in the library too.
-_PYTHON_ONLY = re.compile(
-    r"\bActionType\b|event_simpleName|(?i:src\.?process|srcproc|tgt\.?process|tgtproc|tgtfilepath|registrykeypath)|endpoint\.event\.|ingress\.event\."
-    r"|agent_os_type|actor_process_|eventSubId|winEventId|DetectionSummaryEvent|parent_details|maliciousProcessArguments|process_cmdline"
-    r"|parent_process|meta_hostname|ProcessCommandLine|processCommandLine|sourceProcessInfo|_eventType|process\.args\b"
-    r"|process\.executable|\"executable\"|command_line|MSWinEventLog|\bEventCode\b|\bInstanceId\b(?!\x22\s*:\s*[\x22{\[])|\blog_name\b(?!\W+projects/)|\bProviderName\b|providerName|PayloadData1"
-    r"|\bprocess_name\b|\b_raw\b|#attributes|\bWindowsEvent\b|(?<![</])\bEventData\b|/Date\(\d|,(?:Microsoft-Windows-[\w-]+|Service Control Manager),\d+,")
-
-
-def _python_reads(text) -> bool:
-    if isinstance(text, tuple):                            # rows of a file reader: by their columns
-        return bool(_PYTHON_ONLY.search("\n".join({str(k) for r in list(text[1])[:50] for k in r})))
-    head = text[:65536]
-    if '"insertId"' in head and '"logName"' in head:       # Google Cloud Logging: its programs write each of these words
-        return False
-    return bool(_PYTHON_ONLY.search(head))
-
-
 def read_piece(text, log, known, no_model=(), **options):
     """external_logs._read_piece: (rows, summary), None when Python has to read this piece, or
     ASKS_MODEL when `model` is set and it has lines without a structure. The rows are the library's
     own object: see `soften`, `tag` and `block` in piece.rs. `no_model`: the log lines that say why
     no model reads the free text."""
-    if not on() or _python_reads(text):
+    if not on():
         return None
     from . import sigma_eval as s
     given = isinstance(text, tuple)

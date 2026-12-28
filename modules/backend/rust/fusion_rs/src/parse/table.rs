@@ -527,6 +527,11 @@ fn unique(names: &[Str]) -> bool {
 // external_logs._COLUMNS_LINE: its separator is certain, so nothing has to be guessed.
 lazy_re!(COLUMNS_LINE, r#"("?)@?[^\W\d][\w .()\[\]/@#-]*\1(?:([,\t;|]) ?("?)[\w@#][\w .()\[\]/@#-]*\3)(?:\2 ?("?)[\w@#][\w .()\[\]/@#-]*\4){2,}"#);
 
+/// The line names four columns or more
+pub fn names_columns(line: &str) -> bool {
+    COLUMNS_LINE.is_full(line.trim_end_matches(crate::value::is_space))
+}
+
 fn numbered(n: usize) -> Vec<Str> {
     (1..=n).map(|i| format!("c{i}").into()).collect()
 }

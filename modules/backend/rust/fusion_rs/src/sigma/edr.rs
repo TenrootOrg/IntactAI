@@ -4,15 +4,19 @@
 use super::event::{text, Event, Name};
 use crate::json;
 use crate::sigma_name as n;
-use crate::value::{lower, Val};
+use crate::value::{digit, is_space, lower, Row, Val};
 use crate::own;
+use rayon::prelude::*;
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
 pub struct View {
     pub category: &'static str,
     pub os: Option<&'static str>,
     /// Sigma field: value, never an empty one
     pub fields: Vec<(&'static Name, Val)>,
+    /// EventID is Sysmon's number for this kind of event: the row has no Windows log
+    pub numbered: bool,
 }
 
 const HIVES: [(&str, &str); 6] = [("HKEY_LOCAL_MACHINE", "HKLM"), ("\\REGISTRY\\MACHINE", "HKLM"), ("HKEY_USERS", "HKU"), ("\\REGISTRY\\USER", "HKU"),
@@ -31,6 +35,92 @@ fn reg_key(key: &str, value_name: Option<&Val>) -> String {
         k.push_str(&v.to_text());
     }
     k
+}
+
+/// int(v, 10) or int(v, 16) of `reg_data`: digits only, below 2**64
+fn number(v: &str) -> Option<u64> {
+    let (d, base) = match v.get(..2) {
+        Some("0x" | "0X") => (&v[2..], 16),
+        _ => (v.strip_prefix('+').unwrap_or(v), 10),
+    };
+    if d.is_empty() || !d.bytes().all(|c| (c as char).is_digit(base)) {
+        // "-0" is a number to Python too
+        return (!d.is_empty() && base == 10 && d.strip_prefix('-').is_some_and(|z| !z.is_empty() && z.bytes().all(|c| c == b'0'))).then_some(0);
+    }
+    u64::from_str_radix(d, base).ok()
+}
+
+/// A registry value's data as Sysmon writes it: rules look for "DWORD (0x00000001)", an EDR has "1".
+/// Where the product does not say the kind, a number is given both ways.
+fn reg_data(value: Option<&Val>, kind: Option<&Val>) -> Option<Val> {
+    let v = value?.to_text();
+    let k = text(kind).to_uppercase();
+    let n = number(&v).filter(|_| !k.contains("BINARY") && k != "3");
+    Some(match n {
+        Some(n) if k.contains("QWORD") || k == "11" => format!("QWORD (0x{:08x}-0x{:08x})", n >> 32, n & 0xffff_ffff).into(),
+        Some(n) if k.contains("DWORD") || k == "4" => format!("DWORD (0x{n:08x})").into(),
+        Some(n) if k.is_empty() => Val::List(vec![(&*v).into(), format!("DWORD (0x{n:08x})").into()]),
+        _ => (&*v).into(),
+    })
+}
+
+/// An integrity level: Windows' number for it, or the word
+fn level(v: Option<&Val>) -> Option<Val> {
+    Some(match &*text(v) {
+        "4096" => "Low".into(),
+        "8192" | "8448" => "Medium".into(),
+        "12288" => "High".into(),
+        "16384" => "System".into(),
+        _ => v?.clone(),
+    })
+}
+
+/// `s` without the prefix, whatever its case; the prefix is ASCII
+fn after<'s>(s: &'s str, prefix: &str) -> Option<&'s str> {
+    s.get(..prefix.len()).filter(|p| p.eq_ignore_ascii_case(prefix)).map(|_| &s[prefix.len()..])
+}
+
+/// \Device\HarddiskVolume3\Windows\... as C:\Windows\... : rules leave out the system's own programs by it.
+/// shortcut: every volume is read as C:, an export does not say which letter one has.
+fn path(p: Option<&Val>) -> Option<Val> {
+    let p = p?;
+    let t = p.to_text();
+    if let Some(rest) = after(&t, "\\Device\\HarddiskVolume") {
+        let end = rest.trim_start_matches(|c| digit(c).is_some());
+        if end.len() < rest.len() && end.starts_with('\\') {
+            return Some(format!("C:{end}").into());
+        }
+    }
+    Some(if p.truthy() { t.into_owned().into() } else { p.clone() })
+}
+
+/// A program given by its name only, as the end of a path: "\cmd.exe" is what a rule looks for.
+fn named(ev: &Event, name: Option<&Val>) -> Option<Val> {
+    let n = text(name);
+    if n.is_empty() || n.contains(['\\', '/']) {
+        return path(Some(&Val::Str((&*n).into())));
+    }
+    Some(format!("{}{n}", if matches!(row_os(ev), None | Some("windows")) { '\\' } else { '/' }).into())
+}
+
+/// \Device\NamedPipe\x and \\.\pipe\x are \x to Sysmon.
+fn pipe(p: Option<&Val>) -> Option<Val> {
+    let p = p.filter(|p| p.truthy())?;
+    let t = p.to_text();
+    let rest = after(&t, "\\Device\\NamedPipe").or_else(|| {
+        let r = t.strip_prefix("\\\\")?;
+        r.find('\\').filter(|at| *at > 0).and_then(|at| after(&r[at..], "\\pipe"))
+    });
+    Some(rest.filter(|r| r.starts_with('\\')).unwrap_or(&t).into())
+}
+
+/// DOMAIN\name; Windows' own accounts have a domain that some products leave out.
+fn who(ev: &Event, domain: Option<&Val>, name: Option<&Val>) -> Option<Val> {
+    let (mut d, n) = (text(domain), text(name));
+    if d.is_empty() && matches!(&*n.to_uppercase(), "SYSTEM" | "LOCAL SERVICE" | "NETWORK SERVICE") && row_os(ev) == Some("windows") {
+        d = "NT AUTHORITY".into();
+    }
+    if d.is_empty() || n.is_empty() || n.contains('\\') { name.cloned() } else { Some(format!("{d}\\{n}").into()) }
 }
 
 fn path_os(p: &str) -> &'static str {
@@ -56,7 +146,7 @@ fn extra(ev: &Event, key: &str) -> Option<Val> {
         v => v,
     };
     match af {
-        Val::Dict(d) => d.get(key).cloned(),
+        Val::Dict(d) => d.get(key).filter(|v| !matches!(v, Val::Null)).cloned(),
         _ => None,
     }
 }
@@ -64,16 +154,24 @@ fn extra(ev: &Event, key: &str) -> Option<Val> {
 /// The OS a row says it is from, when no path tells
 fn row_os(ev: &Event) -> Option<&'static str> {
     let v = lower(&text(own!(ev, "host.os.type", "host.os.family", "host.os.platform", "device_os", "os.platform", "OSPlatform", "endpoint.os",
-        "agent.os", "platform", "os")));
+        "EndpointOS", "agent.os", "event_platform", "#event_platform", "agent_os_type", "osName", "platform", "os")));
     let any = |l: &[&str]| l.iter().any(|w| v.contains(w));
-    if any(&["win"]) {
-        Some("windows")
-    } else if any(&["mac", "darwin", "os x"]) {
+    if any(&["mac", "darwin", "os x", "osx"]) || v == "2" {    // 1, 2, 4: Cortex XDR
         Some("macos")
-    } else if any(&["linux", "ubuntu", "debian", "centos", "rhel"]) {
+    } else if any(&["win"]) || v == "1" {
+        Some("windows")
+    } else if v == "lin" || v == "4" || any(&["linux", "ubuntu", "debian", "centos", "rhel"]) {
         Some("linux")
     } else {
         None
+    }
+}
+
+/// `known` of `_v`: what the path tells. /usr/bin/x is on a Mac too: the row may say so.
+fn os_of(ev: &Event, p: &str) -> Option<&'static str> {
+    match Some(p).filter(|p| !p.trim_matches(['-', ' ']).is_empty()).map(path_os) {
+        known @ (None | Some("linux")) => row_os(ev).or(known),
+        known => known,
     }
 }
 
@@ -106,16 +204,59 @@ impl Said for &str {
 macro_rules! view {
     ($ev:expr, $cat:expr, $path:expr $(, $f:ident: $v:expr)* $(,)?) => {{
         let path: Cow<str> = $path;
-        let mut v = View {
-            category: $cat,
-            os: if path.trim_matches(['-', ' ']).is_empty() { row_os($ev) } else { Some(path_os(&path)) },
-            fields: Vec::new(),
-        };
-        $(if let Some(x) = $v.said().filter(|x| !x.blank()) {
-            v.fields.push((n!(stringify!($f)), x));
-        })*
+        let mut v = View { category: $cat, os: os_of($ev, &path), fields: Vec::new(), numbered: false };
+        fields!(v $(, $f: $v)*);
         Some(v)
     }};
+}
+macro_rules! fields {
+    ($to:expr $(, $f:ident: $v:expr)*) => {
+        $(if let Some(x) = $v.said().filter(|x| !x.blank()) {
+            $to.fields.push((n!(stringify!($f)), x));
+        })*
+    };
+}
+/// An event Windows has a log of its own for: under that log's names, so that log's rules run.
+macro_rules! windows {
+    ($channel:expr, $id:expr, $provider:expr $(, $f:ident: $v:expr)* $(,)?) => {{
+        let mut v = View { category: "windows_log", os: Some("windows"), fields: Vec::new(), numbered: false };
+        fields!(v, Channel: $channel, EventID: $id, Provider_Name: $provider $(, $f: $v)*);
+        Some(v)
+    }};
+}
+macro_rules! security {
+    ($id:expr $(, $f:ident: $v:expr)* $(,)?) => { windows!("Security", $id, "Microsoft-Windows-Security-Auditing" $(, $f: $v)*) };
+}
+
+fn logon_type(kind: Option<&Val>) -> String {
+    let k = text(kind);
+    let word: String = lower(&k).chars().filter(char::is_ascii_lowercase).collect();
+    match word.as_str() {
+        "interactive" => "2",
+        "network" => "3",
+        "batch" => "4",
+        "service" => "5",
+        "unlock" => "7",
+        "networkcleartext" => "8",
+        "newcredentials" => "9",
+        "remoteinteractive" => "10",
+        "cachedinteractive" => "11",
+        _ => &k,
+    }.to_string()
+}
+fn logon_id(ok: bool) -> &'static str {
+    if ok { "4624" } else { "4625" }
+}
+fn service(name: Option<Val>, path: Option<Val>) -> Option<View> {
+    if !truthy(name.as_ref()) && !truthy(path.as_ref()) {
+        return None;
+    }
+    windows!("System", "7045", "Service Control Manager", ServiceName: name, ImagePath: path)
+}
+/// A PowerShell script the product saw run (PowerShell's own log has it as event 4104)
+fn script(text: Option<Val>) -> Option<View> {
+    let text = text.filter(Val::truthy)?;
+    windows!("Microsoft-Windows-PowerShell/Operational", "4104", "Microsoft-Windows-PowerShell", ScriptBlockText: Some(text))
 }
 const WIN: Cow<str> = Cow::Borrowed("C:\\");
 fn or_win(v: Option<&Val>) -> Cow<'_, str> {
@@ -140,27 +281,80 @@ fn join(folder: &str, name: &str) -> String {
     format!("{}{}{name}", folder.trim_end_matches(['\\', '/']), if folder.contains('\\') { '\\' } else { '/' })
 }
 
+/// A program's path: Defender's FolderPath has the file name in it, but not in every row.
+fn full(folder: Option<&Val>, name: Option<&Val>) -> Option<Val> {
+    let f = text(folder);
+    let bare = f.rsplit_once('\\').is_some_and(|(_, last)| !last.contains('.'));
+    Some(if f.is_empty() || bare { join(&f, &text(name)) } else { f.into_owned() }.into())
+}
+
 fn truthy(v: Option<&Val>) -> bool {
     v.is_some_and(Val::truthy)
+}
+/// a or b
+fn first(a: Option<Val>, b: impl FnOnce() -> Option<Val>) -> Option<Val> {
+    a.filter(Val::truthy).or_else(b)
+}
+fn starts(t: &str, l: &[&str]) -> bool {
+    l.iter().any(|p| t.starts_with(p))
+}
+fn has_any(t: &str, l: &[&str]) -> bool {
+    l.iter().any(|w| t.contains(w))
+}
+fn os_text(v: &Option<Val>) -> Cow<'_, str> {
+    text(v.as_ref())
+}
+fn or_win_v(v: &Option<Val>) -> Cow<'_, str> {
+    or_win(v.as_ref())
+}
+fn is(yes: bool) -> &'static str {
+    if yes { "true" } else { "false" }
 }
 
 /// Microsoft Defender XDR advanced hunting (Device*Events), raw or via Event Hub
 fn defender(ev: &Event) -> Option<View> {
     let act = text(own!(ev, "ActionType"));
-    let actor = own!(ev, "InitiatingProcessFolderPath");
-    if act.is_empty() || !(truthy(actor) || truthy(own!(ev, "InitiatingProcessFileName"))) {
+    let by = || own!(ev, "InitiatingProcessAccountName", "AccountName");
+    match &*act {
+        "LogonSuccess" | "LogonFailed" if truthy(own!(ev, "DeviceName")) && truthy(own!(ev, "LogonType")) => {
+            return security!(logon_id(act == "LogonSuccess"), LogonType: logon_type(own!(ev, "LogonType")), TargetUserName: own!(ev, "AccountName"),
+                TargetDomainName: own!(ev, "AccountDomain"), IpAddress: own!(ev, "RemoteIP"), WorkstationName: own!(ev, "RemoteDeviceName"),
+                ProcessName: own!(ev, "InitiatingProcessFolderPath"));
+        }
+        "SecurityLogCleared" => return windows!("Security", "1102", "Microsoft-Windows-Eventlog", SubjectUserName: by()),
+        "ServiceInstalled" => {
+            return service(extra(ev, "ServiceName"), first(full(own!(ev, "FolderPath"), own!(ev, "FileName")), || extra(ev, "ServiceFileName")));
+        }
+        "ScheduledTaskCreated" => {
+            return security!("4698", TaskName: extra(ev, "TaskName"), TaskContent: extra(ev, "TaskContent"), SubjectUserName: by());
+        }
+        "UserAccountCreated" if truthy(own!(ev, "DeviceName")) => {
+            return security!("4720", TargetUserName: own!(ev, "AccountName"), SubjectUserName: own!(ev, "InitiatingProcessAccountName"));
+        }
+        "UserAccountAddedToLocalGroup" => {
+            return security!("4732", TargetUserName: extra(ev, "GroupName"), TargetSid: extra(ev, "GroupSid"), MemberName: own!(ev, "AccountName"),
+                MemberSid: own!(ev, "AccountSid"), SubjectUserName: own!(ev, "InitiatingProcessAccountName"));
+        }
+        "PowerShellCommand" | "ScriptContent" => return script(first(extra(ev, "Command"), || extra(ev, "ScriptContent"))),
+        _ => {}
+    }
+    let actor = full(own!(ev, "InitiatingProcessFolderPath"), own!(ev, "InitiatingProcessFileName"));
+    if act.is_empty() || !truthy(actor.as_ref()) {
         return None;
     }
-    let who = own!(ev, "InitiatingProcessAccountName", "AccountName");
     let folder = own!(ev, "FolderPath");
     let is_path = truthy(folder);
     if act == "ProcessCreated" && is_path {
-        return view!(ev, "process_creation", text(folder), Image: folder, CommandLine: own!(ev, "ProcessCommandLine"), ParentImage: actor,
-            ParentCommandLine: own!(ev, "InitiatingProcessCommandLine"), User: own!(ev, "AccountName"),
-            OriginalFileName: own!(ev, "ProcessVersionInfoOriginalFileName"));
+        let image = full(folder, own!(ev, "FileName"));
+        return view!(ev, "process_creation", os_text(&image), Image: image.clone(), CommandLine: own!(ev, "ProcessCommandLine"), ParentImage: actor,
+            ParentCommandLine: own!(ev, "InitiatingProcessCommandLine"), User: who(ev, own!(ev, "AccountDomain"), own!(ev, "AccountName")),
+            OriginalFileName: own!(ev, "ProcessVersionInfoOriginalFileName"), Product: own!(ev, "ProcessVersionInfoProductName"),
+            Description: own!(ev, "ProcessVersionInfoFileDescription"), Company: own!(ev, "ProcessVersionInfoCompanyName"),
+            FileVersion: own!(ev, "ProcessVersionInfoProductVersion"), IntegrityLevel: own!(ev, "ProcessIntegrityLevel"));
     }
+    let user = who(ev, own!(ev, "InitiatingProcessAccountDomain"), by());
     if act.starts_with("File") && is_path {
-        let v = view!(ev, if act == "FileDeleted" { "file_delete" } else { "file_event" }, text(folder), TargetFilename: folder, Image: actor, User: who);
+        let v = view!(ev, if act == "FileDeleted" { "file_delete" } else { "file_event" }, text(folder), TargetFilename: folder, Image: actor, User: user);
         return if act == "FileRenamed" {
             renamed(v, Some(join(&text(own!(ev, "PreviousFolderPath")), &text(own!(ev, "PreviousFileName"))).into()))
         } else {
@@ -175,103 +369,170 @@ fn defender(ev: &Event) -> Option<View> {
             _ => None,
         } {
             return view!(ev, cat, WIN, TargetObject: reg_key(&text(own!(ev, "RegistryKey")), own!(ev, "RegistryValueName")),
-                Details: own!(ev, "RegistryValueData"), EventType: &*act, Image: actor, User: who);
+                Details: reg_data(own!(ev, "RegistryValueData"), own!(ev, "RegistryValueType")), EventType: &*act, Image: actor, User: user);
         }
     }
     if act == "ImageLoaded" && is_path {
-        return view!(ev, "image_load", text(folder), ImageLoaded: folder, Image: actor, User: who);
+        return view!(ev, "image_load", text(folder), ImageLoaded: folder, Image: actor, User: user);
     }
-    if (act.starts_with("Connection") || act.starts_with("InboundConnection")) && truthy(own!(ev, "RemoteIP")) {
-        return view!(ev, "network_connection", or_win(actor), DestinationIp: own!(ev, "RemoteIP"), DestinationPort: own!(ev, "RemotePort"),
+    if starts(&act, &["Connection", "InboundConnection"]) && truthy(own!(ev, "RemoteIP")) {
+        return view!(ev, "network_connection", or_win_v(&actor), DestinationIp: own!(ev, "RemoteIP"), DestinationPort: own!(ev, "RemotePort"),
             DestinationHostname: own!(ev, "RemoteUrl"), SourceIp: own!(ev, "LocalIP"), SourcePort: own!(ev, "LocalPort"),
-            Initiated: if act.starts_with("Inbound") { "false" } else { "true" }, Image: actor, User: who);
+            Initiated: is(!act.starts_with("Inbound")), Image: actor.clone(), User: user);
     }
     if act == "NamedPipeEvent" {
-        if let Some(pipe) = extra(ev, "PipeName").filter(Val::truthy) {
-            return view!(ev, "pipe_created", or_win(actor), PipeName: Some(pipe), Image: actor, User: who);
+        if let Some(name) = extra(ev, "PipeName").filter(Val::truthy) {
+            return view!(ev, "pipe_created", or_win_v(&actor), PipeName: pipe(Some(&name)), Image: actor.clone(), User: user);
         }
     }
     if act == "DnsQueryResponse" {
         if let Some(q) = extra(ev, "DnsQueryString").filter(Val::truthy) {
-            return view!(ev, "dns_query", or_win(actor), QueryName: Some(q), Image: actor, User: who);
+            return view!(ev, "dns_query", or_win_v(&actor), QueryName: Some(q), Image: actor.clone(), User: user);
         }
     }
-    if act == "OpenProcessApiCall" && is_path {
-        return view!(ev, "process_access", text(folder), TargetImage: folder, SourceImage: actor, GrantedAccess: extra(ev, "DesiredAccess"),
-            Image: actor, User: who);
+    if matches!(&*act, "OpenProcessApiCall" | "CreateRemoteThreadApiCall") && truthy(own!(ev, "FolderPath", "FileName")) {
+        let (target, rights) = (full(folder, own!(ev, "FileName")), extra(ev, "DesiredAccess"));
+        let rights = match rights {
+            Some(Val::Int(n)) if n >= 0 => Some(format!("0x{n:x}").into()),
+            r => r,
+        };
+        return view!(ev, if act.starts_with("Open") { "process_access" } else { "create_remote_thread" }, os_text(&target), TargetImage: target.clone(),
+            SourceImage: actor.clone(), GrantedAccess: rights, SourceUser: user.clone(), Image: actor, User: user);
     }
     None
 }
 
-/// CrowdStrike Falcon Data Replicator (event_simpleName)
+/// CrowdStrike Falcon events: Data Replicator, or LogScale ("#event_simpleName")
 fn crowdstrike(ev: &Event) -> Option<View> {
-    let sn = text(own!(ev, "event_simpleName"));
+    let sn = text(own!(ev, "event_simpleName", "#event_simpleName"));
     if sn.is_empty() {
         return None;
     }
+    let system = || if row_os(ev).is_some() { Cow::Borrowed("") } else { WIN };    // most sensors are on Windows
+    let by = named(ev, own!(ev, "ContextImageFileName", "ContextBaseFileName"));
+    let user = if own!(ev, "UserSid").and_then(Val::as_str) == Some("S-1-5-18") { Some("NT AUTHORITY\\SYSTEM".into()) } else { who(ev, None, own!(ev, "UserName")) };
     let image = own!(ev, "ImageFileName");
+    let program = path(image);
     if matches!(&*sn, "ProcessRollup2" | "SyntheticProcessRollup2") && truthy(image) {
-        return view!(ev, "process_creation", text(image), Image: image, CommandLine: own!(ev, "CommandLine"),
-            ParentImage: own!(ev, "ParentImageFileName", "ParentBaseFileName"), User: own!(ev, "UserName"));
+        return view!(ev, "process_creation", os_text(&program), Image: program.clone(), CommandLine: own!(ev, "CommandLine"),
+            ParentImage: named(ev, own!(ev, "ParentImageFileName", "ParentBaseFileName")), ParentCommandLine: own!(ev, "ParentCommandLine"),
+            User: user, OriginalFileName: own!(ev, "OriginalFilename"), IntegrityLevel: level(own!(ev, "IntegrityLevel")));
     }
     let file = own!(ev, "TargetFileName");
     if (sn.ends_with("Written") || sn == "FileDeleteInfo") && truthy(file) {
-        return view!(ev, if sn == "FileDeleteInfo" { "file_delete" } else { "file_event" }, text(file), TargetFilename: file);
+        return view!(ev, if sn == "FileDeleteInfo" { "file_delete" } else { "file_event" }, text(file), TargetFilename: path(file), Image: by, User: user);
     }
-    if ["RegGeneric", "AsepValue", "RegKey", "RegValue"].iter().any(|p| sn.starts_with(p)) && truthy(own!(ev, "RegObjectName")) {
-        return view!(ev, "registry_set", WIN, TargetObject: reg_key(&text(own!(ev, "RegObjectName")), own!(ev, "RegValueName")),
-            Details: own!(ev, "RegStringValue", "RegNumericValue"));
+    if starts(&sn, &["RegGeneric", "AsepValue", "RegKey", "RegValue", "RegSystemConfigValue"]) && truthy(own!(ev, "RegObjectName")) {
+        return view!(ev, "registry_set", WIN, TargetObject: reg_key(&text(own!(ev, "RegObjectName")), own!(ev, "RegValueName")), Image: by, User: user,
+            Details: first(own!(ev, "RegStringValue").cloned(), || reg_data(own!(ev, "RegNumericValue"), own!(ev, "RegType"))));
     }
     if matches!(&*sn, "ImageHash" | "ClassifiedModuleLoad" | "UnsignedModuleLoad") && truthy(image) {
-        return view!(ev, "image_load", text(image), ImageLoaded: image);
+        return view!(ev, "image_load", text(image), ImageLoaded: program, Image: first(named(ev, own!(ev, "TargetImageFileName")), || by));
+    }
+    if sn == "DriverLoad" && truthy(image) {
+        return view!(ev, "driver_load", text(image), ImageLoaded: program);
     }
     let ip = own!(ev, "RemoteAddressIP4", "RemoteAddressIP6");
-    if sn.starts_with("NetworkConnectIP") && truthy(ip) {
-        return view!(ev, "network_connection", WIN, DestinationIp: ip, DestinationPort: own!(ev, "RemotePort"),
-            SourceIp: own!(ev, "LocalAddressIP4", "LocalAddressIP6"), Initiated: "true");
+    if starts(&sn, &["NetworkConnectIP", "NetworkReceiveAcceptIP"]) && truthy(ip) {
+        return view!(ev, "network_connection", system(), DestinationIp: ip, DestinationPort: own!(ev, "RemotePort"), DestinationHostname: own!(ev, "DomainName"),
+            SourceIp: own!(ev, "LocalAddressIP4", "LocalAddressIP6"), SourcePort: own!(ev, "LocalPort"), Image: by, User: user,
+            Initiated: is(sn.starts_with("NetworkC")));
     }
     if sn == "DnsRequest" && truthy(own!(ev, "DomainName")) {
-        return view!(ev, "dns_query", WIN, QueryName: own!(ev, "DomainName"));
+        return view!(ev, "dns_query", system(), QueryName: own!(ev, "DomainName"), Image: by);
+    }
+    if sn == "CommandHistory" || sn.starts_with("ScriptControl") {
+        return script(own!(ev, "ScriptContent", "CommandHistory").cloned());
+    }
+    if matches!(&*sn, "UserLogon" | "UserLogonFailed" | "UserLogonFailed2") && row_os(ev) == Some("windows") {
+        return security!(logon_id(sn == "UserLogon"), LogonType: logon_type(own!(ev, "LogonType")), TargetUserName: own!(ev, "UserName"),
+            TargetDomainName: own!(ev, "LogonDomain"), IpAddress: ip, WorkstationName: own!(ev, "ClientComputerName"));
+    }
+    if sn == "CreateService" {
+        return service(own!(ev, "ServiceDisplayName").cloned(), own!(ev, "ServiceImagePath").cloned());
+    }
+    if sn == "ScheduledTaskRegistered" {
+        let run = [own!(ev, "TaskExecCommand"), own!(ev, "TaskExecArguments")].into_iter().flatten().filter(|v| v.truthy()).map(Val::to_text)
+            .collect::<Vec<_>>().join(" ");
+        return security!("4698", TaskName: own!(ev, "TaskName"), TaskContent: first(own!(ev, "TaskXml").cloned(), || Some(run.into())),
+            SubjectUserName: own!(ev, "TaskAuthor", "UserName"));
     }
     None
 }
 
-/// VMware Carbon Black Cloud endpoint events (type endpoint.event.*)
+/// Carbon Black: Cloud endpoint events (type endpoint.event.*), and the on-premises EDR's (ingress.event.*)
 fn carbon_black(ev: &Event) -> Option<View> {
     let t = text(own!(ev, "type"));
+    if let Some(kind) = t.strip_prefix("ingress.event.") {
+        return cb_response(ev, kind);
+    }
     let kind = t.strip_prefix("endpoint.event.")?;
-    let (act, proc) = (text(own!(ev, "action")), own!(ev, "process_path"));
-    let of = |v: Option<&Val>| truthy(v);
+    let (act, proc, user) = (text(own!(ev, "action")), own!(ev, "process_path"), own!(ev, "process_username"));
     match kind {
-        "procstart" if of(own!(ev, "childproc_name")) => {
+        "procstart" if truthy(own!(ev, "childproc_name")) => {
             let child = own!(ev, "childproc_name");
             view!(ev, "process_creation", text(child), Image: child, CommandLine: own!(ev, "target_cmdline"), ParentImage: proc,
                 ParentCommandLine: own!(ev, "process_cmdline"), User: own!(ev, "childproc_username"))
         }
-        "filemod" if of(own!(ev, "filemod_name")) => {
+        "filemod" if truthy(own!(ev, "filemod_name")) => {
             let f = own!(ev, "filemod_name");
-            let gone = act.contains("DELETE") && !act.contains("CREATE") && !act.contains("WRITE");
-            view!(ev, if gone { "file_delete" } else { "file_event" }, text(f), TargetFilename: f, Image: proc)
+            let gone = act.contains("DELETE") && !has_any(&act, &["CREATE", "WRITE"]);
+            view!(ev, if gone { "file_delete" } else { "file_event" }, text(f), TargetFilename: f, Image: proc, User: user)
         }
-        "regmod" if of(own!(ev, "regmod_name")) => {
+        "regmod" if truthy(own!(ev, "regmod_name")) => {
             let cat = if act.contains("CREATE_KEY") { "registry_add" } else if act.contains("DELETE") { "registry_delete" } else { "registry_set" };
-            view!(ev, cat, WIN, TargetObject: reg_key(&text(own!(ev, "regmod_name")), None), Image: proc)
+            view!(ev, cat, WIN, TargetObject: reg_key(&text(own!(ev, "regmod_name")), None), Image: proc, User: user)
         }
-        "moduleload" if of(own!(ev, "modload_name")) => {
+        "moduleload" if truthy(own!(ev, "modload_name")) => {
             let m = own!(ev, "modload_name");
-            view!(ev, "image_load", text(m), ImageLoaded: m, Image: proc)
+            view!(ev, "image_load", text(m), ImageLoaded: m, Image: proc, User: user)
         }
-        "netconn" if of(own!(ev, "remote_ip")) => {
+        "netconn" if truthy(own!(ev, "remote_ip")) => {
             let inbound = lower(&text(own!(ev, "netconn_inbound"))) == "true";
             view!(ev, "network_connection", or_win(proc), DestinationIp: own!(ev, "remote_ip"), DestinationPort: own!(ev, "remote_port"),
-                DestinationHostname: own!(ev, "netconn_domain"), SourceIp: own!(ev, "local_ip"), Image: proc,
-                Initiated: if inbound { "false" } else { "true" })
+                DestinationHostname: own!(ev, "netconn_domain"), SourceIp: own!(ev, "local_ip"), SourcePort: own!(ev, "local_port"), Image: proc,
+                User: user, Initiated: is(!inbound))
         }
-        "crossproc" if of(own!(ev, "crossproc_name")) => {
+        "crossproc" if truthy(own!(ev, "crossproc_name")) => {
             let p = own!(ev, "crossproc_name");
-            view!(ev, "process_access", text(p), TargetImage: p, SourceImage: proc)
+            view!(ev, if act.contains("REMOTE_THREAD") { "create_remote_thread" } else { "process_access" }, text(p), TargetImage: p, SourceImage: proc,
+                SourceUser: user)
         }
+        "fileless_scriptload" => script(own!(ev, "fileless_scriptload_cmdline").cloned()),
         _ => None,
+    }
+}
+
+fn cb_response(ev: &Event, kind: &str) -> Option<View> {
+    let (path, proc) = (own!(ev, "path"), own!(ev, "process_path"));
+    if kind == "netconn" && truthy(own!(ev, "remote_ip")) {
+        return view!(ev, "network_connection", text(proc), DestinationIp: own!(ev, "remote_ip"), DestinationPort: own!(ev, "remote_port"),
+            DestinationHostname: own!(ev, "domain"), SourceIp: own!(ev, "local_ip"), Image: proc,
+            Initiated: is(lower(&text(own!(ev, "direction"))) != "inbound"));
+    }
+    if !truthy(path) {
+        return None;
+    }
+    let act = lower(&text(own!(ev, "action")));
+    match kind {
+        "procstart" => view!(ev, "process_creation", text(path), Image: path, CommandLine: own!(ev, "command_line"), ParentImage: own!(ev, "parent_path"),
+            User: own!(ev, "username")),
+        "filemod" => view!(ev, if act.contains("delete") { "file_delete" } else { "file_event" }, text(path), TargetFilename: path, Image: proc),
+        "regmod" => {
+            let cat = if act.contains("delete") { "registry_delete" } else if act.contains("create") { "registry_add" } else { "registry_set" };
+            view!(ev, cat, WIN, TargetObject: reg_key(&text(path), None), Image: proc)
+        }
+        "moduleload" => view!(ev, "image_load", text(path), ImageLoaded: path, Image: proc),
+        _ => None,
+    }
+}
+
+/// ECS keeps a registry value's data as a list of texts.
+fn listed(v: Option<&Val>, kind: Option<&Val>) -> Option<Val> {
+    match v {
+        Some(Val::List(l)) if l.len() == 1 => reg_data(l.first(), kind),
+        Some(Val::List(l)) => reg_data(Some(&l.iter().map(|x| x.to_text().into_owned()).collect::<Vec<_>>().join("\n").into()), kind),
+        v => reg_data(v, kind),
     }
 }
 
@@ -285,10 +546,12 @@ fn elastic(ev: &Event) -> Option<View> {
     let proc = own!(ev, "process.executable");
     let gone = et.contains("deletion") || ea.contains("delet");
     let file = own!(ev, "file.path");
+    let user = || who(ev, own!(ev, "user.domain"), own!(ev, "user.name"));
     if cat.contains("file") && truthy(file) {
+        let changed = ["creation", "change", "modif", "rename", "overwrite"];
         let kind = if gone {
             Some("file_delete")
-        } else if ["creation", "change", "modif", "rename", "overwrite"].iter().any(|w| et.contains(w) || ea.contains(w)) {
+        } else if has_any(&et, &changed) || has_any(&ea, &changed) {
             Some("file_event")
         } else if et.contains("access") || ea == "open" || ea == "read" {
             Some("file_access")
@@ -304,11 +567,14 @@ fn elastic(ev: &Event) -> Option<View> {
                 .map(|v| v.to_text()).collect::<Vec<_>>().join("\\").into()
         }, Val::to_text);
         return view!(ev, if gone { "registry_delete" } else { "registry_set" }, WIN, TargetObject: reg_key(&path, None),
-            Details: own!(ev, "registry.data.strings"), Image: proc);
+            Details: listed(own!(ev, "registry.data.strings"), own!(ev, "registry.data.type")), Image: proc);
     }
     if cat.contains("process") && et.contains("start") && truthy(proc) {
         return view!(ev, "process_creation", text(proc), Image: proc, CommandLine: own!(ev, "process.command_line"),
-            ParentImage: own!(ev, "process.parent.executable"), ParentCommandLine: own!(ev, "process.parent.command_line"), User: own!(ev, "user.name"));
+            ParentImage: own!(ev, "process.parent.executable"), ParentCommandLine: own!(ev, "process.parent.command_line"), User: user(),
+            OriginalFileName: own!(ev, "process.pe.original_file_name"), Product: own!(ev, "process.pe.product"),
+            Description: own!(ev, "process.pe.description"), Company: own!(ev, "process.pe.company"),
+            IntegrityLevel: own!(ev, "process.Ext.token.integrity_level_name"));
     }
     let dll = own!(ev, "dll.path", "file.path");
     if cat.contains("library") && truthy(dll) {
@@ -319,80 +585,364 @@ fn elastic(ev: &Event) -> Option<View> {
     }
     if cat.contains("network") && truthy(own!(ev, "destination.ip")) && (et.contains("start") || ea.contains("connection")) {
         return view!(ev, "network_connection", text(proc), DestinationIp: own!(ev, "destination.ip"), DestinationPort: own!(ev, "destination.port"),
-            SourceIp: own!(ev, "source.ip"), Image: proc, Initiated: if ea.contains("accept") { "false" } else { "true" });
+            DestinationHostname: own!(ev, "destination.domain"), SourceIp: own!(ev, "source.ip"), SourcePort: own!(ev, "source.port"), Image: proc,
+            User: user(), Initiated: is(!ea.contains("accept")));
     }
     None
 }
 
-/// SentinelOne Deep Visibility (event.type in words)
+/// SentinelOne Deep Visibility (event.type in words): the data lake's names, or the older SrcProcImagePath ones
 fn sentinelone(ev: &Event) -> Option<View> {
-    let et = text(own!(ev, "event.type"));
-    if et.is_empty() || !truthy(own!(ev, "src.process.image.path", "tgt.file.path", "tgt.process.image.path")) {
+    let et = text(own!(ev, "event.type", "EventType"));
+    let src = own!(ev, "src.process.image.path", "SrcProcImagePath");
+    if et.is_empty() || !truthy(src) && !truthy(own!(ev, "tgt.file.path", "TgtFilePath", "tgt.process.image.path", "TgtProcImagePath",
+        "event.login.userName", "LoginsUserName")) {
         return None;
     }
-    let src = own!(ev, "src.process.image.path");
-    let low = lower(&et);
-    let target = own!(ev, "tgt.process.image.path");
+    let (user, low) = (own!(ev, "src.process.user", "SrcProcUser"), lower(&et));
+    let target = own!(ev, "tgt.process.image.path", "TgtProcImagePath");
     if low == "process creation" && truthy(target) {
-        return view!(ev, "process_creation", text(target), Image: target, CommandLine: own!(ev, "tgt.process.cmdline"), ParentImage: src,
-            ParentCommandLine: own!(ev, "src.process.cmdline"), User: own!(ev, "tgt.process.user"));
+        return view!(ev, "process_creation", text(target), Image: target, CommandLine: own!(ev, "tgt.process.cmdline", "TgtProcCmdLine"), ParentImage: src,
+            ParentCommandLine: own!(ev, "src.process.cmdline", "SrcProcCmdLine"), User: own!(ev, "tgt.process.user", "TgtProcUser"),
+            IntegrityLevel: own!(ev, "tgt.process.integrityLevel", "TgtProcIntegrityLevel"),
+            Description: own!(ev, "tgt.process.displayName", "TgtProcDisplayName"), Company: own!(ev, "tgt.process.publisher", "TgtProcPublisher"));
     }
-    let file = own!(ev, "tgt.file.path");
+    if matches!(low.as_str(), "remote thread creation" | "open remote process handle") && truthy(target) {
+        return view!(ev, if low.starts_with("remote") { "create_remote_thread" } else { "process_access" }, text(target), TargetImage: target,
+            SourceImage: src, GrantedAccess: own!(ev, "tgt.process.accessRights", "TgtProcAccessRights"), SourceUser: user);
+    }
+    let file = own!(ev, "tgt.file.path", "TgtFilePath");
     if low.starts_with("file ") && truthy(file) {
-        let v = view!(ev, if low.contains("deletion") { "file_delete" } else { "file_event" }, text(file), TargetFilename: file, Image: src);
-        return if low == "file rename" { renamed(v, own!(ev, "tgt.file.oldPath").cloned()) } else { v };
+        let v = view!(ev, if has_any(&low, &["deletion", "delete"]) { "file_delete" } else { "file_event" }, text(file), TargetFilename: file, Image: src,
+            User: user);
+        return if low == "file rename" { renamed(v, own!(ev, "tgt.file.oldPath", "TgtFileOldPath").cloned()) } else { v };
     }
-    if low.starts_with("registry ") && truthy(own!(ev, "registry.keyPath")) {
+    let key = own!(ev, "registry.keyPath", "RegistryKeyPath");
+    if low.starts_with("registry ") && truthy(key) {
         let cat = if low.contains("create") { "registry_add" } else if low.contains("delete") { "registry_delete" } else { "registry_set" };
-        return view!(ev, cat, WIN, TargetObject: reg_key(&text(own!(ev, "registry.keyPath")), None), Details: own!(ev, "registry.value"), Image: src);
+        return view!(ev, cat, WIN, TargetObject: reg_key(&text(key), None), Image: src, User: user,
+            Details: reg_data(own!(ev, "registry.value", "RegistryValue"), own!(ev, "registry.valueType", "RegistryValueType")));
     }
-    let module = own!(ev, "module.path");
+    let module = own!(ev, "module.path", "ModulePath");
     if low == "module load" && truthy(module) {
-        return view!(ev, "image_load", text(module), ImageLoaded: module, Image: src);
+        return view!(ev, "image_load", text(module), ImageLoaded: module, Image: src, User: user);
     }
-    if (low == "ip connect" || low == "ip listen") && truthy(own!(ev, "dst.ip.address")) {
-        let way = own!(ev, "event.network.direction").filter(|v| v.truthy()).map_or("OUTGOING".into(), Val::to_text);
-        return view!(ev, "network_connection", text(src), DestinationIp: own!(ev, "dst.ip.address"), DestinationPort: own!(ev, "dst.port.number"),
-            SourceIp: own!(ev, "src.ip.address"), Image: src, Initiated: if way.to_uppercase() == "OUTGOING" { "true" } else { "false" });
+    let ip = own!(ev, "dst.ip.address", "DstIP");
+    if (low == "ip connect" || low == "ip listen") && truthy(ip) {
+        let way = own!(ev, "event.network.direction", "NetConnStatus").filter(|v| v.truthy()).map_or("OUTGOING".into(), Val::to_text);
+        return view!(ev, "network_connection", text(src), DestinationIp: ip, DestinationPort: own!(ev, "dst.port.number", "DstPort"),
+            SourceIp: own!(ev, "src.ip.address", "SrcIP"), SourcePort: own!(ev, "src.port.number", "SrcPort"), Image: src, User: user,
+            Initiated: is(way.to_uppercase() != "INCOMING"));
     }
-    if low.starts_with("dns ") && truthy(own!(ev, "event.dns.request")) {
-        return view!(ev, "dns_query", text(src), QueryName: own!(ev, "event.dns.request"), Image: src);
+    let asked = own!(ev, "event.dns.request", "DnsRequest");
+    if low.starts_with("dns ") && truthy(asked) {
+        return view!(ev, "dns_query", text(src), QueryName: asked, Image: src);
     }
-    if low == "named pipe creation" && truthy(own!(ev, "namedPipe.name")) {
-        return view!(ev, "pipe_created", text(src), PipeName: own!(ev, "namedPipe.name"), Image: src);
+    let name = own!(ev, "namedPipe.name", "NamedPipeName");
+    if low == "named pipe creation" && truthy(name) {
+        return view!(ev, "pipe_created", text(src), PipeName: pipe(name), Image: src);
+    }
+    if low == "command script" {
+        return script(own!(ev, "cmdScript.content", "SrcProcCmdScript").cloned());
+    }
+    if low == "login" && row_os(ev) == Some("windows") {
+        let ok = own!(ev, "event.login.loginIsSuccessful", "NetEventLoginIsSuccessful").filter(|v| v.truthy());
+        return security!(logon_id(ok.is_none_or(|v| lower(&v.to_text()) != "false")), LogonType: logon_type(own!(ev, "event.login.type", "LoginType")),
+            TargetUserName: own!(ev, "event.login.userName", "LoginsUserName"), IpAddress: own!(ev, "src.endpoint.ip.address", "SrcMachineIP"));
     }
     None
+}
+
+/// Palo Alto Cortex XDR, the xdr_data dataset: event_type and event_sub_type in words, or their numbers
+fn cortex(ev: &Event) -> Option<View> {
+    let kind = text(own!(ev, "event_type")).to_uppercase().replace("ENUM.", "");
+    if kind.is_empty() {
+        return None;
+    }
+    own!(ev, "agent_os_type", "agent_hostname", "actor_process_image_path")?;
+    let kind = match kind.as_str() {
+        "1" => "PROCESS",
+        "2" => "NETWORK",
+        "3" => "FILE",
+        "4" => "REGISTRY",
+        "6" => "LOAD_IMAGE",
+        k => k,
+    };
+    let sub = text(own!(ev, "event_sub_type")).to_uppercase().replace("ENUM.", "");
+    let actor = own!(ev, "actor_process_image_path", "os_actor_process_image_path");
+    let user = own!(ev, "actor_effective_username", "actor_primary_username", "os_actor_primary_username");
+    let image = own!(ev, "action_process_image_path");
+    if kind == "PROCESS" && truthy(image) && matches!(sub.as_str(), "PROCESS_START" | "1" | "") {
+        return view!(ev, "process_creation", text(image), Image: image, CommandLine: own!(ev, "action_process_image_command_line"), ParentImage: actor,
+            ParentCommandLine: own!(ev, "actor_process_command_line"), User: own!(ev, "action_process_username"),
+            IntegrityLevel: level(own!(ev, "action_process_integrity_level")), Product: own!(ev, "action_process_signature_product"),
+            Company: own!(ev, "action_process_signature_vendor"));
+    }
+    // shortcut: a file event with its sub type as a number is not read: the numbers are not published.
+    let path = own!(ev, "action_file_path");
+    if kind == "FILE" && truthy(path) && has_any(&sub, &["CREATE", "WRITE", "RENAME", "REMOVE", "DELETE"]) {
+        let v = view!(ev, if has_any(&sub, &["REMOVE", "DELETE"]) { "file_delete" } else { "file_event" }, text(path), TargetFilename: path, Image: actor,
+            User: user);
+        return if sub.contains("RENAME") { renamed(v, own!(ev, "action_file_previous_file_path").cloned()) } else { v };
+    }
+    let key = own!(ev, "action_registry_key_name");
+    if kind == "REGISTRY" && truthy(key) && (has_any(&sub, &["SET", "CREATE", "DELETE"]) || truthy(own!(ev, "action_registry_data"))) {
+        let cat = if sub.contains("DELETE") { "registry_delete" } else if sub.contains("CREATE") { "registry_add" } else { "registry_set" };
+        return view!(ev, cat, WIN, TargetObject: reg_key(&text(key), own!(ev, "action_registry_value_name")),
+            Details: reg_data(own!(ev, "action_registry_data"), own!(ev, "action_registry_value_type")), Image: actor, User: user);
+    }
+    let module = own!(ev, "action_module_path");
+    if kind == "LOAD_IMAGE" && truthy(module) {
+        return view!(ev, "image_load", text(module), ImageLoaded: module, Image: actor, User: user);
+    }
+    let net = matches!(kind, "NETWORK" | "STORY");
+    if net && truthy(own!(ev, "dns_query_name")) {
+        return view!(ev, "dns_query", text(actor), QueryName: own!(ev, "dns_query_name"), Image: actor, User: user);
+    }
+    if net && truthy(own!(ev, "action_remote_ip")) {
+        return view!(ev, "network_connection", text(actor), DestinationIp: own!(ev, "action_remote_ip"), DestinationPort: own!(ev, "action_remote_port"),
+            DestinationHostname: own!(ev, "action_external_hostname"), SourceIp: own!(ev, "action_local_ip"), SourcePort: own!(ev, "action_local_port"),
+            Initiated: is(lower(&text(own!(ev, "action_network_is_server"))) != "true"), Image: actor, User: user);
+    }
+    None
+}
+
+const TREND: [(&str, &str); 18] = [
+    ("PROCESS_CREATE", "2"), ("PROCESS_LOAD_IMAGE", "4"), ("PROCESS_OPEN", "1"), ("FILE_CREATE", "101"), ("FILE_DELETE", "103"), ("FILE_COPY", "105"),
+    ("FILE_MOVE", "106"), ("FILE_MODIFY", "109"), ("CONNECTION_CONNECT", "201"), ("CONNECTION_CONNECT_INBOUND", "203"),
+    ("CONNECTION_CONNECT_OUTBOUND", "204"), ("DNS_QUERY", "301"), ("REGISTRY_CREATE", "401"), ("REGISTRY_SET", "402"), ("REGISTRY_DELETE", "403"),
+    ("REGISTRY_RENAME", "404"), ("PIPE_CREATE", "1401"), ("AMSI_EXECUTE", "901"),
+];
+
+/// Trend Vision One endpoint activity: process is the acting one, object what it acted on; eventSubId is the act's number.
+fn trend(ev: &Event) -> Option<View> {
+    let n = text(own!(ev, "eventSubId"));
+    let n = n.split(' ').next().unwrap_or("");
+    let n = n.strip_prefix("TELEMETRY_").and_then(|k| TREND.iter().find(|(w, _)| *w == k)).map_or(n, |(_, n)| n);
+    let proc = own!(ev, "processFilePath");
+    if n.is_empty() || !truthy(proc) && !truthy(own!(ev, "parentFilePath")) {
+        return None;
+    }
+    let user = who(ev, own!(ev, "processUserDomain"), own!(ev, "processUser"));
+    let path = own!(ev, "objectFilePath");
+    let is_path = truthy(path);
+    match n {
+        "2" if is_path => view!(ev, "process_creation", text(path), Image: path, CommandLine: own!(ev, "objectCmd"), ParentImage: proc,
+            ParentCommandLine: own!(ev, "processCmd"), User: who(ev, own!(ev, "objectUserDomain"), own!(ev, "objectUser")),
+            OriginalFileName: own!(ev, "objectFileOriginalName"), IntegrityLevel: level(own!(ev, "objectIntegrityLevel"))),
+        "4" if is_path => view!(ev, "image_load", text(path), ImageLoaded: path, Image: proc, User: user),
+        // a process opened / a thread in another one
+        "1" | "701" if is_path => view!(ev, if n == "1" { "process_access" } else { "create_remote_thread" }, text(path), TargetImage: path, SourceImage: proc),
+        "101" | "105" | "106" | "109" | "103" if is_path => {
+            view!(ev, if n == "103" { "file_delete" } else { "file_event" }, text(path), TargetFilename: path, Image: proc, User: user)
+        }
+        "201" | "203" | "204" if truthy(own!(ev, "dst", "objectIp", "objectIps")) => {
+            view!(ev, "network_connection", text(proc), DestinationIp: own!(ev, "dst", "objectIp", "objectIps"), DestinationPort: own!(ev, "dpt", "objectPort"),
+                SourceIp: own!(ev, "src"), SourcePort: own!(ev, "spt"), DestinationHostname: own!(ev, "hostName", "objectHostName"),
+                Initiated: is(n != "203"), Image: proc, User: user)
+        }
+        "301" if truthy(own!(ev, "hostName", "objectHostName")) => {
+            view!(ev, "dns_query", text(proc), QueryName: own!(ev, "hostName", "objectHostName"), Image: proc, User: user)
+        }
+        "401" | "402" | "403" | "404" if truthy(own!(ev, "objectRegistryKeyHandle")) => {
+            let cat = match n {
+                "401" => "registry_add",
+                "403" => "registry_delete",
+                _ => "registry_set",
+            };
+            view!(ev, cat, WIN, TargetObject: reg_key(&text(own!(ev, "objectRegistryKeyHandle")), own!(ev, "objectRegistryValue")),
+                Details: reg_data(own!(ev, "objectRegistryData"), None), Image: proc, User: user)
+        }
+        "1401" if truthy(own!(ev, "objectPipeName")) => {
+            view!(ev, "pipe_created", text(proc), PipeName: pipe(own!(ev, "objectPipeName")), Image: proc, User: user)
+        }
+        "901" => script(own!(ev, "objectRawDataStr").cloned()),
+        _ => None,
+    }
+}
+
+/// A process named in an alert or a search result: (system, path, name, command line, parent, its command line, user)
+struct Seen {
+    system: Option<&'static str>,
+    path: &'static Name,
+    name: Option<&'static Name>,
+    cmd: &'static Name,
+    parent: Option<&'static Name>,
+    parent_cmd: Option<&'static Name>,
+    user: Option<&'static Name>,
+}
+type Named = Option<&'static str>;
+static SEEN: LazyLock<Vec<Seen>> = LazyLock::new(|| {
+    let l: [(Named, &str, Named, &str, Named, Named, Named); 14] = [
+        (None, "path", Some("name"), "cmdline", Some("parent_path"), Some("parent_cmdline"), Some("username")),         // Sophos: only with meta_hostname
+        (None, "event.FilePath", Some("event.FileName"), "event.CommandLine", Some("event.ParentImageFileName"), Some("event.ParentCommandLine"),
+         Some("event.UserName")),
+        (None, "filepath", Some("filename"), "cmdline", Some("parent_details.filepath"), Some("parent_details.cmdline"), Some("user_name")),
+        (None, "evidence.filePath", Some("evidence.fileName"), "evidence.processCommandLine", Some("evidence.parentProcessFilePath"), None,
+         Some("evidence.accountName")),
+        (None, "FolderPath", Some("FileName"), "ProcessCommandLine", None, None, Some("AccountName")),
+        (None, "action_process_image_path", Some("action_process_image_name"), "action_process_image_command_line", Some("actor_process_image_path"),
+         Some("actor_process_command_line"), Some("user_name")),
+        (None, "actor_process_image_path", Some("actor_process_image_name"), "actor_process_command_line", Some("causality_actor_process_image_path"),
+         Some("causality_actor_process_command_line"), Some("user_name")),
+        (None, "targetProcessInfo.tgtProcImagePath", Some("targetProcessInfo.tgtProcName"), "targetProcessInfo.tgtProcCmdLine",
+         Some("sourceProcessInfo.filePath"), Some("sourceProcessInfo.commandline"), Some("sourceProcessInfo.user")),
+        (None, "sourceProcessInfo.filePath", Some("sourceProcessInfo.name"), "sourceProcessInfo.commandline", Some("sourceParentProcessInfo.filePath"),
+         Some("sourceParentProcessInfo.commandline"), Some("sourceProcessInfo.user")),
+        (None, "threatInfo.filePath", None, "threatInfo.maliciousProcessArguments", Some("threatInfo.originatorProcess"), None,
+         Some("threatInfo.processUser")),
+        (None, "process_name", None, "process_cmdline", Some("parent_name"), Some("parent_cmdline"), Some("process_username")),
+        (None, "process_path", Some("process_name"), "process", Some("parent_process_path"), Some("parent_process"), Some("user")),
+        (Some("macos"), "event.exec.target.executable.path", None, "event.exec.args", Some("process.executable.path"), None, None),
+        (Some("macos"), "match.event.process.path", None, "match.event.process.args", None, None, None),
+    ];
+    l.into_iter().map(|(system, path, name, cmd, parent, parent_cmd, user)| Seen { system, path: super::event::name(path), name: name.map(super::event::name),
+        cmd: super::event::name(cmd), parent: parent.map(super::event::name), parent_cmd: parent_cmd.map(super::event::name), user: user.map(super::event::name) }).collect()
+});
+
+fn seen(ev: &Event) -> Option<View> {
+    if own!(ev, "EventID", "EventCode", "winlog.event_id", "event.category", "type").is_some() && !truthy(own!(ev, "process_cmdline")) {
+        return None;                                       // an event with a reader of its own
+    }
+    let get = |n: Option<&'static Name>| n.and_then(|n| ev.own(n));
+    for s in SEEN.iter().skip(if truthy(own!(ev, "meta_hostname")) { 0 } else { 1 }) {
+        let Some(line) = ev.own(s.cmd) else { continue };
+        let image = path(ev.own(s.path));
+        if !truthy(image.as_ref()) && !truthy(get(s.name)) {
+            continue;
+        }
+        // macOS: a list of arguments, which the reader joined
+        let line: Val = if s.system.is_some() { line.to_text().replace(", ", " ").into() } else { line.clone() };
+        let image = match image {
+            Some(i) if i.to_text().contains('\\') => Some(join(&i.to_text(), &text(get(s.name))).into()),
+            i => i,
+        };
+        let image = first(image, || named(ev, get(s.name)));
+        let mut v = view!(ev, "process_creation", os_text(&image), Image: image.clone(), CommandLine: Some(line), ParentImage: named(ev, get(s.parent)),
+            ParentCommandLine: get(s.parent_cmd), User: get(s.user))?;
+        v.os = s.system.or(v.os);
+        return Some(v);
+    }
+    None
+}
+
+/// f"{image} {arguments or ''}".rstrip()
+fn line(image: &Val, arguments: Option<&Val>) -> String {
+    format!("{} {}", image.to_text(), text(arguments)).trim_end_matches(is_space).to_string()
+}
+
+/// Tetragon / Cisco Isovalent: one object per event, named after its kind, with the program and its parent
+fn tetragon(ev: &Event) -> Option<View> {
+    let user = |uid: Option<&Val>| if uid.is_some_and(|u| u.to_text() == "0") { Some("root".into()) } else { uid.cloned() };
+    if let Some(image) = own!(ev, "process_exec.process.binary").filter(|v| v.truthy()) {
+        let parent = own!(ev, "process_exec.parent.binary");
+        return view!(ev, "process_creation", image.to_text(), Image: Some(image), CommandLine: line(image, own!(ev, "process_exec.process.arguments")),
+            User: user(own!(ev, "process_exec.process.uid")), ParentImage: parent, CurrentDirectory: own!(ev, "process_exec.process.cwd"),
+            ParentCommandLine: parent.filter(|p| p.truthy()).map(|p| Val::from(line(p, own!(ev, "process_exec.parent.arguments")))));
+    }
+    let image = own!(ev, "process_connect.process.binary").filter(|v| v.truthy())?;
+    view!(ev, "network_connection", image.to_text(), Image: Some(image), CommandLine: line(image, own!(ev, "process_connect.process.arguments")),
+        User: user(own!(ev, "process_connect.process.uid")), DestinationIp: own!(ev, "process_connect.destination_ip"),
+        DestinationPort: own!(ev, "process_connect.destination_port"), SourceIp: own!(ev, "process_connect.source_ip"), Initiated: "true")
+}
+
+/// Cisco Secure Client's Network Visibility Module: a flow with the program that opened it and its parent
+fn flow(ev: &Event) -> Option<View> {
+    if !text(own!(ev, "fv")).starts_with("nvzFlow") || !truthy(own!(ev, "da")) || !truthy(own!(ev, "ppath", "pn")) {
+        return None;
+    }
+    let image = own!(ev, "ppath");
+    view!(ev, "network_connection", text(image), Image: first(image.cloned(), || named(ev, own!(ev, "pn"))), CommandLine: own!(ev, "parg"),
+        ParentImage: first(own!(ev, "pppath").cloned(), || named(ev, own!(ev, "ppn"))), ParentCommandLine: own!(ev, "pparg"), User: own!(ev, "liuid", "pa"),
+        DestinationIp: own!(ev, "da"), DestinationPort: own!(ev, "dp"), DestinationHostname: own!(ev, "dh"), SourceIp: own!(ev, "sa"), Initiated: "true")
+}
+
+/// `named` of edr_telemetry.py: the machine, the program and the account of these two forms, under names that the
+/// column reader knows: theirs ("binary", "pn", "udid") say nothing without the product.
+pub fn name_rows(rows: &mut [Row]) {
+    if !rows.iter().take(50).any(|r| r.iter().any(|(k, _)| &**k == "fv" || starts(k, &["process_exec.", "process_connect."]))) {
+        return;
+    }
+    rows.par_iter_mut().with_min_len(64).for_each(|r| {
+        let mut more: Vec<(&str, Val)> = Vec::new();
+        {
+            let ev = Event::new(r);
+            let Some(v) = (if r.has("node_name") { tetragon(&ev) } else { flow(&ev) }) else { return };
+            for (ours, theirs) in [("ProcessName", "Image"), ("CommandLine", "CommandLine"), ("UserName", "User")] {
+                if let Some((_, x)) = v.fields.iter().find(|(f, _)| &*f.raw == theirs).filter(|(_, x)| x.truthy()) {
+                    more.push((ours, x.clone()));
+                }
+            }
+            if let Some(host) = ["node_name", "liuida"].iter().find_map(|k| r.get(k).filter(|v| v.truthy())) {
+                more.push(("ComputerName", host.clone()));
+            }
+        }
+        for (k, v) in more {
+            r.set_default(k, v);
+        }
+        r.0.retain(|(k, _)| !k.starts_with("node_labels."));    // about the machine, the same in each row: one of them reads as a file's hash
+    });
+}
+
+/// Splunk's rules for Sysmon's categories also ask for Sysmon's number of the event.
+fn sysmon_number(category: &str) -> Option<&'static str> {
+    Some(match category {
+        "process_creation" => "1",
+        "network_connection" => "3",
+        "driver_load" => "6",
+        "image_load" => "7",
+        "create_remote_thread" => "8",
+        "process_access" => "10",
+        "file_event" => "11",
+        "registry_add" | "registry_delete" => "12",
+        "registry_set" => "13",
+        "pipe_created" => "17",
+        "dns_query" => "22",
+        "file_delete" => "23",
+        _ => return None,
+    })
 }
 
 /// The row's Sigma view if it is an EDR export's event
 pub fn view(ev: &Event) -> Option<View> {
-    defender(ev).or_else(|| crowdstrike(ev)).or_else(|| carbon_black(ev)).or_else(|| sentinelone(ev)).or_else(|| elastic(ev))
+    let own: [fn(&Event) -> Option<View>; 9] = [defender, crowdstrike, carbon_black, sentinelone, cortex, trend, elastic, tetragon, flow];
+    let mut v = own.iter().find_map(|f| f(ev)).or_else(|| seen(ev).filter(|_| !not_a_process(ev)))?;
+    if let Some(n) = sysmon_number(v.category) {
+        // (Trend's eventId is its own.)
+        if v.os == Some("windows") && (truthy(own!(ev, "eventSubId")) || own!(ev, "EventID", "EventCode", "winlog.event_id").is_none()) {
+            v.fields.push((n!("EventID"), n.into()));
+            v.numbered = true;
+        }
+    }
+    Some(v)
 }
 
 /// The row is one of these EDRs' own non-process events: whatever image and command line columns it
 /// carries (the acting process), it is no process creation.
 pub fn not_a_process(ev: &Event) -> bool {
-    let starts = |t: &str, l: &[&str]| l.iter().any(|p| t.starts_with(p));
     let act = text(own!(ev, "ActionType"));
     if !act.is_empty() && truthy(own!(ev, "InitiatingProcessFolderPath", "InitiatingProcessFileName"))
-        && (starts(&act, &["Logon", "Connection", "Inbound", "File", "Registry", "Dns", "NamedPipe", "ImageLoaded", "Listening", "OpenProcess"])
-            || act.ends_with("Inspected")) {
+        && (starts(&act, &["Logon", "Connection", "Inbound", "File", "Registry", "Dns", "NamedPipe", "ImageLoaded", "Listening", "OpenProcess",
+            "CreateRemoteThread"]) || act.ends_with("Inspected")) {
         return true;
     }
-    let sn = text(own!(ev, "event_simpleName"));
+    let sn = text(own!(ev, "event_simpleName", "#event_simpleName"));
     if ["Written", "FileDeleteInfo", "DnsRequest", "ImageHash", "ClassifiedModuleLoad", "UnsignedModuleLoad", "UserLogon", "UserLogoff"].iter()
         .any(|e| sn.ends_with(e)) || starts(&sn, &["Reg", "Asep", "NetworkConnect", "NetworkListen"]) {
         return true;
     }
     let t = text(own!(ev, "type"));
-    if t.starts_with("endpoint.event.") && t != "endpoint.event.procstart" {
+    if starts(&t, &["endpoint.event.", "ingress.event."]) && !t.ends_with(".procstart") {
         return true;
     }
-    let et = text(own!(ev, "event.type"));
-    if truthy(own!(ev, "src.process.image.path")) && lower(&et) != "process creation" && et.chars().next().is_some_and(char::is_uppercase) {
-        return true;
+    let et = text(own!(ev, "event.type", "EventType"));
+    if truthy(own!(ev, "src.process.image.path", "SrcProcImagePath")) && lower(&et) != "process creation" && et.chars().next().is_some_and(char::is_uppercase) {
+        return true;                                       // SentinelOne Deep Visibility, words
+    }
+    if truthy(own!(ev, "event_type")) && truthy(own!(ev, "agent_os_type")) && truthy(own!(ev, "event_sub_type"))
+        || truthy(own!(ev, "eventSubId")) && truthy(own!(ev, "processFilePath")) {
+        return true;                                       // Cortex XDR, Trend Vision One: a start is read by view()
     }
     let cat = lower(&text(own!(ev, "event.category")));
-    !cat.is_empty() && !["process", "malware", "intrusion_detection"].iter().any(|w| cat.contains(w))
+    !cat.is_empty() && !has_any(&cat, &["process", "malware", "intrusion_detection"])
 }
-

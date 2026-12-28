@@ -1,0 +1,453 @@
+//! A Windows event as other tools export it, given the names of the event itself: windows_export.py.
+//! Event Viewer's CSV, PowerShell's Export-Csv, Splunk's classic input and a syslog agent keep the fields of
+//! the event only inside the message text; Splunk's search results and EvtxECmd keep them in one column.
+use super::{read, Names};
+use crate::json;
+use crate::lazy_re;
+use crate::pyre::S;
+use crate::sigma::tables::CHANNELS;
+use crate::value::{digit, is_space, lower, strip, Row, Str, Val};
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+type Table = LazyLock<FxHashMap<&'static str, &'static str>>;
+
+/// Which heading of a Security message is about whom
+static WHO: Table = LazyLock::new(|| [
+    ("Subject", "Subject"), ("Creator Subject", "Subject"), ("Target Subject", "Target"), ("New Logon", "Target"),
+    ("Account For Which Logon Failed", "Target"), ("Account Whose Credentials Were Used", "Target"), ("Account Information", "Target"),
+    ("Account That Was Locked Out", "Target"), ("Target Account", "Target"), ("New Account", "Target"), ("Group", "Target"), ("New Group", "Target"),
+    ("Deleted Group", "Target"), ("User", "Target"), ("New Computer Account", "Target"), ("Member", "Member"), ("New Token Information", "Target"),
+].into_iter().collect());
+static WHOSE: Table = LazyLock::new(|| [
+    ("Security ID", "UserSid"), ("Account Name", "UserName"), ("Account Domain", "DomainName"), ("Logon ID", "LogonId"), ("Group Name", "UserName"),
+    ("Group Domain", "DomainName"), ("Supplied Realm Name", "DomainName"), ("User ID", "Sid"),
+].into_iter().collect());
+/// Under any heading: a label whose field is not the label without its spaces
+static LABELS: Table = LazyLock::new(|| [
+    ("New Process Name", "NewProcessName"), ("Creator Process Name", "ParentProcessName"), ("Process Command Line", "CommandLine"),
+    ("Service File Name", "ServiceFileName"), ("Source Network Address", "IpAddress"), ("Client Address", "IpAddress"), ("Network Address", "IpAddress"),
+    ("Source Port", "IpPort"), ("Client Port", "IpPort"), ("Source Workstation", "Workstation"), ("Caller Process Name", "ProcessName"),
+    ("Authentication Package", "AuthenticationPackageName"), ("Logon Process", "LogonProcessName"), ("Package Name (NTLM only)", "LmPackageName"),
+    ("Failure Code", "Status"), ("Result Code", "Status"), ("Error Code", "Status"), ("Pre-Authentication Type", "PreAuthType"),
+    ("Privileges", "PrivilegeList"), ("Accesses", "AccessList"), ("Changes", "AuditPolicyChanges"), ("SAM Account Name", "SamAccountName"),
+    ("New UAC Value", "NewUacValue"), ("Old UAC Value", "OldUacValue"), ("Share Path", "ShareLocalPath"), ("Destination Address", "DestAddress"),
+    ("Destination Port", "DestPort"), ("Application Name", "Application"), ("Logon Account", "TargetUserName"), ("Object Handle", "HandleId"),
+    ("Task New Content", "TaskContentNew"), ("Parameter 1", "AdditionalInfo"), ("Parameter 2", "AdditionalInfo2"), ("Device Name", "DeviceDescription"),
+    ("LDAP Display Name", "AttributeLDAPDisplayName"), ("Old Account Name", "OldTargetUserName"), ("New Account Name", "NewTargetUserName"),
+    ("Subcategory GUID", "SubcategoryGuid"), ("Service Start Type", "StartType"), ("Enabled Privileges", "EnabledPrivilegeList"),
+    ("Disabled Privileges", "DisabledPrivilegeList"), ("ScriptBlock ID", "ScriptBlockId"), ("Command Line", "CommandLine"),
+    ("Certificate Thumbprint", "CertThumbprint"),
+].into_iter().collect());
+/// One label, two fields: what the heading makes of it
+const UNDER: [(&str, &str, &str); 17] = [
+    ("Object", "DN", "ObjectDN"), ("Object", "Class", "ObjectClass"), ("Attribute", "Value", "AttributeValue"), ("Service", "Server", "ObjectServer"),
+    ("Service", "Service Name", "Service"), ("Operation", "Type", "OperationType"), ("Network Information", "Source Address", "IpAddress"),
+    ("Target Server", "Target Server Name", "TargetServerName"), ("Process Information", "Name", "ProcessName"), ("Group", "Security ID", "TargetSid"),
+    ("Target Account", "Security ID", "TargetSid"), ("New Account", "Security ID", "TargetSid"), ("User", "Security ID", "TargetSid"),
+    ("Member", "Security ID", "MemberSid"), ("Member", "Account Name", "MemberName"), ("Provider Context", "Name", "ProviderContextName"),
+    ("Filter Information", "Name", "FilterName"),
+];
+/// What the message says in words and the event as a number
+const CODES: [(&str, &str); 22] = [
+    ("DELETE", "%%1537"), ("READ_CONTROL", "%%1538"), ("WRITE_DAC", "%%1539"), ("WRITE_OWNER", "%%1540"), ("ReadData", "%%4416"),
+    ("WriteData", "%%4417"), ("AppendData", "%%4418"), ("Query key value", "%%4432"), ("Set key value", "%%4433"), ("Read from process memory", "%%4484"),
+    ("Write to process memory", "%%4485"), ("Success removed", "%%8448"), ("Success Added", "%%8449"), ("Failure removed", "%%8450"),
+    ("Failure Added", "%%8451"), ("Success added", "%%8449"), ("Failure added", "%%8451"), ("Value Added", "%%14674"), ("Value Deleted", "%%14675"),
+    ("New registry value created", "%%1904"), ("Existing registry value modified", "%%1905"),
+    ("Registry value deleted", "%%1906"),
+];
+/// The channel of a provider that has more than one, or whose name does not say it
+static CHANNEL_OF: Table = LazyLock::new(|| [
+    ("microsoft-windows-security-auditing", "Security"), ("microsoft windows security auditing.", "Security"),
+    ("microsoft-windows-sysmon", "Microsoft-Windows-Sysmon/Operational"), ("powershell", "Windows PowerShell"),
+    ("microsoft-windows-powershell", "Microsoft-Windows-PowerShell/Operational"), ("service control manager", "System"),
+    ("microsoft-windows-directory-services-sam", "System"), ("microsoft-windows-distributedcom", "System"), ("netlogon", "System"),
+    ("microsoft-windows-kerberos-key-distribution-center", "System"), ("microsoft-windows-dhcp-server", "System"), ("ntfs", "System"),
+    ("application error", "Application"), ("msiinstaller", "Application"), ("esent", "Application"), ("windows error reporting", "Application"),
+    ("microsoft-windows-audit-cve", "Application"), ("microsoft-windows-backup", "Application"), ("screenconnect", "Application"),
+    ("microsoft-windows-software restriction policies", "Application"), ("msexchange cmdletlogs", "MSExchange Management"),
+    ("microsoft-windows-user profiles service", "Application"),
+].into_iter().collect());
+
+lazy_re!(LABEL, r"^\s*([A-Z][\w /()-]{1,45}?)\s*:(?:\s+(.*))?$");
+lazy_re!(ONE_LINE, r"\s{2,}(?=[A-Z][\w/()-]*(?: [\w/()-]+){0,6}:\s|[A-Z][\w ]+ (?:indicates?|is generated) )");
+lazy_re!(SCRIPT, r"^Creating Scriptblock text \((\d+) of (\d+)\):\s*(.*?)\s*(?:ScriptBlock ID:\s*(\S*)\s*(?:Path:\s*(.*?)\s*)?)?$", S);
+lazy_re!(STATE, r"^The (.+?) service (?:entered the (\w+) state|was changed from (.+?) to (.+?))\.");
+lazy_re!(TASK, r#"^User "([^"]*)"\s+(?:registered|updated|deleted|disabled) (?:the )?Task Scheduler task "([^"]*)""#);
+lazy_re!(SPLUNK_SOURCE, r"(?:Xml)?WinEventLog:(.+)$");
+lazy_re!(UNNAMED, r"c\d+|_line|_extra\d+");
+
+/// v or ""
+fn text(v: Option<&Val>) -> Cow<'_, str> {
+    v.filter(|v| v.truthy()).map_or(Cow::Borrowed(""), Val::to_text)
+}
+fn of(l: &[(&str, Option<&str>)]) -> Row {
+    let mut out = Row::new();
+    for (k, v) in l {
+        if let Some(v) = v.filter(|v| !v.is_empty()) {
+            out.set(*k, v.into());
+        }
+    }
+    out
+}
+fn all_digits(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| digit(c).is_some())
+}
+
+/// The fields of the event, read from its message
+pub fn message_fields(said: &str, eid: &str, security: bool) -> Row {
+    let said = said.replace("\r\n", "\n");
+    let mut said: Cow<str> = strip(&said).into();
+    if let Some(m) = said.starts_with("Creating ").then(|| SCRIPT.begin(&said)).flatten() {
+        return of(&[("MessageNumber", m.get(1)), ("MessageTotal", m.get(2)), ("ScriptBlockText", m.get(3)), ("ScriptBlockId", m.get(4)), ("Path", m.get(5))]);
+    }
+    if let Some(m) = said.starts_with("The ").then(|| STATE.begin(&said)).flatten() {
+        let mut out = Row::new();
+        let new = m.get(2).filter(|s| !s.is_empty());
+        out.set("param1", m.get(1).unwrap_or("").into());
+        out.set("param2", new.or(m.get(3)).unwrap_or("").into());
+        if new.is_none() {
+            out.set("param3", m.get(4).unwrap_or("").into());
+        }
+        return out;
+    }
+    if let Some(m) = said.starts_with("User \"").then(|| TASK.begin(&said)).flatten() {
+        let mut out = Row::new();
+        out.set("UserName", m.get(1).unwrap_or("").into());
+        out.set("TaskName", m.get(2).unwrap_or("").into());
+        return out;
+    }
+    if said.starts_with("CommandInvocation(") {            // PowerShell 4103: the calls, then "Context:"
+        let (body, ctx) = said.split_once("\nContext:").unwrap_or((&said, ""));
+        let (ctx, user) = ctx.split_once("\nUser Data:").unwrap_or((ctx, ""));
+        return of(&[("Payload", Some(strip(body))), ("ContextInfo", Some(strip(ctx))), ("UserData", Some(strip(user)))]);
+    }
+    if !said.contains('\n') {                              // a syslog agent writes it on one line
+        said = ONE_LINE.sub(&said, |_| "\n".into()).into();
+    }
+    let (mut head, mut out, mut last) = ("", Row::new(), None::<Str>);
+    for ln in said.split('\n') {
+        let Some(m) = ln.contains(':').then(|| LABEL.begin(ln)).flatten() else {
+            // A value of several lines: rights, a task's XML, a command. At the end of a Security message comes
+            // an explanation, at the start of the line.
+            let more = strip(ln);
+            match &last {
+                Some(l) if !more.is_empty() && (!security || ln.starts_with(is_space) || l.starts_with("TaskContent")) => {
+                    if let Some(v) = out.get_mut(l) {
+                        let had = v.to_text();
+                        *v = if had.is_empty() { more.into() } else { format!("{had}\n{more}").into() };
+                    }
+                }
+                _ if more.is_empty() => last = None,
+                _ => {}
+            }
+            continue;
+        };
+        let (label, value) = (m.get(1).unwrap_or(""), strip(m.get(2).unwrap_or("")));
+        if value.is_empty() && (WHO.contains_key(label) || UNDER.iter().any(|(h, _, _)| *h == label) || label.ends_with(" Information") || label.ends_with(" Change")) {
+            (head, last) = (label, None);
+            continue;
+        }
+        let mut f: Option<Cow<str>> = None;
+        if security {
+            f = UNDER.iter().find(|(h, l, _)| *h == head && *l == label).map(|(_, _, f)| (*f).into());
+            if f.is_none() {
+                if let (Some(who), Some(whose)) = (WHO.get(head), WHOSE.get(label)) {
+                    // 4634, 4647: their Subject is who left: the Target fields
+                    let who = if head == "Subject" && matches!(eid, "4634" | "4647") { "Target" } else { who };
+                    f = Some(format!("{who}{whose}").into());
+                }
+            }
+        }
+        if f.is_none() && label == "Source Address" && matches!(eid, "5140" | "5145" | "5142") {
+            f = Some("IpAddress".into());
+        }
+        let f = f.or_else(|| LABELS.get(label).filter(|_| security || !matches!(label, "Service File Name" | "Changes")).map(|f| (*f).into())).unwrap_or_else(|| {
+            if label == "Service File Name" {
+                return "ImagePath".into();
+            }
+            let word: String = label.chars().filter(|c| super::is_word(*c)).collect();
+            match word.strip_suffix("ID") {
+                Some(w) => format!("{w}Id"),
+                None => word,
+            }.into()
+        });
+        if out.has(&f) {                                   // the first is the event's own; words may follow it
+            last = None;
+            continue;
+        }
+        let f: Str = f.as_ref().into();
+        out.set(f.clone(), value.into());
+        last = Some(f);
+    }
+    for f in ["AccessList", "AuditPolicyChanges", "OperationType"].iter().filter(|_| security) {
+        if let Some(v) = out.get_mut(f) {
+            let t = v.to_text().into_owned();
+            let codes: Vec<&str> = CODES.iter().filter(|(w, _)| t.contains(w)).map(|(_, c)| *c).collect();
+            if !codes.is_empty() {
+                *v = format!("{} {t}", codes.join(" ")).into();
+            }
+        }
+    }
+    out
+}
+
+/// EvtxECmd's Payload: {"EventData": {"Data": [{"@Name": "Image", "#text": "..."}]}}
+fn payload(v: Option<&Val>, names: &mut Names) -> Row {
+    let mut out = Row::new();
+    let Some(Ok(Val::Dict(o))) = v.and_then(Val::as_str).map(|s| json::loads(s, names)) else { return out };
+    let mut todo = vec![&o];
+    while let Some(x) = todo.pop() {
+        for (k, y) in x.iter() {
+            if &**k == "Data" {
+                let one = std::slice::from_ref(y);
+                let many = if let Val::List(l) = y { l.as_slice() } else { one };
+                let plain: Vec<Cow<str>> = many.iter().filter(|d| !matches!(d, Val::Dict(_))).map(Val::to_text).collect();
+                if !plain.is_empty() {
+                    out.set_default("Data", plain.join("\n").into());
+                }
+                for d in many {
+                    if let Val::Dict(d) = d {
+                        if let Some(n) = d.get("@Name").filter(|n| n.truthy()) {
+                            out.set(&*n.to_text(), d.get("#text").cloned().unwrap_or_else(|| "".into()));
+                        }
+                    }
+                }
+            } else if let Val::Dict(d) = y {
+                todo.push(d);
+            } else if !k.starts_with('@') && !matches!(y, Val::Null | Val::Float(_) | Val::List(_)) {
+                out.set_default(k.clone(), y.clone());
+            }
+        }
+    }
+    out
+}
+
+fn channel(provider: Option<&Val>) -> Option<&'static str> {
+    let p = text(provider);
+    let p = lower(strip(&p));
+    if p.is_empty() {
+        return None;
+    }
+    if p.starts_with("mssql") {
+        return Some("Application");
+    }
+    CHANNEL_OF.get(p.as_str()).copied().or_else(|| CHANNELS.iter().map(|(c, _)| *c).find(|c| c.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('/'))))
+}
+
+/// Winlogbeat's Sysmon module moves these out of the event: one ECS name, another field for each event.
+fn ecs(eid: &str) -> Option<(&'static str, &'static str)> {
+    Some(match eid {
+        "3" => ("DestinationHostname", "destination.domain"),
+        "7" => ("ImageLoaded", "file.path"),
+        "10" => ("SourceImage", "process.executable"),
+        "17" | "18" => ("PipeName", "file.name"),
+        "2" | "11" | "15" | "23" | "26" | "27" | "28" | "29" => ("TargetFilename", "file.path"),
+        _ => return None,
+    })
+}
+
+/// Splunk's search results leave the provider out; for these events only one writes them.
+fn writer(channel: &str, eid: &str) -> Option<&'static str> {
+    match (channel, eid) {
+        ("system", "7045" | "7036" | "7040") => Some("Service Control Manager"),
+        ("security", "1102") | ("system", "104") => Some("Microsoft-Windows-Eventlog"),
+        _ => None,
+    }
+}
+
+/// What to add to this row, empty when it is no Windows event or has its fields already
+fn one(r: &Row, names: &mut Names) -> Row {
+    let val = |k: &str| r.get(k).cloned().unwrap_or(Val::Null);
+    let there = |k: &str| r.get(k).is_some_and(|v| !v.blank());
+    let yes = |k: &str| r.get(k).is_some_and(Val::truthy);
+    let said = |mut m: Row| {
+        m.0.retain(|(_, v)| !v.blank());
+        m
+    };
+    let mut more = Row::new();
+    let put = |m: &mut Row, l: &[(&str, &str)]| l.iter().for_each(|(k, from)| m.set(*k, val(from)));
+    // Event Viewer's CSV: five named columns and the message, which has no name. The names are in the
+    // language of the PC, the places are not.
+    if r.len() == 6 && &*r.0[5].0 == "_extra1" {
+        let id = r.0[3].1.to_text();
+        if all_digits(strip(&id)) {
+            more.set("EventID", strip(&id).into());
+            for (k, i) in [("Provider_Name", 2), ("Message", 5), ("TimeCreated", 1)] {
+                more.set(k, r.0[i].1.clone());
+            }
+        }
+    }
+    if matches!(r.get("EventData"), Some(Val::Str(s)) if s.starts_with('{')) || matches!(r.get("EventData"), Some(Val::Dict(d)) if !d.is_empty()) {
+        if yes("Channel") && there("EventID") {            // Sentinel WindowsEvent
+            return said(payload(r.get("EventData"), names));
+        }
+    }
+    if text(r.get("winlog.channel")).ends_with("Sysmon/Operational") {
+        let mut m = Row::new();
+        if let Some((f, c)) = ecs(&r.get("winlog.event_id").map_or("None".into(), Val::to_text)) {
+            if there(c) && r.get(c).and_then(Val::as_str) != Some("-") {
+                m.set(f, val(c));
+            }
+        }
+        return m;
+    }
+    if more.is_empty() && !r.has("EventID") && yes("EventId") && r.has("Payload") {
+        put(&mut more, &[("EventID", "EventId"), ("Provider_Name", "Provider")]);
+        for (k, v) in payload(r.get("Payload"), names).0 {
+            more.set(k, v);
+        }
+        return said(more);
+    }
+    if more.is_empty() && yes("ProviderName") && there("Id") && r.has("Message") {      // Get-WinEvent
+        put(&mut more, &[("EventID", "Id"), ("Provider_Name", "ProviderName"), ("Channel", "LogName"), ("Computer", "MachineName"), ("Message", "Message")]);
+    }
+    if more.is_empty() && yes("log_name") && there("event_id") && yes("source_name") {  // Winlogbeat up to version 6
+        put(&mut more, &[("EventID", "event_id"), ("Provider_Name", "source_name"), ("Channel", "log_name"), ("Computer", "computer_name")]);
+        for (k, v) in r.iter() {
+            if let Some(k) = k.strip_prefix("event_data.") {
+                more.set(k, v.clone());
+            }
+        }
+    }
+    if more.is_empty() && r.has("InstanceId") && yes("Source") && r.has("Message") {    // Get-EventLog
+        put(&mut more, &[("EventID", "EventID"), ("Provider_Name", "Source"), ("Message", "Message")]);
+    }
+    if more.is_empty() && there("action_evtlog_event_id") {                             // Cortex XDR
+        put(&mut more, &[("EventID", "action_evtlog_event_id"), ("Provider_Name", "action_evtlog_provider_name"), ("Message", "action_evtlog_message")]);
+        for (k, v) in payload(r.get("action_evtlog_data_fields"), names).0 {
+            more.set(k, v);
+        }
+    }
+    if more.is_empty() && there("winEventId") && r.get("eventId").is_some_and(|v| matches!(&*v.to_text(), "10" | "TELEMETRY_WINDOWS_EVENT")) {
+        let eid = val("winEventId").to_text().into_owned();                             // Trend Vision One
+        let log = match eid.as_str() {
+            "4103" | "4104" => Some("Microsoft-Windows-PowerShell/Operational"),
+            "7045" => Some("System"),
+            e if e.chars().count() == 4 && e.starts_with(['4', '5']) => Some("Security"),
+            _ => None,
+        };
+        more.set("EventID", eid.into());
+        more.set("Channel", log.map_or(Val::Null, Val::from));
+        for (k, v) in r.iter() {
+            if let Some(k) = k.strip_prefix("eventData").filter(|k| !k.is_empty()) {
+                more.set(k, v.clone());
+            }
+        }
+        if let Some(f) = more.get("ServiceFileName").filter(|v| v.truthy()).cloned() {
+            more.set("ImagePath", f);
+        }
+    }
+    if more.is_empty() && there("EventCode") {                                          // Splunk
+        let source = text(r.get("source").filter(|v| v.truthy()).or(r.get("Source")));
+        let log = r.get("LogName").filter(|v| v.truthy()).cloned().or_else(|| SPLUNK_SOURCE.begin(&source).and_then(|m| m.get(1)).map(Val::from));
+        more.set("EventID", val("EventCode"));
+        more.set("Channel", log.unwrap_or(Val::Null));
+        if yes("SourceName") {
+            put(&mut more, &[("Provider_Name", "SourceName"), ("Message", "Message")]);
+        }
+    }
+    if more.is_empty() {
+        return more;
+    }
+    let mut chan = more.get("Channel").filter(|v| v.truthy()).cloned().or_else(|| channel(more.get("Provider_Name")).map(Val::from));
+    let eid = more.get("EventID").map_or("None".into(), Val::to_text).into_owned();
+    let eid = strip(&eid);
+    if chan.is_none() && more.get("Provider_Name").is_some_and(|p| lower(&p.to_text()) == "microsoft-windows-eventlog") {
+        chan = match eid {                                 // a cleared log: the provider writes to both
+            "1102" => Some("Security".into()),
+            "104" => Some("System".into()),
+            _ => None,
+        };
+    }
+    let low = lower(&text(chan.as_ref()));
+    if let Some(c) = chan {
+        more.set("Channel", c);
+    }
+    if !more.get("Provider_Name").is_some_and(Val::truthy) && !yes("Provider") {
+        more.set("Provider_Name", writer(&low, eid).map_or(Val::Null, Val::from));
+    }
+    if let Some(m) = more.get("Message").filter(|v| v.truthy()).map(|m| m.to_text().into_owned()) {
+        for (k, v) in message_fields(&m, eid, low == "security").0 {
+            more.set_default(k, v);
+        }
+    }
+    said(more)
+}
+
+/// What `one` reads, and Wazuh
+const ASKED: [&str; 11] = ["_extra1", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "log_name", "data.win.system.eventID",
+    "action_evtlog_event_id", "winEventId"];
+
+/// `fields`: the rows, each Windows event with its fields
+pub fn fields(rows: &mut [Row]) {
+    let named = |rows: &[Row], l: &[&str]| rows.iter().take(50).any(|r| r.iter().any(|(k, _)| l.contains(&&**k)));
+    if named(rows, &["_raw"]) {
+        splunk_raw(rows);
+    }
+    if !named(rows, &ASKED) {
+        return;
+    }
+    rows.par_iter_mut().with_min_len(64).for_each_init(Names::default, |names, r| {
+        let more = one(r, names);
+        let user = more.get("User").filter(|v| v.truthy() && more.has("Message")).cloned();
+        let wrote = !more.is_empty() && r.get("Source").is_some_and(|s| s.truthy() && more.get("Provider_Name").is_some_and(|p| p.equals(s)));
+        for (k, v) in more.0 {
+            r.set_default(names.get(&k), v);
+        }
+        if let Some(u) = user {                            // the row's own is the account of the logging service
+            r.set("User", u);
+        }
+        if wrote {                                         // the program that wrote it: read as a machine's name
+            r.pop("Source");
+        }
+        if r.get("data.win.system.eventID").is_some_and(Val::truthy) {     // Wazuh escapes its text twice: C:\\Windows
+            for (_, v) in r.0.iter_mut().filter(|(k, _)| k.starts_with("data.win.eventdata.")) {
+                if let Some(s) = v.as_str().filter(|s| s.contains('\\')) {
+                    *v = s.replace("\\\\", "\\").replace("\\\"", "\"").into();
+                }
+            }
+        }
+    });
+}
+
+/// Search results that Splunk exports have the event itself in _raw, and few of its fields beside it.
+fn splunk_raw(rows: &mut [Row]) {
+    let raws: Vec<String> = rows.iter().map(|r| strip(&text(r.get("_raw"))).to_string()).collect();
+    let got: Vec<Row> = if raws.iter().all(|x| !x.is_empty() && !x.contains('\n') && !x.starts_with('<')) {
+        read(&raws.join("\n"), &mut Names::default()).1    // one kind of line: its reader sees all of them
+    } else {
+        raws.par_iter().map(|x| {
+            if x.starts_with(['<', '{']) || x.contains("\nLogName=") || x.contains("\nEventCode=") {
+                read(x, &mut Names::default()).1.into_iter().next().unwrap_or_default()
+            } else {
+                Row::new()
+            }
+        }).collect()
+    };
+    if got.len() == rows.len() {
+        rows.iter_mut().zip(got).for_each(|(r, more)| more.0.into_iter().filter(|(k, _)| !UNNAMED.is_full(k)).for_each(|(k, v)| r.set_default(k, v)));
+    }
+}
+
+/// `_snare_row`: a Windows event from a syslog agent (Snare's MSWinEventLog form): tab, criticality, log, number,
+/// time, EventID, source, user, type, kind, computer, category, data, message. Under the names of Splunk's text.
+pub(super) fn snare_row(line: &str, _: &mut super::Cells) -> super::Line {
+    let Some((pre, rest)) = line.split_once("MSWinEventLog") else { return Ok(None) };
+    let rest = rest.replace("#011", "\t");
+    let p: Vec<&str> = rest.split('\t').collect();
+    if p.len() < 14 || !all_digits(strip(p[5])) {
+        return Ok(None);
+    }
+    let end = if p.len() > 14 && all_digits(strip(p[p.len() - 1])) { p.len() - 1 } else { p.len() };   // the last is a counter
+    let mut out = Row::new();
+    for (k, v) in [("syslog_header", strip(pre)), ("LogName", p[2]), ("SystemTime", p[4]), ("EventCode", strip(p[5])), ("SourceName", p[6]), ("User", p[7]),
+        ("Keywords", p[9]), ("ComputerName", p[10]), ("TaskCategory", p[11])] {
+        out.set(k, v.into());
+    }
+    out.set("Message", p[13..end].join("\t").into());
+    Ok(Some(out))
+}

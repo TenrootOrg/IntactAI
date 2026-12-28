@@ -186,20 +186,27 @@ pub fn profiles(ev: &Event) -> Profiles {
     let chan = first(&[n!("Channel"), n!("LogName"), n!("log_name")]);
     let id = or(or(ev.get(n!("EventID")), || ev.get(n!("EventCode"))), || if has!(ev, "LogName", "ProviderName") { ev.get(n!("Id")) } else { None });
     let prov = first(&[n!("Provider"), n!("Provider.#attributes.Name"), n!("Provider_Name"), n!("SourceName"), n!("ProviderName"), n!("provider_name")]);
+    let view = ev.edr();
+    let numbered = view.is_some_and(|v| v.numbered);       // Sysmon's number for an EDR's event: it has no Windows log
     // Google Cloud Logging has a logName (projects/x/logs/y) and an operation.id or an eventId too: no Windows event
-    if !blank(&id) && !chan.contains("/logs/") && !(chan.is_empty() && prov.is_empty()) {
+    if !numbered && !blank(&id) && !chan.contains("/logs/") && !(chan.is_empty() && prov.is_empty()) {
         windows_event(ev, &mut out, id.as_deref(), &chan, &prov);
         return out;
     }
     // Process telemetry from an EDR export (no Windows event envelope)
-    let view = ev.edr();
     if let Some(v) = view {
-        out.add(bit((v.os, Some(v.category), None)));
-        if v.category.starts_with("registry_") {
-            out.add(bit((v.os, Some("registry_event"), None)));
+        // Sysmon's own service name too: Splunk's rules for its categories ask for it.
+        for svc in [None, Some("sysmon")].into_iter().take(if v.os == Some("windows") { 2 } else { 1 }) {
+            out.add(bit((v.os, Some(v.category), svc)));
+            if v.category.starts_with("registry_") {
+                out.add(bit((v.os, Some("registry_event"), svc)));
+            }
+            if v.category == "file_rename" {
+                out.add(bit((v.os, Some("file_event"), svc)));
+            }
         }
-        if v.category == "file_rename" {
-            out.add(bit((v.os, Some("file_event"), None)));
+        if v.category == "dns_query" {
+            add!(out, -, "dns", -);
         }
     }
     let cmd = ev.get(n!("CommandLine"));
