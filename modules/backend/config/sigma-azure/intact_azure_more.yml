@@ -1490,3 +1490,35 @@ detection:
 falsepositives:
 - Work with this application
 level: low
+---
+title: Right Password by a Script, Stopped by the Second Factor
+id: fe5f0b54-5b00-5324-92f3-44f81f4bd826
+status: experimental
+description: 'A script gave the right name and password straight to Entra, without a sign-in page. Only the second factor or a policy stopped it: somebody else can know this password.'
+references:
+- https://attack.mitre.org/techniques/T1078/004/
+- https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth-ropc
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1110
+- attack.t1078.004
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    intact.cloud: user-sign-in
+    intact.flow: ropc
+    intact.code:
+    - '50076'
+    - '50079'
+    - '50074'
+    - '50158'
+    - '53003'
+  condition: selection
+falsepositives:
+- 'An old script of the organisation, after the second factor became necessary: change the script and the password'
+level: medium

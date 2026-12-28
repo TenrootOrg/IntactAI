@@ -735,3 +735,25 @@ correlation:
 falsepositives:
 - A wrong configuration that asks again and again
 level: medium
+---
+title: Web Server Account Used sudo From a Terminal
+id: 4b5a9520-db24-5d42-9832-c1314f885672
+status: experimental
+description: 'The account of the web server ran a command as another user, with a terminal. A web server has no terminal: a person who took it over made one.'
+references:
+- https://attack.mitre.org/techniques/T1548/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548.003
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    text|re: 'sudo(\[\d+\])?:\s+(www-data|apache|nginx|httpd|http|tomcat\d*|wwwrun|jetty|jboss) : (.*; )?TTY=(pts/|tty)\S* ;.*USER=.*COMMAND='
+  condition: selection
+falsepositives:
+- An administrator who became the account of the web server for a repair
+level: high

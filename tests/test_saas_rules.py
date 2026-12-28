@@ -515,7 +515,7 @@ class Rules(unittest.TestCase):
     def test_the_rules_are_generic_and_say_their_source(self):
         self.assertEqual(len({d["id"] for d in self.docs.values()}), len(self.docs))
         for d in self.docs.values():
-            published = [r for r in d.get("references") or [] if re.search(r"github\.com/(panther-labs|Azure/Azure-Sentinel|chronicle|okta|splunk|SigmaHQ|Yamato-Security)", r)]
+            published = [r for r in d.get("references") or [] if re.search(r"github\.com/(panther-labs|Azure/Azure-Sentinel|chronicle|okta|splunk|SigmaHQ|Yamato-Security|scanner-inc)", r)]
             self.assertEqual("condition adapted" in d["author"], bool(published), d["title"])
 
     def test_odd_values_break_nothing(self):

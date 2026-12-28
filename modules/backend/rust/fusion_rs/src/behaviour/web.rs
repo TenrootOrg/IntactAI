@@ -31,6 +31,7 @@ lazy_re!(SECRET, concat!(r"/(?:\.env(?:\.[\w-]+)?|\.git/(?:config|HEAD|index|log
 lazy_re!(MAP, concat!(r"/(?:openapi\.(?:json|ya?ml)|swagger(?:\.json|\.ya?ml|-ui(?:\.html|/)|/)|v[23]/api-docs|api-docs|server-status|",
     r"server-info|phpmyadmin/?|phpinfo\.php|actuator/?|actuator/(?:mappings|beans|metrics)|metrics|_profiler|debug/pprof|",
     r"elmah\.axd|trace\.axd)$|\.js\.map$"), I);
+lazy_re!(API, r"/(api|rest|odata|v\d{1,2})/", I);
 lazy_re!(TOOL, concat!(r"^-?$|curl|wget|python|aiohttp|httpx|go-http-client|libwww|^java/|okhttp|axios|node-fetch|undici|scrapy|httpie|",
     r"powershell|nuclei|zgrab|masscan|nmap|nikto|sqlmap|gobuster|dirbuster|feroxbuster|ffuf|fuzz"), I);
 const SIZES: [&str; 15] = ["sc-bytes", "body_bytes_sent", "bytes_sent", "bytes", "size", "response_size", "ResponseSize", "edgeResponseBytes", "EdgeResponseBytes",
@@ -370,7 +371,21 @@ fn one<'v, 'a>(src: &'a Val, vs: &[Seen<'v, 'a>], on: &(dyn Fn(&str) -> Option<&
                 kinds.push((v.site.clone(), kind), (*t, (*v, v.path.clone())));
             }
         }
-        for (site, l) in reads(kinds, p.num("window_s")?, p.num("objects")?).into_iter().filter(|_| lone()) {
+        // One number after the other, from an API or with a script. (In the pages of a shop, a reader and a search engine do this too.)
+        let mut walks: Kinds = Groups::new();
+        let script = agents(vs).iter().any(|a| TOOL.is_match(a));
+        for (k, l) in kinds.1.iter().filter(|(_, l)| script || l.iter().any(|x| API.is_match(&x.1.0.path))) {
+            let mut l: Vec<_> = l.iter().filter_map(|x| Some((x.0, x.1.1.rsplit(['/', '=']).next()?.parse::<u64>().ok()?, x))).collect();
+            l.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for run in l.chunk_by(|a, b| b.1 == a.1 + 1).filter(|r| r.len() as f64 >= p.num("in_order").unwrap_or(50.0)) {
+                run.iter().for_each(|x| walks.push(k.clone(), x.2.clone()));
+            }
+        }
+        let mut found = reads(kinds, p.num("window_s")?, p.num("objects")?);
+        if found.is_empty() {
+            found = reads(walks, p.num("in_order_s")?, p.num("in_order")?);
+        }
+        for (site, l) in found.into_iter().filter(|_| lone()) {
             let sev = if outsider() { p.val("severity") } else { "low".into() };
             out.push(row("web-bulk-read", "One client read many objects of one kind", sev, &l[0].2, vec![ip(), ("domain", (&*site).into()), ("url", format!("{site}{}", l[0].1).into())],
                 format!("{who} read within {} min from {}: {}", p.minutes("window_s")?, from(&site), each(&l, "different objects of"))));

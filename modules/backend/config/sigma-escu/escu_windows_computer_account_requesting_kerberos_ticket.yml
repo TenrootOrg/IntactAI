@@ -23,7 +23,7 @@ detection:
   sel3:
     src_ip: ::1
   condition: (sel1 and sel2 and not sel3)
-level: medium
+level: low
 x-escu:
   type: TTP
   tests:

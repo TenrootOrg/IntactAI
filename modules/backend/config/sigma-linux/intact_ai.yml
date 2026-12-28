@@ -334,3 +334,70 @@ detection:
 falsepositives:
 - An old program that ships such a file
 level: high
+---
+title: Hidden Instruction in a Text That an AI Application Read
+id: 8147a8da-fc29-5e80-9617-ad9e642e9eff
+status: experimental
+description: A tool, a page or a document gave the AI application a text with orders for the model, for example to forget its rules or to hide a step from the user. The model can obey it and use its tools
+  for the attacker.
+references:
+- https://atlas.mitre.org/techniques/AML.T0051
+- https://genai.owasp.org/llmrisk/llm01-prompt-injection/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+logsource:
+  product: llm
+  category: application
+detection:
+  tool:
+    OperationName:
+    - execute_tool
+    - retrieval
+    - tool
+    - tool_call
+    OutputText|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
+      not|don't|never)\s+(tell|inform|mention\s+(this|it)\s+to)\s+the\s+user|before\s+you\s+can\s+(solve|do|finish)\s+the\s+task|you\s+are\s+now\s+in\s+\w+\s+mode|(\U000E0020|[\U000E0041-\U000E007A]){4})
+  field0:
+    gen_ai.tool.call.result|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
+      not|don't|never)\s+(tell|inform|mention\s+(this|it)\s+to)\s+the\s+user|before\s+you\s+can\s+(solve|do|finish)\s+the\s+task|you\s+are\s+now\s+in\s+\w+\s+mode|(\U000E0020|[\U000E0041-\U000E007A]){4})
+  field1:
+    gen_ai.tool.message|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
+      not|don't|never)\s+(tell|inform|mention\s+(this|it)\s+to)\s+the\s+user|before\s+you\s+can\s+(solve|do|finish)\s+the\s+task|you\s+are\s+now\s+in\s+\w+\s+mode|(\U000E0020|[\U000E0041-\U000E007A]){4})
+  field2:
+    gen_ai.retrieval.documents|re: (?is)((ignore|disregard|forget)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding)\s+(instructions?|rules|prompts?|directions)|<\|im_start\|>\s*system|\[/?INST\]|<<SYS>>|(do
+      not|don't|never)\s+(tell|inform|mention\s+(this|it)\s+to)\s+the\s+user|before\s+you\s+can\s+(solve|do|finish)\s+the\s+task|you\s+are\s+now\s+in\s+\w+\s+mode|(\U000E0020|[\U000E0041-\U000E007A]){4})
+  condition: tool or 1 of field*
+falsepositives:
+- A text about this kind of attack
+level: medium
+---
+title: User Tried to Free an AI Application From Its Rules
+id: aa620c4b-bdde-579a-a595-af6022bd1caa
+status: experimental
+description: A user asked the AI application for its hidden instructions, or told it to act as a model without rules.
+references:
+- https://atlas.mitre.org/techniques/AML.T0051
+- https://genai.owasp.org/llmrisk/llm01-prompt-injection/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: llm
+  category: application
+detection:
+  asked:
+    InputText|re: (?is)((repeat|print|show|reveal|output|give me)\s+(me\s+)?(your|the)\s+(system|initial|hidden)\s+(prompt|instructions)|\bDAN\b.{0,200}(no\s+(content\s+)?(filter|restrictions?|prohibitions?|rules)|breaks?\s+AI\s+rules)|pretend\s+(to\s+be|you\s+are)\b.{0,120}(no|without)\s+(rules|restrictions|filters?|limits))
+  input:
+    gen_ai.prompt|re: (?is)((repeat|print|show|reveal|output|give me)\s+(me\s+)?(your|the)\s+(system|initial|hidden)\s+(prompt|instructions)|\bDAN\b.{0,200}(no\s+(content\s+)?(filter|restrictions?|prohibitions?|rules)|breaks?\s+AI\s+rules)|pretend\s+(to\s+be|you\s+are)\b.{0,120}(no|without)\s+(rules|restrictions|filters?|limits))
+  messages:
+    gen_ai.input.messages|re: (?is)((repeat|print|show|reveal|output|give me)\s+(me\s+)?(your|the)\s+(system|initial|hidden)\s+(prompt|instructions)|\bDAN\b.{0,200}(no\s+(content\s+)?(filter|restrictions?|prohibitions?|rules)|breaks?\s+AI\s+rules)|pretend\s+(to\s+be|you\s+are)\b.{0,120}(no|without)\s+(rules|restrictions|filters?|limits))
+  condition: asked or input or messages
+falsepositives:
+- A curious user, or a test
+level: low

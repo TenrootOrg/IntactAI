@@ -506,6 +506,14 @@ class NewNetwork(unittest.TestCase):
         self.assertEqual([("Ann", "198.51.100.9")], self.hits(*self.week(), steal))
         self.assertEqual(1, len(self.hits(*self.week(), steal, self.act(5 * self.DAY + 60, "ann", "198.51.100.77", "Secret Read"))), "one finding for one network")
 
+    def test_an_application_with_its_secret(self):
+        def app(day, ip, code="0"):
+            return {"n": {"ts": iso(BASE + day * self.DAY), "src_ip": ip}, "raw": {"Category": "ServicePrincipalSignInLogs", "ServicePrincipalName": "svc-invoice", "ResultType": code}}
+        old = [app(d, "203.0.113.7") for d in range(12)]
+        self.assertEqual([("svc-invoice", "198.51.100.9")], self.hits(*old, app(12, "198.51.100.9")))
+        self.assertEqual([], self.hits(*old, app(12, "198.51.100.9", "7000215")), "a wrong secret opened nothing")
+        self.assertEqual([], self.hits(*(app(d, f"198.{50 + d}.100.4") for d in range(13))), "a service of the cloud: each day another address")
+
     def test_the_history_of_all_files_counts(self):
         steal = self.act(5 * self.DAY, "ann", "198.51.100.9", "Access Key Created")
         self.assertEqual([("ann", "198.51.100.9")], self.parts([[steal], self.week()]), "the sign-ins are a file of their own")

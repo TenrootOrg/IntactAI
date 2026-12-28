@@ -443,3 +443,31 @@ detection:
 falsepositives:
 - 'A service account: give it a key'
 level: low
+---
+title: Snowflake Session of a Known Attack Program
+id: c50455f7-30fa-5b7c-bca2-3b14c053194f
+status: experimental
+description: A program that is known from the theft of data out of many Snowflake accounts made the session.
+references:
+- https://attack.mitre.org/techniques/T1213/
+- https://github.com/scanner-inc/detection-rules-snowflake/blob/main/rules/snowflake_known_malicious_client_application_session.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213
+logsource:
+  product: snowflake
+  service: intact
+detection:
+  selection:
+    saas.clientenvironment|contains: rapeflake
+  id:
+    saas.clientapplicationid|contains: rapeflake
+  app:
+    saas.clientenvironmentapplication|contains: rapeflake
+  condition: 1 of *
+falsepositives:
+- None known
+level: high

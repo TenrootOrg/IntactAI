@@ -139,3 +139,27 @@ detection:
 falsepositives:
 - The people who use the server
 level: low
+---
+title: Token Without a Signature Sent to a Web Server
+id: 19e6b9ca-e5ec-5485-a7b6-147ca91c86a6
+status: experimental
+description: A request held a sign-in token (JWT) that says it has no signature. A server that accepts it lets each person write who they are.
+references:
+- https://attack.mitre.org/techniques/T1606/001/
+- https://portswigger.net/web-security/jwt
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1190
+- attack.t1606.001
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-uri-query|re: (eyJhbGciOi(JOb25lI|JuT05FI|Jub25lI|JOT05FI)|eyJ0eXAiOiJKV1QiLCJhbGciOi(JOb25lI|Jub25lI|JOT05FI))
+  condition: selection
+falsepositives:
+- A security test
+level: medium

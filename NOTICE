@@ -92,6 +92,11 @@ Logwarden (GCP policies adapted to Sigma in modules/backend/config/sigma-gcp)
   License: Apache-2.0
   Source:  https://github.com/trufflesecurity/logwarden
 
+Scanner detection rules (Notion, Slack, Duo, Box, Dropbox and Snowflake rules adapted to Sigma in modules/backend/config/sigma-saas)
+  Copyright (c) Scanner, Inc.
+  License: Apache-2.0
+  Source:  https://github.com/scanner-inc
+
 Falco rules, Aqua Security Tracee and MITRE CAR (detections adapted in modules/backend/config/sigma-linux)
   Copyright (c) The Falco Authors; Aqua Security Software Ltd.; The MITRE Corporation
   License: Apache-2.0

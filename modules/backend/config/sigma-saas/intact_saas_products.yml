@@ -4041,3 +4041,322 @@ detection:
 falsepositives:
 - A new telephone
 level: medium
+---
+title: Notion Encryption Key Revoked or Time Before Deletion Changed
+id: cb9f09a3-7608-56ec-884f-55e44b550e7a
+status: experimental
+description: A person revoked the encryption key of the workspace, or changed how long deleted pages can come back. After this, lost pages can be lost for good.
+references:
+- https://attack.mitre.org/techniques/T1485/
+- https://github.com/scanner-inc/detection-rules-notion/blob/main/rules/notion_encryption_or_compliance_control_changed.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.defense-evasion
+- attack.t1485
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - workspace.ekm.wek.revoked
+    - workspace.settings.delete_from_trash_delay
+    - workspace.settings.purge_delay
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Notion Central Sign-in Service Changed
+id: 7cc30b10-b933-5139-a2e5-feb1e090ca6e
+status: experimental
+description: A person changed which central service signs users in. An attacker who can do this signs in as each user.
+references:
+- https://attack.mitre.org/techniques/T1556/007/
+- https://github.com/scanner-inc/detection-rules-notion/blob/main/rules/notion_saml_sso_configuration_changed.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.007
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - workspace.saml_sso_idp_metadata_url_added
+    - workspace.saml_sso_idp_metadata_url_removed
+    - workspace.saml_sso_idp_metadata_url_updated
+    - workspace.saml_sso_idp_metadata_xml_added
+    - workspace.saml_sso_idp_metadata_xml_removed
+    - workspace.saml_sso_idp_metadata_xml_updated
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Notion AI Agent or Tool Server Connected
+id: a0b7bcfd-182d-5a7c-aa52-36fbd31dce3c
+status: experimental
+description: A person connected an AI agent or a tool server to the workspace. It can read the pages that this person can read.
+references:
+- https://attack.mitre.org/techniques/T1213/
+- https://github.com/scanner-inc/detection-rules-notion/blob/main/rules/notion_ai_mcp_connected.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.persistence
+- attack.t1213
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - workspace.mcp.server_connected
+    - workspace.mcp.client_added
+    - workspace.custom_agent.created
+    - workspace.custom_agent.published
+  condition: selection
+falsepositives:
+- Ordinary use of an AI agent
+level: low
+---
+title: Notion Page Open to Everybody
+id: 6f122a6c-3093-587f-9379-9525b193e10d
+status: experimental
+description: A page is open to each person who has the link.
+references:
+- https://attack.mitre.org/techniques/T1567/
+- https://github.com/scanner-inc/detection-rules-notion/blob/main/rules/notion_page_shared_to_web.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - page.permissions.shared_to_public_role_added
+    - page.permissions.shared_to_public_role_updated
+  condition: selection
+falsepositives:
+- A page that is made for customers
+level: low
+---
+title: Notion Second Factor or Password of a User Changed
+id: f841da5a-a882-531b-be16-29a8eb69ef61
+status: experimental
+description: A user removed the password or changed the second factor. After a theft of the account, this keeps the owner out.
+references:
+- https://attack.mitre.org/techniques/T1556/006/
+- https://github.com/scanner-inc/detection-rules-notion/blob/main/rules/notion_user_auth_method_removed.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user.settings.login_method.password_removed
+    - user.settings.login_method.mfa_totp_updated
+    - user.settings.login_method.mfa_sms_updated
+    - user.settings.login_method.mfa_backup_code_updated
+  condition: selection
+falsepositives:
+- A user with a new telephone
+level: low
+---
+title: Notion Limits for Guests, Public Pages or Export Changed
+id: def13085-c146-5e7f-8a23-022caf0cab8e
+status: experimental
+description: A person changed the rules for guests, public pages, invitations or exports of the workspace.
+references:
+- https://attack.mitre.org/techniques/T1562/001/
+- https://github.com/scanner-inc/detection-rules-notion/blob/main/rules/notion_workspace_security_setting_changed.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - workspace.settings.allow_guests_setting_updated
+    - workspace.settings.allow_public_page_sharing_setting_updated
+    - workspace.settings.invite_link_setting_updated
+    - workspace.settings.allow_content_export_setting_updated
+    - workspace.settings.integration_restriction_settings_updated
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low
+---
+title: Slack Ended a Session That Looked Stolen
+id: c6474870-1799-516a-936d-cf5fb4e70b8f
+status: experimental
+description: Slack signed a user out because the session looked stolen.
+references:
+- https://attack.mitre.org/techniques/T1539/
+- https://github.com/scanner-inc/detection-rules-slack/blob/main/rules/slack_user_logout_due_to_suspicious_activity.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1539
+- attack.t1078.004
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user_logout_compromised
+  condition: selection
+falsepositives:
+- 'Slack was wrong: ask the user about the time and the device'
+level: medium
+---
+title: Dropbox Application Connected for the Whole Team
+id: 75949429-16e3-5069-9065-dfe7240898e9
+status: experimental
+description: An administrator connected an application that can reach the files of the whole team.
+references:
+- https://attack.mitre.org/techniques/T1550/001/
+- https://github.com/scanner-inc/detection-rules-dropbox/blob/main/rules/dropbox_team_application_added.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.collection
+- attack.t1550.001
+logsource:
+  product: dropbox
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - app_link_team
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: low
+---
+title: Duo Password of an Administrator Reset
+id: 8e19c8c0-1d44-569b-a6b1-bdfcb8a1fd60
+status: experimental
+description: The password of a Duo administrator was reset. This account decides about the second factor of each user.
+references:
+- https://attack.mitre.org/techniques/T1098/
+- https://github.com/scanner-inc/detection-rules-cisco-duo/blob/main/rules/cisco_duo_admin_password_reset.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - admin_password_reset
+  condition: selection
+falsepositives:
+- 'The administrator forgot the password: confirm by telephone'
+level: medium
+---
+title: Duo Administrator Deleted
+id: 3a7fe322-3183-509a-9d03-acde9e5a8a96
+status: experimental
+description: A person deleted a Duo administrator. Attackers lock the owner out in this way.
+references:
+- https://attack.mitre.org/techniques/T1531/
+- https://github.com/scanner-inc/detection-rules-cisco-duo/blob/main/rules/cisco_duo_admin_deleted.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - admin_delete
+  condition: selection
+falsepositives:
+- The person left the organisation
+level: low
+---
+title: Duo Sign-in With a Code That Replaces the Second Factor
+id: d6e7e0f1-fc43-5c4e-8707-fe9f4f50babd
+status: experimental
+description: A user signed in with a code from the help desk, not with the telephone. If no person asked for the code, the account is stolen.
+references:
+- https://attack.mitre.org/techniques/T1556/006/
+- https://github.com/scanner-inc/detection-rules-cisco-duo/blob/main/rules/cisco_duo_bypass_code_is_used_to_authenticate_user_request.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    saas.reason|re: (?i)^(bypass.user|valid.passcode)$
+    saas.result|re: (?i)^success$
+  code:
+    saas.factor|re: (?i)bypass
+  user:
+    saas.reason|re: (?i)^bypass.user$
+  condition: selection and (code or user)
+falsepositives:
+- The telephone of the user is lost
+level: low
+---
+title: Box Sign-in From a Device That Is Not Permitted
+id: b137c52f-bc67-574d-8434-d298bcea94ef
+status: experimental
+description: The device did not pass the check of the organisation.
+references:
+- https://attack.mitre.org/techniques/T1078/004/
+- https://github.com/scanner-inc/detection-rules-box/blob/main/rules/box_untrusted_device_login.yml
+author: Scanner (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1078.004
+logsource:
+  product: box
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - DEVICE_TRUST_CHECK_FAILED
+  condition: selection
+falsepositives:
+- A new or a private computer
+level: low

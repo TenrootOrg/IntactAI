@@ -127,7 +127,7 @@ fn defaults() -> Row {
     "web-host-sweep": {"hosts": 100, "answered": 3, "window_s": 3600, "severity": "medium", "severity_with_answers": "high"},
     "web-attack-kinds": {"kinds": 3, "window_s": 3600, "severity": "medium"},
     "web-login-guessed": {"failures": 10, "window_s": 3600, "severity": "high"},
-    "web-bulk-read": {"objects": 200, "window_s": 3600, "severity": "medium"},
+    "web-bulk-read": {"objects": 200, "in_order": 25, "in_order_s": 600, "window_s": 3600, "severity": "medium"},
     "web-page-walk": {"pages": 20, "window_s": 600, "severity": "medium", "severity_after_guess": "high"},
     "web-changes-after": {"writes": 5, "severity": "high", "severity_after_scan": "medium"},
     "web-blind-write": {"refused": 20, "severity": "medium"},
@@ -183,7 +183,7 @@ fn column(name: &Str) -> (bool, bool) {
             return *c;
         }
         let l: String = lower(name).chars().filter(char::is_ascii_lowercase).collect();
-        let c = (OUTCOME_KEYS.iter().any(|k| l.ends_with(k)), l.ends_with("errorcode") || l.ends_with("errornumber") || l == "resulttype");
+        let c = (OUTCOME_KEYS.iter().any(|k| l.ends_with(k)) || matches!(&*l, "event" | "activity" | "eventname"), l.ends_with("errorcode") || l.ends_with("errornumber") || l == "resulttype");
         if seen.len() > 100_000 {
             seen.clear();
         }
@@ -256,6 +256,28 @@ const ENTRA_RIGHT: &[&str] = &["50055", "50074", "50076", "50079", "50158", "530
 
 fn windows_event(raw: &Row) -> bool {
     !get(raw, "EventID").blank() && ["Channel", "Provider", "SourceName", "ProviderName"].iter().any(|k| get(raw, k).truthy())
+}
+
+lazy_re!(ONLY_OUTCOME, r"^(fail(ed|ure)?|denied|rejected|invalid|unsuccessful|success(ful)?|succeeded|accepted|ok|true|false)$", I);
+/// Columns that say what was done: "delete file" with the result "failed" is no sign-in
+const ACT: &[&str] = &["action", "activity", "operation", "event", "eventtype", "eventname", "method", "command", "cmdline", "commandline", "api", "object", "resource",
+    "target", "targetname", "rule", "url", "uri", "path", "file", "filename", "filepath", "process", "processname", "query", "statement", "message", "text", "description", "subject", "dstport", "destport",
+    "destinationport", "protocol", "bytes", "bytesin", "bytesout", "type", "category"];
+
+/// A small table of a user, an address and how it ended, and no word about anything else: sign-ins, also when the name of
+/// the file does not say so ("export.csv").
+fn sign_in_table(n: &Row, raw: &Row) -> bool {
+    let mut ended = false;
+    get(n, "user").truthy() && get(n, "src_ip").truthy() && raw.len() <= 12 && raw.iter().all(|(k, v)| {
+        let l: String = lower(k).chars().filter(char::is_ascii_lowercase).collect();
+        let v = v.to_text();
+        let v = strip(&v);
+        if matches!(&*l, "result" | "status" | "outcome" | "action" | "event" | "eventtype" | "success") && ONLY_OUTCOME.is_match(v) {
+            ended = true;
+            return true;
+        }
+        v.is_empty() || v == "-" || !ACT.contains(&&*l) || AUTH.is_match(&v.replace(['_', '.'], " "))
+    }) && ended
 }
 
 /// (user, source, ok, mfa) when the row is an authentication
@@ -354,7 +376,7 @@ fn auth_event(r: &Item, is_auth: bool) -> Option<(String, Val, bool, bool)> {
         None if OK.is_match(&text) => true,
         None => return None,
     };
-    if !(is_auth || phrase || entra.is_some() || AUTH.is_match(&text) || MFA_AUTH.is_match(&text)) {
+    if !(is_auth || phrase || entra.is_some() || sign_in_table(n, raw) || AUTH.is_match(&text) || MFA_AUTH.is_match(&text)) {
         return None;
     }
     Some((lower(&user.to_text()), src, ok, MFA.is_match(&text)))
@@ -1502,6 +1524,16 @@ fn mailbox_copied(raw: &Row) -> Option<&'static str> {
     Some(if how.contains("IMAP4") || how.contains("POP3") { OLD_PROGRAM } else { "copied mail folders" })
 }
 
+const NEW_FOR_APP: &str = "signed in with the secret of the application";
+
+/// The application that signed in with its own secret: Entra's log of these has no user
+fn app_signed_in(raw: &Row) -> Option<String> {
+    let of = |l: [&str; 3]| l.iter().map(|k| raw.text(k)).find(|v| !v.is_empty());
+    of(["category", "Category", "Type"]).filter(|c| c.contains("ServicePrincipalSignIn"))?;
+    of(["ResultType", "resultType", "status.errorCode"]).filter(|c| c == "0")?;
+    of(["ServicePrincipalName", "properties.servicePrincipalName", "servicePrincipalName"]).or_else(|| of(["AppId", "properties.appId", "appId"]))
+}
+
 const DAY: f64 = 86400.0;
 
 struct Act {
@@ -1527,7 +1559,9 @@ pub fn visits(rows: &[Item], about: &str) -> Val {
     let is_auth = ABOUT_AUTH.is_match(about);
     let all: Vec<(String, String, f64, Vec<String>, &Row)> = rows.par_iter().with_min_len(256).filter_map(|r| {
         let n = &r.n;
-        let user = lower(strip(get(n, "user").as_str()?)).to_string();
+        let app = if get(n, "user").truthy() { None } else { app_signed_in(&r.raw) };
+        let user = app.as_deref().or_else(|| get(n, "user").as_str())?;
+        let user = lower(strip(user)).to_string();
         let net = if user.is_empty() || user.ends_with('$') { None } else { network(get(n, "src_ip")) }?;
         let ts = get(n, "ts");
         let t = if ts.blank() { None } else { ts::to_utc(&ts.to_text()).map(ts::seconds) }?;
@@ -1541,6 +1575,7 @@ pub fn visits(rows: &[Item], about: &str) -> Val {
             what.extend(l.iter().filter_map(|d| Some(d.as_str()?.strip_prefix("sigma: ")?.to_string())));
         }
         what.extend(mailbox_copied(&r.raw).map(String::from));
+        what.extend(app.map(|_| NEW_FOR_APP.to_string()));
         Some((user, net, t, what, n))
     }).collect();
     let mut first: FxHashMap<(&str, &str, i64, &[String]), (f64, &Row)> = FxHashMap::default();
@@ -1550,7 +1585,8 @@ pub fn visits(rows: &[Item], about: &str) -> Val {
             *at = (*t, n);
         }
     }
-    Val::List(first.into_iter().map(|((user, net, _, what), (t, n))| Val::List(vec![user.into(), net.into(), Val::Float(t), get(n, "ts").clone(), get(n, "user").clone(),
+    let name = |n: &Row, user: &str| if get(n, "user").truthy() { get(n, "user").clone() } else { user.into() };
+    Val::List(first.into_iter().map(|((user, net, _, what), (t, n))| Val::List(vec![user.into(), net.into(), Val::Float(t), get(n, "ts").clone(), name(n, user),
         get(n, "src_ip").clone(), Val::List(what.iter().map(|w| w.as_str().into()).collect())])).collect())
 }
 
@@ -1613,7 +1649,8 @@ impl Visits {
                 continue;
             }
             // an old mail program asks for no second factor: also where the owner uses one each day
-            let rare = |w: &String| w == OLD_PROGRAM || daily[&(user, w.as_str())].values().filter(|t| **t < start).count() * 2 < known;
+            // (nor does an application, and it stays in its data centre)
+            let rare = |w: &String| w == OLD_PROGRAM || w == NEW_FOR_APP && moves <= 2.0 || daily[&(user, w.as_str())].values().filter(|t| **t < start).count() * 2 < known;
             let acts: Vec<&Act> = acts.into_iter().filter(|a| a.what.iter().any(rare)).collect();
             let Some(one) = acts.first() else { continue };
             let what: BTreeSet<&str> = acts.iter().flat_map(|a| &a.what).filter(|w| rare(w)).map(String::as_str).collect();

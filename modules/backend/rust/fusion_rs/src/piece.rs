@@ -41,6 +41,11 @@ pub struct Known {
     pub scales: Scales,
 }
 
+/// The log of an AI application often names no person and no address: it is a table all the same, and the rules about AI read it.
+fn ai_log(rows: &[Item]) -> bool {
+    rows.iter().take(50).any(|r| r.n.get("ts").is_some_and(Val::truthy) && crate::sigma::profiles::AI_TEXT.iter().any(|k| r.raw.has(k)))
+}
+
 #[cfg_attr(not(feature = "module"), allow(dead_code))]
 pub struct Failed(String);
 impl From<Raised> for Failed {
@@ -173,6 +178,7 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
             (fmt, rows, left, text)
         }
     };
+    parse::inside(&mut rows);
     if rows.iter().take(300).any(|r| r.has("EventLog")) {
         parse::event_table(&mut rows);
     }
@@ -238,7 +244,7 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
         }
     });
     let big = fmt.to_uppercase();
-    if !out.is_empty() && (given || cloudtrail || columns::recognized(&out)?) {
+    if !out.is_empty() && (given || cloudtrail || ai_log(&out) || columns::recognized(&out)?) {
         sum.set("via", if given { "reader" } else { "parser" }.into());
         let Some(Val::Dict(m)) = sum.get("mapping") else { unreachable!() };
         let cols: Vec<String> = m.iter().map(|(f, c)| format!("{f}={}", c.to_text())).collect();

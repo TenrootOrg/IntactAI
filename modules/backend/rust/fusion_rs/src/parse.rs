@@ -452,6 +452,36 @@ fn json_obj(ln: &str, f: &mut Flattener) -> Line {
     Ok(json_line(t, &mut f.cells.names).map(|d| flat(splunk(&d), &mut f.cells.names)))
 }
 
+/// The line that a program wrote, where a collector (Docker, Kubernetes, Fluent Bit, Elastic, Sentinel) keeps it as one text.
+const SAID: [&str; 6] = ["log", "message", "Message", "MESSAGE", "LogMessage", "LogEntry"];
+
+/// Such a line is read as the log it is: JSON, or the line of a web server. The collector's own columns stay, and so
+/// does the line: some rules read the words. (Google's "textPayload" has a reader of its own.) Without this
+/// an attack on a web site in a container was a text in "log", which no rule reads (2026-12-28).
+pub fn inside(rows: &mut [Row]) {
+    let line = |r: &Row| {
+        // (Elastic has read the event already.)
+        if ["event.original", "event.action", "event.category", "event.provider", "eventName", "EventID"].iter().any(|k| r.has(k)) {
+            return None;
+        }
+        SAID.iter().find_map(|k| r.get(k).and_then(Val::as_str).map(strip).filter(|t| t.starts_with('{') && t.ends_with('}') && !t.contains("\"audit.k8s.io")
+            || t.contains(" [") && t.contains("] \"") && t.contains(" HTTP/")).map(|_| *k))
+    };
+    if !rows.iter().take(200).any(|r| line(r).is_some()) {
+        return;
+    }
+    rows.par_iter_mut().with_min_len(64).for_each_init(Flattener::default, |f, r| {
+        let Some(k) = line(r) else { return };
+        let Some(Val::Str(t)) = r.get(k).cloned() else { return };
+        let got = if strip(&t).starts_with('{') { json_obj(&t, f) } else { lines::clf_row(&t, &mut f.cells) };
+        if let Ok(Some(own)) = got {
+            if own.len() > 1 {
+                own.0.into_iter().for_each(|(k, v)| if &*k == "host" { r.set_default(k, v) } else { r.set(k, v) });
+            }
+        }
+    });
+}
+
 /// Every line through one reader; a line that gives no row is a leftover.
 fn by_line<T: Default, F: Fn(&str, &mut T) -> Line + Sync>(lines: &[&str], f: F) -> (Vec<Row>, Vec<String>) {
     let lines = &lines[..lines.len().min(MAX_ROWS)];

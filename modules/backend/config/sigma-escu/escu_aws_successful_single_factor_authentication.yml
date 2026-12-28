@@ -22,7 +22,9 @@ detection:
     errorCode: null
   sel3:
     additionalEventData.MFAUsed: 'No'
-  condition: (sel1 and sel2 and sel3)
+  failed:
+    responseElements.ConsoleLogin: Failure
+  condition: (sel1 and sel2 and sel3) and not failed
 level: medium
 x-escu:
   type: TTP

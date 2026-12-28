@@ -96,6 +96,25 @@ BROKER = {**user_in(risk="none"), "AppId": "29d9ed98-a469-4536-ade2-f981bc1d605e
 BROWSER = {**user_in(at="10:05", risk="none"), "AppDisplayName": "OfficeHome", "IncomingTokenType": "primaryRefreshToken", "OriginalTransferMethod": "deviceCodeFlow", "UserAgent": "Mozilla/5.0 (Windows NT 10.0)"}
 
 # rule: (attack, [everyday, ...])
+def door(who, at="10:00", ip=IP, client="IMAP4", code="50126", flow="none"):
+    return {**user_in(who, at, "none", code), "IPAddress": ip, "ClientAppUsed": client, "AuthenticationProtocol": flow}
+
+
+def session(country, at="10:00", sid="s-1", code="0"):
+    return {**user_in(at=at, risk="none", code=code), "SessionId": sid, "Location": country}
+
+
+def reset(who, at="10:00", ip=IP):
+    return {**audit("Self-service password reset flow activity progress", who, at, ip, who), "LoggedByService": "Self-service Password Management", "Category": "UserManagement"}
+
+
+def center(i, said="Failure", ip=IP):
+    return {"eventVersion": "1.08", "eventTime": f"2026-09-01T10:{i:02}:00Z", "eventSource": "signin.amazonaws.com", "eventName": "CredentialVerification", "awsRegion": "eu-west-1",
+            "sourceIPAddress": ip, "userAgent": "Mozilla/5.0", "userIdentity": {"type": "Unknown", "accountId": "111122223333"}, "eventType": "AwsServiceEvent",
+            "serviceEventDetails": {"CredentialVerification": said}, "additionalEventData": {"CredentialType": "PASSWORD", "AuthWorkflowID": f"w-{i}"}}
+
+
+ANN, BOB, DAN = "ann@example.org", "bob@example.org", "dan@example.org"
 RULES = {
     "M365 Link Opened Before Defender Took the Mail Back": (
         [click("m1"), taken("m1")],
@@ -181,6 +200,19 @@ RULES = {
         [web("POST", "/shop/upload/"), web("GET", "/shop/files/a.php?x=1", "02:40")],
         [[web("POST", "/shop/upload/"), web("GET", "/shop/files/a.png", "02:40")], [web("POST", "/shop/upload/"), web("GET", "/shop/files/a.php", "02:40", OFFICE)],
          [web("POST", "/shop/upload/"), web("GET", "/shop/files/a.php", "02:40", code=404)], [web("POST", "/shop/upload/"), web("GET", "/shop/files/a.php", "40:40")]]),
+    "One Address Tried Several Accounts Through an Old Mail Protocol": (
+        [door(ANN), door(BOB, "10:10"), door(DAN, "10:20", client="Mobile Apps and Desktop clients", flow="ropc")],
+        [[door(ANN), door(BOB, "10:10"), door(BOB, "10:20")], [door(w, client="Browser") for w in (ANN, BOB, DAN)],
+         [door(ANN), door(BOB, ip=OFFICE), door(DAN, ip="192.0.2.4")], [door(ANN), door(BOB, "12:00"), door(DAN, "14:00")]]),
+    "One Session Used From Two Countries": (
+        [session("DE"), session("BR", "10:30")],
+        [[session("DE"), session("DE", "10:30")], [session("DE"), session("BR", "10:30", "s-2")], [session("DE"), session("BR", "10:30", code="50074")], [session("DE"), session("BR", "14:00")]]),
+    "One Address Started Password Resets for Several Users": (
+        [reset(ANN), reset(BOB, "10:03"), reset(DAN, "10:06")],
+        [[reset(ANN), reset(ANN, "10:03"), reset(BOB, "10:06")], [reset(ANN), reset(BOB, ip=OFFICE), reset(DAN, ip="192.0.2.4")], [reset(ANN), reset(BOB, "11:00"), reset(DAN, "12:00")]]),
+    "Many Wrong Passwords at AWS Identity Center From One Address": (
+        [center(i) for i in range(10)],
+        [[center(i, "Success") for i in range(10)], [center(i) for i in range(5)], [center(i, ip=f"192.0.2.{i + 1}") for i in range(10)]]),
 }
 
 

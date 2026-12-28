@@ -118,7 +118,7 @@ lazy_re!(GITHUB_ACTION, r"[a-z0-9_]+\.[a-z0-9_]+");
 
 type Product = (&'static str, &'static [&'static str], &'static [&'static str]);
 /// `_PRODUCTS`: product, all of these fields, one of these
-const PRODUCTS: [Product; 64] = [
+const PRODUCTS: [Product; 65] = [
     ("keycloak", &["type", "realmid"], &["clientid", "userid", "ipaddress", "error", "sessionid"]),
     ("keycloak", &["operationtype", "resourcetype", "resourcepath"], &["realmid", "authdetailsuserid", "authdetailsipaddress", "authipaddress", "authuserid"]),
     ("pingone", &["actiontype", "resultstatus"], &["recordedat", "actorsuserid", "actorsusername", "actorsclientid", "correlationid"]),
@@ -181,6 +181,7 @@ const PRODUCTS: [Product; 64] = [
     ("salesforce", &["eventtype", "organizationid"], &["useridderived", "requestid", "cputime"]),
     ("salesforce", &["eventidentifier"], &["policyoutcome", "loginkey", "sessionkey", "evaluationtime"]),
     ("snowflake", &["querytext"], &["querytype", "executionstatus", "rolename", "warehousename"]),
+    ("snowflake", &["sessionid", "clientapplicationid"], &["authenticationmethod", "clientenvironment", "logineventid"]),
     ("snowflake", &["eventtype", "clientip", "issuccess"], &["reportedclienttype", "firstauthenticationfactor", "username"]),
     ("auth0", &["type"], &["logid", "clientid", "clientname", "connection", "connectionid", "strategy", "classification"]),
 ];
@@ -439,6 +440,9 @@ fn snowflake(f: &Row) -> Said {
     if f.has("querytext") {
         return Said { event: first(f, &["querytype"]), who: first(f, &["username"]), what: first(f, &["databasename", "rolename"]), ip: String::new(),
             ok: good(&first(f, &["executionstatus"])), sign: "", mfa: false };
+    }
+    if f.has("clientapplicationid") {                      // its table of sessions: which program each one used
+        return Said { event: "SESSION".into(), who: first(f, &["username"]), what: first(f, &["clientapplicationid"]), ip: String::new(), ok: "true", sign: "", mfa: false };
     }
     let ok = good(&first(f, &["issuccess"]));
     Said { event: "LOGIN".into(), who: first(f, &["username"]), what: first(f, &["reportedclienttype"]), ip: first(f, &["clientip"]), ok, sign: passed(ok == "true"),

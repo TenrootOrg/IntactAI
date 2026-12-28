@@ -132,6 +132,7 @@ CLUSTER = lambda **u: G.gcp("google.container.v1.ClusterManager.UpdateCluster", 
 NOTE = "INSERT INTO readme VALUES ('All your data is backed up. You must pay 0.01 BTC to bc1x to recover it')"
 # title: (rows that must give it, rows of ordinary work that must not)
 RULES = {
+    "Token Without a Signature Sent to a Web Server": ([{'time': '2026-12-20T10:00:00Z', 'c-ip': '203.0.113.9', 'cs-method': 'GET', 'cs-uri-stem': '/api/me', 'cs-uri-query': 'hint=eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.e30.', 'sc-status': '200'}], [{'time': '2026-12-20T10:00:00Z', 'c-ip': '203.0.113.9', 'cs-method': 'GET', 'cs-uri-stem': '/api/me', 'cs-uri-query': 'hint=eyJhbGciOiJIUzI1NiJ9.e30.abc', 'sc-status': '200'}]),
     "PostgreSQL Ran a Command of the Operating System": (
         [sql("COPY t FROM PROGRAM 'id'"), sql("create temp table x(a text); copy x from program 'uname -a'"), error("must be superuser or have privileges of the pg_execute_server_program role to COPY to or from an external program"),
          sql("CREATE FOREIGN TABLE f (a text) SERVER s OPTIONS (program 'id', format 'csv')"), error('program "id" failed')],

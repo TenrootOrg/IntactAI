@@ -100,7 +100,7 @@ fn name(k: &Str) -> Arc<Name> {
         }
         let norm = norm(k);
         let act = matches!(norm.rsplit('.').next().unwrap_or(""), "operation" | "operationname" | "operationnamevalue" | "activitydisplayname" | "requesturi"
-            | "resourcedisplayname");
+            | "resourcedisplayname" | "clientappused");
         let google = matches!(norm.rsplit('.').next(), Some("methodname" | "verb" | "reason"));
         let n = Arc::new(Name { tail: tail(&norm).0, norm: norm.into(), act, google });
         m.insert(k.clone(), n.clone());
@@ -387,7 +387,7 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
     let said = or_empty(op.as_ref());
     let mut op = strip(&said).trim_end_matches('.');
     if op.is_empty() {
-        if !(r.has(&["serviceprincipalid"]) && r.has(&["resourcedisplayname"])) {
+        if !(r.has(&["serviceprincipalid"]) && r.has(&["resourcedisplayname"]) || r.has(&["clientappused"])) {
             return Row::new();
         }
         op = "Sign-in activity";
@@ -418,7 +418,7 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
                         ("intact.app", truth(is_id(&who))), ("intact.refused", truth(matches!(lower(strip(&said)).as_str(), "forbidden" | "403"))),
                         ("intact.script", truth(SCRIPT.is_begin(&r.text(&["clientinfos", "properties.clientinfo", "clientinfo"]))))]);
     }
-    if lower(op) == "sign-in activity" || r.has(&["resourcedisplayname"]) && !r.has(&["targetresources", "initiatedby"]) {
+    if lower(op) == "sign-in activity" || r.has(&["resourcedisplayname", "clientappused"]) && !r.has(&["targetresources", "initiatedby"]) {
         return app_sign_in(&r);
     }
     // Sentinel's OfficeActivity: the rules ask for the log's own names, Workload and ObjectId.
@@ -466,11 +466,14 @@ fn storage(r: &Fields, op: &str, account: &str, container: &str) -> Row {
 /// An application's own sign-in, or a person's.
 fn app_sign_in(r: &Fields) -> Row {
     let person = r.text(&["userprincipalname"]);
-    if !person.is_empty() && r.has(&["appdisplayname"]) && r.has(&["risklevelduringsignin"]) {
+    if !person.is_empty() && r.has(&["appdisplayname"]) && r.has(&["risklevelduringsignin", "clientappused", "authenticationprotocol"]) {
         // What joins it with the audit log (config/sigma-cloud/intact_chains.yml). The act itself belongs to the sign-in rules.
         let code = r.text(&["status.errorcode", "errorcode", "resulttype"]);
         return row(vec![("intact.cloud", "user-sign-in".into()), ("intact.actor", person.into()), ("intact.ip", r.text(&["ipaddress", "calleripaddress"]).into()),
-                        ("intact.ok", truth(matches!(strip(&code), "" | "0"))), ("intact.risk", lower(&r.text(&["risklevelduringsignin"])).into())]);
+                        ("intact.ok", truth(matches!(strip(&code), "" | "0"))), ("intact.risk", lower(&r.text(&["risklevelduringsignin"])).into()),
+                        ("intact.code", strip(&code).into()), ("intact.session", r.text(&["sessionid"]).into()),
+                        ("intact.country", r.text(&["location.countryorregion", "locationdetails.countryorregion", "location"]).into()),
+                        ("intact.client", lower(&r.text(&["clientappused"])).into()), ("intact.flow", lower(&r.text(&["authenticationprotocol"])).into())]);
     }
     if !r.has(&["serviceprincipalid"]) || !person.is_empty() {
         return Row::new();

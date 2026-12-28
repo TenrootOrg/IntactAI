@@ -180,7 +180,7 @@ pub fn message_fields(said: &str, eid: &str, security: bool) -> Row {
             continue;
         }
         let f: Str = f.as_ref().into();
-        out.set(f.clone(), value.into());
+        out.set(f.clone(), if value == "?" { "" } else { value }.into());       // Fluentd's "no value": read as a certificate, each ticket was an attack
         last = Some(f);
     }
     for f in ["AccessList", "AuditPolicyChanges", "OperationType"].iter().filter(|_| security) {
@@ -313,6 +313,24 @@ fn one(r: &Row, names: &mut Names) -> Row {
             }
         }
     }
+    // Fluentd and Fluent Bit give the text of the event and its values without names
+    if more.is_empty() && yes("channel") && there("event_id") && yes("source_name") {
+        put(&mut more, &[("EventID", "event_id"), ("Provider_Name", "source_name"), ("Channel", "channel"), ("Computer", "computer_name"), ("Message", "description")]);
+        let known = more.get("Channel").and_then(|c| match lower(&c.to_text()).as_str() {
+            "security" => Some("Security"),
+            "system" => Some("System"),
+            "application" => Some("Application"),
+            _ => None,
+        });
+        if let Some(c) = known {
+            more.set("Channel", c.into());
+        }
+    }
+    if more.is_empty() && yes("Channel") && there("EventID") && !r.has("EventData") && (r.has("StringInserts") || r.has("Description") && r.has("EventRecordID")) {
+        let of = |a: &'static str, b: &'static str| if yes(a) { a } else { b };
+        put(&mut more, &[("EventID", "EventID"), ("Provider_Name", of("ProviderName", "SourceName")), ("Channel", "Channel"), ("Computer", of("Computer", "ComputerName")),
+            ("Message", of("Message", "Description"))]);
+    }
     if more.is_empty() && r.has("InstanceId") && yes("Source") && r.has("Message") {    // Get-EventLog
         put(&mut more, &[("EventID", "EventID"), ("Provider_Name", "Source"), ("Message", "Message")]);
     }
@@ -379,7 +397,7 @@ fn one(r: &Row, names: &mut Names) -> Row {
 }
 
 /// What `one` reads, and Wazuh
-const ASKED: [&str; 11] = ["_extra1", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "log_name", "data.win.system.eventID",
+const ASKED: [&str; 14] = ["_extra1", "event_id", "StringInserts", "EventRecordID", "EventData", "winlog.channel", "EventId", "Id", "InstanceId", "EventCode", "log_name", "data.win.system.eventID",
     "action_evtlog_event_id", "winEventId"];
 
 /// `fields`: the rows, each Windows event with its fields

@@ -1330,3 +1330,215 @@ correlation:
 falsepositives:
 - An administrator who sets up a new user by hand
 level: medium
+---
+title: Entra Wrong Password Through an Old Door
+name: chain_entra_old_door
+id: 812c1fb6-6ab4-5dde-ae72-ffd59582c684
+status: experimental
+description: 'Joined by: One Address Tried Several Accounts Through an Old Mail Protocol'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  failed:
+    intact.cloud: user-sign-in
+    intact.code:
+    - '50126'
+    - '50053'
+    - '50055'
+    - '50056'
+  old:
+    intact.client:
+    - imap4
+    - pop3
+    - authenticated smtp
+    - exchange activesync
+    - other clients
+    - mapi over http
+    - exchange web services
+    - autodiscover
+    - offline address book
+    - outlook anywhere (rpc over http)
+    - exchange online powershell
+  ropc:
+    intact.flow: ropc
+  condition: failed and (old or ropc)
+level: informational
+---
+title: One Address Tried Several Accounts Through an Old Mail Protocol
+id: 640e75d3-7a3f-59f6-9f4b-0298227d777e
+status: experimental
+description: One address gave wrong passwords for three or more accounts within an hour, through a protocol that has no second factor (IMAP, POP, SMTP, or a password sent by a script). Attackers prefer
+  these because nothing stops a right password.
+references:
+- https://attack.mitre.org/techniques/T1110/003/
+- https://learn.microsoft.com/en-us/entra/identity/conditional-access/policy-block-legacy-authentication
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+correlation:
+  type: value_count
+  rules:
+  - chain_entra_old_door
+  group-by:
+  - intact.ip
+  timespan: 1h
+  condition:
+    gte: 3
+    field: intact.actor
+falsepositives:
+- A device or a script of the organisation with old passwords of shared mailboxes
+level: medium
+---
+title: Entra Sign-In With a Session
+name: chain_entra_session
+id: e58666ab-128c-5efe-ad0b-d280949d7eba
+status: experimental
+description: 'Joined by: One Session Used From Two Countries'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1550.004
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  selection:
+    intact.cloud: user-sign-in
+    intact.ok: 'true'
+    intact.session|re: .
+    intact.country|re: ^[A-Z]{2}$
+  condition: selection
+level: informational
+---
+title: One Session Used From Two Countries
+id: 51e4d7fc-59ff-5154-a4f2-38d69f0743db
+status: experimental
+description: 'The same session signed in from two countries within an hour. A session belongs to one browser. A stolen cookie or token gives this picture: a second person continues the session without a
+  password.'
+references:
+- https://attack.mitre.org/techniques/T1550/004/
+- https://attack.mitre.org/techniques/T1539/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1550.004
+- attack.t1539
+correlation:
+  type: value_count
+  rules:
+  - chain_entra_session
+  group-by:
+  - intact.session
+  timespan: 1h
+  condition:
+    gte: 2
+    field: intact.country
+falsepositives:
+- The person started or stopped a VPN with an exit in another country
+level: medium
+---
+title: Entra Password Reset Started by the User
+name: chain_entra_reset
+id: c8ef431f-cd32-5e52-8c72-664657e9da71
+status: experimental
+description: 'Joined by: One Address Started Password Resets for Several Users'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.reconnaissance
+- attack.t1589
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|startswith: self-service password reset
+  condition: selection
+level: informational
+---
+title: One Address Started Password Resets for Several Users
+id: 95dbaef5-1ebb-525d-8968-6b4cd2414b36
+status: experimental
+description: One address started the self-service reset of the password for three or more users within 15 minutes. The page shows which accounts exist and hides only a part of their telephone numbers, so
+  attackers use it to prepare an attack.
+references:
+- https://attack.mitre.org/techniques/T1589/
+- https://learn.microsoft.com/en-us/entra/identity/authentication/concept-sspr-howitworks
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.reconnaissance
+- attack.credential-access
+- attack.t1589
+- attack.t1110
+correlation:
+  type: value_count
+  rules:
+  - chain_entra_reset
+  group-by:
+  - intact.ip
+  timespan: 15m
+  condition:
+    gte: 3
+    field: intact.actor
+falsepositives:
+- A large office behind one address, on the day that passwords end
+level: medium
+---
+title: AWS Identity Center Wrong Password
+name: chain_aws_sso_wrong
+id: b500ae31-c451-55ab-9b85-1e5cc3614846
+status: experimental
+description: 'Joined by: Many Wrong Passwords at AWS Identity Center From One Address'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventSource: signin.amazonaws.com
+    eventName: CredentialVerification
+    serviceEventDetails.CredentialVerification: Failure
+  condition: selection
+level: informational
+---
+title: Many Wrong Passwords at AWS Identity Center From One Address
+id: 00a4d945-820d-5021-a903-ae47a1bbdd6e
+status: experimental
+description: One address gave ten or more wrong passwords or codes to AWS Identity Center within 30 minutes. This service opens each AWS account of the organisation.
+references:
+- https://attack.mitre.org/techniques/T1110/
+- https://docs.aws.amazon.com/singlesignon/latest/userguide/understanding-sign-in-events.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110
+correlation:
+  type: event_count
+  rules:
+  - chain_aws_sso_wrong
+  group-by:
+  - sourceIPAddress
+  timespan: 30m
+  condition:
+    gte: 10
+falsepositives:
+- A large office behind one address
+level: medium

@@ -21,10 +21,10 @@ detection:
   sel2:
     TargetUserName: '*$'
   sel3:
-    CertThumbprint: ''
+    CertThumbprint|re: ^[0-9A-Fa-f]{40}$
   sel4:
     PreAuthType: '2'
-  condition: (sel1 and sel2 and not sel3 and sel4)
+  condition: (sel1 and sel2 and sel3 and sel4)
 level: medium
 x-escu:
   type: TTP

@@ -28,6 +28,7 @@ pub struct Name {
 enum Kind {
     Plain,
     Status,
+    Query,
     Sudo(&'static Re),
     /// data.protoPayload.x: protoPayload.x, else x
     GcpWrapped(&'static Name, &'static Name),
@@ -89,6 +90,7 @@ pub fn name(raw: &str) -> &'static Name {
         "riskeventtype" => Kind::RiskType,
         "details" => Kind::Details,
         "c-uri" => Kind::Url,
+        "query" => Kind::Query,
         _ => match k.strip_prefix("data.protopayload.") {
             Some(rest) => Kind::GcpWrapped(name(&format!("protoPayload.{rest}")), name(rest)),
             None => Kind::Plain,
@@ -349,7 +351,11 @@ impl<'a> Event<'a> {
         match self.at(n.raw_sym, EXACT).filter(|v| !nothing(v) && !matches!(&*n.raw, "LogonType" | "IntegrityLevel")) {
             Some(v) => Some(Cow::Borrowed(v)),
             None => self.find(n),
-        }.filter(|v| !matches!(**v, Val::Null))
+        }.filter(|v| !matches!(**v, Val::Null)).map(|v| match (&n.kind, v.as_str().and_then(|t| t.strip_suffix('.'))) {
+            // A name server writes "webhook.site.": no rule that asks for the end of a name saw it
+            (Kind::Query, Some(t)) if !t.is_empty() => Cow::Owned(t.into()),
+            _ => v,
+        })
     }
 
     fn find(&self, n: &'static Name) -> Got<'a> {

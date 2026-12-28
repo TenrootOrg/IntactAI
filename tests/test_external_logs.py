@@ -348,6 +348,13 @@ class ProcessTables(unittest.TestCase):
                 self.assertEqual("high", got.get("severity"), (names, program))
                 self.assertGreater(len(got["detected_by"]), 2, (names, program))
 
+    def test_a_backslash_in_a_command_is_no_windows(self):
+        for line in (r"tr -d \\000-\\011", r"sed -e s/a/\\n/", r"find /usr/lib/php -maxdepth 1 -printf %f\n"):
+            table = {"timestamp": "2026-12-20T10:00:00Z", "host": "web1", "user": "root", "process": line.split()[0], "cmdline": line}
+            args = " ".join(f'a{i}="{w}"' for i, w in enumerate(line.split()))
+            for row in (table, f"type=EXECVE msg=audit(1766224800.0:7): argc={len(line.split())} {args}"):
+                self.assertFalse(_loud(_told([row] * 3)), row)
+
     def test_a_plain_table_of_each_kind_gets_the_rules_of_its_kind(self):
         """Files, registry, connections and names that were asked, under the names that people give them."""
         reg = r"C:\Windows\System32\regsvr32.exe"
@@ -377,6 +384,78 @@ class ProcessTables(unittest.TestCase):
         row = {"timestamp": "2026-12-20T10:00:00Z", "host": "web01", "process": "sshd", "message": "Accepted password for ann"}
         got = list(X._read_piece("c", "r", "\n".join([json.dumps(row)] * 3), lambda *a: None)[0])[0]["n"]
         self.assertIsNone(got.get("detected_by"))
+
+
+def _told(rows, names=()):
+    with unittest.mock.patch.object(X._module, "_model", lambda *a: None):
+        return [r["n"] for r in list(X._read_piece("c", "r", "\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows), lambda *a: None)[0])]
+
+
+def _loud(rows):
+    return {d for n in rows if n.get("severity") in ("medium", "high", "critical") for d in n.get("detected_by") or []}
+
+
+class CollectorText(unittest.TestCase):
+    """Docker, Kubernetes, Elastic and Sentinel keep the line of the program in one column; an attack in it had no finding."""
+
+    def test_a_web_line_in_a_collectors_column_gets_the_web_rules(self):
+        line = '203.0.113.9 - - [20/Dec/2026:10:00:00 +0000] "GET /a.php?id=1%20UNION%20SELECT%20user,password%20FROM%20users-- HTTP/1.1" 200 12 "-" "sqlmap/1.8"'
+        for outer in ({"log": line + "\n", "stream": "stdout", "time": "2026-12-20T10:00:00.1Z"},
+                      {"log": line, "kubernetes": {"pod_name": "shop-1", "host": "node-1"}},
+                      {"@timestamp": "2026-12-20T10:00:00Z", "message": line, "host": {"name": "web-1"}},
+                      {"TimeGenerated": "2026-12-20T10:00:00Z", "Message": line}):
+            got = _told([outer] * 3)
+            self.assertEqual("203.0.113.9", got[0].get("src_ip"), outer)
+            self.assertTrue(_loud(got), outer)
+
+    def test_json_in_a_collectors_column_is_that_log_and_other_text_stays(self):
+        trail = {"eventVersion": "1.08", "eventTime": "2026-12-20T10:00:00Z", "eventSource": "cloudtrail.amazonaws.com", "eventName": "StopLogging", "awsRegion": "eu-west-1",
+                 "sourceIPAddress": "203.0.113.9", "userAgent": "aws-cli/2", "userIdentity": {"type": "IAMUser", "userName": "ann", "arn": "arn:aws:iam::111122223333:user/ann"},
+                 "requestParameters": {"name": "main"}}
+        self.assertTrue(_loud(_told([{"log": json.dumps(trail) + "\n", "stream": "stdout", "time": "2026-12-20T10:00:00Z"}] * 3)))
+        with unittest.mock.patch.object(X._module, "_model", lambda *a: None):
+            rows = list(X._read_piece("c", "r", "\n".join([json.dumps({"log": "job {7} finished", "stream": "stdout", "time": "2026-12-20T10:00:00Z"})] * 3), lambda *a: None)[0])
+        self.assertEqual("job {7} finished", rows[0]["raw"]["log"])
+
+    def test_windows_events_of_fluentd_and_fluent_bit(self):
+        said = "The audit log was cleared.\r\nSubject:\r\n\tSecurity ID:\tS-1-5-21-1\r\n\tAccount Name:\tann\r\n\tDomain Name:\tCORP\r\n\tLogon ID:\t0x1"
+        for row in ({"channel": "security", "event_id": "1102", "source_name": "Microsoft-Windows-Eventlog", "computer_name": "ws01", "description": said, "string_inserts": "ann, CORP",
+                     "time_generated": "2026-12-20 10:00:00 +0000", "record_number": "7", "event_type": "information"},
+                    {"ProviderName": "Microsoft-Windows-Eventlog", "EventID": 1102, "Channel": "Security", "Computer": "ws01", "Message": said, "StringInserts": ["ann", "CORP"],
+                     "TimeCreated": "2026-12-20 10:00:00 +0000", "EventRecordID": 7}):
+            got = _told([row] * 3)
+            self.assertTrue(_loud(got), row)
+            self.assertEqual("ws01", got[0].get("host"))
+
+    def test_a_computer_that_gets_its_own_ticket_is_no_attack(self):
+        said = "A Kerberos authentication ticket (TGT) was requested.\r\nAccount Information:\r\n\tAccount Name:\tWS01$\r\nAdditional Information:\r\n\tPre-Authentication Type:\t2\r\nCertificate Information:\r\n\tCertificate Thumbprint:\t?"
+        row = {"channel": "security", "event_id": "4768", "source_name": "Microsoft-Windows-Security-Auditing", "computer_name": "dc01", "description": said,
+               "time_generated": "2026-12-20 10:00:00 +0000", "record_number": "7"}
+        self.assertFalse(_loud(_told([row] * 3)))
+
+
+class SmallTables(unittest.TestCase):
+    @staticmethod
+    def _table(words, users=1, **more):
+        return [{"time": f"2026-12-20T10:{i // 60:02}:{i % 60:02}Z", "username": f"user{i % users}", "ip": "203.0.113.9", **{k: v[min(i // 30, len(v) - 1)] for k, v in words.items()}, **more}
+                for i in range(31)]
+
+    def test_a_table_of_people_addresses_and_results_is_a_sign_in_table(self):
+        self.assertTrue(_loud(_told(self._table({"result": ["failed", "success"]}))))
+        self.assertTrue(_loud(_told(self._table({"status": ["Failure"]}, users=30))))
+
+    def test_the_same_table_about_other_work_is_none(self):
+        self.assertFalse(_loud(_told(self._table({"result": ["failed", "success"]}, action="delete file"))))
+        self.assertFalse(_loud(_told(self._table({"status": ["failed", "success"]}, file="report.docx"))))
+
+    def test_records_read_in_number_order(self):
+        def calls(ids):
+            return [f'203.0.113.9 - - [20/Dec/2026:10:{i // 6:02}:{i % 6 * 10:02} +0000] "GET /v1/customers/{n} HTTP/1.1" 200 410 "-" "python-requests/2.32"' for i, n in enumerate(ids)]
+        self.assertIn("behaviour: web-bulk-read", _loud(_told(calls(range(1000, 1030)))))
+        shop = [c.replace("/v1/customers/", "/item/").replace("python-requests/2.32", "Mozilla/5.0 (Windows NT 10.0)") for c in calls(range(1000, 1030))]
+        self.assertNotIn("behaviour: web-bulk-read", _loud(_told(shop)))
+        self.assertNotIn("behaviour: web-bulk-read", _loud(_told(calls([n * 37 % 1009 for n in range(1, 31)]))))
+        self.assertNotIn("behaviour: web-bulk-read", _loud(_told(calls(range(0, 300, 10)))))
 
 
 class SignInExport(unittest.TestCase):

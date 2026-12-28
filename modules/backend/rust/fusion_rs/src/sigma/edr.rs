@@ -1034,7 +1034,8 @@ fn sysmon_number(category: &str) -> Option<&'static str> {
 /// has its reader above; a plain table had none, and a hidden PowerShell in it met no rule about processes.
 /// (A name with a space, "Command Line", comes without it: `key`.)
 fn plain(ev: &Event) -> Option<View> {
-    if own!(ev, "EventID", "EventCode", "winlog.event_id", "event.category", "ActionType", "event_simpleName", "type_id").is_some() {
+    if own!(ev, "EventID", "EventCode", "winlog.event_id", "event.category", "ActionType", "event_simpleName", "type_id").is_some()
+        || text(own!(ev, "msg")).starts_with("audit(") {
         return None;                                       // an event with a reader of its own
     }
     let program = own!(ev, "process_path", "process_image", "image_path", "executable", "exe", "image", "process", "process_name", "processpath", "processimage", "imagepath", "processname");
@@ -1050,7 +1051,9 @@ fn plain(ev: &Event) -> Option<View> {
         // (A Linux program that fetches a .exe is no Windows computer.)
         None => {
             let (p, by) = (text(program.as_ref()), text(parent));
-            !p.starts_with('/') && !by.starts_with('/') && [p, by, text(line)].iter().any(|t| t.contains('\\') || lower(t).contains(".exe"))
+            // (In a command only a drive counts: "tr -d \\n" is no Windows either, and two rules called it an attack.)
+            let line = text(line);
+            !p.starts_with('/') && !by.starts_with('/') && (p.contains('\\') || by.contains('\\') || line.contains(":\\") || [p, by, line].iter().any(|t| lower(t).contains(".exe")))
         }
     };
     // A program without its folder, as the end of a path: rules ask for it in this way.

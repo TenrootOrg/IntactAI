@@ -294,3 +294,26 @@ correlation:
 falsepositives:
 - A site with the wrong category
 level: medium
+---
+title: Name of a Site That Records Requests Looked Up
+id: e7e63b94-c5be-5137-954c-732142513eb0
+status: experimental
+description: A site that records each request sent to it was used. People use it to prove a hole in a server, and thieves use it to receive stolen data.
+references:
+- https://attack.mitre.org/techniques/T1567/004/
+- https://github.com/SigmaHQ/sigma/blob/master/rules/network/dns/net_dns_external_service_interaction_domains.yml
+author: "Florian Roth (Nextron Systems), Matt Kelly (list of domains) (condition adapted by Intact.AI)"
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.command-and-control
+- attack.t1567.004
+logsource:
+  category: dns
+detection:
+  selection:
+    query|re: (?i)^(https?://)?([^/?#]*\.)?(webhook\.site|requestbin\.net|requestbin\.com|pipedream\.net|beeceptor\.com|requestcatcher\.com|hookb\.in|dnslog\.cn|ceye\.io|canarytokens\.com|requestrepo\.com|bxss\.in|xss\.ht|postb\.in)\.?(:\d+)?([/?#]|$)
+  condition: selection
+falsepositives:
+- A developer tests the notifications of an application
+level: medium
