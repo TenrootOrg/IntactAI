@@ -166,7 +166,7 @@ class OrgQuestions(unittest.TestCase):
                 {"id": "a3", "action": "set_disposition", "status": "pending", "title": "Mark PDQ benign",
                  "args": {"target": "process:pdq.exe", "label": "pdq.exe", "verdict": "benign",
                           "attribution": "it_admin"}}]
-        qs = itq.org_questions("c1", d, c.g, pending_actions=acts, stories=sp)
+        qs = itq.org_questions("c1", d, c.g, pending_actions=acts, stories=sp, limit=50)
         self.assertEqual([q["id"] for q in qs], [f"q{i}" for i in range(1, len(qs) + 1)])
         self.assertEqual([q["finding_ids"][0] for q in qs[:3]], atk)              # the story, first
         # one short sentence for any reader: "If nobody on your side did this, it is part of the attack."

@@ -18,7 +18,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import correlate  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 from services.fusion.weighting import installer_of_same_program as _same_program  # noqa: E402  (catalogue check)
 
 ART = "DetectRaptor.Windows.Detection.BinaryRename"

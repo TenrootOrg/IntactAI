@@ -47,7 +47,7 @@ import yaml
 
 DETECTRAPTOR = "mgreen27/DetectRaptor"
 BUNDLE = "modules/velociraptor/bundled_artifacts"
-MAPPER = "modules/backend/services/fusion/mappers/agentic.py"
+MAPPER = "modules/backend/rust/fusion_rs/src/map_agentic/text.rs"
 MIN_KEEP = 0.7                       # a list may not lose more than 30% in one refresh
 MAX_FILE = 8 * 1024 * 1024
 MAX_ARCHIVE_TOTAL = 400 * 1024 * 1024
@@ -262,12 +262,10 @@ def builtin_names(verifier):
 
 def mapped_artifacts(mapper):
     with open(mapper, encoding="utf-8") as fh:
-        tree = ast.parse(fh.read())
-    for n in tree.body:
-        if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "SUPPORTED_ARTIFACTS":
-            return {x.value.lower() for x in ast.walk(n.value)
-                    if isinstance(x, ast.Constant) and isinstance(x.value, str)}
-    raise SourceFailed("SUPPORTED_ARTIFACTS not found")
+        found = re.search(r"const SUPPORTED: &\[&str\] = &\[(.*?)\n\];", fh.read(), re.S)
+    if not found:
+        raise SourceFailed("the list of supported artifacts was not found")
+    return set(re.findall(r'^\s*"([^"]+)"', found[1], re.M))
 
 
 # ---- verifying and applying ------------------------------------------------------

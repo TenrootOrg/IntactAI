@@ -26,8 +26,9 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, store  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import store  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 T0, T1 = "2026-05-01T08:00:00Z", "2026-05-01T08:30:00Z"
 NET, PSL, PST = "Windows.Network.Netstat", "Windows.System.Pslist", "Generic.System.Pstree"

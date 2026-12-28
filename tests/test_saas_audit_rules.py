@@ -20,7 +20,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import external_logs as X, sigma_eval as S  # noqa: E402
+from _engine import X, S  # noqa: E402
 
 
 def r(title, logsource, selection):

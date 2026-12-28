@@ -20,8 +20,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 import _optional_deps  # noqa: F401,E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 
-from services.fusion import sigma_eval as s  # noqa: E402
-from services.fusion.external_logs import sigma_event  # noqa: E402
+from _engine import S as s, X  # noqa: E402
 
 ACCT, OTHER = "111122223333", "999988887777"
 
@@ -225,7 +224,7 @@ class EveryRuleFiresAndStaysQuiet(unittest.TestCase):
         cls.rules = {r["title"]: r for r in loaded["rules"]}
 
     def _hits(self, e):
-        return {h["title"] for h in s.evaluate(sigma_event(copy.deepcopy(e)), list(self.rules.values()), {})}
+        return {h["title"] for h in s.evaluate(X.sigma_event(copy.deepcopy(e)), list(self.rules.values()))}
 
     def test_every_case(self):
         for title, hit, miss in CASES:
@@ -379,17 +378,6 @@ class CountAndSequenceRules(unittest.TestCase):
                                           "Severity": "high", "SeverityScore": 8.0, "_timestamp": "2026-10-25T10:00:00Z"}]}, min_level="low")
         rows = [x for v in f.values() for x in v]
         self.assertEqual([(x["rule_title"], x["severity"]) for x in rows], [("GuardDuty: API from a known bad IP", "high")])
-
-    def test_the_garbage_collector_is_always_switched_back_on(self):
-        import gc
-        from unittest import mock
-        from services.aws import detections
-        self.assertTrue(gc.isenabled())
-        self._detect([ev("GetPasswordData", "ec2")])
-        self.assertTrue(gc.isenabled(), "after a normal run")
-        with mock.patch("services.fusion.external_logs.sigma_event", side_effect=RuntimeError("boom")):
-            detections.detect({"AWS.CloudTrail": [ev("GetPasswordData", "ec2")]}, min_level="low")
-        self.assertTrue(gc.isenabled(), "after the matching loop raised")
 
     def test_a_broken_record_costs_only_itself(self):
         recs = [None, "x", {}, {"eventName": "PutInstancePublicPorts"}, ev("GetPasswordData", "ec2")]

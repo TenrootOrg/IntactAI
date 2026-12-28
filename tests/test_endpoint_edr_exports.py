@@ -17,7 +17,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
-from services.fusion import external_logs as X, sigma_eval as S  # noqa: E402
+from _engine import X, S  # noqa: E402
 
 PS, WORD = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "C:\\Program Files\\Office\\WINWORD.EXE"
 CMD, SVC, LOG = "powershell -enc AAAA", "C:\\Windows\\Temp\\a.exe", "\\Services\\WinDefend"
@@ -101,8 +101,7 @@ class EveryEdr(unittest.TestCase):
     def test_time_and_machine(self):
         for row in ({**CB, "type": "endpoint.event.netconn", "device_timestamp": "2026-05-02 02:55:56.12 +0000 UTC"},
                     {**TR, "eventSubId": "301", "hostName": "evil.example"}):
-            rows = X.read("\n".join([json.dumps(row)] * 3))[1]
-            n = X.normalize(rows, X.detect_columns(rows))[0]["n"]
+            n = X._read_piece("", "", "\n".join([json.dumps(row)] * 3), lambda *a: None, use_model=False, quiet=True)[0][0]["n"]
             self.assertEqual(("2026-05-02T02:55:56", "ws01"), (n.get("ts"), n.get("host")))
 
 
@@ -155,9 +154,11 @@ class NotAnEdr(unittest.TestCase):
             self.assertIsNone(event(row).edr(), row)
 
     def test_a_number_that_is_text_stays_text(self):
-        from services.fusion.edr_telemetry import reg_data
+        def details(data, kind=None):
+            return event({**D, "ActionType": "RegistryValueSet", "RegistryKey": "HKLM\\" + KEY, "RegistryValueName": "Start",
+                          "RegistryValueType": kind, "RegistryValueData": data}).get("Details")
         self.assertEqual(["1", "x", "0x", "QWORD (0x00000000-0x00000005)", None, "DWORD (0x00000010)"],
-                         [reg_data("1", "REG_SZ"), reg_data("x", "Dword"), reg_data("0x"), reg_data("5", "Qword"), reg_data(None), reg_data("0x10", "4")])
+                         [details("1", "REG_SZ"), details("x", "Dword"), details("0x"), details("5", "Qword"), details(None), details("0x10", "4")])
 
 
 if __name__ == "__main__":

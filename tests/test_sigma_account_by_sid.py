@@ -19,7 +19,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)), os.path.join(_ROOT, "modu
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import identities  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 M = "S-1-5-21-111-222-333"
 HOST = "DESKTOP-2175T02"

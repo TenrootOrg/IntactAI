@@ -1085,29 +1085,12 @@ mod binding {
         }
     }
 
-    #[pyfunction]
-    fn _own_text(attrs: &Bound<'_, PyDict>) -> PyResult<(String, bool)> {
-        let r = row_from(attrs)?;
-        let (t, w) = own_text(&r);
-        Ok((t.into_owned(), w))
-    }
     /// A named check over the values of its arguments
     #[pyfunction]
     fn _check(name: &str, args: Vec<Bound<'_, PyAny>>) -> PyResult<bool> {
         let args: Vec<Val> = args.iter().map(from_py).collect::<PyResult<_>>()?;
         let f = check_of(&name.into(), args.len()).map_err(PyRuntimeError::new_err)?;
         Ok(f(&args.iter().map(Some).collect::<Vec<_>>()))
-    }
-    /// (norm_path, _stem, _norm_sha256, _plain, _blank_ps_strings)
-    #[pyfunction]
-    fn _weighting_text(s: &str) -> (String, String, String, String, String) {
-        (norm_path(s), stem(s), norm_sha256(s), plain(s), blank_ps_strings(s))
-    }
-    /// For each text: does a rule's expression match somewhere, and the whole of it?
-    #[pyfunction]
-    fn _rule_regex(pattern: &str, texts: Vec<String>) -> PyResult<Vec<(bool, bool)>> {
-        let r = rule_regex(pattern).map_err(PyRuntimeError::new_err)?;
-        Ok(texts.iter().map(|t| (r.is_match(t), r.is_full(t))).collect())
     }
     #[pyfunction]
     fn _glob(pattern: &str, art: &str) -> bool {
@@ -1116,10 +1099,7 @@ mod binding {
 
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_class::<PyCatalogue>()?;
-        m.add_function(wrap_pyfunction!(_own_text, m)?)?;
         m.add_function(wrap_pyfunction!(_check, m)?)?;
-        m.add_function(wrap_pyfunction!(_weighting_text, m)?)?;
-        m.add_function(wrap_pyfunction!(_rule_regex, m)?)?;
         m.add_function(wrap_pyfunction!(_glob, m)?)
     }
 }

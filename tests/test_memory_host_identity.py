@@ -15,11 +15,17 @@ hostnames match. The memory contribution simply never produced one.
 
 import ast
 import os
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STORE = os.path.join(ROOT, "modules/backend/services/fusion/store.py")
 ROUTES = os.path.join(ROOT, "modules/backend/routes/memory_routes.py")
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(ROOT, "modules/backend")]
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion import correlate, keys  # noqa: E402
+from services.fusion.mappers import map_agentic, map_memory  # noqa: E402
 
 
 def _read(rel):
@@ -76,12 +82,18 @@ class TestTheAssetIsKeyedByWhatWeActuallyKnow(unittest.TestCase):
                         "a client_id must win over a hostname")
 
     def test_the_merge_target_prefix_is_the_one_the_graph_looks_for(self):
-        """If keys.py and correlate.py ever disagree the merge silently stops
+        """If keys.py and the engine ever disagree the merge silently stops
         happening and the duplicate host comes back."""
-        keys_src = _read("modules/backend/services/fusion/keys.py")
-        corr = _read("modules/backend/services/fusion/correlate.py")
-        self.assertIn('f"asset:endpoint:host={norm_host(hostname)}"', keys_src)
-        self.assertIn('a.id.startswith("asset:endpoint:host=")', corr)
+        def machines(host):
+            memory = map_memory({"plugins": {"windows.pslist.PsList": [
+                {"PID": 4, "PPID": 0, "ImageFileName": "System", "CreateTime": "2026-03-01T08:00:00Z"}]}},
+                run_id="memory_123", asset=keys.asset_id_from_host(host), hostname=host)
+            collection = map_agentic({"Windows.System.Pslist": [
+                {"Pid": 700, "Name": "lsass.exe", "_hostname": "DESKTOP-566AT85", "_client_id": "C.fe85"}]}, run_id="r1")
+            g = correlate.assemble("c", [memory, collection], ["memory_123", "r1"])
+            return sorted(e.id for e in g.by_type("asset"))
+        self.assertEqual(["asset:endpoint:C.fe85"], machines("DESKTOP-566AT85"))
+        self.assertEqual(["asset:endpoint:C.fe85", "asset:endpoint:host=other-pc"], machines("OTHER-PC"))
 
 
 class TestAReanalysisInheritsTheHostItCameFrom(unittest.TestCase):

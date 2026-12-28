@@ -16,7 +16,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import correlate, store  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 ART = "Windows.EventLogs.CondensedAccountUsage"
 
@@ -30,7 +30,7 @@ def rows(n):
 
 def fuse(progress):
     def contributions():                       # lazy, like store.py: mapping runs inside assemble
-        yield map_agentic(rows(12_000), run_id="r1")
+        yield map_agentic(rows(40_000), run_id="r1")
     return correlate.assemble("c", contributions(), ["r1"], progress=progress)
 
 
@@ -40,7 +40,7 @@ class TheLogSaysWhereTheFuseIs(unittest.TestCase):
         g = fuse(store._fuse_progress_logger(lambda t, s, msg, pct=None: lines.append(msg), every=0))
         self.assertTrue(g.entities)
         text = "\n".join(lines)
-        self.assertIn(f"mapping {ART} — 5,000 of 12,000 (41%)", text)
+        self.assertIn(f"mapping {ART} — 16,384 of 40,000 (40%)", text)
         self.assertRegex(text, r"merging mapped items — [\d,]+ of [\d,]+")
         self.assertIn("analysis · derive findings", text)
         self.assertIn("in this step", lines[-1])

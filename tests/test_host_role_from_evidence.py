@@ -16,7 +16,8 @@ for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, render, schema  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import render, schema  # noqa: E402
 
 # A vote is an inference: file and application servers get the votes too (2026-12 audit).
 INFERRED = "domain controller or file server (inferred)"

@@ -15,7 +15,7 @@ import _optional_deps  # noqa: E402,F401
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "modules", "backend"))
 from services.fusion import weighting as W  # noqa: E402
-from services.fusion.mappers import details as DET  # noqa: E402
+from services.fusion import mappers as DET  # noqa: E402
 from services.fusion.schema import Entity  # noqa: E402
 
 N = 50_000

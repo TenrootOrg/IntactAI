@@ -92,53 +92,28 @@ def detect(collected_data: Dict[str, List[Dict]], min_level: str = "low", log=No
 
     # 1 + 2: the main engine
     try:
-        from services.fusion import sigma_eval as s
-        from services.fusion.external_logs import sigma_event
-        loaded = s.load()
-        rules = [r for r in loaded["rules"] if r.get("product") == "aws" and r.get("id") not in HUNTING_ONLY]
-        corrs = [c for c in loaded.get("correlations") or []
-                 if all(b.get("product") == "aws" for b in c.get("bases") or [])]
-        rules_n = len(rules) + len(corrs)
-        # Only an event that matches a count rule's BASE can count: keep just those for the
-        # count step. It used to get every event and rebuild each one's field index --
-        # 2.6 GB and minutes on 300k events (2026-10-26). One evaluation covers both.
-        bases = list({b["id"]: b for c in corrs for b in c.get("bases") or []}.values())
-        base_ids = {b["id"] for b in bases}
-        rule_ids = {r["id"] for r in rules}
-        both = rules + [b for b in bases if b["id"] not in rule_ids]
-        cache, items, t0 = {}, [], time.time()
-        # Python's cycle collector re-walks every live object each time it runs, and
-        # 100k+ events are millions of them: matching took 0.48 ms an event at 30k and
-        # 0.71 at 100k. Paused for the loop (it builds no cycles worth collecting) and
-        # always restored: 71 s -> 39 s on 100k events (2026-11-08).
-        import gc
-        _gc_was = gc.isenabled()
-        gc.disable()
-        try:
-            for rec in ct:
-                ev = sigma_event(rec)
-                counted = False
-                for h in s.evaluate(ev, both, cache):
-                    if h["id"] in base_ids:
-                        counted = True
-                        if h["id"] not in rule_ids:
-                            continue
-                    add(_key(h["title"]), _finding(h["title"], h["level"], h.get("description") or h["title"], ev,
-                                                   rule_id=h["id"], mitre=h.get("mitre")))
-                if counted:
-                    items.append((_epoch(rec.get("eventTime") or rec.get("_timestamp")), ev))
-        finally:
-            if _gc_was:
-                gc.enable()
-        for hit in s.correlate(items, corrs):
-            c = hit["rule"]
-            first = items[hit["members"][0]][1] if hit["members"] else {}
+        from services.fusion import native
+        sigma, t0 = native.sigma(), time.time()
+        loaded, corrs = sigma.rules(), sigma.correlations()
+        rules = [r for r in loaded if r.get("product") == "aws" and r.get("id") not in HUNTING_ONLY]
+        ours = [c for c in corrs if all(b.get("product") == "aws" for b in c.get("bases") or [])]
+        rules_n = len(rules) + len(ours)
+        found, counts = sigma.scan(((_epoch(rec.get("eventTime") or rec.get("_timestamp")), rec) for rec in ct), "aws", set(HUNTING_ONLY))
+        for i, hits in found:
+            ev = native.lib._event_of(ct[i])
+            for no, level in hits:
+                h = loaded[no]
+                add(_key(h["title"]), _finding(h["title"], level, h.get("description") or h["title"], ev,
+                                               rule_id=h["id"], mitre=h.get("mitre")))
+        for hit in counts:
+            c = corrs[hit["rule"]]
+            first = native.lib._event_of(ct[hit["members"][0]]) if hit["members"] else {}
             who = ", ".join(f"{k}={v}" for k, v in hit["group"].items() if v)
             desc = (f"{hit['count']} matching events within {c['timespan'] // 60} min"
                     + (f" by {who}" if who else "") + " -- " + (c.get("title") or ""))
             add(_key(c["title"]), _finding(c["title"], c["level"], desc, first, rule_id=c["id"], mitre=c.get("mitre"),
                                            extra={"count": hit["count"], "first": hit["first"], "last": hit["last"]}))
-        log(f"[AWS] Sigma: {len(rules)} AWS rules + {len(corrs)} count rules over {len(ct):,} CloudTrail "
+        log(f"[AWS] Sigma: {len(rules)} AWS rules + {len(ours)} count rules over {len(ct):,} CloudTrail "
             f"events in {time.time() - t0:.1f}s", "info")
     except Exception as e:                                 # noqa: BLE001 -- the other parts still report
         traceback.print_exc()
@@ -192,18 +167,17 @@ def detect(collected_data: Dict[str, List[Dict]], min_level: str = "low", log=No
         except Exception as e:                             # noqa: BLE001
             log(f"[AWS] network checks failed: {e}", "warning")
         try:
-            from services.fusion import sigma_eval as s
-            k8s = [r for r in s.load()["rules"] if r.get("product") == "kubernetes"]
-            cache, n = {}, 0
-            for rec in net:
-                if rec.get("EventSource") != "AWS.EKSAudit":
-                    continue
-                n += 1
-                for h in s.evaluate(rec, k8s, cache):
-                    add(_key(h["title"]), _finding(h["title"], h["level"], h.get("description") or h["title"], rec,
-                                                   rule_id=h["id"], mitre=h.get("mitre")))
-            if n:
-                log(f"[AWS] Kubernetes: {len(k8s)} audit rules over {n:,} EKS audit events", "info")
+            from services.fusion import native
+            audit = [rec for rec in net if rec.get("EventSource") == "AWS.EKSAudit"]
+            if audit:
+                sigma = native.sigma()
+                loaded = sigma.rules()
+                for i, hits in sigma.scan(((None, rec) for rec in audit), "kubernetes", set())[0]:
+                    for no, level in hits:
+                        h = loaded[no]
+                        add(_key(h["title"]), _finding(h["title"], level, h.get("description") or h["title"], audit[i],
+                                                       rule_id=h["id"], mitre=h.get("mitre")))
+                log(f"[AWS] Kubernetes: {sum(r.get('product') == 'kubernetes' for r in loaded)} audit rules over {len(audit):,} EKS audit events", "info")
         except Exception as e:                             # noqa: BLE001
             log(f"[AWS] Kubernetes audit rules failed: {e}", "warning")
 

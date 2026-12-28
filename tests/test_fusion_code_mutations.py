@@ -27,7 +27,8 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, schema  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import schema  # noqa: E402
 from test_fusion_routine_folds import EVTX, HAY, WIN, at, evtx, fuse, hay, host  # noqa: E402
 from test_fusion_membership import DEF  # noqa: E402
 from test_fusion_night_n1 import amc  # noqa: E402
@@ -305,7 +306,7 @@ class LogonScript(Case):
         hs = hosts(g, 6)
         g.upsert(schema.Entity(id="account:domain:lab\\carol", type="account", label="lab\\carol",
                                attrs={"_assets": hs, "user": "carol"}))
-        rows = {}
+        ids = []
         for i, h in enumerate(hs):
             g.relate(schema.Relationship("account:domain:lab\\carol", h, "authenticated", ts=at_h(),
                                          attrs={"logon_type": "2", "event_id": 4624}))
@@ -313,9 +314,10 @@ class LogonScript(Case):
                 cmd = odd if (odd and i == 0 and d == 1) else 'cmd.exe /c "\\\\dc01\\netlogon\\map.bat"'
                 e = event(g, f"ev{i}-{d}", h, at_h(days=d, hours=1 + i), title="Uncommon Userinit Child Process",
                           channel="Security", ev_cmdline=cmd)
-                rows[e.id] = row(g, e)
+                row(g, e)
+                ids.append(e.id)
         correlate._logon_script(g, {})
-        return rows
+        return {i: holding(g, i)[0] for i in ids}          # the step makes new rows: the ones from before are not changed
 
     def test_control_the_domains_logon_script_is_lowered(self):
         self.assertEqual({"medium"}, {f.severity for f in self.g().values()})
@@ -352,12 +354,14 @@ class EgressLogons(Case):
         g, h = self.g()
         f = self.smb(g, h, 1, "203.0.113.50")
         correlate._egress_logons(g, {})
+        (f,) = holding(g, f.entity_ids[0])
         self.assertEqual("organisation-egress", (f.lowered_by or {}).get("rule"))
 
     def test_same_moment_a_logon_from_another_address_in_the_row_keeps_its_rating(self):
         g, h = self.g()
         f = self.smb(g, h, 2, "203.0.113.50", "198.51.100.77")
         correlate._egress_logons(g, {})
+        (f,) = holding(g, f.entity_ids[0])
         self.assertEqual(("high", None), (f.severity, f.lowered_by))
 
 
@@ -571,7 +575,7 @@ class BaselineSignature(Case):
     def rows(self, cmd):
         clean = fuse({HAY: [hay(self.T, at(1, 3), ps(self.BEN))]})
         base = correlate.baseline_fingerprint(clean)
-        from services.fusion.mappers.agentic import map_agentic
+        from services.fusion.mappers import map_agentic
         ents, rels = map_agentic({HAY: [hay(self.T, at(5, 3), ps(cmd), rec=7, level="medium")]}, run_id="r2")
         g = correlate.assemble("c", [(ents, rels)], ["r2"], min_severity="medium", window=WIN, baseline=base)
         (e,) = [e.id for e in g.by_type("event")]

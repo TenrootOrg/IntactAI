@@ -1,5 +1,5 @@
 """The questions of the chat and of the report's helpers to an uploaded log: every kind of row an address made is shown,
-not its first 15 rows, and a behaviour alert leads to the rows it came from. The same answer from Rust and Python."""
+not its first 15 rows, and a behaviour alert leads to the rows it came from."""
 import os
 import sys
 import tempfile
@@ -47,14 +47,12 @@ class Lookup(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def both(self, *a, **k):
+    def search(self, *a, **k):
         out = X.search("c", *a, **k)
-        with mock.patch.dict(os.environ, {"INTACT_FUSION_RUST": "0"}):
-            self.assertEqual(X.search("c", *a, **k), out)
         return out
 
     def test_each_kind_once_with_its_number(self):
-        r = self.both(BAD)
+        r = self.search(BAD)
         self.assertEqual((r["total_matches"], r["kinds"]), (6244, 6))
         text = " | ".join(x["text"] for x in r["rows"])
         for part in ("mlevin", "/api/admin/users", '/login" 302', "/api/documents/"):
@@ -63,15 +61,15 @@ class Lookup(unittest.TestCase):
         self.assertIn("first and the last 4,000", r["note"])
 
     def test_words_and_time(self):
-        self.assertEqual(self.both("MLEVIN " + BAD)["total_matches"], 1)
-        self.assertEqual(self.both("שלום")["total_matches"], 1)
-        self.assertEqual(self.both("/login", lo=keys.to_utc_dt("2026-12-17T02:03:50Z"))["total_matches"], 11)
-        self.assertEqual(self.both("mlevin", hi=keys.to_utc_dt("2026-12-17T02:00:10Z"))["total_matches"], 0)
-        self.assertEqual(self.both("mlevin", lo=keys.to_utc_dt("2026-12-17T03:00:00Z"))["total_matches"], 1)
-        self.assertEqual(self.both("no-such-word")["rows"], [])
+        self.assertEqual(self.search("MLEVIN " + BAD)["total_matches"], 1)
+        self.assertEqual(self.search("שלום")["total_matches"], 1)
+        self.assertEqual(self.search("/login", lo=keys.to_utc_dt("2026-12-17T02:03:50Z"))["total_matches"], 11)
+        self.assertEqual(self.search("mlevin", hi=keys.to_utc_dt("2026-12-17T02:00:10Z"))["total_matches"], 0)
+        self.assertEqual(self.search("mlevin", lo=keys.to_utc_dt("2026-12-17T03:00:00Z"))["total_matches"], 1)
+        self.assertEqual(self.search("no-such-word")["rows"], [])
 
     def test_many_kinds_keep_the_end(self):
-        r = self.both(BAD, limit=3)
+        r = self.search(BAD, limit=3)
         self.assertEqual((r["shown"], r["kinds"]), (3, 6))
         self.assertIn("/api/admin/users", r["rows"][-1]["text"])
 
@@ -87,9 +85,7 @@ class Lookup(unittest.TestCase):
             self.assertIn("302", store.get_evidence_rows("c", "f1")[-1]["row"]["n"]["message"])
 
     def test_rust_did_it(self):
-        if native.lib is None or not hasattr(native.lib, "_find_rows"):
-            self.skipTest("no build of the Rust part")
-        self.assertEqual(native.find_rows(self.data.path, ["mlevin"], "", "", 10)[0], 1)
+        self.assertEqual(native.run("_find_rows", self.data.path, ["mlevin"], "", "", 10)[0], 1)
 
 
 if __name__ == "__main__":

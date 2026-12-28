@@ -138,30 +138,17 @@ mod bind {
         text::encoding_of(head).name()
     }
     #[pyfunction]
+    fn _one_json_document(text: &str) -> bool {
+        text::one_json_document(text)
+    }
+    #[pyfunction]
+    fn _first_records(text: &str) -> Option<String> {
+        text::first_records(text)
+    }
+    #[pyfunction]
     #[pyo3(signature = (path, limit=None))]
     fn _read_text(py: Python<'_>, path: &str, limit: Option<usize>) -> PyResult<String> {
         Ok(py.detach(|| text::read_text(path, limit))?)
-    }
-
-    /// The log reader, while it is Python's: `read` and `_is_header(next(csv.reader(...)))`.
-    struct Outside {
-        read: Py<PyAny>,
-        is_header: Py<PyAny>,
-    }
-    impl text::LogReader for Outside {
-        fn first(&self, text: &str) -> Res<(String, Vec<String>)> {
-            Python::attach(|py| {
-                let (fmt, rows, _): (String, Bound<PyAny>, Bound<PyAny>) = self.read.bind(py).call1((text,))?.extract()?;
-                let columns = match rows.try_iter()?.next() {
-                    Some(r) => r?.try_iter()?.map(|k| k?.str()?.extract()).collect::<PyResult<_>>()?,
-                    None => Vec::new(),
-                };
-                Ok((fmt, columns))
-            })
-        }
-        fn is_header(&self, line: &str, delimiter: char) -> bool {
-            Python::attach(|py| self.is_header.bind(py).call1((line, delimiter)).and_then(|x| x.is_truthy()).unwrap_or(false))
-        }
     }
 
     /// An iterator over text: `pieces` or `readable`.
@@ -177,14 +164,14 @@ mod bind {
         }
     }
     #[pyfunction]
-    #[pyo3(signature = (path, size, read, is_header, bomb=text::BOMB))]
-    fn _pieces(path: &str, size: usize, read: Py<PyAny>, is_header: Py<PyAny>, bomb: (u64, u64)) -> PyResult<Texts> {
-        let p = text::Pieces::open(path, size, bomb, Outside { read, is_header })?;
+    #[pyo3(signature = (path, size, bomb=text::BOMB))]
+    fn _pieces(path: &str, size: usize, bomb: (u64, u64)) -> PyResult<Texts> {
+        let p = text::Pieces::open(path, size, bomb)?;
         Ok(Texts(Mutex::new(Box::new(p))))
     }
     #[pyfunction]
-    fn _readable(path: &str, read: Py<PyAny>, is_header: Py<PyAny>) -> PyResult<Texts> {
-        Ok(Texts(Mutex::new(Box::new(text::readable(path, Outside { read, is_header })?))))
+    fn _readable(path: &str) -> PyResult<Texts> {
+        Ok(Texts(Mutex::new(Box::new(text::readable(path)?))))
     }
 
     /// An iterator over the rows of a file: lists of (set, row), or with `lines` the lines that
@@ -274,6 +261,8 @@ mod bind {
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(_encoding_of, m)?)?;
         m.add_function(wrap_pyfunction!(_read_text, m)?)?;
+        m.add_function(wrap_pyfunction!(_one_json_document, m)?)?;
+        m.add_function(wrap_pyfunction!(_first_records, m)?)?;
         m.add_function(wrap_pyfunction!(_pieces, m)?)?;
         m.add_function(wrap_pyfunction!(_readable, m)?)?;
         m.add_function(wrap_pyfunction!(_file_rows, m)?)?;

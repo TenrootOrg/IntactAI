@@ -2,7 +2,8 @@
 Splunk detections that test on it and what happened to each: not translated
 (reason), translated but silent, or fires only at low."""
 import json, glob, os, sys, re, collections
-sys.path[:0] = ["/home/tenroot/wt-detect/scripts/dev", "/home/tenroot/wt-detect/tests", "/home/tenroot/wt-detect/modules/backend"]
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path[:0] = [REPO + "/scripts/dev", REPO + "/tests", REPO + "/modules/backend"]
 import escu_to_sigma as T
 S = sys.argv[1]
 d = {}
@@ -16,7 +17,7 @@ dets, macros = T.load_docs(sys.argv[2]) if len(sys.argv) > 2 else (None, None)
 prove = {}
 for l in open(S + '/prove_latest.jsonl'):
     r = json.loads(l); prove[r['file']] = r['result']
-inst = set(os.listdir('/home/tenroot/wt-detect/modules/backend/config/sigma-escu'))
+inst = set(os.listdir(REPO + '/modules/backend/config/sigma-escu'))
 by_url = collections.defaultdict(list)
 for x in dets:
     for t in x.get('tests') or []:
@@ -31,7 +32,7 @@ for u, r in miss.items():
             why.append((x['name'], 'type ' + str(x.get('type')))); continue
         f = 'escu_' + re.sub(r'[^a-z0-9]+', '_', x['name'].lower()).strip('_') + '.yml'
         if f in inst:
-            why.append((x['name'], 'installed, ' + ('low only' if 'level: low' in open('/home/tenroot/wt-detect/modules/backend/config/sigma-escu/' + f).read() else 'silent in pipeline')))
+            why.append((x['name'], 'installed, ' + ('low only' if 'level: low' in open(REPO + '/modules/backend/config/sigma-escu/' + f).read() else 'silent in pipeline')))
             continue
         try:
             T.translate(x, macros); why.append((x['name'], 'translated, ' + str(prove.get(f, 'unproved'))))

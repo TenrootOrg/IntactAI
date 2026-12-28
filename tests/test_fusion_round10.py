@@ -14,6 +14,7 @@ statement's first procdump); the results are the same (differential tests below)
 
 Synthetic values only.
 """
+import json
 import os
 import random
 import re
@@ -27,9 +28,10 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate as C, external_logs as X, keys as K, rules_detections as R  # noqa: E402
-from services.fusion.mappers import agentic as A  # noqa: E402
-from services.fusion.schema import Entity  # noqa: E402
+from _engine import C, X, lib  # noqa: E402
+from services.fusion import keys as K  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
+from services.fusion.schema import Entity, Finding, FusionGraph  # noqa: E402
 
 N = 64 * 1024          # a script block can be this long; a quadratic read of it takes seconds
 
@@ -42,14 +44,49 @@ def ev(cmd):
     return Entity(id="x", type="event", label="x", anomaly=0, severity="low", attrs={"ev_cmdline": cmd})
 
 
-def _clear():
-    for f in ("_deobf_capped", "_expand_capped", "_literal_mask", "_closers", "_run_stems", "_last_hand_on"):
-        getattr(R, f).cache_clear()
+def cred_dump_hits(cmd):
+    return lib._rule_row(ev(cmd))["cred_dump_hits"]
 
 
-def _read_all(cmd):
-    e = ev(cmd)
-    return (R.download_exec(e), R.runtime_exec(e), R.recovery_hits(e), R.cred_dump_hits(e))
+def recovery_hits(cmd):
+    return lib._rule_row(ev(cmd))["recovery_hits"]
+
+
+def rows_of_one_moment(*details):
+    """The rows for a high event that is shown and a medium one of the same moment, by the objects they name."""
+    g = FusionGraph(case_id="c")
+    a, ts = "asset:endpoint:C.1", "2026-03-02T10:00:00Z"
+    g.upsert(Entity(id=a, type="asset", label="WS01", attrs={"_assets": [a]}))
+    for i, d in enumerate(details):
+        g.upsert(Entity(id=f"e{i}", type="event", label=f"r{i}", severity="medium" if i else "high", flags=["sigma"],
+                        first_seen=ts, attrs={"_assets": [a], "title": f"r{i}", "details": d, "channel": "x", "eid_num": "1"}))
+    g.add_finding(Finding(id="f0", title="r0 on WS01", severity="high", confidence="medium", summary="",
+                          entity_ids=["e0"], asset_ids=[a], ts=ts, kind="single"))
+    C._lone_medium_detections(g)
+    return len(g.findings)
+
+
+def driver_files(texts):
+    """The driver file that each Code Integrity text names, None without one."""
+    g = FusionGraph(case_id="c")
+    for i, text in enumerate(texts):
+        a, title = f"asset:endpoint:C.{i}", "CodeIntegrity - Blocked Driver Load"
+        g.upsert(Entity(id=a, type="asset", label=f"W{i}", attrs={"_assets": [a]}))
+        g.upsert(Entity(id=f"e{i}", type="event", label=title, severity="high", flags=["sigma"],
+                        first_seen="2026-03-02T10:00:00Z", attrs={"_assets": [a], "title": title, "details": text}))
+    C._driver_rows(g)
+    named = {f.asset_ids[0]: f.title.split(" blocked from loading")[0][len("Driver "):] for f in g.findings
+             if f.title.startswith("Driver ")}
+    return [named.get(f"asset:endpoint:C.{i}") for i in range(len(texts))]
+
+
+def thor_rule(reason):
+    """The rule of a THOR line with this reason, as its row names it."""
+    line = {"hostname": "h", "level": "Alert", "message": "m", "reason_1": reason, "file": "C:\\a.exe", "score": 90}
+    ents, _ = map_agentic({"Generic.Scanner.ThorZIP/ThorResultsJson": [
+        {"Line": json.dumps(line), "_client_id": "C.1", "_hostname": "h"}]}, run_id="r")
+    (e,) = [e for e in ents if e.type == "event"]
+    return e.attrs["title"][len("THOR: "):]
 
 
 class OneLongFieldReadsInLinearTime(unittest.TestCase):
@@ -66,23 +103,24 @@ class OneLongFieldReadsInLinearTime(unittest.TestCase):
 
     def test_each_command_reads_in_under_a_second(self):
         for name, cmd in self.ROWS.items():
-            _clear()
             t0 = time.perf_counter()
-            _read_all(cmd)
+            lib._rule_row(ev(cmd))
             dt = time.perf_counter() - t0
             self.assertLess(dt, 1.0, f"{name}: {dt:.2f} s")
 
     def test_each_token_read_is_linear(self):
         word = _rep("a(-")
         reads = {
-            "named objects": lambda: C._named_objects(Entity(id="x", type="event", label="x", anomaly=0,
-                                                             severity="low", attrs={"details": word})),
+            "named objects": lambda: rows_of_one_moment(word + "/a", word + "/b"),
             "row signature": lambda: K.detail_sig(_rep("abcdef") + "!"),
-            "driver file": lambda: C._DRIVER_FILE.search(_rep("a.") + " x"),
-            "THOR reason end": lambda: A._THOR_REASON_END.split("x" + _rep(" ") + "!", maxsplit=1),
-            "CEF extension": lambda: X._cef_row("CEF:0|v|p|1|s|n|5|" + _rep("0a")),
-            "time zone suffix": lambda: X._ts("2026-03-01 10:00:00" + _rep(" ") + "x"),
+            "driver file": lambda: driver_files([_rep("a.") + " x"]),
+            "THOR reason end": lambda: thor_rule("x" + _rep(" ") + "!"),
+            "CEF extension": lambda: X.read("CEF:0|v|p|1|s|n|5|" + _rep("0a")),
+            "time zone suffix": lambda: lib._times("2026-03-01 10:00:00" + _rep(" ") + "x"),
         }
+        # the reads the times below are about do happen
+        self.assertEqual((1, 2), (rows_of_one_moment("a/x", "a/x"), rows_of_one_moment("a/x", "b/y")))
+        self.assertEqual("cef", X.read("CEF:0|v|p|1|s|n|5|" + _rep("0a"))[0])
         for name, fn in reads.items():
             t0 = time.perf_counter()
             fn()
@@ -98,35 +136,35 @@ class StillFoundTheSame(unittest.TestCase):
                     "procdump -mp -ma lsass",
                     "pd.exe -ma lsass.exe x.dmp",
                     "procdump -ma -n 3 x procdump -ma 620"):
-            self.assertTrue(R.cred_dump_hits(ev(cmd)), cmd)
+            self.assertTrue(cred_dump_hits(cmd), cmd)
 
     def test_procdump_without_a_pid_or_lsass_is_not(self):
         for cmd in ("procdump -ma -e 1 w3wp.exe C:\\t\\x.dmp", "procdump -accepteula -h -n 3 app.exe",
                     "procdump -ma -s 5 -n 3 app.exe & echo 620"):
-            self.assertEqual([h for h in R.cred_dump_hits(ev(cmd)) if "procdump" in h[0]], [], cmd)
+            self.assertEqual([h for h in cred_dump_hits(cmd) if "procdump" in h[0]], [], cmd)
 
     def test_the_other_start_words_are_still_found(self):
-        self.assertTrue(R.cred_dump_hits(ev('ntdsutil "ac i ntds" ifm "create full c:\\t" q q')))
-        self.assertTrue(R.cred_dump_hits(ev('ntdsutil x ntdsutil "ac i ntds" ifm "cr fu c:\\t" q q')))
-        self.assertTrue(R.recovery_hits(ev("wmic /node:h1 shadowcopy where x delete")))
-        self.assertTrue(R.recovery_hits(ev("wmic shadowcopy list & wmic shadowcopy delete /nointeractive")))
-        self.assertTrue(R.recovery_hits(ev("bcdedit x bcdedit /set {default} recoveryenabled no")))
+        self.assertTrue(cred_dump_hits('ntdsutil "ac i ntds" ifm "create full c:\\t" q q'))
+        self.assertTrue(cred_dump_hits('ntdsutil x ntdsutil "ac i ntds" ifm "cr fu c:\\t" q q'))
+        self.assertTrue(recovery_hits("wmic /node:h1 shadowcopy where x delete"))
+        self.assertTrue(recovery_hits("wmic shadowcopy list & wmic shadowcopy delete /nointeractive"))
+        self.assertTrue(recovery_hits("bcdedit x bcdedit /set {default} recoveryenabled no"))
 
     def test_printed_text_redirected_into_a_script_is_still_run(self):
         for cmd in ("echo reg save HKLM\\SAM x >a2>b.bat & b.bat", "echo reg save HKLM\\SAM x > a.cmd",
                     "echo reg save HKLM\\SAM x >>a>b.cmd"):
-            self.assertTrue(R.cred_dump_hits(ev(cmd)), cmd)
-        self.assertFalse(R.cred_dump_hits(ev("echo reg save HKLM\\SAM x > notes.txt")))
+            self.assertTrue(cred_dump_hits(cmd), cmd)
+        self.assertFalse(cred_dump_hits("echo reg save HKLM\\SAM x > notes.txt"))
 
     def test_comsvcs_minidump_with_or_without_a_comma(self):
         for cmd in ("rundll32 C:\\Windows\\System32\\comsvcs.dll, MiniDump 620 x.dmp full",
                     "rundll32 comsvcs.dll #24 620 x.dmp full", "rundll32 comsvcs.dll ,  minidump 620 x full"):
-            self.assertTrue(R.cred_dump_hits(ev(cmd)), cmd)
+            self.assertTrue(cred_dump_hits(cmd), cmd)
 
     def test_a_join_after_spaces_still_resolves(self):
         for cmd in ("$c =    ('i','e','x') -join ''; & $c", "& (   'i','e','x' -join '')",
                     "& (,'i','ex' -join '')", "# don't\n$c =  ('i','e','x') -join ''"):
-            self.assertIn("iex", R._deobf(cmd), cmd)
+            self.assertIn("iex", lib._rule_text(cmd)[0][0], cmd)
 
 
 class SameResultsAsBefore(unittest.TestCase):
@@ -134,20 +172,29 @@ class SameResultsAsBefore(unittest.TestCase):
     start-word rules the same hit per statement."""
     OLD = {
         "sig": (K._SIG_VARIABLE, r"[0-9a-f]*\d[0-9a-f]*", 0, "af10 z-x9"),
-        "drv": (C._DRIVER_FILE, r"(?i)[^\\/\s]+\.sys\b", 0, "a.sys \\/x"),
-        "obj": (C._NAMED_OBJ, r"[^\s¦\"'=,<>|]*[\\/][^\s¦\"'=,<>|]*", 0, "a/\\ ¦\"'=,<|(.:"),
-        "thor": (A._THOR_REASON_END, r"\s+(?:SUBSCORE|REF|MATCHED|MATCHES|TAGS|RULEDATE|SIGTYPE|SIGCLASS)\b",
-                 re.I, " \tREFx"),
-        "join": (R._PS_STEPS[10][0], r"(?i)\(?\s*(" + R._LITS + r")\s*\)?\s*-join\s*(" + R._LIT + ")", 0,
-                 "'a\",  (),x$="),
     }
-    WORDS = {"join": ["'a'", "\"b\"", "-join", "''", "  ", " (", "$a"], "thor": ["REF", "TAGS"]}
 
-    def test_token_and_join_patterns_match_the_same(self):
+    def test_a_driver_file_is_named_the_same(self):
+        rnd, old = random.Random(10), re.compile(r"(?i)[^\\/\s]+\.sys\b")
+        texts = ["".join(rnd.choice(["a", ".", "s", ".sys", " ", "\\", "/", "x"]) for _ in range(rnd.randint(0, 14)))
+                 for _ in range(3000)]
+        want = [m and m.group().lower() for m in map(old.search, texts)]
+        self.assertGreater(sum(map(bool, want)), 500)
+        for text, a, b in zip(texts, want, driver_files(texts)):
+            self.assertEqual(a, b, text)
+
+    def test_a_thor_reason_ends_at_the_same_word(self):
+        rnd = random.Random(10)
+        old = re.compile(r"\s+(?:SUBSCORE|REF|MATCHED|MATCHES|TAGS|RULEDATE|SIGTYPE|SIGCLASS)\b", re.I)
+        for _ in range(1000):
+            s = "r" + "".join(rnd.choice([*" \tREFx", "REF", "TAGS"]) for _ in range(rnd.randint(0, 14)))
+            self.assertEqual(old.split(s, maxsplit=1)[0].strip(), thor_rule(s), s)
+
+    def test_token_patterns_match_the_same(self):
         rnd = random.Random(10)
         for k, (new, old, fl, chars) in self.OLD.items():
             old = re.compile(old, fl)
-            toks = list(chars) + self.WORDS.get(k, [])
+            toks = list(chars)
             for _ in range(3000):
                 s = "".join(rnd.choice(toks) for _ in range(rnd.randint(0, 14)))
                 self.assertEqual([(m.span(), m.groups()) for m in new.finditer(s)],
@@ -163,8 +210,10 @@ class SameResultsAsBefore(unittest.TestCase):
             "bcd": re.compile(r"(?i)\bbcdedit(?:\.exe)?[\"']?[^|&;\r\n]*?(?:recoveryenabled\s+(?:no|off|0)\b"
                               r"|bootstatuspolicy\s+ignoreallfailures)"),
         }
-        new = {"procdump": R._CRED_DUMP[1][2], "ntds": R._CRED_DUMP[3][2],
-               "wmic": R._RECOVERY[1][1], "bcd": R._RECOVERY[5][1]}
+        new = {"procdump": lambda s: [h for h in cred_dump_hits(s) if "procdump" in h[0]],
+               "ntds": lambda s: [h for h in cred_dump_hits(s) if "ntdsutil" in h[0]],
+               "wmic": lambda s: [h for h in recovery_hits(s) if h[0] == "shadow copies deleted"],
+               "bcd": lambda s: [h for h in recovery_hits(s) if h[0] == "boot recovery disabled"]}
         toks = {"procdump": ["procdump ", "procdump.exe ", "procdump64 ", "-ma ", "-mp ", "/ma ", "-e ", "-cl ",
                              "1 ", "620 ", "lsass ", "x "],
                 "ntds": ["ntdsutil ", "ntdsutil.exe ", "ntdsutilx ", "ifm ", "cr ", "fu ", "sysvol ", "x "],
@@ -172,10 +221,10 @@ class SameResultsAsBefore(unittest.TestCase):
                 "bcd": ["bcdedit ", "bcdedit.exe ", "bcdeditx ", "/set ", "recoveryenabled no ",
                         "bootstatuspolicy ignoreallfailures ", "x "]}
         rnd = random.Random(11)
-        for k, rx in new.items():
+        for k, found in new.items():
             for _ in range(3000):
                 s = "".join(rnd.choice(toks[k]) for _ in range(rnd.randint(0, 10)))
-                self.assertEqual(any(R._dump_found(m) for m in rx.finditer(s)), bool(old[k].search(s)), (k, s))
+                self.assertEqual(bool(found(s)), bool(old[k].search(s)), (k, s))
 
 
 if __name__ == "__main__":

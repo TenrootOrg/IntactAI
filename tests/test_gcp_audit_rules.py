@@ -20,7 +20,7 @@ import _optional_deps  # noqa: F401,E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 
 import yaml  # noqa: E402
-from services.fusion import external_logs as X, native, sigma_eval as S  # noqa: E402
+from _engine import X, S, lib  # noqa: E402
 
 BOB, SA, POD = "bob@example.org", "deploy@proj.iam.gserviceaccount.com", "system:serviceaccount:shop:web"
 GKE_AGENT, SCHEDULER = "service-1234@container-engine-robot.iam.gserviceaccount.com", "system:kube-scheduler"
@@ -277,35 +277,21 @@ import test_rule_examples as more  # noqa: E402
 
 
 class Rules(unittest.TestCase):
-    """With the Python reader. `Fast` runs the same with the library."""
-    fast = False
-
     @classmethod
     def setUpClass(cls):
-        if cls.fast and native.lib is None:
-            raise unittest.SkipTest("the fast reader is not built")
-        cls.old = S.load, S.RULE_DIRS, native.lib
+        cls.old = S.RULE_DIRS
         cls.docs = {}
         for f in sorted(os.listdir(S.GCP_BUNDLED)):
             with open(os.path.join(S.GCP_BUNDLED, f), encoding="utf-8") as h:
                 cls.docs.update({d["title"]: d for d in yaml.safe_load_all(h)})
-        S._CACHE["key"] = None
-        cls.loaded = dict(S.load(dirs=(S.GCP_BUNDLED,)))
-        S.load, S.RULE_DIRS = (lambda *a, **k: cls.loaded), (S.GCP_BUNDLED,)
-        cls.env = os.environ.pop("INTACT_FUSION_RUST", None)
-        if not cls.fast:
-            native.lib = None
+        S.RULE_DIRS = (S.GCP_BUNDLED,)
 
     @classmethod
     def tearDownClass(cls):
-        S.load, S.RULE_DIRS, native.lib = cls.old
-        if cls.env is not None:
-            os.environ["INTACT_FUSION_RUST"] = cls.env
-        S._CACHE["key"] = None
+        S.RULE_DIRS = cls.old
 
     def found(self, *rows):
         """{rule: level} of what the reader says about these rows"""
-        self.assertEqual(native.on(), self.fast)
         out, _ = X._read_piece("c", "r", "\n".join(json.dumps(r) for r in rows), lambda *a, **k: None, use_model=False)
         got = {}
         for r in out:
@@ -367,13 +353,12 @@ class Rules(unittest.TestCase):
                 compute("instances.insert", "projects/proj/zones/z1/instances/i", {}, who=SA), token(who=SA), gcp("google.cloud.run.v2.Services.UpdateService", "run.googleapis.com", who=SA),
                 gcp("cloudsql.instances.create", "cloudsql.googleapis.com", who=SA, req={"body": {"settings": {}}}), gcp("google.api.serviceusage.v1.ServiceUsage.EnableService", "serviceusage.googleapis.com", "projects/1/services/compute.googleapis.com", who=SA)]
         rows += [k("delete", f"apps/v1/namespaces/shop/deployments/d{i}") for i in range(20)]
-        mine, folders = self.loaded, (S.GCP_BUNDLED, *(os.path.join(S.SIGMAHQ, "rules", *f) for f in (("cloud", "gcp"), ("application", "kubernetes"))))
+        folders = (S.GCP_BUNDLED, *(os.path.join(S.SIGMAHQ, "rules", *f) for f in (("cloud", "gcp"), ("application", "kubernetes"))))
         try:
-            S._CACHE["key"], S.RULE_DIRS = None, folders
-            type(self).loaded = dict(self.old[0](dirs=folders))
+            S.RULE_DIRS = folders
             self.assertEqual({t: v for t, v in self.found(*rows).items() if v != "low"}, {})
         finally:
-            type(self).loaded, S.RULE_DIRS = mine, (S.GCP_BUNDLED,)
+            S.RULE_DIRS = (S.GCP_BUNDLED,)
 
     def test_the_platforms_own_work_is_context(self):
         row = lambda who: gke("create", PODS, pod(PRIV), who=who)  # noqa: E731
@@ -383,12 +368,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.found(attach(GKE_AGENT)), {"Kubernetes Attach to a Container": "low"}, "lowered, not hidden")
         self.assertEqual(self.found(attach(BOB)), {"Kubernetes Attach to a Container": "medium"})
 
-
-class Fast(Rules):
-    fast = True
-
-    def test_the_facts_are_the_same(self):
-        from services.fusion.cloud_audit import facts
+    def test_odd_values_break_nothing(self):
         odd = [None, "", "x", 0, 7, True, [], {}, "[", '[{"a": 1}, {"b', ["a", 1], {"a": {"b": 1}}, "projects/p", "allow", "v1"]
         rows = [r for hits, quiet in RULES.values() for r in (*hits[:3], *quiet[:3])]
         n = 0
@@ -400,23 +380,10 @@ class Fast(Rules):
                     if j:                                  # one field gone, one with an odd value
                         flat = {k: v for k, v in X._flat(shape).items() if k != keys[(i * 7 + j * 3) % len(keys)]}
                         flat[keys[(i * 5 + j) % len(keys)]] = odd[(i + j) % len(odd)]
-                    want = facts(flat)
-                    self.assertEqual(native.lib._facts(flat), want, flat)
+                    self.assertIsInstance(lib._facts(flat), dict)
+                    self.assertIsInstance(X.sigma_event(flat), dict)
                     n += 1
         self.assertGreater(n, 5000)
-
-    def test_both_readers_say_the_same(self):
-        rows = [r for hits, quiet in RULES.values() for r in (*hits, *quiet)]
-        rows += [as_audit(r) for r in rows if r.get("resource", {}).get("type") == "k8s_cluster"]
-        text = "\n".join(map(json.dumps, rows))
-        lib, read = native.lib, lambda: [r["n"] for r in X._read_piece("c", "r", text, lambda *a, **k: None, use_model=False)[0]]  # noqa: E731
-        fast = read()
-        try:
-            native.lib = None
-            self.assertEqual(json.dumps(fast), json.dumps(read()))
-        finally:
-            native.lib = lib
-
 
 class Reading(unittest.TestCase):
     def test_a_log_name_with_an_operation_is_no_windows_event(self):

@@ -347,7 +347,7 @@ behaviour, or a deterministic improvement. Never a regression:
 | ID | Change | Where | Impact | Effort |
 |---|---|---|---|---|
 | **C1** | **Rescue events below the floor.** Held events are scored by Jev relevance against the case findings, and the top-k come back as context instead of the first 50 per neighbour | `correlate.assemble:213/:242` | Recovers data that is invisible to the analyst today; the largest silent loss | M |
-| **C2** | **SIGMA occurrences by relevance.** Keep the top-k occurrences of each rule by Jev, with locators, instead of one loudest exemplar | `mappers/agentic.py:984/:1279`, `store.get_evidence_rows:1243` | Drill-down and report evidence show the rows that matter | M |
+| **C2** | **SIGMA occurrences by relevance.** Keep the top-k occurrences of each rule by Jev, with locators, instead of one loudest exemplar | `rust/fusion_rs/src/map_agentic:984/:1279`, `store.get_evidence_rows:1243` | Drill-down and report evidence show the rows that matter | M |
 | **C3** | **LLM payload by relevance.** `top_entities` and the chat entity fill are ranked by Jev relevance to the case (or the question) rather than keyword anomaly | `render._distilled_at:1068`, `chat_subgraph:1704` | Better reports and chat from the same token budget | S |
 | **C4** | **Memory rows by relevance.** Keep the top 250 per plugin by Jev, not by `_row_severity` | `memory/analyzers._trim_artefacts:95` | Suspicious processes survive on busy hosts | S |
 | **C5** | **Cloud events Sigma missed.** Score non-SIGMA CloudTrail events and promote relevant ones as low-severity cloud events; revisit the first-500 recency cap | `aws/cloudtrail_runner.py:267`, `store._cloud_contribution:1128` | A cloud attack no rule matched becomes visible | L |

@@ -16,10 +16,11 @@ for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, keys, store  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
-from services.fusion.mappers.memory import map_memory  # noqa: E402
-from services.fusion.mappers.timesketch import map_timesketch  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import keys, store  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
+from services.fusion.mappers import map_memory  # noqa: E402
+from services.fusion.mappers import map_timesketch  # noqa: E402
 from services.fusion.schema import Entity, FusionGraph  # noqa: E402
 
 T0, T1 = "2026-05-01T08:00:00Z", "2026-05-01T08:30:00Z"
@@ -111,8 +112,7 @@ class FlaggedIndicator(unittest.TestCase):                         # N1, N6
             self._ioc(anomaly=40, artifact="DetectRaptor.Windows.Detection.Webhistory", kind="domain")))
 
     def test_the_sources_that_name_an_address_set_the_flag(self):            # batch 6 item 11
-        from services.fusion.mappers.agentic import _thor_finding
-        from services.fusion.mappers.external import map_external
+        from services.fusion.mappers import map_external
 
         def flags(level, line=False):
             if line:
@@ -120,7 +120,6 @@ class FlaggedIndicator(unittest.TestCase):                         # N1, N6
                 d = {"time": T0, "hostname": "h", "level": level, "module": "ProcessCheck",
                      "message": "Malicious connection", "score": 90, "remote_ip": "203.0.113.50",
                      "reason_1": "C2 address match", "log_version": "v1.0.0"}
-                self.assertEqual(["203.0.113.50"], _thor_finding(json.dumps(d))["ips"])
                 ents, _ = map_agentic({"Generic.Scanner.ThorZIP/ThorResultsJson": [
                     {"Line": json.dumps(d), **_host(1)}]}, run_id="r")
             else:

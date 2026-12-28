@@ -1,9 +1,9 @@
 //! The functions of this part under a name for Python, for the comparison.
 use super::assemble::{assemble, Broken, Calls, Contribution, Given, Options};
-use super::common::{self, fid_parts_set, Errors, FidParts};
+use super::common::{self, Errors, FidParts};
 use super::{hosts, ident, marks, quiet, spread};
 use crate::model_py::Bridge;
-use crate::py::{from_py, row_from, row_to, rows_from, to_py};
+use crate::py::{from_py, row_to, rows_from, to_py};
 use crate::schema::{Dict, Raises, Skips};
 use crate::value::{Row, Str, Val};
 use crate::weighting;
@@ -239,30 +239,8 @@ fn _corr_helper<'p>(py: Python<'p>, name: &str, args: Bound<'p, PyTuple>) -> PyR
     })
 }
 
-/// What a clean baseline says of a rule: (_in_baseline, _row_sigs), by the ids of entities in `o`
-#[pyfunction]
-fn _corr_in_baseline(py: Python<'_>, title: &str, o: Bound<'_, PyAny>, baseline: Bound<'_, PyDict>) -> PyResult<(bool, Vec<String>, bool)> {
-    let g = Bridge::new(py)?.graph_from(&o)?;
-    let base = row_from(&baseline)?;
-    let evs: Vec<_> = g.entities.values().cloned().collect();
-    let (sigs, complete) = marks::row_sigs(&evs);
-    let mut sigs: Vec<String> = sigs.iter().map(|s| s.to_string()).collect();
-    sigs.sort();
-    Ok((marks::in_baseline(title, &evs, &marks::baseline_sigma_titles(Some(&base)), &marks::baseline_sigs(Some(&base), "sigma_sigs")), sigs, complete))
-}
-
-/// Makes the phases settings of these rule files the current ones
-#[pyfunction]
-fn _corr_phases(py: Python<'_>, catalogue: Vec<String>) -> PyResult<String> {
-    common::use_phases(&*weighting::load(py, catalogue)?);
-    fid_parts_set(None);
-    Ok(format!("{:?}", common::phase_cfg()))
-}
-
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_assemble, m)?)?;
     m.add_function(wrap_pyfunction!(_corr_pass, m)?)?;
-    m.add_function(wrap_pyfunction!(_corr_helper, m)?)?;
-    m.add_function(wrap_pyfunction!(_corr_in_baseline, m)?)?;
-    m.add_function(wrap_pyfunction!(_corr_phases, m)?)
+    m.add_function(wrap_pyfunction!(_corr_helper, m)?)
 }

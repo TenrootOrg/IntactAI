@@ -28,10 +28,18 @@ neither problem, because Velociraptor keeps the original.
 
 import os
 import re
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BACKEND = os.path.join(ROOT, "modules/backend")
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(ROOT, "modules/backend")]
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion import correlate, render  # noqa: E402
+from services.fusion.mappers import SUPPORTED_ARTIFACTS, map_agentic  # noqa: E402
+
+HOST = {"_hostname": "WS01", "_client_id": "C.1"}
 
 # every path that pulls rows out of Velociraptor -> how many call sites
 PATHS = {
@@ -47,14 +55,9 @@ def read(rel):
         return fh.read()
 
 
-def branch(src, head):
-    """One `elif` branch of the mapper, comments stripped: from `head` to the
-    next `elif` at the SAME indent. (A fixed 12-space marker broke when the
-    branches were re-indented, and every test here died on index().)"""
-    i = src.index(head)
-    indent = i - src.rindex("\n", 0, i) - 1
-    j = src.index("\n" + " " * indent + "elif ", i + 1)
-    return "\n".join(l for l in src[i:j].splitlines() if not l.lstrip().startswith("#"))
+def mapped(artifact, *rows):
+    ents, _ = map_agentic({artifact: [{**r, **HOST} for r in rows]}, run_id="r1")
+    return [e for e in ents if e.type != "asset"]
 
 
 class TestEveryPathIsScoped(unittest.TestCase):
@@ -165,32 +168,31 @@ class TestYaraWebshellIsUsable(unittest.TestCase):
     whole graph in noise from one file.
     """
 
-    def setUp(self):
-        self.src = read("services/fusion/mappers/agentic.py")
-        # to the next sibling branch, not a fixed char window — the branch grew
-        # when memory scans were added and a window truncated it.
-        self.code = branch(self.src, 'elif "yara" in an:')
+    ART = "DetectRaptor.Generic.Detection.YaraWebshell"
+    HITS = [{"Rule": "WEBSHELL_X", "OSPath": "C:\\inetpub\\" + name} for name in ("b.jsp", "tests.jsp", "cmd.aspx")]
 
     def test_the_webshell_artifact_is_admitted(self):
-        self.assertIn("detectraptor.generic.detection.yarawebshell", self.src)
+        self.assertIn(self.ART.lower(), SUPPORTED_ARTIFACTS)
 
     def test_its_noisy_sibling_is_not(self):
-        self.assertNotIn("detectraptor.generic.detection.yarafile", self.src,
+        self.assertFalse([a for a in SUPPORTED_ARTIFACTS if a.endswith("generic.detection.yarafile")],
                          "YaraFile matched 1,654 times on pagefile.sys alone")
 
     def test_the_file_is_part_of_the_identity(self):
         """Without the path, three webshells matching one rule are one node."""
-        self.assertIn("ypath", self.code)
-        self.assertIn("yarahit_id(asset, rule, pid if pid is not None else (ypath",
-                      self.code)
+        self.assertEqual(3, len({e.id for e in mapped(self.ART, *self.HITS)}))
+        # one process that matches the rule twice is one hit
+        self.assertEqual(1, len({e.id for e in mapped(self.ART, *({"Rule": "X", "Pid": 7} for _ in range(2)))}))
 
     def test_the_path_is_stored_so_the_analyst_can_see_the_file(self):
-        self.assertIn("path=str(ypath)", self.code)
+        self.assertEqual([h["OSPath"] for h in self.HITS], [e.attrs["path"] for e in mapped(self.ART, *self.HITS)])
 
     def test_a_single_host_hit_still_reaches_the_timeline(self):
-        """The timeline renders findings, and a finding needs this flag."""
-        self.assertIn('flags=["detection"]', self.code)
-        self.assertIn('YARA:', self.code)
+        """The timeline renders findings, and one host is enough for one."""
+        g = correlate.assemble("c", [map_agentic({self.ART: [{**self.HITS[0], **HOST}]}, run_id="r1")], ["r1"])
+        (row,) = render.timeline(g)
+        self.assertIn("YARA", row["title"])
+        self.assertIn("b.jsp", row["title"])
 
 
 class TestSimulatedDetectionsAreAdmittedAndUsable(unittest.TestCase):
@@ -216,31 +218,31 @@ class TestSimulatedDetectionsAreAdmittedAndUsable(unittest.TestCase):
                                      that keeps that context and says "present".
     """
 
-    def setUp(self):
-        self.src = read("services/fusion/mappers/agentic.py")
+    ISE = "DetectRaptor.Windows.Detection.Powershell.ISEAutoSave"
 
     def test_iseautosave_is_admitted(self):
-        self.assertIn('"detectraptor.windows.detection.powershell.iseautosave"', self.src)
+        self.assertIn(self.ISE.lower(), SUPPORTED_ARTIFACTS)
 
     def test_erasing_tools_is_not_fused(self):
         """Dropped by 883437a7 (TASK-12666): it only says a wiping tool's file sits
         on disk -- not that it ran, nor when -- so no Timeline row, no report line."""
-        self.assertNotIn('"detectraptor.windows.detection.mft.erasing.tools"', self.src)
-        self.assertNotIn('flags=["detection"]', branch(self.src, 'elif "mft" in an and "detection" in an'))
+        self.assertNotIn("detectraptor.windows.detection.mft.erasing.tools", SUPPORTED_ARTIFACTS)
+        (e,) = mapped("DetectRaptor.Windows.Detection.MFT", {"Detection": {"Name": "Erasing Tools", "Criticality": "Medium"},
+                                                             "OSPath": "C:\\Tools\\sdelete.exe"})
+        self.assertNotIn("detection", e.flags)
 
     def test_the_rejected_artifacts_are_not_admitted(self):
         """YaraProcessWin (undated + noisy, the YaraFile failure mode) fired in the
         simulation but stays out of fusion."""
-        self.assertNotIn("detectraptor.windows.detection.yaraprocesswin", self.src)
+        self.assertFalse([a for a in SUPPORTED_ARTIFACTS if "yaraprocesswin" in a])
 
     def test_iseautosave_takes_its_timestamp_from_fileinfo(self):
-        """The date is nested in FileInfo.Mtime; first_ts()'s top-level spec
-        misses it, so the branch must read it explicitly or land undated."""
-        code = branch(self.src, 'elif "iseautosave" in an')
-        self.assertIn('r.get("FileInfo")', code)
-        self.assertIn("Mtime", code)
-        self.assertIn("keys.norm_ts", code)
-        self.assertIn('flags=["detection"]', code)
+        """The date is nested in FileInfo.Mtime; the times at the top level of a
+        row miss it, so without a read of its own the row is undated."""
+        (e,) = mapped(self.ISE, {"Detection": {"Name": "T1059.001-Encoded Command"},
+                                 "FileInfo": {"OSPath": "C:\\Users\\a\\x.ps1", "Mtime": "2026-03-01T10:00:00.5Z"}})
+        self.assertTrue(e.first_seen.startswith("2026-03-01T10:00:00"), e.first_seen)
+        self.assertIn("detection", e.flags)
 
 
 if __name__ == "__main__":

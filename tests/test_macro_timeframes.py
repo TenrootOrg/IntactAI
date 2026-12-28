@@ -33,7 +33,8 @@ for _pkg, _rel in (("services", "services"), ("services.fusion", "services/fusio
         _m = types.ModuleType(_pkg); _m.__path__ = [os.path.join(_BACKEND, _rel)]
         sys.modules[_pkg] = _m
 
-from services.fusion import render, schema, budget, correlate  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import render, schema, budget  # noqa: E402
 
 _T0 = _dt.datetime(2026, 1, 1, 12, 0, 0, tzinfo=_dt.timezone.utc)
 

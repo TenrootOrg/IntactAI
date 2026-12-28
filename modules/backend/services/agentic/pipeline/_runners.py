@@ -148,7 +148,7 @@ def run_agentic_pipeline(run_id, blueprint_id, client_ids, collection_minutes, c
         # the appliance has no mapper for: measured, half the evidence store
         # (581 MB of 1,158 MB) was such artifacts, including a 403 MB
         # Windows.NTFS.MFT dump of 354,831 rows that maps to zero entities.
-        from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS
+        from services.fusion.mappers import SUPPORTED_ARTIFACTS
         from services.agentic.collectors._stream import _keep_source
         flow_errors, left_in_velociraptor = [], set()
         all_results, timed_out = stream_collect_and_analyze(

@@ -8,7 +8,7 @@ passes whether correlation works or is broken, which makes it close to
 worthless as a detection test.
 
 So we give it something to find. Every item below is chosen from the mapper's
-own scoring branches in services/fusion/mappers/agentic.py, and each one
+own scoring branches in rust/fusion_rs/src/map_agentic, and each one
 deterministically crosses the severity floor:
 
   cron with `curl … | bash`     anomaly 60  "Suspicious cron job"

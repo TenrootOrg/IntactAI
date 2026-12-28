@@ -6,7 +6,6 @@ is "low" and the case's floor is medium, so ingest dropped every row silently.
 """
 import os
 import sys
-import types
 import unittest
 
 for _p in (os.path.dirname(os.path.abspath(__file__)),
@@ -15,7 +14,8 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, schema  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import schema  # noqa: E402
 
 ASSET = "asset:endpoint:C.1"
 
@@ -42,7 +42,7 @@ class BelowTheFloorIsReported(unittest.TestCase):
     def test_nothing_is_reported_when_the_floor_keeps_everything(self):
         g = _assemble("informational")
         self.assertIn("event:app", g.entities)
-        self.assertEqual(g.below_floor, {})
+        self.assertFalse(getattr(g, "below_floor", None))    # as store.py reads it: nothing dropped, no mark
 
     def test_the_fuse_logs_it(self):
         src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -58,7 +58,7 @@ class FindingsRespectTheFloor(unittest.TestCase):
 
     def _g(self):
         F = schema.Finding
-        return types.SimpleNamespace(findings=[
+        return schema.FusionGraph("c", {}, [], findings=[
             F(id="id1", title="Identity 'admin01' active on 2 hosts", severity="informational",
               confidence="medium", summary="", kind="cross_host"),
             F(id="hi", title="SIGMA: x on H", severity="high", confidence="medium", summary=""),
@@ -66,14 +66,14 @@ class FindingsRespectTheFloor(unittest.TestCase):
               confidence="medium", summary="", kind="cross_host")])
 
     def test_below_the_floor_is_dropped_and_counted_unless_an_analyst_triaged_it(self):
-        g, below = self._g(), {}
-        correlate._findings_floor(g, "medium", [{"target": "judged", "verdict": "benign"}], below)
+        g = self._g()
+        below = correlate._findings_floor(g, "medium", [{"target": "judged", "verdict": "benign"}])
         self.assertEqual([f.id for f in g.findings], ["hi", "judged"])
         self.assertEqual(sum(below.values()), 1)
 
     def test_an_informational_floor_keeps_everything(self):
-        g, below = self._g(), {}
-        correlate._findings_floor(g, "informational", [], below)
+        g = self._g()
+        below = correlate._findings_floor(g, "informational", [])
         self.assertEqual((len(g.findings), below), (3, {}))
 
     def test_a_benign_verdict_that_demotes_a_row_does_not_hide_it(self):

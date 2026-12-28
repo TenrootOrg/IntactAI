@@ -312,7 +312,7 @@ def add_to_turn(act) -> None:
 # those make -- client id and artifact name shapes, row/byte caps, run settings --
 # applies to a chat-started one too. The run is attached to the case and watched:
 # store.watch_and_fuse re-analyses the case when it lands. Only artifacts that have
-# a mapper (mappers.agentic.SUPPORTED_ARTIFACTS) reach the case; the preview says how many.
+# a mapper (mappers.SUPPORTED_ARTIFACTS) reach the case; the preview says how many.
 # shortcut: blueprints only -- a one-off artifact or an IOC search needs the raw-rows
 # store (P3) or a custom artifact (P5) before its results can reach the case.
 
@@ -334,7 +334,7 @@ def _blueprint(a):
 
 
 def _feeds_case(artifacts) -> int:
-    from .mappers.agentic import SUPPORTED_ARTIFACTS
+    from .mappers import SUPPORTED_ARTIFACTS
     return sum(1 for x in artifacts or [] if str(x).split("/")[0].lower() in SUPPORTED_ARTIFACTS)
 
 

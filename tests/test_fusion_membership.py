@@ -25,7 +25,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import calibrate, correlate, severity as sev, store  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 from services.fusion.schema import Entity, Finding, FusionGraph  # noqa: E402
 from test_fusion_routine_folds import EVTX, HAY, WIN, at, evtx, fuse, hay  # noqa: E402
 

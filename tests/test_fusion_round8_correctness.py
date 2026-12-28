@@ -34,9 +34,8 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, rules_detections as R, rules_process as RP  # noqa: E402
-from services.fusion.mappers import agentic as AG  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate, D as R, P as RP, lib, read  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 from services.fusion.schema import Entity, Finding, FusionGraph  # noqa: E402
 
 from test_fusion_routine_folds import HAY, WIN, at, hay, titled  # noqa: E402
@@ -68,9 +67,9 @@ class NumericLiteralsAndOneBadRow(unittest.TestCase):
     def test_huge_numbers_are_unreadable_not_errors(self):
         for t in ("[char]" + self.BIG, "[char[]](" + self.BIG + ",65)", "%comspec:~" + self.BIG + ",1%",
                   "('{" + self.BIG + "}' -f 'a')", "'abc'[" + self.BIG + "]", "[char]0x" + "f" * 4500):
-            R._deobf(t)                                      # raised ValueError before
+            lib._rule_text(t)                                 # raised ValueError before
         e = Entity(id="e", type="event", label="x", attrs={"ev_cmdline": "[char]" + self.BIG})
-        self.assertEqual([], R.cred_dump_hits(e))
+        self.assertEqual([], lib._rule_row(e)["cred_dump_hits"])
 
     def graph(self, cmds):
         g = FusionGraph("c")
@@ -90,27 +89,17 @@ class NumericLiteralsAndOneBadRow(unittest.TestCase):
         self.assertIn("Credential dumping", rows[0].title)
 
     def test_one_failing_row_costs_only_itself(self):
-        real = R._texts
-
-        def texts(e):
-            if e.id == "e0":
-                raise RuntimeError("bad row")
-            return real(e)
         g = self.graph([r"reg save HKLM\SAM C:\a.hiv & vssadmin delete shadows /all",
                         r"reg save HKLM\SAM C:\b.hiv & vssadmin delete shadows /all"])
+        g.entities["e0"].attrs["variants"] = 7               # a number where the rules read a list
+        ents = [Entity(id=e.id, type="event", label="x", attrs=dict(e.attrs), anomaly=0) for e in g.by_type("event")]
         errors = []
-        with mock.patch.object(R, "_texts", texts):
-            R.derive(g, errs=errors)
-            ents = [Entity(id=e.id, type="event", label="x", attrs=dict(e.attrs), anomaly=0) for e in sigma_or_all(g)]
-            R.keep_for_rules(ents)
+        R.derive(g, errs=errors)
+        ents = lib._rules_detections_keep(ents)[0]
         self.assertTrue(any("Credential dumping" in f.title and "e1" in f.entity_ids for f in g.findings))
         self.assertTrue(any("Recovery-inhibiting" in f.title and "e1" in f.entity_ids for f in g.findings))
         self.assertTrue(errors and all("e0" in x["where"] for x in errors), errors)
         self.assertEqual({"e0": 10, "e1": 10}, {e.id: e.anomaly for e in ents})   # unreadable: kept
-
-
-def sigma_or_all(g):
-    return list(g.by_type("event"))
 
 
 # ---------------------------------------------------------------------------- 2
@@ -205,7 +194,7 @@ class ExecutionEvidenceWinsOverPresence(unittest.TestCase):
         for data in ({MFT: [mft("Test Tool", "High", self.P)], AMC: [amc("Test Tool", "High", self.P)], HAY: [r]},
                      {AMC: [amc("Test Tool", "High", self.P)], HAY: [r], MFT: [mft("Test Tool", "High", self.P)]}):
             g = fuse(data)
-            self.assertEqual("event log", correlate._file_ran_index(g).get((A, r"\users\public\audit.exe")))
+            self.assertIn([A, r"\users\public\audit.exe", "event log"], read("_file_ran_index", g)[0])
             (e,) = [e for e in g.by_type("event") if "mft_detection" in e.flags]
             self.assertNotIn("presence_only", e.flags)
             self.assertFalse([f.title for f in g.findings if "no record shows it ran" in f.title])
@@ -220,9 +209,7 @@ class ExecutionEvidenceWinsOverPresence(unittest.TestCase):
         for i, art in enumerate(("Windows.Detection.Amcache", "Windows.Timeline.Prefetch")):
             g.upsert(Entity(id=f"e{i}", type="event", label="x", attrs={"_assets": [A], "artifact": art,
                                                                        "path": r"C:\Windows\Prefetch\TOOL.EXE-1A2B3C4D.pf"}))
-        by_name = {}
-        correlate._file_ran_index(g, by_name)
-        self.assertEqual("prefetch", by_name.get((A, "tool.exe")))
+        self.assertEqual([[A, "tool.exe", "prefetch"]], read("_file_ran_index", g)[1])
 
 
 # ---------------------------------------------------------------------------- 5
@@ -319,8 +306,10 @@ class PartialScriptOnTheHayabusaPath(unittest.TestCase):
         self.assertEqual("medium", sigma(g)[0].severity)
 
     def test_the_judged_row_carries_its_own_verdict(self):
-        self.assertTrue(AG._judged_row(self.row("x"))["truncated"])
-        self.assertFalse(AG._judged_row(self.row("x", total=1))["truncated"])
+        for total in (2, 1):
+            ents, _ = map_agentic({HAY: [self.row("x", total=total)]}, run_id="r1")
+            (e,) = [e for e in ents if e.type == "event"]
+            self.assertEqual(total == 2, bool(e.attrs.get("truncated")))
 
 
 # ---------------------------------------------------------------------------- 8
@@ -470,17 +459,18 @@ class AmcacheIsNotARunForFileRows(unittest.TestCase):
     detections pass called the same record "recorded, not run"."""
 
     def test_amcache_alone_does_not_make_a_file_row_ran(self):
-        from services.fusion import correlate
-        from services.fusion.rules_process import _win_path
         path = r"C:\Users\Public\tool.exe"
-        key = ("A", _win_path(path))
-        ran = {key: "amcache"}
-        sevr, why, _low = correlate._file_row_severity(
-            "high", False, ["tool.exe"], [path], "h1", "A", ran, {}, 10, 3)
+
+        def row(*more):
+            g = FusionGraph("c")
+            for i, attrs in enumerate(({"artifact": "Windows.Detection.Amcache", "path": path},) + more):
+                g.upsert(Entity(id=f"e{i}", type="event", label="x", flags=["sigma"] if i else [],
+                                attrs={"_assets": [A], **attrs}))
+            return read("_file_row_severity", g, (), "high", False, ["tool.exe"], [path], "h1", A, 10, None)
+        sevr, why, _low = row()
         self.assertNotIn("show it ran", why)
-        ran = {key: "event log"}
-        sevr, why, _low = correlate._file_row_severity(
-            "high", False, ["tool.exe"], [path], "h1", "A", ran, {}, 10, 3)
+        sevr, why, _low = row({"artifact": HAY, "eid_num": 4688, "channel": "Security", "ev_proc": path,
+                               "details": f"Cmdline: {path} -q ¦ Proc: {path}"})
         self.assertEqual("high", sevr)
         self.assertIn("show it ran", why)
 

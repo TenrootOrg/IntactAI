@@ -14,11 +14,11 @@ pipeline is modified, no new database.
 | `schema.py` | `Asset/Entity/Relationship/Finding/FusionGraph` + forensic-integrity merge (conflicting facts kept with provenance) |
 | `keys.py` | natural keys — `asset:endpoint:{client_id}` anchor, `process:{asset}:{pid}:{createtime-bucket}` (PID-reuse guard), **global** IOC/domain-account/hash (→ cross-host) |
 | `severity.py` | one 5-level scale across memory(numeric)/SIGMA(str)/CVE(CVSS) |
-| `anomaly.py` | reuses `memory._row_severity` (bundled fallback) |
-| `mappers/fieldspec.py` | `get(row,*aliases)` — tames Velociraptor per-artifact naming (`Hostname/HostName/host`, `Pid/PID`…) |
-| `mappers/{memory,agentic,timesketch,cve,cloud}.py` | raw module output → entities+relationships (agentic splits N clients by `_client_id`; **cloud bridges UPN/source-IP to endpoint accounts** for cross-domain correlation) |
-| `mappers/details.py` | parses the Hayabusa `Details` KV string → links each SIGMA detection to the **process/account/IOC** it names + reconstructs short-lived processes Pstree missed |
-| `correlate.py` | assemble + PID-reuse + cross-host (lateral movement) + derived findings (injected+C2, yara, persistence) + severity rollup |
+| `native.py` | the only door to `fusion_rs.abi3.so`, the engine in Rust (`modules/backend/rust/fusion_rs`; the image build makes it, `rust/fusion_rs/build.sh` makes it in a checkout). There is no copy in Python: without the library a fuse stops with an error that says so |
+| `mappers/__init__.py` | raw module output → entities+relationships, over the library (agentic splits N clients by `_client_id`; **cloud bridges UPN/source-IP to endpoint accounts** for cross-domain correlation) |
+| `external_logs.py`, `file_readers.py` | External data: reads an uploaded file, and the case's model for a file with no known structure. Columns, rules (`config/sigma-*`, `config/external_log_rules.yaml`) and behaviour run in the library |
+| `rust/fusion_rs/src/details.rs` | parses the Hayabusa `Details` KV string → links each SIGMA detection to the **process/account/IOC** it names + reconstructs short-lived processes Pstree missed |
+| `correlate.py` | `assemble` (in the library: PID-reuse, cross-host/lateral movement, derived findings, severity rollup), and the views of a finished graph: scope, time window, names |
 | `render.py` | 3 altitudes: macro / **infrastructural attack timeline** / per-asset; + IOC table + MITRE |
 | `llm_sim.py` | **LLM engine — flag-gated** (`agentic.fusion_llm_mode`). `generate_report` (narrate: one call per phase via `_phase_sections` + a synthesis pass when the case is segmented, otherwise a single focused call) + `generate_disposition_checklist` + `chat` (+ `detect_disposition` FP-triage). Any failure → deterministic fallback. |
 | `budget.py` | tokenizer-free `chars/4` budget guard + per-altitude caps (report/chat); `distilled()` step-down |
@@ -76,7 +76,7 @@ and hosts in one graph:
   hosts → a lateral-movement / shared-C2 finding. Benign anomaly-0 telemetry IPs are gated
   out so cloud noise on many hosts never false-alarms.
 - **Hash-identity bridge** — the same binary keyed by SHA1 (Amcache), SHA256 (Pslist), or
-  MD5+SHA256 (Hayabusa) collapses to ONE node (`correlate._bridge_hashes`), so cross-host
+  MD5+SHA256 (Hayabusa) collapses to ONE node (`bridge_hashes` in `corr_a/hosts.rs`), so cross-host
   binary tracking works regardless of which algo each source reported.
 - **Auth / Kerberos** — `LogonSessions`/`CondensedAccountUsage` enrich the
   `account→authenticated→asset` edge (src_ip, auth_package, logon_process); domain accounts
@@ -86,7 +86,7 @@ and hosts in one graph:
 ## The layered detection architecture (signatures + ontology + LLM)
 Three paradigms combined, not competing:
 - **Signatures** (Hayabusa SIGMA + DetectRaptor) = high-precision sensors for known
-  techniques. Detection-linking (`mappers/details.py`) makes them self-contextualizing; the
+  techniques. Detection-linking (`rust/fusion_rs/src/details.rs`) makes them self-contextualizing; the
   blind-spot detections (LolDrivers→BYOVD T1068, HijackLibs→DLL-hijack T1574, Bootloaders)
   are typed to driver/dll/firmware entities + findings.
 - **Ontology** (`correlate`) = deterministic cross-host/cross-module correlation. The
@@ -121,8 +121,8 @@ takes macro-F1 from 0.143 → **1.0** (clean silent, simulated attack fully reco
 
 ## Test
 ```
-# full suite (8 modules, 62 tests) + calibration F1 — the fix-test loop:
-docker exec -w /app intact_backend python3 -m services.fusion.tests.run_all
+bash modules/backend/rust/fusion_rs/build.sh          # once, and after each change under rust/fusion_rs
+python3 -m pytest tests/test_fusion_<area>.py -q     # one process per file; tests/_engine.py gives single steps of the library
 # calibration only (precision/recall on the real clean/attack fixtures) + threshold sweep:
 docker exec -w /app intact_backend python3 -m services.fusion.calibrate --sweep
 ```

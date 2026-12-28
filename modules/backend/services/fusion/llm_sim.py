@@ -1047,7 +1047,7 @@ def _build_mask_mapping(graph, mask):
         if stem in _MASK_STOPWORDS:
             return                                # generic word (user/null/root/...), not an identity
         if stem == "aws-root":
-            return                                # AWS's root user (mappers/cloud.py): a role, not a
+            return                                # AWS's root user (rust/fusion_rs/src/map_other/cloud.rs): a role, not a
                                                   # person -- "SAM1 deleted two users" hid that it was root
         root = _norm_domain(dom).split(".", 1)[0]
         if form == "sam" and not root and len(stem_nums.get(stem, set())) == 1:
@@ -1135,7 +1135,7 @@ def _build_mask_mapping(graph, mask):
     mask._tech_phrases = frozenset(tech)
     mask._tech_words = frozenset(tool_words)
     for e in graph.entities.values():
-        # AWS resource names (instances, snapshots, key pairs ... mappers/cloud.py) name the
+        # AWS resource names (instances, snapshots, key pairs ... rust/fusion_rs/src/map_other/cloud.rs) name the
         # customer's servers the way hostnames do -- masked as hostnames.
         _res = (e.attrs or {}).get("cloud_resources")
         if isinstance(_res, list):

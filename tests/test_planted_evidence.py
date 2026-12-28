@@ -8,20 +8,23 @@ turns that check from "did anything correlate" into "did it find the thing we
 put there".
 
 Which only holds while the planted items still match the mapper's rules. If
-someone tightens _LINUX_SUSP or the SUID path list, the plants would quietly
-stop scoring and the fusion assertion would go back to being decorative — with
-nothing failing to say so. These tests read the rules out of the PRODUCT and
-check the planted values against them, so the two cannot drift apart silently.
+someone tightens the words of a suspicious command or the SUID path list, the
+plants would quietly stop scoring and the fusion assertion would go back to being
+decorative — with nothing failing to say so. These tests give the planted values
+to the PRODUCT's mapper, so the two cannot drift apart silently.
 """
 
-import ast
 import os
 import re
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MAPPER = os.path.join(ROOT, "modules/backend/services/fusion/mappers/agentic.py")
 PLANT = os.path.join(ROOT, "qa/lib/plant.py")
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(ROOT, "modules/backend")]
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 
 def _plant_module():
@@ -32,57 +35,46 @@ def _plant_module():
     return mod
 
 
-def _susp_tokens():
-    """_LINUX_SUSP, read out of the mapper itself."""
-    src = open(MAPPER, encoding="utf-8").read()
-    m = re.search(r"_LINUX_SUSP\s*=\s*\((.*?)\)\n", src, re.S)
-    return tuple(re.findall(r'"([^"]+)"', m.group(1))) if m else ()
-
-
-def _standard_suid_prefixes():
-    """The paths the mapper considers unremarkable for a SUID binary."""
-    src = open(MAPPER, encoding="utf-8").read()
-    m = re.search(r'std = any\(path\.startswith\(p\) for p in \((.*?)\)\)',
-                  src, re.S)
-    return tuple(re.findall(r'"([^"]+)"', m.group(1))) if m else ()
+def _scored(artifact, row):
+    """(is it a detection, its score, its title) of the event for one collected row."""
+    ents, _ = map_agentic({artifact: [{**row, "_hostname": "lnx-01", "_client_id": "C.1"}]}, run_id="r1")
+    (e,) = [e for e in ents if e.type == "event"]
+    return "detection" in e.flags, e.anomaly, e.attrs.get("title")
 
 
 class TestPlantedEvidenceStillScores(unittest.TestCase):
 
     def setUp(self):
         self.plant = _plant_module()
-        self.susp = _susp_tokens()
-        self.std = _standard_suid_prefixes()
-        # A parser returning nothing would make every assertion below vacuous.
-        self.assertTrue(self.susp, "_LINUX_SUSP did not parse from the mapper")
-        self.assertTrue(self.std, "the SUID standard-path list did not parse")
 
     def test_the_planted_cron_command_is_one_the_mapper_calls_suspicious(self):
         src = open(PLANT, encoding="utf-8").read()
         m = re.search(r'\*/17 \* \* \* \* root ([^"\\\n]+)', src)
         self.assertTrue(m, "could not find the planted cron command")
-        cmd = m.group(1).lower()
-        hits = [tok for tok in self.susp if tok in cmd]
-        self.assertTrue(
-            hits,
-            "the planted cron command matches nothing in _LINUX_SUSP, so it "
-            "would score 4 instead of 60 and produce no finding: " + cmd)
+
+        def cron(cmd):
+            return _scored("Linux.Sys.Crontab", {"Command": cmd, "User": "root", "Path": self.plant.CRON_PATH})
+        self.assertEqual((True, 60, self.plant.EXPECTED["cron"]), cron(m.group(1)))
+        self.assertFalse(cron("tar -czf /var/backups/etc.tgz /etc")[0])
 
     def test_the_planted_suid_path_is_outside_the_standard_locations(self):
-        path = self.plant.SUID_PATH
-        self.assertFalse(
-            any(path.startswith(p) for p in self.std),
-            f"{path} is inside a standard SUID location, so the mapper scores "
-            f"it 2 rather than 60 and no finding appears")
+        self.assertEqual((True, 60, self.plant.EXPECTED["suid"]), _scored("Linux.Sys.SUID", {"OSPath": self.plant.SUID_PATH}))
+        self.assertFalse(_scored("Linux.Sys.SUID", {"OSPath": "/usr/bin/su"})[0])
 
     def test_the_planted_ssh_key_carries_a_forced_command(self):
         """`command=` is what makes the mapper share the backdoor event id with
         Linux.Detection.SSHKeyFileCmd; without it the key is just a key."""
         src = open(PLANT, encoding="utf-8").read()
-        self.assertIn('command="', src,
-                      "the planted authorized_keys line has no forced command")
-        self.assertIn("has_cmd", open(MAPPER, encoding="utf-8").read(),
-                      "the mapper no longer looks for a forced command")
+        m = re.search(r"key = \(f'(command=\"[^\"]*\"),", src)
+        self.assertTrue(m, "the planted authorized_keys line has no forced command")
+
+        def key(*options):
+            return _scored("Linux.Ssh.AuthorizedKeys", {"OSPath": self.plant.AUTHKEYS, "keytype": "ssh-ed25519",
+                                                        "comment": "admin@ws01", "options": list(options)})
+        detected, score, title = key(m.group(1), "no-port-forwarding")
+        self.assertEqual((True, 65), (detected, score))
+        self.assertIn("forced-command", title)
+        self.assertFalse(key("no-port-forwarding")[0])
 
     def test_planting_is_reversible(self):
         """It writes to /etc/passwd and /etc/cron.d. Every item must be removed

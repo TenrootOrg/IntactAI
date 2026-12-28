@@ -23,8 +23,7 @@ from .schema import FusionGraph
 from . import correlate, llm_sim, keys, native, render, budget
 from . import case_mode as _mode
 from .secret_args import hide as _hide_secrets, dedupe_blobs as _dedupe_blobs
-from .mappers import map_memory, map_agentic, map_timesketch, map_cloud
-from .mappers.agentic import SUPPORTED_ARTIFACTS, _artifact_base
+from .mappers import SUPPORTED_ARTIFACTS, artifact_base, map_cloud, map_memory, map_timesketch
 
 
 def _filter_supported(cd):
@@ -34,7 +33,7 @@ def _filter_supported(cd):
     / unsupported Velociraptor data regardless of source (collection/hunt/import)."""
     if not cd or not SUPPORTED_ARTIFACTS:
         return cd
-    return {k: v for k, v in cd.items() if _artifact_base(k) in SUPPORTED_ARTIFACTS}
+    return {k: v for k, v in cd.items() if artifact_base(k) in SUPPORTED_ARTIFACTS}
 
 CASE_TYPE = "case"
 BASELINE_TYPE = "fusion_baseline"
@@ -49,7 +48,7 @@ MAX_GRAPH_ENTITIES = 1_000_000      # sanity ceiling only (a graph never has thi
 #   velociraptor_agentic = runs from Velociraptor *Agentic* blueprints (the
 #       curated, bounded forensic collections + offline-collector imports).
 # We fuse ONLY the agentic blueprints — their artifacts are the ones the agentic
-# mapper actually understands (see "SUPPORTED ARTIFACTS" in mappers/agentic.py).
+# mapper actually understands (see "SUPPORTED ARTIFACTS" in rust/fusion_rs/src/map_agentic).
 # General / ad-hoc hunts are intentionally NOT fusable: 'velociraptor_all' has
 # been removed from the picker (legacy case configs that still carry it normalize
 # back to agentic). 'velociraptor_all' stays in TYPES only as that alias target.
@@ -1358,8 +1357,7 @@ def _memory_contribution(rid, det):
             except Exception:
                 hits = []
     payload = {"plugins": plugins, "yara": hits, "host": host}
-    return (native.map_memory(payload, rid, asset, host)
-            or map_memory(payload, run_id=rid, asset=asset, hostname=host))
+    return map_memory(payload, run_id=rid, asset=asset, hostname=host)
 
 
 def _flatten_cloud_findings(raw):
@@ -1441,8 +1439,7 @@ def _cloud_contribution(rid, det, provider):
     if not finds:
         return [], []
     account, context = _cloud_account(det, finds), context if provider == "aws" else None
-    return (native.map_cloud(finds, rid, provider, account, context, alias)
-            or map_cloud(finds, run_id=rid, provider=provider, account=account, context=context, alias=alias))
+    return map_cloud(finds, run_id=rid, provider=provider, account=account, context=context, alias=alias)
 
 
 # A run's raw_results.json is read with json.load, which expands it in memory.
@@ -1628,57 +1625,17 @@ def get_evidence_rows(case_id, finding_id, *, max_rows=10):
     return out[:max_rows]
 
 
-def _relabel_source(ents, rels, frm, to):
-    """Rewrite a module/source label on a contribution in place. Used so an
-    offline-collector import (mapped by map_agentic for code reuse) is attributed
-    to "velociraptor", not "agentic" — no agent ran, it's imported artifacts."""
-    def fix(seq):
-        if seq:
-            for i, s in enumerate(seq):
-                if s == frm:
-                    seq[i] = to
-    for e in ents or []:
-        fix(getattr(e, "sources", None))
-        for ev in (getattr(e, "evidence", None) or []):
-            if getattr(ev, "module", None) == frm:
-                ev.module = to
-    for r in rels or []:
-        fix(getattr(r, "sources", None))
-
-
-def _in_limit(rows, limit):
-    """A Velociraptor run's rows that fusion maps: the supported artifacts, without the
-    events outside the case's window."""
-    rows = _filter_supported(rows)
-    return limit.rows(rows) if limit else rows
-
-
 def _saved_rows(fp, rid, det, log):
     """For _cached_map: what reads the rows of a run."""
     def load():
         return _agentic_collected_data(rid, det, log=log, strict=True)
-    return (lambda: native.Saved(fp, load)) if native.on() and not det.get("collected_data") else load
-
-
-def _in_rust(run, rows):
-    """(run(rows) or None, the rows for Python). A file of an older layout is rewritten by its first reading."""
-    done = run(rows)
-    if done is None and isinstance(rows, native.Saved):
-        saved, rows = rows, rows.load()
-        saved.readable = bool(rows)
-        done = run(rows)
-    return done, rows
+    return load if det.get("collected_data") else lambda: native.Saved(fp, load)
 
 
 def _map_velociraptor(rows, rid, det, limit, collected_at=None):
     """The entities of a run's Velociraptor rows. The source is Velociraptor, whether or not the agent
     analysed the collection after it: the coverage column would show one source as two."""
-    hostnames = det.get("hostnames") or {}
-    done, rows = _in_rust(lambda rows: native.map_velociraptor(rows, rid, hostnames, collected_at, limit), rows)
-    if done is None:
-        done = map_agentic(_in_limit(rows, limit), run_id=rid, hostnames=hostnames, collected_at=collected_at)
-        _relabel_source(*done, "agentic", "velociraptor")
-    return done
+    return native.map_velociraptor(rows, rid, det.get("hostnames") or {}, collected_at, limit)
 
 
 def _velo_hunt_contribution(rid, det, log=None, collected_at=None, limit=None):
@@ -1787,7 +1744,7 @@ def _distill_ts_events(events, *, per_tag=5):
     SIGMA detection class). A KAPE timeline routinely has thousands of 'logon-event'
     rows that would flood the 2500-entity graph and bury the real signal; this keeps
     every distinct detection (e.g. 'rare-domain') while capping the noisy classes."""
-    from .anomaly import score_row
+    score_row = native.lib._score_row
     buckets = {}
     for e in events or []:
         if not isinstance(e, dict):
@@ -2006,7 +1963,7 @@ _rules_hash = None
 # What decides the findings themselves: how rows become entities and findings, the rules
 # that title and rate them, and the weighting. Not the chat, report or questionnaire code:
 # a change there leaves every finding as it was.
-_RULE_FILES = ("mappers/*.py", "correlate.py", "rules_*.py", "weighting.py", "keys.py", "schema.py")
+_RULE_FILES = ("fusion_rs*.so", "mappers/*.py", "correlate.py", "weighting.py", "keys.py", "schema.py")
 
 
 def findings_rules_version() -> str:
@@ -2048,10 +2005,7 @@ def _mapper_code_hash() -> str:
     if _code_hash is None:
         import glob
         here = os.path.dirname(os.path.abspath(__file__))
-        files = sorted(glob.glob(os.path.join(here, "**", "*.py"), recursive=True))
-        files.append(os.path.join(os.path.dirname(here), "memory", "analyzers.py"))  # anomaly.score_row
-        if native.on():
-            files.append(native.lib.__file__)
+        files = sorted(glob.glob(os.path.join(here, "**", "*.py"), recursive=True)) + [native.lib.__file__]
         h = hashlib.sha1()
         for fp in files:
             try:
@@ -2142,133 +2096,118 @@ def _contribution_for_run_in_org(run, log=None, refetch=False, limit=None):
     # collection added there (case_files) carry it; no other run sets it.
     if det.get("use_in_analysis") is False:
         return [], []
-    try:
-        if atype == "memory":
-            return _memory_contribution(rid, det)
-        # "velociraptor_collection" = a live/collect Velociraptor run; "velociraptor_upload" = an
-        # offline-collector import fused into its own upload row (one workflow
-        # row, not two). Both persist rows the same way and fuse via the same
-        # mapper — but the offline import ran NO agent, so relabel its source
-        # "agentic" -> "velociraptor" (the data is just imported Velociraptor
-        # artifacts) so the report doesn't read as if an agent had run.
-        if atype in ("velociraptor_collection", "velociraptor_upload"):
-            # Only a LIVE collection can have gained rows since its snapshot. An
-            # upload is a file imported once; re-reading it asked Velociraptor for
-            # client "server" (the import's placeholder), which the id check rejects
-            # and logged as a red error on the upload at every Refusion.
-            rows = (_refetch_agentic_rows(rid, det, log=log)
-                    if refetch and atype == "velociraptor_collection" else None)
+    if atype == "memory":
+        return _memory_contribution(rid, det)
+    # "velociraptor_collection" = a live/collect Velociraptor run; "velociraptor_upload" = an
+    # offline-collector import fused into its own upload row (one workflow
+    # row, not two). Both persist rows the same way and fuse via the same
+    # mapper — but the offline import ran NO agent, so relabel its source
+    # "agentic" -> "velociraptor" (the data is just imported Velociraptor
+    # artifacts) so the report doesn't read as if an agent had run.
+    if atype in ("velociraptor_collection", "velociraptor_upload"):
+        # Only a LIVE collection can have gained rows since its snapshot. An
+        # upload is a file imported once; re-reading it asked Velociraptor for
+        # client "server" (the import's placeholder), which the id check rejects
+        # and logged as a red error on the upload at every Refusion.
+        rows = (_refetch_agentic_rows(rid, det, log=log)
+                if refetch and atype == "velociraptor_collection" else None)
 
-            def _map(rows):
-                return _map_velociraptor(rows, rid, det, limit, run.get("created_at"))
-            if rows is None:
-                fp = "" if det.get("collected_data") else _raw_results_path(rid, det)
-                if fp:
-                    return _cached_map(fp, det, _saved_rows(fp, rid, det, log), _map, limit)
-                rows = _agentic_collected_data(rid, det, log=log, strict=True)
-            return _map(rows)
-        if atype in ("velociraptor_hunt", "velociraptor_offline_import",
-                     "velociraptor_adopt"):
-            # An offline import lands its rows under a Velociraptor HUNT (the
-            # importer stores hunt_id on the run); read it the same way as a live
-            # hunt. An ADOPTED flow/hunt is the same shape again — _velo_hunt_
-            # contribution already handles both a hunt_id and a flow_id+client_id
-            # locator, pulls live with only_artifacts=SUPPORTED_ARTIFACTS, and
-            # relabels the source 'velociraptor' (no agent ran). The artifact
-            # allowlist in the mapper keeps the graph clean.
-            return _velo_hunt_contribution(rid, det, log=log, collected_at=run.get("created_at"), limit=limit)
-        if atype == "timesketch":
-            dates = [str(limit.lo), str(limit.hi)] if limit else None
-            evs = det.get("events") or (det.get("timeline_events") if det.get("timeline_window") == dates else None)
-            fetched = False
-            if not evs and (det.get("sketch_id") or det.get("sketch_name")):
-                # TimeSketch keeps the timeline on its server (the sketch), not in
-                # the run row — pull the analyst-relevant subset (tagged SIGMA /
-                # analyzer hits + starred) so it actually contributes to the case.
-                # The run often stores only sketch_name (sketch_id is None), so
-                # resolve the id by name. Best-effort: [] if TS is unreachable, so
-                # the fuse never blocks on TimeSketch.
+        def _map(rows):
+            return _map_velociraptor(rows, rid, det, limit, run.get("created_at"))
+        if rows is None:
+            fp = "" if det.get("collected_data") else _raw_results_path(rid, det)
+            if fp:
+                return _cached_map(fp, det, _saved_rows(fp, rid, det, log), _map, limit)
+            rows = _agentic_collected_data(rid, det, log=log, strict=True)
+        return _map(rows)
+    if atype in ("velociraptor_hunt", "velociraptor_offline_import",
+                 "velociraptor_adopt"):
+        # An offline import lands its rows under a Velociraptor HUNT (the
+        # importer stores hunt_id on the run); read it the same way as a live
+        # hunt. An ADOPTED flow/hunt is the same shape again — _velo_hunt_
+        # contribution already handles both a hunt_id and a flow_id+client_id
+        # locator, pulls live with only_artifacts=SUPPORTED_ARTIFACTS, and
+        # relabels the source 'velociraptor' (no agent ran). The artifact
+        # allowlist in the mapper keeps the graph clean.
+        return _velo_hunt_contribution(rid, det, log=log, collected_at=run.get("created_at"), limit=limit)
+    if atype == "timesketch":
+        dates = [str(limit.lo), str(limit.hi)] if limit else None
+        evs = det.get("events") or (det.get("timeline_events") if det.get("timeline_window") == dates else None)
+        fetched = False
+        if not evs and (det.get("sketch_id") or det.get("sketch_name")):
+            # TimeSketch keeps the timeline on its server (the sketch), not in
+            # the run row — pull the analyst-relevant subset (tagged SIGMA /
+            # analyzer hits + starred) so it actually contributes to the case.
+            # The run often stores only sketch_name (sketch_id is None), so
+            # resolve the id by name. Best-effort: [] if TS is unreachable, so
+            # the fuse never blocks on TimeSketch.
+            try:
+                from services.timesketch_service import (
+                    fetch_sketch_events, find_sketch_by_name)
+                from config import TIMESKETCH_CONFIG
+                sid = det.get("sketch_id")
+                if not sid and det.get("sketch_name"):
+                    sid = find_sketch_by_name(det["sketch_name"], TIMESKETCH_CONFIG, logger=log)
+                if sid:
+                    # A case's runs share its sketch: read this run's timelines only
+                    # (runs from before 2026-11-24 recorded none and read it all).
+                    evs = fetch_sketch_events(sid, TIMESKETCH_CONFIG, logger=log,
+                                              timeline_ids=det.get("timeline_ids"),
+                                              between=(limit.lo, limit.hi) if limit else None)
+                    fetched = True
+            except Exception as _e:
+                if log:
+                    log(f"fuse: timesketch fetch for {rid} skipped: {_e}", "warning")
+                evs = None
+            if not evs:                                # not reachable now: what was read before
+                evs = det.get("timeline_events")
+                fetched = False
+        if evs:
+            evs = _distill_ts_events(evs, per_tag=5)
+            if fetched:
+                # Cache the distilled set on the run so later fuses (dispositions,
+                # timeline validations) don't re-hit TimeSketch every time. A
+                # fresh Refusion after new analyzer tags re-imports the timeline.
                 try:
-                    from services.timesketch_service import (
-                        fetch_sketch_events, find_sketch_by_name)
-                    from config import TIMESKETCH_CONFIG
-                    sid = det.get("sketch_id")
-                    if not sid and det.get("sketch_name"):
-                        sid = find_sketch_by_name(det["sketch_name"], TIMESKETCH_CONFIG, logger=log)
-                    if sid:
-                        # A case's runs share its sketch: read this run's timelines only
-                        # (runs from before 2026-11-24 recorded none and read it all).
-                        evs = fetch_sketch_events(sid, TIMESKETCH_CONFIG, logger=log,
-                                                  timeline_ids=det.get("timeline_ids"),
-                                                  between=(limit.lo, limit.hi) if limit else None)
-                        fetched = True
-                except Exception as _e:
-                    if log:
-                        log(f"fuse: timesketch fetch for {rid} skipped: {_e}", "warning")
-                    evs = None
-                if not evs:                                # not reachable now: what was read before
-                    evs = det.get("timeline_events")
-                    fetched = False
-            if evs:
-                evs = _distill_ts_events(evs, per_tag=5)
-                if fetched:
-                    # Cache the distilled set on the run so later fuses (dispositions,
-                    # timeline validations) don't re-hit TimeSketch every time. A
-                    # fresh Refusion after new analyzer tags re-imports the timeline.
-                    try:
-                        _ws().update_run_status(rid, run.get("status") or "completed",
-                                                details={"timeline_events": evs, "timeline_window": dates})
-                    except Exception:
-                        pass
-                # Resolve the REAL host so timesketch merges with its velociraptor/
-                # memory node instead of spawning a synthetic run-keyed host. The
-                # run stores the client under details.clients[]/hostnames, not the
-                # top-level client_name/client_id. (Multi-client runs attach to the
-                # first host — per-host splitting is a later refinement.)
-                client_id = det.get("client_id")
-                hostname = det.get("client_name")
-                cl = det.get("clients")
-                if isinstance(cl, list) and cl and isinstance(cl[0], dict):
-                    client_id = client_id or cl[0].get("client_id")
-                    hostname = hostname or cl[0].get("client_name")
-                if not hostname:
-                    hns = det.get("hostnames")
-                    if isinstance(hns, list) and hns:
-                        hostname = hns[0]
-                    elif isinstance(hns, dict) and hns:
-                        hostname = next(iter(hns.values()), None)
-                asset = keys.asset_id(client_id or hostname or rid)
-                return map_timesketch(evs, run_id=rid, asset=asset, hostname=hostname)
-        if atype in ("aws_scan", "azure_scan"):
-            prov = "aws" if atype == "aws_scan" else "azure"
-            return _cloud_contribution(rid, det, prov)
-        if atype == "external_log":
-            if det.get("use_in_analysis") is False:
-                return [], []
-            fp = _raw_results_path(rid, det)
-            if not fp:
-                return [], []
-            from .external_logs import HUNT_FORMAT
-            if det.get("format") == HUNT_FORMAT:
-                # A hunt download's rows are a live hunt's rows: the same mapper, per host.
-                return _cached_map(fp, det, _saved_rows(fp, rid, det, log),
-                                   lambda rows: _map_velociraptor(rows, rid, det, limit), limit)
-            from .mappers.external import map_external
-            what = det.get("data_type") or "other", det.get("file_name") or rid
-
-            def _map_log(rows):
-                done, rows = _in_rust(lambda rows: native.map_external(rows, rid, *what), rows)
-                return done or map_external(rows, run_id=rid, data_type=what[0], label=what[1])
-            return _cached_map(fp, det, _saved_rows(fp, rid, det, log), _map_log, limit)
-    except PayloadTooBig:
-        # The fuse's own handler (_contributions) SKIPS it loudly: case Log error, a
-        # PARTIAL graph. Caught here it read "mapped 1 of 1 run(s)" and 0 findings
-        # with nothing in the Log (QA, 2026-12-16: a 2 GB offline collection on a
-        # 15 GB box; the fuses pass no log, so even the warning below was silent).
-        raise
-    except Exception as e:  # never let one run break the fuse
-        if log:
-            log(f"fuse: run {rid} ({atype}) skipped: {e}", "warning")
+                    _ws().update_run_status(rid, run.get("status") or "completed",
+                                            details={"timeline_events": evs, "timeline_window": dates})
+                except Exception:
+                    pass
+            # Resolve the REAL host so timesketch merges with its velociraptor/
+            # memory node instead of spawning a synthetic run-keyed host. The
+            # run stores the client under details.clients[]/hostnames, not the
+            # top-level client_name/client_id. (Multi-client runs attach to the
+            # first host — per-host splitting is a later refinement.)
+            client_id = det.get("client_id")
+            hostname = det.get("client_name")
+            cl = det.get("clients")
+            if isinstance(cl, list) and cl and isinstance(cl[0], dict):
+                client_id = client_id or cl[0].get("client_id")
+                hostname = hostname or cl[0].get("client_name")
+            if not hostname:
+                hns = det.get("hostnames")
+                if isinstance(hns, list) and hns:
+                    hostname = hns[0]
+                elif isinstance(hns, dict) and hns:
+                    hostname = next(iter(hns.values()), None)
+            asset = keys.asset_id(client_id or hostname or rid)
+            return map_timesketch(evs, run_id=rid, asset=asset, hostname=hostname)
+    if atype in ("aws_scan", "azure_scan"):
+        prov = "aws" if atype == "aws_scan" else "azure"
+        return _cloud_contribution(rid, det, prov)
+    if atype == "external_log":
+        if det.get("use_in_analysis") is False:
+            return [], []
+        fp = _raw_results_path(rid, det)
+        if not fp:
+            return [], []
+        from .external_logs import HUNT_FORMAT
+        if det.get("format") == HUNT_FORMAT:
+            # A hunt download's rows are a live hunt's rows: the same mapper, per host.
+            return _cached_map(fp, det, _saved_rows(fp, rid, det, log),
+                               lambda rows: _map_velociraptor(rows, rid, det, limit), limit)
+        what = det.get("data_type") or "other", det.get("file_name") or rid
+        return _cached_map(fp, det, _saved_rows(fp, rid, det, log), lambda rows: native.map_external(rows, rid, *what), limit)
     return [], []
 
 
@@ -2831,11 +2770,7 @@ def _fuse_case_locked(case_id, *, contributions_override=None, log=None, _record
     _how = dict(baseline=baseline, window=window, min_severity=min_sev, dispositions=d.get("dispositions") or None,
                 seed=seed_graph, errors=_assembly_errors, excluded_hosts=d.get("excluded_hosts"),
                 identity_decisions=_identity_decisions(d), progress=_fuse_progress_logger(_plog))
-    g = native.assemble(case_id, contributions, members, **_how)
-    if g is None:
-        if contributions_override is None:
-            contributions = _contributions()               # the first one can be used up
-        g = correlate.assemble(case_id, contributions, members, **_how)
+    g = correlate.assemble(case_id, contributions, members, **_how)
     correlate.say_who(g)
     try:
         d = _carry_decisions(g, d, save_to=case_id if _record else None, log=_plog)

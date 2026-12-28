@@ -16,7 +16,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)), os.path.join(_ROOT, "modu
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import correlate  # noqa: E402
-from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS, _artifact_base, map_agentic  # noqa: E402
+from services.fusion.mappers import SUPPORTED_ARTIFACTS, artifact_base, map_agentic  # noqa: E402
 
 RMM = "DetectRaptor.Windows.Detection.LolRMM"
 CRITICAL = "Windows.System.CriticalServices"
@@ -45,7 +45,7 @@ class Blueprint(unittest.TestCase):
             blueprints = {b["id"]: b for b in yaml.safe_load(fh)["velociraptor"]}
         new = blueprints["agentic_proactive_windows"]["artifacts"]
         self.assertEqual(new[:20], blueprints["agentic_quick_wins"]["artifacts"])
-        self.assertEqual([a for a in new if _artifact_base(a) not in SUPPORTED_ARTIFACTS], [])
+        self.assertEqual([a for a in new if artifact_base(a) not in SUPPORTED_ARTIFACTS], [])
 
 
 class Findings(unittest.TestCase):

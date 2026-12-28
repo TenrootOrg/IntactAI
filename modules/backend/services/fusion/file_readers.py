@@ -31,7 +31,6 @@ import lzma
 import os
 import plistlib
 import re
-import shutil
 import signal
 import sqlite3
 import struct
@@ -43,12 +42,12 @@ import zipfile
 import zlib
 from datetime import datetime, timedelta, timezone
 
+from . import native
+
 BATCH = 20_000                 # rows handed over at once, or this much text in them
 BATCH_CHARS = 32 << 20
 MAX_DEPTH = 4                  # an archive in an archive in ...
 MAX_MEMBERS = 50_000
-MAX_STRINGS = 200_000          # readable strings kept per binary file
-MAX_FLOWS = 500_000            # connections kept per network capture
 MAX_CELL = 8_000
 
 
@@ -60,12 +59,17 @@ class Damaged(Unreadable):
     """The reader could not take the file; its readable text is still kept."""
 
 
+def plain(name):
+    """A file name of a tar that is not UTF-8 as text: the library and the database refuse its raw bytes."""
+    return str(name).encode("utf-8", "replace").decode()
+
+
 class Part:
     """One file. `sets` is an iterator of (set name, row): the rows of one set share
     their columns (a database's tables, a capture's protocols)."""
 
     def __init__(self, name, kind, path=None, sets=None, quiet=False, depth=0, note=""):
-        self.name, self.kind, self.path, self.sets = name, kind, path, sets
+        self.name, self.kind, self.path, self.sets = plain(name), kind, path, sets
         self.quiet, self.depth, self.note = quiet, depth, note
 
     def batches(self):
@@ -400,142 +404,6 @@ def _prefetch(path, name):
             yield "runs", {"time": t, **base}
 
 
-def _mft_records(f, size):
-    """(number, record) of a file table, with each sector's last two bytes put back."""
-    no = -1
-    while len(rec := f.read(size)) == size:
-        no += 1
-        if rec[:4] != b"FILE":
-            continue
-        at, n = struct.unpack_from("<HH", rec, 4)
-        if not 0x28 <= at <= size - 2 * n or n < 2:
-            continue
-        rec = bytearray(rec)
-        for k in range(1, n):
-            rec[k * 512 - 2:k * 512] = rec[at + 2 * k:at + 2 * k + 2]
-        if len(rec) == size:
-            yield no, bytes(rec)
-
-
-def _mft_attrs(rec):
-    """(type, stream name, content or None, full size) of each attribute in one record."""
-    at = struct.unpack_from("<H", rec, 20)[0]
-    while at + 24 <= len(rec):
-        kind, length, far, n, name_at = struct.unpack_from("<IIBBH", rec, at)
-        if kind == 0xFFFFFFFF or length < 24 or at + length > len(rec):
-            return
-        name = rec[at + name_at:at + name_at + 2 * n].decode("utf-16-le", "replace")
-        if far:
-            yield kind, name, None, struct.unpack_from("<Q", rec, at + 48)[0] if length >= 56 else 0
-        else:
-            size, off = struct.unpack_from("<IH", rec, at + 16)
-            yield kind, name, rec[at + off:at + min(off + size, length)], size
-        at += length
-
-
-def _mft_name(rec):
-    """(folder's record number, name, created) from the record's long name."""
-    best = None
-    for kind, _, data, _ in _mft_attrs(rec):
-        if kind == 0x30 and data and len(data) >= 66:
-            name = data[66:66 + 2 * data[64]].decode("utf-16-le", "replace")
-            if best is None or data[65] != 2:              # 2: the short DOS name
-                best = (int.from_bytes(data[:6], "little"), name, struct.unpack_from("<Q", data, 8)[0])
-    return best
-
-
-def _mft(path, name):
-    """The NTFS file table: each file with its times, also a deleted one. Read here: the
-    Velociraptor program gave no rows for a table of a small volume."""
-    with open(path, "rb") as f:
-        size = struct.unpack_from("<I", f.read(48).ljust(48, b"\0"), 28)[0]
-        size = size if size in (1024, 2048, 4096) else 1024
-        f.seek(0)
-        folders = {}
-        for no, rec in _mft_records(f, size):
-            if rec[22] & 2:
-                got = _mft_name(rec)
-                if got:
-                    folders[no] = got[:2]
-        whole = {5: ""}
-
-        def folder(no):
-            up = []
-            while no not in whole and no in folders and len(up) < 128:
-                up.append(no)
-                no = folders[no][0]
-            base = whole.get(no, "<unknown>")
-            for k in reversed(up):
-                base = whole[k] = f"{base}\\{folders[k][1]}"
-            return base
-        f.seek(0)
-        for no, rec in _mft_records(f, size):
-            got = _mft_name(rec)
-            if not got:                                    # a continuation of another record
-                continue
-            row = {"file_path": f"{folder(got[0])}\\{got[1]}" if no != 5 else "\\", "size": None,
-                   "directory": bool(rec[22] & 2), "in_use": bool(rec[22] & 1), "entry": no,
-                   "created_in_name": _filetime(got[2])}
-            streams = []
-            for kind, stream, data, n in _mft_attrs(rec):
-                if kind == 0x10 and data and len(data) >= 32:
-                    c, m, r = struct.unpack_from("<QQQ", data)
-                    row.update(modified_time=_filetime(m), created_time=_filetime(c), record_changed=_filetime(r),
-                               time_earlier_than_name_time=c < got[2])
-                elif kind == 0x80 and not stream:
-                    row["size"] = n
-                elif kind == 0x80:
-                    streams.append(stream)
-                    if stream == "Zone.Identifier" and data:
-                        text = data.decode("utf-8", "replace")
-                        row.update({k: m[1].strip() for k, m in (
-                            ("downloaded_from", re.search(r"HostUrl=(\S+)", text)),
-                            ("download_page", re.search(r"ReferrerUrl=(\S+)", text))) if m})
-            if streams:
-                row["streams"] = ", ".join(streams)
-            yield "files", row
-
-
-_USN_WHY = ((0x1, "data overwritten"), (0x2, "data added"), (0x4, "data cut"), (0x100, "created"), (0x200, "deleted"),
-            (0x800, "security changed"), (0x1000, "renamed from"), (0x2000, "renamed to"), (0x8000, "attributes changed"),
-            (0x200000, "stream changed"))
-
-
-def _usn(path, name):
-    """$UsnJrnl:$J, records of version 2 and 3. The start is often a hole of zeros."""
-    with open(path, "rb") as f:
-        size, pos = os.path.getsize(path), 0
-        while pos < size:
-            f.seek(pos)
-            buf = f.read(4 << 20)
-            i = 0
-            while i + 60 <= len(buf):
-                ln, major = struct.unpack_from("<IH", buf, i)
-                if ln < 60 or ln > 4096 or ln % 8 or major not in (2, 3):
-                    j = i + 8
-                    if not any(buf[i:i + 4096]):            # a hole: skip it a page at a time
-                        j = i + 4096
-                    i = j
-                    continue
-                if i + ln > len(buf):
-                    break
-                o = i + (8 if major == 2 else 24)
-                fw = 8 if major == 2 else 16
-                ent = struct.unpack_from("<Q", buf, i + 8)[0] & 0xFFFFFFFFFFFF
-                par = struct.unpack_from("<Q", buf, i + 8 + fw)[0] & 0xFFFFFFFFFFFF
-                _, ts, why = struct.unpack_from("<QQI", buf, i + 8 + 2 * fw)
-                nl, no = struct.unpack_from("<HH", buf, i + 8 + 2 * fw + 32)
-                t = _filetime(ts)
-                if t and no + nl <= ln:
-                    yield "changes", {"time": t, "file_name": buf[i + no:i + no + nl].decode("utf-16-le", "replace"),
-                                      "change": ", ".join(w for b, w in _USN_WHY if why & b) or hex(why),
-                                      "entry": ent, "parent_entry": par}
-                i += ln
-            if len(buf) < 4 << 20:
-                return
-            pos += max(8, min(i, len(buf)) // 8 * 8)
-
-
 def _recycled(path, name):
     with open(path, "rb") as f:
         b = f.read(4096)
@@ -625,26 +493,6 @@ def _journal(path, name):
 
 def _iso_any(v):
     return _unix(v) if isinstance(v, (int, float)) else v
-
-
-_UT = {1: "run level", 2: "boot", 5: "init", 6: "login prompt", 7: "logon", 8: "logoff"}
-
-
-def _utmp(path, name):
-    bad = os.path.basename(name).lower().startswith("btmp")
-    with open(path, "rb") as f:
-        while len(b := f.read(384)) == 384:
-            typ, pid, line, _id, user, host = struct.unpack_from("<i i 32s 4s 32s 256s", b)
-            sec = struct.unpack_from("<i", b, 340)[0]
-            ip = b[348:364]
-            if typ not in _UT:
-                continue
-
-            def s(x):
-                return x.split(b"\0")[0].decode("utf-8", "replace")
-            yield "logons", {"time": _unix(sec), "action": "failed logon" if bad else _UT[typ], "user": s(user) or None,
-                             "terminal": s(line), "came_from": s(host),
-                             "src_ip": ".".join(map(str, ip[:4])) if any(ip[:4]) and not any(ip[4:]) else None, "pid": pid}
 
 
 def _plist(path, name):
@@ -947,7 +795,7 @@ def _ole(path, name):
         except Unreadable as e:                            # a letter about a book, or a damaged workbook
             failed = e
     if failed or not book:
-        yield from _strings(path, name)
+        yield from rows_of("binary file", path, name)
     if vba:
         yield from _macros(path, name)
     if failed and not vba:
@@ -1012,47 +860,10 @@ def _picture(path, name):
     yield "picture", row
 
 
-def _leaves(o, at=""):
-    """A JSON document as lines: "a.b: value", and one line for each flat record of a list."""
-    if isinstance(o, dict) and o and at and not any(isinstance(v, (dict, list)) for v in o.values()):
-        yield f"{at}: " + ", ".join(f"{k}={v}" for k, v in o.items())
-    elif isinstance(o, dict):
-        for k, v in o.items():
-            yield from _leaves(v, f"{at}.{k}" if at else str(k))
-    elif isinstance(o, list) and any(isinstance(v, (dict, list)) for v in o):
-        for v in o:
-            yield from _leaves(v, at or "value")
-    else:
-        yield f"{at or 'value'}: " + (", ".join(map(str, o)) if isinstance(o, list) else str(o))
-
-
 def readable(path):
     """A document's text for external_logs, a piece at a time: JSON as one "name: value"
     line per value, and a line longer than a row keeps cut into several."""
-    from . import external_logs, native
-    if native.on():
-        yield from native.readable(path)
-        return
-    text = None
-    if os.path.getsize(path) < 32 << 20:
-        with contextlib.suppress(Unreadable):              # a small .gz can hold much text
-            text = external_logs.read_text(path, 32 << 20)
-    if text is not None:
-        if text.lstrip()[:1] in ("{", "["):
-            try:
-                text = "\n".join(_leaves(json.loads(text)))
-            except (ValueError, RecursionError):
-                pass
-        yield _wrap(text)
-        return
-    for text in external_logs.pieces(path):
-        yield _wrap(text)
-
-
-def _wrap(text, at=3900) -> str:
-    if max(map(len, text.splitlines()), default=0) <= at:
-        return text
-    return "\n".join(ln[i:i + at] for ln in text.splitlines() for i in range(0, max(len(ln), 1), at))
+    yield from native.lib._readable(str(path))
 
 
 _HIST_TIME = re.compile(r"^#(\d{9,10})$|^: (\d{9,10}):\d+;")
@@ -1118,24 +929,6 @@ def _script(path, name):
             yield "script", {"script": os.path.basename(name), "line_no": i + 1, "shell_command": ln[:MAX_CELL]}
 
 
-# -- programs and unknown files ----------------------------------------------------------
-_RUNS = re.compile(rb"[\x20-\x7e\t]{6,2000}|(?:[\x20-\x7e]\x00){6,1000}")
-
-
-def _strings(path, name):
-    n, pos = 0, 0
-    with open(path, "rb") as f:
-        while n < MAX_STRINGS and (b := f.read(8 << 20)):
-            for m in _RUNS.finditer(b):
-                s = m.group().replace(b"\0", b"").decode("ascii").strip()
-                if len(set(s)) > 3 and re.search(r"[A-Za-z]{3}", s):
-                    n += 1
-                    yield "strings", {"offset": pos + m.start(), "text": s}
-                    if n >= MAX_STRINGS:
-                        return
-            pos += len(b)
-
-
 def _program(path, name):
     with open(path, "rb") as f:
         pe = f.read(2) == b"MZ"
@@ -1150,223 +943,7 @@ def _program(path, name):
                                   "signer": a.get("SubjectName"), "signature": a.get("Trusted"),
                                   "imports": json.dumps(p.get("Imports") or [])[:MAX_CELL],
                                   "exports": json.dumps(p.get("Exports") or [])[:2000]}
-    yield from _strings(path, name)
-
-
-# -- network captures --------------------------------------------------------------------
-def _packets(path):
-    """(time, link type, bytes) of a pcap or pcapng file."""
-    with open(path, "rb") as f:
-        magic = f.read(4)
-        if magic == b"\x0a\x0d\x0d\x0a":
-            f.seek(0)
-            yield from _pcapng(f)
-            return
-        order = "<" if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1") else ">"
-        frac = 1e9 if magic in (b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d") else 1e6
-        link = struct.unpack(order + "I", f.read(20)[16:20])[0] & 0xFFFF
-        while len(h := f.read(16)) == 16:
-            s, u, n, _ = struct.unpack(order + "IIII", h)
-            if n > 1 << 20:
-                return                                     # damaged from here on
-            yield s + u / frac, link, f.read(n)
-
-
-def _pcapng(f):
-    order, links = "<", []
-    while len(h := f.read(8)) == 8:
-        if h[:4] == b"\x0a\x0d\x0d\x0a":
-            bom = f.read(4)
-            order = "<" if bom == b"\x4d\x3c\x2b\x1a" else ">"
-            links, n = [], struct.unpack(order + "I", h[4:])[0]
-            f.read(n - 12)
-            continue
-        kind, n = struct.unpack(order + "II", h)
-        if n < 12 or n > 64 << 20:
-            return
-        b = f.read(n - 8)
-        if kind == 1:
-            res, p = 1e6, 8
-            while p + 4 <= len(b) - 4:
-                code, ln = struct.unpack_from(order + "HH", b, p)
-                if code == 9 and ln:
-                    res = 2 ** (b[p + 4] & 127) if b[p + 4] & 128 else 10 ** b[p + 4]
-                if not code:
-                    break
-                p += 4 + (ln + 3) // 4 * 4
-            links.append((struct.unpack_from(order + "H", b)[0], res))
-        elif kind == 6 and len(b) >= 20:
-            i, hi, lo, cap, _ = struct.unpack_from(order + "IIIII", b)
-            if i < len(links):
-                yield ((hi << 32) | lo) / links[i][1], links[i][0], b[20:20 + cap]
-
-
-_ETH = {0x0800: 4, 0x86DD: 6}
-
-
-def _ip(link, b):
-    """The IP packet inside a frame, or None."""
-    if link == 1:
-        t, p = struct.unpack_from("!H", b, 12)[0], 14
-        while t in (0x8100, 0x88A8):
-            t, p = struct.unpack_from("!H", b, p + 2)[0], p + 4
-        return b[p:] if t in _ETH else None
-    if link == 113:
-        return b[16:] if struct.unpack_from("!H", b, 14)[0] in _ETH else None
-    if link == 276:
-        return b[20:] if struct.unpack_from("!H", b)[0] in _ETH else None
-    if link in (0, 108):
-        return b[4:]
-    return b if link in (12, 14, 101, 228, 229) else None
-
-
-def _addr(b) -> str:
-    import ipaddress
-    return str(ipaddress.ip_address(b))
-
-
-def _dns_name(b, p):
-    out, hops, end = [], 0, None
-    while p < len(b) and hops < 40:
-        n = b[p]
-        if n & 0xC0 == 0xC0:
-            end = end or p + 2
-            p, hops = struct.unpack_from("!H", b, p)[0] & 0x3FFF, hops + 1
-            continue
-        p += 1
-        if not n:
-            break
-        out.append(b[p:p + n].decode("latin-1"))
-        p, hops = p + n, hops + 1
-    return ".".join(out), end or p
-
-
-_QT = {1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 12: "PTR", 15: "MX", 16: "TXT", 28: "AAAA", 33: "SRV", 65: "HTTPS", 255: "ANY"}
-
-
-def _dns(b):
-    _, fl, qd, an = struct.unpack_from("!HHHH", b)
-    if qd != 1 or fl & 0x7800:
-        return None
-    q, p = _dns_name(b, 12)
-    qt = struct.unpack_from("!H", b, p)[0]
-    p, ans = p + 4, []
-    for _ in range(min(an, 30)):
-        _, p = _dns_name(b, p)
-        t, _, _, n = struct.unpack_from("!HHIH", b, p)
-        d = b[p + 10:p + 10 + n]
-        ans.append(_addr(d) if t in (1, 28) and len(d) in (4, 16) else _dns_name(b, p + 10)[0] if t in (2, 5, 12)
-                   else d[1:].decode("latin-1") if t == 16 else "")
-        p += 10 + n
-    return {"query": q, "Z": fl >> 4 & 4, "qtype_name": _QT.get(qt, str(qt)), "answers": ",".join(a for a in ans if a)[:MAX_CELL],
-            "rcode_name": {0: "NOERROR", 2: "SERVFAIL", 3: "NXDOMAIN", 5: "REFUSED"}.get(fl & 15, str(fl & 15))
-            if fl & 0x8000 else None}
-
-
-def _sni(b):
-    """The server name of a TLS ClientHello."""
-    if len(b) < 50 or b[0] != 22 or b[5] != 1:
-        return None
-    p = 43 + 1 + b[43]
-    p += 2 + struct.unpack_from("!H", b, p)[0]
-    p += 1 + b[p]
-    end = min(len(b), p + 2 + struct.unpack_from("!H", b, p)[0])
-    p += 2
-    while p + 4 <= end:
-        t, n = struct.unpack_from("!HH", b, p)
-        if t == 0:
-            return b[p + 9:p + 4 + n].decode("ascii", "replace")
-        p += 4 + n
-    return ""
-
-
-_HTTP = re.compile(rb"(GET|POST|PUT|HEAD|DELETE|OPTIONS|CONNECT|PROPFIND|PATCH) (\S+) HTTP/1\.[01]\r?\n")
-
-
-def _capture(path, name):
-    """Connections, DNS, HTTP and TLS names, in Zeek's column names: the same rules and
-    columns as a Zeek log. Payloads are not kept."""
-    flows, dns, http, tls, asked = {}, [], [], [], {}
-    for ts, link, fr in _packets(path):
-        if not 0 <= ts < 4.1e9:                            # no clock says this: a damaged packet
-            continue
-        try:
-            b = _ip(link, fr)
-            if not b:
-                continue
-            if b[0] >> 4 == 4:
-                proto, p, src, dst = b[9], (b[0] & 15) * 4, b[12:16], b[16:20]
-                if struct.unpack_from("!H", b, 6)[0] & 0x1FFF:
-                    continue                               # a later fragment has no ports
-                size = struct.unpack_from("!H", b, 2)[0]
-            elif b[0] >> 4 == 6:
-                proto, p, src, dst, size = b[6], 40, b[8:24], b[24:40], 40 + struct.unpack_from("!H", b, 4)[0]
-            else:
-                continue
-            sp = dp = fl = 0
-            data = b""
-            if proto == 6:
-                sp, dp = struct.unpack_from("!HH", b, p)
-                fl, data = b[p + 13], b[p + (b[p + 12] >> 4) * 4:size]
-            elif proto == 17:
-                sp, dp = struct.unpack_from("!HH", b, p)
-                data = b[p + 8:size]
-            elif proto not in (1, 58):
-                continue
-            key, back = (src, sp, dst, dp, proto), (dst, dp, src, sp, proto)
-            fwd = key in flows or back not in flows and not (fl & 0x12 == 0x12)
-            k = key if fwd else back
-            c = flows.get(k)
-            if c is None:
-                if len(flows) >= MAX_FLOWS:
-                    continue
-                c = flows[k] = [ts, ts, 0, 0, 0, 0, 0]
-            c[1] = ts
-            c[2 if fwd else 3] += len(data)
-            c[4 if fwd else 5] += 1
-            c[6] |= fl << (0 if fwd else 8)
-            if not data:
-                continue
-            ids = {"ts": _iso(_EPOCH + timedelta(seconds=ts)), "id.orig_h": _addr(k[0]), "id.orig_p": k[1],
-                   "id.resp_h": _addr(k[2]), "id.resp_p": k[3]}
-            if proto == 17 and 53 in (sp, dp) and len(dns) < MAX_FLOWS:
-                d = _dns(data)
-                if d and d["rcode_name"] is None:
-                    asked[(k, data[:2])] = len(dns)
-                    dns.append({**ids, **d})
-                elif d:
-                    i = asked.pop((k, data[:2]), None)     # the answer completes the question's row
-                    if i is None:
-                        dns.append({**ids, **d})
-                    else:
-                        dns[i].update(d)
-            elif proto == 6 and data[:1] == b"\x16" and fwd:
-                s = _sni(data)
-                if s is not None and len(tls) < MAX_FLOWS:
-                    tls.append({**ids, "server_name": s or None})
-            elif proto == 6 and (m := _HTTP.match(data)) and len(http) < MAX_FLOWS:
-                h = {a.lower(): v for a, v in re.findall(r"^([\w-]+): *([^\r\n]*)", data.decode("latin-1"), re.M)}
-                http.append({**ids, "method": m[1].decode(), "host": h.get("host"), "uri": m[2].decode("latin-1")[:MAX_CELL],
-                             "user_agent": h.get("user-agent"), "referrer": h.get("referer")})
-                c.append(len(http) - 1)
-            elif proto == 6 and data[:7] == b"HTTP/1." and len(c) > 7:
-                i = c.pop(7)
-                http[i]["status_code"] = data[9:12].decode("latin-1")
-                ct = re.search(rb"\r\nContent-Type: *([^\r\n;]+)", data, re.I)
-                http[i]["resp_mime_types"] = ct[1].decode("latin-1") if ct else None
-        except (struct.error, IndexError, ValueError):
-            continue
-    names = {1: "icmp", 6: "tcp", 17: "udp", 58: "icmp"}
-    for (src, sp, dst, dp, proto), c in flows.items():
-        syn, ack, rst = c[6] & 2, c[6] >> 8 & 0x12 == 0x12, c[6] >> 8 & 4
-        yield "conn", {"ts": _iso(_EPOCH + timedelta(seconds=c[0])), "id.orig_h": _addr(src), "id.orig_p": sp,
-                       "id.resp_h": _addr(dst), "id.resp_p": dp, "proto": names[proto], "duration": round(c[1] - c[0], 3),
-                       "orig_bytes": c[2], "resp_bytes": c[3], "orig_pkts": c[4], "resp_pkts": c[5],
-                       "conn_state": ("SF" if ack else "REJ" if rst else "S0" if syn else "OTH") if proto == 6 else
-                       "SF" if c[5] else "S0"}
-    for what, rows in (("dns", dns), ("http", http), ("ssl", tls)):
-        for r in rows:
-            yield what, r
+    yield from rows_of("binary file", path, name)
 
 
 # -- e-mail ------------------------------------------------------------------------------
@@ -1439,42 +1016,30 @@ def _mbox(path, name):
 
 
 # -- which reader ---------------------------------------------------------------------------
-# type -> (reader, may the detection rules judge its rows)
+# type -> (reader, may the detection rules judge its rows). None: rows_of reads it
 READERS = {
     "Windows event log": (_evtx, True), "Windows registry file": (_registry, True),
-    "Windows prefetch file": (_prefetch, False), "NTFS file table": (_mft, False), "NTFS change journal": (_usn, False),
+    "Windows prefetch file": (_prefetch, False), "NTFS file table": (None, False), "NTFS change journal": (None, False),
     "recycle bin record": (_recycled, False), "Windows shortcut": (_lnk, True), "Windows ESE database": (_ese, False),
-    "Outlook data file": (_pst, False), "Linux journal": (_journal, True), "Linux logon records": (_utmp, True),
+    "Outlook data file": (_pst, False), "Linux journal": (_journal, True), "Linux logon records": (None, True),
     "property list": (_plist, True), "autostart file": (_autostart, True), "SQLite database": (_sqlite, False), "spreadsheet or document": (_office, True),
     "Office document": (_ole, True), "PDF document": (_pdf, True), "rich text": (_rtf, True), "picture": (_picture, False),
-    "program": (_program, False), "network capture": (_capture, True), "e-mail": (_mail, True), "mailbox": (_mbox, True),
-    "binary file": (_strings, False), "shell history": (_history, True), "script": (_script, True),
+    "program": (_program, False), "network capture": (None, True), "e-mail": (_mail, True), "mailbox": (_mbox, True),
+    "binary file": (None, False), "shell history": (_history, True), "script": (_script, True),
 }
 # What a document says is not judged, only what it does; of a registry, only what starts by itself.
 QUIET_SETS = ("text", "links", "features", "values", "settings", "properties")
-# What a file with a password or a key in it looks like. Its rows stay in the case; its text
-# never goes to a model.
-_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|PuTTY-User-Key-File-\d|\bAKIA[0-9A-Z]{16}\b|"
-                  r"^[ \t]*[\w.-]*(?:passw(?:or)?d|secret|token|api_?key|access_?key)[\w.-]*[ \t]*[:=][ \t]*\S+[ \t]*\r?$", re.I | re.M)
-_SECRET = re.compile(r"\b\w*(?:passw(?:or)?d|secret|token|api_?key|access_?key|connection_?string)\w*[\"']?\s*(?:=|:\s*[\"'\w])|"
-                     r"\bconnectionstring\b", re.I)
-_SETTING = re.compile(r"^[ \t]*(?:export[ \t]+)?[A-Za-z][\w.-]*[ \t]*=", re.M)
-_CODE_FILE = re.compile(r"(^|[/\\])\.env[^/\\]*$|\.(?:env|config|conf|cnf|cfg|ini|properties|ya?ml|toml|xml|vb[se]?|jse?|ts|wsf|py|pl|rb|php|"
-                        r"aspx?|jsp|cs|java|go|c|cpp|h|sql|tf|tfvars|ppk|pem|key)(?:\.txt)?$", re.I)
 
 
 def is_secret(text) -> bool:
-    """A key, or a list of settings: nothing a person wrote."""
-    lines = sum(1 for ln in text.splitlines() if ln.strip())
-    return bool(_KEY.search(text)) or lines >= 2 and len(_SETTING.findall(text)) * 2 >= lines
+    """A key, or a list of settings: nothing a person wrote. Its rows stay in the case; its text never goes to a model.
+    A text that the engine cannot judge counts as one."""
+    return native.lib._is_secret(text) is not False
 
 
 def for_model(name, text) -> bool:
     """May the case's model read this file? Not when it is code, settings, or has a secret."""
-    from . import native
-    if native.on() and (told := native.lib._for_model(name or "", text)) is not None:
-        return told                                        # None: only the code below knows
-    return not (_CODE_FILE.search(name or "") or is_secret(text) or _SECRET.search(text))
+    return native.lib._for_model(name or "", text) is True
 
 
 # A private key's text is a secret, not evidence: its hash is enough to recognise it.
@@ -1499,8 +1064,6 @@ def _members(path, what, tmp, grow=lambda n: None):
     """(name, path) of each file in an archive, extracted one at a time to `tmp`: a name
     inside the archive is never used as a path on the server. `grow` is told of each
     16 MB written and raises Unreadable when that is too much."""
-    from . import native
-
     def save(src):
         with open(tmp, "wb") as out:
             while chunk := src.read(1 << 24):
@@ -1526,7 +1089,7 @@ def _members(path, what, tmp, grow=lambda n: None):
                 try:
                     with z.open(i) as src:
                         # Deflate: the library unpacks it; when it cannot, save() tells why.
-                        if not (native.on() and i.compress_type == zipfile.ZIP_DEFLATED and native.lib._unzip(
+                        if not (i.compress_type == zipfile.ZIP_DEFLATED and native.lib._unzip(
                                 str(path), src._orig_compress_start, i.compress_size, i.file_size, i.CRC, tmp, grow)):
                             save(src)
                 except Unreadable as e:
@@ -1601,13 +1164,31 @@ def _grow(state, room):
     return grow
 
 
+def rows_of(kind, path, name):
+    """(set, row) of a file whose reader is in rust/fusion_rs/src/files: it can stay in this process."""
+    n = 0
+    try:
+        for rows in native.lib._file_rows(kind, path, name):
+            yield from rows
+            n += len(rows)
+            if n >= HELPER_ROWS:
+                raise Unreadable(f"it holds more than {HELPER_ROWS:,} rows: Intact read the first ones only")
+    except Exception:
+        raise
+    except BaseException as e:
+        if type(e).__name__ != "PanicException":
+            raise
+        raise Damaged(f"the file is damaged or not complete ({e})") from e
+
+
 # These only pass on what the Velociraptor program gives, which is a process of its own.
-_DIRECT = {_evtx, _registry, _prefetch, _usn, _recycled, _lnk, _ese, _pst, _journal}
+_DIRECT = {_evtx, _registry, _prefetch, _recycled, _lnk, _ese, _pst, _journal}
 
 
 def parts(path, name, workdir, *, helper, stopped=lambda: False, room=lambda n: None, _depth=0, _state=None):
     """Every file in `path`: itself, or what is inside when it is an archive or a mail."""
     from . import file_types
+    name = plain(name)
     head, tail = ends(path)
     size = os.path.getsize(path)
     state = _state if _state is not None else {"files": 0, "in": size, "out": 0}
@@ -1657,7 +1238,7 @@ def parts(path, name, workdir, *, helper, stopped=lambda: False, room=lambda n: 
         yield Part(name, kind, path, quiet=True, depth=_depth)
     elif kind in READERS:
         fn, judge = READERS[kind]
-        yield Part(name, kind, path, sets=fn(path, name) if fn in _DIRECT else helper.rows(kind, path, name),
+        yield Part(name, kind, path, sets=rows_of(kind, path, name) if fn is None else fn(path, name) if fn in _DIRECT else helper.rows(kind, path, name),
                    quiet=not judge, depth=_depth)
         if kind == "e-mail" and _depth < MAX_DEPTH:
             try:

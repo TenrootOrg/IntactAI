@@ -29,9 +29,9 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, render  # noqa: E402
-from services.fusion.anomaly import process_score  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate, lib  # noqa: E402
+from services.fusion import render  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 from services.fusion.schema import Entity, Finding, FusionGraph  # noqa: E402
 
 HAY = "Windows.Hayabusa.Rules"
@@ -221,6 +221,10 @@ class Bursts(unittest.TestCase):                                           # B1-
         correlate._coordinated_activity(g, window=WIN)
         (b,) = g.findings
         self.assertIn("undated", b.summary)
+
+
+def process_score(name, exe, cmd):
+    return lib._process_score(name, exe or "", cmd, lambda args: lib._rule_text(args)[1][0])
 
 
 class ProcessScore(unittest.TestCase):                                     # P10

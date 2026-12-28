@@ -12,8 +12,8 @@ on benign captures. They read data that is **never** in the repo:
 - `~/datasets/work/flat/benign_nextron_*/` — the 1.24 M benign Windows events.
 - `~/datasets/external-logs/` — vendor samples and real benign web logs (Squid, Apache).
 
-Paths are hard-coded to `/home/tenroot/wt-detect`; adjust `sys.path` at the top of
-each script for another checkout. Downloaded data is untrusted: read it, never run it,
+The scripts use the checkout that they are in; build the library first
+(`modules/backend/rust/fusion_rs/build.sh`). Downloaded data is untrusted: read it, never run it,
 and run these with `python3 -I` when they read it.
 
 | Script | What it does |

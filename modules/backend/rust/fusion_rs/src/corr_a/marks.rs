@@ -100,11 +100,6 @@ pub fn attach_duplicates(g: &mut FusionGraph) -> Raises<()> {
 
 // ---- one hour --------------------------------------------------------------------------------
 
-/// `_hour_core`: one window of `span` that holds a high detection and members on two distinct records
-pub fn hour_core<W: Eq + Hash>(members: &[(Moment, Vec<W>)], hot: &[Moment], span: i64) -> bool {
-    !hour_windows(members, hot, span).is_empty()
-}
-
 /// `_hour_windows`: the start of every such window. `members` and `hot` by time; the records of a member each once.
 pub fn hour_windows<W: Eq + Hash>(members: &[(Moment, Vec<W>)], hot: &[Moment], span: i64) -> Vec<Moment> {
     let mut out = Vec::new();
@@ -600,10 +595,6 @@ pub fn baseline_titles(baseline: Option<&Row>, key: &str) -> Titles {
         _ => Titles::default(),
     }
 }
-/// `_baseline_sigma_titles`
-pub fn baseline_sigma_titles(baseline: Option<&Row>) -> Titles {
-    baseline_titles(baseline, "sigma_titles")
-}
 /// `_baseline_sigs`, of the list under `key` (Python: "sigma_sigs")
 pub fn baseline_sigs(baseline: Option<&Row>, key: &str) -> Sigs {
     let mut out = Sigs::default();
@@ -635,16 +626,6 @@ pub fn row_sigs(evs: &[Ent]) -> (FxHashSet<Str>, bool) {
         }
     }
     (sigs, complete)
-}
-
-/// `_in_baseline`: the rule fired on the clean baseline about the same objects, or only its title is known
-pub fn in_baseline(title: &str, evs: &[Ent], base_titles: &Titles, base_sigs: &Sigs) -> bool {
-    if !base_titles.contains(title) {
-        return false;
-    }
-    let Some(known) = base_sigs.get(title).filter(|k| !k.is_empty()) else { return true };
-    let (sigs, complete) = row_sigs(evs);
-    complete && sigs.iter().all(|s| known.contains(&**s))
 }
 
 /// `_lower_for_baseline`: to low, never away

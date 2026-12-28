@@ -24,7 +24,8 @@ for _p in ("/app", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 # how tests/run_tests.sh runs it.
 import _optional_deps  # noqa: F401,E402
 
-from services.fusion import correlate, render, schema  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import render, schema  # noqa: E402
 
 _T0 = _dt.datetime(2026, 6, 16, 8, 0, 0, tzinfo=_dt.timezone.utc)
 

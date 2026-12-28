@@ -15,9 +15,9 @@ for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import correlate, store  # noqa: E402
-from services.fusion import rules_process as rp  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
-from services.fusion.mappers.memory import map_memory  # noqa: E402
+from _engine import P as rp  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
+from services.fusion.mappers import map_memory  # noqa: E402
 
 T0, T1 = "2026-05-01T08:00:00Z", "2026-05-01T09:00:00Z"
 
@@ -54,19 +54,18 @@ class OsNameOutsideItsFolder(unittest.TestCase):          # M4
                     r"\Device\HarddiskVolume3\Windows\System32\svchost.exe",
                     r"%SystemRoot%\System32\svchost.exe", r"\SystemRoot\System32\svchost.exe",
                     r"D:\WINDOWS\SysWOW64\svchost.exe"):
-            self.assertIsNone(rp.os_name_tier("svchost.exe", exe), exe)
-        self.assertIsNone(rp.os_name_tier("explorer.exe", r"C:\Windows\explorer.exe"))
-        self.assertEqual("high", rp.os_name_tier("explorer.exe", r"C:\Windows\System32\explorer.exe"))
-        self.assertIsNone(rp.os_name_tier("svchost.exe", None))         # no path, no claim
-        fs = _fuse({"Windows.System.Pslist": [_proc(901, "svchost.exe", r"C:\Windows\System32\svchost.exe")]})
-        self.assertEqual([], _titled(fs, "svchost.exe"))
+            self.assertIsNone(rp._os_name_tier("svchost.exe", exe), exe)
+        self.assertIsNone(rp._os_name_tier("explorer.exe", r"C:\Windows\explorer.exe"))
+        self.assertEqual("high", rp._os_name_tier("explorer.exe", r"C:\Windows\System32\explorer.exe"))
+        for exe in (r"C:\Windows\System32\svchost.exe", None):          # no path, no claim
+            self.assertEqual([], _titled(_fuse({"Windows.System.Pslist": [_proc(901, "svchost.exe", exe)]}), "svchost.exe"))
 
     def test_servicing_and_nested_trees_are_lower(self):
-        self.assertEqual("low", rp.os_name_tier(
+        self.assertEqual("low", rp._os_name_tier(
             "dllhost.exe", r"C:\Windows\WinSxS\amd64_x\dllhost.exe"))
-        self.assertEqual("medium", rp.os_name_tier(
+        self.assertEqual("medium", rp._os_name_tier(
             "svchost.exe", r"C:\ProgramData\layers\abc\Files\Windows\System32\svchost.exe"))
-        self.assertEqual("high", rp.os_name_tier(        # the trailing-space mock folder trick
+        self.assertEqual("high", rp._os_name_tier(        # the trailing-space mock folder trick
             "svchost.exe", "C:\\Windows \\System32\\svchost.exe"))
 
     def test_a_suspicious_process_row_on_the_same_process_is_folded_in(self):
@@ -103,7 +102,7 @@ class CoreProcessLineage(unittest.TestCase):              # M5
         self.assertEqual([], _titled(fs, " started by "))
 
     def test_unknown_order_is_medium(self):
-        self.assertEqual("medium", rp.lineage_tier("spoolsv.exe", "rundll32.exe", None, T1))
+        self.assertEqual("medium", rp._lineage_tier("spoolsv.exe", "rundll32.exe", None, T1))
 
 
 class LinuxTmpfsExecution(unittest.TestCase):             # M7
@@ -174,7 +173,7 @@ class MemoryScanOnly(unittest.TestCase):                  # M6
         self.assertEqual([], _titled(fs, "found only by memory scan"))
 
     def test_a_pslist_cut_at_the_row_cap_is_quiet(self):
-        fs = _fuse(memory=self._payload(n_listed=rp._MEM_ROW_CAP))
+        fs = _fuse(memory=self._payload(n_listed=rp._mem_row_cap()))
         self.assertEqual([], _titled(fs, "found only by memory scan"))
 
     def test_seen_by_pstree_is_not_hidden(self):
@@ -213,25 +212,28 @@ class InjectedProcessWithC2Pipe(unittest.TestCase):       # M2
     def test_no_injection_no_finding(self):
         self.assertEqual([], _titled(_fuse(self._data("x", "postex_1a2b", injected=False)), "holds a pipe"))
 
+    @staticmethod
+    def _varies(pipe):
+        return rp._process_text(pipe)[4]
+
     def test_pipe_variable_part(self):
-        self.assertTrue(rp.pipe_has_variable_part("MSSE-1234-server"))
-        self.assertFalse(rp.pipe_has_variable_part("SearchTextHarvester"))
-        self.assertFalse(rp.pipe_has_variable_part("mojo.ffff"))   # hex run with no digit
+        self.assertTrue(self._varies("MSSE-1234-server"))
+        self.assertFalse(self._varies("SearchTextHarvester"))
+        self.assertFalse(self._varies("mojo.ffff"))   # hex run with no digit
 
     def test_a_short_hex_suffix_is_a_per_run_name(self):                 # batch 6 item 12
         for pipe in ("msagent_f8", "status_4f", "postex_ab", "postex_ssh_3c"):
-            self.assertTrue(rp.pipe_has_variable_part(pipe), pipe)
+            self.assertTrue(self._varies(pipe), pipe)
         (f,) = _titled(_fuse(self._data("win_beacon_family_auto", "msagent_f8")), "holds a pipe")
         self.assertEqual("critical", f.severity)
 
     def test_family_evidence_needs_a_classification(self):              # batch 6 item 3
         (f,) = _titled(_fuse(self._data("suspicious", "postex_1a2b")), "holds a pipe")
         self.assertEqual("high", f.severity)                 # a bare generic name is no family
-        self.assertEqual(["mal_beacon_x"], rp._specific_rules([type("Y", (), {
-            "flags": [], "label": "mal_beacon_x", "attrs": {"rule": "mal_beacon_x"}})()]))
-        self.assertTrue(rp.family_classified({"malware_family": "FamX"}))
-        self.assertTrue(rp.family_classified(None, ["Backdoor", "memory"]))
-        self.assertFalse(rp.family_classified({"description": "suspicious stub"}, ["memory"]))
+        self.assertEqual(["mal_beacon_x"], rp._specific_rules([], {"rule": "mal_beacon_x"}, "mal_beacon_x"))
+        self.assertTrue(rp._family_classified({"malware_family": "FamX"}, None))
+        self.assertTrue(rp._family_classified(None, ["Backdoor", "memory"]))
+        self.assertFalse(rp._family_classified({"description": "suspicious stub"}, ["memory"]))
 
 
 class BaselineLowersProcessRows(unittest.TestCase):       # batch 6 item 1

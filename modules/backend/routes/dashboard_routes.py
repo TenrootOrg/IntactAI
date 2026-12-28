@@ -502,7 +502,7 @@ def _recollect_worker(run_id, run):
         # 354,831 rows producing zero entities). The collection on the endpoint is
         # untouched and Velociraptor still holds everything, so an artifact that
         # later gains a mapper is one Fetch away.
-        from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS
+        from services.fusion.mappers import SUPPORTED_ARTIFACTS
         # A run the boot reaper marked "Interrupted by a backend restart" said
         # "failed" for the whole re-read (2026-12-01 stress test). It is running
         # again; update_run_status lets exactly that presumed failure reopen.

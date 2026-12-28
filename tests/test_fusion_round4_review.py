@@ -27,8 +27,8 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 from test_fusion_routine_folds import HAY, WIN, at, fuse, hay, host  # noqa: E402
 from test_fusion_night_n1 import MFT, ci, mft  # noqa: E402
 from test_fusion_membership import unreachable  # noqa: E402
@@ -183,11 +183,12 @@ class RecurringIsNotDwell(unittest.TestCase):                              # 5
         from test_fusion_night_fix_b import event, row
         g = graph({LOGONS: [win(u, "SRV1", 4624, lt, ip=self.IP, ws="KALI", at=m) for u, lt, m in logons]})
         h = next(a.id for a in g.by_type("asset"))
-        rows = [row(g, event(g, f"rdp{n}", h, "2026-03-03T12:00:00Z", eid_num=4624,
-                             title="External Remote RDP Logon from Public IP",
-                             details=f"Type: 10 ¦ TgtUser: mallory ¦ SrcComp: KALI ¦ SrcIP: {self.IP} ¦ LID: {n}"))
-                for n in (1, 2)]
+        for n in (1, 2):
+            row(g, event(g, f"rdp{n}", h, "2026-03-03T12:00:00Z", eid_num=4624,
+                         title="External Remote RDP Logon from Public IP",
+                         details=f"Type: 10 ¦ TgtUser: mallory ¦ SrcComp: KALI ¦ SrcIP: {self.IP} ¦ LID: {n}"))
         correlate._egress_logons(g, {})
+        rows = g.findings[-2:]                             # the step gives new objects
         return [(f.severity, (f.lowered_by or {}).get("rule")) for f in rows]
 
     def test_one_account_over_three_dates_in_one_day_keeps_high(self):

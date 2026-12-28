@@ -24,10 +24,12 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, render, schema, store, weighting  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import render, schema, store, weighting  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 from test_fusion_rules_identity import WIN, win, graph  # noqa: E402
+from test_fusion_legacy_aliases import legacy_aliases  # noqa: E402
 from test_fusion_night_fix_b import HAY, assert_lowered_row, at, event, fuse, hay, hosts, row, titled  # noqa: E402
 
 EVTX = "DetectRaptor.Windows.Detection.Evtx"
@@ -45,36 +47,31 @@ class AnOldIdOwnedByAnotherObject(unittest.TestCase):
     neither: the analyst may have judged A."""
 
     def _g(self):
-        g = correlate.FusionGraph(case_id="c")
-        memo = {}
-        tok = correlate._FID_PARTS.set(memo)
-        try:
-            a_new, x = f"process:{A1}:4400:2026-05-01T05:00:00", f"process:{A1}:4400:2026-05-01T10:00:00"
-            g.upsert(schema.Entity(id=a_new, type="process", label="a", attrs={"legacy_ids": [x]}))
-            g.upsert(schema.Entity(id=x, type="process", label="b", attrs={}))
-            fa = correlate.Finding(id=correlate._fid("osname", a_new), title="A", severity="high",
-                                   confidence="high", summary="s", entity_ids=[a_new])
-            fb = correlate.Finding(id=correlate._fid("osname", x), title="B", severity="high",
-                                   confidence="high", summary="s", entity_ids=[x])
-            g.add_finding(fa)
-            g.add_finding(fb)
-            correlate._legacy_aliases(g, memo)
-        finally:
-            correlate._FID_PARTS.reset(tok)
+        g = schema.FusionGraph(case_id="c")
+        a_new, x = f"process:{A1}:4400:2026-05-01T05:00:00", f"process:{A1}:4400:2026-05-01T10:00:00"
+        g.upsert(schema.Entity(id=a_new, type="process", label="a", attrs={"legacy_ids": [x]}))
+        g.upsert(schema.Entity(id=x, type="process", label="b", attrs={}))
+        for title, eid in (("A", a_new), ("B", x)):
+            g.add_finding(schema.Finding(id=correlate._fid("osname", eid), title=title, severity="high",
+                                         confidence="high", summary="s", entity_ids=[eid]))
+        legacy_aliases(g, ("osname", a_new), ("osname", x))
+        fa, fb = g.findings
         return g, fa, fb, a_new, x
 
     def test_a_finding_verdict_on_the_colliding_id_applies_to_neither(self):
         g, fa, fb, _, _ = self._g()
         self.assertEqual(sorted([fa.id, fb.id]), g.alias_conflicts[fb.id])
         correlate._apply_dispositions(g, [_benign(fb.id)])
+        fa, fb = g.findings                                  # the step gives new objects
         self.assertEqual(("high", "high"), (fa.severity, fb.severity))
         self.assertNotIn(fb.id, fa.aliases)
 
     def test_an_entity_verdict_on_the_colliding_id_applies_to_neither(self):
         g, fa, fb, a_new, x = self._g()
         self.assertEqual(sorted([a_new, x]), g.alias_conflicts[x])
-        self.assertNotIn(x, g.entity_aliases)
+        self.assertNotIn(x, getattr(g, "entity_aliases", {}))
         correlate._apply_dispositions(g, [_benign(x)])
+        fa, fb = g.findings
         self.assertEqual(("high", "high"), (fa.severity, fb.severity))
 
     def test_the_stored_decision_needs_review_and_no_reader_applies_it(self):
@@ -241,14 +238,15 @@ class LogonScriptsFromThisCasesDomain(unittest.TestCase):
         for h in hs:                   # each host's log starts at T0: the script runs from the start
             g.relate(schema.Relationship("account:domain:lab\\carol", h, "authenticated", ts=at(),
                                          attrs={"logon_type": "2", "event_id": 4624}))
-        rows = [row(g, event(g, f"ev{i}-{d}", h, at(days=d, hours=1 + i), title="Uncommon Userinit Child Process",
+        for i, h in enumerate(hs[:6]):
+            for d in range(3):
+                row(g, event(g, f"ev{i}-{d}", h, at(days=d, hours=1 + i), title="Uncommon Userinit Child Process",
                              channel="Security",
                              ev_cmdline=f'C:\\Windows\\system32\\cmd.exe /c \\\\{server}\\NETLOGON\\map.bat'))
-                for i, h in enumerate(hs[:6]) for d in range(3)]
-        victim = row(g, event(g, "victim", hs[6], at(days=4), title="Uncommon Userinit Child Process",
-                              ev_cmdline=victim_cmd)) if victim_cmd else None
+        if victim_cmd:
+            row(g, event(g, "victim", hs[6], at(days=4), title="Uncommon Userinit Child Process", ev_cmdline=victim_cmd))
         correlate._logon_script(g, {})
-        return rows, victim
+        return g.findings[:18], g.findings[-1]
 
     def test_the_domains_own_script_from_its_dc_is_lowered(self):
         rows, _ = self._g()
@@ -279,9 +277,10 @@ class WorkstationNamesAreNotEgress(unittest.TestCase):
         (f,) = [f for f in g.findings if "public address 203.0.113.60" in f.title]
         self.assertEqual(("high", None), (f.severity, f.lowered_by))
         h = [e.id for e in g.by_type("asset")][0]
-        s = row(g, event(g, "rdp1", h, at(), title="External Remote RDP Logon from Public IP", eid_num=4624,
-                         details="Type: 10 ¦ TgtUser: eve ¦ SrcIP: 203.0.113.60"))
+        row(g, event(g, "rdp1", h, at(), title="External Remote RDP Logon from Public IP", eid_num=4624,
+                     details="Type: 10 ¦ TgtUser: eve ¦ SrcIP: 203.0.113.60"))
         correlate._egress_logons(g, {})
+        s = g.findings[-1]
         self.assertEqual(("high", None), (s.severity, s.lowered_by))
 
     def test_failed_logons_do_not_make_an_address_the_egress(self):
@@ -379,7 +378,7 @@ class JobLogonsAreOneClass(unittest.TestCase):
                 p = f"process:{h}:1"
                 g.upsert(schema.Entity(id=p, type="process", label="job.exe (1)", attrs={"_assets": [h]}))
                 g.relate(schema.Relationship("account:domain:corp\\svcjob", p, "executed"))
-        correlate._account_spread_findings(g)
+        correlate._cross_host_findings(g)
         (f,) = [f for f in g.findings if f.kind == "cross_host" and "svcjob" in f.title]
         return f
 

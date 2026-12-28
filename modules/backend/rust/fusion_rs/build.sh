@@ -14,12 +14,12 @@ until { exec 9>"/tmp/fusion_rs-build.1" && flock -n 9; } || { exec 9>"/tmp/fusio
 done
 run() {
     docker run --rm --cpus "${CPUS:-2}" --memory "${MEMORY:-3g}" -u "$(id -u):$(id -g)" -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -e PYO3_NO_PYTHON=1 \
-        -v "$here:/src" -v "$cache/registry:/cargo" -v "$cache/target:/target" -w /src rust:1-slim-trixie nice -n 10 "$@"
+        -v "$here:/src" -v "$cache/registry:/cargo" -v "$cache/target:/target" -w /src rust:1.100-slim-trixie nice -n 10 "$@"
 }
 if [ "${1:-}" = test ]; then
     shift
-    run cargo test --release --no-default-features --lib "$@"
+    run cargo test --release --locked --no-default-features --lib "$@"
 else
-    run cargo build --release "$@"
+    run cargo build --release --locked "$@"
     cp "$cache/target/release/libfusion_rs.so" "${OUT:-$here/../../services/fusion}/fusion_rs.abi3.so"
 fi

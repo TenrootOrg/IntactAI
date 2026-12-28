@@ -13,12 +13,18 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
-from services.fusion.schema import Finding  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
+from services.fusion.schema import Finding, FusionGraph  # noqa: E402
 
 TS = "2026-06-21T13:30:08Z"
 TWO = ["Malicious PowerShell Commandlets", "Mimikatz Execution via PowerShell"]
+
+
+def part(pid, title, entity_ids, severity) -> dict:
+    """One detection of a row that bundles several."""
+    return {"id": pid, "ids": [pid], "title": title, "ts": TS, "last": None, "hits": 1, "wm": "1|" + TS,
+            "entity_ids": entity_ids, "severity": severity}
 
 
 def _row(title):
@@ -73,24 +79,24 @@ class RelatedRowParts(unittest.TestCase):
 
 class BurstParts(unittest.TestCase):
     def _graph(self):
-        g = correlate.FusionGraph(case_id="c")
+        g = FusionGraph(case_id="c")
         f = Finding(id="burst1", title="Burst of 2 detections", severity="high", confidence="high",
                     summary="s", entity_ids=["e1", "e2"], kind="derived",
-                    parts=[correlate._part("e1", "A", TS, None, 1, "1|" + TS, ["e1"], "medium"),
-                           correlate._part("e2", "B", TS, None, 1, "1|" + TS, ["e2"], "medium")])
+                    parts=[part("e1", "A", ["e1"], "medium"),
+                           part("e2", "B", ["e2"], "medium")])
         g.findings.append(f)
         return g, f
 
     def test_one_detection_benign_does_not_clear_the_burst(self):
         # its part id is also a cited entity: it must not match the whole row that way
-        g, f = self._graph()
+        g, _ = self._graph()
         correlate._apply_dispositions(g, [_benign("e1")])
-        self.assertEqual(f.severity, "high")
+        self.assertEqual(g.findings[0].severity, "high")     # the step gives new objects
 
     def test_all_detections_benign_clears_it(self):
-        g, f = self._graph()
+        g, _ = self._graph()
         correlate._apply_dispositions(g, [_benign("e1"), _benign("e2")])
-        self.assertEqual(f.kind, "dispositioned")
+        self.assertEqual(g.findings[0].kind, "dispositioned")
 
     def test_parts_survive_save_and_load(self):
         _, f = self._graph()
@@ -104,8 +110,8 @@ class Store(unittest.TestCase):
     def _row(self):
         return Finding(id="row", title="SIGMA: A (+1 related) on H", severity="high", confidence="high",
                        summary="", occ_count=2, occ_latest=TS, ts=TS,
-                       parts=[correlate._part("p1", "SIGMA: A", TS, None, 1, "1|" + TS, [], "high"),
-                              correlate._part("p2", "SIGMA: B", TS, None, 1, "1|" + TS, [], "high")])
+                       parts=[part("p1", "SIGMA: A", [], "high"),
+                              part("p2", "SIGMA: B", [], "high")])
 
     def _validate(self, ids, status, state):
         import types
@@ -146,7 +152,7 @@ class Store(unittest.TestCase):
     def test_timeline_rows_carry_parts_and_read_as_them(self):
         from unittest import mock
         from services.fusion import decision_model as dm, store
-        g = correlate.FusionGraph(case_id="c")
+        g = FusionGraph(case_id="c")
         g.findings.append(self._row())
         vals = [{"finding_id": "p1", "status": "true_positive"}, {"finding_id": "p2", "status": "known",
                                                                    "watermark": "1|" + TS}]
@@ -168,7 +174,7 @@ class Store(unittest.TestCase):
 
     def test_the_report_names_a_judged_part(self):
         from services.fusion import render
-        g = correlate.FusionGraph(case_id="c")
+        g = FusionGraph(case_id="c")
         g.findings.append(self._row())
         self.assertEqual(render.row_verdict(g.findings[0], {"p1": "true_positive"}), "true_positive")
         self.assertIsNone(render.row_verdict(g.findings[0], {"p1": "known"}))

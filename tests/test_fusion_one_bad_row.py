@@ -18,18 +18,9 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import correlate, schema  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 ART = "Windows.EventLogs.CondensedAccountUsage"
-
-
-class Poison(dict):
-    """A row whose every read raises, wherever a handler touches it."""
-    def get(self, *a, **k):
-        raise ValueError("poisoned row")
-
-    def __getitem__(self, k):
-        raise ValueError("poisoned row")
 
 
 def logon(i):
@@ -40,7 +31,7 @@ def logon(i):
 
 def data():
     rows = [logon(i) for i in range(8)]
-    rows[3] = Poison(logon(3))
+    rows[3]["Count"] = float("inf")                    # JSON's Infinity: no whole number, the row can not be read
     return {ART: rows}
 
 
@@ -63,23 +54,31 @@ class OneBadRow(unittest.TestCase):
             yield map_agentic(data(), run_id="r1")
         g = correlate.assemble("c", lazy(), ["r1"], errors=errs)
         self.assertTrue(g.entities)
-        self.assertIn({"where": f"mapping {ART}: 1 item(s) skipped", "error": "ValueError: poisoned row"}, errs)
+        self.assertIn({"where": f"mapping {ART}: 1 item(s) skipped", "error": "OverflowError: cannot convert float infinity to integer"}, errs)
 
-    def test_timesketch_cloud_and_memory_mappers_skip_the_bad_item_too(self):
-        from services.fusion.mappers.timesketch import map_timesketch
-        from services.fusion.mappers.cloud import map_cloud
-        from services.fusion.mappers.memory import map_memory
+    def test_timesketch_cloud_and_memory_keep_the_items_around_a_bad_one(self):
+        from services.fusion.mappers import map_cloud, map_memory, map_timesketch
+        inf = float("inf")
         ev = lambda i: {"datetime": "2026-09-01T10:00:00Z", "message": f"evt {i} 10.0.0.{i}", "tag": ["suspicious"]}
-        ts, _ = map_timesketch([ev(0), Poison(ev(1)), ev(2)], run_id="t1", asset="asset:x")
-        self.assertGreater(len(ts), 1)                 # more than the asset itself
+        for bad in ("no event", {"datetime": inf}, {"timestamp": 10 ** 400}, {"message": [1]}, {"tag": 5}, {"tag": [{}]}, {"datetime": {}}):
+            with self.subTest(timesketch=str(bad)[:40]):
+                ts, _ = map_timesketch([ev(0), {**ev(1), **bad} if isinstance(bad, dict) else bad, ev(2)], run_id="t1", asset="asset:x")
+                for i in (0, 2):
+                    self.assertTrue([e for e in ts if f"evt {i} " in e.label], i)
         fnd = lambda i: {"rule": "r", "severity": "high", "_timestamp": "2026-09-01T10:00:00Z",
                          "matched_record": {"userIdentity": {"arn": f"arn:aws:iam::1:user/u{i}"}, "sourceIPAddress": "1.2.3.4"}}
-        cl, _ = map_cloud([fnd(0), Poison(fnd(1)), fnd(2)], run_id="c1", provider="aws")
-        self.assertGreater(len(cl), 1)
+        for bad in ("no finding", {"matched_record": 5}, {"matched_record": {"userIdentity": 7}}, {"severity": [1]}, {"_timestamp": inf}, {"rule": {}}):
+            with self.subTest(cloud=str(bad)[:40]):
+                cl, _ = map_cloud([fnd(0), {**fnd(1), **bad} if isinstance(bad, dict) else bad, fnd(2)], run_id="c1", provider="aws")
+                self.assertTrue({"u0", "u2"} <= {u for u in ("u0", "u2") for e in cl if u in e.id or u in e.label})
         proc = lambda pid: {"PID": pid, "PPID": 4, "ImageFileName": f"p{pid}.exe", "CreateTime": "2026-09-01T10:00:00Z"}
-        mem, _ = map_memory({"plugins": {"windows.pslist.PsList": [proc(100), Poison(proc(101)), proc(102)]}},
-                            run_id="m1", asset="asset:x")
-        self.assertGreaterEqual(sum(e.type == "process" for e in mem), 2)
+        for bad in ("no process", {"PID": inf}, {"PPID": inf}, {"PID": [1]}, {"CreateTime": inf}, {"ImageFileName": {}}):
+            with self.subTest(memory=str(bad)[:40]):
+                mem, _ = map_memory({"plugins": {"windows.pslist.PsList": [proc(100), {**proc(101), **bad} if isinstance(bad, dict) else bad, proc(102)]}},
+                                    run_id="m1", asset="asset:x")
+                names = " ".join(e.label for e in mem if e.type == "process")
+                self.assertIn("p100.exe", names)
+                self.assertIn("p102.exe", names)
 
     def test_a_skip_with_no_listener_never_raises(self):
         schema.map_skip("anything", RuntimeError("x"))

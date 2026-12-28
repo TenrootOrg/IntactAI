@@ -2,9 +2,9 @@
 shape that was lost or over-claimed, and the benign look-alike. Synthetic values only.
 """
 import datetime as dt
+import json
 import os
 import sys
-import time
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -13,9 +13,10 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import keys, rules_detections as R, rules_identity, schema  # noqa: E402
-from services.fusion.mappers.agentic import _thor_finding, map_agentic  # noqa: E402
-from services.fusion.mappers.external import map_external  # noqa: E402
+from _engine import I as rules_identity, lib  # noqa: E402
+from services.fusion import keys, render, schema  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
+from services.fusion.mappers import map_external  # noqa: E402
 
 import test_fusion_c2_indicators as C2  # noqa: E402  (module, so pytest does not collect its classes here)
 import test_fusion_rules_detections as D  # noqa: E402
@@ -36,6 +37,22 @@ def _graph_of(*collections):
                 g.relate(r)
     rules_identity.derive(g)
     return g
+
+
+def pass_seconds(name, g) -> float:
+    """The time of the rules alone, without the copy of the graph to the engine and back."""
+    args = (render.phase_cfg(),) if name == "detections" else ()
+    why, _, _, seconds = getattr(lib, f"_rules_{name}_derive")(g, *args)
+    if why:
+        raise RuntimeError(why)
+    return seconds
+
+
+def thor_address_flags(line) -> list:
+    """The flags of the address that a THOR line names."""
+    ents, _ = map_agentic({"Generic.Scanner.ThorZIP/ThorResultsJson": [
+        {"Line": json.dumps(line), "_hostname": "h", "_client_id": "C.1"}]}, run_id="r")
+    return [e.flags for e in ents if e.id == "ioc:ip:203.0.113.50"]
 
 
 class CompactionKeepsTheAttack(unittest.TestCase):                      # item 1
@@ -112,10 +129,8 @@ class AnAddressCarriedIsNoVerdict(unittest.TestCase):                   # item 3
         line = {"time": C2.T0, "hostname": "h", "level": "Alert", "module": "ProcessCheck",
                 "message": "Suspicious process", "score": 90, "remote_ip": "203.0.113.50",
                 "reason_1": "Unsigned program in a temp folder", "log_version": "v1.0.0"}
-        f = _thor_finding(line)
-        self.assertEqual(["203.0.113.50"], f["ips"])
-        self.assertFalse(f["ip_verdict"])
-        self.assertTrue(_thor_finding(dict(line, reason_1="C2 address match"))["ip_verdict"])
+        self.assertEqual([[]], thor_address_flags(line))
+        self.assertEqual([["detection"]], thor_address_flags(dict(line, reason_1="C2 address match")))
 
     def test_the_verdict_words(self):
         for t in ("Known Bad IP", "Malicious Domain Contacted", "Threat Intel Match", "C2 beacon", "IOC match",
@@ -187,30 +202,33 @@ class LinearPasses(unittest.TestCase):                                  # item 6
     def test_the_credential_pass_is_linear(self):
         def run(n):
             g = self._cred_graph(n)
-            t = time.monotonic()
-            R._cred_dump_rule(g)
-            took = time.monotonic() - t
+            took = pass_seconds("detections", g)
             self.assertEqual(n, sum(f.title.startswith("Credential dumping") for f in g.findings))
             return took
+        run(10)                                                 # the first use builds the patterns
         small, big = run(2000), run(8000)
         self.assertLess(big, 1.0)
         self.assertLess(big, 8 * max(small, 0.01))              # ~4x for 4x the rows, not ~16x
 
     def test_pairing_that_keeps_failing_is_linear(self):
-        def h(i, kind, minute):
-            e = type("E", (), {})()
-            e.id, e.attrs = f"e{i}", {"win_ids": ["r1"]}            # one record: nothing ever pairs
-            e.first_seen = f"2026-03-02T10:{minute % 60:02d}:00Z"
-            return (e, kind, f"cmd {kind} {i}", False)
-        kinds = ("shadow copies deleted", "boot recovery disabled")
+        acts = ("vssadmin delete shadows /all /quiet & rem {}", "bcdedit /set {{default}} recoveryenabled no & rem {}")
+
+        def judged(n, *more):
+            g = schema.FusionGraph(case_id="c")
+            g.upsert(schema.Entity(id="asset:a", type="asset", label="A"))
+            # one record: nothing ever pairs
+            for i, act, minute, record in [(i, i % 2, i * 59 // n, "r1") for i in range(n)] + list(more):
+                g.upsert(schema.Entity(id=f"event:e{i}", type="event", label="x", first_seen=f"2026-03-02T10:{minute:02d}:00Z",
+                                       attrs={"command": acts[act].format(i), "win_ids": [record], "_assets": ["asset:a"]}))
+            took = pass_seconds("detections", g)
+            (f,) = g.findings
+            self.assertTrue(f.title.startswith("Recovery-inhibiting command"), f.title)
+            return f.severity, took
         for n in (2000, 8000):
-            hits = [h(i, kinds[i % 2], i * 59 // n) for i in range(n)]
-            t = time.monotonic()
-            self.assertFalse(R._two_acts(hits))
-            self.assertLess(time.monotonic() - t, 1.0, n)
-        hits.append((type("E", (), {"id": "x", "attrs": {"win_ids": ["r2"]},
-                                    "first_seen": "2026-03-02T10:30:00Z"})(), kinds[0], "cmd other", False))
-        self.assertTrue(R._two_acts(hits))
+            severity, took = judged(n)
+            self.assertEqual("high", severity)
+            self.assertLess(took, 1.0, n)
+        self.assertEqual("critical", judged(8000, (8000, 0, 30, "r2"))[0])     # two acts, two records
 
 
 class DomainsCompareWhole(unittest.TestCase):                           # item 7
@@ -380,7 +398,7 @@ class AFileVerdictIsNoAddressVerdict(unittest.TestCase):               # b8 item
         line = {"time": C2.T0, "hostname": "h", "level": "Alert", "module": "Filescan",
                 "message": "Known bad file detected", "score": 90, "remote_ip": "203.0.113.50",
                 "log_version": "v1.0.0"}
-        self.assertFalse(_thor_finding(line)["ip_verdict"])
+        self.assertEqual([[]], thor_address_flags(line))
 
 
 class WebDavByItsOperands(unittest.TestCase):                           # b8 item 4
@@ -408,9 +426,7 @@ class BruteForceScanIsLinear(unittest.TestCase):                        # b8 ite
                 schema.sanitize_relationship(r)
                 if r.src in g.entities and r.dst in g.entities:
                     g.relate(r)
-            t = time.monotonic()
-            rules_identity.derive(g)
-            return time.monotonic() - t, found(g, "Successful logon as 'corp\\bob' from 10.1.1.7 after")
+            return pass_seconds("identity", g), found(g, "Successful logon as 'corp\\bob' from 10.1.1.7 after")
         for success in (False, True):
             (small, _), (big, fs) = run(2000, success), run(8000, success)
             self.assertLess(big, 1.5, success)

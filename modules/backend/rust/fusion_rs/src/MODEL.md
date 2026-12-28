@@ -63,4 +63,4 @@ fn _rollup_severity<'p>(py: Python<'p>, g: Bound<'p, PyAny>) -> PyResult<()> {
 
 ## Known limits
 An `anomaly` or `occ_count` past 64 bits becomes the nearest 64-bit number; `event_id_int` gives `None` for one. Half of a surrogate pair becomes U+FFFD.
-`process_score` takes `rules_detections._expand` as a closure. `anomaly.py`'s fallback scorer is not ported (the server has the real one).
+`process_score` takes `rules_detections._expand` as a closure. The score itself is `_row_severity` of `memory/analyzers.py`, copied in `anomaly.rs`.

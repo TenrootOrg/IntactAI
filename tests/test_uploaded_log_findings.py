@@ -1,17 +1,21 @@
 """What a finding of an uploaded log says, and what is only context (2026-12-27): 15 guessed passwords by 10
 addresses were one line without a name, and a gateway's 530 was as good as a file with secrets."""
+import json
 import os
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path[:0] = [os.path.dirname(__file__), os.path.join(os.path.dirname(__file__), "..", "modules", "backend")]
 import _optional_deps  # noqa: E402
 
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
-from services.fusion import correlate, sigma_eval as S, web_behaviour as W  # noqa: E402
-from services.fusion import external_logs as X, native  # noqa: E402
-from services.fusion.mappers import external as M  # noqa: E402
+from _engine import B, S, X  # noqa: E402
+from services.fusion import correlate, native, sigma_eval  # noqa: E402
+from services.fusion import mappers as M  # noqa: E402
 from services.fusion.schema import FusionGraph  # noqa: E402
+from services import raw_results  # noqa: E402
 
 
 def row(i, ip, rule="Password guessing that worked", by="behaviour: web-login-guessed", **n):
@@ -20,19 +24,15 @@ def row(i, ip, rule="Password guessing that worked", by="behaviour: web-login-gu
 
 class Text(unittest.TestCase):
     def messages(self, rows):
-        out = {"External.web": rows}
-        a = [e.attrs["message"] for e in M.map_external(out, run_id="r", data_type="web", label="x")[0] if e.type == "event"]
-        if native.on():
-            import json
-            import tempfile
-            with tempfile.TemporaryDirectory() as d:
-                p = os.path.join(d, "raw_results.json")
-                with open(p, "w", encoding="utf-8") as f:
-                    json.dump(out, f)
-                got = native.map_external(native.Saved(p, lambda: out), "r", "web", "x")
-                if got is not None:
-                    self.assertEqual([e.attrs["message"] for e in got[0] if e.type == "event"], a)
-                    self.assertEqual([e.attrs.get("also_matched") for e in got[0] if e.type == "event"], [e.attrs.get("also_matched") for e in M.map_external(out, run_id="r", data_type="web", label="x")[0] if e.type == "event"])
+        out = {"External.other": rows}
+        a = [e.attrs["message"] for e in M.map_external(out, run_id="r", data_type="other", label="x")[0] if e.type == "event"]
+        with tempfile.TemporaryDirectory() as d:           # the same from the saved file of the run
+            w = raw_results.Writer(os.path.join(d, raw_results.FILE_NAME))
+            w.rows("External.other", rows)
+            w.close()
+            got = native.map_external(native.Saved(w.path, lambda: self.fail("the engine opens the file itself")), "r", "other", "x")
+            self.assertEqual([e.attrs["message"] for e in got[0] if e.type == "event"], a)
+            self.assertEqual([e.attrs.get("also_matched") for e in got[0] if e.type == "event"], [e.attrs.get("also_matched") for e in M.map_external(out, run_id="r", data_type="other", label="x")[0] if e.type == "event"])
         return a
 
     def test_a_second_rule_on_the_same_row_is_named(self):
@@ -114,14 +114,23 @@ class Text(unittest.TestCase):
     def test_one_count_names_the_address_and_the_machines(self):
         """An application ran 222 commands on eleven machines, and the finding named neither them nor the address:
         the end of an Azure operation does not say who called (2026-12-28)."""
+        source = {"product": "windows", "service": "security"}
+        rules = [*({"title": t, "name": t, "id": t, "level": "medium", "logsource": source, "detection": {"s": {"EventID": n}, "condition": "s"}} for t, n in (("base", 4662), ("other", 1))),
+                 {"title": "R", "id": "2", "level": "high", "correlation": {"type": "event_count", "rules": ["base"], "group-by": ["who"], "timespan": "1h", "condition": {"gte": 4}}}]
+
+        def count(ms):
+            out = [{"n": {"ts": f"2026-12-20T10:00:{i:02d}", **m}, "raw": {"EventID": 4662, "Channel": "Security", "who": "app"}} for i, m in enumerate(ms)]
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(sigma_eval, "RULE_DIRS", (d,)):
+                with open(os.path.join(d, "r.yml"), "w", encoding="utf-8") as f:
+                    f.write("\n---\n".join(map(json.dumps, rules)))
+                found, = X.correlation_pass(out)
+            return found["n"]
         ms = [{"host": f"srv{i % 3}", "src_ip": "203.0.113.9" if i % 2 else ""} for i in range(8)]
-        h = {"rule": {"timespan": 3600, "type": "event_count", "title": "R", "level": "high", "id": "1", "burst": True, "mitre": []},
-             "count": 8, "group": {"who": "app"}, "first": 0, "last": 60, "members": []}
-        n = X._count_row(h, ms)["n"]
+        n = count(ms)
         self.assertEqual((n["src_ip"], n["message"]), ("203.0.113.9", "8 events within 1 h for who app | Machines: srv0, srv1, srv2"))
         ms[1]["src_ip"] = "203.0.113.10"
-        self.assertNotIn("src_ip", X._count_row(h, ms)["n"])
-        self.assertNotIn("src_ip", X._count_row(h, [{"host": "a", "src_ip": x} for x in ("203.0.113.9", "", "", "")])["n"], "one of four")
+        self.assertNotIn("src_ip", count(ms))
+        self.assertNotIn("src_ip", count([{"host": "a", "src_ip": x} for x in ("203.0.113.9", "", "", "")]), "one of four")
 
     def test_the_summary_says_it(self):
         ents, _ = M.map_external({"External.web": [row(i, f"203.0.113.{i}", message=f"203.0.113.{i} did it") for i in (1, 2)]}, run_id="r", data_type="web", label="x")
@@ -135,13 +144,16 @@ class Text(unittest.TestCase):
 
 class Context(unittest.TestCase):
     def level(self, status):
-        return S.lowered(S.Event({"cs-uri-stem": "/.git/config", "cs-method": "GET", "sc-status": status, "c-ip": "203.0.113.9"}))
+        # A row without a status is a proxy's by its cs-host, and no web server's
+        rule = S.compile_rule({"title": "t", "id": "t", "level": "critical", "logsource": {"category": "webserver" if status else "proxy"}, "detection": {"s": {"cs-method": "GET"}, "condition": "s"}})
+        hit, = S.evaluate({"cs-uri-stem": "/.git/config", "cs-method": "GET", "sc-status": status, "c-ip": "203.0.113.9", **({} if status else {"cs-host": "shop.example.org"})}, [rule])
+        return hit["level"]
 
     def test_an_answer_that_gave_nothing(self):
         for s in ("404", "301", "308", "502", "503", "504", "521", "530"):
-            self.assertEqual(self.level(s), 4, s)
+            self.assertEqual(self.level(s), "low", s)
         for s in ("200", "206", "302", "500", "501", ""):
-            self.assertEqual(self.level(s), 0, s)
+            self.assertEqual(self.level(s), "critical", s)
 
     def test_cron_rule_needs_cron(self):
         types = lambda t: ("linux", None, "cron") in S.profiles(S.Event(X.sigma_event({"text": t})))
@@ -152,7 +164,7 @@ class Context(unittest.TestCase):
         def rows(*asked):
             return [{"n": {"ts": f"2026-12-20T10:00:{i:02d}", "src_ip": "203.0.113.9", "url": f"shop.example.org{p}", "http_method": "GET", "http_status": s}, "raw": {}} for i, (p, s) in enumerate(asked)]
         def level(*asked):
-            got = [r["n"] for r in W.run(rows(*asked), W.DEFAULTS, ()) if "behaviour: web-secret-given" in str(r["n"].get("detected_by"))]
+            got = [r["n"] for r in B.run(rows(*asked)) if "behaviour: web-secret-given" in str(r["n"].get("detected_by"))]
             return [r["severity"] for r in got]
         self.assertEqual(level(("/.env", "200"), ("/.git/config", "404"), ("/.aws/credentials", "404")), ["medium"])
         self.assertEqual(level(("/.env", "200"), ("/.git/config", "200"), ("/.aws/credentials", "200"), ("/.env.local", "404"), ("/.git/HEAD", "404")), ["low"])

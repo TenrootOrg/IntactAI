@@ -1,6 +1,6 @@
 """An injected process is called C2 only on two independent strong signals.
 
-correlate._derive_findings titled every "injected memory + any YARA hit" process
+The engine titled every "injected memory + any YARA hit" process
 "Injected process with C2 ... beaconing to external infrastructure", critical, with
 no connection or indicator at all: a generic shellcode rule in 32-bit Office turned
 ordinary PCs into C2 findings. Then any public address counted as the "indicator".
@@ -36,7 +36,7 @@ def _graph(with_ioc, *, name="OUTLOOK.EXE", rule="shellcode_get_eip", pe=False,
         g.upsert(Entity(id="ioc:1", type="ioc", label="203.0.113.7", flags=list(ioc_flags),
                         anomaly=ioc_anomaly, attrs={"ioc_kind": "ip", "_assets": ["asset:pc1"]}))
         g.relate(Relationship(proc.id, "ioc:1", "connected", attrs=dict(edge or {})))
-    correlate._derive_findings(g)
+    g = correlate.assemble("t", [(list(g.entities.values()), g.relationships)], ["r1"])
     return [f for f in g.findings if "proc:1" in f.entity_ids]
 
 
@@ -45,7 +45,7 @@ class MalfindYaraName(unittest.TestCase):
         # Velociraptor 0.77's Malfind gives YaraHit as a list of {Rule, Meta}; its str()
         # (metadata and all) was the hit's name and so the finding's title.
         from services.fusion import store
-        from services.fusion.mappers.agentic import map_agentic
+        from services.fusion.mappers import map_agentic
         row = {"ProcessName": "OUTLOOK.EXE", "Pid": 26180, "Protection": "xrw",
                "YaraHit": [{"Rule": "shellcode_get_eip", "Meta": {"author": "x", "description": "y"}}],
                "_client_id": "C.1", "_hostname": "PC1"}

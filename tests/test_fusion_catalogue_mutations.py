@@ -33,7 +33,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 import _optional_deps  # noqa: F401,E402
 from services.fusion import weighting  # noqa: E402
 from services.fusion.severity import from_anomaly, rank  # noqa: E402
-from services.fusion.mappers import details as DET  # noqa: E402
+from services.fusion.mappers import parse_details  # noqa: E402
 from test_fusion_weighting_catalogue import DOC, entity  # noqa: E402
 
 PAYLOADS = (" & powershell -nop -enc SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAKQA=", "; whoami /all")
@@ -55,6 +55,8 @@ EXEMPT = {
                                  "tool stays medium); a copy shown to run gets the rating back "
                                  "(correlate._file_row_severity installer_from)",
     "installer-of-same-program-hash": "the same name check, on the hash IOC beside the file row",
+    "vendor-sample-alert": "the rule's own title only",
+    "severity-without-a-detection": "a record with a severity and no text at all: with a command or path in it the rule does not match",
     "sigma-powershell-heuristic-noise": "the rule's own title only",
     "app-package-provisioning": "the rule's own title only",
 }
@@ -93,9 +95,9 @@ def _start(ex):
 def _as_mapped(ex):
     """The example as the Hayabusa mapper leaves it: ev_cmdline and ev_proc parsed from Details."""
     a = dict(ex.get("attrs") or {})
-    pd = DET.parse_details(str(a.get("details") or ""))
-    a.setdefault("ev_cmdline", DET.cmdline(pd))
-    a.setdefault("ev_proc", DET.proc(pd))
+    pd = parse_details(str(a.get("details") or ""))
+    a.setdefault("ev_cmdline", pd.get("cmdline"))
+    a.setdefault("ev_proc", pd.get("proc"))
     return dict(ex, attrs={k: v for k, v in a.items() if v is not None})
 
 

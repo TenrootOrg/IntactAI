@@ -1,5 +1,5 @@
 //! The functions for Python: the comparison, and `_map_external_file` for the store.
-use super::{cloud, external, identities as idf, memory, Contribution, Failed};
+use super::{cloud, external, identities as idf, memory, timesketch, Contribution, Failed};
 use crate::model_py::{legacy_into, skips_into, Bridge};
 use crate::py::{from_py, row_from, row_to, to_py};
 use crate::value::{Row, Val};
@@ -50,13 +50,6 @@ fn _find_rows(py: Python<'_>, path: PathBuf, words: Vec<String>, lo: &str, hi: &
     crate::piece::pool();
     py.detach(|| crate::find_rows::find_rows(&path, &words, lo, hi, cap))
 }
-/// (entities, links, seconds) of `map_external_file` without a Python object
-#[pyfunction]
-fn _external_speed(py: Python<'_>, path: PathBuf) -> PyResult<(usize, usize, f64)> {
-    let t = std::time::Instant::now();
-    let c = py.detach(|| external::map_external_file(&path, "r", "other", "x")).map_err(|e| raised(e.1))?.unwrap_or_default();
-    Ok((c.ents.len(), c.rels.len(), t.elapsed().as_secs_f64()))
-}
 #[pyfunction]
 fn _map_cloud<'p>(py: Python<'p>, findings: Obj<'p>, run_id: &str, provider: &str, account: Obj<'p>, context: Obj<'p>, alias: Obj<'p>) -> PyResult<(Lists<'p>, f64)> {
     let (f, a, c, l) = (list(&findings)?, from_py(&account)?, list(&context)?, from_py(&alias)?);
@@ -82,35 +75,23 @@ fn _cloud_contribution<'p>(py: Python<'p>, run_id: &str, det: &Bound<'p, PyDict>
 fn _map_memory<'p>(py: Python<'p>, payload: Obj<'p>, run_id: &str, asset: &str, hostname: Obj<'p>) -> PyResult<Lists<'p>> {
     given(py, memory::map_payload(&from_py(&payload)?, run_id, asset, &from_py(&hostname)?, &crate::rules_find::detections::expand))
 }
+#[pyfunction]
+fn _map_timesketch<'p>(py: Python<'p>, events: Obj<'p>, run_id: &str, asset: &str, hostname: Obj<'p>) -> PyResult<Lists<'p>> {
+    given(py, Ok(timesketch::map_timesketch(&list(&events)?, run_id, asset, &from_py(&hostname)?)))
+}
 /// None: Python has to fetch the rows from VolWeb
 #[pyfunction]
 fn _memory_contribution<'p>(py: Python<'p>, run_id: &str, det: &Bound<'p, PyDict>, files: Vec<PathBuf>) -> PyResult<Option<Lists<'p>>> {
     memory::memory_contribution(run_id, &row_from(det)?, &files, &crate::rules_find::detections::expand).transpose().map(|c| given(py, c)).transpose()
 }
 
-/// The words of the modules, for a look at whether Python still has the same
-#[pyfunction]
-fn _mapper_words() -> Vec<(&'static str, Vec<&'static str>)> {
-    vec![("DATA_TYPES", external::DATA_TYPES.iter().flat_map(|t| [t.0, t.1]).collect()), ("SHARED_NAMES", external::SHARED_NAMES.to_vec()), ("STOP", idf::STOP.to_vec()),
-         ("SYSTEM", idf::SYSTEM.to_vec()), ("NON_PERSON", idf::NON_PERSON.to_vec()), ("BUILTIN", idf::BUILTIN.to_vec()), ("LISTING", idf::LISTING.to_vec()),
-         ("LOGS", idf::LOGS.to_vec()), ("STARTERS", memory::STARTERS.to_vec()), ("SCRIPT_HOSTS", memory::SCRIPT_HOSTS.to_vec())]
-}
 #[pyfunction]
 fn _mem_row_cap() -> usize {
     memory::ROW_CAP
 }
-/// (_norm_user, _is_person, account_kind of the text)
-#[pyfunction]
-fn _user_name(s: &str) -> (String, bool, Option<&'static str>) {
-    (idf::norm_user(s), idf::is_person(s), idf::account_kind(s))
-}
 #[pyfunction]
 fn _alike(a: &str, b: &str) -> Option<(f64, String)> {
     idf::match_names(a, b)
-}
-#[pyfunction]
-fn _link_id(a: &str, b: &str, kind: &str) -> String {
-    idf::link_id(a, b, kind)
 }
 
 fn dicts<'p>(py: Python<'p>, l: impl Iterator<Item = Row>) -> PyResult<Bound<'p, PyList>> {
@@ -177,16 +158,13 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_map_external, m)?)?;
     m.add_function(wrap_pyfunction!(_map_external_file, m)?)?;
     m.add_function(wrap_pyfunction!(_find_rows, m)?)?;
-    m.add_function(wrap_pyfunction!(_external_speed, m)?)?;
     m.add_function(wrap_pyfunction!(_map_cloud, m)?)?;
     m.add_function(wrap_pyfunction!(_flatten_cloud_findings, m)?)?;
     m.add_function(wrap_pyfunction!(_cloud_account, m)?)?;
     m.add_function(wrap_pyfunction!(_cloud_contribution, m)?)?;
     m.add_function(wrap_pyfunction!(_map_memory, m)?)?;
     m.add_function(wrap_pyfunction!(_memory_contribution, m)?)?;
-    m.add_function(wrap_pyfunction!(_mapper_words, m)?)?;
+    m.add_function(wrap_pyfunction!(_map_timesketch, m)?)?;
     m.add_function(wrap_pyfunction!(_mem_row_cap, m)?)?;
-    m.add_function(wrap_pyfunction!(_user_name, m)?)?;
-    m.add_function(wrap_pyfunction!(_alike, m)?)?;
-    m.add_function(wrap_pyfunction!(_link_id, m)?)
+    m.add_function(wrap_pyfunction!(_alike, m)?)
 }

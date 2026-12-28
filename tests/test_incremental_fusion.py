@@ -25,13 +25,18 @@ change the severity or cross-host status of a finding it never touched.
 """
 
 import os
-import re
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STORE = os.path.join(ROOT, "modules/backend/services/fusion/store.py")
-CORRELATE = os.path.join(ROOT, "modules/backend/services/fusion/correlate.py")
 SCHEMA = os.path.join(ROOT, "modules/backend/services/fusion/schema.py")
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(ROOT, "modules/backend")]
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion import correlate  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
+from services.fusion.schema import Finding, FusionGraph  # noqa: E402
 
 
 def read(p):
@@ -99,6 +104,23 @@ class TestWhatForcesARebuild(unittest.TestCase):
         self.assertIn("_baseline_for_sig", decision)
 
 
+def _run(rid, host):
+    """One run: a detection on this host, and one unsigned program that is on each host."""
+    where = {"_hostname": host, "_client_id": "C." + host}
+    return map_agentic({
+        "Windows.Hayabusa.Rules": [
+            {"Title": "Synthetic Rule", "Level": "high", "Channel": "Security", "EID": 4688, "RecordID": 1, "Computer": host,
+             "Timestamp": "2026-03-01T10:00:00Z", "Details": "Cmdline: a.exe -x", **where}],
+        "Windows.System.Pslist": [
+            {"Pid": 30, "Ppid": 4, "Name": "t.exe", "Exe": "C:\\Users\\Public\\t.exe", "CommandLine": "t.exe",
+             "CreateTime": "2026-03-01T11:00:00Z", "Authenticode": {"Trusted": "untrusted"},
+             "Hash": {"SHA256": "9" * 64}, **where}]}, run_id=rid)
+
+
+def _shape(g):
+    return sorted((f.id, f.title, f.severity) for f in g.findings)
+
+
 class TestAddingCannotDuplicate(unittest.TestCase):
     """The three ways a second pass over the same graph could corrupt it."""
 
@@ -158,19 +180,31 @@ class TestAddingCannotDuplicate(unittest.TestCase):
         self.assertIn("(e.module, e.run_id, e.locator)", body)
 
     def test_findings_are_cleared_when_seeding(self):
-        seg = read(CORRELATE)
-        body = seg[seg.index("def assemble("):seg.index("def _stamp_finding_watermarks")]
-        self.assertIn("g.findings = []", body,
-                      "seeded findings would be doubled by the derivation passes")
+        first = correlate.assemble("c", [_run("r1", "WS01")], ["r1"])
+        want = _shape(first)
+        self.assertTrue(want)
+        seed = FusionGraph.from_dict(first.to_dict())
+        seed.add_finding(Finding(id="stale", title="no longer true", severity="high", confidence="high", summary=""))
+        self.assertEqual(want, _shape(correlate.assemble("c", [_run("r1", "WS01")], ["r1"], seed=seed)),
+                         "seeded findings would be doubled by the derivation passes")
 
     def test_the_derivation_passes_still_run_over_the_merged_graph(self):
         # The point of re-deriving: a landing run may change the severity or
         # cross-host status of a finding belonging to an earlier run.
-        seg = read(CORRELATE)
-        body = seg[seg.index("def assemble("):seg.index("def _stamp_finding_watermarks")]
-        for p in ("_derive_findings(g", "_cross_host_findings(g", "_corroboration(g",
-                  "_apply_dispositions(g", "_score_assets(g"):
-            self.assertIn(p, body, f"{p} no longer runs on the merged graph")
+        first = correlate.assemble("c", [_run("r1", "WS01")], ["r1"])
+        (own,) = [f for f in first.findings if "Synthetic Rule" in f.title]
+        verdict = [{"target": own.id, "verdict": "benign", "attribution": "operator"}]
+        added = correlate.assemble("c", [_run("r2", "WS02")], ["r2"], dispositions=verdict,
+                                   seed=FusionGraph.from_dict(first.to_dict()))
+        rebuilt = correlate.assemble("c", [_run("r1", "WS01"), _run("r2", "WS02")], ["r1", "r2"], dispositions=verdict)
+        self.assertEqual(_shape(rebuilt), _shape(added))
+        self.assertEqual("dispositioned", next(f.kind for f in added.findings if f.id == own.id))
+        across = [f for f in added.findings if len(f.asset_ids) == 2]
+        self.assertTrue(across, _shape(added))             # the program is on two hosts only now
+        self.assertFalse([f for f in first.findings if len(f.asset_ids) == 2])
+        scores = {e.id: e.anomaly for e in added.by_type("asset")}
+        self.assertEqual({e.id: e.anomaly for e in rebuilt.by_type("asset")}, scores)
+        self.assertEqual({"asset:endpoint:C.WS01", "asset:endpoint:C.WS02"}, set(scores))
 
 
 class TestAPrunedGraphIsNeverSeeded(unittest.TestCase):

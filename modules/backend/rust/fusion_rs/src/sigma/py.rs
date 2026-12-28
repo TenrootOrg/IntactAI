@@ -1,12 +1,13 @@
 //! The functions for Python, and for the comparison with it.
 use super::compile::{compile_correlation, compile_rule, Bad, Correlation, Rule};
-use super::correlate::{correlate, seen, Seen};
-use super::engine::Rules;
+use super::correlate::{correlate, seen, Hit, Seen};
+use super::engine::{level_on, lowered, Rules};
 use super::event::{name, Event};
 use super::pass::{correlation_pass, sigma_pass, Counted, Rows};
 use super::profiles::profiles;
 use super::tables::Triple;
 use super::yaml::{load_all, Y};
+use super::parts::Counts;
 use super::{edr, engine::reason};
 use crate::py::{from_py, items_from, items_to, row_from, row_to, rows_from, to_py};
 use crate::value::{Item, Row, Val};
@@ -113,6 +114,36 @@ impl Rows for Ready {
     fn cloud_who(&self, _: &mut Row, _: &Row) {}
 }
 
+fn hit_to<'p>(py: Python<'p>, h: Hit) -> PyResult<Bound<'p, PyDict>> {
+    let d = PyDict::new(py);
+    let g = PyDict::new(py);
+    for (k, v) in &h.group {
+        g.set_item(k, &**v)?;
+    }
+    d.set_item("rule", h.key.0)?;
+    d.set_item("group", g)?;
+    d.set_item("count", h.count)?;
+    d.set_item("first", h.first)?;
+    d.set_item("last", h.last)?;
+    d.set_item("members", h.members)?;
+    Ok(d)
+}
+
+/// The counts over all parts of an upload
+#[pyclass(name = "Counts")]
+struct PyCounts(Counts);
+#[pymethods]
+impl PyCounts {
+    /// `left`: "counted" of a part's summary
+    fn add(&mut self, left: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.0.add(&from_py(left)?);
+        Ok(())
+    }
+    fn rows<'p>(&mut self, py: Python<'p>) -> PyResult<Bound<'p, PyList>> {
+        items_to(py, &self.0.rows())
+    }
+}
+
 #[pyclass(frozen)]
 struct SigmaRules(Arc<Rules>);
 
@@ -134,12 +165,14 @@ impl SigmaRules {
         }
         Ok(d)
     }
-    /// For each row the numbers of the rules that match, best first
-    fn evaluate(&self, py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<u32>>> {
+    /// For each row (the number, the level for this row) of the rules that match, best first
+    fn evaluate(&self, py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<Vec<Vec<(u32, String)>>> {
         let rows = rows_from(rows)?;
         Ok(py.detach(|| rows.par_iter().with_min_len(16).map(|r| {
             let ev = Event::new(r);
-            self.0.engine.hits(&ev, profiles(&ev))
+            let p = profiles(&ev);
+            let to = lowered(&ev, p);
+            self.0.engine.hits(&ev, p).into_iter().map(|i| (i, level_on(&self.0.engine.rules[i as usize], to).0.to_owned())).collect()
         }).collect()))
     }
     /// [(seconds, row), ...] -> [{"rule": number, "group", "count", "first", "last", "members"}, ...]
@@ -150,20 +183,53 @@ impl SigmaRules {
             seen(&self.0, &ev, profiles(&ev))
         }).collect();
         let rows: Vec<(Option<f64>, &[Seen])> = rows.iter().zip(&l).map(|((t, _), l)| (*t, l.as_slice())).collect();
-        correlate(&self.0, &rows).into_iter().map(|h| {
-            let d = PyDict::new(py);
-            d.set_item("rule", self.0.correlations.iter().position(|c| std::ptr::eq(c, h.rule)))?;
-            let g = PyDict::new(py);
-            for (k, v) in &h.group {
-                g.set_item(k, &**v)?;
+        correlate(&self.0, &rows).into_iter().map(|h| hit_to(py, h)).collect()
+    }
+    /// The rules of one product over a scan's events, [(seconds, event), ...]: for each event that a rule matches
+    /// (its number, [(rule number, level), ...]), and the counts whose base rules are all of the product.
+    #[allow(clippy::type_complexity)]
+    fn scan<'p>(&self, py: Python<'p>, events: &Bound<'p, PyAny>, product: &str, skip: std::collections::HashSet<String>)
+        -> PyResult<(Vec<(usize, Vec<(u32, String)>)>, Vec<Bound<'p, PyDict>>)> {
+        const STEP: usize = 5000;
+        let r = &self.0;
+        let of = |x: &Rule| x.product.as_deref() == Some(product);
+        let counts: Vec<bool> = (0..r.correlations.len() as u32).map(|i| r.owners.iter().zip(&r.bases.rules).all(|(o, b)| *o != i || of(b))).collect();
+        let (mut hits, mut all): (Vec<(usize, Vec<(u32, String)>)>, Vec<(Option<f64>, Vec<Seen>)>) = Default::default();
+        let mut events = events.try_iter()?;
+        loop {
+            let part = events.by_ref().take(STEP).map(|e| {
+                let (t, row): (Option<f64>, Bound<PyDict>) = e?.extract()?;
+                Ok((t, row_from(&row)?))
+            }).collect::<PyResult<Vec<(Option<f64>, Row)>>>()?;
+            if part.is_empty() {
+                break;
             }
-            d.set_item("group", g)?;
-            d.set_item("count", h.count)?;
-            d.set_item("first", h.first)?;
-            d.set_item("last", h.last)?;
-            d.set_item("members", h.members)?;
-            Ok(d)
-        }).collect()
+            let from = all.len();
+            let done: Vec<_> = py.detach(|| part.par_iter().with_min_len(16).map(|(t, row)| {
+                let Ok(row) = crate::columns::sigma_event(row) else { return (Vec::new(), (None, Vec::new())) };
+                let ev = Event::new(&row);
+                let p = profiles(&ev);
+                let to = lowered(&ev, p);
+                let l = r.engine.hits(&ev, p).into_iter().map(|i| (i, &r.engine.rules[i as usize])).filter(|(_, x)| of(x) && !skip.contains(&x.id))
+                    .map(|(i, x)| (i, level_on(x, to).0.to_owned())).collect();
+                (l, (*t, seen(r, &ev, p).into_iter().filter(|s| counts[s.rule as usize]).collect()))
+            }).collect());
+            for (i, (l, s)) in done.into_iter().enumerate() {
+                if !l.is_empty() {
+                    hits.push((from + i, l));
+                }
+                all.push(s);
+            }
+        }
+        let rows: Vec<(Option<f64>, &[Seen])> = all.iter().map(|(t, l)| (*t, l.as_slice())).collect();
+        Ok((hits, correlate(r, &rows).into_iter().map(|h| hit_to(py, h)).collect::<PyResult<_>>()?))
+    }
+    fn counts(&self) -> PyCounts {
+        PyCounts(Counts::new(self.0.clone()))
+    }
+    /// source_of of a piece's rows
+    fn source_of(&self, rows: &crate::piece::Rows) -> String {
+        crate::source::source_of(&rows.0, &self.0)
     }
     /// items (raw = what `sigma_event` gives) -> (items, summary, correlation rows, [(log text, level), ...])
     #[allow(clippy::type_complexity)]
@@ -193,6 +259,12 @@ impl SigmaRules {
 #[pyfunction]
 fn _sigma_load(py: Python<'_>, dirs: Vec<PathBuf>, demote: PathBuf, bundled: PathBuf, min_level: &str) -> SigmaRules {
     SigmaRules(Arc::new(py.detach(|| Rules::load(&dirs, &demote, &bundled, min_level))))
+}
+
+/// The same, kept until a folder changes
+#[pyfunction]
+fn _sigma_rules(py: Python<'_>, dirs: Vec<PathBuf>, demote: PathBuf, bundled: PathBuf, min_level: &str) -> SigmaRules {
+    SigmaRules(py.detach(|| crate::piece::sigma(&dirs, &demote, &bundled, min_level)))
 }
 
 fn why(b: Bad) -> (String, String) {
@@ -254,16 +326,12 @@ fn _sigma_event<'p>(py: Python<'p>, row: &Bound<'p, PyDict>, names: Vec<String>)
     Ok((got, profiles(&ev).triples(), view, edr::not_a_process(&ev)))
 }
 
-#[pyfunction]
-fn _sigma_pattern(p: &str) -> bool {
-    super::pattern::python_takes(p)
-}
-
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<SigmaRules>()?;
+    m.add_class::<PyCounts>()?;
+    m.add_function(wrap_pyfunction!(_sigma_rules, m)?)?;
     m.add_function(wrap_pyfunction!(_sigma_load, m)?)?;
     m.add_function(wrap_pyfunction!(_sigma_compile, m)?)?;
-    m.add_function(wrap_pyfunction!(_sigma_pattern, m)?)?;
     m.add_function(wrap_pyfunction!(_sigma_yaml, m)?)?;
     m.add_function(wrap_pyfunction!(_sigma_event, m)?)
 }

@@ -173,6 +173,11 @@ pub fn is_header(vals: &[Str]) -> bool {
     v.iter().collect::<FxHashSet<_>>().len() == v.len() && !v.iter().any(|v| shape(v).is_some())
 }
 
+/// `is_header` of a line of a CSV
+pub fn header_line(line: &str, delim: u8) -> bool {
+    Csv::excel(delim).record(&[line], true, &mut Fields::default()).is_ok_and(|v| is_header(&v))
+}
+
 // -- csv --------------------------------------------------------------------------------------
 
 /// csv.field_size_limit(), counted in characters

@@ -18,8 +18,9 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, rules_identity, schema  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import I as rules_identity  # noqa: E402
+from services.fusion import correlate, schema  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 WIN = "Windows.EventLogs.CondensedAccountUsage"
 SSH = "Linux.Syslog.SSHLogin"

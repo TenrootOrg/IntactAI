@@ -1137,7 +1137,7 @@ def _adopt_worker(run_id, kind, ident):
     """
     from services.agentic.collectors import (
         get_existing_collection_results, persist_pipeline_artifacts)
-    from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS
+    from services.fusion.mappers import SUPPORTED_ARTIFACTS
     from services.workflow_service import mutate_run_details
 
     empty_reads = []

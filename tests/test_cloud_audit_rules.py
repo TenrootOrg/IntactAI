@@ -20,7 +20,8 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 import _optional_deps  # noqa: F401,E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 
-from services.fusion import behaviour, external_logs as X, sigma_eval as S  # noqa: E402
+from _engine import X, S, lib  # noqa: E402
+from _engine import B as behaviour  # noqa: E402
 
 T = "2026-12-20T10:%02d:%02dZ"
 GA, HELPDESK = "62e90394-69f5-4237-9190-012177145e10", "729827e3-9c14-49f7-bb1b-9608f156bbb8"
@@ -82,15 +83,12 @@ def app_sign_in(resource="Microsoft Graph", code=0, ip="203.0.113.9", t=T % (0, 
 class Case(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        S.load(dirs=(S.AZURE_BUNDLED,))
-        cls.loaded = dict(S._CACHE)
-        cls._load, S.load = S.load, lambda *a, **k: cls.loaded
-        cls._dirs, S.RULE_DIRS = S.RULE_DIRS, (S.AZURE_BUNDLED,)   # for the Rust reader
+        cls._dirs, S.RULE_DIRS = S.RULE_DIRS, (S.AZURE_BUNDLED,)
+        cls.loaded = S.load()
 
     @classmethod
     def tearDownClass(cls):
-        S.load, S.RULE_DIRS = cls._load, cls._dirs
-        S._CACHE["key"] = None
+        S.RULE_DIRS = cls._dirs
 
     def found(self, *rows):
         """{rule: level} of the shipped Azure rules on these rows, read like a file."""
@@ -405,18 +403,22 @@ class OverTime(Case):
 class Reading(unittest.TestCase):
     def test_a_log_level_is_no_severity(self):
         for col in ("log.level", "Level", "EventLevel"):
-            self.assertIsNone(X._severity("4", X._sev_scale(col, ["4", "4"])), col)
-        self.assertEqual(X._severity("4", X._sev_scale("alert.severity_id", ["1", "5"])), "high")
+            self.assertEqual(lib._severities(col, ["4", "4"])[1], [None, None], col)
+        self.assertEqual(lib._severities("alert.severity_id", ["1", "5", "4"])[1][-1], "high")
 
     def test_sign_in_steps_are_not_failures(self):
-        self.assertEqual([behaviour._entra_outcome({"status.errorCode": c}) for c in (0, 50126, 50140, 50074)], ["ok", "fail", "step", "fail"])
-        row = lambda c: {"n": {"ts": T % (0, 0), "user": "bob", "src_ip": "203.0.113.9"}, "raw": {"status.errorCode": c, "appDisplayName": "sign-in"}}  # noqa: E731
-        self.assertIsNone(behaviour.auth_event(row(50140)))
-        self.assertEqual(behaviour.auth_event(row(50126))[3], "fail")
+        row = lambda c, i: {"n": {"ts": T % (0, i), "user": "bob", "src_ip": "203.0.113.9"}, "raw": {"status.errorCode": c, "appDisplayName": "sign-in"}}  # noqa: E731
+        found = lambda *codes: [r["n"]["rule"] for r in behaviour.run([row(c, i) for i, c in enumerate(codes)])]  # noqa: E731
+        guessed, worked = ["Brute force"], ["Brute force then success"]
+        for code, many, after in ((0, [], worked), (50126, guessed, guessed), (50140, [], guessed), (50074, guessed, guessed)):
+            with self.subTest(code):
+                self.assertEqual(found(*[code] * 12), many, "a failure when twelve of them are guessing")
+                self.assertEqual(found(*[50126] * 12, code), after, "a success when it ends the guessing")
 
     def test_microsoft_365_failed_sign_in_counts(self):
         raw = {"Operation": "UserLoginFailed", "Workload": "AzureActiveDirectory", "ErrorNumber": "50126"}
-        self.assertEqual(behaviour.auth_event({"n": {"ts": T % (0, 0), "user": "bob", "src_ip": "203.0.113.9"}, "raw": raw})[3], "fail")
+        rows = [{"n": {"ts": T % (0, i), "user": "bob", "src_ip": "203.0.113.9"}, "raw": raw} for i in range(12)]
+        self.assertEqual([r["n"]["rule"] for r in behaviour.run(rows)], ["Brute force"])
 
     def test_sentinel_event_table_gives_the_events_own_fields(self):
         xml = '<DataItem><EventData><Data Name="Image">C:\\a.exe</Data><Data Name="CommandLine">a &lt;b&gt;</Data></EventData></DataItem>'
@@ -447,17 +449,15 @@ class Reading(unittest.TestCase):
                 ("RunCommand VirtualMachines", "DC1", {"operationName": "Microsoft.Compute/virtualMachines/runCommand/action", "EventId": "400", "ProviderName": "Frontdoor",
                                                        "status": "Started", "claims": {"appid": "c44b4083-3bb0-49c1-b47d-974e53cbdf3c", upn: "ann@corp.example"}},
                  "RunCommand VirtualMachines DC1")):
-            out = [{"n": {"ts": T % (0, 0)}, "raw": {**base, "ActionType": act, "ObjectName": on, "RawEventData": json.dumps(raw)}}]
-            X.sigma_pass(out)
+            out, _ = X.judged([{**base, "ActionType": act, "ObjectName": on, "RawEventData": json.dumps(raw)}])
             self.assertEqual((out[0]["n"].get("user"), out[0]["n"].get("message")), ("ann@corp.example", said))
             self.assertIn("sigma: Microsoft Cloud Used Through the Tor Network", out[0]["n"]["detected_by"], act)
 
     def test_other_rows_get_no_cloud_facts(self):
-        from services.fusion.cloud_audit import facts
         for row in ({"eventName": "x", "eventSource": "iam.amazonaws.com"}, {"OperationName": "ApplicationGatewayFirewall", "ClientIp": "1.2.3.4"},
                     {"operation": "read", "path": "/etc/passwd"}, {"userPrincipalName": "a@b", "resourceDisplayName": "Graph", "status.errorCode": 0},
                     {"EventID": 4688, "CommandLine": "x"}):
-            self.assertEqual(facts(row), {}, row)
+            self.assertEqual(lib._facts(row), {}, row)
 
 
 if __name__ == "__main__":

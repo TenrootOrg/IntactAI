@@ -12,10 +12,17 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, render  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import render  # noqa: E402
 from services.fusion.schema import Finding, FusionGraph  # noqa: E402
 
 TS = "2026-09-01T07:20:51Z"
+
+
+def part(pid, title, entity_ids, severity) -> dict:
+    """One detection of a row that bundles several."""
+    return {"id": pid, "ids": [pid], "title": title, "ts": TS, "last": None, "hits": 1, "wm": "1|" + TS,
+            "entity_ids": entity_ids, "severity": severity}
 
 
 def _graph(parts=False):
@@ -23,8 +30,8 @@ def _graph(parts=False):
     g.findings.append(Finding(
         id="f1", title="SIGMA: Curl Download on H", severity="high", confidence="medium", summary="s",
         ts=TS, occ_count=1, occ_latest=TS,
-        parts=[correlate._part("p1", "A", TS, None, 1, "1|" + TS, [], "high"),
-               correlate._part("p2", "B", TS, None, 1, "1|" + TS, [], "medium")] if parts else []))
+        parts=[part("p1", "A", [], "high"),
+               part("p2", "B", [], "medium")] if parts else []))
     return g
 
 

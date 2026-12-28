@@ -15,7 +15,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate  # noqa: E402
+from _engine import C as correlate  # noqa: E402
 from services.fusion.schema import Entity, Finding, FusionGraph  # noqa: E402
 
 ARCHIVE = "\\\\.\\C:\\Users\\Public\\exfil_stage.zip"

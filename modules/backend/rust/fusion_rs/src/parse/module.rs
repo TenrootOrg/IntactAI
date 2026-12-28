@@ -22,18 +22,6 @@ fn _read<'p>(py: Python<'p>, text: &str) -> PyResult<(String, Bound<'p, PyList>,
     Ok((fmt, rows, left))
 }
 
-/// The seconds that `read` takes, without the way back to Python
-#[pyfunction]
-fn _read_seconds(py: Python<'_>, text: &str) -> f64 {
-    py.detach(|| {
-        let t = std::time::Instant::now();
-        let got = read(text, &mut Names::default());
-        let s = t.elapsed().as_secs_f64();
-        drop(got);
-        s
-    })
-}
-
 /// rules()["layouts"], each with its compiled `rx`. ValueError: one that this library cannot read.
 #[pyfunction]
 fn _set_layouts(layouts: &Bound<'_, PyList>) -> PyResult<()> {
@@ -87,27 +75,9 @@ fn _thor_rows<'p>(py: Python<'p>, text: &str) -> PyResult<Option<(Bound<'p, PyLi
 }
 
 #[pyfunction]
-fn _indicators<'p>(py: Python<'p>, text: &str) -> PyResult<Bound<'p, PyDict>> {
-    let out = PyDict::new(py);
-    for (k, v) in indicators(text).lists() {
-        out.set_item(k, v.iter().map(|x| &**x).collect::<Vec<&str>>())?;
-    }
-    Ok(out)
-}
-
-#[pyfunction]
 fn _indicator_rows<'p>(py: Python<'p>, lines: Vec<String>) -> PyResult<Bound<'p, PyList>> {
     let got = py.detach(|| indicator_rows(&lines));
     items_to(py, &got)
-}
-
-/// (rows, what the log says), None without lines
-#[pyfunction]
-fn _free_text<'p>(py: Python<'p>, lines: Vec<String>, what: &str) -> PyResult<Option<(Bound<'p, PyList>, String)>> {
-    match py.detach(|| free_text(&lines, what)) {
-        Some((rows, said)) => Ok(Some((items_to(py, &rows)?, said))),
-        None => Ok(None),
-    }
 }
 
 #[pyfunction]
@@ -117,25 +87,10 @@ fn _event_table<'p>(py: Python<'p>, rows: &Bound<'p, PyAny>) -> PyResult<Bound<'
     rows_to(py, &rows)
 }
 
-/// csv.Sniffer().sniff: (delimiter, quote, doubled, skip the space)
-#[pyfunction]
-fn _sniff(sample: &str) -> Option<(char, char, bool, bool)> {
-    table::sniff(sample).map(|d| (d.delim as char, d.quote as char, d.doubled, d.skip_space))
-}
-#[pyfunction]
-fn _unescape(s: &str) -> String {
-    text::unescape(s).into_owned()
-}
 /// `_cands(name)`: None for an unknown name, else whether it can be the time
 #[pyfunction]
 fn _known(name: &str) -> Option<bool> {
     table::known(name)
-}
-
-#[pyfunction]
-fn _name_value_pairs<'p>(py: Python<'p>, items: &Bound<'p, PyList>) -> PyResult<Option<Bound<'p, PyDict>>> {
-    let Val::List(l) = from_py(items)? else { return Ok(None) };
-    name_value_pairs(&l).map(|r| row_to(py, &r)).transpose()
 }
 
 #[pyclass]
@@ -171,16 +126,10 @@ fn _window(window: Option<&Bound<'_, PyDict>>) -> PyResult<Option<_Window>> {
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_read, m)?)?;
-    m.add_function(wrap_pyfunction!(_read_seconds, m)?)?;
     m.add_function(wrap_pyfunction!(_set_layouts, m)?)?;
     m.add_function(wrap_pyfunction!(_thor_rows, m)?)?;
-    m.add_function(wrap_pyfunction!(_indicators, m)?)?;
     m.add_function(wrap_pyfunction!(_indicator_rows, m)?)?;
-    m.add_function(wrap_pyfunction!(_free_text, m)?)?;
     m.add_function(wrap_pyfunction!(_event_table, m)?)?;
-    m.add_function(wrap_pyfunction!(_sniff, m)?)?;
-    m.add_function(wrap_pyfunction!(_unescape, m)?)?;
     m.add_function(wrap_pyfunction!(_known, m)?)?;
-    m.add_function(wrap_pyfunction!(_name_value_pairs, m)?)?;
     m.add_function(wrap_pyfunction!(_window, m)?)
 }

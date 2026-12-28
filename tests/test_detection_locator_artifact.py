@@ -21,7 +21,7 @@ from services.fusion import render, schema, correlate  # noqa: E402
 CID = "C.1234567890abcdef"
 CID2 = "C.fedcba0987654321"
 HOSTNAMES = {CID: "HOSTA"}
-# The real Hayabusa shape: " \u00a6 "-delimited key: value (see mappers/details.py)
+# The real Hayabusa shape: " \u00a6 "-delimited key: value (see rust/fusion_rs/src/details.rs)
 DETAILS = (u"Cmdline: rundll32.exe x \u00a6 Proc: C:\\Windows\\System32\\rundll32.exe \u00a6 "
            u"User: ADATUMLAB\\srv \u00a6 PID: 4242 \u00a6 TgtIP: 10.1.2.3 \u00a6 "
            u"Hashes: MD5=" + "cd" * 16 + ",SHA256=" + "ab" * 32)

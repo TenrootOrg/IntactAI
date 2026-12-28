@@ -17,8 +17,7 @@ for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import render  # noqa: E402
-from services.fusion.mappers import agentic  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 
 def row(ts, cmd, title="Tool Use", level="high"):
@@ -86,7 +85,7 @@ class FoldKeepsDistinctActivity(unittest.TestCase):
         for i in range(12):
             rows += burst(i * 4, f"tool.exe step{i:02d}", n=2)
         v = entity(rows).attrs["variants"]
-        self.assertEqual(agentic.VARIANT_CAP, len(v))
+        self.assertEqual(8, len(v))
         self.assertIn("step00", v[0]["text"])
         self.assertIn("step11", v[-1]["text"])
 

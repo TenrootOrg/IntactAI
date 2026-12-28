@@ -14,11 +14,9 @@ field, then reproduced on a real case here for every user in it.
 
 keys.py is a deliberate leaf module — "no intra-fusion imports, avoids a
 cycle" — so it loads standalone and the real function is exercised here rather
-than a copy of its logic. The mapper itself cannot be imported without pulling
-in the whole backend, so its wiring is checked statically instead.
+than a copy of its logic. The mapper is tested on rows.
 """
 
-import ast
 import os
 import sys
 import unittest
@@ -26,6 +24,11 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FUSION = os.path.join(ROOT, "modules/backend/services/fusion")
 sys.path.insert(0, FUSION)
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(ROOT, "modules/backend")]
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion.mappers import map_agentic  # noqa: E402
+from test_fusion_rules_identity import WIN, win  # noqa: E402
 
 import keys  # noqa: E402  — leaf module, no package init runs
 
@@ -114,34 +117,27 @@ class TestTheDuplicateActuallyCollapses(unittest.TestCase):
 
 
 class TestTheMapperUsesIt(unittest.TestCase):
-    """agentic.py drags in the whole backend on import, so check the wiring by
-    reading it — the risk is the call being dropped, not it misbehaving."""
+    """The logon log's rows, in the shapes that the artifacts give."""
 
-    def setUp(self):
-        with open(os.path.join(FUSION, "mappers/agentic.py"), encoding="utf-8") as fh:
-            self.src = fh.read()
-        # _account_eid wraps it (and notes the old id, keys.note_legacy); the key is made here
-        self.fn = self._func("_account_key")
-
-    def _func(self, name):
-        tree = ast.parse(self.src)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == name:
-                return ast.get_source_segment(self.src, node) or ""
-        self.fail(f"{name} is gone from agentic.py")
+    def _accounts(self, *rows):
+        ents, _ = map_agentic({WIN: list(rows)}, run_id="r1")
+        return sorted({e.id for e in ents if e.type == "account"})
 
     def test_it_splits_before_choosing_a_key(self):
-        self.assertIn("keys.split_domain_user", self.fn,
-                      "_account_eid no longer splits a qualified user, so the "
-                      "duplicate-entity bug is back")
+        for domain in ("", None):
+            self.assertEqual(["account:domain:adatumlab\\noda"], self._accounts(
+                win("noda", "WS1", 4624, 3, domain="adatumlab"),
+                win("adatumlab\\noda", "WS1", 4624, 3, domain=domain, at=5)))
 
     def test_the_split_happens_only_when_no_domain_was_given(self):
-        self.assertIn("if not d:", self.fn,
-                      "the split must not override a domain the caller supplied")
+        (key,) = self._accounts(win("other\\noda", "WS1", 4624, 3, domain="adatumlab"))
+        self.assertTrue(key.startswith("account:domain:adatumlab\\"), key)
 
     def test_the_global_branch_still_exists(self):
-        self.assertIn("account:domain:", self.fn,
-                      "domain accounts must still key to one cross-host node")
+        self.assertEqual(["account:domain:adatumlab\\noda"], self._accounts(
+            *(win("adatumlab\\noda", host, 4624, 3, domain="") for host in ("WS1", "WS2"))))
+        # without a domain: one account per machine
+        self.assertEqual(2, len(self._accounts(*(win("vagrant", host, 4624, 3, domain="") for host in ("WS1", "WS2")))))
 
 
 if __name__ == "__main__":

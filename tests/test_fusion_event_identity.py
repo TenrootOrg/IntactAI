@@ -21,10 +21,18 @@ nothing can be smuggled into a timestamp slot.
 """
 
 import os
+import sys
 import types
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion.mappers import map_agentic  # noqa: E402
+
 KEYS = os.path.join(ROOT, "modules/backend/services/fusion/keys.py")
 
 
@@ -40,6 +48,12 @@ def _load_keys():
 
 
 keys = _load_keys()
+
+
+
+def mapped(artifact, rows):
+    return [e for e in map_agentic({artifact: rows}, run_id="r1")[0] if e.type == "event"]
+
 
 ASSET = "asset:endpoint:C.c646d74ad4a35aad"
 
@@ -103,11 +117,12 @@ class TestEventKeySeparatesWhatIsActuallyDifferent(unittest.TestCase):
 class TestNoCallSiteStillMisusesTheTimestampSlot(unittest.TestCase):
     """The fix is only complete if none of the twenty sites came back."""
 
-    def test_the_agentic_mapper_passes_no_asset_into_a_timestamp(self):
-        src = open(os.path.join(ROOT, "modules/backend/services/fusion/mappers/agentic.py"),
-                   encoding="utf-8").read()
-        self.assertNotIn('event_id(asset, f"{asset}', src,
-                         "a call site is smuggling the asset into the ts slot again")
+    def test_two_files_are_two_events_and_a_second_read_is_the_same_one(self):
+        row = {"OSPath": "C:\\a\\AdFind.exe", "Detection": "x", "EventTime": "2026-01-01T00:00:00Z", "_client_id": "C.1", "_hostname": "H"}
+        bin_ = {**row, "OSPath": "C:\\$Recycle.Bin\\AdFind.exe"}
+        for art, other in (("MFT", bin_), ("BinaryRename", bin_), ("Amcache", bin_), ("Evtx", {**row, "Detection": "y"})):
+            ids = [e.id for e in mapped(f"DetectRaptor.Windows.Detection.{art}", [row, other, row])]
+            self.assertEqual((2, ids[0]), (len(set(ids)), ids[-1]), art)
 
 
 class TestSigmaFoldsInsteadOfCopying(unittest.TestCase):
@@ -133,38 +148,15 @@ class TestSigmaFoldsInsteadOfCopying(unittest.TestCase):
     534 sigma nodes, peak RSS 1.70 GB.
     """
 
-    @staticmethod
-    def _sigma_branch_code():
-        """The sigma branch with comments stripped — the comment BLOCK there
-        explains the bug and names RecordID, so a raw substring check matches
-        the explanation rather than the code."""
-        src = open(os.path.join(ROOT,
-                   "modules/backend/services/fusion/mappers/agentic.py"),
-                   encoding="utf-8").read()
-        i = src.index('elif "hayabusa" in an or "sigma" in an:')
-        branch = src[i:i + 3000]
-        return "\n".join(l for l in branch.splitlines()
-                          if not l.lstrip().startswith("#"))
-
-    def test_the_id_no_longer_carries_a_per_record_discriminator(self):
-        """RecordID in the id is what made it one-node-per-row."""
-        self.assertNotIn("RecordID", self._sigma_branch_code(),
-                         "RecordID back in the sigma id means one node per row again")
-
-    def test_the_branch_folds_rather_than_appending_per_row(self):
-        branch = self._sigma_branch_code()
-        self.assertIn("sigma_agg", branch, "the sigma branch must fold, not append")
-        self.assertNotIn("ents.append(ev)", branch,
-                         "a per-row append in this branch is the bug returning")
-
-    def test_every_folded_row_is_still_counted(self):
-        """Folding must not lose evidence — the count is how 183,436 rows stay
-        accounted for behind 534 nodes."""
-        src = open(os.path.join(ROOT,
-                   "modules/backend/services/fusion/mappers/agentic.py"),
-                   encoding="utf-8").read()
-        self.assertIn("occurrences=n", src,
-                      "folded sigma entities must carry their occurrence count")
+    def test_the_rows_of_one_rule_are_one_event_that_counts_them(self):
+        """RecordID in the id is what made it one node per row; the count is how 183,436 rows
+        stay accounted for behind 534 nodes."""
+        rows = [{"Timestamp": f"2026-01-01T10:00:{s:02d}Z", "Computer": "WS1", "Channel": "Security", "EID": 4688, "Level": level,
+                 "Title": title, "RecordID": s, "Details": "Cmdline: a.exe", "_hostname": "WS1", "_client_id": "C.1"}
+                for title, level in (("Rule A", "high"), ("Rule B", "info")) for s in range(40)]
+        evs = mapped("Windows.Hayabusa.Rules", rows)
+        self.assertEqual([("Rule A", 40), ("Rule B", 40)], sorted((e.attrs["title"], e.attrs["occurrences"]) for e in evs))
+        self.assertEqual({("2026-01-01T10:00:00Z", "2026-01-01T10:00:39Z")}, {(e.first_seen, e.last_seen) for e in evs})
 
 
 if __name__ == "__main__":

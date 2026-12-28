@@ -3,10 +3,8 @@
 Each class is one finding of the review: an attack shape that the rules lost or
 mis-rated, and the benign look-alike that must stay lower. All values are synthetic.
 """
-import datetime as dt
 import os
 import sys
-import time
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -15,10 +13,11 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, keys, rules_identity, schema, story  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate, I as rules_identity, lib  # noqa: E402
+from services.fusion import keys, schema, story  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
-from test_fusion_rules_identity import WIN, T0, _t, win, ssh, graph, found  # noqa: E402
+from test_fusion_rules_identity import WIN, _t, win, ssh, graph, found  # noqa: E402
 
 
 def _graph_of(*collections, derive=True):
@@ -94,17 +93,11 @@ class SprayWindowSpeed(unittest.TestCase):
     """Codex #18: the spray window rebuilt a user set per point (quadratic)."""
 
     def test_a_large_spray_is_linear(self):
-        logs = [rules_identity._L(schema.Entity(id=f"account:domain:corp\\u{i}", type="account",
-                                                label=f"corp\\u{i}"),
-                                  "asset:endpoint:C.DC1", "dc1", f"u{i}", "fail", 3, "10.0.0.66", False,
-                                  "KALI", "10.0.0.66", "ntlm", "", 1,
-                                  T0.replace(tzinfo=dt.timezone.utc) + dt.timedelta(seconds=i / 10),
-                                  T0.replace(tzinfo=dt.timezone.utc) + dt.timedelta(seconds=i / 10), False)
-                for i in range(12000)]
-        g = schema.FusionGraph(case_id="c")
-        t = time.monotonic()
-        rules_identity._spray(g, logs)
-        self.assertLess(time.monotonic() - t, 1.0)          # measured: 0.03 s; the set rebuild took ~5 s
+        g = _graph_of({WIN: [win(f"u{i}", "DC1", 4625, 3, ip="10.0.0.66", ws="KALI", at=i / 600)
+                             for i in range(12000)]}, derive=False)
+        why, _, _, seconds = lib._rules_identity_derive(g)  # the time of the rules, not of the graph's copy to them
+        self.assertIsNone(why)
+        self.assertLess(seconds, 1.0)                       # the set rebuild took ~5 s
         self.assertEqual(len(g.findings), 1)
         self.assertIn("12000 accounts", g.findings[0].title)
 
@@ -228,13 +221,14 @@ class OneLogonHistory(unittest.TestCase):
 
     def _index(self, rows):
         g = _graph_of({WIN: rows}, derive=False)
-        ix = correlate._logon_index(g)
-        return {(k, t.strftime("%H:%M")) for k, t in ix["logons"][("account:domain:corp\\eve",
-                                                                     "asset:endpoint:C.SRV1")]}
+        why, groups, _ = rules_identity._corr_pass("logon_groups", g, ())
+        self.assertIsNone(why)
+        return {(str(rec["logon_type"]), rec["first"][11:16]) for src, dst, rec, _ in groups
+                if (src, dst) == ("account:domain:corp\\eve", "asset:endpoint:C.SRV1")}
 
     def test_both_logons_with_their_own_times(self):
-        self.assertEqual(self._index(self.ROWS), {("rdp", "10:00"), ("net", "11:00")})
-        self.assertEqual(self._index(self.ROWS[::-1]), {("rdp", "10:00"), ("net", "11:00")})
+        self.assertEqual(self._index(self.ROWS), {("10", "10:00"), ("3", "11:00")})
+        self.assertEqual(self._index(self.ROWS[::-1]), {("10", "10:00"), ("3", "11:00")})
 
     def test_story_sees_both_logons(self):
         for rows in (self.ROWS, self.ROWS[::-1]):
@@ -278,8 +272,7 @@ class MachineAccountTickets(unittest.TestCase):
     the floor deleted it."""
 
     def findings(self, row):
-        g = _graph_of({"Windows.Kerberos.GoldenTicketTriage": [row]}, derive=False)
-        correlate._derive_findings(g)
+        g = correlate.assemble("c", [map_agentic({"Windows.Kerberos.GoldenTicketTriage": [row]}, run_id="r0")], ["r0"])
         return [f for f in g.findings if "Kerberos" in f.title]
 
     def test_a_forged_lifetime_for_a_machine_account_stays_high(self):
@@ -303,7 +296,7 @@ class FirstUseAndLogCoverage(unittest.TestCase):
                 win("eve", "WS8", 4624, 2, pkg="Negotiate", at=0)]
         g = _graph_of({WIN: rows}, derive=False)
         g.entities["asset:endpoint:C.DC1"].attrs["role"] = "domain controller"
-        correlate._account_spread_findings(g)
+        correlate._cross_host_findings(g)
         f, = [f for f in g.findings if f.title.startswith("Account 'corp\\eve'")]
         return f
 

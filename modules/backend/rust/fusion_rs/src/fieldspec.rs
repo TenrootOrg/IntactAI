@@ -63,22 +63,9 @@ mod binding {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         to_py(py, get(&row_from(row)?, &names).unwrap_or(&Val::Null))
     }
-    #[pyfunction]
-    fn _first_ts(row: &Bound<'_, PyDict>) -> PyResult<Option<String>> {
-        Ok(first_ts(&row_from(row)?).map(Cow::into_owned))
-    }
-    #[pyfunction]
-    fn _field_names() -> Vec<(&'static str, Vec<&'static str>)> {
-        [("PID", PID), ("PPID", PPID), ("PROC_NAME", PROC_NAME), ("CMDLINE", CMDLINE), ("CREATETIME", CREATETIME), ("HOSTNAME", HOSTNAME),
-         ("CLIENT_ID", CLIENT_ID), ("USER", USER), ("DOMAIN", DOMAIN), ("PATH", PATH), ("SHA256", SHA256), ("LOCAL_ADDR", LOCAL_ADDR),
-         ("REMOTE_ADDR", REMOTE_ADDR), ("STATE", STATE), ("IP_ADDR", IP_ADDR), ("WORKSTATION", WORKSTATION), ("AUTH_PKG", AUTH_PKG),
-         ("LOGON_PROC", LOGON_PROC), ("EVENT_ID", EVENT_ID), ("TIMES", TIMES)].map(|(n, l)| (n, l.to_vec())).to_vec()
-    }
 
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-        m.add_function(wrap_pyfunction!(_field, m)?)?;
-        m.add_function(wrap_pyfunction!(_first_ts, m)?)?;
-        m.add_function(wrap_pyfunction!(_field_names, m)?)
+        m.add_function(wrap_pyfunction!(_field, m)?)
     }
 }
 #[cfg(feature = "module")]

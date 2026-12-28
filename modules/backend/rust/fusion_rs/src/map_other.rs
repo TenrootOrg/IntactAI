@@ -4,6 +4,7 @@ pub mod cloud;
 pub mod external;
 pub mod identities;
 pub mod memory;
+pub mod timesketch;
 
 use crate::keys::Legacy;
 use crate::schema::{same, type_name, Entity, Raises, Relationship, Skips};

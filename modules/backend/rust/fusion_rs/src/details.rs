@@ -147,19 +147,10 @@ mod binding {
     fn _cut_by_delimiter(s: &str) -> bool {
         cut_by_delimiter(s)
     }
-    /// [pid, parentpid, proc, cmdline, domain, user, tgtip, srcip], hashes
-    #[pyfunction]
-    fn _details_parts(s: &str) -> (Vec<Option<String>>, Vec<(String, String)>) {
-        let d = Details::parse(s);
-        let t = |v: Option<&str>| v.map(str::to_owned);
-        let (dom, usr) = d.user();
-        (vec![d.pid(), d.parentpid(), t(d.proc()), t(d.cmdline()), t(dom), t(usr), t(d.tgtip()), t(d.srcip())], d.hashes())
-    }
 
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(_parse_details, m)?)?;
-        m.add_function(wrap_pyfunction!(_cut_by_delimiter, m)?)?;
-        m.add_function(wrap_pyfunction!(_details_parts, m)?)
+        m.add_function(wrap_pyfunction!(_cut_by_delimiter, m)?)
     }
 }
 #[cfg(feature = "module")]

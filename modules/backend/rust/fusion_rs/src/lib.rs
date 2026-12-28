@@ -1,5 +1,8 @@
-//! Case Analysis in Rust, behind the Python functions of services/fusion: the same names, the
-//! same results. tests/test_fusion_rs*.py compare the two.
+//! The engine of Case Analysis: reads uploaded logs and module results, runs the rules, joins everything to one graph.
+//! services/fusion/native.py calls it; there is no second copy in Python.
+//!
+//! Most of it was Python until 2026-12-28. A comment here can name a .py file or a function that is gone; the longer
+//! reasons behind an older rule or threshold are there too: `git show a9a490b8:modules/backend/services/fusion/<file>`.
 pub mod anomaly;
 pub mod behaviour;
 pub mod columns;
@@ -30,6 +33,7 @@ pub mod resolve;
 pub mod schema;
 pub mod severity;
 pub mod sigma;
+pub mod source;
 pub mod ts;
 pub mod value;
 pub mod weighting;
@@ -40,6 +44,7 @@ use pyo3::prelude::*;
 #[cfg(feature = "module")]
 #[pymodule]
 fn fusion_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("Panic", m.py().get_type::<pyo3::panic::PanicException>())?;
     py::register(m)?;
     parse::register(m)?;
     columns::register(m)?;

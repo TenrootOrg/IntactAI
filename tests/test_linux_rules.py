@@ -1,4 +1,4 @@
-"""Servers, containers and applications (config/sigma-linux, services/fusion/server_log.py): each rule fires on
+"""Servers, containers and applications (config/sigma-linux, rust/fusion_rs/src/columns/server_log.rs): each rule fires on
 its act and stays quiet on the ordinary act beside it, as a line of text and inside a log service's wrapper.
 
 A cloud log service keeps a program's line in one field (textPayload, message, log). Before 2026-12-27 no
@@ -20,7 +20,7 @@ import _optional_deps  # noqa: F401,E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 
 import yaml  # noqa: E402
-from services.fusion import external_logs as X, server_log, sigma_eval as S  # noqa: E402
+from _engine import X, S, lib  # noqa: E402
 
 BAD, CDN = "203.0.113.9", "104.16.0.1"
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLW9mLWFuLWV4YW1wbGU"   # gitleaks:allow (made up)
@@ -433,16 +433,13 @@ import test_rule_examples as more  # noqa: E402
 class Rules(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.old = S.load
-        S._CACHE["key"] = None
-        cls.loaded = dict(S.load(dirs=(S.LINUX_BUNDLED,)))
-        S.load = lambda *a, **k: cls.loaded
+        cls.old, S.RULE_DIRS = S.RULE_DIRS, (S.LINUX_BUNDLED,)
+        cls.loaded = S.load()
         cls.levels = {r["title"]: r["level"] for r in (*cls.loaded["rules"], *cls.loaded["correlations"])}
 
     @classmethod
     def tearDownClass(cls):
-        S.load = cls.old
-        S._CACHE["key"] = None
+        S.RULE_DIRS = cls.old
 
     def found(self, rows):
         out = [{"n": {"ts": f"2026-12-20T10:{i // 60:02d}:{i % 60:02d}"}, "raw": X._flat(r) if isinstance(r, dict) else {"line": i + 1, "text": r}} for i, r in enumerate(rows)]
@@ -536,7 +533,7 @@ class Lines(unittest.TestCase):
         self.assertEqual([r for r in rows if (r["raw"] or {}).get("behaviour")], [], "twenty visitors with one typo each")
 
     def test_the_published_ranges(self):
-        self.assertEqual([server_log.shared_address(a) for a in (CDN, "::ffff:104.16.0.1", "2606:4700::1", "10.0.0.1", BAD, "8.8.8.8", "web1", "")], ["cdn", "cdn", "cdn", "private", None, None, None, None])
+        self.assertEqual([lib._shared_address(a) for a in (CDN, "::ffff:104.16.0.1", "2606:4700::1", "10.0.0.1", BAD, "8.8.8.8", "web1", "")], ["cdn", "cdn", "cdn", "private", None, None, None, None])
 
     def test_each_secret_once_for_a_program_and_never_repeated(self):
         lines = ['{"user": "bob", "password": "Tr0ub4dor&3"}', "password_payload={'new': 'abcdefg'}", f"Authorization: Bearer {JWT}", "db is postgres://app:s3cr3tpw@db.example.org/app",

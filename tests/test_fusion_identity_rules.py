@@ -17,8 +17,9 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, kb, schema  # noqa: E402
-from services.fusion.mappers import agentic  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import kb, schema  # noqa: E402
+from services.fusion import mappers as agentic  # noqa: E402
 
 A = "asset:endpoint:C.1"
 
@@ -40,8 +41,13 @@ def _logon(cid, host, user, eid, lt, domain="CORP", ts="2026-03-02T10:00:00Z"):
 
 
 class AccountForms(unittest.TestCase):
-    def key(self, domain, user, **kw):
-        return agentic._account_eid(A, domain, user, **kw)[0]
+    def key(self, domain, user, host="PC1", others=()):
+        """The id that a logon row on `host` gives its account; `others`: more hosts of the case."""
+        ents, _ = agentic.map_agentic({"Windows.EventLogs.CondensedAccountUsage": [
+            _logon("C.1", host, user, 4624, 2, domain=domain)]}, run_id="r1",
+            hostnames={"C.1": host, **{f"C.{i}": h for i, h in enumerate(others, 2)}})
+        (eid,) = [e.id for e in ents if e.type == "account"]
+        return eid
 
     def test_netbios_dns_and_upn_forms_are_one_account(self):
         want = "account:domain:corp\\jdoe"
@@ -53,10 +59,10 @@ class AccountForms(unittest.TestCase):
         for d in (".", "-", "NT SERVICE", "IIS APPPOOL"):
             self.assertTrue(self.key(d, "andrei").startswith(f"account:{A}:"), d)
         # a log keeps the 15-character NetBIOS name of a longer host name
-        self.assertEqual(self.key("LONGHOSTNAME-LA", "administrator", local_hosts=("LongHostName-Laptop",)),
+        self.assertEqual(self.key("LONGHOSTNAME-LA", "administrator", host="LongHostName-Laptop"),
                          f"account:{A}:administrator")
         # another case host's local account, seen on this one: local, and not this host's own
-        self.assertEqual(self.key("WS1", "admin", case_hosts=("ws1.corp.local",)), f"account:{A}:ws1\\admin")
+        self.assertEqual(self.key("WS1", "admin", others=("ws1.corp.local",)), f"account:{A}:ws1\\admin")
 
 
 class FailedLogonsAreNotUse(unittest.TestCase):
@@ -92,8 +98,7 @@ def _ticket(start_end_days, kdc="DC01.corp.local", flag_kdc=False):
 
 class KerberosTickets(unittest.TestCase):
     def findings(self, *rows):
-        g = _fuse({"Windows.Kerberos.GoldenTicketTriage": list(rows)})
-        correlate._derive_findings(g)
+        g = correlate.assemble("t", [agentic.map_agentic({"Windows.Kerberos.GoldenTicketTriage": list(rows)}, run_id="r1")], ["r1"])
         return [(f.title, f.severity) for f in g.findings if "Kerberos" in f.title]
 
     def test_a_ten_hour_ticket_across_new_year_is_not_suspicious(self):

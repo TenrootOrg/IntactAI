@@ -21,8 +21,9 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, keys, store  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic, _account_eid  # noqa: E402
+from _engine import C as correlate, lib  # noqa: E402
+from services.fusion import keys, schema, store  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 WINDOW = {"start": "2026-03-01T00:00:00Z", "end": "2026-06-01T00:00:00Z"}
 PIPES = "DetectRaptor.Windows.Detection.NamedPipes"
@@ -50,6 +51,13 @@ def _fuse(data, dispositions=None):
                               window=WINDOW, dispositions=dispositions)
 
 
+def legacy_aliases(g, *made_from):
+    """The step of `assemble` that carries old ids; `made_from`: what each finding's id was made from."""
+    why, _, _ = lib._corr_pass("_legacy_aliases", g, (), {correlate._fid(*parts): parts for parts in made_from})
+    if why:
+        raise RuntimeError(why)
+
+
 def _benign(target):
     return {"target": target, "verdict": "benign", "attribution": "it_admin", "reason": "expected"}
 
@@ -64,10 +72,13 @@ class OldIdsAreNoted(unittest.TestCase):
         self.assertIsNone(keys.legacy_of(keys.process_id(A1, 4322, "2026-05-01T10:00:00Z", "x.exe")))
 
     def test_account_name_forms(self):
-        new, _, _ = _account_eid(A1, "corp.local", "jdoe1")
+        def account(domain, user):
+            ents, _ = map_agentic({"Windows.EventLogs.CondensedAccountUsage": [_logon(user, domain, 1)]}, run_id="r1")
+            return next(e.id for e in ents if e.type == "account")
+        new = account("corp.local", "jdoe1")
         self.assertEqual("account:domain:corp\\jdoe1", new)
         self.assertIn("account:domain:corp.local\\jdoe1", keys.legacy_of(new))
-        upn, _, _ = _account_eid(A1, None, "jdoe2@corp.local")
+        upn = account(None, "jdoe2@corp.local")
         self.assertEqual("account:domain:corp\\jdoe2", upn)
         self.assertIn(f"account:{A1}:jdoe2@corp.local", keys.legacy_of(upn))
 
@@ -112,17 +123,11 @@ class FindingVerdictsFollow(unittest.TestCase):
 
     def test_finding_rebuilt_from_an_old_entity_id(self):
         g = correlate.FusionGraph(case_id="c")
-        memo = {}
-        tok = correlate._FID_PARTS.set(memo)
-        try:
-            new_acct, old_acct = "account:domain:corp\\jdoe", "account:domain:corp.local\\jdoe"
-            g.upsert(correlate._schema.Entity(id=new_acct, type="account", label="corp\\jdoe",
-                                               attrs={"legacy_ids": [old_acct]}))
-            g.add_finding(correlate.Finding(id=correlate._fid("xhost", new_acct), title="t", severity="high",
-                                            confidence="high", summary="s", entity_ids=[new_acct]))
-            correlate._legacy_aliases(g, memo)
-        finally:
-            correlate._FID_PARTS.reset(tok)
+        new_acct, old_acct = "account:domain:corp\\jdoe", "account:domain:corp.local\\jdoe"
+        g.upsert(schema.Entity(id=new_acct, type="account", label="corp\\jdoe", attrs={"legacy_ids": [old_acct]}))
+        g.add_finding(schema.Finding(id=correlate._fid("xhost", new_acct), title="t", severity="high",
+                                     confidence="high", summary="s", entity_ids=[new_acct]))
+        legacy_aliases(g, ("xhost", new_acct))
         self.assertIn(correlate._fid("xhost", old_acct), g.findings[0].aliases)
         self.assertEqual({old_acct: new_acct}, g.entity_aliases)
 
@@ -132,18 +137,17 @@ class FindingVerdictsFollow(unittest.TestCase):
         g = correlate.FusionGraph(case_id="c")
         for eid, legacy in (("account:domain:corp\\a", ["account:domain:corp.local\\a"]),
                             ("account:domain:corp.local\\a", None)):
-            g.upsert(correlate._schema.Entity(id=eid, type="account", label=eid,
-                                               attrs={"legacy_ids": legacy} if legacy else {}))
-        correlate._legacy_aliases(g, {})
-        self.assertEqual({}, g.entity_aliases)
+            g.upsert(schema.Entity(id=eid, type="account", label=eid, attrs={"legacy_ids": legacy} if legacy else {}))
+        legacy_aliases(g)
+        self.assertFalse(getattr(g, "entity_aliases", None))
         self.assertEqual({"account:domain:corp.local\\a": ["account:domain:corp.local\\a", "account:domain:corp\\a"]},
                          g.alias_conflicts)
 
     def test_an_id_only_its_own_object_claims_stays_with_it(self):
         g = correlate.FusionGraph(case_id="c")
-        g.upsert(correlate._schema.Entity(id="account:domain:corp\\b", type="account", label="b", attrs={}))
-        correlate._legacy_aliases(g, {})
-        self.assertEqual(({}, {}), (g.entity_aliases, g.alias_conflicts))
+        g.upsert(schema.Entity(id="account:domain:corp\\b", type="account", label="b", attrs={}))
+        legacy_aliases(g)
+        self.assertFalse(getattr(g, "entity_aliases", None) or getattr(g, "alias_conflicts", None))
 
 
 class AccountDecisionsFollow(unittest.TestCase):
@@ -171,7 +175,7 @@ class AccountDecisionsFollow(unittest.TestCase):
         g = _fuse({"Windows.EventLogs.CondensedAccountUsage": [_logon("admin7", ".", 1), _logon("admin7", ".", 2)]})
         old = "account:domain:.\\admin7"
         self.assertEqual(2, len(g.alias_conflicts[old]))
-        self.assertNotIn(old, g.entity_aliases)
+        self.assertNotIn(old, getattr(g, "entity_aliases", {}))
         out = store._carry_decisions(g, {"identity_verdicts": [{"accounts": [old], "verdict": "compromised"}]})
         rec = out["identity_verdicts"][0]
         self.assertEqual([old], rec["accounts"])                  # applied to neither host's account

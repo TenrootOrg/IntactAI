@@ -129,7 +129,7 @@ class NetworkLogs(unittest.TestCase):
 
     def test_the_kubernetes_rules_run_on_eks_audit_events(self):
         from services.aws.detections import detect
-        from services.fusion import sigma_eval as s
+        from _engine import S as s
         want = "Potential Remote Command Execution In Pod Container"
         if not [r for r in s.load()["rules"] if r.get("product") == "kubernetes" and r.get("title") == want]:
             # CI's SigmaHQ copy differs from the backend image's (2026-10-26: it has

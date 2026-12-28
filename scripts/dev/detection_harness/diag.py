@@ -1,8 +1,8 @@
 """Why is a rule silent on its recording: the values its fields take there."""
 import sys, os, re, json, yaml, glob, collections
-sys.path[:0] = ["/home/tenroot/wt-detect/tests", "/home/tenroot/wt-detect/modules/backend"]
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../tests"))
 import _optional_deps  # noqa
-from services.fusion import external_logs as X, sigma_eval as S
+from _engine import X, S
 for path in sys.argv[1:]:
     doc = yaml.safe_load(open(path))
     fields = set()

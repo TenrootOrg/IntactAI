@@ -16,6 +16,7 @@ pub mod saas_audit;
 pub mod server_log;
 pub mod text;
 
+pub(crate) use cloudtrail::unquote;
 pub use detect::{detect_columns, same_columns, spread, Mapping};
 pub use event::{aws_who, cloud_who, event_who, guess_type, recognized, rule_fields, sigma_event, sigma_extra, stopped_by_shutdown, Event};
 pub use normalize::{native_hits, normalize, verdict, Hit, Scale, Scales};

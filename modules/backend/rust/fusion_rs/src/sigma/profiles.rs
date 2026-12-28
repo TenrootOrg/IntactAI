@@ -42,6 +42,9 @@ impl Profiles {
     pub fn is_empty(&self) -> bool {
         self.0 == [0; 6]
     }
+    pub fn of(l: impl IntoIterator<Item = Triple>) -> Profiles {
+        l.into_iter().map(bit).collect()
+    }
     pub fn triples(&self) -> Vec<Triple> {
         let l = TRIPLES.read().unwrap_or_else(|e| e.into_inner());
         l.iter().enumerate().filter(|(i, _)| self.0[i / 64] >> (i % 64) & 1 == 1).map(|(_, t)| *t).collect()

@@ -17,7 +17,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import external_logs as X, sigma_eval as S  # noqa: E402
+from _engine import X, S  # noqa: E402
 
 MAILBOX_EXPORT = S.compile_rule({  # posh_ps_mailboxexport_share.yml (critical)
     "title": "Suspicious PowerShell Mailbox Export to Share - PS", "id": "4a241dea", "level": "critical",

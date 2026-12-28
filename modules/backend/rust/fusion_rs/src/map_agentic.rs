@@ -179,12 +179,6 @@ mod binding {
         Ok(Some((if keep { Some(give(py, got, &legacy)?) } else { None }, opened + t)))
     }
 
-    /// (what a detection row is about, its source address)
-    #[pyfunction]
-    fn _row_object(details: &str, recorded: Option<&str>, logged: &str) -> (String, String) {
-        let (a, b) = row::row_object(details, recorded.map(Val::from).as_ref(), logged);
-        (a.to_string(), b.to_string())
-    }
     #[pyfunction]
     fn _supported_artifacts() -> Vec<&'static str> {
         text::supported_names().to_vec()
@@ -193,7 +187,6 @@ mod binding {
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(_map_agentic, m)?)?;
         m.add_function(wrap_pyfunction!(_map_agentic_file, m)?)?;
-        m.add_function(wrap_pyfunction!(_row_object, m)?)?;
         m.add_function(wrap_pyfunction!(_supported_artifacts, m)?)
     }
 }

@@ -7,7 +7,7 @@ pub mod identity;
 pub mod process;
 pub mod shell;
 
-/// The functions for the comparison (tests/test_fusion_rs_rules.py)
+/// One rule or one row alone, for tests/_engine.py
 #[cfg(feature = "module")]
 mod binding {
     use super::common::Errors;
@@ -76,13 +76,6 @@ mod binding {
     }
     #[pyfunction]
     #[allow(clippy::type_complexity)]
-    fn _rules_process_keep<'p>(py: Python<'p>, ents: Vec<Obj<'p>>, rels: Vec<Obj<'p>>) -> PyResult<(Vec<Obj<'p>>, Option<String>, Vec<(String, i64, String)>, f64)> {
-        let mut b = Bridge::new(py)?.inside();
-        let rels = rels.iter().map(|r| b.relationship_from(r)).collect::<PyResult<Vec<_>>>()?;
-        on_rows(py, &ents, move |e, _| process::keep_for_rules(e, &rels))
-    }
-    #[pyfunction]
-    #[allow(clippy::type_complexity)]
     fn _rules_detections_keep<'p>(py: Python<'p>, ents: Vec<Obj<'p>>) -> PyResult<(Vec<Obj<'p>>, Option<String>, Vec<(String, i64, String)>, f64)> {
         on_rows(py, &ents, |e, s| {
             detections::keep_for_rules(e, s);
@@ -130,7 +123,6 @@ mod binding {
         m.add_function(wrap_pyfunction!(_rules_process_derive, m)?)?;
         m.add_function(wrap_pyfunction!(_rules_detections_derive, m)?)?;
         m.add_function(wrap_pyfunction!(_rules_identity_derive, m)?)?;
-        m.add_function(wrap_pyfunction!(_rules_process_keep, m)?)?;
         m.add_function(wrap_pyfunction!(_rules_detections_keep, m)?)?;
         m.add_function(wrap_pyfunction!(_rule_row, m)?)?;
         m.add_function(wrap_pyfunction!(_rule_text, m)?)

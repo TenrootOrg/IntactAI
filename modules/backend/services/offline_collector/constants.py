@@ -190,7 +190,7 @@ LINUX_DEFAULT_ARTIFACTS = [
     # Users and LastUserLogin are gone: account inventories Case Analysis never
     # read (GUI audit E-004, owner decision 7). Same list as agentic_linux_triage.
     # Artefacts the fusion engine already maps, which nothing was collecting.
-    # services/fusion/mappers/agentic.py scores LD_PRELOAD persistence at 70,
+    # rust/fusion_rs/src/map_agentic scores LD_PRELOAD persistence at 70,
     # memfd execution at 80 and a uid-0 non-root account at 60 -- so these were
     # the highest-signal Linux detections the product can make, and the case
     # never saw them. Kept in step with agentic_linux_triage in

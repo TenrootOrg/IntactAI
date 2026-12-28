@@ -1,6 +1,6 @@
 """Raw collected data for the case chat: read narrowly, on demand, never in bulk.
 
-A collection returns far more than Case Analysis maps (mappers.agentic.SUPPORTED_ARTIFACTS):
+A collection returns far more than Case Analysis maps (mappers.SUPPORTED_ARTIFACTS):
 the rest stays in Velociraptor and never reaches the graph, and detections alone are
 sometimes not enough. Here the investigating model reads that data itself -- ONE
 artifact source, a host or a few, a time range, a value -- and gets at most
@@ -213,7 +213,7 @@ def _index(case_id):
         rows += _vql("SELECT * FROM foreach(row={SELECT ClientId AS Cid, FlowId AS Fid FROM hunt_flows(hunt_id="
                      + _q(h) + ")" + where + "}, query={SELECT " + _FLOW_COLS
                      + " FROM flows(client_id=Cid, flow_id=Fid)}) LIMIT 1000")
-    from .mappers.agentic import SUPPORTED_ARTIFACTS
+    from .mappers import SUPPORTED_ARTIFACTS
     out, seen = [], set()
     for r in rows:
         cid, fid = str(r.get("Cid") or ""), str(r.get("FlowId") or "")
@@ -538,7 +538,7 @@ def _prep_collect_artifact(case_id, d, g, a):
         if not isinstance(v, str) or len(v) > 4000 or any(ord(c) < 0x20 and c not in "\n\t" for c in v):
             raise ActionError(f"parameter {k}: a text value of at most 4000 characters")
         clean[k] = v
-    from .mappers.agentic import SUPPORTED_ARTIFACTS
+    from .mappers import SUPPORTED_ARTIFACTS
     mapped = art.lower() in SUPPORTED_ARTIFACTS
     names = [labels.get(c) or c for c in cids]
     return ({"artifact": art, "parameters": clean, "client_ids": cids, "hosts": names, "minutes": minutes},

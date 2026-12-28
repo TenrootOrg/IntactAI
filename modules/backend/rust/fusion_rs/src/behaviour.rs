@@ -1,4 +1,4 @@
-//! The checks over many rows: behaviour.py. The reasons for each rule and threshold stand there.
+//! The checks over many rows: behaviour.py (lib.rs says where the reasons for each rule and threshold stand).
 use crate::columns::server_log::{shared_address, Shared};
 use crate::keys::{address, classify, dotted_quad, Kind};
 use crate::lazy_re;

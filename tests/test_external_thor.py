@@ -17,8 +17,8 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import external_logs  # noqa: E402
-from services.fusion.mappers.external import map_external  # noqa: E402
+from _engine import X as external_logs  # noqa: E402
+from services.fusion.mappers import map_external  # noqa: E402
 
 # v1 (THOR 10.6/10.7 default JSON, the text log as JSON), v2 (--jsonv2), v3 (THOR 11).
 V1 = [
@@ -116,28 +116,23 @@ class ThorAttached(unittest.TestCase):
         self.assertIn("winlogon.exe", n["message"])
 
     def test_a_v1_file_hit_is_not_dropped_for_its_file_type(self):
-        from services.fusion.mappers.agentic import _thor_finding
-        f = _thor_finding(V1_FILE_HIT)
-        self.assertIsNotNone(f, "TYPE: EXE is the file's type, not THOR's line type")
-        self.assertEqual(f["rule"], "Suspicious_Size_winlogon_exe")
+        rows, _ = external_logs.thor_rows(_text([V1_FILE_HIT]))
+        self.assertEqual([r["n"]["rule"] for r in rows], ["THOR: Suspicious_Size_winlogon_exe"], "TYPE: EXE is the file's type, not THOR's line type")
         v3_status = {"type": "THOR message", "meta": {"level": "Alert", "module": "X", "scan_id": "s"},
                      "score": 99, "log_version": "v3.0.0"}
-        self.assertIsNone(_thor_finding(v3_status), "a v3 status line is still not a finding")
+        self.assertEqual(external_logs.thor_rows(_text([v3_status]))[0], [], "a v3 status line is still not a finding")
 
     def test_a_filename_ioc_is_named_by_its_description(self):
-        from services.fusion.mappers.agentic import _thor_finding
         line = dict(V1_FILE_HIT, file="/tmp/x/mimikatz.exe", rulename_1=None,
                     reason_1="Filename IOC \\\\(q32|q64|wceaux|w86)", ref_1="Cred Dumping",
                     sigclass_1="Filename IOC")
-        self.assertEqual(_thor_finding(line)["rule"], "Filename IOC: Cred Dumping")
+        self.assertEqual(external_logs.thor_rows(_text([line]))[0][0]["n"]["rule"], "THOR: Filename IOC: Cred Dumping")
 
     def test_techniques_reach_the_finding_and_its_tactic(self):
-        from services.fusion.mappers.agentic import _thor_finding
         web = dict(V1_FILE_HIT, rulename_1="WEBSHELL_PHP_Generic_Eval", tags_1="GEN, T1505_003, WEBSHELL",
                    modified="2026-11-30T10:44:06.884077065Z", file="/var/www/html/up.php")
-        f = _thor_finding(web)
-        self.assertEqual((f["mitre"], f["file_ts"]), (["T1505.003"], "2026-11-30T10:44:06Z"))
         rows, _ = external_logs.thor_rows(_text([web]))
+        self.assertEqual((rows[0]["n"]["mitre"], rows[0]["n"]["ts"]), (["T1505.003"], "2026-11-30T10:44:06Z"))
         art = external_logs.artifact_name("edr")
         ents, _ = map_external({art: rows}, run_id="r1", data_type="edr", label="thor.json")
         det = next(e for e in ents if "detection" in (e.flags or []))

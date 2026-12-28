@@ -19,7 +19,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import sigma_eval as S  # noqa: E402
+from _engine import S, native, sigma_eval  # noqa: E402
 
 RULES = textwrap.dedent("""\
     title: Failed logon
@@ -64,6 +64,18 @@ RULES = textwrap.dedent("""\
     """)
 
 
+LOW = textwrap.dedent("""\
+    title: {0}
+    id: 22222222-0000-0000-0000-00000000000{1}
+    level: low
+    logsource: {{product: windows, service: security}}
+    detection:
+      sel: {{EventID: {1}}}
+      condition: sel
+    ---
+    """)
+
+
 def logon(user, ip="10.0.0.9", eid=4625):
     return {"EventID": eid, "Channel": "Security", "Provider": "Microsoft-Windows-Security-Auditing",
             "TargetUserName": user, "IpAddress": ip}
@@ -75,7 +87,6 @@ class Correlations(unittest.TestCase):
         cls.dir = tempfile.mkdtemp()
         with open(os.path.join(cls.dir, "brute.yml"), "w") as fh:
             fh.write(RULES)
-        S._CACHE["key"] = None
         cls.loaded = S.load(dirs=(cls.dir,), min_level="low")
 
     def titles(self, items):
@@ -139,21 +150,15 @@ class IngestPass(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        from unittest import mock
-        from services.fusion import external_logs as X
+        from _engine import X
         cls.X = X
         d = tempfile.mkdtemp()
         with open(os.path.join(d, "brute.yml"), "w") as fh:
-            fh.write(RULES)
-        S._CACHE["key"] = None
-        loaded = dict(S.load(dirs=(d,), min_level="low"))
-        cls.patch = mock.patch.object(S, "load", return_value=loaded)
-        cls.patch.start()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.patch.stop()
-        S._CACHE["key"] = None
+            fh.write(LOW.format("Tool A", 1) + LOW.format("Tool B", 2) + RULES)
+        for name, value in (("RULE_DIRS", (d,)), ("MIN_LEVEL", "low")):
+            p = mock.patch.object(sigma_eval, name, value)
+            p.start()
+            cls.addClassCleanup(p.stop)
 
     def rows(self, users, ip="10.0.0.9", step=30):
         return [{"n": {"ts": f"2026-10-20T10:{(i * step) // 60:02d}:{(i * step) % 60:02d}Z", "user": u,
@@ -190,35 +195,51 @@ class IngestPass(unittest.TestCase):
             r["n"]["host"] = f"srv{i}"
         self.assertTrue(self.X.correlation_pass(rows)[0]["n"]["message"].endswith("srv14 and more"))
 
+    def part(self, rows):
+        """(the count rows, what is left for the other parts) of one part of an upload"""
+        out, summary = self.X.judged([{"TimeCreated": r["n"]["ts"], "Computer": r["n"]["host"], **r["raw"]} for r in rows])
+        return [r for r in out if "correlation" in r["raw"]], summary["counted"]
+
     def test_a_count_that_only_the_parts_of_a_file_reach_together(self):
-        all_, joined = self.rows([f"user{i}" for i in range(6)]), self.X._Counts()
+        all_, joined = self.rows([f"user{i}" for i in range(6)]), native.sigma().counts()
         for part in (all_[:3], all_[3:]):
-            self.assertEqual([], self.X.correlation_pass(part, left=(left := [])))
+            found, left = self.part(part)
+            self.assertEqual([], found)
             joined.add(left)
-        got, want = joined.rows(), self.X.correlation_pass(all_)
+        got, want = joined.rows(), self.part(all_)[0]
+        self.assertEqual(1, len(want))
         self.assertEqual([f["n"] for f in want], [f["n"] for f in got])
-        self.assertEqual(got, joined.rows(), "each one time")
+        self.assertEqual([], joined.rows(), "each one time")
         # A part that reports the group itself: no second row for it.
-        joined = self.X._Counts()
+        joined = native.sigma().counts()
         for part in (all_, all_[3:]):
-            self.X.correlation_pass(part, left=(left := []))
-            joined.add(left)
+            joined.add(self.part(part)[1])
         self.assertEqual([], joined.rows())
 
     def test_many_counted_events_do_not_fill_the_memory(self):
-        with mock.patch.object(self.X._Counts, "MOST", 4):
-            joined = self.X._Counts()
-            for r in self.rows([f"user{i}" for i in range(6)]) + self.rows(["bob"] * 40, ip="10.0.0.8", step=3600 // 40):
-                self.X.correlation_pass([r], left=(left := []))
-                joined.add(left)
-            self.assertTrue(all(len(l) <= 9 for l in joined.of.values()), {k: len(l) for k, l in joined.of.items()})
-            self.assertIn("One source failing against many accounts", [f["n"]["rule"] for f in joined.rows()])
+        """More than 40,000 events of one rule: what is counted is reported, and only the last 20,000 stay."""
+        joined = native.sigma().counts()
+        joined.add(self.part(self.rows([f"user{i}" for i in range(4)]))[1])
+        joined.add(self.part(self.rows([f"other{i}" for i in range(4)], ip="10.0.0.7"))[1])
+        joined.add(self.part(self.rows(["other4"], ip="10.0.0.7"))[1])
+        one = next(e for e in self.part(self.rows(["bob"], ip="10.0.0.8"))[1] if e[0].endswith("3"))
+        joined.add([[one[0], one[1] + 3600 + i / 100, *one[2:]] for i in range(40_001)])
+        joined.add(self.part(self.rows(["user4"]))[1])
+        self.assertEqual([("One source failing against many accounts", "10.0.0.7")], [(f["n"]["rule"], f["n"]["src_ip"]) for f in joined.rows()])
 
     def test_ingest_runs_it_before_the_behaviour_rules(self):
-        with open(self.X.__file__) as fh:
-            src = fh.read()
-        body = src[src.index("summary[\"sigma\"] = {k: v for k, v in sigma_pass("):]
-        self.assertLess(body.index("correlation_pass(out, log, events, "), body.index("behaviour.run(out,"))
+        """A count's row is one of the three different detections of a burst."""
+        with open(os.path.join(S.RULE_DIRS[0], "brute.yml")) as fh:
+            rules = fh.read()
+        d = tempfile.mkdtemp()
+        with open(os.path.join(d, "brute.yml"), "w") as fh:
+            fh.write(rules.replace("level: high", "level: low"))
+        rows = [{"TimeCreated": r["n"]["ts"], "Computer": "DC01", **r["raw"]} for r in self.rows([f"user{i}" for i in range(6)])]
+        other = [{"TimeCreated": "2026-10-20T10:05:00Z", "Computer": "DC01", **logon("", "", eid)} for eid in (1, 2)]
+        burst = lambda rows: [r for r in self.X.judged(rows)[0] if r["n"].get("rule") == "Burst of suspicious activity"]  # noqa: E731
+        with mock.patch.object(sigma_eval, "RULE_DIRS", (d,)), mock.patch.object(sigma_eval, "BUNDLED", d):     # low rules of that folder count toward a burst
+            self.assertEqual([], burst(other))
+            self.assertEqual(1, len(burst(rows + other)))
 
 
 if __name__ == "__main__":

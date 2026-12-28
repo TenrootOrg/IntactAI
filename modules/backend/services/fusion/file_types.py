@@ -13,7 +13,7 @@ import re
 import struct
 import zlib
 
-from . import chat_files, external_logs, log_store
+from . import chat_files, external_logs, log_store, native
 
 # (bytes at the start, what it is: a type of file_readers.READERS, or one that _WHERE explains)
 _MAGIC = (
@@ -48,6 +48,7 @@ _SYSTEM = {".ds_store", "thumbs.db", "desktop.ini", ".gitattributes", ".gitignor
 # A name at the root of the zip: right after a directory entry's or a file's fixed header.
 _ROOT = rb"(?:PK\x01\x02.{42}|PK\x03\x04.{26})"
 _COLLECTION = re.compile(_ROOT + rb"data\.zip|collection_context\.json", re.S)
+_ISO = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?")
 _TIMED = re.compile(r"^\W{0,3}(?:[A-Z][a-z]{2} )?(?:[A-Z][a-z]{2} +\d{1,2}(?: \d{4})?|\d{4}[/.-]\d{2}[/.-]\d{2}"
                     r"|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})[ T,]+\d{1,2}:\d{2}")
 _KAPE = re.compile(rb"C(?:%3A)?[/\\](?:(?:Windows|Users|ProgramData)[/\\]|\$)")
@@ -199,15 +200,16 @@ def _has_log_rows(text, base, cut=False) -> bool:
     own format) has no columns: it is a log when its lines start with a time."""
     text = log_store.lines(text)
     s, doc = text.lstrip(), False
-    if s[:1] == "{" or s[:1] == "[" and external_logs._one_json_document(text):
+    one = s[:1] in ("{", "[") and native.lib._one_json_document(text)
+    if s[:1] == "{" or one:
         # Cut in the middle of the document: its first complete records say enough.
         doc = True
-        try:
-            text = next(external_logs._json_pieces(text, lambda: "", len(text))) \
-                if external_logs._one_json_document(text) else text
-        except (ValueError, StopIteration):
-            # Not one complete record in 64 KB: a log of large records, if it has a time.
-            return cut and bool(external_logs._ISO.search(text))
+        if one:
+            first = native.lib._first_records(text)
+            if first is None:
+                # Not one complete record in 64 KB: a log of large records, if it has a time.
+                return cut and bool(_ISO.search(text))
+            text = first
     else:
         # The CSV reader crawls on a line of 20,000 characters (a script on one line).
         text = "\n".join(ln for ln in text.splitlines() if len(ln) <= 20_000)
@@ -229,5 +231,5 @@ def _has_log_rows(text, base, cut=False) -> bool:
         return False
     lines = [ln for ln in text.splitlines()[:60] if ln.strip()]
     return bool(lines) and (
-        sum(1 for ln in lines if external_logs._line_ts(ln) or chat_files._TS_LEAD.match(ln) or _TIMED.match(ln))
+        sum(1 for ln in lines if native.lib._times(ln)[4] or chat_files._TS_LEAD.match(ln) or _TIMED.match(ln))
         >= 0.5 * len(lines) or base.endswith((".log", ".cef", ".leef", ".syslog")))

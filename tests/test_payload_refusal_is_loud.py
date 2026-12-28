@@ -51,9 +51,10 @@ class TheRefusalLeavesTheRun(Base):
             store._contribution_for_run_in_org(self.run)          # no log: the fuses pass none
         self.assertIn("too big for the free memory", str(e.exception))
 
-    def test_other_failures_still_skip_quietly_inside(self):
-        with mock.patch.object(store, "_agentic_collected_data", side_effect=ValueError("bad row")):
-            self.assertEqual(store._contribution_for_run_in_org(self.run), ([], []))
+    def test_other_failures_leave_the_run_too(self):
+        """Taken inside, a run that could not be mapped read as one with no data."""
+        with mock.patch.object(store, "_agentic_collected_data", side_effect=ValueError("bad row")), self.assertRaises(ValueError):
+            store._contribution_for_run_in_org(self.run)
 
 
 class TheFuseSkipsItLoudly(Base):

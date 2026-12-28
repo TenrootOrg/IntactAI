@@ -1,7 +1,6 @@
 //! What a value looks like (`_shape_of`) and the addresses, accounts, hashes and domains in a text
 //! (`indicators`). Plain loops, not the expressions of the Python code: these run over every value
-//! of every row. Beside each loop stands the expression it is; tests/test_fusion_rs_columns.py
-//! compares them on random text.
+//! of every row. Beside each loop stands the expression it is.
 use super::{chars, Raised};
 use crate::value::{digit, lower, strip, Val};
 use crate::{lazy_re, ts};

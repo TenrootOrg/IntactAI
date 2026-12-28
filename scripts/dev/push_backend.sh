@@ -42,7 +42,7 @@ case "${1:-}" in
         # unstaged, staged and untracked, so a brand-new module is not missed.
         while IFS= read -r f; do
             [[ "$f" == modules/backend/*.py ]] && files+=("${f#modules/backend/}")
-        done < <(cd "$SCRIPT_DIR" && { git diff --name-only HEAD -- modules/backend
+        done < <(cd "$SCRIPT_DIR" && { git diff --name-only --diff-filter=d HEAD -- modules/backend
                                         git ls-files --others --exclude-standard -- modules/backend; } | sort -u)
         ;;
     *)
@@ -54,6 +54,12 @@ if [[ ${#files[@]} -eq 0 ]]; then
     echo "nothing changed under modules/backend — nothing to push"
     exit 0
 fi
+
+# The Case Analysis engine is a compiled library that git ignores. The Python code and the library are one version: send it
+# with every push where the container has another one, and look before the first copy.
+lib=services/fusion/fusion_rs.abi3.so
+[[ -f "$lib" && -z "$(find rust/fusion_rs/src -newer "$lib" -name '*.rs' -print -quit)" ]] || {
+    echo "REFUSING to push: $lib is missing or older than its source. Run modules/backend/rust/fusion_rs/build.sh" >&2; exit 1; }
 
 # Compile BEFORE copying. Pushing a file with a syntax error then restarting
 # takes the backend down, and the error surfaces as a dead container rather
@@ -73,6 +79,11 @@ for f in "${files[@]}"; do
         echo "  ! failed: $f" >&2
     fi
 done
+
+if [[ "$(sha256sum < "$lib")" != "$(docker exec "$CONTAINER" sh -c "sha256sum < /app/$lib")" ]]; then
+    # A new file, then a rename: the running backend has the old one mapped.
+    docker cp "$lib" "${CONTAINER}:/app/${lib}.new" && docker exec "$CONTAINER" mv "/app/${lib}.new" "/app/${lib}" && echo "  → $lib"
+fi
 
 echo "restarting ${CONTAINER}..."
 docker restart "$CONTAINER" >/dev/null || { echo "restart failed" >&2; exit 1; }

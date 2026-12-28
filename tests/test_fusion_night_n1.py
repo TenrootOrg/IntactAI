@@ -29,7 +29,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate  # noqa: E402
+from _engine import C as correlate  # noqa: E402
 from test_fusion_routine_folds import HAY, WIN, at, fuse, hay, host, titled  # noqa: E402
 from test_fusion_membership import detector_made, unreachable  # noqa: E402
 
@@ -207,11 +207,13 @@ class PublicSourceLogons(unittest.TestCase):                              # item
 
     def test_the_same_source_and_account_get_the_same_rating_and_the_reason(self):
         g = self._g()
-        egress = self._row(g, 1, "203.0.113.50", "alice")
-        rec = [self._row(g, n, "198.51.100.20", "dave") for n in (2, 3)]
-        new = self._row(g, 4, "198.51.100.30", "erin")
-        unseen = self._row(g, 5, "192.0.2.99", "frank")
+        self._row(g, 1, "203.0.113.50", "alice")
+        for n in (2, 3):
+            self._row(g, n, "198.51.100.20", "dave")
+        self._row(g, 4, "198.51.100.30", "erin")
+        self._row(g, 5, "192.0.2.99", "frank")
         correlate._egress_logons(g, {})
+        egress, *rec, new, unseen = g.findings[-5:]          # the step gives new objects
         self.assertEqual(("medium", "organisation-egress"), (egress.severity, egress.lowered_by["rule"]))
         for f in rec:
             self.assertEqual(("medium", "known-public-source"), (f.severity, f.lowered_by["rule"]))

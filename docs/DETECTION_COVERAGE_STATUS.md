@@ -14,7 +14,7 @@ then checked by three things. Only rows rated medium or higher become fusion eve
    (`config/sigma-escu/`). Engine: `services/fusion/sigma_eval.py`.
 3. **Behaviour rules**: patterns no single event shows, such as brute force, beaconing,
    Kerberoasting, AD permission changes, M365 persistence and bursts of low signals
-   (`services/fusion/behaviour.py`).
+   (`rust/fusion_rs/src/behaviour.rs`).
 
 ## Where it stands
 
@@ -105,7 +105,7 @@ Firewall; Entra PIM alerts; application and web-server error logs (and Log4j log
 misread as two-column CSV); Cisco command accounting, IOS XE / FortiOS / PAN-OS
 indicators, Zeek rdp / x509; Winlogbeat's winlog.event_id.
 
-Reachable is not the whole story: `services/fusion/edr_telemetry.py` reads Defender
+Reachable is not the whole story: `rust/fusion_rs/src/sigma/edr.rs` reads Defender
 XDR, CrowdStrike FDR, Carbon Black Cloud, Elastic Defend and SentinelOne events per
 event type, so their file (15 critical), registry (11), pipe (8), image-load, DNS,
 network and process-access events reach the rules Sysmon alone fed -- and an EDR's

@@ -1,4 +1,4 @@
-//! For the comparison with the Python functions; the real callers are Rust.
+//! One step alone, for the tests and for what is left in Python; the other callers are Rust.
 use super::*;
 use crate::py::{from_py, items_from, items_to, row_from, row_to, to_py};
 use crate::value::{Item, Row, Str};
@@ -6,7 +6,6 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use rustc_hash::FxHashSet;
-use std::time::Instant;
 
 impl From<Raised> for PyErr {
     fn from(_: Raised) -> PyErr {
@@ -58,9 +57,10 @@ fn _rules(py: Python<'_>) -> PyResult<(Vec<String>, Bound<'_, PyDict>, Vec<Strin
     let r = rules::get();
     Ok((r.native.iter().map(|x| x.id.clone()).collect(), row_to(py, &r.behaviour)?, r.layouts.iter().map(|(d, _)| d.text("id")).collect()))
 }
+/// "cdn": many visitors share this address; "private": it is not on the internet
 #[pyfunction]
-fn _norm_name(k: &str) -> String {
-    names::norm(k)
+fn _shared_address(ip: &str) -> Option<&'static str> {
+    super::server_log::shared_address(ip).map(|s| if s == super::server_log::Shared::Cdn { "cdn" } else { "private" })
 }
 #[pyfunction]
 fn _cands(k: &str) -> Vec<(&'static str, usize)> {
@@ -86,10 +86,6 @@ fn _look(texts: Vec<String>) -> Vec<Seen> {
 fn _detect_columns<'p>(py: Python<'p>, rows: &Bound<'p, PyAny>, sample: usize) -> PyResult<Bound<'p, PyDict>> {
     let rows = rows_from(rows)?;
     row_to(py, &py.detach(|| detect_columns(&rows, sample))?.to_row())
-}
-#[pyfunction]
-fn _same_columns<'p>(py: Python<'p>, have: FxHashSet<String>, mapping: &Bound<'p, PyDict>, known: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyDict>> {
-    row_to(py, &same_columns(|c| have.contains(c), &Mapping::from_row(&row_from(mapping)?), &Mapping::from_row(&row_from(known)?)).to_row())
 }
 /// (items, row_errors, scales)
 #[pyfunction]
@@ -141,28 +137,6 @@ fn _db_facts<'p>(py: Python<'p>, raw: &Bound<'p, PyDict>) -> PyResult<Bound<'p, 
 fn _saas_facts<'p>(py: Python<'p>, raw: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyDict>> {
     row_to(py, &super::saas_audit::facts(&row_from(raw)?))
 }
-#[pyfunction]
-fn _enrich<'p>(py: Python<'p>, raw: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyDict>> {
-    let mut r = row_from(raw)?;
-    cloudtrail::enrich(&mut r);
-    row_to(py, &r)
-}
-#[pyfunction]
-fn _aws_who<'p>(py: Python<'p>, raw: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyAny>> {
-    to_py(py, &aws_who(&row_from(raw)?).unwrap_or(Val::Null))
-}
-#[pyfunction]
-fn _event_who<'p>(py: Python<'p>, n: &Bound<'p, PyDict>, raw: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyDict>> {
-    let mut n = row_from(n)?;
-    event_who(&mut n, &row_from(raw)?);
-    row_to(py, &n)
-}
-#[pyfunction]
-fn _cloud_who<'p>(py: Python<'p>, n: &Bound<'p, PyDict>, ev: &Bound<'p, PyDict>) -> PyResult<Bound<'p, PyDict>> {
-    let mut n = row_from(n)?;
-    cloud_who(&mut n, &row_from(ev)?);
-    row_to(py, &n)
-}
 /// (rows after _stopped_by_shutdown, guess_type, recognized)
 #[pyfunction]
 fn _judge<'p>(py: Python<'p>, rows: &Bound<'p, PyAny>) -> PyResult<(Bound<'p, PyList>, &'static str, bool)> {
@@ -171,34 +145,14 @@ fn _judge<'p>(py: Python<'p>, rows: &Bound<'p, PyAny>) -> PyResult<(Bound<'p, Py
     stopped_by_shutdown(&mut items);
     Ok((items_to(py, &items)?, kind, known))
 }
-/// Seconds of detect_columns, normalize and sigma_event alone
-#[pyfunction]
-fn _columns_speed(py: Python<'_>, rows: &Bound<'_, PyAny>) -> PyResult<(f64, f64, f64)> {
-    use rayon::prelude::*;
-    let rows = rows_from(rows)?;
-    Ok(py.detach(|| {
-        rules::get();
-        let t = Instant::now();
-        let m = detect_columns(&rows, 300).unwrap_or_default();
-        let a = t.elapsed().as_secs_f64();
-        let t = Instant::now();
-        let items = normalize(rows, &m, &mut 0, &mut Scales::default());
-        let b = t.elapsed().as_secs_f64();
-        let t = Instant::now();
-        let n: usize = items.par_iter().map(|r| sigma_event(&r.raw).map_or(0, |e| e.len())).sum();
-        std::hint::black_box(n);
-        (a, b, t.elapsed().as_secs_f64())
-    }))
-}
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_rules_paths, m)?)?;
     m.add_function(wrap_pyfunction!(_rules, m)?)?;
-    m.add_function(wrap_pyfunction!(_norm_name, m)?)?;
+    m.add_function(wrap_pyfunction!(_shared_address, m)?)?;
     m.add_function(wrap_pyfunction!(_cands, m)?)?;
     m.add_function(wrap_pyfunction!(_look, m)?)?;
     m.add_function(wrap_pyfunction!(_detect_columns, m)?)?;
-    m.add_function(wrap_pyfunction!(_same_columns, m)?)?;
     m.add_function(wrap_pyfunction!(_normalize, m)?)?;
     m.add_function(wrap_pyfunction!(_severities, m)?)?;
     m.add_function(wrap_pyfunction!(_native_hits, m)?)?;
@@ -208,11 +162,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_facts, m)?)?;
     m.add_function(wrap_pyfunction!(_db_facts, m)?)?;
     m.add_function(wrap_pyfunction!(_saas_facts, m)?)?;
-    m.add_function(wrap_pyfunction!(_enrich, m)?)?;
-    m.add_function(wrap_pyfunction!(_aws_who, m)?)?;
-    m.add_function(wrap_pyfunction!(_event_who, m)?)?;
-    m.add_function(wrap_pyfunction!(_cloud_who, m)?)?;
     m.add_function(wrap_pyfunction!(_judge, m)?)?;
-    m.add_function(wrap_pyfunction!(_columns_speed, m)?)?;
     Ok(())
 }

@@ -14,6 +14,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
@@ -22,7 +23,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 import yaml  # noqa: E402
-from services.fusion import correlate, weighting  # noqa: E402,F401 -- correlate registers patterns
+from services.fusion import correlate, weighting  # noqa: E402
 from services.fusion.schema import Entity, EvidenceRef  # noqa: E402
 from services.fusion.severity import from_anomaly, LEVELS  # noqa: E402
 
@@ -52,7 +53,18 @@ class TheCatalogueIsSound(unittest.TestCase):
             self.assertTrue(r.get("examples"), f"{r['id']}: no examples")
         for r in DOC["pattern_rules"]:
             self.assertTrue(r.get("reason"), r)
-            self.assertIn(r["pattern"], weighting._PATTERNS, f"{r['id']}: unknown pattern")
+
+    def test_every_pattern_rule_names_a_step_of_the_engine(self):
+        def errors(path):
+            errs = []
+            with mock.patch.object(weighting, "CATALOGUE", path):
+                correlate.assemble("c", [], [], errors=errs)
+            return errs
+        self.assertEqual([], errors(weighting.CATALOGUE))
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as fh:
+            fh.write("pattern_rules: [{id: a, reason: r, pattern: no_such_step}]")
+            fh.flush()
+            self.assertIn("no_such_step", str(errors(fh.name)))
 
     def test_every_check_and_severity_exists(self):
         for r in DOC["entity_rules"]:

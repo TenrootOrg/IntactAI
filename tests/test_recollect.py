@@ -467,14 +467,13 @@ class TestALongFetchKeepsSaying(unittest.TestCase):
         # failed on that import before fetching, and these tests could never pass.
         fusion.__path__ = []
         mappers = types.ModuleType("services.fusion.mappers"); mappers.__path__ = []
-        mapper = types.ModuleType("services.fusion.mappers.agentic")
-        mapper.SUPPORTED_ARTIFACTS = frozenset({"Some.Artifact"})
+        mappers.SUPPORTED_ARTIFACTS = frozenset({"Some.Artifact"})
 
         saved = {k: sys.modules.get(k) for k in
                  ("services", "services.workflow_service", "services.agentic",
                   "services.agentic.collectors", "services.fusion",
                   "services.fusion.store", "services.fusion.autofuse",
-                  "services.fusion.mappers", "services.fusion.mappers.agentic")}
+                  "services.fusion.mappers")}
         try:
             pkg = types.ModuleType("services"); pkg.__path__ = []
             ag = types.ModuleType("services.agentic"); ag.__path__ = []
@@ -482,8 +481,7 @@ class TestALongFetchKeepsSaying(unittest.TestCase):
                 "services": pkg, "services.workflow_service": mod,
                 "services.agentic": ag, "services.agentic.collectors": col,
                 "services.fusion": fusion, "services.fusion.store": store_mod,
-                "services.fusion.autofuse": af, "services.fusion.mappers": mappers,
-                "services.fusion.mappers.agentic": mapper})
+                "services.fusion.autofuse": af, "services.fusion.mappers": mappers})
             ns = dict(load_route_helpers())
             ns.update({"threading": threading, "_recollect_lock": threading.Lock(),
                        "_recollecting": set(), "_HEARTBEAT_SECONDS": heartbeat_seconds})

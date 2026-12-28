@@ -2,14 +2,14 @@
 detection come out? One JSON line per data file. Data only, never executed;
 each file in its own folder under ~/datasets/splunk-attack-data."""
 import json, os, sys, time, urllib.request, collections
-sys.path[:0] = ["/home/tenroot/wt-detect/tests", "/home/tenroot/wt-detect/modules/backend"]
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../tests"))
 import _optional_deps  # noqa
-from services.fusion import external_logs as X, behaviour as B, sigma_eval as SE
+from _engine import X, B, S
 ROOT = os.path.expanduser("~/datasets/splunk-attack-data")
 MAX = 40 * 1024 * 1024
 meta, out_path = sys.argv[1], sys.argv[2]
 only = sys.argv[3] if len(sys.argv) > 3 else ""
-SE.load()
+S.load()
 done = set()
 if os.path.exists(out_path):
     done = {json.loads(l)["url"] for l in open(out_path) if l.strip()}

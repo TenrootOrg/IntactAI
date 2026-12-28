@@ -15,7 +15,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
 
 import _optional_deps  # noqa: E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
-from services.fusion import external_logs as X, native  # noqa: E402
+from services.fusion import external_logs as X  # noqa: E402
 
 
 def line(i, text, **more):
@@ -24,7 +24,6 @@ def line(i, text, **more):
                        "textPayload": text, **more})
 
 
-@unittest.skipUnless(native.waste(), "the Rust library is not built")
 class Waste(unittest.TestCase):
     def read(self, files, thin_from=0):
         with tempfile.TemporaryDirectory() as d:

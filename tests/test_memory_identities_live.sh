@@ -26,7 +26,7 @@ command -v docker >/dev/null 2>&1 || { echo "SKIP: docker not available"; exit 0
 # One row per shape the real extraction produced on a 5 GB Win10 image.
 read -r -d '' DRIVER <<'PY'
 import json
-from services.fusion.mappers.memory import map_memory
+from services.fusion.mappers import map_memory
 
 ROWS = [
     {"Process": "System",       "User Name": "N/A",                        "Process ID": 4},

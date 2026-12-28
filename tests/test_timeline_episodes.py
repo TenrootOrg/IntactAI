@@ -13,7 +13,6 @@ These drive the REAL mapper and the REAL fusion pass on raw Hayabusa rows.
 """
 import os
 import sys
-import types
 import unittest
 
 for _p in (os.path.dirname(os.path.abspath(__file__)),
@@ -22,8 +21,9 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, keys, render, schema  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import keys, render, schema  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 
 def _row(host, ts, title="Suspicious Encoded PowerShell Command Line", level="high", rec=1):
@@ -171,9 +171,9 @@ class VerdictsAndAliases(unittest.TestCase):
 
     def test_a_disposition_on_an_alias_applies(self):
         from services.fusion.schema import Finding
-        g = types.SimpleNamespace(findings=[Finding(id="new", title="t on H", severity="high",
-                                                    confidence="high", summary="s",
-                                                    aliases=["old-b"])])
+        g = schema.FusionGraph(case_id="c", findings=[Finding(id="new", title="t on H", severity="high",
+                                                              confidence="high", summary="s",
+                                                              aliases=["old-b"])])
         correlate._apply_dispositions(g, [{"target": "old-b", "verdict": "benign",
                                            "attribution": "operator"}])
         self.assertEqual(g.findings[0].kind, "dispositioned")
@@ -297,7 +297,7 @@ class RecurringWeeklyAndBursts(unittest.TestCase):
 
     def test_a_daily_burst_is_one_row(self):
         from services.fusion.schema import Finding
-        g = types.SimpleNamespace(findings=[
+        g = schema.FusionGraph(case_id="c", findings=[
             Finding(id=f"b{d}", title="Burst of 3 detections in 15 min — A, B, C on ALCA01", severity="high",
                     confidence="high", summary="", kind="derived", asset_ids=["asset:ALCA01"],
                     ts=f"2026-05-{d:02d}T08:07:00Z", occ_count=3) for d in range(15, 19)])
@@ -307,7 +307,14 @@ class RecurringWeeklyAndBursts(unittest.TestCase):
         self.assertEqual(g.findings[0].kind, "derived")
 
     def test_same_second_is_said_so(self):
-        self.assertEqual(correlate._span_label(0), "the same second")
+        g = schema.FusionGraph(case_id="c")
+        g.upsert(schema.Entity(id="asset:a", type="asset", label="A", attrs={"_assets": ["asset:a"]}))
+        for i, t in enumerate(("Suspicious PowerShell Invocation", "Security Eventlog Cleared", "LSASS Memory Access")):
+            g.upsert(schema.Entity(id=f"ev{i}", type="event", label=t, severity="medium", flags=["sigma"],
+                                   first_seen="2026-01-10T10:00:00Z", attrs={"title": t, "_assets": ["asset:a"]}))
+        correlate._coordinated_activity(g, window={"start": "2016-01-01T00:00:00Z", "end": None})
+        (b,) = g.findings
+        self.assertIn("the same second", b.title)
 
 
 class Scope(unittest.TestCase):

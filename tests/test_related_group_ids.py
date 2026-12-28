@@ -15,8 +15,8 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 TS = "2026-06-21T13:30:08Z"
 

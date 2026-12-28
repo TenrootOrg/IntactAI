@@ -116,16 +116,15 @@ fn _corrc<'p>(py: Python<'p>, what: &str, o: Bound<'p, PyAny>, a: &Bound<'p, PyD
     })
 }
 
-/// _corrc_lower(finding, rule, reason, sentence): correlate._lower_by_counterweight, as a new finding
+/// The thresholds of a burst, for calibrate.py
 #[pyfunction]
-fn _corrc_lower<'p>(py: Python<'p>, f: Bound<'p, PyAny>, rule: &str, reason: &str, sentence: &str) -> PyResult<Bound<'p, PyAny>> {
-    let mut b = Bridge::new(py)?.inside();
-    let mut f = b.finding_from(&f)?;
-    scope::lower_by_counterweight(&mut f, rule, reason, sentence);
-    b.finding_to(&f)
+fn _burst_thresholds(titles: usize, techniques: usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    bursts::MIN_TITLES.store(titles, Relaxed);
+    bursts::MIN_TECHNIQUES.store(techniques, Relaxed);
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_corrc, m)?)?;
-    m.add_function(wrap_pyfunction!(_corrc_lower, m)?)
+    m.add_function(wrap_pyfunction!(_burst_thresholds, m)?)
 }

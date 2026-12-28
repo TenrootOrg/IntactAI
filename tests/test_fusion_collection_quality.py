@@ -29,7 +29,7 @@ for p in ("/app", os.path.join(ROOT, "modules", "backend"), os.path.join(ROOT, "
 import _optional_deps  # noqa: F401,E402
 
 from services.fusion import correlate, render, schema  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 CID, HOST, OLD = "C.1", "DESKTOP-A", "WIN-OLD"
 HOSTNAMES = {CID: HOST}
@@ -94,9 +94,9 @@ class LinkedContextSurvivesTheSeverityFloor(unittest.TestCase):
         self.assertNotIn("process:lonely", self._graph().entities)
 
     def test_context_is_capped_per_entity(self):
-        g = self._graph(n_procs=correlate._CONTEXT_PER_ENTITY + 20)
+        g = self._graph(n_procs=70)
         kept = sum(1 for e in g.entities.values() if "context" in e.flags)
-        self.assertEqual(correlate._CONTEXT_PER_ENTITY, kept)
+        self.assertEqual(50, kept)
 
     def test_context_never_becomes_a_finding_on_its_own(self):
         g = self._graph()

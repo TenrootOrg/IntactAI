@@ -8,10 +8,11 @@ outside the repo (~/datasets/splunk-attack-data/escu-tests), never executed.
 """
 import hashlib, json, os, re, sys, urllib.request
 here = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(here, "../../tests"), os.path.join(here, "../../modules/backend")]
+sys.path.insert(0, os.path.join(here, "../../tests"))
 import _optional_deps  # noqa
 import yaml
-from services.fusion import external_logs as X, sigma_eval as S, keys
+from _engine import X, S
+from services.fusion import keys
 CACHE = os.path.expanduser("~/datasets/splunk-attack-data/escu-tests")
 MAX = 150 * 1024 * 1024        # a longer recording is read up to here (marked truncated)
 rules_dir, out = sys.argv[1], sys.argv[2]

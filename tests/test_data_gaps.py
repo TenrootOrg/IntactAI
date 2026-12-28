@@ -35,13 +35,13 @@ def graph(dc=False):
     g.upsert(schema.Entity(id=LAB, type="asset", label="LAB01"))
     if dc:
         g.upsert(schema.Entity(id=DC, type="asset", label="DC-01", attrs={"role": "domain controller"}))
-    for eid, typ in (("ioc:domain:dom7331.example", "ioc"), ("ioc:ip:198.51.100.244", "ioc"),
+    for eid, typ in (("ioc:domain:dom7331.xyz", "ioc"), ("ioc:ip:198.51.100.244", "ioc"),
                      ("account:corp\\svc_new", "account"), ("process:x:1:img=winword.exe", "process")):
         g.upsert(schema.Entity(id=eid, type=typ, label=eid.split(":")[-1].replace("img=", "")))
     g.findings += [
         schema.Finding(id="fx", title="Data upload to rare domain", severity="high", confidence="medium",
                        summary="s", mitre=["T1041"], asset_ids=[WS], ts="2027-05-15T01:30:00Z",
-                       entity_ids=["ioc:domain:dom7331.example", "ioc:ip:198.51.100.244"]),
+                       entity_ids=["ioc:domain:dom7331.xyz", "ioc:ip:198.51.100.244"]),
         schema.Finding(id="fa", title="User account created", severity="high", confidence="medium",
                        summary="s", mitre=["T1136.002"], asset_ids=[WS], ts="2027-04-07T09:00:00Z",
                        entity_ids=["account:corp\\svc_new"]),
@@ -75,7 +75,7 @@ def by(xs, key="source"):
 
 class ExfilTests(unittest.TestCase):
     def test_exfil_asks_network_logs_with_window_and_indicators(self):
-        r = dg.build(stories(ACCOUNT, EXFIL, evidence=["shares dom7331.example"]), graph(), [], FULL, set())
+        r = dg.build(stories(ACCOUNT, EXFIL, evidence=["shares dom7331.xyz"]), graph(), [], FULL, set())
         ext = by(r["external"])
         self.assertTrue({"proxy", "firewall"} <= set(ext))
         # WS-12 has a Velociraptor client: its own DNS lookups are collected, not asked for (QA)
@@ -87,16 +87,16 @@ class ExfilTests(unittest.TestCase):
         p = ext["proxy"]
         # the story runs from the account step to the exfil step: one window for the source
         self.assertEqual(p["window"], {"start": "2027-04-07T00:00:00Z", "end": "2027-05-15T03:00:00Z"})
-        self.assertEqual(p["indicators"], ["198.51.100.244", "dom7331.example"])
+        self.assertEqual(p["indicators"], ["198.51.100.244", "dom7331.xyz"])
         self.assertEqual(p["request_text"],
                          "Please export the web proxy / secure web gateway log for 2027-04-07 00:00 to "
-                         "2027-05-15 03:00 UTC for traffic to 198.51.100.244 and dom7331.example, as "
+                         "2027-05-15 03:00 UTC for traffic to 198.51.100.244 and dom7331.xyz, as "
                          + dg.TEXT["en"]["fmt"]["proxy"] + ".")
         self.assertEqual(ext["firewall"]["indicators"], ["198.51.100.244"])
         # a host it cannot reach is still asked for
         lab = dict(EXFIL, hosts=["LAB01"])
-        ext2 = by(dg.build(stories(lab, evidence=["shares dom7331.example"]), graph(), [], FULL, set())["external"])
-        self.assertEqual((ext2["dns"]["indicators"], ext2["dns"]["hosts"]), (["dom7331.example"], ["LAB01"]))
+        ext2 = by(dg.build(stories(lab, evidence=["shares dom7331.xyz"]), graph(), [], FULL, set())["external"])
+        self.assertEqual((ext2["dns"]["indicators"], ext2["dns"]["hosts"]), (["dom7331.xyz"], ["LAB01"]))
         self.assertIn("exfiltration", p["why"])
         self.assertIn("Data upload to rare domain", p["why"])
 
@@ -113,7 +113,7 @@ class ExfilTests(unittest.TestCase):
     def test_a_lead_from_years_before_does_not_stretch_a_story_request(self):
         # QA, 2026-12-20: a 2023 lead made a request read "2023-10-29 to 2027-06-06"
         old = step("fx", "Exfiltration", "2023-10-29T21:04:00Z", "2023-10-29T21:04:00Z", hosts=("WS-34",))
-        st = stories(ACCOUNT, EXFIL, evidence=["shares dom7331.example"])
+        st = stories(ACCOUNT, EXFIL, evidence=["shares dom7331.xyz"])
         st["leads"] = [old]
         p = by(dg.build(st, graph(), [], FULL, set())["external"])["proxy"]
         self.assertEqual(p["window"], {"start": "2027-04-07T00:00:00Z", "end": "2027-05-15T03:00:00Z"})
@@ -226,7 +226,7 @@ class LanguageAndApiTests(unittest.TestCase):
         ext = by(r["external"])
         t = ext["proxy"]["request_text"]
         self.assertTrue(t.startswith("נא לייצא את"))
-        self.assertIn("dom7331.example", t)
+        self.assertIn("dom7331.xyz", t)
         self.assertIn("2027-05-15 00:00", t)
         self.assertIn("corp\\svc_new", ext["idp"]["request_text"])
         self.assertIn("## ראיות חסרות", r["markdown"])
@@ -272,7 +272,7 @@ class SoftSuggestions(unittest.TestCase):
     def test_a_case_wide_signal_not_asked_becomes_a_suggestion(self):
         # only the exfil step is a story step, so idp is never formally requested; but a finding
         # elsewhere ("User account created", T1136) hints at the identity provider.
-        r = dg.build(stories(EXFIL, evidence=["shares dom7331.example"]), graph(), [], FULL, set())
+        r = dg.build(stories(EXFIL, evidence=["shares dom7331.xyz"]), graph(), [], FULL, set())
         self.assertNotIn("idp", {x["source"] for x in r["external"]})
         self.assertIn("idp", r["suggested"])
         self.assertNotIn("cloud", r["suggested"])           # no cloud signal anywhere

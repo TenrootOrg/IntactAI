@@ -17,7 +17,8 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import behaviour as B, external_logs as X  # noqa: E402
+from _engine import B  # noqa: E402
+from services.fusion import external_logs as X  # noqa: E402
 
 ATK = "185.220.101.4"
 BASE = 1790849100                      # 2026-10-01T10:05:00Z

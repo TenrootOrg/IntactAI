@@ -1,8 +1,8 @@
 """One log file through the whole pipeline: what comes out at medium+."""
-import sys, collections, time
-sys.path[:0] = ["/home/tenroot/wt-detect/tests", "/home/tenroot/wt-detect/modules/backend"]
+import sys, collections, time, os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../tests"))
 import _optional_deps  # noqa
-from services.fusion import external_logs as X, behaviour as B, sigma_eval as SE
+from _engine import X, B
 for p in sys.argv[1:]:
     t0 = time.time()
     text = X.read_text(p)

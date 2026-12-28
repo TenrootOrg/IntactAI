@@ -1,5 +1,5 @@
 """A refused act is told as refused, a role names who got it, and a command that a cloud runs inside a
-machine belongs to that machine: the same in both readers (services/fusion/external_logs.py, rust/fusion_rs)."""
+machine belongs to that machine (rust/fusion_rs)."""
 import json
 import os
 import sys
@@ -8,7 +8,8 @@ import unittest
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "modules/backend")]
 import _optional_deps  # noqa: F401,E402
-from services.fusion import external_logs as X, native, sigma_eval as S  # noqa: E402
+from _engine import S  # noqa: E402
+from services.fusion import external_logs as X  # noqa: E402
 
 RULE = """title: Directory Copied
 id: 00000000-0000-4000-8000-000000000001
@@ -20,28 +21,16 @@ level: critical
 
 
 class Names(unittest.TestCase):
-    fast = False
-
     @classmethod
     def setUpClass(cls):
-        if cls.fast and native.lib is None:
-            raise unittest.SkipTest("the fast reader is not built")
-        cls.old, cls.env = (S.load, S.RULE_DIRS, native.lib), os.environ.pop("INTACT_FUSION_RUST", None)
         cls.dir = tempfile.TemporaryDirectory()
         with open(os.path.join(cls.dir.name, "rule.yml"), "w", encoding="utf-8") as f:
             f.write(RULE)
-        S._CACHE["key"] = None
-        loaded = dict(S.load(dirs=(cls.dir.name,)))
-        S.load, S.RULE_DIRS = (lambda *a, **k: loaded), (cls.dir.name,)
-        if not cls.fast:
-            native.lib = None
+        cls.old, S.RULE_DIRS = S.RULE_DIRS, (cls.dir.name,)
 
     @classmethod
     def tearDownClass(cls):
-        S.load, S.RULE_DIRS, native.lib = cls.old
-        if cls.env is not None:
-            os.environ["INTACT_FUSION_RUST"] = cls.env
-        S._CACHE["key"] = None
+        S.RULE_DIRS = cls.old
         cls.dir.cleanup()
 
     def read(self, *rows):
@@ -75,10 +64,6 @@ class Names(unittest.TestCase):
             with self.subTest(place):
                 n, = self.read({"TimeGenerated": "2026-12-20T10:00:00Z", "Location": place, "IPAddress": "192.0.2.7", "ResponseStatusCode": 200, "RequestUri": "https://api.example.org/v1/items"})
                 self.assertEqual(n.get("host"), host)
-
-
-class Fast(Names):
-    fast = True
 
 
 if __name__ == "__main__":

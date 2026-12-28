@@ -170,7 +170,7 @@ def run_worker(*, rows=None, artifacts=None, client_info=None, kind="flow",
     def fake_import(name, g=None, l=None, fromlist=(), level=0):
         if name == "services.agentic.collectors":
             return fake_collectors
-        if name == "services.fusion.mappers.agentic":
+        if name == "services.fusion.mappers":
             return fake_mapper
         if name == "services.workflow_service":
             return fake_ws
@@ -472,7 +472,7 @@ class TestOnlySupportedArtifactsAreRead(unittest.TestCase):
                          "both the hunt and the flow fetch must pass the allowlist")
 
     def test_the_allowlist_is_fusions_own(self):
-        self.assertIn("from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS",
+        self.assertIn("from services.fusion.mappers import SUPPORTED_ARTIFACTS",
                       self.src)
 
     def test_progress_is_logged(self):

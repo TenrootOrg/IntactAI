@@ -21,8 +21,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import correlate, weighting  # noqa: E402,F401
-from services.fusion.mappers import details as DET  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 from services.fusion.schema import Entity, EvidenceRef  # noqa: E402
 
 CAT = weighting.load([weighting.CATALOGUE])
@@ -199,11 +198,10 @@ class DelimiterInCommand(unittest.TestCase):
     BENIGN = r"rundll32.exe C:\Windows\system32\davclnt.dll,DavSetCookie a http://a/x.ico"
 
     def row(self, details):
-        # ev_cmdline as the Hayabusa mapper reads it back (mappers.agentic._judged_row)
-        e = Entity(id="e1", type="event", label="x", sources=["agentic"],
-                   attrs={"title": WebDavClient.TITLE, "artifact": HAY, "ev_proc": RUNDLL, "details": details,
-                          "ev_cmdline": DET.cmdline(DET.parse_details(details))},
-                   evidence=[EvidenceRef("agentic", "r1", f"{HAY}/row=0")], anomaly=30, severity="high", flags=["sigma"])
+        # ev_cmdline as the Hayabusa mapper reads it back
+        ents, _ = map_agentic({HAY: [hay(WebDavClient.TITLE, "2026-03-02T02:01:30.000000Z", details, rec=1)]}, run_id="r1")
+        (e,) = [e for e in ents if e.type == "event"]
+        self.assertEqual("high", e.severity)
         return weighting.apply_entity(e, CAT)
 
     def test_the_plain_row_is_judged(self):

@@ -135,14 +135,14 @@ class SettledHunts(unittest.TestCase):
         vc._query = h.query
         det = {"hunt_id": "H.ABC"}                       # a fresh run row: host names are not stored on it
 
-        def mapper(rows, run_id, hostnames, collected_at=None):
+        def mapper(rows, run_id, hostnames, collected_at, limit):
             self.hostnames.append(dict(hostnames))
             return [], []
         with mock.patch.dict(sys.modules, {"services.agentic.collectors": col, "services.velociraptor_clients": vc}), \
                 mock.patch.object(store, "_raw_results_path", lambda rid, d: self.fp), \
                 mock.patch.object(store, "_resnapshot_without_losing_rows", lambda *a, **k: None), \
                 mock.patch.object(store, "_cached_map", lambda fp, d, load, m, limit=None: m(load())), \
-                mock.patch.object(store, "map_agentic", mapper):
+                mock.patch.object(store.native, "map_velociraptor", mapper):
             store._velo_hunt_contribution("r1", det)
 
     def test_a_settled_hunt_saved_in_full_is_not_pulled_again_and_keeps_its_hosts(self):

@@ -19,7 +19,7 @@ _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 
 import yaml  # noqa: E402
 import test_gcp_audit_rules as G  # noqa: E402  its builders of Google Cloud and Kubernetes rows
-from services.fusion import db_log, external_logs as X, native, sigma_eval as S  # noqa: E402
+from _engine import X, S, lib  # noqa: E402
 
 OUTSIDE, INSIDE = "203.0.113.5", "10.4.0.7"
 
@@ -264,24 +264,16 @@ RULES = {
 
 
 class Rules(unittest.TestCase):
-    """Each rule, in the standard reader. The same in Rust: class Fast."""
-    fast = False
-
+    """Each rule, on its act and beside it"""
     @classmethod
     def setUpClass(cls):
-        if cls.fast and not (native.on() and hasattr(native.lib, "_db_facts")):
-            raise unittest.SkipTest("the compiled library is not built with the database log")
-        cls.old = S.load, S.RULE_DIRS, native.lib
+        cls.old = S.RULE_DIRS
         S.RULE_DIRS = (S.CLOUD_BUNDLED,)
-        cls.loaded = dict(S.load(dirs=(S.CLOUD_BUNDLED,)))
-        S.load = lambda *a, **k: cls.loaded
-        if not cls.fast:
-            native.lib = None
+        cls.loaded = S.load()
 
     @classmethod
     def tearDownClass(cls):
-        S.load, S.RULE_DIRS, native.lib = cls.old
-        S._CACHE["key"] = None
+        S.RULE_DIRS = cls.old
 
     def rows(self, *rows):
         return X._read_piece("c", "r", "\n".join(map(json.dumps, rows)) + "\n", lambda *a, **k: None, use_model=False)[0]
@@ -308,6 +300,10 @@ class Rules(unittest.TestCase):
                 self.assertNotIn(title, self.found(*quiet))
 
 
+def of_line(line):
+    return lib._db_facts({"text": line})
+
+
 class Reading(unittest.TestCase):
     """The same line in the forms that servers and clouds write"""
     WHO = {"intact.db": "postgresql", "intact.db_user": "bob", "intact.db_client": OUTSIDE, "intact.db_from": "internet"}
@@ -319,7 +315,7 @@ class Reading(unittest.TestCase):
                 "Azure": f"2026-01-01 18:00:21 UTC-68a1b2c3.5f-user=bob,db=shop,client={OUTSIDE} ERROR:  {said}", "%h %u@%d": f"2026-01-01 18:00:21.083 UTC [77] {OUTSIDE}(5123) bob@shop ERROR:  {said}",
                 "syslog": f"Jan  1 18:00:21 db1 postgres[77]: [3-1] user=bob,db=shop,app=psql,client={OUTSIDE} ERROR:  {said}"}.items():
             with self.subTest(name):
-                got = db_log.of_line(line)
+                got = of_line(line)
                 self.assertEqual({k: got.get(k) for k in self.WHO}, self.WHO)
                 self.assertEqual((got["intact.db_name"], got["intact.db_says"], got["intact.db_level"]), ("shop", said, "error"))
 
@@ -339,7 +335,7 @@ class Reading(unittest.TestCase):
         row["protoPayload"]["request"] = {"@type": "type.googleapis.com/google.cloud.sql.audit.v1.MysqlAuditEntry", "query": "DROP DATABASE shop", "queryId": "1", "user": "bob", "ip": OUTSIDE}
         got = X.sigma_event(X._flat(row))
         self.assertEqual([got.get("intact." + k) for k in ("db", "db_user", "db_client", "sql")], ["mysql", "bob", OUTSIDE, "drop database shop"])
-        got = db_log.of_line(f'2026-01-01 18:00:21.083 UTC [1]: [1-1] db=shop,user=bob,host={OUTSIDE} LOG:  AUDIT: SESSION,1,1,ROLE,CREATE ROLE,,,"create role ""x"" superuser, login",<not logged>')
+        got = of_line(f'2026-01-01 18:00:21.083 UTC [1]: [1-1] db=shop,user=bob,host={OUTSIDE} LOG:  AUDIT: SESSION,1,1,ROLE,CREATE ROLE,,,"create role ""x"" superuser, login",<not logged>')
         self.assertEqual(got["intact.sql"], 'create role "x" superuser, login')
 
     def test_the_other_servers(self):
@@ -347,19 +343,19 @@ class Reading(unittest.TestCase):
                 "2026-01-01T18:00:21.083123Z 12 [Note] [MY-010926] [Server] Access denied for user 'root'@'203.0.113.5' (using password: YES)": ("mysql", "login-failed", "root", OUTSIDE),
                 "1767290421123456,host,root,203.0.113.5,12,0,FAILED_CONNECT,,,1045": ("mysql", "login-failed", "root", OUTSIDE),
                 "2026-01-01 18:00:21.08 Logon       Login failed for user 'root'. Reason: Password did not match that for the login provided. [CLIENT: 203.0.113.5]": ("sqlserver", "login-failed", "root", OUTSIDE)}.items():
-            got = db_log.of_line(line)
+            got = of_line(line)
             self.assertEqual(tuple(got.get("intact." + k) for k in ("db", "db_event", "db_user", "db_client")), want)
-        got = db_log.facts(X._flat(mongo("Authentication failed", c="ACCESS", principalName="root", remote=OUTSIDE + ":5", error="UserNotFound")))
+        got = lib._db_facts(X._flat(mongo("Authentication failed", c="ACCESS", principalName="root", remote=OUTSIDE + ":5", error="UserNotFound")))
         self.assertEqual((got["intact.db"], got["intact.db_event"], got["intact.db_user"], got["intact.db_client"]), ("mongodb", "login-failed", "root", OUTSIDE))
 
     def test_a_line_of_another_program_is_no_database(self):
         for line in ("2026-01-01 18:00:21 ERROR: could not open file", "ERROR:  something", "INFO:     10.0.0.1:5000 - \"GET / HTTP/1.1\" 200 OK", "2026-01-01 18:00:21,083 ERROR [main] a.B - failed", "[Note] hello"):
-            self.assertEqual(db_log.of_line(line), {}, line)
-        self.assertEqual(db_log.facts({"message": "user bob signed in", "user": "bob"}), {})
+            self.assertEqual(of_line(line), {}, line)
+        self.assertEqual(lib._db_facts({"message": "user bob signed in", "user": "bob"}), {})
 
     def test_a_word_in_a_value_is_not_a_command(self):
-        got = db_log.sql("INSERT  INTO a /* note */ VALUES ('it''s; DROP TABLE x')")
-        self.assertEqual(got, {"intact.sql": "insert into a values ('it''s; drop table x')", "intact.sql_code": "insert into a values ('?')"})
+        got = of_line("2026-01-01 18:00:21.083 UTC [77]: [1-1] db=shop,user=bob,host=10.0.0.1 LOG:  statement: INSERT  INTO a /* note */ VALUES ('it''s; DROP TABLE x')")
+        self.assertEqual({k: v for k, v in got.items() if k.startswith("intact.sql")}, {"intact.sql": "insert into a values ('it''s; drop table x')", "intact.sql_code": "insert into a values ('?')"})
 
 
 class SignIns(Rules):
@@ -414,8 +410,7 @@ class Sessions(Rules):
         if not os.path.isdir(folder):
             super().tearDownClass()
             raise unittest.SkipTest("SigmaHQ's rules are not here")
-        S._CACHE["key"], S.RULE_DIRS = None, (S.GCP_BUNDLED, S.CLOUD_BUNDLED, folder)
-        cls.loaded = dict(cls.old[0](dirs=S.RULE_DIRS))
+        S.RULE_DIRS = (S.GCP_BUNDLED, S.CLOUD_BUNDLED, folder)
 
     def shell(self, n, who="bob@example.org", pod="web-7d9c5b8f6d-x2x4z", ip=OUTSIDE, day=1, sub="exec"):
         """A session's two rows: its start and its end"""
@@ -428,7 +423,7 @@ class Sessions(Rules):
         return out
 
     def findings(self, rows):
-        from services.fusion.mappers.external import map_external
+        from services.fusion.mappers import map_external
         ents, _ = map_external({"External.cloud": self.rows(*rows)}, run_id="r", data_type="cloud", label="x")
         return sorted((e.attrs["title"].split(": ", 1)[1], e.attrs["occurrences"], e.severity, e.attrs.get("message")) for e in ents if e.type == "event")
 
@@ -473,16 +468,6 @@ class Sessions(Rules):
                 event("Pulling", 'Pulling image "nginx:1.27"'), event("BackOff", "Back-off restarting failed container web"), event("Killing", "Stopping container web"), event("Scheduled", "Successfully assigned shop/web to n1")]
         self.assertEqual([x[:3] for x in self.findings(rows)], [])
         self.assertTrue(any("low" == r["n"].get("severity") for r in self.rows(*rows)), "lowered, not hidden")
-
-
-class Fast(Rules):
-    fast = True
-
-    def test_the_facts_are_the_same(self):
-        for hits, quiet in RULES.values():
-            for r in (*hits[:4], *quiet[:4]):
-                flat = X._flat(r)
-                self.assertEqual(native.lib._db_facts(flat), db_log.facts(flat), flat)
 
 
 class Written(unittest.TestCase):

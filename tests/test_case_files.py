@@ -22,7 +22,7 @@ for _p in (_HERE, os.path.join(_ROOT, "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import case_files, correlate, llm_sim, store  # noqa: E402
+from services.fusion import case_files, llm_sim, store  # noqa: E402
 from services.fusion.schema import Entity, Finding, FusionGraph  # noqa: E402
 
 TS = "2026-09-01T07:20:51Z"
@@ -34,7 +34,8 @@ def _graph():
     g.findings.append(Finding(id="f_row", title="SIGMA: AnyDesk Silent Installation (+1 related) on DESKTOP-16OJFO6",
                               severity="high", confidence="high", summary="", ts=TS,
                               asset_ids=["asset:endpoint:C.1"],
-                              parts=[correlate._part("p1", "A", TS, None, 1, "1|" + TS, [], "high")]))
+                              parts=[{"id": "p1", "ids": ["p1"], "title": "A", "ts": TS, "last": None, "hits": 1, "wm": "1|" + TS,
+                                      "entity_ids": [], "severity": "high"}]))
     return g
 
 

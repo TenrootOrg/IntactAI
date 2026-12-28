@@ -272,7 +272,6 @@ pub fn note(hits: &[String]) -> String {
 #[cfg(feature = "module")]
 mod binding {
     use super::*;
-    use crate::py::{from_py, to_py};
     use pyo3::prelude::*;
     use rayon::prelude::*;
 
@@ -280,14 +279,6 @@ mod binding {
     #[pyfunction]
     fn _clean_text(py: Python<'_>, texts: Vec<String>) -> Vec<(String, Option<String>)> {
         py.detach(|| texts.par_iter().map(|t| { let (a, b) = clean_text(t); (a.into_owned(), b.map(Cow::into_owned)) }).collect())
-    }
-    #[pyfunction]
-    fn _normalize_text(s: &str) -> String {
-        normalize(s).0.into_owned()
-    }
-    #[pyfunction]
-    fn _clean_obj<'p>(py: Python<'p>, o: &Bound<'p, PyAny>) -> PyResult<Bound<'p, PyAny>> {
-        to_py(py, &clean_obj(&from_py(o)?))
     }
     /// (message, hits, the texts the model was asked about); `flagged` is what the model answers
     #[pyfunction]
@@ -301,17 +292,10 @@ mod binding {
             (out, hits, asked)
         })
     }
-    #[pyfunction]
-    fn _guard_note(hits: Vec<String>) -> String {
-        note(&hits)
-    }
 
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(_clean_text, m)?)?;
-        m.add_function(wrap_pyfunction!(_normalize_text, m)?)?;
-        m.add_function(wrap_pyfunction!(_clean_obj, m)?)?;
-        m.add_function(wrap_pyfunction!(_guard, m)?)?;
-        m.add_function(wrap_pyfunction!(_guard_note, m)?)
+        m.add_function(wrap_pyfunction!(_guard, m)?)
     }
 }
 #[cfg(feature = "module")]

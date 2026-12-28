@@ -17,9 +17,15 @@ Row shapes below are copied from that extraction.
 """
 
 import os
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(ROOT, "modules/backend")]
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion.mappers import map_agentic, map_memory  # noqa: E402
+from test_fusion_rules_identity import WIN, win  # noqa: E402
 
 
 def _read(rel):
@@ -42,43 +48,52 @@ REAL_ROWS = [
 ]
 
 
-class TestTheMapperEmitsAccounts(unittest.TestCase):
-    """Source-level: the live-mapper run needs the backend's deps (grpc), which
-    this box does not have — tests/test_memory_identities_live.sh drives the
-    real map_memory inside the image."""
+ASSET = "asset:endpoint:C.1"
 
-    SRC = _read("modules/backend/services/fusion/mappers/memory.py")
+
+def mapped(sessions):
+    """({account id: account}, relationships) of a memory image with these sessions and a process for each."""
+    procs = [{"PID": r["Process ID"], "PPID": 0, "ImageFileName": r["Process"], "CreateTime": r["Create Time"]}
+             for r in REAL_ROWS]
+    ents, rels = map_memory({"plugins": {"windows.sessions.Sessions": sessions, "windows.pslist.PsList": procs}},
+                            run_id="r", asset=ASSET, hostname="DESKTOP-566AT85")
+    return {e.id: e for e in ents if e.type == "account"}, rels
+
+
+class TestTheMapperEmitsAccounts(unittest.TestCase):
 
     def test_sessions_rows_are_read(self):
-        self.assertIn('by_short.get("sessions", [])', self.SRC)
+        accounts, _ = mapped(REAL_ROWS)
+        self.assertEqual({"vagrant", "local service", "system"}, {e.attrs["user"] for e in accounts.values()})
 
     def test_it_reuses_the_velociraptor_account_key(self):
         """A separate keying scheme would give one person two identities — the
         whole point of the Identities tab is that it is one list."""
-        self.assertIn("from .agentic import _account_eid", self.SRC)
-        self.assertIn("_account_eid(asset, None, user", self.SRC)
+        row = dict(win("vagrant", "DESKTOP-566AT85", 4624, 2, domain="DESKTOP-566AT85"), _client_id="C.1")
+        ents, _ = map_agentic({WIN: [row]}, run_id="r1")
+        (collected,) = [e.id for e in ents if e.type == "account"]
+        self.assertIn(collected, mapped(REAL_ROWS)[0])
 
     def test_the_account_is_linked_to_what_it_ran(self):
-        blk = self.SRC[self.SRC.index('by_short.get("sessions"'):][:2200]
-        self.assertIn('"executed"', blk)
+        _, rels = mapped(REAL_ROWS)
+        ran = [r for r in rels if r.kind == "executed" and r.src == f"account:{ASSET}:vagrant"]
+        self.assertEqual([f"process:{ASSET}:1944:2026-09-23T10:01:02"], [r.dst for r in ran])
+        self.assertEqual("2026-09-23T10:01:02+00:00", ran[0].ts)
 
     def test_na_is_rejected_before_the_separator_is_rewritten(self):
         """Sessions writes DOMAIN/user and the graph speaks DOMAIN\\user, so
         rewriting first turns the literal "N/A" into the DOMAIN ACCOUNT "n\\a"
         — 38 processes' worth of a person who does not exist. Caught by
         driving the real mapper over the real rows."""
-        blk = self.SRC[self.SRC.index('by_short.get("sessions"'):][:2200]
-        self.assertLess(blk.index('user.lower() in ("", "n/a"'),
-                        blk.index('user.strip("/\\\\").replace("/", "\\\\")'))
+        self.assertEqual({}, mapped([r for r in REAL_ROWS if r["User Name"] == "N/A"])[0])
 
     def test_an_unqualified_account_loses_its_separator(self):
         """"/SYSTEM" would otherwise arrive as the user "\\system" — the same
         principal under a second name."""
-        self.assertIn('user.strip("/\\\\")', self.SRC)
+        self.assertEqual([f"account:{ASSET}:system"], list(mapped([r for r in REAL_ROWS if r["User Name"] == "/SYSTEM"])[0]))
 
     def test_the_machine_account_is_not_a_person(self):
-        blk = self.SRC[self.SRC.index('by_short.get("sessions"'):][:2200]
-        self.assertIn('endswith("$")', blk)
+        self.assertEqual({}, mapped([r for r in REAL_ROWS if r["User Name"].endswith("$")])[0])
 
 
 class TestTheDefaultRunProducesIdentities(unittest.TestCase):
@@ -121,12 +136,12 @@ class TestTheRowShapesThisWasBuiltAgainst(unittest.TestCase):
     Identities tab is exactly the bug this fixes."""
 
     def test_the_fields_the_mapper_reads_are_the_ones_volatility_writes(self):
-        src = _read("modules/backend/services/fusion/mappers/memory.py")
-        blk = src[src.index('by_short.get("sessions"'):][:2200]
-        for field in ("User Name", "Process ID", "Session Type", "Create Time"):
-            self.assertIn(field, blk, f"{field} is in the real output but unread")
-        for row in REAL_ROWS:
-            self.assertIn("User Name", row)
+        row = REAL_ROWS[1]
+        accounts, rels = mapped([row])
+        (account,) = accounts.values()
+        self.assertEqual(("vagrant", row["Session Type"]), (account.attrs["user"], account.attrs["session_type"]))
+        self.assertIn((f"process:{ASSET}:1944:2026-09-23T10:01:02", row["Create Time"]),
+                      [(r.dst, r.ts) for r in rels if r.kind == "executed"])
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
 
 import _optional_deps  # noqa: F401,E402
 import yaml  # noqa: E402
-from services.fusion import external_logs as X, sigma_eval as S  # noqa: E402
+from _engine import X, S, lib, sigma_eval  # noqa: E402
 
 
 def rule(detection, logsource=None, level="high"):
@@ -25,23 +25,24 @@ def rule(detection, logsource=None, level="high"):
                            "detection": detection})
 
 
+PROXY = {"url": "http://h/", "useragent": "q"}     # a rule runs only on the rows of its product: rule() is for a proxy's rows
+
+
 def hit(r, row):
-    ev = S.Event(row)
-    res = S._Lazy(r["searches"], ev)
-    return any(t(res) for t in r["trees"])
+    return bool(S.evaluate({**row, **PROXY}, [r]))
 
 
 class RuleIndex(unittest.TestCase):
-    """_Index skips rules without a try of each: it may never skip one that matches."""
+    """The index over the texts of all rules skips a rule without a try: it may never skip one that matches."""
 
     def hits(self, detection, *rows):
         r = rule(detection)
-        return [bool(S._Index([(0, r)]).candidates(S.Event(row))) for row in rows], [hit(r, row) for row in rows], r
+        return [hit(r, row) for row in rows], r
 
     def test_a_rule_waits_under_the_text_it_cannot_match_without(self):
-        may, does, r = self.hits({"a": {"Image|endswith": "\\\\whoami.exe"}, "f": {"User": "x"}, "condition": "a and not f"},
+        does, r = self.hits({"a": {"Image|endswith": "\\\\whoami.exe"}, "f": {"User": "x"}, "condition": "a and not f"},
                                  {"Image": "C:\\W\\WHOAMI.exe"}, {"Image": "C:\\W\\cmd.exe"}, {"other": "1"})
-        self.assertEqual(([True, False, False], [True, False, False]), (may, does))
+        self.assertEqual([True, False, False], does)
         self.assertTrue(r["clause"])
 
     def test_what_is_not_certain_is_always_tried(self):
@@ -60,20 +61,30 @@ class RuleIndex(unittest.TestCase):
                        ({"a": {"x|base64offset|contains": "http"}, "condition": "a"}, {"x": "..aHR0c.."}),
                        ({"k": ["mimikatz", "two words"], "condition": "k"}, {"m": "has Two Words in it"}),
                        ({"s1": {"x": "1"}, "s2": {"y": "2"}, "condition": "1 of s*"}, {"y": "2"})):
-            may, does, r = self.hits(d, row)
-            self.assertEqual(([True], [True]), (may, does), d)
+            does, r = self.hits(d, row)
+            self.assertEqual([True], does, d)
             self.assertTrue(r["clause"], d)
 
-    @unittest.skipUnless(S.load()["rules"], "no rules here")
     def test_no_installed_rule_is_skipped_on_a_row_made_to_match_it(self):
+        """The same rule "or" a search that never matches has no text to wait for: the engine tries it on each row."""
         made = 0
-        for r in S.load()["rules"][::3]:
+        files = sorted(f for d in S.RULE_DIRS for f in glob.glob(os.path.join(d, "**", "*.yml"), recursive=True))
+        for path in files[::3]:
+            with open(path, encoding="utf-8") as f:
+                doc = lib._sigma_yaml(f.read())[0]
+            det = doc.get("detection")
+            try:
+                r = rule(det)
+                always = rule({**det, "never": {"never|re": "(?!)"}, "condition": f"({det['condition']}) or never"})
+            except (S.Unsupported, TypeError):
+                continue
+            self.assertIsNone(always["clause"], path)
             row = {}
             for field, text, _whole, _wild in r["clause"] or ():
                 row.setdefault(field or "_text", text)
-            if row and hit(r, row):
+            if row and hit(always, row):
                 made += 1
-                self.assertTrue(S._Index([(0, r)]).candidates(S.Event(row)), r["title"])
+                self.assertTrue(hit(r, row), path)
         self.assertGreater(made, 20)
 
 
@@ -188,8 +199,9 @@ class WhichRulesRun(unittest.TestCase):
 
 
 class NoisyRulesAreContext(unittest.TestCase):
-    def test_a_listed_rule_loads_low_and_out_of_bursts(self):
+    def setUp(self):
         import tempfile, textwrap
+        from unittest import mock
         d = tempfile.mkdtemp()
         with open(os.path.join(d, "r.yml"), "w") as f:
             f.write(textwrap.dedent("""\
@@ -202,21 +214,19 @@ class NoisyRulesAreContext(unittest.TestCase):
         dl = os.path.join(d, "demote.yaml")
         with open(dl, "w") as f:
             f.write('11111111-2222-3333-4444-555555555555: "noisy"\n')
-        from unittest import mock
-        with mock.patch.object(S, "DEMOTE", dl):
-            S._CACHE["key"] = None
-            r = S.load(dirs=(d,))["rules"][0]
-        S._CACHE["key"] = None
+        for name, value in (("DEMOTE", dl), ("RULE_DIRS", (d,))):
+            p = mock.patch.object(sigma_eval, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_a_listed_rule_loads_low_and_out_of_bursts(self):
+        r = S.load()["rules"][0]
         self.assertEqual(("low", False), (r["level"], r["burst"]))
 
     def test_a_context_hit_is_not_counted_toward_a_burst(self):
-        from unittest import mock
-        r = rule({"sel": {"c-uri": "*x*"}, "condition": "sel"}, level="low")
-        r["burst"] = False
-        out = [{"n": {}, "raw": {"c-uri": "/x", "cs-method": "GET"}}]
-        with mock.patch.object(S, "load", return_value={"rules": [r]}):
-            X.sigma_pass(out)
-        self.assertEqual(["sigma (context): t"], out[0]["n"]["detected_by"])
+        out = [{"n": {}, "raw": {"c-uri": "/x", "url": "http://h/x", "useragent": "q"}}]
+        X.sigma_pass(out)
+        self.assertEqual(["sigma (context): Noisy"], out[0]["n"]["detected_by"])
 
 
 class SuricataHttp(unittest.TestCase):
@@ -371,7 +381,7 @@ class WildcardAfterABackslash(unittest.TestCase):
     def test_an_escaped_backslash_then_a_wildcard(self):
         # "USBSTOR\\\\*" = a backslash, then any text: the star was read as escaped.
         r = rule({"sel": {"TargetObject": "HKLM\\\\System\\\\CurrentControlSet\\\\Enum\\\\USBSTOR\\\\*"},
-                  "condition": "sel"}, {"category": "registry_event", "product": "windows"})
+                  "condition": "sel"})
         self.assertTrue(hit(r, {"TargetObject": "HKLM\\System\\CurrentControlSet\\Enum\\USBSTOR\\Disk&Ven_X\\FriendlyName"}))
         r = rule({"sel": {"CommandLine": "a\\*b"}, "condition": "sel"})
         self.assertTrue(hit(r, {"CommandLine": "a*b"}))
@@ -393,7 +403,7 @@ class EsxiSyslog(unittest.TestCase):
         return bool(S.evaluate(X.sigma_event(X._flat(raw)), [r], {}))
 
     def test_message_after_key_value_pairs(self):
-        self.assertTrue(self.fires(X._kv_row(self.HOSTD), "*ESXi Shell*has been enabled*"))
+        self.assertTrue(self.fires(X.read("\n".join([self.HOSTD] * 3))[1][0], "*ESXi Shell*has been enabled*"))
 
     def test_line_split_into_unnamed_columns(self):
         fm, rows, _ = X.read("\n".join([self.VOBD] * 3))
@@ -401,7 +411,7 @@ class EsxiSyslog(unittest.TestCase):
         self.assertTrue(self.fires(rows[0], "*SSH access has been enabled"))
 
     def test_plain_key_value_keeps_no_line(self):
-        self.assertNotIn("_line", X._kv_row("date=2025-01-01 srcip=1.2.3.4 dstip=5.6.7.8 action=deny"))
+        self.assertNotIn("_line", X.read("\n".join(["date=2025-01-01 srcip=1.2.3.4 dstip=5.6.7.8 action=deny"] * 3))[1][0])
 
 
 @unittest.skipUnless(os.path.isdir("/opt/sigma-rules/regression_data"), "SigmaHQ rules not installed here")

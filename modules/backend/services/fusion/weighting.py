@@ -366,7 +366,7 @@ def _glob(pattern: str):
     return re.compile(fnmatch.translate(pattern.lower()))
 
 
-# What a folded Hayabusa episode's exemplar row says (mappers/agentic.py). The
+# What a folded Hayabusa episode's exemplar row says (rust/fusion_rs/src/map_agentic). The
 # catalogue used to judge an episode by that ONE row: a browser helper launch at
 # 03:15 and a real getsystem pipe at 03:45 under the same rule were one episode,
 # the helper's row was the exemplar, and the getsystem went low with it.
@@ -389,18 +389,18 @@ _NO_VALUE = ("", "null", "-", "n/a", "none")
 
 
 def _cut_by_delimiter(attrs) -> bool:
-    """The command may end where the attacker's text says (mappers.details.cut_by_delimiter;
+    """The command may end where the attacker's text says (mappers.cut_by_delimiter;
     the "¦ ParentProc:" trap of night review 2). The mapper reads that on the whole Details
     when it cuts Details for display (cmd_cut); a cut Details without that verdict proves
     nothing -- padding past the cut hid the injected field (2026-12-16 review round 4)."""
-    from .mappers import details as DET
+    from . import mappers as DET
     if attrs.get("cmd_cut") is not None:
         return bool(attrs["cmd_cut"])
     return bool(attrs.get("truncated")) or DET.cut_by_delimiter(attrs.get("details"))
 
 
 def _ambiguous_fields(attrs) -> bool:
-    from .mappers import details as DET
+    from . import mappers as DET
     if attrs.get("cmd_cut") is not None:
         return bool(attrs["cmd_cut"])
     return DET.cut_by_delimiter(attrs.get("details"))
@@ -413,7 +413,7 @@ def own_text(attrs) -> tuple:
     context) read from Details -- NOT whole when the mapper cut the line or Details for
     display, or the script block is one part of several (attrs["truncated"]). ('', True)
     when it recorded none. A parent's command is not the row's."""
-    from .mappers import details as DET
+    from . import mappers as DET
     whole = not attrs.get("truncated")
     if str(attrs.get("ev_cmdline") or "").strip().lower() not in _NO_VALUE:
         return str(attrs["ev_cmdline"]), not _cut_by_delimiter(attrs)
@@ -425,10 +425,6 @@ def own_text(attrs) -> tuple:
     # a script that held " ¦ " ends where its text says, as a command does (round 11)
     return " ".join(str(pd[k]) for k in ("scriptblock", "payload", "data", "contextinfo")
                     if str(pd.get(k) or "").strip().lower() not in _NO_VALUE), whole and not _cut_by_delimiter(attrs)
-
-
-def own_command(attrs) -> str:
-    return own_text(attrs)[0]
 
 
 # Text a "lacks" test cannot read back: cmd's %v:~n,m% / !v:~n,m! substrings, any cmd
@@ -652,21 +648,3 @@ def apply_entity(e, rules=None, errors=None):
 
 
 # --------------------------------------------------------------- pattern rules
-
-def apply_patterns(g, rules=None, errors=None) -> dict:
-    """Run every pattern rule over the graph; {rule id: rows changed}."""
-    cat = rules if rules is not None else load()
-    done = {}
-    # What a pattern reads off an entity, read once for the whole pass: patterns change
-    # rows, never an entity (round 12). Gone when the pass ends, so nothing goes stale.
-    g.__dict__["_pattern_memo"] = {}
-    try:
-        for rule in cat.get("pattern_rules") or []:
-            try:
-                done[rule.get("id")] = int(_PATTERNS[rule["pattern"]](g, dict(rule.get("params") or {})) or 0)
-            except Exception as x:                      # noqa: BLE001
-                if errors is not None:
-                    errors.setdefault(rule.get("id", "?"), f"{type(x).__name__}: {x}"[:200])
-    finally:
-        g.__dict__.pop("_pattern_memo", None)
-    return done

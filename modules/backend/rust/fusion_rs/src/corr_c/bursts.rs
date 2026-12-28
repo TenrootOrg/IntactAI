@@ -1,6 +1,7 @@
 //! Detections that fired together; the ones that no burst holds; an archive among them.
 use super::scope::in_window;
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use crate::details::Details;
 use crate::rules_process::win_path;
 
@@ -152,6 +153,10 @@ fn core(evs: &[&Hit]) -> Recs {
     l
 }
 
+/// Different detections, and ATT&CK techniques among them, of a burst. Only calibrate.py's sweep sets others.
+pub static MIN_TITLES: AtomicUsize = AtomicUsize::new(3);
+pub static MIN_TECHNIQUES: AtomicUsize = AtomicUsize::new(2);
+
 /// `_coordinated_activity`: different detections close together on one host, with none of them known from the clean baseline
 pub fn coordinated_activity(g: &mut FusionGraph, window: &Window, baseline: &Baseline, cfg: &Phases, harm: Harm) -> Raises<()> {
     if window.start.is_none() && window.end.is_none() {
@@ -273,10 +278,10 @@ fn burst(g: &FusionGraph, burst_hot: &mut BurstHot, asset: &Str, logged: &str, s
         event_techniques(h.e, &mut techs)?;
     }
     if n_titles < 5 {
-        if n_titles < 3 || techs.is_empty() {
+        if n_titles < MIN_TITLES.load(Relaxed) || techs.is_empty() {
             return Ok(None);
         }
-        if techs.len() < 2 {
+        if techs.len() < MIN_TECHNIQUES.load(Relaxed) {
             let mut dumps = false;
             for h in seg {
                 if harm(h.e)? == DUMPS {

@@ -27,8 +27,9 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, weighting  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import weighting  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 from test_fusion_routine_folds import HAY, WIN, at, fuse, hay, host  # noqa: E402
 from test_fusion_night_n1 import MFT, ci, mft  # noqa: E402
 from test_fusion_membership import unreachable  # noqa: E402
@@ -204,11 +205,12 @@ class EgressNeedsAWeek(unittest.TestCase):                                      
         from test_fusion_night_fix_b import event, row
         g = graph({LOGONS: [win(u, "SRV1", 4624, lt, ip=self.IP, ws="KALI", at=m) for u, lt, m in logons]})
         h = next(a.id for a in g.by_type("asset"))
-        sig = [row(g, event(g, f"rdp{n}", h, "2026-03-03T12:00:00Z", eid_num=4624,
-                            title="External Remote RDP Logon from Public IP",
-                            details=f"Type: 10 ¦ TgtUser: mallory ¦ SrcComp: KALI ¦ SrcIP: {self.IP} ¦ LID: {n}"))
-               for n in (1, 2)]
+        for n in (1, 2):
+            row(g, event(g, f"rdp{n}", h, "2026-03-03T12:00:00Z", eid_num=4624,
+                         title="External Remote RDP Logon from Public IP",
+                         details=f"Type: 10 ¦ TgtUser: mallory ¦ SrcComp: KALI ¦ SrcIP: {self.IP} ¦ LID: {n}"))
         correlate._egress_logons(g, {})
+        sig = g.findings[-2:]                              # the step gives new objects
         ident = [f for f in g.findings if "public address" in f.title]
         return g.public_sources[self.IP][0], [f.severity for f in ident], \
             [(f.severity, (f.lowered_by or {}).get("rule")) for f in sig]
@@ -257,15 +259,15 @@ class AdFindQuotedSwitches(unittest.TestCase):                                  
 
 class AWindowsTreeAnyUserCanWrite(unittest.TestCase):                                 # 10
     def test_nested_under_a_user_folder_is_high(self):
-        from services.fusion import rules_process as rp
+        from _engine import P as rp
         for p in (r"C:\Users\Public\Windows\System32\svchost.exe", r"C:\ProgramData\Windows\System32\lsass.exe",
                   r"C:\Users\a1\AppData\Local\Temp\Windows\System32\svchost.exe"):
-            self.assertEqual("high", rp.os_name_tier(p.rsplit("\\", 1)[-1], p), p)
+            self.assertEqual("high", rp._os_name_tier(p.rsplit("\\", 1)[-1], p), p)
 
     def test_a_container_layer_is_still_medium(self):
-        from services.fusion import rules_process as rp
+        from _engine import P as rp
         p = r"C:\ProgramData\docker\windowsfilter\0a1b2c\Files\Windows\System32\svchost.exe"
-        self.assertEqual("medium", rp.os_name_tier("svchost.exe", p))
+        self.assertEqual("medium", rp._os_name_tier("svchost.exe", p))
 
 
 class NativeMessagingNeedsTheRealBrowserAndHelper(unittest.TestCase):                 # 11

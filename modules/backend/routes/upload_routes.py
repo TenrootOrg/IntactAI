@@ -192,7 +192,7 @@ def _fuse_offline_import(import_result, upload_run_id):
         # H.DA9TC7LTQRN9S, was adopted into a fresh case afterwards and returned
         # all 188,790 rows.) Measured, the unscoped read was half wasted — 581 MB
         # of 1,158 MB across stored payloads was artifacts with no mapper.
-        from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS
+        from services.fusion.mappers import SUPPORTED_ARTIFACTS
         add_log_to_run(upload_run_id, "[Import] Reading imported data into the case…")
         fetch_errors = []
         # Straight to disk (stream_to): a 69-host upload held every row in memory and

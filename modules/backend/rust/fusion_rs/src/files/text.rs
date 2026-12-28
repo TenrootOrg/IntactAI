@@ -2,7 +2,7 @@
 //! document. A position in Python counts characters, here bytes: a limit is counted, a place is not.
 use super::gz::Gunzip;
 use super::{Fail, Res};
-use crate::json;
+use crate::{json, parse};
 use crate::lazy_re;
 use crate::pyre::{I, M};
 use crate::value::{digit, head, is_space, split_lines, strip, Val};
@@ -294,14 +294,6 @@ pub fn read_text(path: &str, limit: Option<usize>) -> Res<String> {
 }
 
 // -- pieces ---------------------------------------------------------------------------
-/// What the cuts need of the log reader.
-pub trait LogReader: Send {
-    /// `read(text)`: the format, and the columns of the first row (none when there is no row)
-    fn first(&self, text: &str) -> Res<(String, Vec<String>)>;
-    /// `_is_header` of a line of a CSV; false where Python raises
-    fn is_header(&self, line: &str, delimiter: char) -> bool;
-}
-
 enum Step {
     Start,
     /// The records of a JSON list, from byte `at` of `buf`.
@@ -318,13 +310,12 @@ enum Step {
 
 /// `pieces`: the file's text, whole when it fits in `size` characters, else in pieces that each read
 /// like a file of their own: cut between records, the column header repeated.
-pub struct Pieces<L> {
+pub struct Pieces {
     text: Chars,
     size: usize,
     limit: Option<u64>,
     ratio: u64,
     total: u64,
-    log: L,
     step: Step,
     buf: String,
     seen: usize,            // characters before `buf`
@@ -341,8 +332,8 @@ lazy_re!(DASH_NUMBER, r#"(":\s*)-(\s*[,}])"#);
 const TOO_BIG: &str = "this is one JSON document that is too large to read at once, and its list of records \
                        was not found: export it as JSON lines (one record per line)";
 
-impl<L: LogReader> Pieces<L> {
-    pub fn open(path: &str, size: usize, bomb: (u64, u64), log: L) -> Res<Self> {
+impl Pieces {
+    pub fn open(path: &str, size: usize, bomb: (u64, u64)) -> Res<Self> {
         let mut limit = None;
         if let Source::Gzip(_) = Source::open(path)? {
             let mut f = File::open(path)?;
@@ -355,7 +346,7 @@ impl<L: LogReader> Pieces<L> {
             }
             limit = Some(max);
         }
-        Ok(Pieces { text: Chars::open(path)?, size, limit, ratio: bomb.1, total: 0, log, step: Step::Start, buf: String::new(), seen: 0,
+        Ok(Pieces { text: Chars::open(path)?, size, limit, ratio: bomb.1, total: 0, step: Step::Start, buf: String::new(), seen: 0,
                     header: Vec::new(), fmt: String::new(), csvish: false })
     }
 
@@ -384,25 +375,11 @@ impl<L: LogReader> Pieces<L> {
                         self.step = Step::Lines;
                     }
                 }
-                Step::Records { mut at } => {
-                    let b = self.buf.as_bytes();
-                    let mut recs = String::new();
-                    loop {
-                        at = gap(&self.buf, at);
-                        if b.get(at) == Some(&b']') {
-                            self.step = Step::AfterList { at };
-                            break;
-                        }
-                        let Some(end) = json_end(b, at, 0) else {
-                            self.step = Step::Cut { at };
-                            break;
-                        };
-                        recs.push(if recs.is_empty() { '[' } else { ',' });
-                        recs.push_str(&self.buf[at..end]);
-                        at = end;
-                    }
+                Step::Records { at } => {
+                    let (mut recs, at, whole) = records(&self.buf, at);
+                    self.step = if whole { Step::AfterList { at } } else { Step::Cut { at } };
                     // One record larger than several pieces.
-                    if matches!(self.step, Step::Cut { .. }) && b.len() - at > 4 * self.size && count(&self.buf[at..]) > 4 * self.size {
+                    if !whole && self.buf.len() - at > 4 * self.size && count(&self.buf[at..]) > 4 * self.size {
                         return Err(Fail::Value(TOO_BIG.into()));
                     }
                     if !recs.is_empty() {
@@ -481,7 +458,8 @@ impl<L: LogReader> Pieces<L> {
         let mut lines = split_lines(start);
         lines.truncate(400);
         self.header = lines.iter().filter(|l| l.starts_with('#')).map(|l| l.to_string()).collect();
-        let (fmt, columns) = self.log.first(&lines[..lines.len().saturating_sub(1)].join("\n"))?;
+        let (fmt, rows, _) = parse::read(&lines[..lines.len().saturating_sub(1)].join("\n"), &mut Default::default());
+        let columns: Vec<&str> = rows.first().map_or_else(Vec::new, |r| r.iter().map(|(k, _)| &**k).collect());
         self.csvish = matches!(fmt.as_str(), "csv" | "tsv");
         if (self.csvish || fmt == "space") && !columns.iter().all(|c| UNNAMED.is_full(c)) {
             self.header.extend(lines.iter().find(|l| !strip(l).is_empty() && !l.starts_with('#')).map(|l| l.to_string()));
@@ -511,7 +489,7 @@ impl<L: LogReader> Pieces<L> {
             // A data row has a time or an address.
             if line.contains(delimiter) && !has_numbers(line) {
                 let line = line.trim_end_matches('\r');
-                if self.log.is_header(line, delimiter) {
+                if parse::header_line(line, delimiter as u8) {
                     *old = line.to_owned();
                     return;
                 }
@@ -520,7 +498,7 @@ impl<L: LogReader> Pieces<L> {
     }
 }
 
-impl<L: LogReader> Iterator for Pieces<L> {
+impl Iterator for Pieces {
     type Item = Res<String>;
     fn next(&mut self) -> Option<Res<String>> {
         let got = self.step().transpose();
@@ -631,6 +609,27 @@ fn first_record(buf: &str) -> Res<usize> {
         return Ok(at + 1);
     }
     json_list(head(buf, 1 << 20)).ok_or_else(|| Fail::Value(TOO_BIG.into()))
+}
+
+/// The records of a list from byte `at` that are whole, as a list that is still open: "[a,b"; where they end; is that the list's end?
+fn records(buf: &str, mut at: usize) -> (String, usize, bool) {
+    let mut recs = String::new();
+    loop {
+        at = gap(buf, at);
+        if buf.as_bytes().get(at) == Some(&b']') {
+            return (recs, at, true);
+        }
+        let Some(end) = json_end(buf.as_bytes(), at, 0) else { return (recs, at, false) };
+        recs.push(if recs.is_empty() { '[' } else { ',' });
+        recs.push_str(&buf[at..end]);
+        at = end;
+    }
+}
+
+/// The start of one JSON document: its whole records as a list, none when it has no whole one
+pub fn first_records(buf: &str) -> Option<String> {
+    let recs = records(buf, first_record(buf).ok()?).0;
+    (!recs.is_empty()).then(|| recs + "]")
 }
 
 /// The end of `"[^"]{1,80}"\s*:\s*\[(?=\s*\{)`, the document's first list of objects. By hand: on a
@@ -765,7 +764,7 @@ fn string_end(b: &[u8], mut i: usize) -> Option<usize> {
 // -- documents ------------------------------------------------------------------------
 /// `readable`: a document's text, a piece at a time: JSON as one "name: value" line per value, and
 /// a line longer than a row keeps cut into several.
-pub fn readable<L: LogReader + 'static>(path: &str, log: L) -> Res<impl Iterator<Item = Res<String>> + Send> {
+pub fn readable(path: &str) -> Res<impl Iterator<Item = Res<String>> + Send> {
     const WHOLE: usize = 32 << 20;
     let mut one = None;
     if std::fs::metadata(path)?.len() < WHOLE as u64 {
@@ -785,7 +784,7 @@ pub fn readable<L: LogReader + 'static>(path: &str, log: L) -> Res<impl Iterator
             }
         }
     } else {
-        pieces = Some(Pieces::open(path, 64 << 20, BOMB, log)?);
+        pieces = Some(Pieces::open(path, 64 << 20, BOMB)?);
     }
     Ok(one.into_iter().map(Ok).chain(pieces.into_iter().flatten()).map(|t| t.map(wrap)))
 }

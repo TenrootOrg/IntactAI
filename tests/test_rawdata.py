@@ -129,7 +129,7 @@ class TestSources(Base):
         self.assertTrue(all("ClientId IN (" in q for q in hq))
 
     def test_mapped_flag_follows_the_mapper(self):
-        from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS
+        from services.fusion.mappers import SUPPORTED_ARTIFACTS
         out = rawdata.raw_sources("c1", {})
         for s in out["sources"]:
             self.assertEqual(s["mapped"], s["artifact"].split("/")[0].lower() in SUPPORTED_ARTIFACTS)

@@ -17,8 +17,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from . import correlate, store, severity as sev
-from .mappers import map_agentic
+from . import correlate, native, store, severity as sev
 
 FIX_DIR = os.path.join(os.path.dirname(__file__), "fixtures")
 
@@ -62,14 +61,9 @@ def _case_window(window):
 
 
 def _contribution(fx: dict):
-    # Same ingest as every production Velociraptor path: the artifact allowlist and the
-    # source relabel. Without the allowlist, attack2's netstat, services and scheduled-task
-    # rows were scored here although a case never fuses them.
-    ents, rels = map_agentic(store._filter_supported(fx["collected_data"]), run_id=fx["run_id"],
-                             hostnames={fx["client_id"]: fx["hostname"]},
-                             collected_at=CAL_REF.strftime("%Y-%m-%dT%H:%M:%S"))
-    store._relabel_source(ents, rels, "agentic", "velociraptor")
-    return ents, rels
+    # Same ingest as every production Velociraptor path: the artifact allowlist and the source's name.
+    return native.map_velociraptor(fx["collected_data"], fx["run_id"], {fx["client_id"]: fx["hostname"]},
+                                   CAL_REF.strftime("%Y-%m-%dT%H:%M:%S"), None)
 
 
 def build_baseline(name: str) -> dict:
@@ -156,11 +150,10 @@ def sweep(titles_grid=(2, 3, 4, 5), techniques_grid=(2, 3)) -> list:
     report each config's macro-F1 — so the operating point is chosen against ground
     truth (recognise the attack, zero FP on clean), not guessed."""
     rows = []
-    saved = (correlate.COORD_MIN_TITLES, correlate.COORD_MIN_TECHNIQUES)
     try:
         for mt in titles_grid:
             for ta in techniques_grid:
-                correlate.COORD_MIN_TITLES, correlate.COORD_MIN_TECHNIQUES = mt, ta
+                native.lib._burst_thresholds(mt, ta)
                 res = evaluate(verbose=False)
                 raw = evaluate(verbose=False, with_baseline=False)
                 macro = sum(s["f1"] for s in res.values()) / max(len(res), 1)
@@ -171,7 +164,7 @@ def sweep(titles_grid=(2, 3, 4, 5), techniques_grid=(2, 3)) -> list:
                              "clean_fp": clean_fp, "clean_fp_new_case": clean_fp_new,
                              "attack_recall": attack_r})
     finally:
-        correlate.COORD_MIN_TITLES, correlate.COORD_MIN_TECHNIQUES = saved
+        native.lib._burst_thresholds(3, 2)                    # corr_c/bursts.rs
     rows.sort(key=lambda r: (-r["macro_f1"], r["clean_fp"], -r["min_titles"]))
     # clean_fp_new_case: the same thresholds on a new case (no baseline), so a threshold
     # is never chosen because a baseline hid the noise an analyst would meet.

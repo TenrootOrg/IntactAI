@@ -1,15 +1,14 @@
-//! The way between the graph of schema.py and that of schema.rs, and the functions for the comparison.
+//! The way between the graph of schema.py and that of schema.rs, and single steps for the tests.
 use crate::json::Names;
 use crate::keys::{self, Legacy};
 use crate::py::{from_py, row_from, row_to, rows_from, to_py};
 use crate::schema::{Dict, Entity, Evidence, EvidenceRef, Finding, FusionGraph, Relationship, Skips};
 use crate::value::{Row, Str, Val};
-use crate::{anomaly, resolve, severity, ts};
+use crate::{anomaly, resolve, severity};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PySet, PyString, PyTuple};
-use std::sync::Arc;
 
 type Obj<'p> = Bound<'p, PyAny>;
 
@@ -444,12 +443,6 @@ fn _entity<'p>(py: Python<'p>, o: Obj<'p>) -> PyResult<Option<Obj<'p>>> {
     let mut e = b.entity_from(&o)?;
     if e.sanitize() { b.entity_to(&e).map(Some) } else { Ok(None) }
 }
-#[pyfunction]
-fn _relationship<'p>(py: Python<'p>, o: Obj<'p>) -> PyResult<Option<Obj<'p>>> {
-    let mut b = Bridge::new(py)?;
-    let mut r = b.relationship_from(&o)?;
-    if r.sanitize() { b.relationship_to(&r).map(Some) } else { Ok(None) }
-}
 /// (the finding there and back, ids, watermark, shown_severity)
 #[pyfunction]
 fn _finding<'p>(py: Python<'p>, o: Obj<'p>) -> PyResult<(Obj<'p>, Vec<String>, String, String)> {
@@ -497,15 +490,6 @@ fn _graph<'p>(py: Python<'p>, o: Obj<'p>, prune: Option<usize>, into: Option<Obj
         Some(i) => b.graph_into(&g, &i).map(|()| i),
         None => b.graph_to(&g),
     }
-}
-/// For each id its edges out and in; then before_current_name for each finding
-#[pyfunction]
-#[allow(clippy::type_complexity)]
-fn _edges<'p>(py: Python<'p>, o: Obj<'p>) -> PyResult<(Vec<(Vec<String>, Vec<String>)>, Vec<bool>)> {
-    let g = Bridge::new(py)?.graph_from(&o)?;
-    let k = |r: &Arc<Relationship>| format!("{}|{}|{}", r.src, r.dst, r.kind);
-    Ok((g.entities.keys().map(|i| (g.out_edges(i).map(k).collect(), g.in_edges(i).map(k).collect())).collect(),
-        g.findings.iter().map(|f| g.before_current_name(f)).collect()))
 }
 #[pyfunction]
 fn _wider(a: Option<String>, b: Option<String>, min: bool) -> Option<String> {
@@ -563,37 +547,9 @@ fn _key(name: &str, args: Bound<'_, PyTuple>) -> PyResult<(Option<String>, Vec<(
     Ok((r, old.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()))
 }
 #[pyfunction]
-fn _logon_key(d: Bound<'_, PyDict>) -> PyResult<(Vec<(String, String)>, String)> {
-    let k = keys::logon_key(&row_from(&d)?);
-    Ok((k.0.into_iter().map(|(a, b)| (a.to_string(), b)).collect(), k.1))
-}
-#[pyfunction]
-fn _merge_logon_groups<'p>(py: Python<'p>, a: Obj<'p>, b: Obj<'p>) -> PyResult<Obj<'p>> {
-    let l = |o| from_py(o).map(|v| if let Val::List(l) = v { l } else { Vec::new() });
-    to_py(py, &Val::List(keys::merge_logon_groups(&l(&a)?, &l(&b)?).map_err(PyValueError::new_err)?))
-}
-/// Places of the items, by episode; `ends`: the end of each, when it has one of its own
-#[pyfunction]
-fn _split_episodes(times: Vec<Option<String>>, gap: f64, ends: Option<Vec<Option<String>>>) -> Vec<Vec<usize>> {
-    let at = |l: &[Option<String>], i: usize| l.get(i).and_then(|t| t.as_deref()).and_then(ts::to_utc);
-    let end = ends.map(|e| move |i: &usize| at(&e, *i));
-    keys::split_episodes(0..times.len(), |i| at(&times, *i), gap, end.as_ref().map(|f| f as &dyn Fn(&usize) -> Option<ts::Moment>))
-}
-#[pyfunction]
-fn _is_flagged<'p>(py: Python<'p>, e: Obj<'p>, n_hosts: Option<i64>, fleet: Option<i64>, min_fleet: i64) -> PyResult<Option<String>> {
-    Ok(keys::is_flagged_indicator(&Bridge::new(py)?.entity_from(&e)?, n_hosts, fleet, min_fleet))
-}
-#[pyfunction]
 fn _lowered<'p>(py: Python<'p>, rated: &str, to: &str, rule: &str, reason: &str) -> PyResult<(String, Option<Bound<'p, PyDict>>)> {
     let (s, by) = severity::lowered(rated, to, rule, reason);
     Ok((s.to_string(), by.map(|d| row_to(py, &d)).transpose()?))
-}
-#[pyfunction]
-fn _raise_to<'p>(py: Python<'p>, f: Obj<'p>, to: &str) -> PyResult<Obj<'p>> {
-    let mut b = Bridge::new(py)?;
-    let mut x = b.finding_from(&f)?;
-    severity::raise_to(&mut x, to);
-    b.finding_to(&x)
 }
 #[pyfunction]
 fn _score_row(d: Bound<'_, PyDict>) -> PyResult<i64> {
@@ -619,20 +575,13 @@ fn _resolve<'p>(py: Python<'p>, g: Obj<'p>, question: &str, history: Obj<'p>) ->
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_entity, m)?)?;
-    m.add_function(wrap_pyfunction!(_relationship, m)?)?;
     m.add_function(wrap_pyfunction!(_finding, m)?)?;
     m.add_function(wrap_pyfunction!(_build, m)?)?;
     m.add_function(wrap_pyfunction!(_stored, m)?)?;
     m.add_function(wrap_pyfunction!(_graph, m)?)?;
-    m.add_function(wrap_pyfunction!(_edges, m)?)?;
     m.add_function(wrap_pyfunction!(_wider, m)?)?;
     m.add_function(wrap_pyfunction!(_key, m)?)?;
-    m.add_function(wrap_pyfunction!(_logon_key, m)?)?;
-    m.add_function(wrap_pyfunction!(_merge_logon_groups, m)?)?;
-    m.add_function(wrap_pyfunction!(_split_episodes, m)?)?;
-    m.add_function(wrap_pyfunction!(_is_flagged, m)?)?;
     m.add_function(wrap_pyfunction!(_lowered, m)?)?;
-    m.add_function(wrap_pyfunction!(_raise_to, m)?)?;
     m.add_function(wrap_pyfunction!(_score_row, m)?)?;
     m.add_function(wrap_pyfunction!(_process_score, m)?)?;
     m.add_function(wrap_pyfunction!(_resolve, m)?)?;

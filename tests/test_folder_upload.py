@@ -119,7 +119,10 @@ class Pieces(unittest.TestCase):
 
     def test_a_settings_file_keeps_every_value(self):
         from services.fusion import file_readers as R
-        lines = list(R._leaves({"name": "x", "tags": ["a", "b"], "hosts": [{"ip": f"10.0.0.{i}"} for i in range(500)]}))
+        path = os.path.join(self.tmp, "settings.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"name": "x", "tags": ["a", "b"], "hosts": [{"ip": f"10.0.0.{i}"} for i in range(500)]}, f)
+        lines = "".join(R.readable(path)).splitlines()
         self.assertEqual(["name: x", "tags: a, b", "hosts: ip=10.0.0.0"], lines[:3])
         self.assertEqual(502, len(lines))
 

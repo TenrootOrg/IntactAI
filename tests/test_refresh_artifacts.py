@@ -182,7 +182,7 @@ class TheNewRowsStillMap(unittest.TestCase):
 
     def _map(self, artifact, row):
         import _optional_deps  # noqa: F401
-        from services.fusion.mappers.agentic import map_agentic
+        from services.fusion.mappers import map_agentic
         ents, _ = map_agentic({artifact: [{"ClientId": "C.1", **row}]}, run_id="r1", hostnames={"C.1": "HOST1"})
         return [e for e in ents if e.type == "event"]
 

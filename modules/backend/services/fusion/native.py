@@ -1,105 +1,100 @@
-"""The compiled part of Case Analysis (modules/backend/rust/fusion_rs), and when it is used.
-
-Each function here has the same result as the Python code it stands for. That code stays: it
-runs when the library is not there, when it cannot do a part, and when it fails on one."""
+"""Case Analysis's engine: the compiled library of modules/backend/rust/fusion_rs. It alone reads, maps and
+correlates the evidence. When it fails on a file or on a run, that file or run has an error and the others go on."""
 from __future__ import annotations
 
 import os
 
+
+class _Missing:
+    """A source tree with no build, or another processor: Intact starts, and only Case Analysis says what is wrong."""
+    def __init__(self, why):
+        self._why = why
+
+    def __getattr__(self, name):
+        raise RuntimeError(f"the Case Analysis engine is not installed ({self._why}): build it with modules/backend/rust/fusion_rs/build.sh")
+
+
 try:
     from . import fusion_rs as lib
-except ImportError:                                        # a source tree with no build, or another processor
-    lib = None
+    # A crash in the library arrives as a PanicException, and that is no Exception: it would pass each `except Exception`
+    # and end the thread of an upload or of a fuse, which then stays "running" for ever.
+    lib.Panic.__bases__ = (RuntimeError,)
+except ImportError as _e:
+    lib = _Missing(_e)
+except AttributeError as _e:
+    lib = _Missing(f"it is older than this Python code: {_e}")
 
-ASKS_MODEL = "model"
 _rules_key = None
 
 
-def on() -> bool:
-    return lib is not None and os.getenv("INTACT_FUSION_RUST") != "0"
+def run(name, *args, **options):
+    """lib.<name>(...); a crash says where."""
+    f = getattr(lib, name)
+    try:
+        return f(*args, **options)
+    except RuntimeError as e:
+        if isinstance(lib, _Missing) or not isinstance(e, lib.Panic):
+            raise
+        raise RuntimeError(f"the Case Analysis engine stopped in {name.strip('_')}: {e}") from e
 
 
-def _rules() -> None:
-    """The box's own rules file, and the layouts in both, whenever one of them changes."""
+def rules() -> None:
+    """The rules and the layouts of config/external_log_rules.yaml and of the box's own file, when one of them changed. A
+    broken local file never takes the shipped rules down with it: it is said and skipped."""
     global _rules_key
+    import re
+    import yaml
     from . import external_logs as x
-    now = x.rules()
-    if now["key"] != _rules_key or now["key"] is None:
-        lib._rules_paths([x.RULES_PATH, *x.LOCAL_RULES])
-        lib._set_layouts(now["layouts"])
-        # A rule that only Python can read must not be lost.
-        lost = {r["id"] for r in now["native"]} ^ set(lib._rules()[0])
-        if lost:
-            raise ValueError(f"these rules need the standard reader: {', '.join(sorted(map(str, lost))[:5])}")
-        _rules_key = now["key"]
+    paths = [x.RULES_PATH, *x.LOCAL_RULES]
+    key = [(p, os.path.getmtime(p) if os.path.exists(p) else None) for p in paths]
+    if key == _rules_key:
+        return
+    docs = []
+    for p in (p for p, at in key if at is not None):
+        try:
+            with open(p) as fh:
+                docs.append(yaml.safe_load(fh) or {})
+        except Exception as e:                             # noqa: BLE001
+            print(f"[EXTERNAL-LOGS] {p} unreadable, ignored: {e}", flush=True)
+    off, layouts = {i for d in docs for i in d.get("disable") or []}, []
+    for lo in (lo for d in reversed(docs) for lo in d.get("layouts") or []):               # the box's own layouts first
+        if isinstance(lo, dict) and lo.get("id") not in off and lo.get("line") and (lo.get("columns") or "(?P<" in lo["line"]):
+            try:
+                layouts.append({**lo, "rx": re.compile(lo["line"])})
+            except re.error as e:
+                print(f"[EXTERNAL-LOGS] layout {lo.get('id')} skipped, bad line: {e}", flush=True)
+    run("_rules_paths", paths)
+    run("_set_layouts", layouts)
+    named = {r["id"] for d in docs for r in d.get("native") or [] if isinstance(r, dict) and r.get("fields") and r.get("match")}
+    lost = named - off - set(lib._rules()[0])
+    if lost:                                               # a rule must not be lost without a word
+        print(f"[EXTERNAL-LOGS] rules skipped, bad match: {', '.join(sorted(map(str, lost)))}", flush=True)
+    _rules_key = key
 
 
-def _is_header(line, delimiter) -> bool:
-    import csv
-    from . import external_logs as x
-    return x._is_header(next(csv.reader([line], delimiter=delimiter)))
+def sigma():
+    """The Sigma rules, read again when a folder changes."""
+    from . import sigma_eval as s
+    return run("_sigma_rules", *s.where())
 
 
-def pieces(path, size):
-    """external_logs.pieces."""
-    from . import external_logs as x, file_readers as r
-    return lib._pieces(str(path), size, x.read, _is_header, (r.BOMB_FROM, r.BOMB_RATIO))
-
-
-def readable(path):
-    """file_readers.readable."""
-    from . import external_logs as x
-    return lib._readable(str(path), x.read, _is_header)
-
-
-def waste():
-    """What one upload has already shown (waste.rs), or None: then each row is read and kept."""
-    return lib.Waste() if on() and hasattr(lib, "Waste") else None
-
-
-def read_piece(text, log, known, no_model=(), **options):
-    """external_logs._read_piece: (rows, summary), None when Python has to read this piece, or
-    ASKS_MODEL when `model` is set and it has lines without a structure. The rows are the library's
-    own object: see `soften`, `tag` and `block` in piece.rs. `no_model`: the log lines that say why
-    no model reads the free text."""
-    if not on():
-        return None
+def read_piece(text, log, known, **options):
+    """external_logs._read_piece: (rows, summary). The rows are the library's own object: see `soften`, `tag` and
+    `block` in piece.rs. The option `model`: (lines, why) -> (rows, stats), or None when no model reads them."""
     from . import sigma_eval as s
     given = isinstance(text, tuple)
-    try:
-        _rules()
-        before = {k: known[k] for k in ("mapping", "scales") if known.get(k)}
-        done = lib.read_piece(None if given else text, (text[0], list(text[1])) if given else None, before, options,
-                              ([str(d) for d in s.RULE_DIRS], s.DEMOTE, s.BUNDLED, s.MIN_LEVEL))
-    except Exception as e:                                 # noqa: BLE001 -- the Python reader takes the piece
-        print(f"[EXTERNAL-LOGS] the Rust reader failed, Python reads this part: {type(e).__name__}: {e}", flush=True)
-        log("The fast reader could not read this part. Intact reads it with the standard reader", "warning")
-        return None
-    if done is None:
-        return ASKS_MODEL
+    rules()
+    before = {k: known[k] for k in ("mapping", "scales") if known.get(k)}
+    rows, summary, lines = run("read_piece", None if given else text, (text[0], list(text[1])) if given else None, before, options, s.where())
     known.update(before)
-    rows, summary, lines = done
     for line in lines:
-        if " line(s) as text, with the IPs" in line[0]:
-            for reason in no_model:
-                log(*reason)
         log(*line)
     return rows, summary
 
 
-def _tried(what, run):
-    """run(), or None when it fails: the Python code then does the same work, and says itself what is wrong."""
-    if not on():
-        return None
-    try:
-        return run()
-    except Exception as e:                                 # noqa: BLE001
-        print(f"[FUSION] Rust failed on {what}, Python does it: {type(e).__name__}: {e}", flush=True)
-        return None
-
-
 class Saved:
-    """The saved rows of a run that nobody has read: Rust opens the file itself. `load` reads them for Python."""
+    """The saved rows of a run that nobody has read: the engine opens the file itself. `load` reads them, and
+    writes a file of an older layout again with one row on each line."""
     def __init__(self, path, load):
         self.path, self.load, self.readable = path, load, True
 
@@ -107,54 +102,36 @@ class Saved:
         return self.readable
 
 
-def map_velociraptor(rows, run_id, hostnames, collected_at, limit):
-    """store._map_velociraptor of a run that is saved with one row on each line: (entities, relationships), else None."""
+def _mapped(rows, from_file, from_rows):
     path = getattr(rows, "path", None)
-    if not path:
-        return None
+    if path and (done := from_file(path)) is not None:     # None: a file of an older layout
+        return done
+    if isinstance(rows, Saved):
+        loaded = rows.load()
+        rows.readable = bool(loaded)
+        return _mapped(loaded, from_file, from_rows)
+    return from_rows({k: list(v or ()) for k, v in (rows or {}).items()})
+
+
+def map_velociraptor(rows, run_id, hostnames, collected_at, limit):
+    """(entities, relationships) of a run's Velociraptor rows: of the artifacts that have a mapper, without the events
+    outside `limit` (timeframe.Window)."""
     window = limit and tuple(t.isoformat() if t else "" for t in (limit.lo, limit.hi))
-    done = _tried(f"run {run_id}", lambda: lib._map_agentic_file(path, run_id, hostnames, collected_at, "velociraptor", window, True))
-    if done is None:
-        return None
-    (ents, rels, skipped), _ = done
+    how = run_id, hostnames, collected_at, "velociraptor", window, True
+    (ents, rels, skipped), _ = _mapped(rows, lambda path: run("_map_agentic_file", path, *how), lambda rows: run("_map_agentic", rows, *how))
     if limit:
         limit.skipped += skipped
     return ents, rels
 
 
 def map_external(rows, run_id, data_type, label):
-    path = getattr(rows, "path", None)
-    return _tried(f"log {run_id}", lambda: lib._map_external_file(path, run_id, data_type, label)) if path else None
-
-
-def find_rows(path, words, lo, hi, cap):
-    """(number of saved rows that hold every word, the first and the last of them as (row number, text)), else None."""
-    return _tried("the search in the rows", lambda: lib._find_rows(path, words, lo, hi, cap))
-
-
-def map_cloud(finds, run_id, provider, account, context, alias):
-    done = _tried(f"scan {run_id}", lambda: lib._map_cloud(finds, run_id, provider, account, context, alias))
-    return done and done[0]
-
-
-def map_memory(payload, run_id, asset, hostname):
-    return _tried(f"memory {run_id}", lambda: lib._map_memory(payload, run_id, asset, hostname))
-
-
-def candidates(graph):
-    done = _tried("the identity links", lambda: lib.People(graph).candidates())
-    return done and done[0]
+    how = run_id, data_type, label
+    return _mapped(rows, lambda path: run("_map_external_file", path, *how), lambda rows: run("_map_external", rows, *how))
 
 
 def assemble(case_id, contributions, run_ids, **options):
-    """correlate.assemble, or None: `contributions` can then be used up, and the errors it noted are gone again."""
     from . import weighting
-    errors = options.get("errors")
-    noted = len(errors or ())
     # _assemble tells "not given" from None for this one
     options = {k: v for k, v in options.items() if v is not None or k == "min_severity"}
     paths = [p for p in weighting.LOCAL_NAMES if os.path.exists(p)] + [weighting.CATALOGUE]
-    done = _tried(f"the graph of case {case_id}", lambda: lib._assemble(case_id, contributions, run_ids, options, paths))
-    if done is None and errors:
-        del errors[noted:]
-    return done and done[0]
+    return run("_assemble", case_id, contributions, run_ids, options, paths)[0]

@@ -2,7 +2,7 @@
 without a parser per vendor, and joins the case only where it meets it.
 
 Executed against the real code: services/fusion/external_logs.py (shapes, column
-detection, the model fallback), mappers/external.py and correlate.assemble.
+detection, the model fallback), rust/fusion_rs/src/map_other/external.rs and correlate.assemble.
 """
 import gzip
 import json
@@ -17,8 +17,9 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, external_logs as X, schema  # noqa: E402
-from services.fusion.mappers.external import map_external  # noqa: E402
+from _engine import X  # noqa: E402
+from services.fusion import correlate, schema  # noqa: E402
+from services.fusion.mappers import map_external  # noqa: E402
 
 ELASTIC = json.dumps({"hits": {"hits": [{"_source": {
     "@timestamp": "2026-10-01T10:00:00Z", "host": {"name": "WS01"}, "user": {"name": "CORP\\jdoe"},
@@ -134,7 +135,7 @@ class Shapes(unittest.TestCase):
               "<EventID>4104</EventID><Channel>Microsoft-Windows-PowerShell/Operational</Channel></System>"
               "<EventData><Data Name='ScriptBlockText'>Get-DomainComputer {n}</Data></EventData></Event>")
         text = "\r\n".join([ev.format(n=1), "garbage & < here", ev.format(n=2), ev.format(n=3).replace("</Data>", "")])
-        rows = X._xml_rows(text)
+        _, rows, _ = X.read(text)
         self.assertEqual(["Get-DomainComputer 1", "Get-DomainComputer 2"], [r["ScriptBlockText"] for r in rows])
 
     def test_gzip_and_utf16_are_read(self):
@@ -172,7 +173,7 @@ class Shapes(unittest.TestCase):
         self.assertEqual("/etc/sudoers", [r for r in rows if r["type"] == "PATH"][0]["full_path"])
 
     def test_auditd_user_space_record_fields(self):
-        row = X._kv_row("type=SERVICE_STOP msg=audit(1722965459.146:15207): pid=1 uid=0 auid=4294967295 "
+        _, (row,), _ = X.read("type=SERVICE_STOP msg=audit(1722965459.146:15207): pid=1 uid=0 auid=4294967295 "
                         "ses=4294967295 subj=unconfined msg='unit=auditd comm=\"systemd\" "
                         "exe=\"/usr/lib/systemd/systemd\" hostname=? addr=? terminal=? res=success'"
                         "UID=\"root\" AUID=\"unset\"")
@@ -426,19 +427,17 @@ class IngestAndSearch(unittest.TestCase):
         runs = [{"run_id": "external_log_1", "automation_type": "external_log",
                  "details": {"file_name": "alerts.csv", "data_type": "edr", "use_in_analysis": True}}]
         from services.fusion import store
-        load = lambda rid, det, log=None: json.load(open(os.path.join(self.tmp, rid, "raw_results.json")))
+        fp = os.path.join(self.tmp, "external_log_1", "raw_results.json")
         with mock.patch("services.workflow_service.get_automation_runs_by_case", lambda cid: runs), \
-                mock.patch.object(store, "_agentic_collected_data", load):
+                mock.patch.object(store, "_raw_results_path", lambda rid, det: fp):
             r = X.search("c", "sekurlsa ws01")
             self.assertEqual((1, "alerts.csv", "WS01"), (r["total_matches"], r["files"][0], r["rows"][0]["host"]))
             from services.fusion import keys
             r = X.search("c", "ws01", lo=keys.to_utc_dt("2026-10-01T10:05:30Z"))
             self.assertEqual(1, r["total_matches"], "the time window applies")
             from services import raw_results
-            fp = os.path.join(self.tmp, "external_log_1", "raw_results.json")
             self.assertTrue(raw_results.ensure_streamed(fp))         # what a fuse does to the file
-            with mock.patch.object(store, "_agentic_collected_data", lambda *a: raw_results.open_payload(fp)):
-                self.assertEqual(1, X.search("c", "sekurlsa ws01")["total_matches"], "still found after a fuse")
+            self.assertEqual(1, X.search("c", "sekurlsa ws01")["total_matches"], "still found after a fuse")
             runs[0]["details"]["use_in_analysis"] = False
             self.assertEqual(0, X.search("c", "ws01")["total_matches"], "a switched-off log is not searched")
 

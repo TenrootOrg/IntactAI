@@ -41,7 +41,8 @@ for _p in ("/app", os.path.join(ROOT, "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 
-from services.fusion import correlate, schema  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import schema  # noqa: E402
 
 _T0 = _dt.datetime(2026, 6, 16, 8, 0, 0, tzinfo=_dt.timezone.utc)
 
@@ -130,18 +131,14 @@ class TestOneBadItemDoesNotLoseTheGraph(unittest.TestCase):
         self.assertIn("relationship", errors[0]["where"])
 
     def test_a_failing_pass_does_not_stop_the_passes_after_it(self):
-        def boom(*_a, **_k):
-            raise RuntimeError("synthetic pass failure")
-        original = correlate._bridge_hashes
-        correlate._bridge_hashes = boom
-        self.addCleanup(setattr, correlate, "_bridge_hashes", original)
-
+        # a verdict whose target is a list: the pass that looks it up can not go on
         errors = []
-        g = _assemble([(_good_entities(), [])], errors=errors)
+        g = _assemble([(_good_entities(), [])], errors=errors,
+                      dispositions=[{"target": ["acct:srv"], "verdict": "benign"}])
 
-        self.assertTrue(any(e["where"] == "pass _bridge_hashes" for e in errors), errors)
+        self.assertTrue(any(e["where"] == "pass _apply_dispositions" for e in errors), errors)
         scored = [a for a in g.by_type("asset") if "risk_score" in a.attrs]
-        self.assertTrue(scored, "_score_assets runs AFTER _bridge_hashes and must still run")
+        self.assertTrue(scored, "_score_assets runs AFTER _apply_dispositions and must still run")
 
     def test_a_nested_list_in_assets_does_not_disable_a_whole_pass(self):
         # Isolation alone is not enough here. _assets_of() is shared by nearly

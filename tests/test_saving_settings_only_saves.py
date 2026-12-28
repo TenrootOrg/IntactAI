@@ -30,7 +30,7 @@ class SavingSettingsStartsNothing(unittest.TestCase):
 
     def test_the_save_does_not_reload_case_analysis(self):
         save = self.settings[self.settings.index("async saveAgentic()"):
-                             self.settings.index("// Refresh the selected provider's model catalog")]
+                             self.settings.index("// Update catalog: the selected provider's list only")]
         self.assertIn("/api/config", save, "it must still save")
         self.assertNotIn("_refreshCaseAnalysis()", save,
                          "reloading Case Analysis is what kicked a report generation")
@@ -58,8 +58,8 @@ class SavingSettingsStartsNothing(unittest.TestCase):
     def test_the_model_catalog_refresh_survives(self):
         """That part of the save is about the model dropdown, not about reports."""
         save = self.settings[self.settings.index("async saveAgentic()"):
-                             self.settings.index("// Refresh the selected provider's model catalog")]
-        self.assertIn("refresh-openrouter-models", save)
+                             self.settings.index("// Update catalog: the selected provider's list only")]
+        self.assertIn("await this._refreshCatalog(provider)", save)
 
 
 if __name__ == "__main__":

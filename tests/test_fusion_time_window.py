@@ -19,54 +19,14 @@ Design guarantee under test: a format we cannot parse returns None and is KEPT
 
 import os
 import sys
-import types
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FUSION = os.path.join(ROOT, "modules/backend/services/fusion")
-KEYS = os.path.join(FUSION, "keys.py")
-CORRELATE = os.path.join(FUSION, "correlate.py")
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(ROOT, "modules/backend")]
 
-
-def _exec(path, module):
-    with open(path, encoding="utf-8") as fh:
-        exec(compile(fh.read(), path, "exec"), module.__dict__)
-    return module
-
-
-def _load_keys():
-    """keys.py is stdlib-only with no intra-fusion imports (see its docstring)."""
-    return _exec(KEYS, types.ModuleType("keys_under_test"))
-
-
-def _load_in_window(keys_mod):
-    """Load the REAL in_window from correlate.py (not a copy — a copy could pass
-    while the shipped comparator regressed). correlate imports `.schema`,
-    `.severity` and `.keys`; stub the first two, inject the real keys, exec it as
-    a member of a throwaway package so its relative imports resolve."""
-    pkg = types.ModuleType("_fuse_pkg")
-    pkg.__path__ = []
-    sys.modules["_fuse_pkg"] = pkg
-    sys.modules["_fuse_pkg.keys"] = keys_mod
-    schema = types.ModuleType("_fuse_pkg.schema")
-    for name in ("FusionGraph", "Finding", "EvidenceRef"):
-        setattr(schema, name, type(name, (), {}))
-    schema.fusion_tick = lambda *a, **k: None          # the progress hook (2026-10-07)
-    schema._PROGRESS = None
-    schema._MAP_SKIPS = None                           # mapper skip counts (2026-10-07)
-    sys.modules["_fuse_pkg.schema"] = schema
-    sys.modules["_fuse_pkg.severity"] = types.ModuleType("_fuse_pkg.severity")
-    weighting = types.ModuleType("_fuse_pkg.weighting")      # the rules catalogue (2026-10-07)
-    weighting.pattern = lambda name: (lambda fn: fn)
-    sys.modules["_fuse_pkg.weighting"] = weighting
-    mod = types.ModuleType("_fuse_pkg.correlate")
-    mod.__package__ = "_fuse_pkg"
-    _exec(CORRELATE, mod)
-    return mod.in_window
-
-
-keys = _load_keys()
-in_window = _load_in_window(keys)
+import _optional_deps  # noqa: F401,E402
+from services.fusion import keys  # noqa: E402
+from services.fusion.correlate import in_window  # noqa: E402
 
 
 class TestToUtcDtCoversRealArtifactFormats(unittest.TestCase):
@@ -128,7 +88,7 @@ class TestToUtcDtCoversRealArtifactFormats(unittest.TestCase):
 
 
 class TestInWindowComparesInstantsNotStrings(unittest.TestCase):
-    """The shipped comparator, loaded for real."""
+    """The shipped comparator."""
 
     def test_event_at_the_end_boundary_with_Z_is_kept(self):
         """The original data-loss bug: a picker end bound is 19-char/no-Z; an

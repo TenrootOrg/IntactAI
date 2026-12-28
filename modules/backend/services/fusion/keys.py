@@ -20,7 +20,6 @@ import re
 # dashed date ("2026-08-30") never matches and get treated as an epoch.
 _EPOCH_RE = re.compile(r"-?\d+(?:\.\d+)?$")
 
-_HEXISH = re.compile(r"^[0-9a-fA-F.:-]+$")
 
 
 def _h(s: str, n: int = 10) -> str:
@@ -168,7 +167,7 @@ def ct_bucket(createtime) -> str:
     return t or "?"
 
 
-# -- logon groups (mappers/agentic._keep_logon; read by correlate.logon_groups) ----
+# -- logon groups (rust map_agentic/fold.rs; read by correlate.logon_groups) ----
 _LOGON_TALLY = ("n", "first", "last", "coarse", "parts")
 
 
@@ -417,7 +416,7 @@ def is_flagged_indicator(e, n_hosts=None, fleet=None, min_fleet=10) -> str | Non
 #
 # Deliberately backslash only. `user@domain` is NOT split: an `@` also appears
 # in perfectly ordinary local account names and in cloud principals, and
-# mappers/cloud.py already has its own UPN handling that knows the provider
+# rust/fusion_rs/src/map_other/cloud.rs already has its own UPN handling that knows the provider
 # context this function does not.
 def split_domain_user(user, domain=None) -> tuple:
     """(domain, user), pulling a `DOMAIN\\user` apart only when no domain was given.

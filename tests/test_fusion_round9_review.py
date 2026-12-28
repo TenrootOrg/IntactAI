@@ -32,8 +32,9 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import rules_detections as R, weighting as W  # noqa: E402
-from services.fusion.mappers import details as DET  # noqa: E402
+from _engine import lib  # noqa: E402
+from services.fusion import weighting as W  # noqa: E402
+from services.fusion import mappers as DET  # noqa: E402
 from services.fusion.schema import Entity  # noqa: E402
 
 from test_fusion_rules_detections import HAY, PS, hay, fuse, titled  # noqa: E402
@@ -54,11 +55,26 @@ def content(cmd, level="medium"):
             if f.title.startswith(("PowerShell", "Recovery", "Credential", "Process memory"))]
 
 
-def _clear():
-    for f in ("_deobf_capped", "_expand_capped", "_literal_mask", "_closers", "_run_stems", "_last_hand_on"):
-        fn = getattr(R, f, None)
-        if fn is not None and hasattr(fn, "cache_clear"):
-            fn.cache_clear()
+def deobf(cmd):
+    """(the text as the shells read it, was it too big to resolve)"""
+    return lib._rule_text(cmd)[0]
+
+
+def expand(cmd):
+    """(the text with what its blobs hold, was a blob left unread)"""
+    return lib._rule_text(cmd)[1]
+
+
+def hint(cmd):
+    return lib._rule_text(cmd)[5]
+
+
+def hits(rule, cmd):
+    return lib._rule_row(ev(cmd))[rule]
+
+
+# The engine's limits: what resolving may add to a text, all decoded text of a row, the blobs of a row
+MAX_GROWTH, MAX_DECODED, MAX_BLOBS = 128 * 1024, 64 * 1024, 20
 
 
 def _gz_enc(n):
@@ -90,11 +106,10 @@ class OneRowCannotStallAFuse(unittest.TestCase):
         self.assertEqual(len(_gz_enc(800)), 973)
         slow = {}
         for name, cmd in WORST.items():
-            _clear()
             e = ev(cmd)
             t0 = time.perf_counter()
-            R.download_exec(e), R.runtime_exec(e), R.recovery_hits(e), R.cred_dump_hits(e)
-            R.keep_for_rules([e])
+            lib._rule_row(e)                               # what every rule reads in the row
+            lib._rules_detections_keep([e])
             dt = time.perf_counter() - t0
             if dt >= 1.0:
                 slow[name] = round(dt, 2)
@@ -102,31 +117,31 @@ class OneRowCannotStallAFuse(unittest.TestCase):
 
     def test_resolving_never_grows_a_text_past_its_budget(self):
         for cmd in WORST.values():
-            out, _ = R._deobf_capped(cmd)
-            self.assertLessEqual(len(out), len(cmd) + min(3 * len(cmd) + 8192, R._MAX_GROWTH))
-        self.assertLessEqual(len(R._expand(_gz_enc(5000))), 4 * R._MAX_DECODED)
+            out, _ = deobf(cmd)
+            self.assertLessEqual(len(out), len(cmd) + min(3 * len(cmd) + 8192, MAX_GROWTH))
+        self.assertLessEqual(len(expand(_gz_enc(5000))[0]), 4 * MAX_DECODED)
 
     def test_a_text_too_big_to_resolve_is_code_built_at_run_time_never_nothing(self):
         for name in ("set expansion (30 KB)", "set replace (28 KB)", "-f repeat (30 KB)"):
-            self.assertTrue(R._deobf_capped(WORST[name])[1], name)
-            self.assertTrue(R.runtime_exec(ev(WORST[name])), name)
+            self.assertTrue(deobf(WORST[name])[1], name)
+            self.assertTrue(hits("runtime_exec", WORST[name]), name)
         rows = content(WORST["-f repeat (30 KB)"], level="informational")
         self.assertEqual([("medium", True)], [(s, t.startswith("PowerShell runs code it builds at run time"))
                                               for t, s in rows])
 
     def test_what_is_plain_beside_an_inflation_is_still_read(self):
         cmd = "cmd.exe /c set a=" + "A" * 15000 + " & echo " + "%a%" * 5000 + " & reg save HKLM\\SAM C:\\t\\s.hiv"
-        self.assertTrue(R.cred_dump_hits(ev(cmd)))
+        self.assertTrue(hits("cred_dump_hits", cmd))
 
     def test_small_obfuscations_still_resolve(self):
-        self.assertIn("vssadmin", R._deobf("cmd /c %os:Windows_NT=vss%%os:Windows_NT=admin% delete shadows"))
-        self.assertIn("iex", R._deobf("& ('{1}{0}' -f 'x','ie')"))
-        self.assertFalse(R._deobf_capped("& ('{1}{0}' -f 'x','ie')")[1])
+        self.assertIn("vssadmin", deobf("cmd /c %os:Windows_NT=vss%%os:Windows_NT=admin% delete shadows")[0])
+        self.assertIn("iex", deobf("& ('{1}{0}' -f 'x','ie')")[0])
+        self.assertFalse(deobf("& ('{1}{0}' -f 'x','ie')")[1])
 
     def test_blobs_left_unread_are_not_nothing(self):
         blobs = ";".join(f"$x{i}=[Convert]::FromBase64String('{base64.b64encode(('w' * 40 + str(i)).encode()).decode()}')"
-                         for i in range(R._MAX_BLOBS + 2))
-        self.assertTrue(R._expand_capped(blobs)[1])
+                         for i in range(MAX_BLOBS + 2))
+        self.assertTrue(expand(blobs)[1])
 
 
 # ---------------------------------------------------------------------------- 2
@@ -152,10 +167,10 @@ class AFieldNamedTwice(unittest.TestCase):
                 level=level)]}), "Recovery-inhibiting"), level)
 
     def test_a_script_blocks_repeated_field_is_never_a_routine_object(self):
-        from services.fusion.correlate import _routine_object
+        from _engine import C
         e = Entity(id="e", type="event", label="x",
                    attrs={"details": "ScriptBlock: Invoke-Mimikatz # ¦ ScriptBlock: Get-Date ¦ Path: C:\\a.ps1"})
-        self.assertIsNone(_routine_object(e))
+        self.assertIsNone(C._routine_object(e))
 
     def test_an_injected_routine_command_is_not_folded_into_the_fleet_routine(self):
         F = CM.FleetRoutine
@@ -180,10 +195,10 @@ class AFieldNamedTwice(unittest.TestCase):
                f"MsMpEng.exe ¦ Proc: C:\\Windows\\System32\\reg.exe")
         e = Entity(id="e", type="event", label="x", flags=["sigma"], attrs={
             "title": "Disable Windows Defender Functionalities Via Registry Keys", "details": det,
-            "ev_proc": DET.proc(DET.parse_details(det))})
+            "ev_proc": DET.parse_details(det)["proc"]})
         self.assertFalse(W.matches(rule, e))
         whole = det.rsplit(" ¦ ", 1)[0]          # the same row, the field named once: lowered
-        e.attrs.update(details=whole, ev_proc=DET.proc(DET.parse_details(whole)))
+        e.attrs.update(details=whole, ev_proc=DET.parse_details(whole)["proc"])
         self.assertTrue(W.matches(rule, e))
 
 
@@ -204,7 +219,7 @@ GATE_CASES = {
 class TheCheapLookPassesWhatDeobfReads(unittest.TestCase):
     def test_the_reviews_shapes_pass_and_are_found(self):
         for name, cmd in GATE_CASES.items():
-            self.assertTrue(R._hint(cmd.lower()), name)
+            self.assertTrue(hint(cmd), name)
             self.assertTrue(content(cmd, level="informational"), name)
 
     def test_property_the_look_holds_whenever_it_holds_on_the_resolved_text(self):
@@ -231,7 +246,7 @@ class TheCheapLookPassesWhatDeobfReads(unittest.TestCase):
             w = rnd.choice(words)
             x = (f"& {ps_piece(w)} save HKLM\\SAM x" if rnd.random() < 0.5
                  else f"cmd /v:on /c {cmd_piece(w)} delete shadows /all")
-            if R._hint(R._deobf(x).lower()) and not R._hint(x.lower()):
+            if hint(deobf(x)[0]) and not hint(x):
                 missed.append(x)
         self.assertEqual([], missed[:5])
 
@@ -316,13 +331,13 @@ class BenignAdminShapes(unittest.TestCase):
     def test_a_slice_of_a_scripts_lines_joined_with_a_separator_is_not_built_at_run_time(self):
         for cmd in (f"{PS} -c \"$c = Get-Content C:\\Scripts\\setup.ps1; iex ($c[0..20] -join [Environment]::NewLine)\"",
                     f"{PS} -c \"$l = Get-Content C:\\Scripts\\x.ps1; & ([scriptblock]::Create($l[1..($l.Count-1)] -join [char]10))\""):
-            self.assertIsNone(R.runtime_exec(ev(cmd)), cmd)
+            self.assertIsNone(hits("runtime_exec", cmd), cmd)
             self.assertEqual([], content(cmd, level="informational"), cmd)
 
     def test_characters_picked_and_joined_with_nothing_are_still_built_at_run_time(self):
         for cmd in ("$s = $args[0]; iex ($s[5,3,1] -join '')",
                     "$s = $args[0]; & ([string]::Join('', $s[2,1,0])) http://198.51.100.7/a"):
-            self.assertTrue(R.runtime_exec(ev(cmd)), cmd)
+            self.assertTrue(hits("runtime_exec", cmd), cmd)
 
 
 # ---------------------------------------------------------------------------- 7

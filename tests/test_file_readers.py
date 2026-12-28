@@ -277,7 +277,7 @@ class Types(Case):
         zone = b"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=http://203.0.113.66/x.exe\r\n"
         recs = [mft_record(".", 5, True) if i == 5 else mft_record("Users", 5, True) if i == 6 else
                 mft_record("evil.exe", 6, zone=zone) if i == 7 else b"\0" * 1024 for i in range(8)]
-        rows = [r for _, r in R._mft(self.file("mft", b"".join(recs)), "$MFT")]
+        rows = [r for _, r in R.rows_of("NTFS file table", self.file("mft", b"".join(recs)), "$MFT")]
         self.assertEqual("\\Users\\evil.exe", rows[-1]["file_path"])
         self.assertEqual(("2026-12-07T10:00:00", "http://203.0.113.66/x.exe", 2),
                          (rows[-1]["created_time"], rows[-1]["downloaded_from"], rows[-1]["size"]))
@@ -436,20 +436,23 @@ class Events(Case):
 
     def test_the_machine_of_a_folder(self):
         def row(ts, host, chan="System"):
-            return {"n": {"ts": ts, "host": host}, "raw": {"Channel": chan}}
+            return {"TimeCreated": ts, "Computer": host, "Channel": chan}
+
+        def saw(root, name, rows):
+            m.saw(root, name, X._read_piece("", "", ("Windows event log", rows), lambda *a: None, use_model=False)[0])
         m = X._Machines()
-        m.saw("a", "System.evtx", [row("2026-01-01T00:00:00", "WIN-SETUP"), row("2026-02-01T00:00:00", "WS1")])
-        m.saw("a", "Setup.evtx", [row("2026-01-01T00:00:00", "WIN-SETUP", "Setup")])
+        saw("a", "System.evtx", [row("2026-01-01T00:00:00", "WIN-SETUP"), row("2026-02-01T00:00:00", "WS1")])
+        saw("a", "Setup.evtx", [row("2026-01-01T00:00:00", "WIN-SETUP", "Setup")])
         self.assertEqual("WS1", m.name("a"), "the name it had last")
         for h in ("DC1", "WS2"):
-            m.saw("b", f"{h}_System.evtx", [row("2026-01-01T00:00:00", h)])
+            saw("b", f"{h}_System.evtx", [row("2026-01-01T00:00:00", h)])
         self.assertIsNone(m.name("b"), "the logs of two machines in one folder")
-        m.saw("c", "Security.evtx", [row("2026-01-01T00:00:00", "WS1.corp.local", "Security")])
-        m.saw("c", "System.evtx", [row("2026-02-01T00:00:00", "WS1")])
-        m.saw("c", "ForwardedEvents.evtx", [row("2026-03-01T00:00:00", "DC9", "Security")])
+        saw("c", "Security.evtx", [row("2026-01-01T00:00:00", "WS1.corp.local", "Security")])
+        saw("c", "System.evtx", [row("2026-02-01T00:00:00", "WS1")])
+        saw("c", "ForwardedEvents.evtx", [row("2026-03-01T00:00:00", "DC9", "Security")])
         self.assertEqual("WS1", m.name("c"))
-        m.saw("d", "DC1_System.evtx", [row("2026-01-01T00:00:00", "DC1")])
-        m.saw("d", "WS2_Security.evtx", [row("2026-01-01T00:00:00", "WS2", "Security")])
+        saw("d", "DC1_System.evtx", [row("2026-01-01T00:00:00", "DC1")])
+        saw("d", "WS2_Security.evtx", [row("2026-01-01T00:00:00", "WS2", "Security")])
         self.assertIsNone(m.name("d"))
 
     def test_a_security_service_that_stops_with_the_machine_is_low(self):

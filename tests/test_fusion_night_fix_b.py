@@ -20,8 +20,9 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, keys, schema, weighting  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate  # noqa: E402
+from services.fusion import keys, schema, weighting  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 from test_fusion_rules_identity import WIN, win, graph  # noqa: E402
 
@@ -158,7 +159,6 @@ class OurOwnCollectionIsContext(unittest.TestCase):
 class LogonScriptsAndEgress(unittest.TestCase):
     def _scripts(self, n_hosts, days, script="map.bat"):
         g = schema.FusionGraph(case_id="c")
-        rows = []
         # the share must be THIS case's domain's: dc01 is the case's domain controller
         g.upsert(schema.Entity(id="asset:endpoint:dc01", type="asset", label="DC01",
                                attrs={"_assets": ["asset:endpoint:dc01"], "role": "domain controller"}))
@@ -172,29 +172,30 @@ class LogonScriptsAndEgress(unittest.TestCase):
             for d in range(days):
                 e = event(g, f"ev{i}-{d}", h, at(days=d, hours=1 + i), title="Uncommon Userinit Child Process",
                           channel="Security", ev_cmdline=f'cmd.exe /c "\\\\dc01\\netlogon\\{script}"')
-                rows.append(row(g, e))
-        return g, rows
+                row(g, e)
+        return g
 
     def test_the_domains_logon_script_on_many_hosts_and_days_is_lowered(self):
-        g, rows = self._scripts(6, 3)
-        self.assertEqual(len(rows), correlate._logon_script(g, {}))
-        self.assertEqual({"medium"}, {f.severity for f in rows})
-        self.assertEqual("logon-script", rows[0].lowered_by["rule"])
-        self.assertIn("map.bat", rows[0].summary)
+        g = self._scripts(6, 3)
+        self.assertEqual(18, correlate._logon_script(g, {}))
+        self.assertEqual({"medium"}, {f.severity for f in g.findings})
+        self.assertEqual("logon-script", g.findings[0].lowered_by["rule"])
+        self.assertIn("map.bat", g.findings[0].summary)
 
     def test_few_hosts_or_a_one_day_push_keep_their_rating(self):
         for n, days in ((2, 5), (8, 1)):
-            g, rows = self._scripts(n, days)
+            g = self._scripts(n, days)
             self.assertEqual(0, correlate._logon_script(g, {}), (n, days))
-            self.assertEqual({"high"}, {f.severity for f in rows})
+            self.assertEqual({"high"}, {f.severity for f in g.findings})
 
     def test_a_script_from_anywhere_else_is_not_a_logon_script(self):
         g = schema.FusionGraph(case_id="c")
-        rows = [row(g, event(g, f"e{i}-{d}", h, at(days=d), title="Uncommon Userinit Child Process",
+        for i, h in enumerate(hosts(g, 6)):
+            for d in range(3):
+                row(g, event(g, f"e{i}-{d}", h, at(days=d), title="Uncommon Userinit Child Process",
                              ev_cmdline='cmd.exe /c "\\\\files01\\share\\map.bat"'))
-                for i, h in enumerate(hosts(g, 6)) for d in range(3)]
         self.assertEqual(0, correlate._logon_script(g, {}))
-        self.assertEqual({"high"}, {f.severity for f in rows})
+        self.assertEqual({"high"}, {f.severity for f in g.findings})
 
     def _egress_graph(self):
         logons = [win(u, "SRV1", 4624, 3, ip="203.0.113.50", ws=f"LAP{u}", at=d * 4 * 24 * 60)
@@ -206,13 +207,14 @@ class LogonScriptsAndEgress(unittest.TestCase):
     def test_a_public_logon_from_the_organisations_egress_follows_that_verdict(self):
         g, h = self._egress_graph()
         self.assertIn("203.0.113.50", g.__dict__.get("egress_addresses") or set())
-        f = row(g, event(g, "smb1", h, at(), title="External Remote SMB Logon from Public IP", eid_num=4624,
-                         details="Type: 3 ¦ TgtUser: alice ¦ SrcComp: LAPALICE ¦ SrcIP: 203.0.113.50 ¦ LID: 1"))
-        other = row(g, event(g, "smb2", h, at(), title="External Remote SMB Logon from Public IP", eid_num=4624,
-                             details="Type: 3 ¦ TgtUser: alice ¦ SrcComp: X ¦ SrcIP: 198.51.100.77 ¦ LID: 2"))
-        failed = row(g, event(g, "fail1", h, at(), title="Failed Logon From Public IP", eid_num=4625,
-                              details="Type: 3 ¦ TgtUser: admin ¦ SrcIP: 203.0.113.50"), severity="medium")
+        row(g, event(g, "smb1", h, at(), title="External Remote SMB Logon from Public IP", eid_num=4624,
+                     details="Type: 3 ¦ TgtUser: alice ¦ SrcComp: LAPALICE ¦ SrcIP: 203.0.113.50 ¦ LID: 1"))
+        row(g, event(g, "smb2", h, at(), title="External Remote SMB Logon from Public IP", eid_num=4624,
+                     details="Type: 3 ¦ TgtUser: alice ¦ SrcComp: X ¦ SrcIP: 198.51.100.77 ¦ LID: 2"))
+        row(g, event(g, "fail1", h, at(), title="Failed Logon From Public IP", eid_num=4625,
+                     details="Type: 3 ¦ TgtUser: admin ¦ SrcIP: 203.0.113.50"), severity="medium")
         self.assertEqual(1, correlate._egress_logons(g, {}))
+        f, other, failed = g.findings[-3:]             # the step gives new objects
         self.assertEqual(("medium", "organisation-egress"), (f.severity, f.lowered_by["rule"]))
         self.assertIn("still worth a look", f.summary)
         self.assertEqual(("high", None), (other.severity, other.lowered_by))
@@ -337,7 +339,7 @@ class FastAccountSpread(unittest.TestCase):
                     p = f"process:{h}:1"
                     g.upsert(schema.Entity(id=p, type="process", label="job.exe (1)", attrs={"_assets": [h]}))
                     g.relate(schema.Relationship("account:domain:corp\\tester", p, "executed"))
-        correlate._account_spread_findings(g)
+        correlate._cross_host_findings(g)
         (f,) = [f for f in g.findings if f.kind == "cross_host" and "tester" in f.title]
         return f
 

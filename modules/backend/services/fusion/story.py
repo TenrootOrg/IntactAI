@@ -27,11 +27,23 @@ Deterministic and offline; the LLM only narrates the stories it is given.
 from __future__ import annotations
 
 import bisect
+import ipaddress
 import re
 from datetime import timedelta
 from collections import Counter, defaultdict
 
-from . import correlate, keys, render
+from . import correlate, keys, native, render
+
+
+def _addr(v):
+    """A usable remote address, or None ('-', loopback, unspecified, not an IP)."""
+    try:
+        a = ipaddress.ip_address(str(v).strip().strip("[]").split("%")[0])
+    except ValueError:
+        return None
+    a = getattr(a, "ipv4_mapped", None) or a
+    return None if (a.is_loopback or a.is_unspecified) else a
+
 
 SEV_BASE = {"critical": 0.75, "high": 0.45, "medium": 0.3, "low": 0.15, "informational": 0.05}
 CONF = {"high": 1.15, "medium": 1.0, "low": 0.8}
@@ -156,7 +168,7 @@ LATE_HOURS = 0.5                 # an attacking address that comes later than th
 def _sources(graph) -> dict:
     """event -> {internet address in it: its first time there}, without the edges of content networks:
     those stand for everybody. x.y.0.0 is the version of a program."""
-    from .server_log import shared_address
+    shared_address = native.lib._shared_address
     out = defaultdict(dict)
     for r in (graph.relationships.values() if isinstance(graph.relationships, dict) else graph.relationships) or []:
         if r.kind == "event_about" and r.dst.startswith("ioc:ip:"):
@@ -273,7 +285,6 @@ def _relations(graph):
     # A Kerberos network logon records no workstation name, only the address, so it never
     # linked a step (2026-12-15 review). The address names a case host when the logons that
     # carry both name it and only it; an address two hosts used (DHCP, NAT) names nobody.
-    from .rules_identity import _addr          # loopback and '-' are no address
     by_ip = defaultdict(set)
     for _r, a in groups:
         if a.get("workstation") and (ip := _addr(a.get("src_ip"))) \

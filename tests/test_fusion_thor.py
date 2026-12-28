@@ -17,7 +17,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)), os.path.join(_ROOT, "modu
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import correlate, store  # noqa: E402
-from services.fusion.mappers.agentic import _thor_finding, map_agentic  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 JSON_SOURCE = "Generic.Scanner.ThorZIP/ThorResultsJson"
 EXEC_SOURCE = "Generic.Scanner.ThorZIP/ThorExec"
@@ -52,27 +52,31 @@ def _fuse(lines):
     return ents, correlate.assemble("c", [(ents, rels)], ["r1"])
 
 
+def _event(line):
+    return next((e for e in _fuse([line])[0] if e.type == "event"), None)
+
+
 class Formats(unittest.TestCase):
     def test_v1(self):
-        f = _thor_finding(json.dumps(V1))
-        self.assertEqual((f["severity"], f["rule"], f["path"], f["score"]),
-                         ("high", "YARA rule Bad_Tool / Detects a bad tool", r"C:\Temp\a.exe", 95))
+        e = _event(V1)
+        self.assertEqual((e.severity, e.attrs["title"], e.attrs["details"]),
+                         ("high", "THOR: YARA rule Bad_Tool / Detects a bad tool", rf"C:\Temp\a.exe (score 95, sha256 {'aa' * 32})"))
 
     def test_v2(self):
-        f = _thor_finding(json.dumps(V2))
-        self.assertEqual((f["severity"], f["rule"], f["path"]), ("medium", "Autorun_Public", r"C:\Users\Public\b.dll"))
+        e = _event(V2)
+        self.assertEqual((e.severity, e.attrs["title"], e.attrs["details"]), ("medium", "THOR: Autorun_Public", r"C:\Users\Public\b.dll (score 70)"))
 
     def test_v3_with_local_offset_and_nanoseconds(self):
-        f = _thor_finding(json.dumps(V3))
-        self.assertEqual((f["severity"], f["rule"], f["path"], f["sha256"], f["ts"]),
-                         ("high", "Evil_Proc", r"C:\x\evil.exe", "bb" * 32, "2025-07-01T10:05:12Z"))
+        e = _event(V3)
+        self.assertEqual((e.severity, e.attrs["title"], e.attrs["details"], e.first_seen),
+                         ("high", "THOR: Evil_Proc", rf"C:\x\evil.exe (score 88, sha256 {'bb' * 32})", "2025-07-01T10:05:12Z"))
 
     def test_everything_else_is_dropped(self):
         status = {"type": "THOR message", "meta": {"level": "Warning", "module": "Startup"}, "message": "x"}
         for line in ({**V1, "level": "Notice"}, {**V1, "level": "Info"}, status,
                      {"level": "Warning", "module": "Startup", "message": "low disk"},
                      "not json", "", None, "[1, 2]"):
-            self.assertIsNone(_thor_finding(json.dumps(line) if isinstance(line, dict) else line), line)
+            self.assertIsNone(_event(line), line)
 
 
 class Findings(unittest.TestCase):

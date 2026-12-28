@@ -1,7 +1,7 @@
 //! One piece of a log from its text to its judged rows: `_read_piece` of external_logs.py when no model
 //! reads along. The rows stay here until they are written: as Python objects they took longer than all
 //! the work on them.
-use crate::columns::{self, rules, Mapping, Raised, Scale, Scales};
+use crate::columns::{self, rules, Mapping, Raised, Scales};
 use crate::parse::{self, free_text, Window};
 use crate::sigma::{engine::Rules, pass};
 use crate::value::{head, Item, Row, Str, Val};
@@ -27,9 +27,12 @@ pub struct Options {
     pub place: Row,
     pub about: String,
     pub window: Option<Row>,
-    /// Lines that no reader could take are for the model: `Failed::Model`, and Python goes on.
-    pub model: bool,
+    /// The case's model, for the lines that no reader could take
+    pub model: Option<AskModel>,
 }
+
+/// (the lines, why they are asked for) -> what the model read, or None: then their indicators are kept
+pub type AskModel = Box<dyn Fn(&[String], &str) -> Result<Option<(Vec<Item>, Row)>, String> + Send + Sync>;
 
 /// What the pieces before this one settled
 #[derive(Clone, Default)]
@@ -38,13 +41,11 @@ pub struct Known {
     pub scales: Scales,
 }
 
-pub enum Failed {
-    Raised(String),
-    Model,
-}
+#[cfg_attr(not(feature = "module"), allow(dead_code))]
+pub struct Failed(String);
 impl From<Raised> for Failed {
     fn from(_: Raised) -> Self {
-        Failed::Raised("a value could not be read".into())
+        Failed("a value could not be read".into())
     }
 }
 
@@ -105,6 +106,28 @@ pub fn pool() {
 fn is_cloudtrail(rows: &[Row]) -> bool {
     !rows.is_empty() && rows.iter().take(20).all(|r| ["eventTime", "eventSource", "eventName"].iter().all(|k| r.has(k))
         && r.iter().any(|(k, _)| k.starts_with("userIdentity")))
+}
+
+/// Lines without a structure: the case's model reads them when there is one, else what names something stays as text.
+/// Returns the rows and who read them.
+fn loose<S: AsRef<str> + Sync>(text: &[S], why: &str, o: &Options, sum: &mut Row, lines: &mut Lines) -> (Vec<Item>, Val) {
+    if let Some(ask) = o.model.as_ref().filter(|_| !text.is_empty()) {
+        match ask(&text.iter().map(|l| l.as_ref().to_owned()).collect::<Vec<_>>(), why) {
+            Ok(Some((rows, stats))) => {
+                sum.set("llm", Val::Dict(stats));
+                return (rows, "llm".into());
+            }
+            Ok(None) => {}
+            Err(e) => lines.push((format!("the answer of the model was not used: {e}"), "warning")),
+        }
+    }
+    match free_text(text, why) {
+        Some((rows, said)) => {
+            lines.push((said, "info"));
+            (rows, "indicators".into())
+        }
+        None => (Vec::new(), Val::Null),
+    }
 }
 
 pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, lines: &mut Lines) -> Result<(Vec<Item>, Row), Failed> {
@@ -216,9 +239,6 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
     });
     let big = fmt.to_uppercase();
     if !out.is_empty() && (given || cloudtrail || columns::recognized(&out)?) {
-        if o.model && !left.is_empty() {
-            return Err(Failed::Model);
-        }
         sum.set("via", if given { "reader" } else { "parser" }.into());
         let Some(Val::Dict(m)) = sum.get("mapping") else { unreachable!() };
         let cols: Vec<String> = m.iter().map(|(f, c)| format!("{f}={}", c.to_text())).collect();
@@ -228,28 +248,19 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
         if errors > 0 {
             lines.push((format!("{} row(s) had values the reader could not take — kept as text with their indicators", thousands(errors)), "warning"));
         }
-        if let Some((more, said)) = free_text(&left, &format!("{} line(s) did not fit the {big} structure", thousands(left.len()))) {
-            lines.push((said, "info"));
+        if !left.is_empty() {
+            let (more, how) = loose(&left, &format!("{} line(s) did not fit the {big} structure", thousands(left.len())), o, &mut sum, lines);
             out.extend(more);
             sum.set("leftover_lines", count(left.len()));
-            sum.set("leftover_via", "indicators".into());
+            sum.set("leftover_via", how);
         }
     } else {
-        if o.model {
-            return Err(Failed::Model);
-        }
         if given {
-            return Err(Failed::Raised("no rows were given".into()));
+            return Err(Failed("no rows were given".into()));
         }
         let why = if out.is_empty() { "no known structure".to_string() } else { format!("{big} rows with no time or no host/user/IP column") };
         drop(std::mem::take(&mut out));
-        let (more, how) = match free_text(&crate::value::split_lines(&text), &why) {
-            Some((more, said)) => {
-                lines.push((said, "info"));
-                (more, "indicators".into())
-            }
-            None => (Vec::new(), Val::Null),
-        };
+        let (more, how) = loose(&crate::value::split_lines(&text), &why, o, &mut sum, lines);
         out = more;
         sum.set("via", how);
     }
@@ -351,7 +362,8 @@ pub fn sigma(dirs: &[std::path::PathBuf], demote: &std::path::Path, bundled: &st
 #[cfg(feature = "module")]
 mod bind {
     use super::*;
-    use crate::py::{from_py, items_to, row_from, row_to, rows_from};
+    use crate::columns::Scale;
+    use crate::py::{from_py, items_from, items_to, row_from, row_to, rows_from};
     use pyo3::exceptions::{PyIndexError, PyValueError};
     use pyo3::prelude::*;
     use pyo3::types::{PyDict, PyList};
@@ -429,12 +441,13 @@ mod bind {
     }
 
     /// read_piece(text or None, (type, rows) or None, known, options, (rule folders, demote list, own rules, level))
-    /// -> (Rows, summary, [(log text, level)]), or None when the model has to read lines. `known` is changed.
+    /// -> (Rows, summary, [(log text, level)]). `known` is changed. The option `model`: a function
+    /// (lines, why) -> (rows, stats) or None.
     #[pyfunction]
     #[pyo3(name = "read_piece", signature = (text, given, known, options, rules_at))]
     #[allow(clippy::type_complexity)]
     fn read_piece_<'p>(py: Python<'p>, text: Option<String>, given: Option<(String, Bound<'p, PyAny>)>, known: &Bound<'p, PyDict>, options: &Bound<'p, PyDict>,
-        rules_at: (Vec<PathBuf>, PathBuf, PathBuf, String)) -> PyResult<Option<(Rows, Bound<'p, PyDict>, Lines)>> {
+        rules_at: (Vec<PathBuf>, PathBuf, PathBuf, String)) -> PyResult<(Rows, Bound<'p, PyDict>, Lines)> {
         let input = match (text, given) {
             (Some(t), _) => Input::Text(t),
             (None, Some((kind, rows))) => Input::Given(kind, one_name(rows_from(&rows)?)),
@@ -442,12 +455,21 @@ mod bind {
         };
         let mut o = Options::default();
         for (k, v) in options.iter() {
+            if k.extract::<String>()? == "model" {
+                if !v.is_none() {
+                    let ask = v.unbind();
+                    o.model = Some(Box::new(move |lines, why| Python::attach(|py| {
+                        let Some(got) = ask.bind(py).call1((lines, why))?.extract::<Option<(Bound<PyAny>, Bound<PyDict>)>>()? else { return Ok(None) };
+                        Ok(Some((items_from(&got.0)?, row_from(&got.1)?)))
+                    }).map_err(|e: PyErr| e.to_string())));
+                }
+                continue;
+            }
             match (k.extract::<String>()?.as_str(), from_py(&v)?) {
                 ("quiet", v) => o.quiet = v.truthy(),
                 ("where", Val::Dict(d)) => o.place = d,
                 ("about", v) => o.about = v.to_text().into_owned(),
                 ("window", Val::Dict(d)) => o.window = Some(d),
-                ("model", v) => o.model = v.truthy(),
                 _ => {}
             }
         }
@@ -460,8 +482,7 @@ mod bind {
         })));
         let (out, sum, lines) = match done {
             Ok(Ok(x)) => x,
-            Ok(Err(Failed::Model)) => return Ok(None),
-            Ok(Err(Failed::Raised(e))) => return Err(PyValueError::new_err(e)),
+            Ok(Err(Failed(e))) => return Err(PyValueError::new_err(e)),
             Err(_) => return Err(PyValueError::new_err("the Rust reader stopped")),
         };
         if let Some(m) = &k.mapping {
@@ -473,7 +494,7 @@ mod bind {
             Scale::Inverted => "inverted".into(),
         })).collect());
         known.set_item("scales", row_to(py, &scales)?)?;
-        Ok(Some((Rows(out), row_to(py, &sum)?, lines)))
+        Ok((Rows(out), row_to(py, &sum)?, lines))
     }
 
     /// One copy of each column name for all rows

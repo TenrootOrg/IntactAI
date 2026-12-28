@@ -25,25 +25,105 @@ pub fn artifact_base(name: &str) -> String {
     lower(strip(n.split('/').next().unwrap_or("")))
 }
 
-/// SUPPORTED_ARTIFACTS: the reasons are at the Python list
+/// The artifacts that fusion supports (mapped + tested): base names in lower case (a sub-source like "<name>/Parsed"
+/// has the name of its artifact). Decoupled from blueprints ON PURPOSE: fusion ingests ONLY these, whatever a
+/// collection, a hunt or an offline import happens to contain -- no raw Velociraptor data ever enters the graph.
+/// scripts/ci/refresh_artifacts.py reads this list. Add a line here when a new artifact gets a mapper.
 const SUPPORTED: &[&str] = &[
-    "windows.hayabusa.rules", "windows.detection.malfind", "detectraptor.windows.detection.evtx", "detectraptor.windows.detection.mft",
-    "detectraptor.windows.detection.binaryrename", "detectraptor.windows.detection.applications", "detectraptor.windows.detection.powershell.psreadline",
-    "detectraptor.windows.detection.amcache", "detectraptor.generic.detection.yarawebshell", "detectraptor.windows.detection.namedpipes",
-    "detectraptor.windows.detection.powershell.iseautosave", "detectraptor.windows.detection.webhistory", "detectraptor.windows.detection.hijacklibsmft",
-    "detectraptor.windows.detection.hijacklibsenv", "detectraptor.windows.detection.loldriversmalicious", "detectraptor.windows.detection.bootloaders",
-    "windows.analysis.suspiciouswmiconsumers", "custom.windows.detection.defenderexclusions", "windows.system.pslist", "windows.forensics.sam",
-    "windows.eventlogs.condensedaccountusage", "windows.kerberos.goldentickettriage", "detectraptor.windows.detection.lolrmm",
-    "detectraptor.windows.detection.loldriversvulnerable", "windows.system.criticalservices", "windows.system.hostsfile", "windows.registry.wdigest",
-    "windows.registry.taskcache.hiddentasks", "windows.system.domainrole", "generic.scanner.thorzip", "windows.network.netstat",
-    "windows.network.netstatenriched", "linux.sys.pslist", "generic.system.pstree", "linux.network.netstatenriched", "linux.sys.services",
-    "linux.sys.crontab", "linux.ssh.authorizedkeys", "linux.sys.suid", "linux.sys.bashhistory", "linux.sys.getcap", "linux.syslog.sshlogin",
-    "linux.users.rootusers", "linux.persistence.ldpreload", "linux.detection.memfd", "linux.detection.sshkeyfilecmd",
-    "linux.forensics.environmentvariables", "linux.detection.incorrectpermissions",
+    "windows.hayabusa.rules",
+    "windows.detection.malfind",
+    "detectraptor.windows.detection.evtx",
+    "detectraptor.windows.detection.mft",
+    "detectraptor.windows.detection.binaryrename",
+    "detectraptor.windows.detection.applications",
+    "detectraptor.windows.detection.powershell.psreadline",
+    "detectraptor.windows.detection.amcache",
+    // Webshells on disk. Verified on a live endpoint: 14 hits over 3 distinct
+    // files (b.jsp, tests.jsp, cmd.aspx) under an ATT&CK T1505.003 path, matched
+    // by SIGNATURE_BASE_WEBSHELL_* rules — real files, unlike its sibling
+    // Generic.Detection.YaraFile, whose 1,654 hits were ALL on C:\pagefile.sys
+    // (string coincidences in swapped-out memory) and which stays out.
+    "detectraptor.generic.detection.yarawebshell",
+    "detectraptor.windows.detection.namedpipes",
+    // NOT in-memory YARA (Detection.YaraProcessWin): evaluated and rejected. It
+    // maps, but it's undated (a memory match has no event time, so it can't
+    // correlate on the timeline) and the default FireEye/SIGNATURE_BASE ruleset is
+    // a known false-positive source against benign process memory — the same
+    // failure mode as Generic.Detection.YaraFile (excluded above). A rigged plant
+    // proved only the plumbing; real-world signal-to-noise was never measured.
+    // PowerShell ISE autosave carrying attacker script content. Rows nest the
+    // ATT&CK rule in Detection.Name and the date in FileInfo.Mtime.
+    "detectraptor.windows.detection.powershell.iseautosave",
+    // DetectRaptor.Windows.Detection.MFT.Erasing.Tools is NOT fused (QA,
+    // TASK-12666): it only says a wiping tool's file sits on disk -- not that it
+    // ran, nor when -- so it has no place on the Timeline or in the report.
+    "detectraptor.windows.detection.webhistory",
+    "detectraptor.windows.detection.hijacklibsmft",
+    "detectraptor.windows.detection.hijacklibsenv",
+    "detectraptor.windows.detection.loldriversmalicious",
+    "detectraptor.windows.detection.bootloaders",
+    "windows.analysis.suspiciouswmiconsumers",
+    // Live Defender config (MSFT_MpPreference via WMI): exclusions + disabled
+    // protection, detected from the host's actual state (see the mapper handler).
+    "custom.windows.detection.defenderexclusions",
+    // Windows process listing. Its absence here was an accidental gap, not a
+    // policy: the mapper has a full pslist branch, the contract docstring below
+    // advertises Windows.System.Pslist, and all three offline-collector profiles
+    // (default / safe / quick-triage) collect it — so every Windows offline or
+    // ad-hoc collection was contributing ZERO process evidence to a case, and a
+    // multi-run case built from them fused to an empty graph.
+    // The NOTE below is the proof it was accidental: untrustedbinaries was
+    // dropped *because* its signal is "already covered by the pslist branch",
+    // which was only true if this line existed. It didn't.
+    "windows.system.pslist",
+    // NOTE: windows.system.untrustedbinaries dropped from fusion — it's a
+    // per-file Authenticode STATE check (no timestamp, no hash), ~95% benign
+    // 'trusted' rows, and its only real signal (an unsigned running image) is
+    // already covered by the pslist branch via _image_untrusted_and_odd. It was
+    // emitting ~80 timeless noise events per case. (The agentic per-run report
+    // still surfaces it via services/agentic/utils/_timeline.py — separate view.)
+    "windows.forensics.sam",
+    "windows.eventlogs.condensedaccountusage",
+    "windows.kerberos.goldentickettriage",
+    // Threat-hunting exposure checks (agentic_proactive_windows). Measured on 10 lab
+    // hosts: about 1.5 rows per host across all seven.
+    "detectraptor.windows.detection.lolrmm",
+    "detectraptor.windows.detection.loldriversvulnerable",
+    "windows.system.criticalservices",
+    "windows.system.hostsfile",
+    "windows.registry.wdigest",
+    "windows.registry.taskcache.hiddentasks",
+    "windows.system.domainrole",
+    // Not in any blueprint: Intact neither ships nor runs THOR (its licence forbids
+    // redistribution). This reads the results of a hunt an operator already ran.
+    "generic.scanner.thorzip",
+    // Windows sockets. Kept out until the rules audit (batch 2): every public address
+    // was an "ioc", so Outlook's or an AV agent's socket made an injected process "C2".
+    // Now only a flagged address on an established outbound socket counts.
+    "windows.network.netstat",
+    "windows.network.netstatenriched",
+    // --- Linux (agentic_quick_wins_linux) ---
+    "linux.sys.pslist",
+    "generic.system.pstree",
+    "linux.network.netstatenriched",
+    "linux.sys.services",
+    "linux.sys.crontab",
+    "linux.ssh.authorizedkeys",
+    "linux.sys.suid",
+    "linux.sys.bashhistory",   // mapped for the recon-burst detector only (no entity per line)
+    "linux.sys.getcap",
+    "linux.syslog.sshlogin",
+    "linux.users.rootusers",
+    "linux.persistence.ldpreload",
+    "linux.detection.memfd",
+    "linux.detection.sshkeyfilecmd",
+    "linux.forensics.environmentvariables",
+    "linux.detection.incorrectpermissions",
 ];
 pub fn supported(artifact: &str) -> bool {
     SUPPORTED.contains(&&*artifact_base(artifact))
 }
+#[cfg(feature = "module")]
 pub fn supported_names() -> &'static [&'static str] {
     SUPPORTED
 }

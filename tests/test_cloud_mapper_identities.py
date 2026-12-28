@@ -19,8 +19,8 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 
-from services.fusion.mappers import cloud as cloud_mod  # noqa: E402
-from services.fusion.mappers.cloud import map_cloud  # noqa: E402
+from services.fusion import keys  # noqa: E402
+from services.fusion.mappers import map_cloud  # noqa: E402
 from services.fusion.correlate import in_window  # noqa: E402
 
 ACCT = "123456789012"
@@ -45,6 +45,11 @@ def _state():
             "severity": "critical", "_severity": "critical", "_timestamp": None,
             "_finding_time": "2026-10-26T09:13:00.0", "_state_snapshot": True, "_source": "AWS.IAM",
             "matched_record": '{"ResourceName": "Scanner_SVC", "ResourceType": "AWS::IAM::User"}'}
+
+
+def _row_id(ts, rule, provider="aws", account=ACCT):
+    """The id of a finding that has a row of its own: verdicts of analysts are kept under it."""
+    return keys.event_id(f"asset:cloud_account:{provider}:{account}", ts, f"{provider}:{rule}")
 
 
 def _by_type(ents, t):
@@ -97,7 +102,7 @@ class AccountSetupIsNeverOutsideTheWindow(unittest.TestCase):
         self.assertNotIn("summary_extra", ev[0].attrs)          # no "around it" for a setup row
 
     def test_a_window_ending_before_the_scan_still_shows_it(self):
-        from services.fusion import correlate
+        from _engine import C as correlate
         ents, rels = map_cloud([_state_keyed()], run_id="r1", provider="aws", account=ACCT)
         g = correlate.assemble("c", [(ents, rels)], ["r1"])
         f = next(x for x in g.findings if "State:" in x.title)
@@ -105,7 +110,7 @@ class AccountSetupIsNeverOutsideTheWindow(unittest.TestCase):
         self.assertFalse(correlate.finding_in_window(f, {"start": "2024-01-01T00:00:00", "end": "2024-12-31T00:00:00"}))
 
     def test_a_recent_case_window_keeps_an_old_but_current_setup(self):
-        from services.fusion import correlate
+        from _engine import C as correlate
         ents, rels = map_cloud([_state_keyed()], run_id="r1", provider="aws", account=ACCT)
         g = correlate.assemble("c", [(ents, rels)], ["r1"], window={"start": "2026-10-01T00:00:00", "end": "2026-10-31T00:00:00"})
         self.assertTrue(any("State:" in f.title for f in g.findings))
@@ -201,9 +206,8 @@ class OneRowPerSession(unittest.TestCase):
         self.assertEqual(_evs(ents)[0].attrs["hits"], 3)
 
     def test_a_lone_event_keeps_its_old_id(self):
-        old, _ = cloud_mod._map_each([_user_event()], run_id="r1", provider="aws", account=ACCT)
         new, _ = map_cloud([_user_event()], run_id="r1", provider="aws", account=ACCT)
-        self.assertEqual([e.id for e in _evs(old)], [e.id for e in _evs(new)])
+        self.assertEqual([_row_id("2026-10-25T18:11:34", "AWS IAM Backdoor Users Keys")], [e.id for e in _evs(new)])
 
 
 class WhoWasActedOn(unittest.TestCase):
@@ -241,7 +245,7 @@ class TheActorsSurroundingEvents(unittest.TestCase):
         det = _ev("2026-10-25T18:11:34Z", "CreateAccessKey", eid="k1")
         ctx = [_ev(f"2026-10-25T18:{m:02d}:00Z", "ListUsers", eid=f"l{m}")["matched_record"] for m in range(0, 26)]
         ents, _ = map_cloud([det], run_id="r1", provider="aws", account=ACCT, context=ctx)
-        self.assertEqual(len(_evs(ents)[0].attrs["context"]), cloud_mod.CONTEXT_MAX)
+        self.assertEqual(len(_evs(ents)[0].attrs["context"]), 20)
         self.assertIn("more)", _evs(ents)[0].attrs["summary_extra"])
 
 
@@ -280,19 +284,18 @@ class ServiceNamesAreNotIndicators(unittest.TestCase):
 class NothingElseMoves(unittest.TestCase):
     def test_azure_output_is_exactly_the_old_mapping(self):
         fs = [_root_event(), _user_event(), _state(), _ev("2026-10-25T18:00:00Z", "A", ip="iam.amazonaws.com")]
-        a = map_cloud(fs, run_id="r1", provider="azure", account="t")
-        b = cloud_mod._map_each(fs, run_id="r1", provider="azure", account="t")
-        self.assertEqual(repr(a), repr(b))
+        self.one_row_for_each([*fs, _root_event("2026-10-25T21:36:00Z")], "azure", "t")
+
+    def one_row_for_each(self, fs, provider, account):
+        got = _evs(map_cloud(fs, run_id="r1", provider=provider, account=account)[0])
+        rows = [(f["rule_title"], None if f.get("_state_snapshot") else f["_timestamp"][:19].replace(" ", "T"), f["severity"]) for f in fs]
+        self.assertEqual([(e.id, e.label, e.first_seen, e.severity) for e in got],
+                         [(_row_id(ts, rule, provider, account), f"{provider}: {rule}", ts, severity) for rule, ts, severity in rows])
+        self.assertEqual({tuple(sorted(e.attrs)) for e in got}, {("_assets", "cloud_finding", "mitre", "provider", "rule")}, "no count, no story")
 
     def test_if_the_aws_path_breaks_aws_falls_back_to_the_old_mapping(self):
-        fs = [_root_event(), _user_event(), _state()]
-        orig = cloud_mod._map_aws
-        try:
-            cloud_mod._map_aws = lambda *a, **k: 1 / 0
-            got = map_cloud(fs, run_id="r1", provider="aws", account=ACCT)
-        finally:
-            cloud_mod._map_aws = orig
-        self.assertEqual(repr(got), repr(cloud_mod._map_each(fs, run_id="r1", provider="aws", account=ACCT)))
+        """The name of a rule that is a list can not be grouped: one row for each finding then."""
+        self.one_row_for_each([_root_event(), _root_event("2026-10-25T21:36:00Z"), _user_event(), _state(), {**_user_event(), "rule_title": ["a", "b"]}], "aws", ACCT)
 
     def test_junk_context_is_ignored(self):
         ents, _ = map_cloud([_user_event()], run_id="r1", provider="aws", account=ACCT,
@@ -303,11 +306,10 @@ class NothingElseMoves(unittest.TestCase):
 
 class TheFindingCarriesTheGroup(unittest.TestCase):
     def test_count_span_summary_and_old_ids(self):
-        from services.fusion import correlate
+        from _engine import C as correlate
         times = ["2026-10-25T21:34:53Z", "2026-10-25T21:35:05Z", "2026-10-25T21:35:36Z"]
         ents, rels = map_cloud([_root_event(t) for t in times], run_id="r1", provider="aws", account=ACCT)
-        lone = [correlate._fid("cloud", e.id) for e in
-                _evs(cloud_mod._map_each([_root_event(t) for t in times], run_id="r1", provider="aws", account=ACCT)[0])]
+        lone = [correlate._fid("cloud", _row_id(t, "AWS Root Credentials")) for t in times]
         g = correlate.assemble("c", [(ents, rels)], ["r1"])
         f = [x for x in g.findings if "Root Credentials" in x.title]
         self.assertEqual(len(f), 1)
@@ -323,7 +325,7 @@ class RootStaysReadableToTheModel(unittest.TestCase):
             from services.data_anonymizer import DataAnonymizer
         except Exception as e:                              # noqa: BLE001
             self.skipTest(f"masking deps missing here: {e}")
-        from services.fusion import correlate
+        from _engine import C as correlate
         ents, rels = map_cloud([_root_event(), _ev("2026-10-25T18:11:34Z", "CreateAccessKey",
                                                    target="web-deployer")],
                                run_id="r1", provider="aws", account=ACCT)
@@ -368,7 +370,8 @@ class EveryRowSaysWhatHappened(unittest.TestCase):
 
 class CloudUsersAreSeenOnTheirAccount(unittest.TestCase):
     def test_identity_card_lists_the_aws_account(self):
-        from services.fusion import correlate, identities
+        from _engine import C as correlate
+        from services.fusion import identities
         ents, rels = map_cloud([_root_event(), _user_event()], run_id="r1", provider="aws", account=ACCT)
         g = correlate.assemble("c", [(ents, rels)], ["r1"])
         cards = {c["name"]: c for c in identities.resolve_identities(g)}
@@ -428,7 +431,7 @@ class ResourceNamesAreMaskedLikeHosts(unittest.TestCase):
             from services.data_anonymizer import DataAnonymizer
         except Exception as e:                              # noqa: BLE001
             self.skipTest(f"masking deps missing here: {e}")
-        from services.fusion import correlate
+        from _engine import C as correlate
         f = _ev("2026-10-25T20:37:56Z", "PutInstancePublicPorts")
         f["matched_record"]["requestParameters"] = {"instanceName": "acme-web-prod"}
         ents, rels = map_cloud([f], run_id="r1", provider="aws", account=ACCT)
@@ -448,7 +451,8 @@ class EveryAwsRowHasAPhase(unittest.TestCase):
         self.assertEqual(render._phase(NS(title="Logon with a valid account", mitre=["T1078"])), "Lateral Movement")
 
     def test_setup_rows_get_a_technique_even_from_older_scans(self):
-        from services.fusion import correlate, render
+        from _engine import C as correlate
+        from services.fusion import render
         exposure = _state_keyed()
         exposure["rule_title"] = "State: Security group web lets the internet reach 22"
         exposure["matched_record"] = '{"_source": "exposure", "ResourceName": "web", "ResourceType": "AWS::EC2::SecurityGroup"}'
@@ -504,7 +508,7 @@ class APollingRoleIsOneRowAndTiesDoNotCrash(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0].attrs["hits"], 40)
         self.assertEqual(events[0].attrs["ips_total"], 40)
-        self.assertEqual(len({e.id for e in ents if e.type == "ioc"}), cloud_mod.MAX_GROUP_IPS)
+        self.assertEqual(len({e.id for e in ents if e.type == "ioc"}), 5)
         self.assertIn("2026-10-01", events[0].attrs["summary_extra"], "a multi-day row shows dates")
 
     def test_a_person_keeps_one_row_per_sitting(self):

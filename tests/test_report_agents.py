@@ -122,10 +122,9 @@ class Investigation(Base):
             return {"total_matches": 2, "kinds": 2, "rows": [{"first": "2026-12-17", "text": "login failed user=old-one"}, {"first": "2026-12-18", "user": "user1",
                     "text": f"account created user=svc-new ip={EVIL}"}, {"text": "x" * 9000}]}
         u, had = {"values": ["user1", "SRV1", EVIL, "zz"], "steps": [{"hosts": ["SRV1"]}]}, {}
-        with mock.patch("services.fusion.native.on", lambda: True):
-            got, later = R._log_rows(CASE, u, look, {"result_chars": 6000}, had)
-            R._log_rows(CASE, u, look, {"result_chars": 6000}, had)
-            self.assertEqual(R._log_rows(CASE, u, lambda c, a: {"rows": [], "note": "no log data"}, {}, {}), ("", []))
+        got, later = R._log_rows(CASE, u, look, {"result_chars": 6000}, had)
+        R._log_rows(CASE, u, look, {"result_chars": 6000}, had)
+        self.assertEqual(R._log_rows(CASE, u, lambda c, a: {"rows": [], "note": "no log data"}, {}, {}), ("", []))
         self.assertEqual(asked, [EVIL, "user1", "svc-new", "old-one"], "an address first, no host name, then the newest names, each one time")
         self.assertIn("192.0.2.78", got)
         self.assertLess(len(got), 9700)

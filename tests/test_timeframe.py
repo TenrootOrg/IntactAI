@@ -1,4 +1,4 @@
-"""The case's time window is used while a source is read (services/fusion/timeframe.py)."""
+"""The case's time window is used while a source is read (rust/fusion_rs/src/window.rs)."""
 import json
 import os
 import sqlite3
@@ -14,10 +14,10 @@ import _optional_deps  # noqa: E402,F401
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "modules", "backend"))
 
 from services import raw_results  # noqa: E402
-from services.fusion import correlate, external_logs as X, store, timeframe as T  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
-from services.fusion.mappers.cloud import map_cloud  # noqa: E402
-from services.fusion.mappers.external import map_external  # noqa: E402
+from services.fusion import correlate, external_logs as X, native, store, timeframe as T  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
+from services.fusion.mappers import map_cloud  # noqa: E402
+from services.fusion.mappers import map_external  # noqa: E402
 
 NOV = {"start": "2026-11-01T00:00:00Z", "end": "2026-12-01T00:00:00Z"}
 
@@ -68,7 +68,7 @@ class ReadingALog(unittest.TestCase):
         self.assertEqual(len(got), 5)
 
     def test_a_date_in_another_form_or_near_the_edge_is_left_to_the_parser(self):
-        w = T.of(NOV)
+        w = native.lib._window(NOV)
         for ln in ('{"time":"2016-05-01T10:00:00Z"}', '{"time":"2016-05-01T10:00:00Z","ip":"10.12.13.144","ver":"9.0.30729"}'):
             self.assertTrue(w.skips(ln), ln)
         for ln in ('{"a":"2016-05-01T10:00:00Z","t":1793872800}', '{"a":"2016-05-01T10:00:00Z","t":"11/05/2026 10:00"}',
@@ -202,16 +202,16 @@ class CollectedData(unittest.TestCase):
             return {"ClientId": cid, "Timestamp": f"{day}T10:00:00Z", "Title": title, "Level": "high", "Channel": "Sec",
                     "EventID": 1, "Computer": cid[2:], "_Event": {"System": {"TimeCreated": {"SystemTime": 1793872800}}}}
         data = {"Windows.Hayabusa.Rules": [hay("2016-05-01", "C.old", "Old one"), hay("2026-11-05", "C.new", "New one")],
-                "Windows.Sys.Users": [{"ClientId": "C.new", "Name": "ann", "Mtime": "2016-05-01T10:00:00Z"}]}
+                "Linux.Users.RootUsers": [{"ClientId": "C.new", "Name": "ann", "Mtime": "2016-05-01T10:00:00Z"}]}
         with tempfile.TemporaryDirectory() as d:
             fp = os.path.join(d, "raw_results.json")
             w = raw_results.Writer(fp)
             for a, rows in data.items():
                 w.rows(a, rows)
             w.close()
-            for source in (data, dict(raw_results.open_payload(fp).items())):
+            for source in (data, native.Saved(fp, lambda: self.fail("the engine opens the file itself"))):
                 limit = T.of(NOV)
-                ents, _ = map_agentic(limit.rows(source), run_id="r")
+                ents, _ = native.map_velociraptor(source, "r", None, None, limit)
                 self.assertEqual(limit.skipped, 1)
                 events = [e for e in ents if e.type == "event"]
                 self.assertEqual([e.evidence[0].locator for e in events], ["Windows.Hayabusa.Rules/row=1"])
@@ -221,7 +221,7 @@ class CollectedData(unittest.TestCase):
     def test_a_detection_that_began_before_the_window_and_continued_in_it_is_shown(self):
         rows = [{"ClientId": "C.a", "Timestamp": f"{d}T10:00:00Z", "Title": "Bad thing", "Level": "high", "Channel": "Sec",
                  "EventID": 1, "Computer": "a"} for d in ("2016-05-01", "2016-05-02", "2026-11-05", "2026-11-06")]
-        ents, _ = map_agentic(T.of(NOV).rows({"Windows.Hayabusa.Rules": rows}), run_id="r")
+        ents, _ = native.map_velociraptor({"Windows.Hayabusa.Rules": rows}, "r", None, None, T.of(NOV))
         self.assertTrue(all(e.first_seen.startswith("2026-11") for e in ents if e.type == "event"))
         self.assertTrue(any(e.type == "event" for e in ents))
 

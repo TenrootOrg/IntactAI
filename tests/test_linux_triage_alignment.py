@@ -8,7 +8,7 @@ drifted apart:
   2. `LINUX_DEFAULT_ARTIFACTS` in services/offline_collector/constants.py
      -- what an offline collector gathers, and the fallback the OS filter
      substitutes when a blueprint has nothing OS-native
-  3. `SUPPORTED_ARTIFACTS` in services/fusion/mappers/agentic.py
+  3. `SUPPORTED_ARTIFACTS` in rust/fusion_rs/src/map_agentic
      -- what the case is willing to look at
 
 Measured before the fix: of 17 artefacts collected, fusion accepted 8. Nine were
@@ -24,20 +24,22 @@ Neither direction fails anything at runtime. A collection succeeds, a fusion
 succeeds, and the result is quietly poorer than it should be -- which is why it
 survived long enough to need a test.
 
-Deliberately dependency-free: tests/run_tests.sh runs on a dev box, in CI and on
-a live appliance, so this parses the flat YAML list by hand rather than
-importing PyYAML.
+The flat YAML list is parsed by hand: this runs on a dev box, in CI and on a live
+appliance, and PyYAML is not on each of them.
 """
 
 import ast
 import os
-import re
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BLUEPRINTS = os.path.join(ROOT, "modules/backend/config/default_blueprints.yaml")
 CONSTANTS = os.path.join(ROOT, "modules/backend/services/offline_collector/constants.py")
-MAPPER = os.path.join(ROOT, "modules/backend/services/fusion/mappers/agentic.py")
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(ROOT, "modules/backend")]
+
+import _optional_deps  # noqa: F401,E402
+from services.fusion.mappers import SUPPORTED_ARTIFACTS  # noqa: E402
 
 
 def _blueprint_artifacts(blueprint_id):
@@ -78,24 +80,17 @@ def _python_list(path, name):
     return []
 
 
-def _supported_artifacts():
-    src = open(MAPPER, encoding="utf-8").read()
-    m = re.search(r"SUPPORTED_ARTIFACTS\s*=\s*frozenset\(\s*(\{|\[)(.*?)(\}|\])\s*\)",
-                  src, re.S)
-    return set(re.findall(r'"([^"]+)"', m.group(2))) if m else set()
-
-
 class TestLinuxTriageAlignment(unittest.TestCase):
 
     def setUp(self):
         self.blueprint = _blueprint_artifacts("agentic_linux_triage")
         self.constants = _python_list(CONSTANTS, "LINUX_DEFAULT_ARTIFACTS")
-        self.supported = _supported_artifacts()
+        self.supported = SUPPORTED_ARTIFACTS
         # Guard against the guard being vacuous: a parser that silently returns
         # nothing would make every assertion below trivially true.
         self.assertTrue(self.blueprint, "could not parse the blueprint artefacts")
         self.assertTrue(self.constants, "could not parse LINUX_DEFAULT_ARTIFACTS")
-        self.assertTrue(self.supported, "could not parse SUPPORTED_ARTIFACTS")
+        self.assertTrue(self.supported, "the engine names no supported artifact")
 
     def test_the_live_and_offline_lists_are_the_same_triage(self):
         """One describes a live collection, the other an offline collector.

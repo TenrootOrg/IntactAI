@@ -14,7 +14,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import sigma_eval as S  # noqa: E402
+from _engine import S  # noqa: E402
 
 PRINTNIGHTMARE = S.compile_rule({  # win_exploit_cve_2021_1675_printspooler_operational.yml
     "title": "CVE-2021-1675 Print Spooler Exploitation", "id": "4e64668a", "level": "critical",

@@ -100,6 +100,11 @@ impl Engine {
         k
     }
 
+    /// How many rules are for rows of these kinds
+    pub fn applying(&self, p: Profiles) -> usize {
+        self.kind(p).on.iter().map(|w| w.count_ones() as usize).sum()
+    }
+
     /// The rules that match, in the order of the rules
     pub fn matching(&self, ev: &Event, p: Profiles) -> Vec<u32> {
         if p.is_empty() || self.rules.is_empty() {

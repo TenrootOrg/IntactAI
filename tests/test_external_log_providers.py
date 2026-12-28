@@ -17,8 +17,8 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
 
 import _optional_deps  # noqa: F401,E402
 from external_log_providers import SAMPLES  # noqa: E402
-from services.fusion import external_logs as X  # noqa: E402
-from services.fusion.mappers.external import map_external  # noqa: E402
+from _engine import X  # noqa: E402
+from services.fusion.mappers import map_external  # noqa: E402
 
 
 def read(text):
@@ -165,18 +165,10 @@ class ProductChangesUnderUs(unittest.TestCase):
         self.assertEqual("high", rows[3]["n"]["severity"])
 
     def test_one_row_that_breaks_the_reader_is_kept_as_text(self):
-        from unittest import mock
         import json as _j
-        real = X._ts
-
-        def flaky(v):
-            if "10:03" in str(v):
-                raise ValueError("unreadable")
-            return real(v)
-        text = "\n".join(_j.dumps({"timestamp": f"2026-10-01T10:0{i}:00Z", "hostname": "WS01",
-                                   "src_ip": "185.220.101.4"}) for i in range(6))
-        with mock.patch.object(X, "_ts", flaky), mock.patch.dict(os.environ, INTACT_FUSION_RUST="0"):
-            s, rows, logs = self._ingest(text)
+        # In UTC, the time of the fourth row is after the year 9999
+        times = [f"2026-10-01T10:0{i}:00Z" if i != 3 else "9999-12-31T23:59:59-05:00" for i in range(6)]
+        s, rows, logs = self._ingest("\n".join(_j.dumps({"timestamp": t, "hostname": "WS01", "src_ip": "185.220.101.4"}) for t in times))
         self.assertEqual((6, 1), (s["rows"], s["row_errors"]))
         self.assertEqual(["185.220.101.4"], rows[3]["n"]["ips"], "the broken row keeps its indicators")
         self.assertTrue(any("could not take" in m for m in logs), logs)

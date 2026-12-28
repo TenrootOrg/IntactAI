@@ -1,7 +1,7 @@
-import sys, json, collections, itertools
-sys.path[:0] = ["/home/tenroot/wt-detect/tests", "/home/tenroot/wt-detect/modules/backend"]
+import sys, json, collections, itertools, os
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../tests"))
 import _optional_deps  # noqa
-from services.fusion import external_logs as X, behaviour as B
+from _engine import X, B
 det = collections.Counter(); n = 0; ex = []
 for path in sys.argv[1:]:
     with open(path) as fh:

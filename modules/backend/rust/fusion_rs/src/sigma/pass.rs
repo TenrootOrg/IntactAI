@@ -1,6 +1,6 @@
 //! `sigma_pass` and `correlation_pass` of external_logs.py: the rules over the rows of a log.
 use super::compile::{rank, Rule};
-use super::correlate::{correlate, seen, Seen};
+use super::correlate::{correlate, seen, Hit, Seen};
 use super::engine::{level_on, lowered, refused, Rules};
 use super::event::Event;
 use super::profiles::profiles;
@@ -39,7 +39,7 @@ pub struct Summary {
 pub type Counted = Result<Vec<Seen>, String>;
 
 /// 1234567 -> 1,234,567
-fn thousands(n: usize) -> String {
+pub fn thousands(n: usize) -> String {
     let t = n.to_string();
     let mut o = String::new();
     for (i, c) in t.chars().enumerate() {
@@ -92,7 +92,7 @@ fn mark(n: &mut Row, hits: &[&Rule], to: i32, refused: bool) {
 
 /// The rules over every row, in parallel. `counted` gets, for each row, what `correlation_pass` needs.
 pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, mut counted: Option<&mut Vec<Counted>>) -> Summary {
-    if rules.engine.rules.is_empty() {
+    if rules.engine.rules.is_empty() && rules.correlations.is_empty() {
         log("Sigma: no rules on this appliance (/opt/sigma-rules is not installed) — vendor verdicts and behaviour rules still ran", "warning");
         return Summary::default();
     }
@@ -165,9 +165,9 @@ fn iso(t: f64) -> String {
 }
 
 /// What the other parts of the upload need: the events that count for a rule without a hit here, and
-/// the groups that have one ([rule, None, group, None, []]). `_Counts` in external_logs.py joins them.
-const MOST: usize = 20_000;
-const ABOUT: [&str; 6] = ["host", "user", "src_ip", "dst_ip", "domain", "url"];
+/// the groups that have one ([rule, None, group, None, []]). parts.rs joins them.
+pub const MOST: usize = 20_000;
+pub const ABOUT: [&str; 6] = ["host", "user", "src_ip", "dst_ip", "domain", "url"];
 /// named in the finding of one count: `_MACHINES`
 const MACHINES: usize = 15;
 fn left(items: &[Item], rules: &Rules, rows: &[(Option<f64>, &[Seen])], done: Vec<(u32, Vec<Box<str>>)>) -> Val {
@@ -190,6 +190,66 @@ fn left(items: &[Item], rules: &Rules, rows: &[(Option<f64>, &[Seen])], done: Ve
     Val::List(of.into_iter().flat_map(|(a, b)| a.into_iter().chain(b)).collect())
 }
 
+/// The detection row of one count over a time window; `ms`: what its members say
+pub fn count_row(h: &Hit, ms: &[&Row]) -> Item {
+    let c = h.rule;
+    let what = match c.field {
+        Some(f) if c.distinct => format!("{} different {}", h.count, f.raw),
+        _ => format!("{} events", h.count),
+    };
+    let within = match c.timespan {
+        s if s % 3600 == 0 => format!("{} h", s / 3600),
+        s if s % 60 == 0 => format!("{} min", s / 60),
+        s => format!("{s} s"),
+    };
+    let group: Vec<String> = h.group.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k} {v}")).collect();
+    let about = if group.is_empty() { String::new() } else { format!(" for {}", group.join(", ")) };
+    let summary = format!("{what} within {within}{about}");
+    let mut n = Row::new();
+    n.set("ts", iso(h.first).into());
+    n.set("severity", c.level.as_str().into());
+    n.set("rule", c.title.as_str().into());
+    n.set("detected_by", Val::List(vec![format!("sigma{}: {}", if c.burst { "" } else { " (context)" }, c.title).into()]));
+    let mut machines: Vec<String> = Vec::new();
+    for h in ms.iter().filter_map(|m| m.get("host")).filter(|v| v.truthy()).map(|v| v.to_text()) {
+        if !machines.iter().any(|m| **m == *h) {
+            machines.push(h.into_owned());
+        }
+    }
+    n.set("message", if machines.len() > 1 {
+        let more = if machines.len() > MACHINES { " and more" } else { "" };
+        machines.truncate(MACHINES);
+        format!("{summary} | Machines: {}{more}", machines.join(", "))
+    } else { summary.clone() }.into());
+    if !c.mitre.is_empty() {
+        n.set("mitre", Val::List(c.mitre.iter().map(|m| m.as_str().into()).collect()));
+    }
+    // What every member agrees on is what the hit is about; what varies is the counted field.
+    for f in ABOUT {
+        if let Some(v) = ms[0].get(f).filter(|v| v.truthy()) {
+            if ms.iter().all(|m| m.get(f).is_some_and(|w| w.equals(v))) {
+                n.set(f, v.clone());
+            }
+        }
+    }
+    // Azure writes who called on the start of an operation, not on its end: a row without an address says nothing.
+    let from: Vec<&Val> = ms.iter().filter_map(|m| m.get("src_ip")).filter(|v| v.truthy()).collect();
+    if !from.is_empty() && 3 * from.len() >= ms.len() && from.iter().all(|a| a.equals(from[0])) {
+        n.set("src_ip", from[0].clone());
+    }
+    if h.last > h.first {
+        n.set("until", iso(h.last).into());
+    }
+    let mut raw = Row::new();
+    raw.set("correlation", c.id.as_str().into());
+    raw.set("summary", summary.into());
+    raw.set("first", iso(h.first).into());
+    raw.set("last", iso(h.last).into());
+    raw.set("count", Val::Int(h.count as i64));
+    raw.set("example_rows", Val::List(h.members.iter().take(10).map(|i| Val::Int(*i as i64)).collect()));
+    Item { n, raw }
+}
+
 /// One detection row per count over a time window, to append, and `left`. The error is the one that ends the
 /// Python function: a row that has no event.
 pub fn correlation_pass(items: &[Item], rules: &Rules, counted: &[Counted], log: Log) -> Result<(Vec<Item>, Val), String> {
@@ -202,63 +262,7 @@ pub fn correlation_pass(items: &[Item], rules: &Rules, counted: &[Counted], log:
     }).collect::<Result<_, _>>()?;
     let (mut found, mut done) = (Vec::new(), Vec::new());
     for h in correlate(rules, &rows) {
-        let c = h.rule;
-        let ms: Vec<&Row> = h.members.iter().map(|i| &items[*i].n).collect();
-        let what = match c.field {
-            Some(f) if c.distinct => format!("{} different {}", h.count, f.raw),
-            _ => format!("{} events", h.count),
-        };
-        let within = match c.timespan {
-            s if s % 3600 == 0 => format!("{} h", s / 3600),
-            s if s % 60 == 0 => format!("{} min", s / 60),
-            s => format!("{s} s"),
-        };
-        let group: Vec<String> = h.group.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k} {v}")).collect();
-        let about = if group.is_empty() { String::new() } else { format!(" for {}", group.join(", ")) };
-        let summary = format!("{what} within {within}{about}");
-        let mut n = Row::new();
-        n.set("ts", iso(h.first).into());
-        n.set("severity", c.level.as_str().into());
-        n.set("rule", c.title.as_str().into());
-        n.set("detected_by", Val::List(vec![format!("sigma{}: {}", if c.burst { "" } else { " (context)" }, c.title).into()]));
-        let mut machines: Vec<String> = Vec::new();
-        for h in ms.iter().filter_map(|m| m.get("host")).filter(|v| v.truthy()).map(|v| v.to_text()) {
-            if !machines.iter().any(|m| **m == *h) {
-                machines.push(h.into_owned());
-            }
-        }
-        n.set("message", if machines.len() > 1 {
-            let more = if machines.len() > MACHINES { " and more" } else { "" };
-            machines.truncate(MACHINES);
-            format!("{summary} | Machines: {}{more}", machines.join(", "))
-        } else { summary.clone() }.into());
-        if !c.mitre.is_empty() {
-            n.set("mitre", Val::List(c.mitre.iter().map(|m| m.as_str().into()).collect()));
-        }
-        // What every member agrees on is what the hit is about; what varies is the counted field.
-        for f in ABOUT {
-            if let Some(v) = ms[0].get(f).filter(|v| v.truthy()) {
-                if ms.iter().all(|m| m.get(f).is_some_and(|w| w.equals(v))) {
-                    n.set(f, v.clone());
-                }
-            }
-        }
-        // Azure writes who called on the start of an operation, not on its end: a row without an address says nothing.
-        let from: Vec<&Val> = ms.iter().filter_map(|m| m.get("src_ip")).filter(|v| v.truthy()).collect();
-        if !from.is_empty() && 3 * from.len() >= ms.len() && from.iter().all(|a| a.equals(from[0])) {
-            n.set("src_ip", from[0].clone());
-        }
-        if h.last > h.first {
-            n.set("until", iso(h.last).into());
-        }
-        let mut raw = Row::new();
-        raw.set("correlation", c.id.as_str().into());
-        raw.set("summary", summary.into());
-        raw.set("first", iso(h.first).into());
-        raw.set("last", iso(h.last).into());
-        raw.set("count", Val::Int(h.count as i64));
-        raw.set("example_rows", Val::List(h.members.iter().take(10).map(|i| Val::Int(*i as i64)).collect()));
-        found.push(Item { n, raw });
+        found.push(count_row(&h, &h.members.iter().map(|i| &items[*i].n).collect::<Vec<_>>()));
         done.push(h.key);
     }
     let some: Vec<String> = found.iter().take(5).map(|f| format!("{} ({})", f.n.text("rule"), f.raw.text("summary"))).collect();

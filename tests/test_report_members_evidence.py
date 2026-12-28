@@ -17,7 +17,6 @@ for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import render, schema  # noqa: E402
-from services.fusion.correlate import _event_part  # noqa: E402
 
 TS = "2020-05-02T03:08:00Z"
 
@@ -26,6 +25,10 @@ def ev(eid, title, sev, cmd, details):
     return schema.Entity(id=eid, type="event", label=title, severity=sev, first_seen=TS,
                          attrs={"title": title, "ev_cmdline": cmd, "details": details,
                                 "_assets": ["asset:scranton"]}, flags=["sigma"])
+
+
+def part(e):
+    return {"id": e.id, "ids": [e.id], "title": e.label, "ts": TS, "last": None, "hits": 1, "wm": f"1|{TS}", "entity_ids": [e.id], "severity": e.severity}
 
 
 def graph():
@@ -42,7 +45,7 @@ def graph():
     burst = schema.Finding(id="f_burst", title="Burst of 2 detections — WebDav Client Execution on SCRANTON",
                            severity="high", confidence="high", summary="2 detections", ts=TS,
                            entity_ids=[web.id, scr.id], asset_ids=["asset:scranton"], kind="derived",
-                           parts=[_event_part(web, web.label), _event_part(scr, scr.label)])
+                           parts=[part(web), part(scr)])
     lone = schema.Finding(id="f_med", title="Rundll32 Spawned Via Explorer", severity="medium",
                           confidence="medium", summary="medium finding", ts=TS, entity_ids=[scr.id],
                           asset_ids=["asset:scranton"])

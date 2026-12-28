@@ -22,7 +22,8 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
 import _optional_deps  # noqa: F401,E402
 import yaml  # noqa: E402
 from external_log_providers import SAMPLES, ATK, INT, T, H  # noqa: E402
-from services.fusion import external_logs as X  # noqa: E402
+from _engine import X  # noqa: E402
+from services.fusion import external_logs  # noqa: E402
 from test_external_log_providers import read  # noqa: E402
 
 ALERT = ("medium", "high", "critical")
@@ -207,7 +208,7 @@ class TheBoxDecides(unittest.TestCase):
             f.write("disable: [waf-attack-score]\n")
         row = {"WAFAttackScore": 5}
         self.assertTrue(X.native_hits(row))
-        with mock.patch.object(X, "LOCAL_RULES", (local,)):
+        with mock.patch.object(external_logs, "LOCAL_RULES", (local,)):
             self.assertFalse(X.native_hits(row))
         self.assertTrue(X.native_hits(row), "back on once the local file is gone")
 
@@ -216,8 +217,9 @@ class TheBoxDecides(unittest.TestCase):
         local = os.path.join(d, "local.yaml")
         with open(local, "w") as f:
             f.write("native: [ {id: x, fields: [a], match: '(' } ]\n: : bad")
-        with mock.patch.object(X, "LOCAL_RULES", (local,)):
-            self.assertTrue(X.native_hits({"WAFAttackScore": 5}))
+        with mock.patch.object(external_logs, "LOCAL_RULES", (local,)):
+            rows, _ = X.judged([{"WAFAttackScore": 5}] * 2)
+            self.assertEqual(rows[0]["n"]["detected_by"], ["waf-attack-score"])
 
 
 if __name__ == "__main__":

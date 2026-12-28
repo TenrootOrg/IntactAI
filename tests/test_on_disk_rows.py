@@ -19,7 +19,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)), os.path.join(_ROOT, "modu
 
 import _optional_deps  # noqa: F401,E402
 from services.fusion import correlate, store  # noqa: E402
-from services.fusion.mappers.agentic import SUPPORTED_ARTIFACTS, map_agentic  # noqa: E402
+from services.fusion.mappers import SUPPORTED_ARTIFACTS, map_agentic  # noqa: E402
 
 ERASING = "DetectRaptor.Windows.Detection.MFT.Erasing.Tools"
 ISE = "DetectRaptor.Windows.Detection.Powershell.ISEAutoSave"

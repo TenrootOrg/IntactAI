@@ -1,10 +1,10 @@
 """Rules over real-world benign log FILES (read as the pipeline reads them).
   python3 benign_files.py <rules dir> <file>...   -> {rule file: {file: hits}} + examples"""
 import json, os, sys, collections
-sys.path[:0] = ["/home/tenroot/wt-detect/tests", "/home/tenroot/wt-detect/modules/backend"]
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../tests"))
 import _optional_deps  # noqa
 import yaml
-from services.fusion import external_logs as X, sigma_eval as S
+from _engine import X, S
 rd = sys.argv[1]
 rules, fname = [], {}
 for f in sorted(os.listdir(rd)):

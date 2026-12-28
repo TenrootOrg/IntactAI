@@ -42,7 +42,7 @@ class RulesBehind(unittest.TestCase):
                 self.assertEqual(store.findings_rules_version(), base)
             names = [os.path.basename(f) for f in files]
             self.assertIn("correlate.py", names)
-            self.assertIn("rules_process.py", names)
+            self.assertIn("fusion_rs.abi3.so", names)       # the rules and the mappers
             self.assertIn("fusion_weighting.yaml", names)
             self.assertNotIn("questionnaire.py", names)     # a chat or questionnaire edit is not a rule change
             self.assertNotIn("llm_sim.py", names)

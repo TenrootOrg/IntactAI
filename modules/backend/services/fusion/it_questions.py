@@ -389,8 +389,8 @@ def facts(graph, f, limit=8) -> list:
             add("address", e.label)
         if a.get("details") and not any(k == "command" for k, _ in out):
             # a script block (or payload) is kept only in the event's raw details
-            from .mappers import details as _det
-            pd = _det.parse_details(a["details"])
+            from .mappers import parse_details
+            pd = parse_details(a["details"])
             add("command", pd.get("scriptblock") or pd.get("payload") or pd.get("cmdline"))
         if e.type in ("service", "scheduled_task", "task"):      # "a service was installed": which one
             add("service", e.label)

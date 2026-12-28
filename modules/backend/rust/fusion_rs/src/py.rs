@@ -1,6 +1,6 @@
 //! The way between Python's objects and `Val`, and the functions for the comparison of the base.
 use crate::value::{Item, Row, Str, Val};
-use crate::{json, pyre, ts, value};
+use crate::{pyre, ts, value};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
@@ -113,30 +113,8 @@ pub fn row_to<'p>(py: Python<'p>, d: &Row) -> PyResult<Bound<'p, PyDict>> {
 }
 
 #[pyfunction]
-fn _loads<'p>(py: Python<'p>, s: &str) -> PyResult<Bound<'p, PyAny>> {
-    to_py(py, &json::loads(s, &mut json::Names::default()).map_err(PyValueError::new_err)?)
-}
-#[pyfunction]
-fn _dumps(o: &Bound<'_, PyAny>) -> PyResult<String> {
-    let mut out = String::new();
-    json::dumps(&from_py(o)?, &mut out);
-    Ok(out)
-}
-#[pyfunction]
-fn _str(o: &Bound<'_, PyAny>) -> PyResult<String> {
-    Ok(from_py(o)?.to_text().into_owned())
-}
-#[pyfunction]
-fn _float(s: &str) -> Option<f64> {
-    value::parse_float(s)
-}
-#[pyfunction]
 fn _int(s: &str) -> Option<i64> {
     value::parse_int(s)
-}
-#[pyfunction]
-fn _split_lines(s: &str) -> Vec<&str> {
-    value::split_lines(s)
 }
 type Groups = Vec<Vec<Option<String>>>;
 /// For each text: every match of a pattern ([[whole, group 1, ...], ...]), then its fullmatch.
@@ -156,12 +134,7 @@ fn _times(v: &Bound<'_, PyAny>) -> PyResult<(Option<String>, Option<f64>, Option
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_function(wrap_pyfunction!(_loads, m)?)?;
-    m.add_function(wrap_pyfunction!(_dumps, m)?)?;
-    m.add_function(wrap_pyfunction!(_str, m)?)?;
-    m.add_function(wrap_pyfunction!(_float, m)?)?;
     m.add_function(wrap_pyfunction!(_int, m)?)?;
-    m.add_function(wrap_pyfunction!(_split_lines, m)?)?;
     m.add_function(wrap_pyfunction!(_re, m)?)?;
     m.add_function(wrap_pyfunction!(_times, m)?)?;
     Ok(())

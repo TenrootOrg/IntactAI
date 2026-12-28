@@ -1804,7 +1804,7 @@ def _hash_name_map(graph):
     return m
 
 
-# The collector's Details field: " ¦ "-delimited "Key: value" (mappers/details.py).
+# The collector's Details field: " ¦ "-delimited "Key: value" (rust/fusion_rs/src/details.rs).
 # Keys the analyst reads as words, not as field names.
 _DETAIL_LABELS = {"user": "User", "proc": "Process", "cmdline": "Command", "pid": "PID",
                   "parentpid": "Parent PID", "parentcmdline": "Parent command",
@@ -1887,8 +1887,8 @@ def _detail_fields(text) -> list:
         return []
     out = []
     try:
-        from .mappers import details as _det
-        for k, v in (_det.parse_details(text) or {}).items():
+        from .mappers import parse_details
+        for k, v in parse_details(text).items():
             v = str(v).strip()
             if k in ("path", "image", "file"):
                 v = _clean_resource(v)
@@ -2101,7 +2101,7 @@ def _finding_evidence(graph, f, *, cap_events=EXPLICIT_EVENTS_PER_FINDING,
         if s and s not in lines:
             lines.append(s)
         # The same rule firing again later with other arguments is folded into this
-        # entity (mappers/agentic._variants) -- APT29 Day 2's golden-ticket command at
+        # entity (rust map_agentic) -- APT29 Day 2's golden-ticket command at
         # 08:16 inside the 07:58 Mimikatz finding. Each later burst gets its own line,
         # but only for a high/critical rule (a named tool or technique; a routine medium
         # rule repeats for ordinary reasons) and AFTER every detection's own line: shown

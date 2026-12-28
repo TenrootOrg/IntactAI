@@ -5,6 +5,7 @@ another name. Rule bodies are SigmaHQ's; rows are the exports' real shapes.
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -14,7 +15,8 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import external_logs as X, sigma_eval as S  # noqa: E402
+from _engine import X, S, lib  # noqa: E402
+from services.fusion import sigma_eval  # noqa: E402
 
 
 def r(title, logsource, detection, level="high"):
@@ -98,14 +100,12 @@ class GcpAudit(unittest.TestCase):
         for r in rows:
             r["resource"]["labels"]["location"] = "us-east1"
             r["protoPayload"]["serviceName"] = "k8s.io"
-        for rust in "01":
-            with self.subTest(rust=rust), mock.patch.dict(os.environ, INTACT_FUSION_RUST=rust):
-                got, s = X._read_piece("", "", "\n".join(map(json.dumps, rows)), lambda *a: None, use_model=False, known={})
-                got = got if isinstance(got, list) else json.loads("[" + got.block(0, 0, 1000)[0] + "]")
-                self.assertEqual(400, len(got))            # no "Beaconing" row
-                n = got[0]["n"]
-                self.assertEqual(("io.k8s.batch.v1.jobs.create", "10.0.0.5", "x@corp.example", None, None, None),
-                                 tuple(n.get(k) for k in ("rule", "src_ip", "user", "host", "domain", "domains")))
+        got, s = X._read_piece("", "", "\n".join(map(json.dumps, rows)), lambda *a: None, use_model=False, known={})
+        got = json.loads("[" + got.block(0, 0, 1000)[0] + "]")
+        self.assertEqual(400, len(got))                    # no "Beaconing" row
+        n = got[0]["n"]
+        self.assertEqual(("io.k8s.batch.v1.jobs.create", "10.0.0.5", "x@corp.example", None, None, None),
+                         tuple(n.get(k) for k in ("rule", "src_ip", "user", "host", "domain", "domains")))
 
 
 class WorkspaceAdmin(unittest.TestCase):
@@ -189,8 +189,7 @@ class JournalLevel(unittest.TestCase):
     """The journal's PRIORITY is a syslog level: 6 is information, no 6 of 10."""
 
     def alerts(self, rows):
-        with mock.patch.dict(os.environ, {"INTACT_FUSION_RUST": os.environ.get("INTACT_FUSION_RUST", "1")}):
-            return X._read_piece("c", "r", "\n".join(map(json.dumps, rows)), lambda *a, **k: None, use_model=False)[1]["alerts"]
+        return X._read_piece("c", "r", "\n".join(map(json.dumps, rows)), lambda *a, **k: None, use_model=False)[1]["alerts"]
 
     def test_everyday_lines_are_no_alerts(self):
         self.assertEqual(0, self.alerts([node_line(p) for p in (6, 6, 5, 6, 3, 6)]))
@@ -204,34 +203,34 @@ class JournalLevel(unittest.TestCase):
     def test_the_scale_of_a_product_stays(self):
         for col, vals, v, want in (("Priority", ["1", "3"], "1", "high"), ("jsonPayload.severity_score", ["2", "9"], "9", "critical"),
                                    ("PRIORITY", ["6", "3"], "3", None), ("jsonPayload.PRIORITY", ["6"], "6", None)):
-            self.assertEqual(want, X._severity(v, X._sev_scale(col, vals)), col)
+            self.assertEqual(want, lib._severities(col, vals)[1][vals.index(v)], col)
 
 
 class WhatAFileIs(unittest.TestCase):
     """The Log says for each file what it is, or that Intact does not know it."""
 
     @staticmethod
-    def say(rows):
-        return X.source_of([{"n": {}, "raw": r} for r in rows])
+    def say(rows, rule, **options):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(sigma_eval, "RULE_DIRS", (d,)):
+            with open(os.path.join(d, "rule.yml"), "w", encoding="utf-8") as f:
+                json.dump({"title": "t", "id": "t", "level": "high", **rule}, f)
+            return X.source_of(X._read_piece("c", "r", ("json", rows), lambda *a, **k: None, use_model=False, **options)[0])
 
     def test_the_line_in_the_log(self):
-        rules = [S.compile_rule({"title": "t", "id": "t", "level": "high", "logsource": {"product": "kubernetes", "service": "audit"},
-                                 "detection": {"s": {"verb": "x"}, "condition": "s"}})]
-        with mock.patch.object(S, "load", return_value={"rules": rules}):
-            audit = {"kind": "Event", "apiVersion": "audit.k8s.io/v1", "auditID": "1", "verb": "get", "objectRef.resource": "pods"}
-            self.assertEqual("Data type found: Kubernetes audit log. 1 detection rule(s) are for this type", self.say([audit]))
-            node = {"logName": "projects/p/logs/kubelet", "resource.type": "k8s_node", "jsonPayload.PRIORITY": "6"}
-            self.assertEqual('Data type found: Google Cloud Logging, log "kubelet" of k8s_node. No detection rule is for this type. '
-                             "Intact examines it with the general checks only", self.say([node]))
-            self.assertEqual("Data type not found. Intact examines it with the general checks only", self.say([{"a": "1", "b": "2"}]))
-            self.assertEqual("", self.say([]))
+        rule = {"logsource": {"product": "kubernetes", "service": "audit"}, "detection": {"s": {"verb": "x"}, "condition": "s"}}
+        audit = {"kind": "Event", "apiVersion": "audit.k8s.io/v1", "auditID": "1", "verb": "get", "objectRef.resource": "pods"}
+        self.assertEqual("Data type found: Kubernetes audit log. 1 detection rule(s) are for this type", self.say([audit], rule))
+        node = {"logName": "projects/p/logs/kubelet", "resource.type": "k8s_node", "jsonPayload.PRIORITY": "6"}
+        self.assertEqual('Data type found: Google Cloud Logging, log "kubelet" of k8s_node. No detection rule is for this type. '
+                         "Intact examines it with the general checks only", self.say([node], rule))
+        self.assertEqual("Data type not found. Intact examines it with the general checks only", self.say([{"a": "1", "b": "2"}], rule))
+        old = {"timestamp": "2016-05-01T10:00:00Z", "host": "a", "user": "b", "message": "a login"}
+        self.assertEqual("", self.say([old], rule, window={"start": "2026-11-01T00:00:00Z", "end": None}), "no row is left")
 
     def test_lines_of_text_are_no_product(self):
-        rule = S.compile_rule({"title": "t", "id": "t", "level": "high", "logsource": {"product": "cisco", "service": "bgp"},
-                               "detection": {"k": ["x"], "condition": "k"}})
-        with mock.patch.object(S, "load", return_value={"rules": [rule]}):
-            self.assertEqual("Data type not found. The file has lines of text. 1 detection rule(s) for lines of text examine it",
-                             self.say([{"line": 1, "text": "service started"}]))
+        rule = {"logsource": {"product": "cisco", "service": "bgp"}, "detection": {"k": ["x"], "condition": "k"}}
+        self.assertEqual("Data type not found. The file has lines of text. 1 detection rule(s) for lines of text examine it",
+                         self.say([{"line": 1, "text": "service started"}], rule))
 
 
 if __name__ == "__main__":

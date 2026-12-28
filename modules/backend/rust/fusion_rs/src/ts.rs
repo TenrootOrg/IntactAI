@@ -347,6 +347,12 @@ pub fn ts_text(v: &str) -> Option<String> {
         named = format!("{t}UTC");
         s = &named;
     }
+    if let Some(t) = s.strip_suffix(" UTC") {       // Go's own form, as Carbon Black has it: 2026-05-02 02:55:56.12 +0000 UTC
+        let b = t.as_bytes();
+        if b.len() > 5 && matches!(b[b.len() - 5], b'+' | b'-') && b[b.len() - 4..].iter().all(u8::is_ascii_digit) {
+            s = t;
+        }
+    }
     if s.contains("audit(") {
         if let Some(c) = AUDIT.search(s) {
             s = c.get(1).unwrap();

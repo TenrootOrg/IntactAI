@@ -15,46 +15,21 @@ Also pinned here: the watermark rule that decides whether a verdict still holds
 once new data lands, since a case grows by import and every stored verdict has to
 survive -- or knowingly not survive -- that growth.
 
-`severity` and `schema` are leaf modules with no intra-package imports, so the
-REAL Finding class and the REAL comparison run here. _apply_dispositions and
-_wm_new_activity are lifted out of correlate.py and executed against them.
+The real step of the engine runs here, on a graph of the real Finding class.
 """
 
-import ast
 import os
 import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FUSION = os.path.join(ROOT, "modules/backend/services/fusion")
-CORRELATE = os.path.join(FUSION, "correlate.py")
-sys.path.insert(0, FUSION)
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(ROOT, "modules/backend")]
 
-import severity as sev          # noqa: E402 — leaf module
-from schema import Finding, FusionGraph      # noqa: E402
+import _optional_deps  # noqa: F401,E402
+from _engine import C  # noqa: E402
+from services.fusion.schema import Finding, FusionGraph  # noqa: E402
 
-
-def _load(names):
-    with open(CORRELATE, encoding="utf-8") as f:
-        src = f.read()
-    tree = ast.parse(src)
-    picked = {n.name: ast.get_source_segment(src, n)
-              for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names}
-    missing = [n for n in names if n not in picked]
-    if missing:
-        raise AssertionError("not found in correlate.py: %s" % ", ".join(missing))
-    # correlate.py has no `from __future__ import annotations`, so the
-    # `g: FusionGraph` annotation is evaluated at def time and the name must
-    # already be in the namespace.
-    ns = {"sev": sev, "FusionGraph": FusionGraph, "Finding": Finding}
-    for n in names:
-        exec(compile(picked[n], CORRELATE, "exec"), ns)
-    return ns
-
-
-NS = _load(("_wm_new_activity", "_part_ids", "_apply_part_dispositions", "_apply_dispositions"))
-apply_dispositions = NS["_apply_dispositions"]
-wm_new_activity = NS["_wm_new_activity"]
+apply_dispositions, wm_new_activity = C._apply_dispositions, C._wm_new_activity
 
 
 def _graph(*findings):

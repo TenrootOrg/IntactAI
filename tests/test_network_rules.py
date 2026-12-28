@@ -20,7 +20,7 @@ import _optional_deps  # noqa: F401,E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 
 import yaml  # noqa: E402
-from services.fusion import external_logs as X, native, sigma_eval as S  # noqa: E402
+from _engine import X, S  # noqa: E402
 
 _RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
 OUT, IN = "203.0.113.7", "10.0.0.4"
@@ -237,30 +237,18 @@ RULES = {
 
 
 class _Read(unittest.TestCase):
-    fast = False
-
     @classmethod
     def setUpClass(cls):
-        if cls.fast and native.lib is None:
-            raise unittest.SkipTest("the fast reader is not built")
-        cls.old = S.load, S.RULE_DIRS, native.lib
+        cls.old = S.RULE_DIRS
         cls.docs = {}
         for f in sorted(os.listdir(S.NETWORK_BUNDLED)):
             with open(os.path.join(S.NETWORK_BUNDLED, f), encoding="utf-8") as h:
                 cls.docs.update({d["title"]: d for d in yaml.safe_load_all(h)})
-        S._CACHE["key"] = None
-        cls.loaded = dict(S.load(dirs=(S.NETWORK_BUNDLED,)))
-        S.load, S.RULE_DIRS = (lambda *a, **k: cls.loaded), (S.NETWORK_BUNDLED,)
-        cls.env = os.environ.pop("INTACT_FUSION_RUST", None)
-        if not cls.fast:
-            native.lib = None
+        S.RULE_DIRS = (S.NETWORK_BUNDLED,)
 
     @classmethod
     def tearDownClass(cls):
-        S.load, S.RULE_DIRS, native.lib = cls.old
-        if cls.env is not None:
-            os.environ["INTACT_FUSION_RUST"] = cls.env
-        S._CACHE["key"] = None
+        S.RULE_DIRS = cls.old
 
     def read(self, rows):
         text = rows if isinstance(rows, str) else "\n".join(r if isinstance(r, str) else json.dumps(r) for r in rows)
@@ -280,8 +268,6 @@ class _Read(unittest.TestCase):
 
 
 class Rules(_Read):
-    """With the Python reader. `Fast` runs the same with the library."""
-
     def test_each_rule_has_its_two_examples_and_fires(self):
         self.assertEqual({t for t in self.docs if not t.endswith("(counted event)")}, set(RULES))
         for title, (hits, _) in RULES.items():
@@ -419,7 +405,7 @@ WEB = [
 
 
 class Web(_Read):
-    """What one address did over many requests (services/fusion/web_behaviour.py)."""
+    """What one address did over many requests (rust/fusion_rs/src/behaviour/web.rs)."""
 
     def web(self, rows):
         titles = {SWEEP, BULK, KINDS_, GUESS, WALK, CHANGE, BLIND, FILE, SECRET, MAPPED, BRUTE, MUCH, "Web scanning"}
@@ -495,23 +481,6 @@ class Web(_Read):
 
     def test_a_blocked_visitor_is_no_beacon(self):
         self.assertEqual(self.alerts([edge_fw("block", "Bot", at=i * 60) for i in range(60)]), [])
-
-
-class Fast(Rules, Web):
-    fast = True
-
-    def test_both_readers_say_the_same(self):
-        lib = native.lib
-        for title, both in [*RULES.items(), *((name, [rows]) for name, rows, _ in WEB)]:
-            for rows in both:
-                with self.subTest(title):
-                    a = self.read(rows)
-                    native.lib = None
-                    try:
-                        b = self.read(rows)
-                    finally:
-                        native.lib = lib
-                    self.assertEqual([r["n"] for r in a], [r["n"] for r in b])
 
 
 class Files(unittest.TestCase):

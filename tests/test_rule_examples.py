@@ -1,5 +1,5 @@
 """The rules of the cloud and SaaS products each fire on their act and stay quiet on an everyday event of
-the same product, with the Python reader and with the fast one.
+the same product.
 
 fixtures/rule_examples.jsonl holds one line for each rule: an `attack` row (repeated `times` times with
 another value in `vary` for a rule that counts) and an `everyday` row. Most rows are the made-up test
@@ -22,7 +22,8 @@ import _optional_deps  # noqa: F401,E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
 
 import yaml  # noqa: E402
-from services.fusion import external_logs as X, native, sigma_eval as S  # noqa: E402
+from _engine import S  # noqa: E402
+from services.fusion import external_logs as X  # noqa: E402
 
 CONFIG = os.path.join(os.path.dirname(S.SAAS_BUNDLED))
 with open(os.path.join(_HERE, "fixtures", "rule_examples.jsonl"), encoding="utf-8") as _h:
@@ -46,35 +47,22 @@ def rows_of(e) -> list:
     return out
 
 
-class Python(unittest.TestCase):
-    fast = False
-
+class Examples(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if cls.fast and native.lib is None:
-            raise unittest.SkipTest("the fast reader is not built")
         cls.docs, titles = {}, {e["title"] for e in EXAMPLES}
         for f in FILES:
             with open(os.path.join(CONFIG, f), encoding="utf-8") as h:
                 cls.docs.update({d["title"]: d for d in yaml.safe_load_all(h) if d and (f not in PARTLY or d["title"] in titles)})
-        cls.old = S.load, S.RULE_DIRS, native.lib
+        cls.old = S.RULE_DIRS
         dirs = tuple(sorted({os.path.dirname(os.path.join(CONFIG, f)) for f in FILES}))
-        S._CACHE["key"] = None
-        cls.loaded = dict(S.load(dirs=dirs))
-        S.load, S.RULE_DIRS = (lambda *a, **k: cls.loaded), dirs
-        cls.env = os.environ.pop("INTACT_FUSION_RUST", None)
-        if not cls.fast:
-            native.lib = None
+        S.RULE_DIRS = dirs
 
     @classmethod
     def tearDownClass(cls):
-        S.load, S.RULE_DIRS, native.lib = cls.old
-        if cls.env is not None:
-            os.environ["INTACT_FUSION_RUST"] = cls.env
-        S._CACHE["key"] = None
+        S.RULE_DIRS = cls.old
 
     def found(self, *rows):
-        self.assertEqual(native.on(), self.fast)
         text = "\n".join(json.dumps(r) for r in rows)
         read = X._read_piece("c", "r", text, lambda *a, **k: None, use_model=False)[0]
         return {d.split(": ", 1)[1] for r in read for d in r["n"].get("detected_by") or [] if d.startswith("sigma")}
@@ -139,10 +127,6 @@ class Python(unittest.TestCase):
                 read = X._read_piece("c", "r", text, lambda *a, **k: None, use_model=False)[0]
                 said = {d for r in read for d in r["n"].get("detected_by") or []}
                 self.assertIn("sigma: AWS IAM Role Trusts Another Account Or Anyone", said)
-
-
-class Fast(Python):
-    fast = True
 
 
 if __name__ == "__main__":

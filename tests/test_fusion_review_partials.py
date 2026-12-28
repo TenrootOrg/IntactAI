@@ -6,7 +6,6 @@ import datetime as dt
 import os
 import sys
 import unittest
-from unittest import mock
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
@@ -14,8 +13,9 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import correlate, keys, rules_detections, rules_process, schema, story  # noqa: E402
-from services.fusion.mappers.agentic import map_agentic  # noqa: E402
+from _engine import C as correlate, read  # noqa: E402
+from services.fusion import keys, schema, story  # noqa: E402
+from services.fusion.mappers import map_agentic  # noqa: E402
 
 from test_fusion_rules_identity import WIN, win, graph  # noqa: E402
 
@@ -57,26 +57,25 @@ class ARulePassThatFailsIsReported(unittest.TestCase):                 # L1
                        "CommandLine": "bad.exe", "CreateTime": "2026-03-01T08:00:00Z", **_host("WS01")}]}
 
     def test_each_rule_module_failure_is_an_assembly_error(self):
-        for mod in (rules_process, rules_detections):
+        # a number where the rules read a list
+        for name, kind, attr in (("rules_process", "process", "listens"), ("rules_detections", "event", "variants")):
+            ents, rels = map_agentic(self._data(), run_id="r1")
+            ents.append(schema.Entity(id=f"{kind}:odd", type=kind, label="odd", severity="high", anomaly=30,
+                                      attrs={attr: 7, "_assets": ["asset:endpoint:C.WS01"]}))
             errs = []
-            with mock.patch.object(mod, "derive", side_effect=RuntimeError("boom")):
-                _fuse(self._data(), errors=errs)
-            name = mod.__name__.rsplit(".", 1)[-1]
-            self.assertTrue([x for x in errs if f"rule pass {name} failed" in x["where"]
-                             and "boom" in x["error"]], (name, errs))
+            correlate.assemble("c", [(ents, rels)], ["r1"], min_severity="medium", errors=errs)
+            self.assertTrue([x for x in errs if x["where"].startswith(f"rule pass {name}") and "failed" in x["where"]
+                             and "'int' object is not iterable" in x["error"]], (name, errs))
 
     def test_one_bad_process_does_not_stop_the_others(self):
-        real = rules_process.os_name_tier
-
-        def tier(name, exe):
-            if name == "bad.exe":
-                raise ValueError("odd attr")
-            return real(name, exe)
+        ents, rels = map_agentic(self._data(), run_id="r1")
+        (bad,) = [e for e in ents if e.type == "process" and e.attrs.get("name") == "bad.exe"]
+        bad.attrs["listens"] = [4444]                      # a number where the rules read text
         errs = []
-        with mock.patch.object(rules_process, "os_name_tier", side_effect=tier):
-            g = _fuse(self._data(), errors=errs)
+        g = correlate.assemble("c", [(ents, rels)], ["r1"], min_severity="medium", errors=errs)
         self.assertEqual(["high"], [f.severity for f in _titled(g, "svchost.exe running outside its Windows folder")])
-        self.assertTrue([x for x in errs if "rules_process" in x["where"] and "odd attr" in x["error"]], errs)
+        self.assertTrue([x for x in errs if "rules_process" in x["where"] and bad.id in x["where"]
+                         and "expected str instance, int found" in x["error"]], errs)
 
 
 class SpreadTitleSaysWhatWasSeen(unittest.TestCase):                    # L5
@@ -90,7 +89,7 @@ class SpreadTitleSaysWhatWasSeen(unittest.TestCase):                    # L5
         for h in logon_on:
             g.relate(schema.Relationship("account:domain:corp\\alice", h, "authenticated", ts="2026-03-01T10:00:00Z",
                                          attrs={"logon_type": "10", "event_id": 4624}))
-        correlate._account_spread_findings(g)
+        correlate._cross_host_findings(g)
         return [f for f in g.findings if f.kind == "cross_host"]
 
     def test_hosts_known_only_from_listings_are_not_called_logons(self):
@@ -116,13 +115,12 @@ class ShimcacheIsPresenceNotExecution(unittest.TestCase):               # L6
     def test_shimcache_and_appcompat_do_not_show_it_ran(self):
         for art in ("Windows.Registry.AppCompatCache", "DetectRaptor.Windows.Detection.Shimcache"):
             g = self._g(art)
-            self.assertEqual({}, correlate._execution_records(g, "asset:endpoint:h1", {"tool.exe"}), art)
-            self.assertNotIn(("asset:endpoint:h1", "c:\\users\\public\\tool.exe"),
-                             {(a, p.lower()) for a, p in correlate._file_ran_index(g)}, art)
+            self.assertEqual([], read("_execution_records", g, (), "asset:endpoint:h1", ["tool.exe"]), art)
+            self.assertEqual([[], []], read("_file_ran_index", g), art)
 
     def test_prefetch_and_amcache_still_do(self):
         for art in ("Windows.Forensics.Prefetch", "DetectRaptor.Windows.Detection.Amcache"):
-            self.assertTrue(correlate._execution_records(self._g(art), "asset:endpoint:h1", {"tool.exe"}), art)
+            self.assertTrue(read("_execution_records", self._g(art), (), "asset:endpoint:h1", ["tool.exe"]), art)
 
 
 class SourceHostFromItsAddress(unittest.TestCase):                      # L8
@@ -169,19 +167,11 @@ class OneDefinitionOfPublic(unittest.TestCase):                         # L4
 
 
 class FirstUseOnTheLogsFirstDay(unittest.TestCase):                     # M6
-    def _first(self, minutes):
-        rows = [win("carol", "SRV1", 4624, 2, at=0),                     # the host's log starts here
-                win("alice", "SRV1", 4624, 10, ip="10.0.0.11", ws="WKS1", at=minutes)]
-        g = graph({WIN: rows})
-        ix = correlate._logon_index(g)
-        acct = next(e.id for e in g.by_type("account") if "alice" in e.id)
-        return correlate._first_use(ix, acct, keys.asset_id("C.SRV1"), {"rdp"})
-
     def test_a_first_rdp_hours_after_the_log_starts_counts(self):
-        self.assertIsNotNone(self._first(6 * 60))
+        self.assertIn("T1021", self._spread(6).mitre)
 
     def test_a_logon_in_the_logs_first_hour_does_not(self):
-        self.assertIsNone(self._first(20))
+        self.assertNotIn("T1021", self._spread(20 / 60).mitre)
 
     def _spread(self, hours_in):
         """alice's first RDP to a DC whose log covers 8 days, `hours_in` after it begins."""
@@ -197,7 +187,7 @@ class FirstUseOnTheLogsFirstDay(unittest.TestCase):                     # M6
                                ("alice", "ws1", 1)):
             g.relate(schema.Relationship(f"account:domain:corp\\{who}", f"asset:endpoint:{host}", "authenticated",
                                          ts=at(hrs), attrs={"logon_type": "10", "event_id": 4624}))
-        correlate._account_spread_findings(g)
+        correlate._cross_host_findings(g)
         (f,) = [f for f in g.findings if f.kind == "cross_host"]
         return f
 

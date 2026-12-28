@@ -227,12 +227,6 @@ mod binding {
     fn _image(attrs: &Bound<'_, PyDict>) -> PyResult<String> {
         Ok(image(&row_from(attrs)?))
     }
-    /// (raise, memscan_only)
-    #[pyfunction]
-    fn _keep_process(attrs: &Bound<'_, PyDict>, flags: Vec<String>, pslist: usize, cap: usize) -> PyResult<(bool, bool)> {
-        let k = keep_process(&row_from(attrs)?, &flags.into_iter().map(Into::into).collect::<Vec<_>>(), pslist, cap);
-        Ok((k.raise, k.memscan_only))
-    }
 
     pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_function(wrap_pyfunction!(_process_text, m)?)?;
@@ -240,8 +234,7 @@ mod binding {
         m.add_function(wrap_pyfunction!(_lineage_tier, m)?)?;
         m.add_function(wrap_pyfunction!(_family_classified, m)?)?;
         m.add_function(wrap_pyfunction!(_specific_rules, m)?)?;
-        m.add_function(wrap_pyfunction!(_image, m)?)?;
-        m.add_function(wrap_pyfunction!(_keep_process, m)?)
+        m.add_function(wrap_pyfunction!(_image, m)?)
     }
 }
 #[cfg(feature = "module")]

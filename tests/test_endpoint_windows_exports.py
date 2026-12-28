@@ -19,7 +19,7 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
 
 import _optional_deps  # noqa: F401,E402
 _optional_deps.stub("markupsafe", "werkzeug", "werkzeug.utils")
-from services.fusion import external_logs as X, sigma_eval as S, windows_export as W  # noqa: E402
+from _engine import X, S  # noqa: E402
 
 PS, SYSMON, SCM = "Microsoft-Windows-PowerShell", "Microsoft-Windows-Sysmon", "Service Control Manager"
 AUDIT = "Microsoft-Windows-Security-Auditing"
@@ -137,13 +137,17 @@ def evtx_dump(_):
                                            "EventData": {k: v for k, v in f.items() if k != "Provider_Name"}}}) for c, p, i, f in FIELDS)
 
 
+def read(text):
+    return list(X._read_piece("", "", text, lambda *a: None, use_model=False, quiet=True)[0])
+
+
 class EveryTool(unittest.TestCase):
     FORMS = (event_viewer, event_viewer_other_language, get_winevent, get_winevent_json, get_eventlog, splunk_text, splunk_text_as_csv, syslog_agent,
              splunk_xml_as_csv, splunk_fields, evtxecmd, sentinel_windowsevent, wazuh, evtx_dump)
 
     def test_the_rules_find_the_same_fields(self):
         for form in self.FORMS:
-            rows = W.fields(X.read(form(EVENTS))[1])
+            rows = [r["raw"] for r in read(form(EVENTS))]
             self.assertEqual(len(EVENTS), len(rows), form.__name__)
             for (c, _p, i, _m, want), row in zip(EVENTS, rows):
                 ev = S.Event(X.sigma_event(row))
@@ -157,9 +161,7 @@ class EveryTool(unittest.TestCase):
 
     def test_time_and_machine(self):
         for form in self.FORMS:
-            rows = W.fields(X.read(form(EVENTS))[1])
-            m = X.detect_columns(rows)
-            out = X.normalize(rows, m)
+            out = read(form(EVENTS))
             with self.subTest(form=form.__name__):
                 self.assertEqual({"2026-05-02T02:55:56"}, {r["n"].get("ts") for r in out})
                 if form not in (event_viewer, event_viewer_other_language):          # it does not name the machine
@@ -172,12 +174,12 @@ class NotWindows(unittest.TestCase):
     def test_other_rows_stay_as_they_are(self):
         for row in ({"Id": "7", "Name": "x", "Message": "Subject:\n\tAccount Name:\tbob"}, {"EventID": "4688", "Channel": "Security", "Image": "a"},
                     {"id": 1, "EventId": "9", "text": "Path: a"}):
-            self.assertEqual(row, W.fields([dict(row)])[0])
+            self.assertEqual(row, X.judged([dict(row)], quiet=True)[0][0]["raw"])
 
     def test_a_splunk_export_of_another_log_has_the_events_fields(self):
         raw = {"eventTime": "2026-05-02T02:55:56Z", "eventSource": "s3.amazonaws.com", "eventName": "ListBuckets", "userIdentity": {"type": "Root"}}
         text = table([{"_raw": json.dumps(raw), "_time": "2026-05-02T02:55:56.000+0000", "host": "h", "source": "s3://b", "sourcetype": "aws:cloudtrail"}] * 2)
-        self.assertEqual("Root", W.fields(X.read(text)[1])[0]["userIdentity.type"])
+        self.assertEqual("Root", read(text)[0]["raw"]["userIdentity.type"])
 
 
 if __name__ == "__main__":

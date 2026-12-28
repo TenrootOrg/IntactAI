@@ -30,7 +30,7 @@ for _p in (os.path.join(ROOT, "tests"), os.path.join(ROOT, "modules/backend")):
         sys.path.insert(0, _p)
 import _optional_deps  # noqa: E402,F401
 
-WANTED = ("_case_created_dt", "_default_window", "create_case")
+WANTED = ("_now_iso", "_case_created_dt", "_default_window", "create_case")
 
 
 def _load():

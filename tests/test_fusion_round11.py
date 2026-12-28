@@ -24,8 +24,9 @@ for _p in (_HERE, os.path.join(os.path.dirname(_HERE), "modules/backend")):
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from services.fusion import rules_detections as R, weighting as W  # noqa: E402
-from services.fusion.mappers import details as DET  # noqa: E402
+from _engine import lib  # noqa: E402
+from services.fusion import weighting as W  # noqa: E402
+from services.fusion import mappers as DET  # noqa: E402
 from services.fusion.schema import Entity  # noqa: E402
 
 N = 32 * 1024
@@ -36,9 +37,9 @@ def ent(**attrs):
     return Entity(id="x", type="event", label="x", anomaly=0, severity="low", attrs=attrs)
 
 
-def _clear():
-    for f in ("_deobf_capped", "_expand_capped", "_literal_mask", "_closers", "_run_stems", "_last_hand_on"):
-        getattr(R, f).cache_clear()
+def deobf(cmd):
+    """(the text as the shells read it, was it too big to resolve)"""
+    return lib._rule_text(cmd)[0]
 
 
 def _rep(s, n=N):
@@ -55,9 +56,8 @@ class AFieldInsideAScriptIsNotAField(unittest.TestCase):
 
     def test_the_payload_is_read(self):
         for d in self.HIDDEN:
-            _clear()
             self.assertTrue(DET.cut_by_delimiter(d), d)
-            self.assertTrue(R.download_exec(ent(details=d)), d)
+            self.assertTrue(lib._rule_row(ent(details=d))["download_exec"], d)
 
     def test_a_trusted_field_after_a_script_proves_nothing(self):
         d = "ScriptBlock: Invoke-Thing ¦ Proc: C:\\Windows\\explorer.exe"
@@ -76,7 +76,7 @@ class AFieldInsideAScriptIsNotAField(unittest.TestCase):
 
     def test_a_benign_parent_is_still_not_the_childs(self):
         d = f"Cmdline: notepad ¦ Proc: C:\\w\\notepad.exe ¦ User: u ¦ ParentCmdline: {CRADLE} ¦ LID: 0x1"
-        self.assertFalse(R.download_exec(ent(details=d)))
+        self.assertFalse(lib._rule_row(ent(details=d))["download_exec"])
 
 
 # the acc69be4 patterns, for the differential
@@ -117,19 +117,17 @@ class LiteralReadsAreBounded(unittest.TestCase):
 
     def test_each_reads_in_under_a_second_and_is_never_nothing(self):
         for name, cmd in self.ROWS.items():
-            _clear()
             t0 = time.perf_counter()
-            hit = R.runtime_exec(ent(ev_cmdline=cmd))
+            hit = lib._rule_row(ent(ev_cmdline=cmd))["runtime_exec"]
             dt = time.perf_counter() - t0
             self.assertLess(dt, 1.0, f"{name}: {dt:.2f} s")
             self.assertTrue(hit, name)
 
     def test_ordinary_scripts_still_resolve(self):
-        _clear()
-        self.assertIn("iex", R._deobf("# don't\n$c =  ('i','e','x') -join ''"))
+        self.assertIn("iex", deobf("# don't\n$c =  ('i','e','x') -join ''")[0])
         big = "; ".join(f"$v{i} = 'value {i}' + 'x'; Write-Host \"line {i}\"" for i in range(1500))
-        self.assertFalse(R._deobf_capped(big)[1])
-        self.assertFalse(R._deobf_capped("$a = @(" + ",".join(f"'item{i}'" for i in range(200)) + ")")[1])
+        self.assertFalse(deobf(big)[1])
+        self.assertFalse(deobf("$a = @(" + ",".join(f"'item{i}'" for i in range(200)) + ")")[1])
 
 
 if __name__ == "__main__":

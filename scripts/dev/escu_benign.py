@@ -6,10 +6,10 @@ there is noise on a real network. Prints {rule file: benign hits} as JSON.
 """
 import collections, json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))
-sys.path[:0] = [os.path.join(here, "../../tests"), os.path.join(here, "../../modules/backend")]
+sys.path.insert(0, os.path.join(here, "../../tests"))
 import _optional_deps  # noqa
 import yaml
-from services.fusion import external_logs as X, sigma_eval as S
+from _engine import X, S
 rules_dir, proven = sys.argv[1], sys.argv[2]
 keep = {json.loads(l)["file"] for l in open(proven) if json.loads(l).get("result") == "fires"}
 rules, by_title = [], {}

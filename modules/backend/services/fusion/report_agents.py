@@ -145,15 +145,13 @@ def _log_rows(case_id, u, look, size, had) -> tuple:
     that had to ask for it opened the alerts one by one, or stopped at the address: the account that the attacker made
     and used from elsewhere the next night, to delete the log, was missing in every second report (2026-12-27).
     Returns (the text for the brief, the lines of these names after the part's last step)."""
-    from . import native
     chars = int(size.get("result_chars") or 12000)
     hosts, known, out = {h for x in u.get("steps") or [] for h in x["hosts"]}, {*(u.get("values") or [])}, {}
 
     def ask(values, each):
         for v in values[:LOOKED_UP]:
-            # shortcut: with no Rust a question of a 5 GB log takes minutes; the helper can still ask it
             if v not in had:
-                had[v] = look(case_id, {"query": v, "limit": max(4, each // 300)}) if native.on() else {}
+                had[v] = look(case_id, {"query": v, "limit": max(4, each // 300)})
             if had[v].get("rows"):
                 out[v] = (each, {k: had[v][k] for k in ("total_matches", "kinds", "rows", "note") if had[v].get(k)})
 
