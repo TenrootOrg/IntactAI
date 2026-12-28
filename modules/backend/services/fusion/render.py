@@ -1427,12 +1427,15 @@ def outside_phases_digest(graph, findings, limit=40):
         if not sev.at_least(f.severity, "high"):
             continue
         t = norm(f.title)
-        if t in seen:
+        hosts = {_host_label(graph, a) for a in (f.asset_ids or [])}
+        if t in seen:                                      # its machine and its time count too
             seen[t]["count"] += 1
+            seen[t]["hosts"] = sorted(hosts.union(seen[t]["hosts"]))
+            seen[t]["first"] = min(filter(None, (seen[t]["first"], f.ts)), default=None)
             continue
-        seen[t] = {"title": t, "severity": f.severity, "count": 1,
-                   "hosts": sorted({_host_label(graph, a) for a in (f.asset_ids or [])}),
-                   "first": f.ts}
+        if len(rows) >= limit:
+            continue
+        seen[t] = {"title": t, "severity": f.severity, "count": 1, "hosts": sorted(hosts), "first": f.ts}
         # The evidence, not only the title: APT3's DC takeover and APT29 Day 2 sat here
         # as one-liners, and the model wrote "domain-controller compromise is not
         # established" over them (2026-12-17 review).
@@ -1441,9 +1444,23 @@ def outside_phases_digest(graph, findings, limit=40):
         if ev:
             seen[t]["evidence"] = ev[0]
         rows.append(seen[t])
-        if len(rows) >= limit:
-            break
     return rows
+
+
+def hosts_outside_phases(graph, findings, zt, limit=25) -> list:
+    """The machines with severe findings that no phase names, the earliest first. The first machine of an
+    intrusion had seven high findings and no critical one: no phase took it, and the report never named it."""
+    told = {h for z in analysable(zt) for h in (z.get("host_labels") or [])}
+    is_log = lambda a: (getattr(graph.entities.get(a), "attrs", None) or {}).get("kind") == "log_source"  # noqa: E731
+    out: dict = {}
+    for f in findings:
+        for h in {_host_label(graph, a) for a in (f.asset_ids or []) if not is_log(a)} - told if sev.at_least(f.severity, "high") else ():
+            out.setdefault(h, []).append(f)
+    norm = _title_normaliser(graph)
+    rows = [{"host": h, "high_or_critical": len(l), "first": min((f.ts for f in l if f.ts), default=None),
+             "findings": list(dict.fromkeys(norm(f.title) for f in sorted(l, key=lambda f: (-sev.rank(f.severity), f.ts or ""))))[:5]}
+            for h, l in out.items()]
+    return sorted(rows, key=lambda r: (r["first"] or "9", r["host"]))[:limit]
 
 
 def ongoing_payload(graph, *, window=None, min_severity="informational", limit=25) -> list:

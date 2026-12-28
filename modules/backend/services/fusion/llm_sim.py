@@ -1766,6 +1766,8 @@ EVIDENCE_RULE = (
     "differ only by a copy suffix and show the same detections at the same seconds are copies "
     "of one activity: tell it once and give the range of names. When persistence was created "
     "and the host restarted later, say whether the persisted program ran after the restart. "
+    "A short host name and the same name with a domain behind it are one computer. A finding "
+    "marked (refused) or failed is an attempt: never write that it succeeded. "
     "set_aside lists high-severity rules judged routine and leads lists single steps that link "
     "to no chain: they are not attacks and never join a chain, and while either is not empty "
     "the environment is not called healthy or clean. "
@@ -1805,7 +1807,8 @@ SYNTHESIS_SYSTEM_PROMPT = (
     "\n"
     "## Executive Summary\n"
     "Two or three short paragraphs. What happened, across how many hosts, over what "
-    "period, as which accounts, with what tooling; what it reached that matters "
+    "period, as which accounts, with what tooling; how the attacker got in, or that the "
+    "evidence does not show it; what it reached that matters "
     "(domain controllers, certificate services, management infrastructure); and "
     "whether this reads as ONE campaign, SEVERAL unrelated issues, or mostly benign "
     "administrative activity. End with a line of exactly this form:\n"
@@ -1841,7 +1844,10 @@ SYNTHESIS_SYSTEM_PROMPT = (
     "exists because narrating only the phases silently drops severe activity that "
     "sits between them — measured on a live case, that was 40% of the findings, "
     "including renamed AdFind, procdump and procdump64 drops that appeared nowhere in "
-    "the prose. Severity decides what belongs here, never a fixed technique list.\n"
+    "the prose. Severity decides what belongs here, never a fixed technique list. "
+    "`hosts_outside_phases` lists the machines that no phase names, the earliest first: name "
+    "each of them with its first time and what was found. When one of them is earlier than the "
+    "phases, say in the Executive Summary that it is a possible start of the intrusion.\n"
     "\n"
     "## Leads for verification\n"
     "Two to four patterns the deterministic rules did NOT produce as findings but "
@@ -3050,6 +3056,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
                            # with why it looks routine, or the overview called nightly backups
                            # high-impact (2026-12-02 simulations).
                            "outside_phases": render.outside_phases_digest(graph, _outside_ep),
+                           **({"hosts_outside_phases": _ho} if (_ho := render.hosts_outside_phases(graph, _outside_ep, _zt)) else {}),
                            **({"ongoing_activity": _ongoing} if _ongoing else {}),
                            # What belongs together across the WHOLE case (rare accounts /
                            # indicators moving between hosts, pushes) -- a quiet intrusion

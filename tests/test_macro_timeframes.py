@@ -412,6 +412,18 @@ class SevereActivityOutsideEveryPhaseIsAccountedFor(unittest.TestCase):
             self.assertIn(r["severity"], ("critical", "high"))
             self.assertIn("count", r)
             self.assertIn("hosts", r)
+        # A title found on several machines names each of them, with its first time.
+        same = _graph(3, [_find(f"s{i}", sev="high", day=9 - i, hosts=(f"host00{i}",)) for i in range(3)])
+        for i, f in enumerate(same.findings):
+            f.title = "One rule"
+        row, = render.outside_phases_digest(same, same.findings)
+        self.assertEqual((row["count"], len(row["hosts"]), row["first"]), (3, 3, min(f.ts for f in same.findings)))
+
+    def test_a_machine_that_no_phase_names_is_told(self):
+        fs = [_find("a", sev="high", day=1, hosts=("host000",)), _find("b", sev="high", day=0, hosts=("host001",)), _find("c", sev="medium", day=0, hosts=("host002",))]
+        g = _graph(3, fs)
+        rows = render.hosts_outside_phases(g, g.findings, [])
+        self.assertEqual([(r["host"], r["high_or_critical"]) for r in rows], [("HOST-001", 1), ("HOST-000", 1)], "the earliest first; a medium one is not severe")
 
 
 class ASmallCaseMustNotBeSegmentedIntoStubs(unittest.TestCase):
