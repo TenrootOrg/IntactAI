@@ -229,5 +229,40 @@ class CloudAndLeads(unittest.TestCase):
         st = {"hosts": ["H1"], "steps": [], "stands_out": ["adm-jlee was active at 02:00 UTC, hours it otherwise never works"]}
         self.assertIn("- adm-jlee was active", "\n".join(sr._story_facts(st)))
 
+
+class LongChainIsToldToItsEnd(unittest.TestCase):
+    """2026-12-28: a section about 170 steps left out the vault and the new pod, which it had been given."""
+
+    TEXT = "**What happened:** dc01 was taken.\n\n**Why it matters:** the domain."
+    P = {"findings": [{"title": "Vault opened", "severity": "medium", "ts": "2026-01-01T10:00:00Z", "evidence": ["GET /secrets"]}]}
+    LONG = {"story_brief": {"steps": [{"when": "2026-01-01T09:00:00Z", "what": "Dump", "accounts": ["ann"]}],
+                            "smaller_steps": ["2026-01-01T10:00 Vault opened"]}}
+
+    def _run(self, answer, z=None, text=None):
+        self.asked = []
+
+        def ask(system, body):
+            self.asked.append(body)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return L._complete_chain(text or self.TEXT, self.P, self.LONG if z is None else z, None, 50_000, ask)
+
+    def test_what_is_missing_goes_before_why_it_matters(self):
+        out = self._run("At 10:00 UTC a script opened the vault.")
+        self.assertLess(out.index("dc01 was taken"), out.index("opened the vault"))
+        self.assertLess(out.index("opened the vault"), out.index("**Why it matters:**"))
+        self.assertTrue(all(x in self.asked[0] for x in ("Vault opened", "GET /secrets", "Dump (ann)")))
+
+    def test_the_section_stays_as_it_was(self):
+        for answer in ("NONE", "None.", "", RuntimeError("no route"), "## A new report", "**Why it matters:** other"):
+            self.assertEqual(self._run(answer), self.TEXT, answer)
+
+    def test_a_short_chain_costs_no_second_call(self):
+        self.assertEqual(self._run("more", z={"story_brief": {"steps": []}}), self.TEXT)
+        self.assertEqual(self._run("more", z={}), self.TEXT)
+        self.assertEqual(self.asked, [])
+
+
 if __name__ == "__main__":
     unittest.main()

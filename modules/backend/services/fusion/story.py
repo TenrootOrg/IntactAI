@@ -64,8 +64,23 @@ ODD_MIN, ODD_SHARE = 20, 0.05 # an account with 20+ findings, < 5% of them near 
 PERIODIC_DAYS, PERIODIC_SPAN = 3, 60   # the same rule on one host on 3+ days over 60+ days: a cadence
 MAX_STORIES = 3
 DAMAGE_TACTICS = {"Impact", "Exfiltration"}
+# An internet address behind this many severe rules, an attack from outside among them, is the
+# attacker's: a finding of an uploaded log names it on its event only, and it is in far too many
+# findings to be rare, so the web shell, the vault and the cloud commands of one address stayed
+# three things (2026-12-28).
+FOE_RULES, FOE_TECHNIQUES = 3, ("T1190", "T1595", "T1505.003", "T1110.003")
+FOE_SECRETS = ("T1552", "T1555", "T1528")   # who reads the same secrets as the attacker's address
+# Two machines, one unusual technique, minutes apart: a command on one and its record on the other
+# (a cluster's audit log). Not for techniques that a command, a sign-in or a download always has.
+SAME_TECH_MINUTES, SAME_TECH_HOSTS, SAME_TECH_STEPS = 15, 3, 6
+COMMON_TECHNIQUES = ("T1059", "T1078", "T1204", "T1105", "T1190", "T1027", "T1036")
+SAME_TOOL_HOSTS = 5           # an attack tool on more machines than this is a scanner, a test or a false alarm
+AROUND_MINUTES, AROUND_HOSTS, AROUND_MAX = 30, 3, 90   # smaller findings told with the attack step beside them
+AROUND_HOURS = 6              # ... and this long after it, for a technique that the case hardly has or a theft
+THEFT = ("T1552", "T1555", "T1213", "T1114", "T1530", "T1560", "T1048", "T1041", "T1567")
+COPY_MINUTES = 10             # the same rule on the same host in two logs this close is one act
 PROFILES = {
-    "ir": {"seed_min": 0.4, "gain_min": 0.2, "max_steps": 40, "need_evidence": False},
+    "ir": {"seed_min": 0.4, "gain_min": 0.2, "max_steps": 120, "need_evidence": False},
     "threat_hunting": {"seed_min": 0.5, "gain_min": 0.25, "max_steps": 25, "need_evidence": True},
 }
 # The host tail and "+N related" count are not part of the rule: with them, one Defender
@@ -112,7 +127,8 @@ def _user(account_id) -> str:
     A host's own account keeps its host ('user:administrator|<asset>'): the local
     Administrators of two hosts were "the same account on both hosts" (2026-12 audit)."""
     name = account_id.split(":")[-1].rsplit("\\", 1)[-1].lower()
-    if name.endswith("$") or _SYSTEM.match(name):
+    # "NT AUTHORITY\NETWORK SERVICE" and HKLM\SAM in a command are no person either
+    if name.endswith("$") or _SYSTEM.match(name) or re.search(r":(?:authority|hklm|hkcu|hkcr|hku|hkey_[a-z_]+)\\[^:]*$", account_id, re.I):
         return ""
     if account_id.startswith("account:asset:"):
         return f"user:{name}|{account_id[len('account:'):].rsplit(':', 1)[0]}"
@@ -132,6 +148,107 @@ def _shown(entity_id) -> str:
 def _uname(u) -> str:
     """The account name to show for a _user() key."""
     return u[5:].split("|", 1)[0]
+
+
+def _sources(graph) -> dict:
+    """event -> the internet addresses in it, without the edges of content networks: those stand for
+    everybody. x.y.0.0 is the version of a program."""
+    from .server_log import shared_address
+    out = defaultdict(set)
+    for r in (graph.relationships.values() if isinstance(graph.relationships, dict) else graph.relationships) or []:
+        if r.kind == "event_about" and r.dst.startswith("ioc:ip:"):
+            ip = r.dst[len("ioc:ip:"):]
+            if keys._public_ip(ip) and not shared_address(ip) and not ip.endswith(".0"):
+                out[r.src].add(r.dst)
+    return out
+
+
+def _foes(steps) -> set:
+    """The attacking addresses: most of their severe rules are attacks from outside. The address of an
+    office has severe rules too, of its administrators and of one test of the web site."""
+    rules, outside = defaultdict(set), defaultdict(set)
+    for s in steps:
+        if s["mitre"] and not s["routine"] and render.sev.at_least(s["severity"], "high"):
+            for a in s["from"]:
+                rules[a].add(_bare(s["rule"]))
+                if any(str(t).upper().startswith(FOE_TECHNIQUES) for t in s["mitre"]):
+                    outside[a].add(_bare(s["rule"]))
+    foes = {a for a, r in rules.items() if len(r) >= FOE_RULES and 2 * len(outside[a]) >= len(r)}
+    # A stolen key works from the victim's own cloud too: the vault was opened from the attacker's
+    # address and from a second one, and only the second made the new administrator (2026-12-28).
+    # An address that was in the case before the attacker's is the victim's own: its administrators.
+    first = {}
+    for s in steps:
+        for a in s["from"] if s["t"] else ():
+            first[a] = min(first.get(a, s["t"]), s["t"])
+    return foes | {a for s in steps if not s["routine"] and s["from"] & foes and len(s["from"]) <= 3
+                   and any(str(t).upper().startswith(FOE_SECRETS) for t in s["mitre"]) for a in s["from"]
+                   if a in first and first[a] >= min((first[x] for x in s["from"] & foes if x in first), default=first[a]) - _td(1)}
+
+
+def _alike(steps):
+    """step["alike"]: the unusual techniques and the attack tools that tie it to another machine."""
+    hosts, n, tool = defaultdict(set), Counter(), defaultdict(set)
+    for s in steps:
+        for t in s["mitre"]:
+            hosts[t] |= s["hosts"]
+            n[t] += 1
+        if s["attack"]:
+            tool[_bare(s["rule"])] |= s["hosts"]
+    for s in steps:
+        rare = {t for t in s["mitre"] if not str(t).upper().startswith(COMMON_TECHNIQUES)
+                and len(hosts[t]) <= SAME_TECH_HOSTS and n[t] <= SAME_TECH_STEPS}
+        s["unusual"] = bool(rare) or any(str(t).upper().startswith(THEFT) for t in s["mitre"])
+        s["alike"] = {"tech:" + t for t in rare if len(hosts[t]) > 1}
+        if s["attack"] and render.sev.at_least(s["severity"], "high") \
+                and 1 < len(tool[_bare(s["rule"])]) <= SAME_TOOL_HOSTS:
+            s["alike"].add("tool:" + _bare(s["rule"]))
+
+
+def _is_log(asset) -> bool:
+    return asset.startswith("asset:log_source:")
+
+
+def _bare(rule) -> str:
+    """The rule without the kind of log that it came from: "EDR: X" and "Logs: X" are one rule."""
+    from .external_logs import DATA_TYPES
+    head, sep, rest = rule.rpartition(" — ")
+    label, colon, name = (rest if sep else rule).partition(": ")
+    return name if colon and label in DATA_TYPES.values() else rule
+
+
+def _fold_copies(steps):
+    """One act that two logs recorded (the Windows log and the EDR) is one step. Counted twice, the
+    copies filled half of a story, and it was full before it reached the next server (2026-12-28)."""
+    groups = defaultdict(list)
+    for s in steps:
+        if s["t"] and s["hosts"]:
+            groups[(frozenset(h for h in s["hosts"] if not _is_log(h)), _bare(s["rule"]))].append(s)
+    gone = set()
+    for ss in groups.values():
+        if len({s["rule"] for s in ss}) < 2:
+            continue
+        ss.sort(key=lambda s: (-s["belief"], s["t"]))
+        for i, top in enumerate(ss):
+            if id(top) in gone:
+                continue
+            for s in ss[i + 1:]:
+                if id(s) in gone or s["rule"] == top["rule"] \
+                        or abs((s["t"] - top["t"]).total_seconds()) > COPY_MINUTES * 60:
+                    continue
+                gone.add(id(s))
+                top["ids"] = top["ids"] + s["ids"]
+                top["start"], top["t"] = min(top["start"], s["start"]), min(top["t"], s["t"])
+                top["end"], top["t_end"] = max(top["end"], s["end"]), max(top["t_end"], s["t_end"])
+                for k in ("accounts", "users", "odd", "rare", "new"):
+                    top[k] = sorted({*top[k], *s[k]})
+                for k in ("hosts", "hours", "links", "people", "comp_links", "foe", "mitre"):
+                    top[k] = top[k] | s[k]
+                for k in ("anchor", "confirmed", "attack", "exploit"):
+                    top[k] = top[k] or s[k]
+                top["routine"] = top["routine"] and s["routine"]
+                top["host"] = ",".join(sorted(top["hosts"]))
+    return [s for s in steps if id(s) not in gone]
 
 
 def _relations(graph):
@@ -211,6 +328,7 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
     norm = render._title_normaliser(graph)
     bg = render.background(graph, allf)
     ran, logons = _relations(graph)
+    sources = _sources(graph)
 
     def who_all(f):
         return {u for e in (f.entity_ids or []) for u in ran.get(e, ())} | \
@@ -242,7 +360,8 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
     spread, count = defaultdict(set), Counter()
     for f in allf:
         for e in set(f.entity_ids or []) | who(f):
-            spread[e].update(f.asset_ids or [])
+            # A log file is no machine: an administrator in three cloud logs is not "on many hosts".
+            spread[e].update(a for a in f.asset_ids or [] if not _is_log(a))
             count[e] += 1
     first = render._first_seen(graph)
     nhosts = len({a for f in allf for a in (f.asset_ids or [])}) or 1
@@ -450,12 +569,19 @@ def build_steps(graph, *, estimates=None, identity_verdicts=None, dispositions=N
                       "tactic": render._phase(worst), "users": sorted(users - {""}),
                       "links": set(rare_here) | (on_comp if comp_hit else set()), "people": users & people,
                       "comp_links": on_comp if comp_hit else set(),
+                      "from": {a for e in ents for a in sources.get(e, ())},
+                      "mitre": {t for f in fs for t in f.mitre or []},
                       "odd": sorted(odd),
                       "rare": rare_here, "new": new, "routine": routine, "anchor": confirmed or comp_hit,
                       "confirmed": confirmed, "spread": spread, "attack": attack,
                       "belief": round(b, 3)})
         acc["routine" if routine else "considered"] += len(fs)
-    steps = _fold_pushes(steps)
+    foes = _foes(steps)
+    for s in steps:
+        s["foe"] = s.pop("from") & foes
+        s["exploit"] = any(str(t).upper().startswith("T1190") for t in s["mitre"])
+    steps = _fold_pushes(_fold_copies(steps))
+    _alike(steps)
     # Quiet hours: when this organisation rarely does anything, measured on ALL its
     # findings. Measured on the non-routine ones only, they moved whenever the routine
     # rules did, and the bridge between an intruder's two halves came and went.
@@ -596,10 +722,18 @@ def _link(a, b, logons, busy):
     shared = a["links"] & b["links"]
     if gap > LINK_DAYS and not shared:
         return 0.0, "", False
-    other_host = not (a["hosts"] & b["hosts"])
+    # A log file is not a machine: two rows of one cloud audit log are not "the same host".
+    same = {h for h in a["hosts"] & b["hosts"] if not _is_log(h)}
+    other_host = not same
     s, why, ev = 0.0, "", False
     if shared:
         s, why, ev = 0.9, "shares " + ", ".join(sorted(_shown(x) for x in shared)), True
+    elif foe := a.get("foe", set()) & b.get("foe", set()):
+        s, why, ev = 0.85, "from the attacking address " + ", ".join(sorted(_shown(x) for x in foe)), True
+    elif other_host and gap * 24 <= 1 and a.get("exploit") and b.get("exploit") and (a.get("foe") or b.get("foe")):
+        # The web server passes the attack on: the commands ran on the database server behind it, which
+        # never sees the address (2026-12-28).
+        s, why, ev = 0.7, "commands by a server program within an hour of the attack on the web site", True
     elif other_host and gap <= 1 and (u := next(iter(sorted(a["people"] & b["people"])), "")):
         s, why, ev = 0.65, f"the same account {_uname(u)} on both hosts", True
     elif gap <= 1 and (u := next(iter(sorted(set(a.get("odd", ())) & set(b.get("odd", ())))), "")):
@@ -616,7 +750,7 @@ def _link(a, b, logons, busy):
             u := _logged_on(logons, a["people"], next(iter(sorted(b["hosts"]))), a["t"], b["t_end"] or b["t"],
                             a["hosts"])):
         s, why, ev = 0.8, f"{_uname(u)} logged on to the next host in between", True
-    elif (a["hosts"] and a["hosts"] == b["hosts"] and gap * 24 <= NEAR_HOURS
+    elif (same and a["hosts"] == b["hosts"] and gap * 24 <= NEAR_HOURS
           and a.get("calm") and b.get("calm") and not (a["routine"] or b["routine"])
           and not (a["links"] and b["links"] and not (a["links"] & b["links"]))):
         # Minutes apart on one host, nothing else around them: one operator's session. At
@@ -624,7 +758,7 @@ def _link(a, b, logons, busy):
         # outside the chain that reached that DC (APT3 hold-out, 2026-12-17). Calm only:
         # on a busy host everything is within two hours of something.
         s, why = 0.6, f"same host within {NEAR_HOURS} hours on a quiet stretch"
-    elif (a["hosts"] and a["hosts"] == b["hosts"]   # a 30-host push is not "the same host" as everything
+    elif (same and a["hosts"] == b["hosts"]   # a 30-host push is not "the same host" as everything
           and gap <= SAME_HOST_DAYS and not (a["routine"] or b["routine"])
           # Each with its own fingerprint (rare account, indicator): two actors can share a
           # server; two crews two days apart on one SQL server became one story (2026-12-02).
@@ -635,6 +769,11 @@ def _link(a, b, logons, busy):
         s, why = 0.4, "same quiet hours, both carry something new or rare"
     elif other_host and gap * 24 <= NEAR_HOURS and a["calm"] and b["calm"]:
         s, why = 0.45, f"within {NEAR_HOURS} hours on a quiet case"
+    if s < 0.65 and other_host and (same_ := a.get("alike", set()) & b.get("alike", set())):
+        if tool := next((x[5:] for x in sorted(same_) if x.startswith("tool:")), "") if gap <= 1 else "":
+            s, why, ev = 0.65, f"the same attack tool on the next host: {tool}", False
+        elif gap * 1440 <= SAME_TECH_MINUTES and (tech := next((x[5:] for x in sorted(same_) if x.startswith("tech:")), "")):
+            s, why, ev = 0.65, f"the same unusual technique ({tech}) on both hosts within minutes", False
     if s and TACTIC_ORDER.get(b["tactic"], 0) < TACTIC_ORDER.get(a["tactic"], 0) and b["t"] > a["t"]:
         s *= 0.85                                   # the attack ran backwards: weaker
     return s, why, ev
@@ -670,22 +809,25 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
     # Candidate neighbours through indexes, not all pairs (tens of thousands of steps).
     by_key = defaultdict(list)
     for i, s in enumerate(live):
-        for k in s["links"] | s["people"] | s["hosts"] | {"odd:" + u for u in s.get("odd", ())}:
+        for k in _keys(s):
             by_key[k].append(i)
         if s["quiet"] and (s["rare"] or s["new"]):
             by_key["quiet"].append(i)
+        if s["exploit"]:
+            by_key["exploit"].append(i)
     order = sorted((i for i in range(len(live)) if live[i]["t"]), key=lambda i: live[i]["t"])
     times = [live[i]["t"] for i in order]
 
     def near(i):
         s = live[i]
-        c = {j for k in s["links"] | s["people"] | s["hosts"] | {"odd:" + u for u in s.get("odd", ())}
-             for j in by_key[k]}
+        c = {j for k in _keys(s) for j in by_key[k]}
         for u in s["people"]:                       # hosts this person logged on to
             for h in logons.get(u, {}):
                 c.update(by_key[h])
         if s["quiet"] and (s["rare"] or s["new"]):
             c.update(by_key["quiet"])
+        if s["exploit"]:
+            c.update(by_key["exploit"])
         if s.get("calm") and s["t"]:               # close in time on a calm stretch
             lo = bisect.bisect_left(times, s["t"] - _td(NEAR_HOURS))
             hi = bisect.bisect_right(times, s["t"] + _td(NEAR_HOURS))
@@ -758,12 +900,49 @@ def stories(graph, *, mode="threat_hunting", estimates=None, identity_verdicts=N
     for s in out[MAX_STORIES:]:
         used -= s["_members"]
     out = out[:MAX_STORIES]
+    taken = {id(live[i]) for i in used}
     for s in out:
         s.pop("_members")
-    leads = sorted((s for i, s in enumerate(live) if i not in used and s["belief"] >= P["seed_min"]),
+        beside = _around(steps, s["steps"], taken)
+        taken |= {id(x) for x, _ in beside}
+        s["steps"] = sorted(s["steps"] + [{**x, "_why": why} for x, why in beside], key=_tk)
+        s["hosts"] = sorted({*s["hosts"], *(h for x, _ in beside for h in x["hosts"])})
+        s["tactics"] = sorted({x["tactic"] for x in s["steps"]}, key=lambda t: TACTIC_ORDER.get(t, 99))
+    leads = sorted((s for s in live if id(s) not in taken and s["belief"] >= P["seed_min"]),
                    key=lambda s: -s["belief"])
     return {"mode": mode if mode in PROFILES else "threat_hunting", "stories": out, "leads": leads,
             "accounting": acc, "quiet_hours": sorted(quiet), "routine_rules": routine_rules}
+
+
+def _keys(s):
+    return s["links"] | s["foe"] | s["people"] | s["hosts"] | s["alike"] | {"odd:" + u for u in s.get("odd", ())}
+
+
+def _around(steps, story, taken):
+    """[(step, why)]: the medium findings beside an attack step of the story -- on its machine within
+    AROUND_MINUTES (AROUND_HOURS for an unusual technique), or from the attacking address -- of a rule that few machines have. They seed nothing
+    and link nothing further. Alone each was too weak to join, so the report never told of the tables
+    that were listed and the vault that was opened (2026-12-28)."""
+    where = defaultdict(set)
+    for s in steps:
+        where[_bare(s["rule"])] |= s["hosts"]
+    core = [s for s in story if s["t"] and (s.get("attack") or s["exploit"] or s["foe"] or s["alike"])]
+    foes = {a for s in core for a in s["foe"]}
+    out = []
+    for s in steps:
+        if (id(s) in taken or s["routine"] or not s["t"] or not s["mitre"] or s["spread"]
+                or len(where[_bare(s["rule"])]) > AROUND_HOSTS or not render.sev.at_least(s["severity"], "medium")):
+            continue
+        here = [(s["t"] - c["t"]).total_seconds() / 60 for c in core
+                if any(h in c["hosts"] for h in s["hosts"] if not _is_log(h))]
+        if s["foe"] & foes:
+            out.append((s, "from the attacking address " + ", ".join(sorted(_shown(x) for x in s["foe"] & foes))))
+        elif any(abs(m) <= AROUND_MINUTES for m in here):
+            out.append((s, f"same host within {AROUND_MINUTES} minutes of an attack step"))
+        elif s["unusual"] and any(0 <= m <= AROUND_HOURS * 60 for m in here):
+            out.append((s, f"unusual or a theft, on the same host within {AROUND_HOURS} hours after an attack step"))
+    out.sort(key=lambda x: (not x[0]["unusual"], -x[0]["belief"], x[0]["t"]))
+    return out[:AROUND_MAX]
 
 
 def _td(hours):

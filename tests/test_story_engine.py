@@ -610,5 +610,135 @@ class AttackTechniques(unittest.TestCase):
         self.assertTrue([s for s in res["leads"] if fid in s["ids"]])
 
 
+FOE, OFFICE = "ioc:ip:45.83.10.7", "ioc:ip:81.2.69.142"
+
+
+class UploadedLogs(unittest.TestCase):
+    """2026-12-28: a finding of an uploaded log names address and account on its event only, and two logs
+    often record one act. A web attack, its commands on the next server and the cloud stayed apart."""
+
+    def _case(self):
+        self.c = Case(6)
+        self.log = "asset:log_source:web"
+        self.c.g.upsert(schema.Entity(id=self.log, type="asset", label="web.log", attrs={"kind": "log_source"}))
+
+    def _hit(self, title, host, minutes, ip=None, mitre=(), severity="high", who=None):
+        fid = self.c.hit(title, host, T0 + timedelta(minutes=minutes), severity=severity, ents=(f"event:{self.c.n}",))
+        self.c.g.findings[-1].mitre = list(mitre)
+        ev = self.c.g.findings[-1].entity_ids[0]
+        if ip:
+            self.c.g.upsert(schema.Entity(id=ip, type="ioc", label=ip))
+            self.c.g.relate(schema.Relationship(src=ev, dst=ip, kind="event_about"))
+        if who:
+            self.c.g.upsert(schema.Entity(id=who, type="account", label=who))
+            self.c.g.relate(schema.Relationship(src=who, dst=ev, kind="executed"))
+        return fid
+
+    def _linked(self, *ids):
+        return any(set(ids) <= s for s in story_ids(story.stories(self.c.g, mode="ir")))
+
+    def _web(self, ip, extra=()):
+        return [self._hit("Proxy / DNS: SQL Injection", "asset:h1", 0, ip, ["T1190"]),
+                self._hit("Proxy / DNS: Shell Command in a Web Request", "asset:h1", 5, ip, ["T1190"]),
+                self._hit("Proxy / DNS: Webshell Strings", "asset:h1", 9, ip, ["T1505.003"])] + list(extra)
+
+    def test_the_attacking_address_links_the_logs(self):
+        self._case()
+        web = self._web(FOE)
+        cloud = self._hit("Cloud audit log: Vault Secrets Read", self.log, 300, FOE, ["T1555.006"])
+        self.assertTrue(self._linked(*web, cloud))
+
+    def test_the_address_of_an_office_does_not(self):
+        self._case()
+        test = self._hit("Proxy / DNS: SQL Injection", "asset:h1", 0, OFFICE, ["T1190"])
+        for i, x in enumerate(("Role Assigned", "Consent Granted", "Sign-in Policy Changed")):
+            work = self._hit(f"EDR: {x}", self.log, 60 + i * 60, OFFICE, ["T1098"])
+            self.assertFalse(self._linked(test, work), x)
+
+    def test_commands_behind_the_attacked_web_site(self):
+        for ip, minutes, want in ((FOE, 12, True), (FOE, 200, False), (OFFICE, 12, False)):
+            with self.subTest(ip=ip, minutes=minutes):
+                self._case()
+                web = self._web(ip) if ip == FOE else [self._hit("Proxy / DNS: SQL Injection", "asset:h1", 0, ip, ["T1190"])]
+                run = self._hit("EDR: Commands Started by a Database", "asset:h2", minutes, mitre=["T1190"])
+                self.assertEqual(self._linked(web[0], run), want)
+
+    def test_one_act_in_two_logs_is_one_step(self):
+        self._case()
+        a = self._hit("Logs: Credential Dump", "asset:h1", 0, mitre=["T1003"])
+        b = self._hit("Credential dumping — EDR: Credential Dump", "asset:h1", 1, mitre=["T1003"])
+        later = self._hit("EDR: Credential Dump", "asset:h1", 60, mitre=["T1003"])
+        other = self._hit("EDR: Credential Dump", "asset:h2", 1, mitre=["T1003"])
+        ids = [set(s["ids"]) for s in story.build_steps(self.c.g)[0]]
+        self.assertIn({a, b}, ids)
+        self.assertTrue(all({x} in ids or {b, x} not in ids for x in (later, other)))
+
+    def test_a_log_file_is_no_machine(self):
+        self._case()
+        a = self._hit("EDR: Role Assigned", self.log, 0, mitre=["T1098"])
+        b = self._hit("EDR: Consent Granted", self.log, 30, mitre=["T1098"])
+        self.assertFalse(self._linked(a, b))
+        who = "account:domain:corp\\ann"
+        a, b = self._hit("EDR: Secret Added", self.log, 60, who=who, mitre=["T1098"]), self._hit("EDR: Files Sent Out", "asset:h3", 90, who=who, mitre=["T1041"])
+        self.assertTrue(self._linked(a, b))
+
+    def test_a_second_address_that_read_the_same_secrets(self):
+        for other_reads, want in ((True, True), (False, False)):
+            with self.subTest(other_reads=other_reads):
+                self._case()
+                web = self._web(FOE)
+                vault = self._hit("Cloud audit log: Vault Secrets Read", self.log, 60, FOE, ["T1555.006"])
+                ev = self.c.g.findings[-1].entity_ids[0]
+                self.c.g.upsert(schema.Entity(id=OFFICE, type="ioc", label=OFFICE))
+                if other_reads:
+                    self.c.g.relate(schema.Relationship(src=ev, dst=OFFICE, kind="event_about"))
+                admin = self._hit("EDR: Users Added to Admin Roles", self.log, 300, OFFICE, ["T1098.003"])
+                self.assertTrue(self._linked(*web, vault))
+                self.assertEqual(self._linked(web[0], admin), want)
+
+    def test_the_same_unusual_technique_or_tool_on_the_next_machine(self):
+        dump, scan = ["T1003.001"], ["T1613"]
+        for title2, mitre1, mitre2, minutes, want in (
+                ("EDR: Cluster Account Asks What It May Do", scan, scan, 1, True),
+                ("EDR: Cluster Account Asks What It May Do", scan, scan, 60, False),        # not together
+                ("EDR: Script Started", ["T1059"], ["T1059"], 1, False),                    # any command has it
+                ("Logs: Memory Dump Tool", dump, dump, 300, True)):
+            with self.subTest(title2=title2, minutes=minutes, mitre=mitre2):
+                self._case()
+                # The other machines keep the case from being "calm", where nearness alone links.
+                for i in range(20):
+                    self._hit(f"EDR: Noise {i}", f"asset:h{2 + i % 4}", 20 + i, mitre=["T1078"])
+                a = self._hit("EDR: Memory Dump Tool", "asset:h0", 0, mitre=mitre1, severity="critical")
+                b = self._hit(title2, "asset:h1", minutes, mitre=mitre2, severity="critical")
+                self.assertEqual(self._linked(a, b), want)
+
+    def test_smaller_findings_beside_an_attack_step(self):
+        self._case()
+        web = self._web(FOE)
+        beside = self._hit("EDR: Tables Listed", "asset:h1", 20, mitre=["T1213.006"], severity="medium")
+        unusual = self._hit("EDR: Pod Created", "asset:h1", 240, mitre=["T1610"], severity="medium")
+        before = self._hit("EDR: Image Built", "asset:h1", -240, mitre=["T1525"], severity="medium")
+        late = self._hit("EDR: Script Made", "asset:h1", 300, mitre=["T1059"], severity="medium")
+        elsewhere = self._hit("EDR: Tables Read", "asset:h2", 20, mitre=["T1213.006"], severity="medium")
+        for i, h in enumerate(self.c.hosts):
+            fleet = self._hit("EDR: Update Script", h, 18 + i * 40, mitre=["T1059"], severity="medium")
+        ids = next(s for s in story_ids(story.stories(self.c.g, mode="ir")) if web[0] in s)
+        self.assertLessEqual({beside, unusual}, ids)
+        self.assertFalse(ids & {late, before, elsewhere, fleet})
+
+    def test_a_long_chain_reaches_the_writer_to_its_end(self):
+        from services.fusion import render
+        steps = [{"start": f"2026-01-01T{i // 60:02}:{i % 60:02}:00Z", "title": f"step {i}", "belief": 0.9 if i % 9 == 0 else 0.3,
+                  "accounts": ["ann"]} for i in range(120)]
+        brief = render._story_brief({"steps": steps})
+        self.assertEqual(len(brief["steps"]), render.BRIEF_STEPS)
+        self.assertEqual(len(brief["steps"]) + len(brief["smaller_steps"]), 120)
+        self.assertIn("step 119", brief["smaller_steps"][-1])
+        self.assertNotIn("smaller_steps", render._story_brief({"steps": steps[:5]}))
+
+    def test_parts_of_a_registry_path_are_no_person(self):
+        self.assertEqual([story._user(f"account:domain:{x}") for x in ("hklm\\sam", "authority\\network", "hkex\\bob")], ["", "", "user:bob"])
+
+
 if __name__ == "__main__":
     unittest.main()

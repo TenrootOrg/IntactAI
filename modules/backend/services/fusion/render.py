@@ -1502,9 +1502,17 @@ STORY_NOTE = ("These steps are ONE chain the evidence links: each step says why 
               "likely the chain is attacker activity (strength).")
 
 
+BRIEF_STEPS, BRIEF_MORE = 40, 200     # steps of a chain in full, and in one line each
+
+
 def _story_brief(st) -> dict:
     """What the model needs to tell a story phase as one chain (compact)."""
     steps = st.get("steps") or []
+    # The strongest in full, the others in one line. The first 40 by time hid the end of a long
+    # chain: the report stopped where the attack reached the cloud (2026-12-28).
+    full = {id(s) for s in sorted(steps, key=lambda s: -(s.get("belief") or 0))[:BRIEF_STEPS]}
+    more = [f"{str(s.get('start'))[:16]} {s.get('title')}" + (f" ({', '.join(s['accounts'][:3])})" if s.get("accounts") else "")
+            for s in steps if id(s) not in full][:BRIEF_MORE]
     confirmed = [f"{s.get('title')} at {s.get('start')}" for s in steps if s.get("confirmed_by_you")]
     return {"note": STORY_NOTE, "strength": st.get("strength"),
             "linked_by": st.get("evidence") or [], "stands_out": st.get("stands_out") or [],
@@ -1518,7 +1526,8 @@ def _story_brief(st) -> dict:
                        **({"rare": s["rare"]} if s.get("rare") else {}),
                        **({"new_to_case": s["new"]} if s.get("new") else {}),
                        **({"outside_usual_hours_for": s["odd_hours_for"]} if s.get("odd_hours_for") else {})}
-                      for s in steps[:40]]}
+                      for s in steps if id(s) in full],
+            **({"smaller_steps": more} if more else {})}
 
 
 def suspicious_timeframes_md(graph, *, window=None, min_severity="informational",

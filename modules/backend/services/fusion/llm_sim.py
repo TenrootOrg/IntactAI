@@ -1676,7 +1676,12 @@ PHASE_SYSTEM_PROMPT = (
     "quote the script Intact decoded next to any -EncodedCommand (never decode base64 "
     "yourself), follow parent->child process "
     "ancestry where present, and say out loud where a link is inferred across a gap. "
-    "Do not pad, and do not stop short of what the evidence shows.\n"
+    "Do not pad, and do not stop short of what the evidence shows. When phase_story has "
+    "smaller_steps the chain is long: use up to about 1200 words, a paragraph per stage, and "
+    "follow it to its last step. Leave out no machine, cloud service or account that the chain "
+    "reaches, and say each time where secrets, keys, tables, mail or files were read, copied or "
+    "taken, where an account got new rights and who gave them, and what was put in place for "
+    "later access. A smaller step that ordinary work explains gets no sentence.\n"
     "**Why it matters:** what it would mean if confirmed, and what it puts at risk.\n"
     "**Investigate:** YES or NO, then the single question a deeper look at this phase "
     "should answer. Say NO when the evidence is thin or already conclusive, and say why "
@@ -2340,6 +2345,49 @@ def _family_skills(base, graph, final=False):
     return family_skills_prompt(base, graph, final)
 
 
+CHECK_CHARS = 200_000
+CHAIN_CHECK_PROMPT = (
+    "You check one section of an incident report before it is printed. `text` is the section. `steps` are the steps of "
+    "the attack chain that it tells, in order of time, and `evidence` are the event lines behind them. Find the steps "
+    "that `text` does not tell and that change what the reader must know or do: secrets, keys, tokens or an identity "
+    "read or used; a vault, database, directory, mailbox or file store opened or searched; an account made, given "
+    "rights or reset; something put in place for later access; data copied or taken; a machine or service that the text "
+    "does not name. Leave out what the text already tells in other words, repeats, and steps that ordinary work "
+    "explains.\n"
+    "Reply with the missing sentences only, as one to four short paragraphs in the style of the text: when (to the "
+    "minute, UTC), where, which account or address, what, and whether it worked. State only what the steps and the "
+    "evidence show, and call an attempt an attempt. No heading, no introduction. When nothing is missing, reply NONE.")
+
+
+def _complete_chain(text, p, z, mask, chars, ask) -> str:
+    """The section of a LONG chain, with the steps it left out. One answer about 170 steps told the domain
+    and dropped the vault, the token of the machine and the new pod, although all were in the payload
+    (2026-12-28). A failed check leaves the section as it was written."""
+    brief = z.get("story_brief") or {}
+    if not brief.get("smaller_steps") or "**Why it matters:**" not in text:
+        return text
+    steps = sorted([f"{str(s.get('when'))[:16]} {s.get('what')}" + (f" ({', '.join(s['accounts'][:3])})" if s.get("accounts") else "")
+                    for s in brief["steps"]] + brief["smaller_steps"])
+    evidence, room = [], chars - len(text) - sum(map(len, steps))
+    for f in sorted(p.get("findings") or [], key=lambda f: str(f.get("severity")) in ("critical", "high")):   # the smaller first
+        row = {"title": f.get("title"), "ts": f.get("ts"), "evidence": [str(e)[:400] for e in (f.get("evidence") or [])[:3]]}
+        room -= len(json.dumps(row))
+        if room < 0:
+            break
+        evidence.append(row)
+    body = json.dumps(_with_decoded({"steps": steps, "evidence": evidence}))
+    try:
+        more = (ask((_MASK_IDENTITY_LEGEND if mask else "") + CHAIN_CHECK_PROMPT + "\n\n" + EVIDENCE_RULE,
+                    json.dumps({"text": text}) + "\n" + (_apply_mask(body, mask) if mask else body)) or "").strip()
+    except GenerationStopped:
+        raise
+    except Exception:                                        # noqa: BLE001 -- the section is complete without it
+        return text
+    if not more or more.upper().startswith("NONE") or "**" in more or more.startswith("#"):
+        return text
+    return text.replace("**Why it matters:**", more + "\n\n**Why it matters:**", 1)
+
+
 def _phase_retries() -> int:
     """How many times a failed report phase is retried (AI settings key
     `report_phase_retries`, default 1, 0-3)."""
@@ -2519,8 +2567,11 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
                 # not in an identifier position, so the re-mask left it in clear.
                 if not (out or "").strip():
                     raise LLMUnavailable("empty_reply")
+                out = _complete_chain(out.strip(), p, z, mask, min(bc // 2, CHECK_CHARS), lambda s, b: _with_deadline(
+                    lambda: _real_llm(s, b, run_id=run_id, purpose="report", max_output_tokens=max_output_tokens,
+                                      reasoning_effort="low"), _phase_deadline(), f"phase{z['n']}-check"))
                 z["_seconds"] = round(time.time() - _t0)
-                return out.strip()
+                return out
             except GenerationStopped:
                 raise
             except Exception as e:                       # noqa: BLE001
