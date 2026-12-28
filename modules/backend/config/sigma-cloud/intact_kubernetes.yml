@@ -1,6 +1,6 @@
 # Kubernetes: web sites of the cluster (ingress), callers without a sign-in, keys in workloads, and the events that
 # the cluster itself reports (2026-12-27). The other rules for its audit log are in config/sigma-gcp.
-#   - intact.ingress, intact.pod, intact.role_gives and intact.kube_* come from services/fusion/gcp_audit.py.
+#   - intact.ingress, intact.pod, intact.role_gives and intact.kube_* come from rust/fusion_rs/src/columns/gcp_audit.rs.
 #   - No published rule for these acts that we may ship was found (searched 2026-12-27), so the author is Intact.AI.
 #     The pages in `references` describe the attack or the product's log.
 ---

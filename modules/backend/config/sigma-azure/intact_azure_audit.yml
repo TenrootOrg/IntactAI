@@ -2,7 +2,7 @@
 # Generic: no tenant, account, tool or actor name.
 #   - A rule with `related` is a published one (Splunk security_content, Apache-2.0; Microsoft Sentinel,
 #     MIT) under its own name. Its condition is written on the intact.* fields of
-#     services/fusion/cloud_audit.py, so it works on all five ways these logs are exported.
+#     rust/fusion_rs/src/columns/cloud_audit.rs, so it works on all five ways these logs are exported.
 #   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27).
 # What an installed rule already says is not repeated here.
 # Levels: an act that hands over the tenant is high or critical; one administrator action that is

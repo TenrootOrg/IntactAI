@@ -1,6 +1,6 @@
 # Addresses that many visitors share: the published ranges of content delivery networks and of load balancers
 # in front of a web server. A count for each address (web scan, guesses at a sign-in) says nothing about one of
-# them, so behaviour.py makes no such finding (server_log.py: shared_address). Read from the publishers on
+# them, so behaviour.rs makes no such finding (columns/server_log.rs: shared_address). Read from the publishers on
 # 2026-12-27. Akamai publishes no complete list. To renew: read each source again.
 cloudflare:                # https://www.cloudflare.com/ips/
   [103.21.244.0/22, 103.22.200.0/22, 103.31.4.0/22, 104.16.0.0/13, 104.24.0.0/14, 108.162.192.0/18, 131.0.72.0/22, 141.101.64.0/18, 162.158.0.0/15,

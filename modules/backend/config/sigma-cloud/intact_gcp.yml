@@ -1,5 +1,5 @@
 # Google Cloud: acts that config/sigma-gcp does not have (2026-12-27).
-#   - intact.by_hand: a person, or an exported key; not a workload in Google's cloud (services/fusion/gcp_audit.py).
+#   - intact.by_hand: a person, or an exported key; not a workload in Google's cloud (rust/fusion_rs/src/columns/gcp_audit.rs).
 #   - Method names: the audit log pages of each product, read 2026-12-27.
 #   - "(condition adapted by Intact.AI)": from Panther panther-analysis (Apache-2.0). "Intact.AI" alone: no
 #     published rule that we may ship was found.

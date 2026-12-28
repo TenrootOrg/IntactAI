@@ -473,7 +473,7 @@ native:
       fires: [{security_result: '[{"severity": "HIGH", "rule_name": "Password spray"}]'}]
       quiet: [{security_result: '[{"severity": "LOW"}]'}, {security_result: '[{"summary": "ok"}]'}]
 
-# behaviour: patterns only MANY rows show (services/fusion/behaviour.py). Each
+# behaviour: patterns only MANY rows show (rust/fusion_rs/src/behaviour.rs). Each
 # occurrence becomes ONE detection with its counts, time span and example rows.
 # Thresholds below are the shipped defaults; a box overrides any of them in its
 # local file (`behaviour: {brute-force: {failures: 20}}`) or switches a rule off
@@ -530,7 +530,7 @@ layouts:
   - id: apache-error
     reason: "Apache 2.4 error_log: the client and the message"
     line: '^\[(?P<timestamp>[A-Z][a-z]{2} [A-Z][a-z]{2} \d\d \d\d:\d\d:\d\d(\.\d+)? \d{4})\] \[(?P<module>[^\]]*)\] \[pid [^\]]*\] (\[client (?P<client_ip>[^\]]+?)(:(?P<client_port>\d+))?\] )?(?P<message>.*)$'
-  # Database servers: the time, and the whole line for services/fusion/db_log.py, which takes it apart.
+  # Database servers: the time, and the whole line for rust/fusion_rs/src/columns/db_log.rs, which takes it apart.
   - id: postgresql-log
     reason: "PostgreSQL server log (own server, AWS RDS, Azure): any log_line_prefix that starts with the time"
     line: '^(?P<text>(?P<timestamp>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)? ([A-Z]{3,5}|[+-]\d\d(:?\d\d)?))[: \[-].{0,600}?(LOG|ERROR|FATAL|PANIC|WARNING|NOTICE|INFO|DETAIL|HINT|STATEMENT|CONTEXT|QUERY|DEBUG[1-5]?):  .*)$'

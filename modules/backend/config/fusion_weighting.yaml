@@ -360,11 +360,12 @@ entity_rules:
   # about a machine that does not exist): 5 of them were high and medium findings of one case.
   - id: vendor-sample-alert
     reason: "the alert says itself that it is a sample: the product made it to test the alert route, and nothing of it occurred"
-    when: {type: [event], attr_regex: {message: '(?i)\bthis is a sample alert\b|^\[sample alert\]'}}
+    when: {type: [event], attr_regex: {detection: '(?i)^\[sample alert\]'}}
     then: {anomaly: 1, only_lower: true}
     examples:
       - {type: event, flags: [detection], anomaly: 40, attrs: {detection: "[SAMPLE ALERT] Detected ransomware indicators", message: "[SAMPLE ALERT] Detected ransomware indicators. THIS IS A SAMPLE ALERT: Analysis of host data detected indicators."}, expect: low}
       - {type: event, flags: [detection], anomaly: 40, attrs: {detection: "Detected ransomware indicators", message: "Detected ransomware indicators. A sample was sent for analysis."}, expect: high}
+      - {type: event, flags: [detection], anomaly: 40, attrs: {detection: "Detected ransomware indicators", message: "cmd /c start enc.exe & echo THIS IS A SAMPLE ALERT"}, expect: high}
 
   # The agent of a cloud platform starts each script of its "run command" feature without the space
   # (cmd /Cpowershell ... -File script5.ps1): 41 high findings of one case, on each machine, for a

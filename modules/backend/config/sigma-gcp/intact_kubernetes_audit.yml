@@ -3,7 +3,7 @@
 #   - A rule with another author before "(condition adapted by Intact.AI)" is a published one: Panther
 #     (Apache-2.0), Falco (Apache-2.0), Google SecOps and Community Security Analytics (Apache-2.0),
 #     Microsoft Sentinel (MIT), Splunk (Apache-2.0), SigmaHQ (DRL 1.1); see `references`. Its condition is
-#     written on the intact.* fields of services/fusion/gcp_audit.py, so it works on each form of the log.
+#     written on the intact.* fields of rust/fusion_rs/src/columns/gcp_audit.rs, so it works on each form of the log.
 #   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27); a
 #     Stratus Red Team page in `references` describes the attack, it is not a rule.
 # Levels: an act that hands over the organisation, or opens it to everybody, is high; one administrator

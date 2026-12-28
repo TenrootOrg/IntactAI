@@ -1,4 +1,4 @@
-# Slack audit log (2026-12-27). Read on the facts of services/fusion/saas_audit.py.
+# Slack audit log (2026-12-27). Read on the facts of rust/fusion_rs/src/columns/saas_audit.rs.
 # Generic: no organisation, account, tool or actor name.
 #   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see its `references`:
 #     Panther, Google SecOps and Okta (Apache-2.0), Splunk (Apache-2.0), Microsoft Sentinel (MIT), SigmaHQ (DRL 1.1).

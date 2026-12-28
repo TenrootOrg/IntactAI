@@ -3,7 +3,7 @@
 # log format needs it.
 #   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see
 #     `references`: Microsoft Sentinel (MIT), Panther (Apache-2.0), Splunk (Apache-2.0). Its condition is
-#     written on the product's own export and on the intact.* fields of services/fusion/network_audit.py.
+#     written on the product's own export and on the intact.* fields of rust/fusion_rs/src/columns/network_audit.rs.
 #   - A rule by "Intact.AI" alone has no published counterpart we may ship (searched 2026-12-27).
 # Levels: one administrator action that is also ordinary work is medium; high is for an act that opens
 # the device or the network to everybody, switches off protection, or is a clear attack.

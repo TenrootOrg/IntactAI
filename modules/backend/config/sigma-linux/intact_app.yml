@@ -1,6 +1,6 @@
 # What the log lines of applications and containers show, whatever the program (2026-12-27).
 # `_text` is the line itself, also when a cloud log service, Docker or journald keeps it in a field
-# (services/fusion/server_log.py). A rule by "Intact.AI" has no published counterpart we may ship.
+# (rust/fusion_rs/src/columns/server_log.rs). A rule by "Intact.AI" has no published counterpart we may ship.
 # Secrets in a log are counted per program: one finding, and its text never repeats the secret.
 ---
 title: Passwords or Tokens Written Into a Program's Log

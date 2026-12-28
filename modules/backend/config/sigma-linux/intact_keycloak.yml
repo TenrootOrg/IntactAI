@@ -1,6 +1,6 @@
 # A sign-in server's own events: Keycloak's event listener, as its log line says them (2026-12-27).
 # No published rule exists for it (SigmaHQ, Splunk, Sentinel, Panther, Google SecOps, Falco, Datadog searched).
-# The guesses themselves (brute force, password spray, distributed spray) are counted by behaviour.py.
+# The guesses themselves (brute force, password spray, distributed spray) are counted by behaviour.rs.
 # Levels: one administrator action that is also ordinary work is medium; what people do all day is low.
 ---
 title: Sign-In to the Identity Server's Master Realm From a Public Address

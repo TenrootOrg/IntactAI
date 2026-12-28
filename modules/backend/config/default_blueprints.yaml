@@ -332,7 +332,7 @@ velociraptor:
       # Artefacts the FUSION engine already knows how to map, which nothing
       # was collecting.
       #
-      # services/fusion/mappers/agentic.py carries a scoring branch for each
+      # rust/fusion_rs/src/map_agentic carries a scoring branch for each
       # of these -- LD_PRELOAD persistence and memfd execution score 70 and 80,
       # a uid-0 account that is not root scores 60 -- but SUPPORTED_ARTIFACTS
       # and this blueprint had drifted apart, so the mappers were dead code and

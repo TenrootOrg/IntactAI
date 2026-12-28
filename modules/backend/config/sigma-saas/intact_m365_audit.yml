@@ -1287,7 +1287,6 @@ status: experimental
 description: A mailbox was read, mail was sent, a setting was changed or a command was run on a machine from an address of the Tor network, which hides who is behind it.
 references:
 - https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-cloudappevents-table
-- https://github.com/Azure/Azure-Sentinel/tree/master/Hunting%20Queries/Microsoft%20365%20Defender
 author: Intact.AI
 date: '2026-12-28'
 tags:
@@ -1329,7 +1328,6 @@ status: experimental
 description: An inbox rule, a mailbox permission, a consent or a command on a virtual machine came from an address that hides who is behind it.
 references:
 - https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-cloudappevents-table
-- https://github.com/Azure/Azure-Sentinel/tree/master/Hunting%20Queries/Microsoft%20365%20Defender
 author: Intact.AI
 date: '2026-12-28'
 tags:

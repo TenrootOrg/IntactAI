@@ -1,6 +1,6 @@
 # What the log of a database server shows: PostgreSQL, MySQL / MariaDB, SQL Server, MongoDB, Redis (2026-12-27).
 # Generic: no organisation, database, account or tool brand name.
-#   - The fields intact.db*, intact.sql and intact.sql_code come from services/fusion/db_log.py, so one rule reads
+#   - The fields intact.db*, intact.sql and intact.sql_code come from rust/fusion_rs/src/columns/db_log.rs, so one rule reads
 #     the server's own file and the forms of Google Cloud SQL, AWS RDS and Azure.
 #   - intact.sql_code has '?' for each value: a word inside a value is not a command.
 #   - A rule with another author before "(condition adapted by Intact.AI)" is a published one (Microsoft Sentinel MIT,

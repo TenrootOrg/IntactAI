@@ -1,5 +1,5 @@
 # GitHub audit log (2026-12-27), beside the SigmaHQ and Splunk rules that were there. Read on the facts of
-# services/fusion/saas_audit.py, so the export, the stream, Log Analytics and Elastic say the same.
+# rust/fusion_rs/src/columns/saas_audit.rs, so the export, the stream, Log Analytics and Elastic say the same.
 # Generic: no organisation, account, tool or actor name.
 #   - A rule with another author before "(condition adapted by Intact.AI)" is a published one, see its `references`:
 #     Panther, Google SecOps and Okta (Apache-2.0), Splunk (Apache-2.0), Microsoft Sentinel (MIT), SigmaHQ (DRL 1.1).
