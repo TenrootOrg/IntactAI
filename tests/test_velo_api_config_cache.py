@@ -3,8 +3,9 @@
 Fleet-scale audit F7 (2026-10-14): every gRPC call ran `docker exec cat` on the API
 config, truncated and rewrote /tmp/api.config.yaml, then read it back. Parallel
 threads read it half written, yaml.safe_load gave None and that host's start or
-status check failed. The config is now cached under a lock and re-read only when a
-connection attempt fails (a stale hostname must still heal itself).
+status check failed. The config is now cached under a lock and re-read when a connection attempt
+fails (a stale hostname must still heal itself) or the copy is a few seconds old (a
+restarted Velociraptor 0.77.5+ refuses the previous certificate, on a good connection).
 """
 import os
 import sys
@@ -93,6 +94,21 @@ class ConfigCache(unittest.TestCase):
         self.assertEqual(2, self.execs)
         # No /tmp copy is written any more: nothing reads it (tools/MSI use this loader).
         self.assertFalse(hasattr(vs, "_SHARED_CONFIG_COPY"))
+
+    def test_new_certificate_is_used_though_the_connection_never_failed(self):
+        vs.grpc = FakeGrpc(reachable=lambda addr: True)
+        vs.setup_velociraptor_connection()
+        self.host = "new-cert"                         # the file changed: Velociraptor restarted
+        vs._api_config_read_at -= vs._API_CONFIG_MAX_AGE
+        self.assertEqual("new-cert:8001", vs.setup_velociraptor_connection().addr)
+        self.assertEqual(2, self.execs)
+
+    def test_failed_refresh_keeps_the_copy_in_memory(self):
+        vs.grpc = FakeGrpc(reachable=lambda addr: True)
+        vs.setup_velociraptor_connection()
+        vs._api_config_read_at -= vs._API_CONFIG_MAX_AGE
+        vs.subprocess.run = lambda *a, **k: types.SimpleNamespace(returncode=1, stdout="", stderr="down")
+        self.assertEqual("old-host:8001", vs.setup_velociraptor_connection().addr)
 
     def test_server_down_still_returns_a_channel(self):
         # Unchanged config + unreachable server: the caller's own RPC reports the

@@ -23,6 +23,12 @@ from services.vql_safety import is_valid_client_id, is_valid_flow_id
 
 # Parsed api.config.yaml, see load_velociraptor_api_config()
 velociraptor_api_config = None
+_api_config_read_at = 0.0
+# Velociraptor's entrypoint makes a new API certificate at every start, and from 0.77.5
+# the server then refuses the old one. The TLS connection still succeeds, so the failed
+# connect that triggers a re-read never happens. The new file exists about 6 s before the
+# server is up (measured), so a copy at most this old is never the refused one.
+_API_CONFIG_MAX_AGE = 5
 _api_config_lock = threading.Lock()
 _API_CONFIG_KEYS = ("ca_certificate", "client_private_key", "client_cert", "api_connection_string")
 _CONNECT_CHECK_SECONDS = 5
@@ -276,7 +282,7 @@ def get_clients_from_snapshot_file(include_offline=True):
 
 def load_velociraptor_api_config(stale=None):
     """The parsed API config (api.config.yaml), read from the Velociraptor container
-    once and then served from memory.
+    and then served from memory for _API_CONFIG_MAX_AGE seconds.
 
     It used to be re-read on EVERY gRPC call: a `docker exec cat` whose output was
     written to a shared /tmp/api.config.yaml and read back. Concurrent threads (one
@@ -287,29 +293,32 @@ def load_velociraptor_api_config(stale=None):
     Pass `stale` = the config a connection just failed with: it is re-read then (a
     changed hostname must not break every later call), unless another thread has
     already replaced it, so a burst of failures costs one re-read, not one each.
-    Returns None when the config cannot be read."""
-    global velociraptor_api_config
+    When a re-read fails, the copy in memory is returned; None when there is none."""
+    global velociraptor_api_config, _api_config_read_at
     with _api_config_lock:
-        if velociraptor_api_config is not None and velociraptor_api_config is not stale:
-            return velociraptor_api_config
+        cached = velociraptor_api_config if velociraptor_api_config is not stale else None
+        if cached is not None and time.monotonic() - _api_config_read_at < _API_CONFIG_MAX_AGE:
+            return cached
+        _api_config_read_at = time.monotonic()
         try:
-            print("[CONFIG] Loading Velociraptor API configuration from container...", flush=True)
+            if cached is None:   # not at every refresh: that is a line every few seconds
+                print("[CONFIG] Loading Velociraptor API configuration from container...", flush=True)
             result = subprocess.run([
                 "docker", "exec", VELOCIRAPTOR_CONTAINER,
                 "cat", VELOCIRAPTOR_API_CONFIG_PATH
             ], capture_output=True, text=True, timeout=5)
             if result.returncode != 0:
                 print(f"[CONFIG] ✗ Failed to load API config: {result.stderr}", flush=True)
-                return None
+                return cached
             config = yaml.safe_load(result.stdout)
             if not isinstance(config, dict) or not all(config.get(k) for k in _API_CONFIG_KEYS):
                 print("[CONFIG] ✗ API config is incomplete", flush=True)
-                return None
+                return cached
             velociraptor_api_config = config
             return config
         except Exception as e:
             print(f"[CONFIG] ✗ Exception loading API config: {e}", flush=True)
-            return None
+            return cached
 
 
 def _secure_channel(config):
