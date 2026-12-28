@@ -22,7 +22,7 @@ detection:
     - '* (0x00000000)'
     - '0x00000000'
   condition: (sel1 and sel2)
-level: low
+level: medium
 x-escu:
   type: Anomaly
   tests:

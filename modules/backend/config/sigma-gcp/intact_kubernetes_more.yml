@@ -1,0 +1,54 @@
+# # Kubernetes: more acts of attackers, from published rules and labelled logs.
+# 
+---
+title: Kubernetes Token of a Container Read in a Session
+id: bd4f4cf8-b5ce-54ea-ad9e-d6bae0fff08f
+status: experimental
+description: Somebody read a token or a key file through a session in a container.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/kubernetes_rules/k8s_steal_serviceaccount_token.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1528
+- attack.t1552
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    requestURI|re: (?i)/exec\?.*(serviceaccount(%2F|/)token|(%2F|/)etc(%2F|/)shadow|(%2F|/)\.(aws|kube|ssh|azure)(%2F|/))
+  condition: selection
+falsepositives:
+- None known
+level: high
+---
+title: Kubernetes Role With Every Right Created by a Person
+id: 5769f3ca-14d5-511e-8fa4-9c1465b80460
+status: experimental
+description: A person made a role that permits everything.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/kubernetes_rules/k8s_role_wildcard.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.006
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.role_gives|contains: everything
+    intact.actor_kind: person
+    intact.what|startswith:
+    - 'create '
+    - 'update '
+    - 'patch '
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The set-up of a cluster
+level: high

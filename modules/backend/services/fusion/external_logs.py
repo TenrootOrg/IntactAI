@@ -158,6 +158,8 @@ def _ts(v) -> str | None:
     if v in (None, "") or isinstance(v, bool):
         return None
     s = str(v).strip()
+    if s.endswith("(UTC)"):                                    # a decoy machine: 2024-06-19 11:02:03 (UTC)
+        s = s[:-5] + "UTC"
     m = re.search(r"audit\((\d{9,11}(?:\.\d+)?):", s)          # auditd msg=audit(epoch:serial)
     if m:
         s = m.group(1)
@@ -652,6 +654,8 @@ def _splunk_export(o):
     if isinstance(o, dict) and isinstance(o.get("result"), dict) \
             and set(o) <= {"preview", "offset", "result", "lastrow", "lastRow"}:
         return o["result"]
+    if isinstance(o, dict) and isinstance(o.get("_source"), dict) and all(k[:1] == "_" or k in ("sort", "fields", "highlight") for k in o):
+        return o["_source"]                                # one hit of Elasticsearch on each line (elasticdump)
     return o
 
 
@@ -928,7 +932,10 @@ def _xml_rows(text):
                 try:
                     evs.append(ET.fromstring(chunk))
                 except ET.ParseError:
-                    continue
+                    try:                        # "StreamingContext& context": a stack trace, written as it is
+                        evs.append(ET.fromstring(re.sub(r"&(?!#?[A-Za-z0-9]{1,8};)", "&amp;", chunk)))
+                    except ET.ParseError:
+                        continue
     rows = []
     for ev in evs[:MAX_ROWS]:
         r = {}
@@ -1529,6 +1536,14 @@ def _asked_name(col, leaves) -> bool:
             and bool(leaves & {"method", "httpmethod", "csmethod"}))
 
 
+def _cloud_api(raw) -> bool:
+    """A row of the audit log of Google Cloud, Azure, AWS or Kubernetes."""
+    return bool(raw.get("protoPayload.serviceName") or raw.get("eventSource") and raw.get("eventVersion")
+                or raw.get("auditID") and raw.get("verb")
+                or "/subscriptions/" in str(raw.get("resourceId") or raw.get("ResourceId") or raw.get("_ResourceId") or "").lower()
+                and any(k in raw for k in ("operationName", "operationName.value", "OperationNameValue", "OperationName")))
+
+
 def guess_type(rows) -> str:
     """The kind of log, from what its rows hold -- so the analyst does not have to
     say. Only labels depend on it ("EDR: ..."), never what is read or joined."""
@@ -1537,9 +1552,12 @@ def guess_type(rows) -> str:
     if not rows:
         return "other"
     k = len(rows)
-    score = {"edr": 0, "idp": 0, "proxy": 0, "firewall": 0}
+    score = {"edr": 0, "idp": 0, "proxy": 0, "firewall": 0, "cloud": 0}
     for r in rows[:5000]:
         n = r.get("n") or {}
+        if _cloud_api(r.get("raw") or {}):                 # (the address of its API is no visited site)
+            score["cloud"] += 1
+            continue
         # (In a line of text, "process" is only the program that wrote the line.)
         if n.get("hash") or n.get("cmdline") or n.get("hashes") or (n.get("process") and set(r.get("raw") or ()) != {"line", "text"}):
             score["edr"] += 1
@@ -1559,11 +1577,22 @@ def guess_type(rows) -> str:
 _SOURCES = (
     ("auth0", "Auth0 log"), ("jumpcloud", "JumpCloud events"), ("pingone", "PingOne audit log"), ("pingfederate", "PingFederate audit log"),
     ("keycloak", "Keycloak log"), ("server/keycloak", "Keycloak log"), ("slack", "Slack audit log"), ("salesforce", "Salesforce log"),
+    ("azure_devops", "Azure DevOps audit log"), ("gitlab", "GitLab audit log"), ("vault", "HashiCorp Vault audit log"),
+    ("teleport", "Teleport audit log"), ("atlassian", "Atlassian audit log"), ("box", "Box events"), ("dropbox", "Dropbox team events"),
+    ("onepassword", "1Password events"), ("bitwarden", "Bitwarden events"), ("databricks", "Databricks audit log"),
+    ("mongodb_atlas", "MongoDB Atlas events"), ("openai", "OpenAI audit log"), ("anthropic", "Anthropic activity log"), ("notion", "Notion audit log"),
+    ("zoom", "Zoom operation log"), ("zendesk", "Zendesk audit log"), ("tailscale", "Tailscale audit log"), ("asana", "Asana audit log"),
+    ("wiz", "Wiz audit log"), ("crowdstrike_audit", "CrowdStrike Falcon audit log"), ("zscaler", "Zscaler administrator log"),
+    ("tines", "Tines audit log"), ("netskope", "Netskope administrator log"), ("carbonblack_audit", "Carbon Black audit log"),
+    ("sublime", "Sublime Security audit log"), ("snyk", "Snyk audit log"), ("oracle_cloud", "Oracle Cloud audit log"),
+    ("alibaba_cloud", "Alibaba Cloud ActionTrail"), ("circleci", "CircleCI audit log"), ("terraform_cloud", "Terraform Cloud audit log"),
+    ("docker_hub", "Docker Hub audit log"), ("pingid", "PingID audit log"), ("gmail", "Gmail log"), ("proofpoint", "Proofpoint mail log"),
+    ("canary", "Canary alerts"), ("push_security", "Push Security events"),
     ("snowflake", "Snowflake log"), ("server/falco", "Falco alerts"), ("database", "Database server log"),
     ("kubernetes", "Kubernetes audit log"), ("google_workspace", "Google Workspace audit log"), ("gcp", "Google Cloud audit log"),
     ("aws", "AWS CloudTrail"), ("azure/signinlogs", "Microsoft Entra ID sign-ins"), ("azure/riskdetection", "Microsoft Entra ID risk detections"),
     ("azure/auditlogs", "Microsoft Entra ID audit log"), ("azure", "Azure activity or resource log"), ("m365", "Microsoft 365 audit log"),
-    ("okta", "Okta system log"), ("onelogin", "OneLogin events"), ("github", "GitHub audit log"), ("bitbucket", "Bitbucket audit log"),
+    ("okta", "Okta system log"), ("onelogin", "OneLogin events"), ("github", "GitHub audit log"), ("github_webhook", "GitHub webhook events"), ("bitbucket", "Bitbucket audit log"),
     ("cisco/duo", "Duo administrator log"), ("cisco", "Cisco firewall or device log"), ("fortigate", "FortiGate log"), ("fortios", "FortiGate log"),
     ("zeek", "Zeek network log"), ("esxi", "VMware ESXi log"), ("opencanary", "OpenCanary honeypot log"), ("rpc_firewall", "RPC Firewall log"),
     ("windows", "Windows events"), ("macos", "macOS process events"), ("linux/auditd", "Linux audit log"), ("linux", "Linux log"),
@@ -2436,6 +2465,7 @@ def sigma_event(raw):
         win = "\\" in prog or re.search(r"\.(exe|bat|cmd)\b|\s/[a-z]\b", cmd, re.I)
         exe = prog if re.search(r"[\\/]", prog) else (f"C:\\{prog}" + ("" if "." in prog else ".exe") if win else f"/{prog}")
         return {**row, "Image": exe, "CommandLine": cmd}
+    row = _aws_columns(row)
     if "eventName" in row and "eventSource" in row:
         # CloudTrail: the request's facts (port open to the internet, policy granting "*",
         # role trusting another account ...) as intact.* fields the AWS rules read.
@@ -2445,8 +2475,77 @@ def sigma_event(raw):
         except Exception:                                  # noqa: BLE001 -- the row as it was
             pass
         return row
+    row = _kube_columns(row)
     got = _row_facts(row)
     return {**row, **got} if got else row
+
+
+# CloudTrail under the column names of the tools that keep it: Athena (lower case), Sentinel, Elastic.
+_AWS_COLUMNS = {**{k.lower(): k for k in (
+    "eventName", "eventSource", "eventTime", "awsRegion", "sourceIPAddress", "userAgent", "errorCode", "errorMessage",
+    "requestParameters", "responseElements", "userIdentity", "recipientAccountId", "eventType", "additionalEventData")},
+    **{"useridentity" + k.lower(): "userIdentity." + k for k in ("type", "arn", "accountId", "principalId", "userName", "accessKeyId", "invokedBy")},
+    **{"sessionissuer" + k.lower(): "userIdentity.sessionContext.sessionIssuer." + k for k in ("type", "arn", "userName")},
+    "event.provider": "eventSource", "event.action": "eventName", "cloud.region": "awsRegion", "source.address": "sourceIPAddress",
+    "user_agent.original": "userAgent", "aws.cloudtrail.error_code": "errorCode", "aws.cloudtrail.error_message": "errorMessage",
+    "aws.cloudtrail.recipient_account_id": "recipientAccountId", "aws.cloudtrail.user_identity.type": "userIdentity.type",
+    "aws.cloudtrail.user_identity.arn": "userIdentity.arn"}
+_AWS_FLAT = "aws.cloudtrail.flattened."
+
+
+# Where a log store keeps the event as one JSON text: Elastic, Azure diagnostics (AKS), CloudWatch.
+_EVENT_TEXT = ("event.original", "properties.log", "log_s", "log", "message", "@message", "Message")
+
+
+def _event_text(row, mark):
+    return next((v for v in map(row.get, _EVENT_TEXT) if isinstance(v, str) and v.startswith("{") and mark in v), None)
+
+
+def _kube_columns(row) -> dict:
+    """The audit event of a Kubernetes server that a log store kept as text: the event itself."""
+    text = _event_text(row, '"audit.k8s.io')
+    if text:
+        try:
+            return {**_flat(json.loads(text)), **{k: row[k] for k in ("resourceId", "_ResourceId") if k in row}}
+        except (ValueError, RecursionError):
+            pass
+    return row
+
+
+def _aws_columns(row) -> dict:
+    """A CloudTrail row with the field names of AWS, whichever tool exported it; any other row as it is."""
+    was = row
+    if "eventName" not in row:
+        text = _event_text(row, '"eventSource"')
+        if text:
+            try:
+                row = {**row, **_flat(json.loads(text))}
+                return row if "eventName" in row and "eventSource" in row else was
+            except (ValueError, RecursionError):
+                pass
+        if not (isinstance(row.get("event.provider"), str) and row["event.provider"].endswith(".amazonaws.com")):
+            low = {k.lower() for k in row if isinstance(k, str) and k[:5].lower() == "event"}
+            if not {"eventname", "eventsource"} <= low or not str(
+                    next((v for k, v in row.items() if k.lower() == "eventsource"), "")).endswith(".amazonaws.com"):
+                return row
+        more = {}
+        for k, v in row.items():
+            if v is None or v == "":
+                continue
+            to = _AWS_COLUMNS.get(k.lower())
+            if k.startswith(_AWS_FLAT + "request_parameters."):
+                to = "requestParameters." + k[len(_AWS_FLAT + "request_parameters."):]
+            if to and to not in row:
+                more.setdefault(to, v)
+        row = {**row, **more}
+    for root in ("requestParameters", "responseElements", "userIdentity"):      # the request as text in one column
+        v = row.get(root)
+        if isinstance(v, str) and v.startswith("{"):
+            try:
+                row = {**row, **_flat(json.loads(v), root)}
+            except (ValueError, RecursionError):
+                pass
+    return row if "eventName" in row and "eventSource" in row else was
 
 
 def _guarded(facts, row) -> dict:
@@ -2466,7 +2565,12 @@ def _event_table(rows):
     import html
     for r in rows:
         x = r.get("EventData")
-        if not (r.get("EventLog") and r.get("EventID") not in (None, "") and isinstance(x, str) and "<Data" in x):
+        if not (r.get("EventLog") and r.get("EventID") not in (None, "")):
+            continue
+        if not isinstance(x, str) or "<Data" not in x:     # a workspace that reads the fields itself has no EventData
+            if not x and r.get("Source") and "Channel" not in r:
+                r["Channel"] = r["EventLog"]
+                r.setdefault("Provider_Name", r["Source"])
             continue
         r.setdefault("Channel", r["EventLog"])
         r.setdefault("Provider_Name", r.get("Source"))
@@ -2553,7 +2657,7 @@ def sigma_pass(out, log=None, events=None) -> dict:
             log(f"Sigma: {i:,} of {len(out):,} row(s) checked", "info")
         try:
             ev = sigma_event(raw)
-            if ev.get("intact.cloud") in ("entra", "azure"):
+            if ev.get("intact.cloud") in ("entra", "azure", "kubernetes"):
                 _cloud_who(r["n"], ev)
             elif ev.get("intact.saas"):
                 saas_audit.who(r["n"], ev)
@@ -3490,8 +3594,9 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
     rows that name none; `about` is the file's (and the sheet's) name; events outside
     `window` are left out."""
     given = isinstance(text, tuple)
-    from . import native, timeframe, windows_export
+    from . import edr_telemetry, log_store, native, timeframe, windows_export
     from .network_audit import web_row
+    text = log_store.lines(text)
     known = {} if known is None else known
     options = {"quiet": quiet, "where": where or {}, "about": about, "window": window or {}}
     done = native.read_piece(text, log, known, model=use_model, **options)
@@ -3518,9 +3623,9 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
         if limit.skipped and not text.strip():
             return [], {"rows": 0, "alerts": 0, "row_errors": 0, "outside_window": limit.skipped}
     fmt, rows, left = (*text, []) if given else read(text)
-    if rows and "EventLog" in rows[0]:
+    if any("EventLog" in r for r in rows[:300]):           # (an export can hold several tables)
         rows = _event_table(rows)
-    rows = windows_export.fields(rows)
+    rows = edr_telemetry.named(windows_export.fields(rows))
     for r in rows:
         web_row(r)
     mapping = detect_columns(rows) if rows else {}
@@ -3535,7 +3640,7 @@ def _read_piece(case_id, run_id, text, log, use_model=True, known=None, quiet=Fa
         for f in ("host", "ts"):
             (mapping.get("_alt") or {}).pop(f, None)
     cloudtrail = not given and bool(rows) and all(
-        {"eventTime", "eventSource", "eventName", "userIdentity.type"} <= r.keys() for r in rows[:20])
+        {"eventTime", "eventSource", "eventName"} <= r.keys() and any(k.startswith("userIdentity") for k in r) for r in rows[:20])
     if cloudtrail:
         # Its columns are always the same. Read by their names, the account a request is ABOUT
         # became the one who made it, and an API's address a web site somebody visited.

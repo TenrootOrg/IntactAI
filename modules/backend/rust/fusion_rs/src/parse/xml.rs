@@ -1,6 +1,7 @@
 //! Windows event XML (`_xml_rows`). What is well formed is decided as expat does: an export with one bad
 //! byte is read event by event, so a text that is taken when Python refuses it gives other rows.
 use super::{concat, BIG, MAX_ROWS};
+use crate::lazy_re;
 use crate::json::Names;
 use crate::value::{is_space, strip, Row, Str, Val};
 use rayon::prelude::*;
@@ -437,6 +438,8 @@ fn parts(body: &str) -> Option<Vec<Row>> {
     (!no_root || top.iter().sum::<usize>() > 1).then(|| concat(rows))
 }
 
+lazy_re!(BARE_AND, r"&(?!#?[A-Za-z0-9]{1,8};)");
+
 pub fn rows(text: &str) -> Vec<Row> {
     let body = clean(text);
     let mut names = Names::default();
@@ -465,7 +468,8 @@ pub fn rows(text: &str) -> Vec<Row> {
             chunks.push(&body[i..at]);
         }
         out = chunks.par_iter().with_min_len(64).map_init(Names::default, |names, c| {
-            event_row(&Parser::new(c).run(false).ok()?, 0, names)
+            let nodes = Parser::new(c).run(false).or_else(|_| Parser::new(&BARE_AND.sub(c, |_| "&amp;".into())).run(false));
+            event_row(&nodes.ok()?, 0, names)
         }).flatten().collect();
     }
     out.truncate(MAX_ROWS);

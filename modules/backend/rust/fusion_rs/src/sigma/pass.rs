@@ -112,7 +112,7 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
                 Ok(r) => r,
                 Err(e) => return (Vec::new(), Err(e)),
             };
-            if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure")) || row.get("intact.saas").is_some_and(Val::truthy) {
+            if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure" | "kubernetes")) || row.get("intact.saas").is_some_and(Val::truthy) {
                 rows.cloud_who(n, &row);
             } else if row.has("intact.line") || row.has("intact.web") {
                 rows.line_joins(n, &row);

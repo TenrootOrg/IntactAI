@@ -58,7 +58,7 @@ pub const ALIASES: &[(&str, &[&str])] = &[
     ("sc-status", &["status", "http.response.status_code", "edgeresponsestatus", "status_code"]),
     ("cs-referrer", &["referer", "referrer", "cs(referer)", "http.request.referrer"]),
     ("c-ip", &["clientip", "src_ip", "source.ip", "srcip", "httprequest.remoteip"]),
-    ("query", &["dns.question.name", "queryname", "qname", "domain"]),
+    ("query", &["dns.question.name", "queryname", "qname", "dns.rrname", "query_name", "domain"]),
     ("dst_ip", &["dstip", "destination.ip", "dest_ip", "id.resp_h", "dst"]),
     ("src_ip", &["srcip", "source.ip", "id.orig_h", "src"]),
     ("dst_port", &["dstport", "destination.port", "dest_port", "id.resp_p", "dpt"]),

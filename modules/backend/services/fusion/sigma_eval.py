@@ -820,7 +820,7 @@ ALIASES = {
     "sc-status": ["status", "http.response.status_code", "edgeresponsestatus", "status_code"],
     "cs-referrer": ["referer", "referrer", "cs(referer)", "http.request.referrer"],
     "c-ip": ["clientip", "src_ip", "source.ip", "srcip", "httprequest.remoteip"],
-    "query": ["dns.question.name", "queryname", "qname", "domain"],
+    "query": ["dns.question.name", "queryname", "qname", "dns.rrname", "query_name", "domain"],
     "dst_ip": ["dstip", "destination.ip", "dest_ip", "id.resp_h", "dst"],
     "src_ip": ["srcip", "source.ip", "id.orig_h", "src"],
     "dst_port": ["dstport", "destination.port", "dest_port", "id.resp_p", "dpt"],
@@ -1106,7 +1106,13 @@ _ASA_COMMAND_IDS = {"111008", "111009", "111010"}             # "User 'x' execut
 
 
 # Products that only saas_audit.py reads: the logsource of the rules that were there before, if any
-_SAAS_ONLY = {"auth0": None, "jumpcloud": None, "pingone": None, "pingfederate": None, "keycloak": None, "duo": ("cisco", None, "duo")}
+_SAAS_ONLY = {"auth0": None, "jumpcloud": None, "pingone": None, "pingfederate": None, "keycloak": None, "duo": ("cisco", None, "duo"),
+              "onelogin": ("onelogin", None, "onelogin.events"),
+              **dict.fromkeys(("alibaba_cloud", "anthropic", "asana", "atlassian", "azure_devops", "bitwarden", "box", "canary", "carbonblack_audit", "circleci",
+                               "crowdstrike_audit", "databricks", "docker_hub", "dropbox", "github_webhook", "gitlab", "gmail", "mongodb_atlas", "netskope", "notion",
+                               "onepassword", "openai", "oracle_cloud", "pingid", "proofpoint", "push_security", "snyk", "sublime", "tailscale",
+                               "teleport", "terraform_cloud", "tines", "vault", "wiz", "zendesk", "zoom")),
+              "zscaler": ("network_device", None, None)}
 
 
 def profiles(row) -> set:
@@ -1304,7 +1310,7 @@ def profiles(row) -> set:
     if _has(ev, "cs-uri-stem", "cs-uri-query", "request", "uri_path", "url.path", "clientrequesturi") and \
             _has(ev, "sc-status", "status", "http.response.status_code", "edgeresponsestatus"):
         out.add((None, "webserver", None))
-    if _has(ev, "query", "dns.question.name", "queryname", "qname") and not _has(ev, "c-uri", "url"):
+    if _has(ev, "query", "dns.question.name", "queryname", "qname", "dns.rrname", "query_name") and not _has(ev, "c-uri", "url"):
         out.add((None, "dns", None))
     if _has(ev, "src_ip", "srcip", "source.ip", "src", "sourceaddress", "source address", "srcaddr") \
             and _has(ev, "dst_ip", "dstip", "destination.ip", "dst", "destinationaddress", "destination address",

@@ -341,6 +341,11 @@ pub fn ts_text(v: &str) -> Option<String> {
     if let Some(t) = quick(s) {
         return Some(t);
     }
+    let named;
+    if let Some(t) = s.strip_suffix("(UTC)") {      // a decoy machine: 2024-06-19 11:02:03 (UTC)
+        named = format!("{t}UTC");
+        s = &named;
+    }
     if s.contains("audit(") {
         if let Some(c) = AUDIT.search(s) {
             s = c.get(1).unwrap();

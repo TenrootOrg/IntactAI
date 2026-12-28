@@ -31,7 +31,7 @@ detection:
     - /etc/*
     - /var/lib/docker/*
   condition: (sel1 and not (sel2))
-level: low
+level: medium
 x-escu:
   type: Anomaly
   tests:

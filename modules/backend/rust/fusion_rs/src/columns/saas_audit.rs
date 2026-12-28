@@ -13,7 +13,7 @@ lazy_re!(UTC_MARK, r"\s*\[UTC\]$", I);
 
 /// `_ENVELOPE`
 fn is_envelope(p: &str) -> bool {
-    matches!(p, "_source" | "json" | "data" | "detail" | "event" | "body" | "attributes" | "payload")
+    matches!(p, "_source" | "json" | "data" | "detail" | "event" | "body" | "attributes" | "payload" | "message_info")
 }
 /// `_ELASTIC`
 fn is_elastic(p: &str) -> bool {
@@ -32,7 +32,7 @@ fn plain(s: &str) -> String {
 struct Name {
     norm: Str,
     depth: usize,
-    bit: u128,
+    bit: Set,
     /// One of the names that `facts` makes another name from
     renamed: bool,
 }
@@ -109,11 +109,15 @@ fn fields<'a>(cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Row {
 lazy_re!(AUTH0_TYPE, concat!(r"f|fp|fu|fc|s|w|du|slo|flo|ss|fs|sapi|fapi|scoa|fcoa|s?e?acft|[sf]e[a-z]{2,6}ft|[sf]c[a-z]{1,4}|",
     r"(gd|limit|pwd|signup_pwd|reset_pwd|mgmt_api|api|mfar?)(_[a-z_]+)?|depnote|ssa|fsa|sv|fv|sd|fd|ublkdu"));
 lazy_re!(KEYCLOAK_TYPE, r"[A-Z][A-Z_]+");
+lazy_re!(LOOK_0, r"(?i)T[A-Z0-9]{3,6}[IWE]");
+lazy_re!(LOOK_1, r"[a-z_]+");
+lazy_re!(LOOK_2, r"[a-z_]+(\.[a-z_]+)+");
+lazy_re!(LOOK_3, r"\d{4}|[A-Z][A-Za-z_]+");
 lazy_re!(GITHUB_ACTION, r"[a-z0-9_]+\.[a-z0-9_]+");
 
 type Product = (&'static str, &'static [&'static str], &'static [&'static str]);
 /// `_PRODUCTS`: product, all of these fields, one of these
-const PRODUCTS: [Product; 20] = [
+const PRODUCTS: [Product; 64] = [
     ("keycloak", &["type", "realmid"], &["clientid", "userid", "ipaddress", "error", "sessionid"]),
     ("keycloak", &["operationtype", "resourcetype", "resourcepath"], &["realmid", "authdetailsuserid", "authdetailsipaddress", "authipaddress", "authuserid"]),
     ("pingone", &["actiontype", "resultstatus"], &["recordedat", "actorsuserid", "actorsusername", "actorsclientid", "correlationid"]),
@@ -123,8 +127,52 @@ const PRODUCTS: [Product; 20] = [
     ("duo", &["factor", "result"], &["txid", "accessdeviceip", "accessip", "applicationname", "integration", "authdevicename"]),
     ("jumpcloud", &["eventtype"], &["initiatedbytype", "initiatedbyid", "initiatedbyemail", "initiatedbyusername"]),
     ("jumpcloud", &["eventtype", "service", "organization"], &["timestamp", "id"]),
+    ("azure_devops", &["actorupn", "actionid"], &["scopedisplayname", "authenticationmechanism", "area"]),
+    ("azure_devops", &["actorupn", "operationname", "scopedisplayname"], &["authenticationmechanism", "area"]),
+    ("gitlab", &["authorid", "entitytype"], &["eventname", "detailscustommessage", "change", "targetdetails", "createdat"]),
+    ("gitlab", &["controller", "path", "params"], &["remoteip", "format", "metacallerid"]),
+    ("vault", &["requestpath", "requestoperation"], &["requestremoteaddress", "authpolicies", "authdisplayname", "requestclienttoken"]),
+    ("teleport", &["event", "code", "uid"], &["clustername", "user", "ei"]),
+    ("atlassian", &["action", "context", "actorname"], &["container", "location", "locationip", "actoremail"]),
+    ("atlassian", &["summary", "category", "remoteaddress"], &["authoraccountid", "authorkey", "authordisplayname", "objectitemname"]),
+    ("box", &["eventtype", "createdbytype"], &["createdbylogin", "createdbyname", "sourceitemname"]),
+    ("dropbox", &["eventtypetag"], &["actortag", "actorusertag", "eventcategorytag"]),
+    ("onepassword", &["itemuuid", "vaultuuid"], &["useremail", "clientappname"]),
+    ("onepassword", &["action", "objecttype", "objectuuid"], &["actoruuid", "actordetailsemail"]),
+    ("onepassword", &["category", "type", "targetuseremail"], &["clientappname", "sessionuuid"]),
+    ("bitwarden", &["type", "actinguserid"], &["ipaddress", "device", "object"]),
+    ("onelogin", &["eventtypeid"], &["actorusername", "actoruserid", "ipaddr", "username"]),
+    ("databricks", &["servicename", "actionname"], &["useridentityemail", "auditlevel", "responsestatuscode"]),
+    ("mongodb_atlas", &["eventtypename"], &["orgid", "groupid", "isglobaladmin", "remoteaddress"]),
+    ("openai", &["type", "effectiveat"], &["actortype"]),
+    ("anthropic", &["type", "organizationid", "actortype"], &["actoremailaddress", "actoruserid", "actoripaddress"]),
+    ("notion", &["type", "workspaceid", "actortype"], &["actorpersonemail", "actorid"]),
+    ("zoom", &["operator", "operationdetail"], &["categorytype", "action"]),
+    ("zendesk", &["action", "sourcetype", "sourcelabel"], &["changedescription", "actionlabel", "actorname"]),
+    ("tailscale", &["action", "targettype", "actorloginname"], &["eventgroupid", "origin", "targetproperty"]),
+    ("asana", &["eventtype", "eventcategory"], &["contextcontexttype", "resourceresourcetype", "actoractortype"]),
+    ("wiz", &["action", "requestid", "sourceip", "status"], &["actionparametersselection", "actionparametersinputid", "serviceaccountid"]),
+    ("crowdstrike_audit", &["operationname", "servicename"], &["metadataeventtype", "auditkeyvalues", "metadatacustomeridstring"]),
+    ("zscaler", &["auditlogtype", "category", "action"], &["adminid", "interface"]),
+    ("tines", &["operationname", "tenantid", "requestip"], &["useremail", "username"]),
+    ("netskope", &["auditlogevent"], &["severitylevel", "supportingdatadatatype", "user"]),
+    ("carbonblack_audit", &["loginname", "orgname", "description"], &["flagged", "clientip", "verbose"]),
+    ("sublime", &["createdbyemailaddress", "type", "requestpath"], &["requestmethod"]),
+    ("snyk", &["event", "groupid"], &["orgid", "userid", "created"]),
+    ("oracle_cloud", &["eventname", "identityprincipalname"], &["compartmentname", "compartmentid", "identityipaddress"]),
+    ("alibaba_cloud", &["eventname", "servicename", "eventrw"], &["useridentitytype", "useridentityusername", "sourceipaddress"]),
+    ("circleci", &["action", "occurredat"], &["actorname", "actortype", "requestipaddress"]),
+    ("terraform_cloud", &["resourcetype", "resourceaction", "authtype"], &["authdescription", "authaccessorid", "resourceid"]),
+    ("docker_hub", &["account", "action", "actor"], &["name", "timestamp"]),
+    ("pingid", &["actors", "resources", "recorded"], &["resultstatus", "resultmessage"]),
+    ("gmail", &["rfc2822messageid"], &["nummessageattachments", "sourceaddress", "flattenedtriggeredrulesinfo"]),
+    ("proofpoint", &["malwarescore", "phishscore"], &["impostorscore", "spamscore"]),
+    ("canary", &["incidentkey", "description"], &["canaryid", "alerttype", "canaryname"]),
+    ("push_security", &["object", "newapptype"], &["newbrowser", "newemployeeemail"]),
     ("okta", &["eventtype"], &["actoralternateid", "outcomeresult", "legacyeventtype"]),
     ("github", &["action"], &["org", "repo", "business", "repository", "actorid", "documentid"]),
+    ("github_webhook", &["repositoryfullname"], &["senderlogin", "pushername"]),
+    ("slack", &["action", "contextlocationid"], &["actoruseremail", "actorusername", "actortype"]),      // a row without an entity
     ("slack", &["action", "entitytype"], &["actortype", "actorusername", "actoruseremail", "contextlocationid", "contextipaddress"]),
     ("salesforce", &["action", "section"], &["display", "delegateuser", "createdbyid", "createddate", "sourcenamespaceprefix"]),
     ("salesforce", &["action", "display"], &["delegateuser", "createdbyid", "createddate"]),
@@ -136,37 +184,67 @@ const PRODUCTS: [Product; 20] = [
     ("auth0", &["type"], &["logid", "clientid", "clientname", "connection", "connectionid", "strategy", "classification"]),
 ];
 
+/// Names, one bit each
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Set([u64; 4]);
+impl Set {
+    fn one(i: usize) -> Set {
+        let mut s = Set::default();
+        s.0[i / 64] = 1 << (i % 64);        // more than 256 names: a panic in the first test
+        s
+    }
+    fn has_all(self, o: Set) -> bool {
+        self.0.iter().zip(o.0).all(|(a, b)| a & b == b)
+    }
+    fn has_one(self, o: Set) -> bool {
+        self.0.iter().zip(o.0).any(|(a, b)| a & b != 0)
+    }
+}
+impl std::ops::BitOr for Set {
+    type Output = Set;
+    fn bitor(self, o: Set) -> Set {
+        Set(std::array::from_fn(|i| self.0[i] | o.0[i]))
+    }
+}
+
 struct Marks {
-    bits: FxHashMap<&'static str, u128>,
+    bits: FxHashMap<&'static str, Set>,
     /// all of these, one of these; as PRODUCTS
-    want: Vec<(u128, u128)>,
+    want: Vec<(Set, Set)>,
 }
 static MARKS: LazyLock<Marks> = LazyLock::new(|| {
-    let mut bits: FxHashMap<&'static str, u128> = FxHashMap::default();
-    let mut mask = |l: &[&'static str]| l.iter().fold(0, |m, n| {
+    let mut bits: FxHashMap<&'static str, Set> = FxHashMap::default();
+    let mut mask = |l: &[&'static str]| l.iter().fold(Set::default(), |m, n| {
         let next = bits.len();
-        assert!(next < 128, "more names than a mark has bits");
-        m | *bits.entry(*n).or_insert(1 << next)
+        m | *bits.entry(*n).or_insert_with(|| Set::one(next))
     });
     let want = PRODUCTS.iter().map(|(_, every, one)| (mask(every), mask(one))).collect();
     Marks { bits, want }
 });
-fn bit(n: &str) -> u128 {
-    MARKS.bits.get(n).copied().unwrap_or(0)
+fn bit(n: &str) -> Set {
+    MARKS.bits.get(n).copied().unwrap_or_default()
 }
-fn fits(i: usize, have: u128, empty: u128) -> bool {
+fn fits(i: usize, have: Set, empty: Set) -> bool {
     let (every, one) = MARKS.want[i];
-    have & every == every && (have | empty) & one != 0
+    have.has_all(every) && (have | empty).has_one(one)
 }
 
 /// `product_of`
-fn product_of(f: &Row, empty: u128) -> Option<&'static str> {
-    let have = f.iter().fold(0, |m, (k, _)| m | bit(k));
+fn product_of(f: &Row, empty: Set) -> Option<&'static str> {
+    let have = f.iter().fold(Set::default(), |m, (k, _)| m | bit(k));
     PRODUCTS.iter().enumerate().find(|(i, (p, every, _))| fits(*i, have, empty) && match *p {
         "auth0" => f.has("logid") && f.has("date") && !f.has("time") ||      // FortiGate has all three
              AUTH0_TYPE.is_full(&said(f, "type")),
         "keycloak" if every.contains(&"type") => KEYCLOAK_TYPE.is_full(&said(f, "type")),
         "github" => GITHUB_ACTION.is_full(&said(f, "action")),
+        "teleport" => LOOK_0.is_full(&said(f, "code")),
+        "atlassian" if every.contains(&"action") => LOOK_1.is_full(&said(f, "action")),
+        "docker_hub" => LOOK_2.is_full(&said(f, "action")),
+        "snyk" => LOOK_2.is_full(&said(f, "event")),
+        "openai" => LOOK_2.is_full(&said(f, "type")),
+        "anthropic" => LOOK_1.is_full(&said(f, "type")),
+        "notion" => LOOK_2.is_full(&said(f, "type")),
+        "bitwarden" => LOOK_3.is_full(&said(f, "type")),
         _ => true,
     }).map(|(_, (p, ..))| *p)
 }
@@ -376,23 +454,94 @@ lazy_re!(SALESFORCE_BAD, r"[^|]*(application|login|sso|remote access|oauth|api)[
 lazy_re!(FACTOR, r"(?i)mfa|push");
 
 /// `_SAYS`: the fields of event, actor, object, address, result; a good sign-in, a bad one
-type Says = ([&'static [&'static str]; 5], Option<&'static Re>, &'static Re);
+type Says = ([&'static [&'static str]; 5], Option<&'static Re>, Option<&'static Re>);
+
+lazy_re!(TELEPORT_OK, r"user\.login\|true", I);
+lazy_re!(TELEPORT_BAD, r"(user\.login|auth)\|false", I);
+lazy_re!(BOX_OK, r"LOGIN\|.*", I);
+lazy_re!(BOX_BAD, r"FAILED_LOGIN\|.*", I);
+lazy_re!(DROPBOX_OK, r"login_success\|.*", I);
+lazy_re!(DROPBOX_BAD, r"login_fail\|.*", I);
+lazy_re!(ONEPASSWORD_OK, r"success\|.*", I);
+lazy_re!(ONEPASSWORD_BAD, r"(credentials|mfa|sso|user)_failed\|.*", I);
+lazy_re!(BITWARDEN_OK, r"1000\|.*", I);
+lazy_re!(BITWARDEN_BAD, r"100[56]\|.*", I);
+lazy_re!(ONELOGIN_OK, r"5\|.*", I);
+lazy_re!(ONELOGIN_BAD, r"6\|.*", I);
+lazy_re!(DATABRICKS_OK, r"(aadBrowserLogin|samlLogin|oidcBrowserLogin|login)\|200", I);
+lazy_re!(DATABRICKS_BAD, r"(aadBrowserLogin|samlLogin|oidcBrowserLogin|login)\|40[013]", I);
+lazy_re!(OPENAI_OK, r"login\.succeeded\|.*", I);
+lazy_re!(OPENAI_BAD, r"login\.failed\|.*", I);
+lazy_re!(ANTHROPIC_OK, r"sso_login_succeeded\|.*", I);
+lazy_re!(ANTHROPIC_BAD, r"sso_login_failed\|.*", I);
+lazy_re!(NOTION_OK, r"user\.login\|.*", I);
+lazy_re!(ASANA_OK, r"user_login_succeeded\|.*", I);
+lazy_re!(ASANA_BAD, r"user_login_failed\|.*", I);
+lazy_re!(WIZ_OK, r"Login\|SUCCESS", I);
+lazy_re!(WIZ_BAD, r"Login\|(FAILED|ACCESS_DENIED)", I);
+lazy_re!(CROWDSTRIKE_AUDIT_OK, r"(userAuthenticate|twoFactorAuthenticate|saml2Assert)\|true", I);
+lazy_re!(CROWDSTRIKE_AUDIT_BAD, r"(userAuthenticate|twoFactorAuthenticate|saml2Assert)\|false", I);
+lazy_re!(ZSCALER_OK, r"SIGN_IN\|SUCCESS", I);
+lazy_re!(ZSCALER_BAD, r"SIGN_IN\|FAILURE", I);
+lazy_re!(TINES_OK, r"Login\|.*", I);
+lazy_re!(NETSKOPE_OK, r"Login Successful\|.*", I);
+lazy_re!(NETSKOPE_BAD, r"Login Failed\|.*", I);
+lazy_re!(ALIBABA_CLOUD_OK, r"ConsoleSignin\|", I);
+lazy_re!(ALIBABA_CLOUD_BAD, r"ConsoleSignin\|.+", I);
 
 fn says(p: &str, f: &Row) -> Said {
     let ([event, who, what, ip, result], ok, bad): Says = match p {
         "okta" => ([&["eventtype"], &["actoralternateid", "actordisplayname", "actorid"], &["targetdisplayname", "targetalternateid"], &["clientipaddress", "clientip"],
-                    &["outcomeresult"]], Some(&*OKTA_OK), &*OKTA_BAD),
-        "github" => ([&["action"], &["actor", "username", "user"], &["repo", "repository", "org", "business"], &["actorip", "clientip", "sourceip"], &[]], None, &*GITHUB_BAD),
+                    &["outcomeresult"]], Some(&*OKTA_OK), Some(&*OKTA_BAD)),
+        "github" => ([&["action"], &["actor", "username", "user"], &["repo", "repository", "org", "business"], &["actorip", "clientip", "sourceip"], &[]], None, Some(&*GITHUB_BAD)),
+        "github_webhook" => ([&["action", "ref"], &["senderlogin", "pushername"], &["repositoryfullname"], &[], &[]], None, None),
         "slack" => ([&["action"], &["actoruseremail", "actorusername", "actoruserid"],
                      &["entityusername", "entityfilename", "entitychannelname", "entityappname", "entityworkspacename", "entityid"], &["contextipaddress", "sourceip"], &[]],
-                    Some(&*SLACK_OK), &*SLACK_BAD),
+                    Some(&*SLACK_OK), Some(&*SLACK_BAD)),
+        "azure_devops" => ([&["actionid", "operationname"], &["actorupn"], &["projectname", "scopedisplayname"], &["ipaddress"], &[]], None, None),
+        "gitlab" => ([&["eventname", "eventtype", "detailscustommessage", "custommessage", "change", "controller"], &["authorname", "detailsauthorname", "authorid", "username"], &["targetdetails", "detailstargetdetails", "entitypath", "detailsentitypath", "path"], &["ipaddress", "detailsipaddress", "remoteip"], &[]], None, None),
+        "vault" => ([&["requestoperation"], &["authdisplayname"], &["requestpath"], &["requestremoteaddress"], &[]], None, None),
+        "teleport" => ([&["event"], &["user"], &["name", "login", "serverhostname", "clustername"], &[], &["success"]], Some(&*TELEPORT_OK), Some(&*TELEPORT_BAD)),
+        "atlassian" => ([&["action", "summary"], &["actoremail", "actorname", "authordisplayname", "authoraccountid", "authorkey"], &["contextattributesemail", "objectitemname", "affectedobjectname", "containerattributessitename"], &["locationip", "remoteaddress"], &[]], None, None),
+        "box" => ([&["eventtype"], &["createdbylogin", "createdbyname"], &["sourceitemname", "sourcelogin", "sourcename"], &["ipaddress"], &[]], Some(&*BOX_OK), Some(&*BOX_BAD)),
+        "dropbox" => ([&["eventtypetag"], &["actoruseremail", "actoradminemail"], &["contextemail", "assetsdisplayname"], &["origingeolocationipaddress"], &[]], Some(&*DROPBOX_OK), Some(&*DROPBOX_BAD)),
+        "onepassword" => ([&["action", "category"], &["useremail", "actordetailsemail", "targetuseremail"], &["itemuuid", "objectuuid"], &["clientipaddress", "sessionip"], &["type"]], Some(&*ONEPASSWORD_OK), Some(&*ONEPASSWORD_BAD)),
+        "bitwarden" => ([&["type"], &["actinguserid"], &["itemid", "collectionid", "policyid", "memberid"], &["ipaddress"], &[]], Some(&*BITWARDEN_OK), Some(&*BITWARDEN_BAD)),
+        "onelogin" => ([&["eventtypeid"], &["actorusername", "username"], &["username", "appname", "rolename"], &["ipaddr"], &[]], Some(&*ONELOGIN_OK), Some(&*ONELOGIN_BAD)),
+        "databricks" => ([&["actionname"], &["useridentityemail"], &["requestparamstargetusername", "requestparamsname", "servicename"], &["sourceipaddress"], &["responsestatuscode"]], Some(&*DATABRICKS_OK), Some(&*DATABRICKS_BAD)),
+        "mongodb_atlas" => ([&["eventtypename"], &["username"], &["targetusername", "clustername", "whitelistentry", "orgid"], &["remoteaddress"], &[]], None, None),
+        "openai" => ([&["type"], &["actorsessionuseremail", "actorapikeyuseremail", "actorapikeyserviceaccountid"], &[], &["actorsessionipaddress"], &[]], Some(&*OPENAI_OK), Some(&*OPENAI_BAD)),
+        "anthropic" => ([&["type"], &["actoremailaddress", "actoruserid", "actorapikeyid"], &[], &["actoripaddress"], &[]], Some(&*ANTHROPIC_OK), Some(&*ANTHROPIC_BAD)),
+        "notion" => ([&["type"], &["actorpersonemail", "actorid"], &["detailsmemberpersonemail", "detailsentitypersonemail", "detailstargetpageid"], &["ipaddress"], &[]], Some(&*NOTION_OK), None),
+        "zoom" => ([&["action"], &["operator"], &["operationdetail"], &[], &[]], None, None),
+        "zendesk" => ([&["action"], &["actorname", "actorid"], &["sourcelabel"], &["ipaddress"], &[]], None, None),
+        "tailscale" => ([&["action"], &["actorloginname"], &["targetname", "targetproperty"], &[], &[]], None, None),
+        "asana" => ([&["eventtype"], &["actoremail", "actorname"], &["resourcename"], &["contextclientipaddress"], &[]], Some(&*ASANA_OK), Some(&*ASANA_BAD)),
+        "wiz" => ([&["action"], &["username", "serviceaccountname", "userid"], &["actionparametersinputid"], &["sourceip"], &["status"]], Some(&*WIZ_OK), Some(&*WIZ_BAD)),
+        "crowdstrike_audit" => ([&["operationname"], &["userid"], &["servicename"], &["userip"], &["success"]], Some(&*CROWDSTRIKE_AUDIT_OK), Some(&*CROWDSTRIKE_AUDIT_BAD)),
+        "zscaler" => ([&["action"], &["adminid"], &["resource", "preactionname", "category"], &["clientip"], &["result"]], Some(&*ZSCALER_OK), Some(&*ZSCALER_BAD)),
+        "tines" => ([&["operationname"], &["useremail", "username"], &[], &["requestip"], &[]], Some(&*TINES_OK), None),
+        "netskope" => ([&["auditlogevent"], &["user"], &[], &[], &[]], Some(&*NETSKOPE_OK), Some(&*NETSKOPE_BAD)),
+        "carbonblack_audit" => ([&["description"], &["loginname"], &["requesturl"], &["clientip"], &[]], None, None),
+        "sublime" => ([&["type"], &["createdbyemailaddress"], &["requestpath"], &["requestip"], &[]], None, None),
+        "snyk" => ([&["event"], &["userid"], &["contentname", "contentemail", "contentorgname", "orgid"], &[], &[]], None, None),
+        "oracle_cloud" => ([&["eventname"], &["identityprincipalname"], &["resourcename", "compartmentname"], &["identityipaddress"], &["responsestatus"]], None, None),
+        "alibaba_cloud" => ([&["eventname"], &["useridentityusername", "useridentityaccesskeyid", "useridentitytype"], &["servicename"], &["sourceipaddress"], &["errorcode"]], Some(&*ALIBABA_CLOUD_OK), Some(&*ALIBABA_CLOUD_BAD)),
+        "circleci" => ([&["action"], &["actorname", "actorid"], &["targetname"], &["requestipaddress"], &["success"]], None, None),
+        "terraform_cloud" => ([&["resourceaction"], &["authdescription", "authaccessorid"], &["resourcetype", "resourceid"], &[], &[]], None, None),
+        "docker_hub" => ([&["action"], &["actor"], &["name"], &[], &[]], None, None),
+        "pingid" => ([&["resultmessage"], &["actorsname"], &["resourcesdevicemodel", "resourcesuseragent"], &["resourcesipaddress"], &["resultstatus"]], None, None),
+        "gmail" => ([&["actiontype"], &["sourceaddress"], &["subject"], &["connectioninfoclientip"], &[]], None, None),
+        "proofpoint" => ([&["quarantinefolder", "quarantinerule"], &["recipient", "toaddresses"], &["sender", "fromaddress"], &["senderip"], &[]], None, None),
+        "canary" => ([&["description"], &[], &["canaryname", "canarytoken"], &[], &[]], None, None),
+        "push_security" => ([&["object"], &["newemployeeemail", "newemail"], &["newapptype"], &["newsourceipaddress"], &[]], None, None),
         _ => ([&["eventtype", "action", "eventname", "logintype"], &["username", "createdbyusername", "createdbyname", "createdby", "user", "useridderived", "userid"],
                &["queriedentities", "entityname", "reportid", "delegateuser", "application"], &["sourceip", "clientip"], &["status", "loginstatus"]],
-              Some(&*SALESFORCE_OK), &*SALESFORCE_BAD),
+              Some(&*SALESFORCE_OK), Some(&*SALESFORCE_BAD)),
     };
     let (e, res) = (first(f, event), first(f, result));
     let both = format!("{e}|{res}");
-    let sign = if ok.is_some_and(|r| r.is_full(&both)) { "ok" } else if bad.is_full(&both) { "fail" } else { "" };
+    let sign = if ok.is_some_and(|r| r.is_full(&both)) { "ok" } else if bad.is_some_and(|r| r.is_full(&both)) { "fail" } else { "" };
     Said { event: e, who: first(f, who), what: first(f, what), ip: first(f, ip), ok: if sign == "fail" { "false" } else { good(&res) }, sign,
         mfa: FACTOR.is_match(&both) && first(f, &["debugcontextdebugdatafactor"]) != "PASSWORD_AS_FACTOR" }
 }
@@ -418,13 +567,13 @@ pub fn facts(row: &Row) -> Row {
 
 pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> C) -> Row {
     // Nearly every row of every log ends here: its names alone say that it is no such product.
-    let (mut have, mut empty, mut renamed) = (0, 0, false);
+    let (mut have, mut empty, mut renamed) = (Set::default(), Set::default(), false);
     for (k, v) in cells() {
         let n = name(k);
         if v.blank() {
-            empty |= n.bit;
+            empty = empty | n.bit;
         } else {
-            have |= n.bit;
+            have = have | n.bit;
             renamed |= n.renamed;
         }
     }

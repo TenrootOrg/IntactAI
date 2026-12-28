@@ -561,7 +561,52 @@ def _seen(own):
     return None
 
 
-_PRODUCTS = (_defender, _crowdstrike, _carbon_black, _sentinelone, _cortex, _trend, _elastic, _seen)
+def _tetragon(own):
+    """Tetragon / Cisco Isovalent: one object per event, named after its kind, with the program and its parent."""
+    for kind in ("process_exec", "process_connect"):
+        image = own(kind + ".process.binary")
+        if not image:
+            continue
+        uid = own(kind + ".process.uid")
+        parent = own(kind + ".parent.binary")
+        both = {"Image": image, "CommandLine": f"{image} {own(kind + '.process.arguments') or ''}".rstrip(), "User": "root" if str(uid) == "0" else uid}
+        if kind == "process_exec":
+            return _v("process_creation", image, **both, ParentImage=parent, CurrentDirectory=own("process_exec.process.cwd"),
+                      ParentCommandLine=parent and f"{parent} {own('process_exec.parent.arguments') or ''}".rstrip())
+        return _v("network_connection", image, **both, DestinationIp=own("process_connect.destination_ip"), DestinationPort=own("process_connect.destination_port"),
+                  SourceIp=own("process_connect.source_ip"), Initiated="true")
+    return None
+
+
+def _flow(own):
+    """Cisco Secure Client's Network Visibility Module: a flow with the program that opened it and its parent."""
+    if not str(own("fv") or "").startswith("nvzFlow") or not own("da") or not own("ppath", "pn"):
+        return None
+    image, name = own("ppath"), own("pn")
+    return _v("network_connection", image, Image=image or _named(name), CommandLine=own("parg"), ParentImage=own("pppath") or _named(own("ppn")), ParentCommandLine=own("pparg"),
+              User=own("liuid", "pa"), DestinationIp=own("da"), DestinationPort=own("dp"), DestinationHostname=own("dh"), SourceIp=own("sa"), Initiated="true")
+
+
+def named(rows) -> list:
+    """The machine, the program and the account of these two forms, under names that the column reader knows:
+    theirs ("binary", "pn", "udid") say nothing without the product."""
+    if not any("fv" in r or any(k.startswith(("process_exec.", "process_connect.")) for k in r) for r in rows[:50]):
+        return rows
+    for r in rows:
+        v = _tetragon(r.get) if "node_name" in r else _flow(r.get)
+        if v:
+            for ours, theirs in (("ProcessName", "Image"), ("CommandLine", "CommandLine"), ("UserName", "User")):
+                if v.get(theirs):
+                    r.setdefault(ours, v[theirs])
+            host = r.get("node_name") or r.get("liuida")
+            if host:
+                r.setdefault("ComputerName", host)
+            for k in [k for k in r if k.startswith("node_labels.")]:
+                del r[k]                                   # about the machine, the same in each row: one of them reads as a file's hash
+    return rows
+
+
+_PRODUCTS = (_defender, _crowdstrike, _carbon_black, _sentinelone, _cortex, _trend, _elastic, _tetragon, _flow, _seen)
 
 
 _DEFENDER_OTHER = ("Logon", "Connection", "Inbound", "File", "Registry", "Dns", "NamedPipe", "ImageLoaded",

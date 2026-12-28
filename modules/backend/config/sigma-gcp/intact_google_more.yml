@@ -1,0 +1,528 @@
+# # Google Cloud and Google Workspace: more acts of attackers, from published rules and labelled logs.
+# 
+---
+title: GCP Group Of Administrators Got A New Member
+id: f8e44958-bf3e-54b9-9012-79c382fecc3b
+status: experimental
+description: An account was added to a group that has a name of administrators.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gcp_audit_rules/gcp_user_added_to_privileged_group.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.event: ADD_GROUP_MEMBER
+    intact.ws.groupemail|re: (?i)^[^@]*(admin|owner|security|root|sudo|breakglass|billing)[^@]*@
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Google Workspace Attack By A State Reported
+id: c4dc0978-6273-5f46-b28b-085653518333
+status: experimental
+description: Google warns that attackers of a state try to get into this account.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_gov_attack.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.credential-access
+- attack.t1566
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: gov_attack_warning
+  condition: selection
+falsepositives:
+- None known
+level: critical
+---
+title: Google Workspace Suspicious Sign-in Reported
+id: 1775506e-705a-5ac1-b4c7-e476a9e554b3
+status: experimental
+description: Google itself reports this sign-in as suspicious.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_suspicious_logins.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1078.004
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - suspicious_login
+    - suspicious_login_less_secure_app
+    - suspicious_programmatic_login
+  condition: selection
+falsepositives:
+- A user who travels
+level: high
+---
+title: Google Workspace Mail Forwarded Outside
+id: dbf4a743-1b2a-5b52-8aa1-e41b4f6486c5
+status: experimental
+description: A user sends all mail to an address outside the organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_external_forwarding.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1114.003
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: email_forwarding_out_of_domain
+  condition: selection
+falsepositives:
+- 'A user with a private mailbox: ask the user'
+level: medium
+---
+title: Google Workspace Calendar Open To Everybody
+id: 0529f0b9-8bf3-5ee1-a89e-c4953b1c1bcf
+status: experimental
+description: Everybody on the internet can read the calendar of a user.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_calendar_made_public.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: change_calendar_acls
+    intact.ws.granteeemail|startswith: __public_principal__
+  usual:
+    intact.ws.accesslevel:
+    - none
+    - freebusy
+  condition: selection and not usual
+falsepositives:
+- A calendar of public events
+level: medium
+---
+title: Google Workspace Device Broken Open
+id: ffdaef2c-2370-5779-a532-ba462c832ae3
+status: experimental
+description: A telephone with company data has lost its protection (root or jailbreak).
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_mobile_device_compromise.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1626
+- attack.t1601
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: DEVICE_COMPROMISED_EVENT
+    intact.ws.devicecompromisedstate: COMPROMISED
+  condition: selection
+falsepositives:
+- A user who changes the own telephone
+level: medium
+---
+title: Google Workspace Many Files Deleted From Drive (counted event)
+name: intact_google_workspace_many_files_deleted_from_drive
+id: b493f099-7ada-5d4d-bd8f-9302728c5bdf
+status: experimental
+description: 'Counted by: Google Workspace Many Files Deleted From Drive'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_drive_many_docs_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - trash
+    - delete
+    intact.app: drive
+  condition: selection
+falsepositives:
+- A folder is cleaned up
+level: low
+---
+title: Google Workspace Many Files Deleted From Drive
+id: ccd3a94b-7cd6-5ea9-a523-811c65b77109
+status: experimental
+description: One user deleted 100 or more files within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_drive_many_docs_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_google_workspace_many_files_deleted_from_drive
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 100
+falsepositives:
+- A folder is cleaned up
+level: medium
+---
+title: Google Workspace Many Files Shared Outside (counted event)
+name: intact_google_workspace_many_files_shared_outside
+id: dfaaf95e-1843-5275-b8c8-af608c5e7ae7
+status: experimental
+description: 'Counted by: Google Workspace Many Files Shared Outside'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_reports_rules/gsuite_drive_external_share.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - change_user_access
+    - change_document_visibility
+    - change_document_access_scope
+    intact.ws.visibilitychange: external
+  condition: selection
+falsepositives:
+- A project with a partner starts
+level: low
+---
+title: Google Workspace Many Files Shared Outside
+id: e9f6d42b-95cd-58a5-a5d1-4b955753517e
+status: experimental
+description: One user opened 25 or more files to people outside within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_reports_rules/gsuite_drive_external_share.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567
+correlation:
+  type: event_count
+  rules:
+  - intact_google_workspace_many_files_shared_outside
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 25
+falsepositives:
+- A project with a partner starts
+level: medium
+---
+title: Google Workspace Strong Protection Left By A User
+id: af6c6b1f-727b-5cc3-a938-1cc1997cd702
+status: experimental
+description: A user with the strongest protection of the sign-in left it.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_advanced_protection.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: titanium_unenroll
+  condition: selection
+falsepositives:
+- A user lost the key
+level: medium
+---
+title: Google Workspace Calendars Opened To Outside
+id: 13e66cf9-1781-57d8-8622-2dff9f0095ef
+status: experimental
+description: People outside can now see all details of the calendars of the users.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_workspace_calendar_external_sharing.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: CHANGE_CALENDAR_SETTING
+    intact.ws.settingname: SHARING_OUTSIDE_DOMAIN
+    intact.ws.newvalue|re: ^(READ_ONLY_ACCESS|READ_WRITE_ACCESS|MANAGE_ACCESS)$
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Google Workspace Weaker Codes Allowed For Protected Users
+id: d1b5418c-9b63-503a-87a6-cfd3163e4fd5
+status: experimental
+description: Users with the strongest protection can sign in with a code that somebody can steal.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/google_workspace_advanced_protection_program.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.ws.settingname|contains: Allow security codes
+    intact.ws.newvalue|startswith: ALLOWED
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Google Workspace Mail With Malware Delivered
+id: d2654852-939c-5c88-bfc0-dbc2e66c65fc
+status: experimental
+description: Google found malware in the attachment of a mail.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_malware_in_email.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566.001
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    parameters.message_info.attachment.malware_family|re: ^\d+$
+  condition: selection
+falsepositives:
+- None known
+level: high
+---
+title: Google Workspace Link In A Spam Mail Opened
+id: 8d602bc1-f5b0-5daa-9783-3c1339e349c8
+status: experimental
+description: A user opened a link of a mail that Google marks as spam.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_links_clicked_in_spam_email.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.initial-access
+- attack.t1204.001
+- attack.t1566.002
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    parameters.message_info.is_spam|re: (?i)^true$
+    parameters.event_info.mail_event_type:
+    - '15'
+    - 15
+  condition: selection
+falsepositives:
+- A newsletter that Google marks as spam
+level: high
+---
+title: Google Workspace Attachment Of A Spam Mail Downloaded
+id: 74056471-bbf9-5472-ae2e-4a10979c31e5
+status: experimental
+description: A user downloaded the attachment of a mail that Google marks as spam.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_attachments_downloaded_from_spam_email.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.initial-access
+- attack.t1204.002
+- attack.t1566.001
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    parameters.message_info.is_spam|re: (?i)^true$
+    parameters.event_info.mail_event_type:
+    - '11'
+    - 11
+    - '12'
+    - 12
+  condition: selection
+falsepositives:
+- A real invoice that Google marks as spam
+level: high
+---
+title: Google Workspace Mail With A False Sender Delivered
+id: b6a835d4-bdb3-52c3-a1f6-29a423d8ca41
+status: experimental
+description: A mail was delivered although its sender could not be confirmed in two ways.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_potential_spoofed_email.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566
+- attack.t1656
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    parameters.message_info.connection_info.dmarc_pass|re: (?i)^false$
+    parameters.message_info.connection_info.spf_pass|re: (?i)^false$
+    parameters.event_info.success|re: (?i)^true$
+  condition: selection
+falsepositives:
+- A small sender with a wrong mail setting
+level: medium
+---
+title: Google Workspace Own Alarm Rule Reports a Severe Act
+id: 9cb5d176-0aa1-5686-a054-33c1ab7851ca
+status: experimental
+description: A rule that the organisation made itself reports an act with the highest level.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gsuite_activityevent_rules/gsuite_passthrough_rule.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.app: rules
+    intact.ws.severity: HIGH
+  condition: selection
+falsepositives:
+- The rule reports a permitted act
+level: medium
+---
+title: GCP Task Made That Runs On A Schedule Or An Event
+id: ad24363e-d0f5-54ad-ae21-d6f2a1aaed56
+status: experimental
+description: A task was made that starts by itself, at a time or after an event.
+references:
+- https://attack.mitre.org/techniques/T1546/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1546
+- attack.t1053
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - CloudScheduler.CreateJob
+    - Eventarc.CreateTrigger
+    intact.by_hand: 'true'
+    intact.ok:
+    - 'true'
+    - ended
+  condition: selection
+falsepositives:
+- A developer builds an application
+level: low
+---
+title: GCP Disk Removed Or Deleted By Hand
+id: 13155fc8-880e-5645-ac9d-4e200e95b72f
+status: experimental
+description: A disk was taken from a machine or deleted.
+references:
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - compute.disks.delete
+    - compute.instances.detachDisk
+    intact.by_hand: 'true'
+    intact.ok:
+    - 'true'
+    - ended
+  condition: selection
+falsepositives:
+- The clean-up of old machines
+level: low
+---
+title: GCP Machine Image Brought In By Hand
+id: 2153d71f-e1f4-5b5a-8ea2-1f25718164db
+status: experimental
+description: An image for new machines was made or brought in.
+references:
+- https://attack.mitre.org/techniques/T1525/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1525
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - compute.images.insert
+    - compute.machineImages.insert
+    intact.by_hand: 'true'
+    intact.ok:
+    - 'true'
+    - ended
+  condition: selection
+falsepositives:
+- The build of an image
+level: low

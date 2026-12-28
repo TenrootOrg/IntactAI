@@ -31,7 +31,7 @@ detection:
   sel6:
     CommandLine: '* dshow *'
   condition: ((sel1 or sel2) and sel3 and sel4 and sel5 and sel6)
-level: low
+level: medium
 x-escu:
   type: Anomaly
   tests:

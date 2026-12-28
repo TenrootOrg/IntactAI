@@ -235,14 +235,15 @@ class EveryRuleFiresAndStaysQuiet(unittest.TestCase):
                 self.assertNotIn(title, self._hits(miss))
 
     def test_every_per_event_rule_has_a_case(self):
-        covered = {t for t, _h, _m in CASES}
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "rule_examples.jsonl")) as fh:
+            covered = {t for t, _h, _m in CASES} | {json.loads(ln)["title"] for ln in fh}     # tests/test_rule_examples.py
         untested = {t for t, r in self.rules.items() if r["level"] != "informational"} - covered \
             - {"AWS IAM User Created", "AWS Key Pair Created Or Imported", "AWS SSM Session Started By A Person",
                "AWS EC2 Instance Launched With A Startup Script By A Person"}          # low context rows
         self.assertFalse(untested, untested)
 
     def test_no_rule_names_a_vendor_account_or_resource(self):
-        text = open(os.path.join(s.AWS_BUNDLED, "intact_aws_cloudtrail.yml")).read()
+        text = "".join(open(os.path.join(s.AWS_BUNDLED, f)).read() for f in sorted(os.listdir(s.AWS_BUNDLED)))
         for word in ("crowdstrike", "intactai"):                     # a vendor or product name
             self.assertNotIn(word, text.lower())
         import re
@@ -260,13 +261,12 @@ class EveryRuleHasATimelinePhase(unittest.TestCase):
         import types
         import yaml
         from services.fusion import render
-        files = [os.path.join(s.AWS_BUNDLED, "intact_aws_cloudtrail.yml")] + glob.glob(
-            os.path.join(os.path.dirname(s.AWS_BUNDLED), "sigma-escu", "*.yml"))
+        files = glob.glob(os.path.join(os.path.dirname(s.AWS_BUNDLED), "sigma-*", "*.yml"))
         bad = []
         for fn in files:
             with open(fn) as fh:
                 for d in yaml.safe_load_all(fh):
-                    if not d or d.get("level") == "informational" or (d.get("logsource") or {}).get("product", "aws") != "aws":
+                    if not d or d.get("level") == "informational" or ("sigma-escu" in fn and (d.get("logsource") or {}).get("product", "aws") != "aws"):
                         continue
                     ids = [t.split(".", 1)[1].upper() for t in d.get("tags") or [] if re.fullmatch(r"attack\.t\d{4}(\.\d{3})?", t)]
                     if ids and render._phase(types.SimpleNamespace(title=d["title"], mitre=ids)) == "Unclassified":

@@ -182,10 +182,15 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
         more.set("CommandLine", c.clone());
         return Ok(Event::More(more));
     }
-    let has = |k: &str| raw.has(k) || more.has(k);
-    if has("eventName") && has("eventSource") {
-        let mut row = with(raw, more);
+    if let Some(mut row) = aws_columns(raw, &more)? {
         cloudtrail::enrich(&mut row);                      // CloudTrail: the request's facts
+        return Ok(Event::Whole(row));
+    }
+    if let Some(mut row) = kube_columns(raw, &more)? {
+        let facts = row_facts(|| row.iter());
+        for (k, v) in facts.0 {
+            row.set(k, v);
+        }
         return Ok(Event::Whole(row));
     }
     let facts = if more.iter().any(|(k, _)| raw.has(k)) {
@@ -198,6 +203,115 @@ pub fn sigma_extra(raw: &Row) -> Result<Event, Raised> {
         more.set(k, v);
     }
     Ok(Event::More(more))
+}
+
+/// CloudTrail under the column names of the tools that keep it: Athena (lower case), Sentinel, Elastic.
+fn aws_name(k: &str) -> Option<&'static str> {
+    Some(match &*lower(k) {
+        "eventname" | "event.action" => "eventName",
+        "eventsource" | "event.provider" => "eventSource",
+        "eventtime" => "eventTime",
+        "awsregion" | "cloud.region" => "awsRegion",
+        "sourceipaddress" | "source.address" => "sourceIPAddress",
+        "useragent" | "user_agent.original" => "userAgent",
+        "errorcode" | "aws.cloudtrail.error_code" => "errorCode",
+        "errormessage" | "aws.cloudtrail.error_message" => "errorMessage",
+        "requestparameters" => "requestParameters",
+        "responseelements" => "responseElements",
+        "useridentity" => "userIdentity",
+        "recipientaccountid" | "aws.cloudtrail.recipient_account_id" => "recipientAccountId",
+        "eventtype" => "eventType",
+        "additionaleventdata" => "additionalEventData",
+        "useridentitytype" | "aws.cloudtrail.user_identity.type" => "userIdentity.type",
+        "useridentityarn" | "aws.cloudtrail.user_identity.arn" => "userIdentity.arn",
+        "useridentityaccountid" => "userIdentity.accountId",
+        "useridentityprincipalid" => "userIdentity.principalId",
+        "useridentityusername" => "userIdentity.userName",
+        "useridentityaccesskeyid" => "userIdentity.accessKeyId",
+        "useridentityinvokedby" => "userIdentity.invokedBy",
+        "sessionissuertype" => "userIdentity.sessionContext.sessionIssuer.type",
+        "sessionissuerarn" => "userIdentity.sessionContext.sessionIssuer.arn",
+        "sessionissuerusername" => "userIdentity.sessionContext.sessionIssuer.userName",
+        _ => return None,
+    })
+}
+
+/// Where a log store keeps the event as one JSON text: Elastic, Azure diagnostics (AKS), CloudWatch.
+fn event_text<'a>(get: impl Fn(&str) -> Option<&'a Val>, mark: &str) -> Option<&'a str> {
+    ["event.original", "properties.log", "log_s", "log", "message", "@message", "Message"].iter()
+        .find_map(|k| get(k).and_then(Val::as_str).filter(|t| t.starts_with('{') && t.contains(mark)))
+}
+
+/// `_kube_columns`: the audit event of a Kubernetes server that a log store kept as text: the event itself.
+fn kube_columns(raw: &Row, more: &Row) -> Result<Option<Row>, Raised> {
+    let get = |k: &str| more.get(k).or_else(|| raw.get(k));
+    let Some(v) = event_text(get, "\"audit.k8s.io").map_or(Ok(None), loads)? else { return Ok(None) };
+    let mut row = flat_under("", v);
+    for k in ["resourceId", "_ResourceId"] {
+        if let Some(v) = get(k) {
+            row.set(k, v.clone());
+        }
+    }
+    Ok(Some(row))
+}
+
+fn flat_under(root: &str, v: Val) -> Row {
+    let mut out = Row::new();
+    flat(v, &mut root.to_string(), 0, &mut |k, v| out.set(k, v));
+    out
+}
+
+/// `_aws_columns`: a CloudTrail row with the field names of AWS, whichever tool exported it; None for any other row.
+fn aws_columns(raw: &Row, more: &Row) -> Result<Option<Row>, Raised> {
+    let get = |k: &str| more.get(k).or_else(|| raw.get(k));
+    let aws = |v: Option<&Val>| v.is_some_and(|v| v.to_text().ends_with(".amazonaws.com"));
+    let mut row;
+    if get("eventName").is_some() {
+        if get("eventSource").is_none() {
+            return Ok(None);
+        }
+        row = with(raw, more.clone());
+    } else {
+        if let Some(t) = event_text(get, "\"eventSource\"") {
+            if let Some(v) = loads(t)? {
+                row = with(raw, more.clone());
+                for (k, v) in flat_under("", v).0 {
+                    row.set(k, v);
+                }
+                return Ok((row.has("eventName") && row.has("eventSource")).then_some(row));
+            }
+        }
+        if !(get("event.provider").is_some_and(|v| matches!(v, Val::Str(_))) && aws(get("event.provider"))) {
+            let named = |n: &str| raw.iter().chain(more.iter()).find(|(k, _)| k.len() == n.len() && lower(k) == n).map(|(_, v)| v);
+            if named("eventname").is_none() || !aws(named("eventsource")) {
+                return Ok(None);
+            }
+        }
+        row = with(raw, more.clone());
+        let mut new = Row::new();
+        for (k, v) in row.iter().filter(|(_, v)| !matches!(v, Val::Null) && v.as_str() != Some("")) {
+            let to = match k.strip_prefix("aws.cloudtrail.flattened.request_parameters.") {
+                Some(rest) => Some(format!("requestParameters.{rest}")),
+                None => aws_name(k).map(String::from),
+            };
+            if let Some(to) = to.filter(|t| !row.has(t)) {
+                new.set_default(to, v.clone());
+            }
+        }
+        for (k, v) in new.0 {
+            row.set(k, v);
+        }
+    }
+    for root in ["requestParameters", "responseElements", "userIdentity"] {  // the request as text in one column
+        if let Some(t) = row.get(root).and_then(Val::as_str).filter(|t| t.starts_with('{')) {
+            if let Some(v) = loads(t)? {
+                for (k, v) in flat_under(root, v).0 {
+                    row.set(k, v);
+                }
+            }
+        }
+    }
+    Ok((row.has("eventName") && row.has("eventSource")).then_some(row))
 }
 
 /// `_network`: the facts of a firewall, VPN or web application firewall row, added to `out`; a line of the
@@ -442,13 +556,24 @@ pub fn stopped_by_shutdown(rows: &mut [Item]) {
 }
 
 /// `guess_type`: the kind of log, from what its rows hold
+/// `_cloud_api`: a row of the audit log of Google Cloud, Azure, AWS or Kubernetes
+fn cloud_api(raw: &Row) -> bool {
+    let has = |k: &str| raw.get(k).is_some_and(Val::truthy);
+    has("protoPayload.serviceName") || has("eventSource") && has("eventVersion") || has("auditID") && has("verb")
+        || ["resourceId", "ResourceId", "_ResourceId"].iter().find_map(|k| raw.get(k).filter(|v| v.truthy()))
+            .is_some_and(|v| crate::value::lower(&v.to_text()).contains("/subscriptions/"))
+            && ["operationName", "operationName.value", "OperationNameValue", "OperationName"].iter().any(|k| raw.has(k))
+}
+
 pub fn guess_type(rows: &[Item]) -> &'static str {
-    let mut score = [("edr", 0usize), ("idp", 0), ("proxy", 0), ("firewall", 0)];
+    let mut score = [("edr", 0usize), ("idp", 0), ("proxy", 0), ("firewall", 0), ("cloud", 0)];
     for r in rows.iter().take(5000) {
         let has = |k: &str| r.n.get(k).is_some_and(Val::truthy);
         // (In a line of text, "process" is only the program that wrote the line.)
         let line = || r.raw.len() == 2 && is_text_line(&r.raw);
-        let i = if has("hash") || has("cmdline") || has("hashes") || has("process") && !line() {
+        let i = if cloud_api(&r.raw) {
+            4                                              // (the address of its API is no visited site)
+        } else if has("hash") || has("cmdline") || has("hashes") || has("process") && !line() {
             0
         } else if has("url") || has("domain") {
             2

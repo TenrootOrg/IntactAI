@@ -37,6 +37,18 @@ lazy_re!(BLOCKED, r"(?!.*(solved|bypass))(alert_?)?(force_?)?(req_)?(block|den(y
 lazy_re!(SCORED, r"matched|anomalyscoring");
 lazy_re!(PASSED, r"detect|log|alert|monitor|notblocked|simulat|count");
 lazy_re!(LET, r"(req_)?(pass|cached|allow)");              // let through, and also the word for each ordinary request
+/// ModSecurity, in the forms it writes: messages, client, answer, request, site, agent
+const MODSEC: [(&str, [&str; 5]); 6] = [("message", ["client_ip", "", "", "", ""]), ("_raw", [""; 5]), ("text", [""; 5]),
+    ("transaction.messages", ["transaction.client_ip", "transaction.response.http_code", "transaction.request.uri", "transaction.request.headers.Host",
+        "transaction.request.headers.User-Agent"]),
+    ("audit_data.messages", ["transaction.remote_address", "response.status", "request.request_line", "request.headers.Host", "request.headers.User-Agent"]),
+    ("message_rule_id", ["remote_address", "response_status", "request_line", "request_host", "request_useragent"])];
+lazy_re!(MODSEC_ID, r#"(?:\[id |"ruleId": ?)"(\d+)""#);
+lazy_re!(MODSEC_SAYS, r#"(?:\[msg |"message": ?)"([^"]+)""#);
+lazy_re!(MODSEC_CLIENT, r"\[client ([\d.]+|[0-9a-fA-F:]+)(?::\d+)?\]");
+lazy_re!(MODSEC_SITE, r#"\[hostname "([^"]+)"\]"#);
+lazy_re!(MODSEC_URI, r#"\[uri "([^"]+)"\]"#);
+lazy_re!(ASKS, r"[A-Z]{3,10} (\S+)");
 lazy_re!(ACTION_MARKS, r#"[\["\s]"#);
 lazy_re!(HOST_HEADER, r#""name": ?"host", ?"value": ?"([^"]+)""#, I);
 
@@ -213,10 +225,48 @@ fn true_client(r: &Row) -> Option<String> {
 
 /// `web_row`: a request that Cloudflare or a Google Cloud load balancer logged, under the names of a web
 /// server log beside its own; an account audit event of Cloudflare gets its time and person.
+/// `_modsecurity`: its rule, answer and client under the column names of the other web application firewalls
+fn modsecurity(r: &mut Row) {
+    for (says, cols) in MODSEC {
+        let Some(Val::Str(said)) = r.get(says) else { continue };
+        let table = says == "message_rule_id";
+        if matches!(says, "message" | "_raw" | "text") && !said.contains("ModSecurity: ") || table && !r.has("message_msg") {
+            continue;
+        }
+        let said = said.clone();
+        let at = |c: &str| r.get(c).filter(|v| v.truthy()).map_or_else(String::new, |v| v.to_text().into_owned());
+        let find = |rx: &crate::pyre::Re| rx.search(&said).and_then(|m| m.get(1).map(String::from)).unwrap_or_default();
+        let or = |a: String, b: &dyn Fn() -> String| if a.is_empty() { b() } else { a };
+        let all = |rx: &crate::pyre::Re| rx.all(&said).iter().map(|m| m.get(1).unwrap_or("").to_string()).collect::<Vec<_>>();
+        let ids = if table { vec![said.to_string()] } else { all(&MODSEC_ID) };
+        let attack = ids.iter().position(|i| CRS.full(i).is_some_and(|m| crs_kind(m.get(1).unwrap_or("")) != "anomaly score"));
+        let words = if table { at("message_msg") } else {
+            let w = all(&MODSEC_SAYS);
+            w.get(attack.filter(|_| w.len() == ids.len()).unwrap_or(0)).cloned().unwrap_or_default()
+        };
+        let status = at(cols[1]);
+        let stopped = said.contains("Access denied") || matches!(status.as_str(), "403" | "406") || at("action").starts_with("Intercepted");
+        // "detected": the request reached the site. The score of all rules says no kind of attack.
+        let did = if stopped { "blocked" } else if attack.is_some() && status.starts_with(['2', '5']) { "detected" } else { "matched" };
+        let uri = at(cols[2]);
+        let uri = ASKS.begin(&uri).and_then(|m| m.get(1).map(String::from)).unwrap_or(uri);
+        let new = [("ruleId", ids.get(attack.unwrap_or(0)).cloned().unwrap_or_default()), ("ruleName", words), ("clientIp", or(at(cols[0]), &|| find(&MODSEC_CLIENT))),
+            ("securityAction", did.to_string()), ("sc-status", status), ("requestUri", or(uri, &|| find(&MODSEC_URI))),
+            ("clientRequestHTTPHost", or(at(cols[3]), &|| find(&MODSEC_SITE))), ("userAgent", at(cols[4]))];
+        for (k, v) in new {
+            if !v.is_empty() && v != "-" {
+                r.set_default(k, v.into());
+            }
+        }
+        return;
+    }
+}
+
 pub fn web_row(r: &mut Row) {
     if let Some(ip) = true_client(r) {
         r.set_default("true_client_ip", ip.into());
     }
+    modsecurity(r);
     // "status": 401 in a web server's JSON is the answer's code; the columns took it for the action.
     if let Some(s) = r.get("status").filter(|s| s.truthy() && ASKED.iter().any(|k| r.has(k)) && {
         let t = s.to_text();

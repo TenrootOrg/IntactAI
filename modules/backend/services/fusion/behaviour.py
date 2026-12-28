@@ -71,6 +71,11 @@ _MFA_AUTH = re.compile(r"\b(mfa|2fa|multi.?factor|factor|push verification|verif
 # "for jdoe/Active Directory from 1.2.3.4": an SSL VPN gateway names the realm after the user.
 _TEXT_AUTH = re.compile(r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9._@\\$-]{1,64})(?:/[\w -]{1,64})?\s+from\s+"
                         r"((?:\d{1,3}\.){3}\d{1,3})", re.I)
+# sshd writes the name as the visitor typed it: "for invalid user x from 1.1.1.1 port 22 ssh2 from 203.0.113.9
+# port 51235 ssh2". Only the last address is true. The words of a disconnect are the visitor's own too.
+_SSHD = r"(?:^|\bsshd(?:-session|-auth)?(?:\[\d+\])?:\s+)"
+_TEXT_SSHD = re.compile(_SSHD + r"(?:Failed \S+ for (?:invalid user )?|Invalid user )(.*) from ([\da-fA-F:.]+) port \d+(?: ssh2)?\s*$")
+_TEXT_BYE = re.compile(_SSHD + r"Received disconnect from ")
 # Cisco ASA 113005 / 113004: "AAA user authentication Rejected : ... : user = jdoe : user IP = 1.2.3.4"
 _TEXT_AAA = re.compile(r"user\s*=\s*([A-Za-z0-9._@\\$-]{1,64})\s*:\s*user IP\s*=\s*((?:\d{1,3}\.){3}\d{1,3})", re.I)
 # VPN gateways: "User jdoe - Client_ip 1.2.3.4", "User <jdoe> IP <1.2.3.4>",
@@ -190,7 +195,10 @@ def auth_event(r, is_auth=False):
     phrase = False                     # user + source read from a sign-in phrase in free text
     line = next((str(raw[k]) for k in _LINE_KEYS if raw.get(k)), "") if isinstance(raw, dict) else ""
     if (not user or not src) and line:
-        m = _TEXT_AUTH.search(line) or _TEXT_AAA.search(line) or _TEXT_VPN.search(line)
+        m = _TEXT_SSHD.search(line)
+        if not m and _TEXT_BYE.search(line):
+            return None
+        m = m or _TEXT_AUTH.search(line) or _TEXT_AAA.search(line) or _TEXT_VPN.search(line)
         a = None if m else _TEXT_ADMIN.search(line)
         if m or a:
             # The address of the phrase, not the first one of the line: that is the gateway's own.

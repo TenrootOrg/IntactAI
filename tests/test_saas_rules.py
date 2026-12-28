@@ -405,6 +405,11 @@ OTHER_FORMS = [
 ]
 
 
+# The rules of 2026-12-28: their rows stand in a file, and tests/test_rule_examples.py reads them too
+import test_rule_examples as more  # noqa: E402
+RULES.update({e["title"]: (more.rows_of(e), [e["everyday"]]) for e in more.EXAMPLES if e["file"].startswith("sigma-saas/")})
+
+
 class Rules(unittest.TestCase):
     """With the Python reader. `Fast` runs the same with the library."""
     fast = False
@@ -463,7 +468,10 @@ class Rules(unittest.TestCase):
             if "correlation" in self.docs[title] or title.startswith("M365"):
                 continue
             law = {re.sub(r"\W", "_", k) + "_s": v for k, v in X._flat(hits[0]).items() if v not in (None, "")}
-            for name, r in {"envelope": {"_index": "x", "_source": hits[0]}, "Log Analytics": {"TimeGenerated": at(0), **law}}.items():
+            forms = {"envelope": {"_index": "x", "_source": hits[0]}, "Log Analytics": {"TimeGenerated": at(0), **law}}
+            if any(k.split(".")[0] in saas_audit._ENVELOPE for k in X._flat(hits[0])):
+                del forms["Log Analytics"]             # data_type_s: nothing says whether "data" is around the event or in the name
+            for name, r in forms.items():
                 with self.subTest(f"{title}: {name}"):
                     self.assertIn(title, self.found(r))
 

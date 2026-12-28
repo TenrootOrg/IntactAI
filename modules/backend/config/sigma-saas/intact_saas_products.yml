@@ -1,0 +1,4043 @@
+# # Audit logs of more SaaS, identity, developer, cloud and security products (services/fusion/saas_audit.py names the fields).
+# 
+---
+title: Azure DevOps Audit Stream Switched Off
+id: daaa6e41-af2c-52d2-a44c-80d910db75bc
+status: experimental
+description: The audit log of the organisation is not sent to its log server any more.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/AzureDevOpsAuditing/Analytic%20Rules/ADOAuditStreamDisabled.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: azure_devops
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - AuditLog.StreamDisabledByUser
+    - AuditLog.StreamDeleted
+  condition: selection
+falsepositives:
+- The stream is moved to a new log server
+level: high
+---
+title: Azure DevOps Token Found in a Public Repository
+id: 2e9dd8e3-5541-5a89-83a2-c3c2e817bbf2
+status: experimental
+description: The service itself found a personal access token in a public repository.
+references:
+- https://learn.microsoft.com/en-us/azure/devops/organizations/audit/auditing-events
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: azure_devops
+  service: intact
+detection:
+  selection:
+    intact.event: Token.PatPublicDiscoveryEvent
+  condition: selection
+falsepositives:
+- A token made for a test
+level: high
+---
+title: Azure DevOps Administration With an Access Token
+id: ce61c1a9-32ee-5772-98f9-893051943471
+status: experimental
+description: Permissions, groups, extensions or the audit log were changed with a personal access token, not by a person in the browser.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/AzureDevOpsAuditing/Analytic%20Rules/AzDOPatSessionMisuse.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1078.004
+logsource:
+  product: azure_devops
+  service: intact
+detection:
+  selection:
+    saas.authenticationmechanism|startswith: PAT
+    intact.event|startswith:
+    - Security.
+    - AuditLog.
+    - Extension.
+    - Group.UpdateGroupMembership.Add
+    - OrganizationPolicy.
+  condition: selection
+falsepositives:
+- A script of the administrators
+level: medium
+---
+title: Azure DevOps User Added to an Administrators Group
+id: 8ec28602-3de8-515a-b137-07db474869e6
+status: experimental
+description: A user is now an administrator of the organisation or of a project.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/AzureDevOpsAuditing/Analytic%20Rules/AzDOAdminGroupAdditions.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: azure_devops
+  service: intact
+detection:
+  selection:
+    intact.event: Group.UpdateGroupMembership.Add
+    saas.details|contains:
+    - Project Collection Administrators
+    - Project Administrators
+    - Build Administrators
+  condition: selection
+falsepositives:
+- A new member of the team
+level: medium
+---
+title: Azure DevOps Rules of a Branch Bypassed
+id: e604b530-36d4-53f1-ac5d-f4421f993bb8
+status: experimental
+description: Code went into a protected branch without the review that the branch demands.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/AzureDevOpsAuditing/Analytic%20Rules/AzDOHistoricPrPolicyBypassing.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1195.002
+logsource:
+  product: azure_devops
+  service: intact
+detection:
+  selection:
+    intact.event: Git.RefUpdatePoliciesBypassed
+  condition: selection
+falsepositives:
+- An urgent correction by a lead
+level: medium
+---
+title: Azure DevOps Build Machines Added and Removed (counted event)
+name: intact_azure_devops_build_machines_added_and_removed
+id: 11586f65-f4b5-5c40-9e2e-dd27da825cf4
+status: experimental
+description: 'Counted by: Azure DevOps Build Machines Added and Removed'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/AzureDevOpsAuditing/Analytic%20Rules/ADOAgentPoolCreatedDeleted.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1578
+logsource:
+  product: azure_devops
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - Library.AgentPoolCreated
+    - Library.AgentPoolDeleted
+  condition: selection
+falsepositives:
+- Somebody tests a pool
+level: low
+---
+title: Azure DevOps Build Machines Added and Removed
+id: c9ae7bf8-7ece-5be4-9467-d7021aa898a5
+status: experimental
+description: One user made a pool of build machines and removed it within a week. A build machine of an attacker gets the secrets of every build it runs.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/AzureDevOpsAuditing/Analytic%20Rules/ADOAgentPoolCreatedDeleted.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1578
+correlation:
+  type: value_count
+  rules:
+  - intact_azure_devops_build_machines_added_and_removed
+  group-by:
+  - intact.actor
+  timespan: 7d
+  condition:
+    gte: 2
+    field: intact.event
+falsepositives:
+- Somebody tests a pool
+level: medium
+---
+title: GitLab Password Reset Sent to Two Addresses
+id: ae819b6e-bf81-5deb-94ac-33c579016577
+status: experimental
+description: 'A password reset went to more than one address: the known way to take over an account of an unpatched GitLab (CVE-2023-7028).'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gitlab_rules/gitlab_audit_password_reset_multiple_emails.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: gitlab
+  service: intact
+detection:
+  selection:
+  - intact.event|contains: Ask for password reset
+    saas.targetdetails|re: (?i)\S+@\S+.*[,\"' ]\S*@\S+
+  - intact.event|contains: Ask for password reset
+    saas.detailstargetdetails|re: (?i)\S+@\S+.*[,\"' ]\S*@\S+
+  condition: selection
+falsepositives:
+- None known
+level: high
+---
+title: GitLab Administrator Works as Another User
+id: 00344482-4cea-5bd1-b349-1f62c45fd245
+status: experimental
+description: An administrator started to work in the account of another user.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GitLab/Analytic%20Rules/GitLab_Impersonation.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1078
+logsource:
+  product: gitlab
+  service: intact
+detection:
+  selection:
+  - intact.event|contains: Started Impersonation
+  - intact.event: user_impersonation
+  condition: selection
+falsepositives:
+- Help for a user
+level: medium
+---
+title: GitLab Project or Group Made Public
+id: 1a253919-549a-5b6b-921d-247914da7692
+status: experimental
+description: A project or a group can now be read by everybody.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GitLab/Analytic%20Rules/GitLab_RepoVisibilityChange.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.001
+logsource:
+  product: gitlab
+  service: intact
+detection:
+  selection:
+  - saas.to|re: (?i)^public$
+    intact.event|contains: visibility
+  - saas.detailsto|re: (?i)^public$
+    intact.event|contains: visibility
+  condition: selection
+falsepositives:
+- A planned publication
+level: medium
+---
+title: GitLab Audit Log Is Not Sent Any More
+id: 5d5793ad-90f7-5582-b612-f3232c5ad7ae
+status: experimental
+description: The place that the audit log was sent to was deleted.
+references:
+- https://docs.gitlab.com/user/compliance/audit_event_types/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: gitlab
+  service: intact
+detection:
+  selection:
+    intact.event|re: (?i)^(deleted_(group|instance)_audit_event_streaming_destination|destroy_(instance_)?event_streaming_destination)$
+  condition: selection
+falsepositives:
+- The log server is replaced
+level: high
+---
+title: GitLab User Made an Administrator
+id: 148e627d-d2d9-5cf9-b465-2bee099d5442
+status: experimental
+description: The administrator right of a user was changed.
+references:
+- https://docs.gitlab.com/user/compliance/audit_event_types/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: gitlab
+  service: intact
+detection:
+  selection:
+    intact.event: user_admin_status_updated
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: GitLab Many Projects Downloaded by One User (counted event)
+name: intact_gitlab_many_projects_downloaded_by_one_user
+id: c723ca4b-0c22-5f1c-bf01-dcac5ae26264
+status: experimental
+description: 'Counted by: GitLab Many Projects Downloaded by One User'
+references:
+- https://docs.gitlab.com/user/compliance/audit_event_types/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213.003
+logsource:
+  product: gitlab
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - repository_download_operation
+    - project_export_file_download_started
+  condition: selection
+falsepositives:
+- A backup account
+level: low
+---
+title: GitLab Many Projects Downloaded by One User
+id: 38394ea3-5e21-5636-9024-dd8571891dd3
+status: experimental
+description: One user downloaded or exported 20 or more projects within an hour.
+references:
+- https://docs.gitlab.com/user/compliance/audit_event_types/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213.003
+correlation:
+  type: value_count
+  rules:
+  - intact_gitlab_many_projects_downloaded_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 20
+    field: intact.object
+falsepositives:
+- A backup account
+level: medium
+---
+title: GitLab Many Projects Deleted (counted event)
+name: intact_gitlab_many_projects_deleted
+id: 471c6dbe-0a64-560a-9dc6-5d0d1e49c2ef
+status: experimental
+description: 'Counted by: GitLab Many Projects Deleted'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GitLab/Analytic%20Rules/GitLab_Repo_Deletion.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: gitlab
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - project_destroyed
+    - project_deletion_marked
+  condition: selection
+falsepositives:
+- A clean-up of old test projects
+level: low
+---
+title: GitLab Many Projects Deleted
+id: 3c151f4f-5ac7-5f29-96ec-942bf47b3daa
+status: experimental
+description: One user deleted ten or more projects within an hour.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/GitLab/Analytic%20Rules/GitLab_Repo_Deletion.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_gitlab_many_projects_deleted
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+falsepositives:
+- A clean-up of old test projects
+level: high
+---
+title: Vault Audit Log Switched Off
+id: 8434c918-19fc-544e-9cb2-4e09cdaa3ef4
+status: experimental
+description: 'An audit device of the secret store was removed: from now on nobody sees who reads the secrets.'
+references:
+- https://developer.hashicorp.com/vault/docs/audit/best-practices
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: vault
+  service: intact
+detection:
+  selection:
+    intact.event: delete
+    intact.object|startswith: sys/audit/
+  condition: selection
+falsepositives:
+- The audit log goes to another place
+level: high
+---
+title: Vault New Root Token Asked For
+id: 2a67297d-5cf0-50c1-8ed7-3b26c9bb71f4
+status: experimental
+description: Somebody started to make a new root token, which can read and change everything in the store.
+references:
+- https://developer.hashicorp.com/vault/docs/commands/operator/generate-root
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.credential-access
+- attack.t1078
+logsource:
+  product: vault
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - update
+    - create
+    intact.object|startswith: sys/generate-root
+  condition: selection
+falsepositives:
+- A planned emergency access
+level: high
+---
+title: Vault Used With the Root Token
+id: 80849b40-8c74-5038-a492-fd6105d62807
+status: experimental
+description: A request came with the root token. After the set-up nobody needs this token.
+references:
+- https://developer.hashicorp.com/vault/docs/audit/best-practices
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1078
+logsource:
+  product: vault
+  service: intact
+detection:
+  selection:
+    saas.authpolicies|re: (^|\W)root(\W|$)
+  usual:
+    intact.object|startswith:
+    - sys/audit
+    - sys/init
+    intact.event: read
+  condition: selection and not usual
+falsepositives:
+- The set-up of the store
+level: medium
+---
+title: Vault Refused Many Requests of One Address (counted event)
+name: intact_vault_refused_many_requests_of_one_address
+id: b57b850b-9328-54ea-a668-0f72f517031f
+status: experimental
+description: 'Counted by: Vault Refused Many Requests of One Address'
+references:
+- https://developer.hashicorp.com/vault/docs/audit/best-practices
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+logsource:
+  product: vault
+  service: intact
+detection:
+  selection:
+    saas.error|contains: permission denied
+  condition: selection
+falsepositives:
+- An application with an old permission
+level: low
+---
+title: Vault Refused Many Requests of One Address
+id: e8ce5a02-e164-53e8-ae85-4a9504bc8955
+status: experimental
+description: One address asked 20 or more times within ten minutes for secrets that it may not read.
+references:
+- https://developer.hashicorp.com/vault/docs/audit/best-practices
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+correlation:
+  type: event_count
+  rules:
+  - intact_vault_refused_many_requests_of_one_address
+  group-by:
+  - intact.ip
+  timespan: 10m
+  condition:
+    gte: 20
+falsepositives:
+- An application with an old permission
+level: medium
+---
+title: Vault Many Secrets Read by One Account (counted event)
+name: intact_vault_many_secrets_read_by_one_account
+id: ee02713b-3329-5d13-a653-6cbec18ce4a8
+status: experimental
+description: 'Counted by: Vault Many Secrets Read by One Account'
+references:
+- https://developer.hashicorp.com/vault/docs/audit/best-practices
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1555
+logsource:
+  product: vault
+  service: intact
+detection:
+  selection:
+    intact.event: read
+  usual:
+    intact.object|startswith:
+    - sys/
+    - auth/
+    - identity/
+  condition: selection and not usual
+falsepositives:
+- A program that copies all secrets to a cluster
+level: low
+---
+title: Vault Many Secrets Read by One Account
+id: 835dc5b2-df66-5c6d-86d3-f25b92a034f7
+status: experimental
+description: One account read 100 or more different secrets within an hour.
+references:
+- https://developer.hashicorp.com/vault/docs/audit/best-practices
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1555
+correlation:
+  type: value_count
+  rules:
+  - intact_vault_many_secrets_read_by_one_account
+  group-by:
+  - intact.actor
+  - intact.ip
+  timespan: 1h
+  condition:
+    gte: 100
+    field: intact.object
+falsepositives:
+- A program that copies all secrets to a cluster
+level: medium
+---
+title: Teleport Many Refused SSH Certificates (counted event)
+name: intact_teleport_many_refused_ssh_certificates
+id: 1e2b4cd2-452c-5033-9906-f22d4373d00c
+status: experimental
+description: 'Counted by: Teleport Many Refused SSH Certificates'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gravitational_teleport_rules/teleport_auth_errors.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: teleport
+  service: intact
+detection:
+  selection:
+    intact.event: auth
+    intact.ok: 'false'
+  condition: selection
+falsepositives:
+- A wrong user name in a script
+level: low
+---
+title: Teleport Many Refused SSH Certificates
+id: 59dbe03c-de3c-5740-949b-d30be4e0c767
+status: experimental
+description: The access server refused ten or more certificates of one user within 15 minutes.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gravitational_teleport_rules/teleport_auth_errors.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110
+correlation:
+  type: event_count
+  rules:
+  - intact_teleport_many_refused_ssh_certificates
+  group-by:
+  - intact.actor
+  timespan: 15m
+  condition:
+    gte: 10
+falsepositives:
+- A wrong user name in a script
+level: medium
+---
+title: Teleport Sign-in Without a Second Factor
+id: 4b2c6415-184c-54a6-a9fb-17b2cc34783b
+status: experimental
+description: A local user signed in to the access server with a password alone.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gravitational_teleport_rules/teleport_local_user_login_without_mfa.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1078
+logsource:
+  product: teleport
+  service: intact
+detection:
+  selection:
+    intact.event: user.login
+    saas.method: local
+    intact.ok: 'true'
+  usual:
+    saas.mfadevicemfadevicetype|re: .
+  condition: selection and not usual
+falsepositives:
+- A test server
+level: medium
+---
+title: Teleport New Sign-in Connection Created
+id: 615a96b3-194b-5e49-aa36-719b3bb44e71
+status: experimental
+description: A new source of users can now sign in to the access server.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gravitational_teleport_rules/teleport_saml_created.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1556.007
+- attack.t1484.002
+logsource:
+  product: teleport
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - saml.created
+    - oidc.created
+    - github.created
+  condition: selection
+falsepositives:
+- The set-up of the server
+level: medium
+---
+title: Teleport Session Used for Attack or Account Commands
+id: d1a169e5-6b9f-5ecd-9b72-ff68bb4ce725
+status: experimental
+description: Somebody scanned, listened, changed the users or the timer in a session of the access server.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gravitational_teleport_rules/teleport_network_scanning.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.persistence
+- attack.t1046
+- attack.t1136.001
+logsource:
+  product: teleport
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - session.command
+    - session.network
+    saas.program:
+    - nmap
+    - arp-scan
+    - masscan
+    - zmap
+    - nc
+    - ncat
+    - netcat
+    - socat
+    - tcpdump
+    - useradd
+    - adduser
+    - userdel
+    - usermod
+    - crontab
+  usual:
+    saas.program: crontab
+    saas.argv|re: (?i)^-l
+  condition: selection and not usual
+falsepositives:
+- The work of an administrator
+level: medium
+---
+title: Teleport Certificate of a Robot Used Twice
+id: b296f543-4b70-5ea7-88b3-c952e2781c82
+status: experimental
+description: 'The certificate of a machine account came with an old number: a copy of it is used somewhere.'
+references:
+- https://github.com/gravitational/teleport/blob/master/lib/events/codes.go
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1550
+- attack.t1649
+logsource:
+  product: teleport
+  service: intact
+detection:
+  selection:
+    saas.code: TCB00W
+  condition: selection
+falsepositives:
+- A machine restored from a backup
+level: high
+---
+title: Teleport Role Created or Changed
+id: a129b419-b19e-5d04-8d5b-f9f2d457a2f0
+status: experimental
+description: 'A role of the access server was made or changed: who may go where.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gravitational_teleport_rules/teleport_role_created.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: teleport
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - role.created
+    - role.updated
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Atlassian Administrator Works as Another User
+id: 0caa0121-1341-5274-9df8-1d62ccec5f0b
+status: experimental
+description: An administrator signed in to the account of another user.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/atlassian_rules/user_logged_in_as_user.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1078.004
+logsource:
+  product: atlassian
+  service: intact
+detection:
+  selection:
+    intact.event: user_logged_in_as_user
+  condition: selection
+falsepositives:
+- Help for a user
+level: medium
+---
+title: Atlassian Global Permission Added
+id: 3562058f-33ca-5896-81f9-b0ff63ce4729
+status: experimental
+description: A group or an application got a permission on the whole Jira site.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/AtlassianJiraAudit/Analytic%20Rules/JiraGlobalPermissionAdded.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: atlassian
+  service: intact
+detection:
+  selection:
+    intact.event: Global permission added
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Atlassian User Added to an Administrators Group
+id: e4a25ace-0e7d-5e5d-946a-6490d1ca19b4
+status: experimental
+description: A user is now an administrator of Jira or Confluence.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/AtlassianJiraAudit/Analytic%20Rules/JiraNewPrivilegedUser.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: atlassian
+  service: intact
+detection:
+  selection:
+    intact.event: User added to group
+    intact.object|re: (?i)(^|-)admin(istrator)?s$
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Box Found an Attack or an Unusual Use
+id: ef7f89ac-0094-59b5-a144-2dc38f6dff38
+status: experimental
+description: The protection of Box itself reports an unusual download, a suspicious place or session, or harmful content.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/box_rules/box_suspicious_login_or_session.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.exfiltration
+- attack.t1078.004
+- attack.t1567
+logsource:
+  product: box
+  service: intact
+detection:
+  selection:
+    intact.event: SHIELD_ALERT
+  usual:
+    saas.additionaldetailsshieldalertriskscore|lt: 50
+  condition: selection and not usual
+falsepositives:
+- A user who travels
+level: high
+---
+title: Box Harmful File Found
+id: 2154e04c-2856-5f0a-ae96-76ba9336a575
+status: experimental
+description: Box marked a file as malware.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/box_rules/box_malicious_content.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1080
+logsource:
+  product: box
+  service: intact
+detection:
+  selection:
+    intact.event: FILE_MARKED_MALICIOUS
+  condition: selection
+falsepositives:
+- None known
+level: high
+---
+title: Box Administrator Signed In to the Account of a User
+id: 31c49df7-0e8a-57fb-8de1-0d975ee0f616
+status: experimental
+description: An administrator opened the account of another user.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Box/Analytic%20Rules/BoxUserLoginAsAdmin.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1078.004
+logsource:
+  product: box
+  service: intact
+detection:
+  selection:
+    intact.event: ADMIN_LOGIN
+  condition: selection
+falsepositives:
+- Help for a user
+level: medium
+---
+title: Box Protection Removed
+id: 0356d612-d9e0-53c8-bb2c-5f20874e4625
+status: experimental
+description: The second factor, an access rule or the retention of files was removed.
+references:
+- https://developer.box.com/guides/events/enterprise-events/for-enterprise/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562
+logsource:
+  product: box
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - DISABLE_MULTI_FACTOR_AUTH
+    - SHIELD_ACCESS_POLICY_DELETED
+    - SHIELD_INFORMATION_BARRIER_DELETED
+    - LEGAL_HOLD_POLICY_DELETE
+    - RETENTION_POLICY_DELETE
+    - DATA_RETENTION_REMOVE_RETENTION
+  condition: selection
+falsepositives:
+- Old rules are removed
+level: medium
+---
+title: Box Many Files Deleted by One User (counted event)
+name: intact_box_many_files_deleted_by_one_user
+id: f1b898b8-9334-570f-a7f2-524e4b3a3fec
+status: experimental
+description: 'Counted by: Box Many Files Deleted by One User'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Box/Analytic%20Rules/BoxMultipleItemsDeletedByUser.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: box
+  service: intact
+detection:
+  selection:
+    intact.event: DELETE
+  condition: selection
+falsepositives:
+- A folder is cleaned up
+level: low
+---
+title: Box Many Files Deleted by One User
+id: 10ca74e1-6516-5316-9d5c-1d2c1f1a9043
+status: experimental
+description: One user deleted 100 or more files within five minutes.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Box/Analytic%20Rules/BoxMultipleItemsDeletedByUser.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_box_many_files_deleted_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 5m
+  condition:
+    gte: 100
+falsepositives:
+- A folder is cleaned up
+level: medium
+---
+title: Box Many Files Downloaded by One User (counted event)
+name: intact_box_many_files_downloaded_by_one_user
+id: 988e8a6e-4eb4-54be-a8c2-7bcbe44d123f
+status: experimental
+description: 'Counted by: Box Many Files Downloaded by One User'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/box_rules/box_user_downloads.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+logsource:
+  product: box
+  service: intact
+detection:
+  selection:
+    intact.event: DOWNLOAD
+  condition: selection
+falsepositives:
+- A program that copies the files to a computer
+level: low
+---
+title: Box Many Files Downloaded by One User
+id: 9694eb7a-10d9-5fc3-9196-aa071d2c111c
+status: experimental
+description: One user downloaded 100 or more files within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/box_rules/box_user_downloads.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+correlation:
+  type: event_count
+  rules:
+  - intact_box_many_files_downloaded_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 100
+falsepositives:
+- A program that copies the files to a computer
+level: medium
+---
+title: Dropbox Administrator Signed In as a Member
+id: 0fdf9308-4f98-5ed8-ae64-6f18d3459bf9
+status: experimental
+description: An administrator opened the account of a member.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/dropbox_rules/dropbox_admin_sign_in_as_session.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1078.004
+logsource:
+  product: dropbox
+  service: intact
+detection:
+  selection:
+    intact.event: sign_in_as_session_start
+  condition: selection
+falsepositives:
+- Help for a user
+level: medium
+---
+title: Dropbox Many Files Downloaded by One User (counted event)
+name: intact_dropbox_many_files_downloaded_by_one_user
+id: be32de22-2432-5ba8-9dee-14764401d282
+status: experimental
+description: 'Counted by: Dropbox Many Files Downloaded by One User'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/dropbox_rules/dropbox_many_downloads.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+logsource:
+  product: dropbox
+  service: intact
+detection:
+  selection:
+    intact.event: file_download
+  condition: selection
+falsepositives:
+- A new computer
+level: low
+---
+title: Dropbox Many Files Downloaded by One User
+id: e7e948ca-b01d-5b41-b962-89116457a3d2
+status: experimental
+description: One user downloaded 100 or more files within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/dropbox_rules/dropbox_many_downloads.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+correlation:
+  type: event_count
+  rules:
+  - intact_dropbox_many_files_downloaded_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 100
+falsepositives:
+- A new computer
+level: medium
+---
+title: Dropbox Many Files Deleted by One User (counted event)
+name: intact_dropbox_many_files_deleted_by_one_user
+id: 26387a5c-1997-57f7-a318-4ee0827ba800
+status: experimental
+description: 'Counted by: Dropbox Many Files Deleted by One User'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/dropbox_rules/dropbox_many_deletes.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: dropbox
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - file_delete
+    - file_permanently_delete
+  condition: selection
+falsepositives:
+- A folder is cleaned up
+level: low
+---
+title: Dropbox Many Files Deleted by One User
+id: 577c3e51-7937-57e9-966a-198d852acf4d
+status: experimental
+description: One user deleted 100 or more files within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/dropbox_rules/dropbox_many_deletes.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_dropbox_many_files_deleted_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 100
+falsepositives:
+- A folder is cleaned up
+level: medium
+---
+title: Dropbox Folder Given to an Owner Outside
+id: 318549c3-16af-512b-9922-594892206e12
+status: experimental
+description: A shared folder now belongs to somebody outside the team.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/dropbox_rules/dropbox_ownership_transfer.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1537
+logsource:
+  product: dropbox
+  service: intact
+detection:
+  selection:
+    intact.event: shared_folder_transfer_ownership
+    saas.involvenonteammember|re: (?i)^true$
+  condition: selection
+falsepositives:
+- Work with a partner
+level: medium
+---
+title: 1Password Passwords Exported
+id: 618c2296-4048-52bf-932c-75c27eada434
+status: experimental
+description: A user exported entries of a vault.
+references:
+- https://developer.1password.com/docs/events-api/audit-events/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.005
+logsource:
+  product: onepassword
+  service: intact
+detection:
+  selection:
+    intact.event: export
+  condition: selection
+falsepositives:
+- A user leaves and takes the own passwords
+level: medium
+---
+title: 1Password Second Factor Switched Off
+id: 1075bb6c-33da-54c1-8860-0e632b571f34
+status: experimental
+description: The second factor of the account was switched off.
+references:
+- https://developer.1password.com/docs/events-api/audit-events/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: onepassword
+  service: intact
+detection:
+  selection:
+    intact.event: disblmfa
+  condition: selection
+falsepositives:
+- The sign-in moves to a central service
+level: high
+---
+title: 1Password Many Entries Opened by One User (counted event)
+name: intact_1password_many_entries_opened_by_one_user
+id: d462dca1-e804-5f10-b713-87826c2e4f36
+status: experimental
+description: 'Counted by: 1Password Many Entries Opened by One User'
+references:
+- https://developer.1password.com/docs/events-api/audit-events/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.005
+logsource:
+  product: onepassword
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - reveal
+    - secure-copy
+  condition: selection
+falsepositives:
+- Old passwords are changed
+level: low
+---
+title: 1Password Many Entries Opened by One User
+id: af78e46a-eebb-5096-8a1a-62d440ae6253
+status: experimental
+description: One user read or copied 30 or more different passwords within an hour.
+references:
+- https://developer.1password.com/docs/events-api/audit-events/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.005
+correlation:
+  type: value_count
+  rules:
+  - intact_1password_many_entries_opened_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 30
+    field: intact.object
+falsepositives:
+- Old passwords are changed
+level: medium
+---
+title: 1Password Opened by an Unknown Program
+id: e26cd29e-eaf6-5780-9feb-38a06fb1b4df
+status: experimental
+description: A program that is not one of the known 1Password programs signed in.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/onepassword_rules/onepassword_unusual_client.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.005
+logsource:
+  product: onepassword
+  service: intact
+detection:
+  selection:
+    saas.clientappname|re: .
+  usual:
+    saas.clientappname|re: (?i)^(1Password( |$)|SCIM Bridge|Watchtower)
+  condition: selection and not usual
+falsepositives:
+- A new official program
+level: medium
+---
+title: Bitwarden Vault of the Organisation Exported or Emptied
+id: 21fa6de4-3d7f-5f16-9be0-e7600420bbc2
+status: experimental
+description: All passwords of the organisation were exported or deleted.
+references:
+- https://bitwarden.com/help/event-logs/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.impact
+- attack.t1555.005
+logsource:
+  product: bitwarden
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - '1601'
+    - '1602'
+    - Organization_PurgedVault
+    - Organization_ClientExportedVault
+  condition: selection
+falsepositives:
+- A planned backup
+level: high
+---
+title: Bitwarden Many Passwords Read by One User (counted event)
+name: intact_bitwarden_many_passwords_read_by_one_user
+id: 7570bf05-5a51-5e6c-a092-d6da0e65749f
+status: experimental
+description: 'Counted by: Bitwarden Many Passwords Read by One User'
+references:
+- https://bitwarden.com/help/event-logs/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.005
+logsource:
+  product: bitwarden
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - '1107'
+    - '1108'
+    - '1111'
+    - '1114'
+    - Cipher_ClientViewed
+    - Cipher_ClientToggledPasswordVisible
+    - Cipher_ClientCopiedPassword
+  condition: selection
+falsepositives:
+- Old passwords are changed
+level: low
+---
+title: Bitwarden Many Passwords Read by One User
+id: dd30d30f-4b83-5b82-b3a6-fb9eb58d3303
+status: experimental
+description: One user opened 30 or more different entries within an hour.
+references:
+- https://bitwarden.com/help/event-logs/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.005
+correlation:
+  type: value_count
+  rules:
+  - intact_bitwarden_many_passwords_read_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 30
+    field: intact.object
+falsepositives:
+- Old passwords are changed
+level: medium
+---
+title: OneLogin Highest Administrator Right Given
+id: 850994af-b2a2-5334-b105-000aabee8bfe
+status: experimental
+description: A user got the right to change everything in OneLogin.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/onelogin/onelogin_super_user_privileges_assigned.yaral
+author: Google Cloud Security (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: onelogin
+  service: intact
+detection:
+  selection:
+    intact.event: '72'
+    saas.privilegename|contains: Super user
+  condition: selection
+falsepositives:
+- A new administrator
+level: high
+---
+title: OneLogin Password of a User Shown to Another
+id: 340c3e3b-ed5f-52b4-8436-7f651cd8ac5a
+status: experimental
+description: Somebody read the stored password of an application of a user.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/onelogin_rules/onelogin_password_accessed.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+logsource:
+  product: onelogin
+  service: intact
+detection:
+  selection:
+    intact.event: '240'
+    saas.actoruserid|re: .
+  usual:
+    saas.actoruserid|fieldref: saas.userid
+  condition: selection and not usual
+falsepositives:
+- Help for a user
+level: medium
+---
+title: OneLogin Many Users Deleted (counted event)
+name: intact_onelogin_many_users_deleted
+id: ce3fa3e0-0957-5ca7-9eec-51b6ec0c4787
+status: experimental
+description: 'Counted by: OneLogin Many Users Deleted'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/onelogin_rules/onelogin_threshold_accounts_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+logsource:
+  product: onelogin
+  service: intact
+detection:
+  selection:
+    intact.event: '17'
+  condition: selection
+falsepositives:
+- The directory is cleaned up
+level: low
+---
+title: OneLogin Many Users Deleted
+id: 21674b67-0bcc-545c-bf75-15ae5d80829a
+status: experimental
+description: One administrator deleted ten or more users within ten minutes.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/onelogin_rules/onelogin_threshold_accounts_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+correlation:
+  type: event_count
+  rules:
+  - intact_onelogin_many_users_deleted
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 10
+falsepositives:
+- The directory is cleaned up
+level: medium
+---
+title: OneLogin User Refused by Many Applications (counted event)
+name: intact_onelogin_user_refused_by_many_applications
+id: 46f960f2-b22a-5b14-8c49-02b7b82b4b58
+status: experimental
+description: 'Counted by: OneLogin User Refused by Many Applications'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/onelogin_rules/onelogin_unauthorized_access.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1078.004
+logsource:
+  product: onelogin
+  service: intact
+detection:
+  selection:
+    intact.event: '90'
+  condition: selection
+falsepositives:
+- A user with a new job
+level: low
+---
+title: OneLogin User Refused by Many Applications
+id: 816c876d-ddf4-5c18-9043-93b5ab4e50ad
+status: experimental
+description: One user tried ten or more applications within ten minutes without a right to open them.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/onelogin_rules/onelogin_unauthorized_access.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1078.004
+correlation:
+  type: event_count
+  rules:
+  - intact_onelogin_user_refused_by_many_applications
+  group-by:
+  - saas.userid
+  timespan: 10m
+  condition:
+    gte: 10
+falsepositives:
+- A user with a new job
+level: medium
+---
+title: OneLogin Code Guessed Until It Was Right (counted event)
+name: intact_onelogin_code_guessed_until_it_was_right
+id: 0d38fdd0-bd39-5462-b74e-566b6c529cd5
+status: experimental
+description: 'Counted by: OneLogin Code Guessed Until It Was Right'
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/onelogin/onelogin_otp_brute_force_attack.yaral
+author: Google Cloud Security (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110
+- attack.t1621
+logsource:
+  product: onelogin
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - '1002'
+    - '1400'
+  condition: selection
+falsepositives:
+- The clock of the telephone is wrong
+level: low
+---
+title: OneLogin Code Guessed Until It Was Right
+id: e79260df-f7f7-54ca-9bc4-b669a8bc9b8f
+status: experimental
+description: A user gave wrong codes and then a right one within ten minutes.
+references:
+- https://github.com/chronicle/detection-rules/blob/main/rules/community/onelogin/onelogin_otp_brute_force_attack.yaral
+author: Google Cloud Security (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110
+- attack.t1621
+correlation:
+  type: value_count
+  rules:
+  - intact_onelogin_code_guessed_until_it_was_right
+  group-by:
+  - saas.userid
+  timespan: 10m
+  condition:
+    gte: 2
+    field: intact.event
+falsepositives:
+- The clock of the telephone is wrong
+level: high
+---
+title: Databricks Detailed Audit Log Switched Off
+id: 3265d9a5-cfa6-5456-b0eb-0103daef4e9d
+status: experimental
+description: The log does not show the commands of the users any more.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_verbose_audit_logging_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    intact.event: workspaceConfEdit
+    saas.requestparamsworkspaceconfkeys|contains: enableVerboseAuditLogs
+    saas.requestparamsworkspaceconfvalues|re: (?i)false
+  condition: selection
+falsepositives:
+- A smaller log saves money
+level: high
+---
+title: Databricks Administrator Right Given
+id: 8b7cc260-a247-5b3c-932a-bfd29307160d
+status: experimental
+description: A user is now an administrator of the account or of a workspace.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_account_admin_privileged_role_assignment.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+  - intact.event:
+    - setAccountAdmin
+    - setAdmin
+    - changeAccountOwner
+  - intact.event:
+    - addPrincipalToGroup
+    - addPrincipalsToGroup
+    saas.requestparamstargetgroupname|re: (?i)(^|[-_ ])admins?$
+  usual:
+    saas.responsestatuscode|re: ^[45]
+  condition: selection and not usual
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Databricks Owner of All Data Changed
+id: f8e578af-327b-5ccf-b71a-e2c23426b3bd
+status: experimental
+description: Somebody else owns the catalogue of all tables now.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_metastore_admin_privilege_granted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    intact.event: updateMetastore
+    saas.requestparamsowner|re: .
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Databricks List of Permitted Addresses Changed
+id: 896a2941-e290-5fdf-bee5-4afd088f6b2e
+status: experimental
+description: The list of addresses that may sign in was changed or removed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_config_changes_high_priority.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    intact.event|re: (?i)^(update|delete|replace)IpAccessLists?$
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Databricks Many Secrets Read by One User (counted event)
+name: intact_databricks_many_secrets_read_by_one_user
+id: 59edfd12-66eb-59f8-981d-389f3fdbec4f
+status: experimental
+description: 'Counted by: Databricks Many Secrets Read by One User'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_repeated_access_to_secrets.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    intact.event: getSecret
+  condition: selection
+falsepositives:
+- A job that runs every night
+level: low
+---
+title: Databricks Many Secrets Read by One User
+id: 32c3f656-665d-5247-860d-d8b01a1fe788
+status: experimental
+description: One user read ten or more different secrets within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_repeated_access_to_secrets.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+correlation:
+  type: value_count
+  rules:
+  - intact_databricks_many_secrets_read_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+    field: saas.requestparamskey
+falsepositives:
+- A job that runs every night
+level: medium
+---
+title: Databricks Many Tables or Files Deleted (counted event)
+name: intact_databricks_many_tables_or_files_deleted
+id: ffdea71c-bd9e-51c7-a6f7-2576bc3834fd
+status: experimental
+description: 'Counted by: Databricks Many Tables or Files Deleted'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_destructive_activities.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    intact.event|re: (?i)^(delete|drop|trash|destroy|purge)(Table|Schema|Catalog|Volume|Notebook|Folder|Repo|Cluster|Job|Dashboard|Query|Warehouse|Pipeline|Experiment|Model|File|Storage)
+  condition: selection
+falsepositives:
+- A clean-up
+level: low
+---
+title: Databricks Many Tables or Files Deleted
+id: e4fc2c46-33fa-5b2e-9688-3a38f79888d0
+status: experimental
+description: One user deleted 50 or more objects within a day.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_destructive_activities.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_databricks_many_tables_or_files_deleted
+  group-by:
+  - intact.actor
+  timespan: 1d
+  condition:
+    gte: 50
+falsepositives:
+- A clean-up
+level: medium
+---
+title: Databricks Data Refused Again and Again (counted event)
+name: intact_databricks_data_refused_again_and_again
+id: 7b57236b-c084-50e2-b9f7-460f97f8d0cc
+status: experimental
+description: 'Counted by: Databricks Data Refused Again and Again'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_repeated_unauthorized_uc_requests.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1526
+- attack.t1580
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    saas.servicename: unityCatalog
+    saas.responsestatuscode: '403'
+  condition: selection
+falsepositives:
+- A report with an old permission
+level: low
+---
+title: Databricks Data Refused Again and Again
+id: 4fbae882-6fd8-5b50-a3bf-2636ff365638
+status: experimental
+description: One user asked 20 or more times within an hour for data without a right to read it.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_repeated_unauthorized_uc_requests.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1526
+- attack.t1580
+correlation:
+  type: event_count
+  rules:
+  - intact_databricks_data_refused_again_and_again
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 20
+falsepositives:
+- A report with an old permission
+level: medium
+---
+title: Databricks Secret Scanner Used
+id: a7074e22-d0f1-53a5-9347-bfb682b354b2
+status: experimental
+description: 'A program that looks for lost tokens tried one here: the token is known outside.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_trufflehog_scan_detected.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    saas.useragent|contains: TruffleHog
+  condition: selection
+falsepositives:
+- The own security team tests
+level: high
+---
+title: Databricks Program Installed on Every Cluster
+id: 1ccef2a6-c45c-5c5b-bdde-395dafa6e36e
+status: experimental
+description: A program now starts on every cluster of the workspace.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_install_library_all_clusters.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1072
+- attack.t1195
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    intact.event: installLibraryOnAllClusters
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Databricks Many Permissions Changed (counted event)
+name: intact_databricks_many_permissions_changed
+id: 55cb8e73-18c7-5c1d-8691-054a14d80d8d
+status: experimental
+description: 'Counted by: Databricks Many Permissions Changed'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_potential_privilege_escalation.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1098
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - addPrincipalToGroup
+    - updatePermissions
+    - changeDatabricksWorkspaceAcl
+    - changeDatabricksSqlAcl
+    - changeClusterAcl
+    - changeClusterPolicyAcl
+    - changeDbTokenAcl
+    - changePasswordAcl
+    - changeWarehouseAcls
+    - changeJobAcl
+  condition: selection
+falsepositives:
+- A project is set up
+level: low
+---
+title: Databricks Many Permissions Changed
+id: ab0ba768-d4cd-57bd-b194-022a82073c87
+status: experimental
+description: One user changed 25 or more permissions within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_potential_privilege_escalation.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1098
+correlation:
+  type: event_count
+  rules:
+  - intact_databricks_many_permissions_changed
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 25
+falsepositives:
+- A project is set up
+level: medium
+---
+title: Databricks Results Downloaded Many Times (counted event)
+name: intact_databricks_results_downloaded_many_times
+id: c7c13d76-b29d-5659-9226-4608ecb7f63e
+status: experimental
+description: 'Counted by: Databricks Results Downloaded Many Times'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_data_downloads_from_control_plane.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1530
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - downloadPreviewResults
+    - downloadLargeResults
+    - filesGet
+    - getModelVersionDownloadUri
+    - getModelVersionSignedDownloadUri
+    - workspaceExport
+    - downloadQueryResult
+  usual:
+    intact.actor|re: ^$
+  condition: selection and not usual
+falsepositives:
+- An analyst exports a report
+level: low
+---
+title: Databricks Results Downloaded Many Times
+id: a77606b2-df42-57ce-89e2-2104f545336f
+status: experimental
+description: One user downloaded results, files or notebooks 20 or more times within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_data_downloads_from_control_plane.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1530
+correlation:
+  type: event_count
+  rules:
+  - intact_databricks_results_downloaded_many_times
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 20
+falsepositives:
+- An analyst exports a report
+level: medium
+---
+title: MongoDB Atlas Database Open to the Whole Internet
+id: 0233e481-dc3a-556a-9c9c-32ca88df8b17
+status: experimental
+description: Every address of the internet can now reach the database.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/mongodb_rules/mongodb_access_allowed_from_anywhere.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.initial-access
+- attack.t1562.007
+logsource:
+  product: mongodb_atlas
+  service: intact
+detection:
+  selection:
+    intact.event: NETWORK_PERMISSION_ENTRY_ADDED
+    saas.whitelistentry: 0.0.0.0/0
+  condition: selection
+falsepositives:
+- A test database
+level: high
+---
+title: MongoDB Atlas Protection of the Sign-in Lowered
+id: 2e5ba019-a94b-535b-bc9d-4fd5ba8bc1d8
+status: experimental
+description: The second factor or the list of permitted addresses is not demanded any more.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/mongodb_rules/mongodb_2fa_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: mongodb_atlas
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - ORG_TWO_FACTOR_AUTH_OPTIONAL
+    - ORG_PUBLIC_API_ACCESS_LIST_NOT_REQUIRED
+    - ORG_EMPLOYEE_ACCESS_UNRESTRICTED
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: MongoDB Atlas Alarm Switched Off
+id: acef2dce-3301-5b6a-9866-fa2f8753daaa
+status: experimental
+description: An alarm of the database service was switched off or deleted.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/mongodb_rules/mongodb_alerting_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: mongodb_atlas
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - ALERT_CONFIG_DISABLED_AUDIT
+    - ALERT_CONFIG_DELETED_AUDIT
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: MongoDB Atlas Backup or Cluster Deleted
+id: d931d7b2-1c23-5bbb-ab93-1a1d540bc9f6
+status: experimental
+description: A copy of the data or a whole database was deleted.
+references:
+- https://github.com/mongodb/openapi
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+- attack.t1485
+logsource:
+  product: mongodb_atlas
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - CPS_SNAPSHOT_DELETED_AUDIT
+    - CPS_SNAPSHOT_SCHEDULE_UPDATED_AUDIT
+    - CLUSTER_DELETED
+    - SHARED_CLUSTER_DELETED
+  condition: selection
+falsepositives:
+- An old database is removed
+level: medium
+---
+title: MongoDB Atlas Source of Users Changed
+id: 9f1b6a60-cab7-5d96-bf7f-d81866aa9722
+status: experimental
+description: The service that signs in the users was added or changed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/mongodb_rules/mongodb_identity_provider_activity.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1484.002
+logsource:
+  product: mongodb_atlas
+  service: intact
+detection:
+  selection:
+    intact.event|re: ^(FEDERATION_SETTINGS|IDENTITY_PROVIDER|DOMAIN_RESTRICT|OIDC_IDENTITY_PROVIDER)_?.*(CREATED|UPDATED|DELETED|ENABLED|DISABLED|ACTIVATED|DEACTIVATED).*$
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: OpenAI Owner Right Given
+id: b46c3c3c-ae06-5926-b095-e0fbdf31d534
+status: experimental
+description: A user can now change everything in the organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/openai_rules/openai_admin_role_assignment.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: openai
+  service: intact
+detection:
+  selection:
+  - intact.event: role.assignment.created
+    saas.roleassignmentcreatedid|contains:
+    - owner
+    - admin
+  - intact.event: invite.sent
+    saas.invitesentdatarole: owner
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: OpenAI Key With All Rights Created
+id: 92baf249-bedb-5cf1-8bfa-87af6762bda7
+status: experimental
+description: A key can now use every function of the organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/openai_rules/openai_api_key_anomalous_activity.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: openai
+  service: intact
+detection:
+  selection:
+  - intact.event: api_key.created
+    saas.apikeycreateddatascopes|re: (?i)\b(all|admin|organization:write|api_keys:write)\b
+  - intact.event: api_key.updated
+    saas.apikeyupdateddatascopes|re: (?i)\b(all|admin|organization:write|api_keys:write)\b
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: OpenAI List of Permitted Addresses Switched Off
+id: 6fd6aa82-74c8-528e-8d25-69a3ece99701
+status: experimental
+description: The keys now work from every address.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/openai_rules/openai_ip_allowlist_changes.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: openai
+  service: intact
+detection:
+  selection:
+  - intact.event:
+    - ip_allowlist.deleted
+    - ip_allowlist.config.deactivated
+  - intact.event:
+    - ip_allowlist.updated
+    - ip_allowlist.created
+    saas.ipallowlistupdatedallowedips|contains: 0.0.0.0
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: OpenAI Automatic Account Management Changed
+id: 1c34c177-d03b-50fe-ae56-e6217068acab
+status: experimental
+description: The directory that makes and removes the users was connected or disconnected.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/openai_rules/openai_scim_configuration_change.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1556.007
+logsource:
+  product: openai
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - scim.enabled
+    - scim.disabled
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Anthropic Organisation Given to Another Owner
+id: a6c26416-26d2-5274-bd8c-1770892967cf
+status: experimental
+description: Another person now owns the organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/anthropic_rules/anthropic_primary_owner_transferred.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: anthropic
+  service: intact
+detection:
+  selection:
+    intact.event: primary_owner_transferred
+  condition: selection
+falsepositives:
+- A planned handover
+level: high
+---
+title: Anthropic Central Sign-in or Address Limit Removed
+id: 0092d810-2e81-5bd8-bacc-93223be2b009
+status: experimental
+description: Users can sign in without the central service, or from every address.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/anthropic_rules/anthropic_sso_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556.007
+- attack.t1562.007
+logsource:
+  product: anthropic
+  service: intact
+detection:
+  selection:
+  - intact.event: org_sso_toggled
+    saas.isenabled|re: (?i)^false$
+  - intact.event:
+    - org_sso_connection_deactivated
+    - org_sso_connection_deleted
+    - org_ip_restriction_deleted
+  condition: selection
+falsepositives:
+- The sign-in moves to another service
+level: high
+---
+title: Anthropic Administration Key Created
+id: 86e2e198-0de8-59f8-a5e8-33ad48dee41e
+status: experimental
+description: A new key can manage the organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/anthropic_rules/anthropic_admin_api_key_created.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: anthropic
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - admin_api_key_created
+    - service_key_created
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Anthropic Connection to an Outside Service Added
+id: c925cf19-ed3d-53c0-8144-5753d827604d
+status: experimental
+description: The assistant can now use a new outside service.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/anthropic_rules/anthropic_mcp_server_created.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1671
+logsource:
+  product: anthropic
+  service: intact
+detection:
+  selection:
+    intact.event: mcp_server_created
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Anthropic Many Chats of Others Refused (counted event)
+name: intact_anthropic_many_chats_of_others_refused
+id: 2113f3cb-28ac-57d2-8403-bfee45b95b11
+status: experimental
+description: 'Counted by: Anthropic Many Chats of Others Refused'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/anthropic_rules/anthropic_excessive_chat_access_failures.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213
+logsource:
+  product: anthropic
+  service: intact
+detection:
+  selection:
+    intact.event: claude_chat_access_failed
+  condition: selection
+falsepositives:
+- An old link in a team page
+level: low
+---
+title: Anthropic Many Chats of Others Refused
+id: 6cc53c8c-ae59-5154-bc62-a6831d06d3cd
+status: experimental
+description: One user tried to open ten or more chats of other users within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/anthropic_rules/anthropic_excessive_chat_access_failures.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213
+correlation:
+  type: event_count
+  rules:
+  - intact_anthropic_many_chats_of_others_refused
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+falsepositives:
+- An old link in a team page
+level: medium
+---
+title: Notion Whole Workspace Exported
+id: ec4de89a-7f81-528a-87d4-e770aec25300
+status: experimental
+description: All pages of the workspace were exported.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/notion_rules/notion_workspace_exported.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event: workspace.content_exported
+  condition: selection
+falsepositives:
+- A planned backup
+level: high
+---
+title: Notion Central Sign-in Not Demanded
+id: 3f9eea3e-2e53-5124-bde8-9427ce0a629e
+status: experimental
+description: Users can sign in without the central service.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/notion_rules/notion_workspace_settings_enforce_saml_sso_config_updated.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556.007
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event: workspace.settings.enforce_saml_sso_config_updated
+  usual:
+    saas.workspacesettingsenforcesamlssoconfigupdatedstate: enabled
+  condition: selection and not usual
+falsepositives:
+- The sign-in moves to another service
+level: high
+---
+title: Notion Token for Account Management Created
+id: a0523bad-6ac5-56d9-a6cf-fb99839da95e
+status: experimental
+description: A new token can make and change users.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/notion_rules/notion_scim_token_generated.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event: workspace.scim_token_generated
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Notion Many Pages Exported by One User (counted event)
+name: intact_notion_many_pages_exported_by_one_user
+id: a5ff8404-7169-5185-9f2e-9bce6da099bc
+status: experimental
+description: 'Counted by: Notion Many Pages Exported by One User'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/notion_rules/notion_many_pages_exported.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event: page.exported
+  condition: selection
+falsepositives:
+- A project moves to another tool
+level: low
+---
+title: Notion Many Pages Exported by One User
+id: bed20001-5f4b-5e21-9ff7-9b42c79839ea
+status: experimental
+description: One user exported ten or more pages within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/notion_rules/notion_many_pages_exported.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1213
+correlation:
+  type: event_count
+  rules:
+  - intact_notion_many_pages_exported_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+falsepositives:
+- A project moves to another tool
+level: high
+---
+title: Notion Many Pages Deleted by One User (counted event)
+name: intact_notion_many_pages_deleted_by_one_user
+id: 92b3ed05-513d-5298-a694-643e12bd5e7a
+status: experimental
+description: 'Counted by: Notion Many Pages Deleted by One User'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/notion_rules/notion_many_pages_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - page.deleted
+    - page.permanently_deleted
+  condition: selection
+falsepositives:
+- A clean-up
+level: low
+---
+title: Notion Many Pages Deleted by One User
+id: 7b149579-5d44-5543-adb2-d6c987c5d42c
+status: experimental
+description: One user deleted 25 or more pages within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/notion_rules/notion_many_pages_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_notion_many_pages_deleted_by_one_user
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 25
+falsepositives:
+- A clean-up
+level: medium
+---
+title: Notion Audit Log Exported
+id: 14198694-2739-5054-9f64-7150e43e08c6
+status: experimental
+description: Somebody exported the audit log.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/notion_rules/notion_workspace_audit_log_exported.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1654
+logsource:
+  product: notion
+  service: intact
+detection:
+  selection:
+    intact.event: workspace.audit_log_exported
+  condition: selection
+falsepositives:
+- An administrator examines it
+level: medium
+---
+title: Zendesk Account Given to Another Owner
+id: 55a8c73d-3e5b-5b0c-bc1d-64664f5c1090
+status: experimental
+description: Another person now owns the help desk.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/zendesk_rules/zendesk_new_owner.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: zendesk
+  service: intact
+detection:
+  selection:
+    saas.sourcetype: account
+    saas.changedescription|startswith: Owner changed from
+  condition: selection
+falsepositives:
+- A planned handover
+level: high
+---
+title: Zendesk New Key Created
+id: 1febe246-6c08-5ce7-b90e-f8d9838d6bdb
+status: experimental
+description: A new key can read and change all tickets.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/zendesk_rules/zendesk_new_api_token.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: zendesk
+  service: intact
+detection:
+  selection:
+    saas.sourcetype: api_token
+    intact.event: create
+  condition: selection
+falsepositives:
+- A new connection to another program
+level: medium
+---
+title: Zendesk Protection of the Account Lowered
+id: ea316eb3-c79e-548e-a2b7-b5cb0b48e18e
+status: experimental
+description: The second factor, the hiding of card numbers or the access of the vendor was changed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/zendesk_rules/zendesk_sensitive_data_redaction.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562
+- attack.t1556.006
+logsource:
+  product: zendesk
+  service: intact
+detection:
+  selection:
+    saas.sourcetype: account_setting
+    intact.object|re: (?i)(two-factor|redaction|account assumption|ip restriction|password)
+    saas.changedescription|re: (?i)^(disabled|changed|off)
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Zoom Protection of the Account Switched Off
+id: 2c844ed0-d104-519b-86b7-c6dea40c81f7
+status: experimental
+description: The second factor, the passcode of meetings or the automatic sign-out was switched off.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/zoom_operation_rules/zoom_two_factor_authentication_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562
+- attack.t1556.006
+logsource:
+  product: zoom
+  service: intact
+detection:
+  selection:
+    intact.object|re: '(?i)(Two-Factor Authentication|Require a passcode when scheduling new meetings|all meetings are secured with one security option|Automatically sign users out|Only authenticated users can join)[^:]*: from On to Off'
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Zoom User Made an Administrator
+id: d932b0a1-3bb1-5ed9-8183-920d803442f4
+status: experimental
+description: A user got a role that can change the account.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/zoom_operation_rules/zoom_user_promoted_to_privileged_role.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: zoom
+  service: intact
+detection:
+  selection:
+    intact.object|re: (?i)Change Role\s.*from (User|Member) to (Co-Owner|Admin|Owner|Billing Admin)
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Zoom Sign-in Rules Changed
+id: 4fe56ef9-4b1f-5424-bcee-765f169a8b1c
+status: experimental
+description: Another way to sign in was opened, or passwords can be simpler.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/zoom_operation_rules/zoom_sign_in_method_modified.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556
+logsource:
+  product: zoom
+  service: intact
+detection:
+  selection:
+    intact.object|re: (?i)^(Sign-in Methods|Sign-In Password Requirement).*from (On to Off|Off to On)
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Asana All Data of the Organisation Exported
+id: 75fc6332-1cc9-5778-8108-88d23743c4cd
+status: experimental
+description: All projects of the organisation were exported.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/asana_rules/asana_workspace_org_export.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1213
+logsource:
+  product: asana
+  service: intact
+detection:
+  selection:
+    intact.event: workspace_export_started
+  condition: selection
+falsepositives:
+- A planned backup
+level: medium
+---
+title: Asana New Administrator
+id: f3bc06f8-0860-51e3-a3e6-5c323e5052b9
+status: experimental
+description: A user can now change the organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/asana_rules/asana_workspace_new_admin.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: asana
+  service: intact
+detection:
+  selection:
+    intact.event: user_workspace_admin_role_changed
+    saas.detailsnewvalue|contains: admin
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Asana Service Account Created
+id: 62384a1b-978e-50a9-a934-e517f62e6653
+status: experimental
+description: An account for programs, which can read all projects, was created.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/asana_rules/asana_service_account_created.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1136.003
+logsource:
+  product: asana
+  service: intact
+detection:
+  selection:
+    intact.event: service_account_created
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Asana Protection of the Sign-in Lowered
+id: a257405d-f245-5686-a033-283c269c72b2
+status: experimental
+description: The central sign-in, strong passwords or the approval of applications are not demanded any more.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/asana_rules/asana_workspace_saml_optional.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556
+logsource:
+  product: asana
+  service: intact
+detection:
+  selection:
+  - intact.event: workspace_saml_settings_changed
+    saas.detailsnewvalue:
+    - optional
+    - 'off'
+    - disabled
+  - intact.event: workspace_password_requirements_changed
+    saas.detailsnewvalue: simple
+  - intact.event: workspace_require_app_approvals_of_type_changed
+    saas.detailsnewvalue: 'off'
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Tailscale Protection of the Network Switched Off
+id: 100533f1-0ef9-55d5-a65d-950a06ec2172
+status: experimental
+description: New machines join without an approval, or another protection of the private network is off.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/tailscale_rules/tailscale_machine_approval_requirements_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: tailscale
+  service: intact
+detection:
+  selection:
+    intact.event: DISABLE
+    saas.targetproperty:
+    - MACHINE_APPROVAL_NEEDED
+    - TAILNET_LOCK
+    - HTTPS
+    - MAGIC_DNS
+    - USER_APPROVAL_NEEDED
+    - NETWORK_FLOW_LOGGING
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: CrowdStrike Administrator Right Given
+id: c046320d-aeba-5f1e-ab4b-3f78c1784896
+status: experimental
+description: A user can now manage the endpoint protection.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/crowdstrike_rules/event_stream_rules/crowdstrike_admin_role_assigned.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+logsource:
+  product: crowdstrike_audit
+  service: intact
+detection:
+  selection:
+    intact.event: grantUserRoles
+    saas.auditkeyvaluesvaluestring|re: (?i)^(?!.*non_?admin)[a-z_, ]*admin[a-z_, ]*$
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: CrowdStrike Key Created
+id: 059a159f-73c7-5fef-9c8c-03f47738131b
+status: experimental
+description: A new key can read or manage the endpoint protection.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/crowdstrike_rules/event_stream_rules/crowdstrike_api_key_created.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: crowdstrike_audit
+  service: intact
+detection:
+  selection:
+    intact.event: CreateAPIClient
+  condition: selection
+falsepositives:
+- A new connection to another program
+level: medium
+---
+title: CrowdStrike List of Permitted Addresses Changed
+id: 1d0e9144-ad5f-5864-9364-cf21cb2ce26d
+status: experimental
+description: The addresses that may manage the endpoint protection were changed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/crowdstrike_rules/event_stream_rules/crowdstrike_allowlist_removed.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: crowdstrike_audit
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - DeleteAllowlistGroup
+    - CreateAllowlistGroup
+    - UpdateAllowlistGroup
+    - DisableAllowlistGroup
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: CrowdStrike Protection Lowered in the Console
+id: 8d6e494d-cb7d-5f47-be50-1a6866deab72
+status: experimental
+description: A policy was deleted, an exception was made or the removal token was read.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: crowdstrike_audit
+  service: intact
+detection:
+  selection:
+    intact.event|re: (?i)^(delete|remove|disable)_?(prevention|policy|policies|sensor_?update|device_?control|firewall|ioa|rule_?group|hosts?_?group)|^(reveal|get)_?.*(uninstall|maintenance)_?token|^(create|add)_?(ml|ioa|sv|sensor_?visibility)_?exclusion
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: CrowdStrike Many Hosts Removed From the Console (counted event)
+name: intact_crowdstrike_many_hosts_removed_from_the_console
+id: 6c38e4e7-0af7-5ad8-b9f9-dd5cc7cb654b
+status: experimental
+description: 'Counted by: CrowdStrike Many Hosts Removed From the Console'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: crowdstrike_audit
+  service: intact
+detection:
+  selection:
+    intact.event|re: (?i)^(hide|delete|remove)_?(host|device)s?
+  condition: selection
+falsepositives:
+- Old machines are removed
+level: low
+---
+title: CrowdStrike Many Hosts Removed From the Console
+id: 7f1db1be-9cf6-57fc-9483-03de9f48d50a
+status: experimental
+description: One user hid ten or more machines within an hour.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+correlation:
+  type: event_count
+  rules:
+  - intact_crowdstrike_many_hosts_removed_from_the_console
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+falsepositives:
+- Old machines are removed
+level: medium
+---
+title: Zscaler Protection of the Web Gateway Lowered
+id: d26add4e-dbd8-5d26-a2b2-d62a4581b6fe
+status: experimental
+description: A backup, an administrator, a rule or the log connection of the web gateway was deleted.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/zscaler_rules/zia/zia_backup_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1562.007
+logsource:
+  product: zscaler
+  service: intact
+detection:
+  selection:
+    intact.event: DELETE
+    saas.category:
+    - BACKUP_AND_RESTORE
+    - ADMINISTRATOR_MANAGEMENT
+    - ROLE_MANAGEMENT
+    - FIREWALL_CONTROL
+    - SSL_INSPECTION
+    - ADVANCED_THREAT_PROTECTION
+    - MALWARE_PROTECTION
+    - DLP
+    - URL_FILTERING
+    - NSS_SETTINGS
+    - NSS
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Zscaler Sign-in Rules of the Administrators Changed
+id: 828d093c-1fee-5e7d-8b17-189574a22a1f
+status: experimental
+description: Passwords, the central sign-in, an administrator or a role was changed, or the protected backup is not protected any more.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/zscaler_rules/zia/zia_trust_modification.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1556
+logsource:
+  product: zscaler
+  service: intact
+detection:
+  selection:
+  - intact.event: UPDATE
+    saas.category:
+    - AUTHENTICATION_SETTINGS
+    - LOGIN
+  - intact.event: UPDATE
+    saas.category: ADMINISTRATOR_MANAGEMENT
+    saas.postactionsamlenabled|re: .
+  - intact.event: CREATE
+    saas.category:
+    - ROLE_MANAGEMENT
+    - ADMINISTRATOR_MANAGEMENT
+  - intact.event: UPDATE
+    saas.category: BACKUP_AND_RESTORE
+    saas.preactiongoldenrestorepoint|re: (?i)true
+    saas.postactiongoldenrestorepoint|re: (?i)false
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Zscaler Audit Log Downloaded
+id: a0f17c50-666f-5132-9f46-b1b770278642
+status: experimental
+description: Somebody downloaded the log of the administrators.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/zscaler_rules/zia/zia_logs_downloaded.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1654
+logsource:
+  product: zscaler
+  service: intact
+detection:
+  selection:
+    intact.event: DOWNLOAD
+    saas.category: AUDIT_LOGS
+  condition: selection
+falsepositives:
+- An administrator examines it
+level: medium
+---
+title: Netskope New Administrator or Many Wrong Passwords
+id: 5b6a5b40-b652-5608-8db4-0c64259c56f4
+status: experimental
+description: An administrator of the web gateway was added or changed, or an account was locked after wrong passwords.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/netskope_rules/netskope_admin_user_change.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1136.003
+- attack.t1110
+logsource:
+  product: netskope
+  service: intact
+detection:
+  selection:
+    intact.event|re: (?i)(created new admin|added SSO Admin|edited SSO Admin Record|created new support admin|edit admin record|deleted admin|successive login failures|admin password reset)
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Netskope Many Rules Deleted (counted event)
+name: intact_netskope_many_rules_deleted
+id: fb36baa9-b4d4-59a7-9d21-f24b969834c7
+status: experimental
+description: 'Counted by: Netskope Many Rules Deleted'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/netskope_rules/netskope_many_deletes.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562.001
+- attack.t1485
+logsource:
+  product: netskope
+  service: intact
+detection:
+  selection:
+    intact.event|startswith: 'Deleted '
+  condition: selection
+falsepositives:
+- A clean-up
+level: low
+---
+title: Netskope Many Rules Deleted
+id: 540bff70-6d90-50c2-9a37-e2c84529b23f
+status: experimental
+description: One user deleted ten or more rules or objects of the web gateway within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/netskope_rules/netskope_many_deletes.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562.001
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_netskope_many_rules_deleted
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+falsepositives:
+- A clean-up
+level: high
+---
+title: Carbon Black Highest Right Given or Key Read
+id: 9d325140-81eb-5b24-af40-f1ba3506a0d6
+status: experimental
+description: A user was added or can now manage the endpoint protection, or the secret of a key was read.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/carbonblack_rules/cb_audit_admin_grant.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.003
+- attack.t1552
+logsource:
+  product: carbonblack_audit
+  service: intact
+detection:
+  selection:
+    intact.event|re: '(?i)(Created grant: .*(Super Admin|System Admin|Administrator)|retrieved secret for API ID|Created API ID|Added API ID|Added user \S+@)'
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Carbon Black Log Export Stopped or Protection Lowered
+id: d620625c-9617-55f6-b404-8395012ca488
+status: experimental
+description: The events are not sent to the log server any more, or the protection of a machine was switched off.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/carbonblack_rules/cb_audit_data_forwarder_stopped.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1562.008
+logsource:
+  product: carbonblack_audit
+  service: intact
+detection:
+  selection:
+    intact.event|re: (?i)(Updated Config:.*\"enabled\"\s*:\s*false|Deleted (config|policy|forwarder)|Bypass (enabled|mode)|sensor.*(uninstall|bypass))
+  condition: selection
+falsepositives:
+- The log server is replaced
+level: high
+---
+title: Carbon Black Marked Its Own Audit Entry
+id: 9dde99e0-2237-5831-ad31-8c5b0875b37b
+status: experimental
+description: The product marked this act of an administrator as important.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/carbonblack_rules/cb_audit_flagged.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562
+logsource:
+  product: carbonblack_audit
+  service: intact
+detection:
+  selection:
+    saas.flagged|re: (?i)^true$
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Sublime Mail Protection Switched Off
+id: a444394a-429b-5624-986a-5e6a8c4410e4
+status: experimental
+description: A mailbox, a mail source or a rule is not examined any more.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/sublime_rules/sublime_rules_deleted_or_deactivated.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: sublime
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - message_source.delete
+    - message_source.deactivate
+    - message_sources.deactivate
+    - message_sources.delete
+    - message_source.deactivate_mailboxes
+    - rules.delete
+    - rules.deactivate
+    - rule.delete
+    - rule.deactivate
+    - mailbox.deactivate
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Wiz Protection of the Cloud Scanner Changed
+id: 7d0d4c08-452d-587f-bbe7-d2cf86a927a6
+status: experimental
+description: A rule, a connection, the sign-in or the permitted addresses of the cloud scanner were changed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/wiz_rules/wiz_rule_change.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: wiz
+  service: intact
+detection:
+  selection:
+    intact.event|re: ^(Delete|Disable)(CICDScanPolicy|Connector|CloudConfigurationRule|CloudEventRule|Control|HostConfigurationRule|AutomationRule|Integration|ImageIntegrityValidator|DataClassifier|ScannerApplianceSettings|MalwareRule|ThreatDetectionRule|CustomRiskEvaluation|Outpost)|^Update(ScannerSettings|LoginSettings|IPRestrictions)$|^(Create|Update|Delete|Modify)SAML(IdentityProvider|GroupMappings?)
+  usual:
+    intact.ok: 'false'
+  condition: selection and not usual
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Wiz New Account for Programs or New Secret
+id: 6893562e-1c00-52dc-bfb7-01af94e29cb0
+status: experimental
+description: A new account or secret can read all findings of the cloud scanner.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/wiz_rules/wiz_service_account_change.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: wiz
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - CreateServiceAccount
+    - RotateServiceAccountSecret
+    - UpdateServiceAccount
+  usual:
+    intact.ok: 'false'
+  condition: selection and not usual
+falsepositives:
+- A new connection to another program
+level: medium
+---
+title: Tines Sign-in or Certificate Authority Changed
+id: 3fc23912-7327-5975-8bc1-153c4d5e2e8c
+status: experimental
+description: The way to sign in, or the certificates that the automation trusts, were changed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/tines_rules/tines_sso_settings.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1556.007
+- attack.t1553.004
+logsource:
+  product: tines
+  service: intact
+detection:
+  selection:
+    intact.event|re: ^(SsoConfiguration\w*|CustomCertificateAuthoritySet)$
+  usual:
+    intact.event: SsoConfigurationDefaultGet
+  condition: selection and not usual
+falsepositives:
+- An administrator does this on purpose
+level: high
+---
+title: Tines Key for the Whole Account Created
+id: 0dae8f8f-60a8-53f5-b2ee-7ca120c20703
+status: experimental
+description: A new key can start every workflow.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/tines_rules/tines_tenant_authtoken.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: tines
+  service: intact
+detection:
+  selection:
+    intact.event: AuthenticationTokenCreation
+    saas.inputsinputsisservicetoken|re: (?i)^true$
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Snyk Sign-in, Role or Account for Programs Changed
+id: f7f41fb4-f546-5537-ad6d-fb6e1c086e0d
+status: experimental
+description: The central sign-in, a role, a policy or an account for programs of the code scanner was changed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/snyk_rules/snyk_role_change.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.003
+- attack.t1556.007
+logsource:
+  product: snyk
+  service: intact
+detection:
+  selection:
+    intact.event|re: ^((group|org)\.(sso\.(edit|create|delete)|service_account\.(create|edit|delete)|user\.role\.(create|edit|delete)|role\.(create|edit|delete)|request_access_settings\.edit|policy\.(create|edit|delete))|org\.delete|group\.org\.(remove|delete))$
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Oracle Cloud Many Machines Ended (counted event)
+name: intact_oracle_cloud_many_machines_ended
+id: 83475e43-4e67-53ba-82f0-d6a134a90cd3
+status: experimental
+description: 'Counted by: Oracle Cloud Many Machines Ended'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Oracle%20Cloud%20Infrastructure/Analytic%20Rules/OCIMultipleInstancesTerminated.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1578.003
+logsource:
+  product: oracle_cloud
+  service: intact
+detection:
+  selection:
+    intact.event: TerminateInstance
+  condition: selection
+falsepositives:
+- An automatic test environment
+level: low
+---
+title: Oracle Cloud Many Machines Ended
+id: 10896536-e308-5f79-90f7-fccc9d96397f
+status: experimental
+description: One user ended five or more machines within ten minutes.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Oracle%20Cloud%20Infrastructure/Analytic%20Rules/OCIMultipleInstancesTerminated.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1578.003
+correlation:
+  type: event_count
+  rules:
+  - intact_oracle_cloud_many_machines_ended
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 5
+falsepositives:
+- An automatic test environment
+level: high
+---
+title: Oracle Cloud Alarm Rule or Log Deleted
+id: 07dddc42-9760-511a-a617-28f25aa3448b
+status: experimental
+description: A rule that reports events, or a log, was deleted.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Oracle%20Cloud%20Infrastructure/Analytic%20Rules/OCIEventRuleDeleted.yaml
+author: Microsoft (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: oracle_cloud
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - DeleteRule
+    - DeleteLog
+    - DeleteLogGroup
+    - DeleteServiceConnector
+    - DeleteAlarm
+    - DeleteDetectorRecipe
+    - DeleteTarget
+    - UpdateConfiguration
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Oracle Cloud Key or Administrator Added
+id: a9487993-a7e6-5f7f-884e-473184051f4f
+status: experimental
+description: A new user, key or permission was made.
+references:
+- https://docs.oracle.com/en-us/iaas/Content/Audit/Reference/logeventreference.htm
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+- attack.t1136.003
+logsource:
+  product: oracle_cloud
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - CreateUser
+    - UploadApiKey
+    - CreateAuthToken
+    - CreateCustomerSecretKey
+    - AddUserToGroup
+    - CreateOrResetUIPassword
+    - CreatePolicy
+    - UpdatePolicy
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Alibaba Cloud Key Refused for Many Actions (counted event)
+name: intact_alibaba_cloud_key_refused_for_many_actions
+id: b7f69807-7d0f-5b86-b47c-8e06d6dbd22e
+status: experimental
+description: 'Counted by: Alibaba Cloud Key Refused for Many Actions'
+references:
+- https://www.alibabacloud.com/help/en/actiontrail/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1580
+- attack.t1078.004
+logsource:
+  product: alibaba_cloud
+  service: intact
+detection:
+  selection:
+    saas.useridentityaccesskeyid|startswith: LTAI
+    saas.errorcode|re: (?i)(Forbidden|NoPermission|AccessDenied|Unauthorized)
+  condition: selection
+falsepositives:
+- A new application with a missing permission
+level: low
+---
+title: Alibaba Cloud Key Refused for Many Actions
+id: 8391ef8c-e7b8-57b1-bb31-29a472713086
+status: experimental
+description: 'One long-term key was refused for ten or more different actions within 15 minutes: somebody tries what a found key can do.'
+references:
+- https://www.alibabacloud.com/help/en/actiontrail/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1580
+- attack.t1078.004
+correlation:
+  type: value_count
+  rules:
+  - intact_alibaba_cloud_key_refused_for_many_actions
+  group-by:
+  - saas.useridentityaccesskeyid
+  timespan: 15m
+  condition:
+    gte: 10
+    field: intact.event
+falsepositives:
+- A new application with a missing permission
+level: high
+---
+title: Alibaba Cloud Audit Log Stopped
+id: fd701c80-713e-52b6-b78c-1c0e4094c0df
+status: experimental
+description: The audit log of the account was stopped, deleted or sent to another place.
+references:
+- https://www.alibabacloud.com/help/en/actiontrail/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: alibaba_cloud
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - StopLogging
+    - DeleteTrail
+    - UpdateTrail
+    saas.servicename|contains: ActionTrail
+  usual:
+    intact.event: UpdateTrail
+  condition: selection and not usual
+falsepositives:
+- An administrator does this on purpose
+level: high
+---
+title: Alibaba Cloud Key or Administrator Added
+id: 222922a2-9cd7-5d22-945b-82442d2e2899
+status: experimental
+description: A user got a new key, a password for the console or all rights.
+references:
+- https://www.alibabacloud.com/help/en/actiontrail/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+- attack.t1098.003
+logsource:
+  product: alibaba_cloud
+  service: intact
+detection:
+  selection:
+  - intact.event:
+    - CreateAccessKey
+    - CreateLoginProfile
+  - intact.event:
+    - AttachPolicyToUser
+    - AttachPolicyToRole
+    - AttachPolicyToGroup
+    saas.requestparameterspolicyname: AdministratorAccess
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Alibaba Cloud Many Secrets Read (counted event)
+name: intact_alibaba_cloud_many_secrets_read
+id: edb466d1-b842-54fe-a45d-50679012ec4c
+status: experimental
+description: 'Counted by: Alibaba Cloud Many Secrets Read'
+references:
+- https://www.alibabacloud.com/help/en/actiontrail/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.006
+logsource:
+  product: alibaba_cloud
+  service: intact
+detection:
+  selection:
+    saas.servicename: Kms
+    intact.event:
+    - GetSecretValue
+    - GetSecretParameters
+    saas.useridentityaccesskeyid|startswith: LTAI
+  condition: selection
+falsepositives:
+- An old application
+level: low
+---
+title: Alibaba Cloud Many Secrets Read
+id: 06821ff3-eaf6-5d51-9ba8-d6d931092ccb
+status: experimental
+description: A long-term key read secrets five or more times within ten minutes.
+references:
+- https://www.alibabacloud.com/help/en/actiontrail/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.006
+correlation:
+  type: event_count
+  rules:
+  - intact_alibaba_cloud_many_secrets_read
+  group-by:
+  - saas.useridentityaccesskeyid
+  timespan: 10m
+  condition:
+    gte: 5
+falsepositives:
+- An old application
+level: medium
+---
+title: CircleCI Secrets Less Protected or Key Added
+id: 9801b7e7-4a3c-5a02-90fc-eba63b3c1dcc
+status: experimental
+description: The secrets of the builds are open to more projects, or a key was added.
+references:
+- https://circleci.com/docs/guides/security/audit-logs/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098.001
+- attack.t1552
+logsource:
+  product: circleci
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - context.restriction.delete
+    - project.ssh_key.create
+    - checkout-key.create
+    - context.env_var.store
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Terraform Cloud Used in the Name of Another User
+id: 75a7024d-d371-5675-ab7a-ebee82da94f0
+status: experimental
+description: The vendor or an administrator worked as another user.
+references:
+- https://developer.hashicorp.com/terraform/cloud-docs/api-docs/audit-trails
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1078.004
+logsource:
+  product: terraform_cloud
+  service: intact
+detection:
+  selection:
+    saas.authtype: Impersonated
+  condition: selection
+falsepositives:
+- A support case
+level: medium
+---
+title: Docker Hub Sign-in Rule or Policy Removed
+id: cc4f5aa1-0ddd-5f35-9a48-9037d098a943
+status: experimental
+description: The central sign-in or a policy of the organisation was removed.
+references:
+- https://raw.githubusercontent.com/docker/docs/main/content/reference/api/hub/latest.yaml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556.007
+logsource:
+  product: docker_hub
+  service: intact
+detection:
+  selection:
+    intact.event|re: (sso\.connection\.(delete|enforcement_toggle)|setting\.policy\.delete)$
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Mail Gateway Found Malware or a Known Campaign
+id: 3fc1dd23-d0b4-5411-b6d4-d3e6b978717c
+status: experimental
+description: The mail gateway is sure that this mail carries malware. Make sure that it was not delivered.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/proofpoint_rules/proofpoint_malware_detected.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566.001
+logsource:
+  product: proofpoint
+  service: intact
+detection:
+  selection:
+  - saas.malwarescore|re: ^(9\d|100)(\.\d+)?$
+  - saas.quarantinerule|re: (?i)(malware|virus|notcleaned|threat)
+  condition: selection
+falsepositives:
+- None known
+level: high
+---
+title: Mail Gateway Found Phishing or a False Sender
+id: 892315a1-d73b-5542-ad97-b2365f402428
+status: experimental
+description: The mail gateway is sure that this mail wants a password or that its sender is false.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/proofpoint_rules/proofpoint_phishing_detected.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566.002
+- attack.t1656
+logsource:
+  product: proofpoint
+  service: intact
+detection:
+  selection:
+  - saas.phishscore|re: ^(9\d|100)(\.\d+)?$
+  - saas.impostorscore|re: ^(9\d|100)(\.\d+)?$
+  - saas.threatsinfomapclassification:
+    - phish
+    - impostor
+    saas.threatsinfomapthreatstatus: active
+  condition: selection
+falsepositives:
+- A real newsletter of a new sender
+level: medium
+---
+title: Gmail Mail With a Dangerous Attachment
+id: ebe5b92e-8c10-5832-a471-51ccf363275d
+status: experimental
+description: A mail has an attachment of a kind that runs when it is opened.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/gsuite_email_suspicious_attachment.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566.001
+logsource:
+  product: gmail
+  service: intact
+detection:
+  selection:
+    saas.attachmentfileextensiontype|re: (?i)\b(ps1|sh|vbs|vbe|js|jse|wsf|wsh|hta|bat|cmd|scr|pif|exe|dll|jar|iso|img|vhd|vhdx|lnk|cpl|msi|msix|chm|reg|one|xll|xlam|application)\b
+  condition: selection
+falsepositives:
+- Developers send a script
+level: medium
+---
+title: Gmail Mail From Outside With an Urgent Subject and a Program
+id: e99ba65a-b13c-5a9d-bfed-5718ee97425d
+status: experimental
+description: A mail from outside speaks of an invoice or a delivery and has a program as attachment.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/gsuite_email_suspicious_subject_with_attachment.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566.001
+logsource:
+  product: gmail
+  service: intact
+detection:
+  selection:
+    saas.attachmentfileextensiontype|re: (?i)\b(ps1|vbs|vbe|js|jse|wsf|hta|bat|cmd|scr|pif|exe|jar|iso|img|vhd|vhdx|lnk|cpl|msi|chm|xll|xlam)\b
+    intact.object|re: (?i)(dhl|ups|delivery|parcel|label|invoice|postal|fedex|usps|express|shipment|banking|tax|order|payment|voicemail|scan)
+    saas.connectioninfoisinternal|re: (?i)^false$
+  condition: selection
+falsepositives:
+- None known
+level: high
+---
+title: Decoy Touched
+id: 630964bf-6aad-52e5-a801-050acdae0973
+status: experimental
+description: 'Somebody used a decoy: a false machine, file or key that no user needs.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/thinkstcanary_rules/thinkst_canary_incident.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.credential-access
+- attack.t1046
+- attack.t1552
+logsource:
+  product: canary
+  service: intact
+detection:
+  selection:
+    saas.incidentkey|re: .
+  usual:
+    intact.event|re: (?i)(Disconnected|Reconnected|Settings Changed|Test|Console)
+  condition: selection and not usual
+falsepositives:
+- The own security team scans
+level: high
+---
+title: Decoy Machine Lost Its Connection
+id: d3ce296c-a4c2-5a95-a5c1-5f79e906c341
+status: experimental
+description: A false machine that watches for attackers is not reachable.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/thinkstcanary_rules/thinkst_canary_dcrc.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: canary
+  service: intact
+detection:
+  selection:
+    intact.event|contains: Canary Disconnected
+  condition: selection
+falsepositives:
+- The machine was moved
+level: medium
+---
+title: Password Given to a False Sign-in Page
+id: 86cf60a1-a81e-53e2-bd36-f0bdd0b20ae7
+status: experimental
+description: The browser protection saw a user type the password into a false page.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/push_security_rules/push_security_phishing_attack.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1566.002
+- attack.t1056.003
+logsource:
+  product: push_security
+  service: intact
+detection:
+  selection:
+    intact.event: PASSWORD_PHISHING
+  usual:
+    saas.newmode: BLOCK
+  condition: selection and not usual
+falsepositives:
+- None known
+level: high
+---
+title: Databricks Data Shared Outside Without an Address Limit
+id: 60a00967-92af-558b-bde6-fc2c6219ec01
+status: experimental
+description: A partner can read shared tables from every address.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/databricks_rules/databricks_delta_sharing_recipient_without_ip_acls.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1537
+logsource:
+  product: databricks
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - createRecipient
+    - updateRecipient
+  usual:
+    saas.requestparamsipaccesslist|re: .
+  condition: selection and not usual
+falsepositives:
+- A partner without fixed addresses
+level: medium
+---
+title: MongoDB Atlas Key Created or Its Addresses Extended
+id: 5c68ff7c-640f-52ab-a716-79df9c669872
+status: experimental
+description: A key can now manage the databases from a new address.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/mongodb_rules/mongodb_atlas_api_key_created.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: mongodb_atlas
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - API_KEY_ACCESS_LIST_ENTRY_ADDED
+    - API_KEY_CREATED
+  condition: selection
+falsepositives:
+- An administrator does this on purpose
+level: medium
+---
+title: Password Known From a Data Theft Used
+id: 0c93a3dd-a75c-5e22-9bc9-17fda8ff19cf
+status: experimental
+description: A user signed in with a password that is in a published list of stolen passwords.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/push_security_rules/push_security_unauthorized_idp_login.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1078
+- attack.t1110.004
+logsource:
+  product: push_security
+  service: intact
+detection:
+  selection:
+    intact.event: LOGIN
+    saas.newleakedpassword|re: (?i)^true$
+  condition: selection
+falsepositives:
+- None known
+level: medium
+---
+title: Netskope Interface Refused Many Calls (counted event)
+name: intact_netskope_interface_refused_many_calls
+id: e884e92a-080c-542d-ba1f-5dd468af3b0c
+status: experimental
+description: 'Counted by: Netskope Interface Refused Many Calls'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/netskope_rules/netskope_unauthorized_api_calls.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1078.004
+logsource:
+  product: netskope
+  service: intact
+detection:
+  selection:
+    intact.event|startswith: Rest API
+    saas.supportingdatadatavalues|re: \b40[13]\b
+  condition: selection
+falsepositives:
+- A script with an old key
+level: low
+---
+title: Netskope Interface Refused Many Calls
+id: 0a74e519-54c1-5c12-8c63-1d2caaf6adac
+status: experimental
+description: A program called the interface of the web gateway ten or more times within an hour without a right to do so.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/netskope_rules/netskope_unauthorized_api_calls.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1078.004
+correlation:
+  type: event_count
+  rules:
+  - intact_netskope_interface_refused_many_calls
+  group-by:
+  - intact.actor
+  timespan: 1h
+  condition:
+    gte: 10
+falsepositives:
+- A script with an old key
+level: medium
+---
+title: GitLab Password Reset Asked For With Two Addresses
+id: ae94b120-24a4-5b4c-9f50-cb9067d3206f
+status: experimental
+description: 'A request for a new password named more than one address: the known way to take over an account of an unpatched GitLab (CVE-2023-7028).'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/gitlab_rules/gitlab_production_password_reset_multiple_emails.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: gitlab
+  service: intact
+detection:
+  selection:
+    saas.path: /users/password
+    saas.params|re: \"email\\*\":\s*\[[^\]]*@[^\]]*,[^\]]*@
+  condition: selection
+falsepositives:
+- None known
+level: high
+---
+title: PingID Second Factor Refused by the User Many Times (counted event)
+name: intact_pingid_second_factor_refused_by_the_user
+id: 12191ac8-0d20-5e6e-970c-bb02631cdd8f
+status: experimental
+description: 'Counted by: PingID Second Factor Refused by the User Many Times'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/application/pingid_multiple_failed_mfa_requests_for_user.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1621
+logsource:
+  product: pingid
+  service: intact
+detection:
+  selection:
+    intact.event|re: (?i)(denied|rejected|timed out|timeout|cancel)
+  condition: selection
+falsepositives:
+- The telephone has no connection
+level: low
+---
+title: PingID Second Factor Refused by the User Many Times
+id: e394b523-236f-5e61-a916-a61662b18c6a
+status: experimental
+description: 'A user refused or did not answer three or more requests for the second factor within ten minutes: somebody has the password.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/application/pingid_multiple_failed_mfa_requests_for_user.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1621
+correlation:
+  type: event_count
+  rules:
+  - intact_pingid_second_factor_refused_by_the_user
+  group-by:
+  - saas.actorsname
+  timespan: 10m
+  condition:
+    gte: 3
+falsepositives:
+- The telephone has no connection
+level: high
+---
+title: PingID New Device for the Second Factor
+id: bb8d40c1-8ec9-59c2-8ec0-029f1114dbcb
+status: experimental
+description: A telephone was added to or removed from the second factor of a user.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/application/pingid_new_mfa_method_registered_for_user.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+- attack.t1556.006
+logsource:
+  product: pingid
+  service: intact
+detection:
+  selection:
+    intact.event|re: (?i)^Device (Paired|Unpaired|pairing)
+  condition: selection
+falsepositives:
+- A new telephone
+level: medium

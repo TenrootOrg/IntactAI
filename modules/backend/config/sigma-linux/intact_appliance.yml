@@ -1,0 +1,491 @@
+# Virtualization, backup, firewall, VPN and mail servers: the text lines that no installed SigmaHQ or Splunk rule names
+# (2026-12-28). A rule with another author before "(condition adapted by Intact.AI)" is a published one, see `references`.
+---
+title: Snapshots of Many Virtual Machines Removed (counted event)
+name: intact_snapshots_of_many_virtual_machines_removed
+id: 811497dc-2c1c-5e81-9c8f-8ab2a7e129f0
+status: experimental
+description: 'Counted by: Snapshots of Many Virtual Machines Removed'
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: vim-cmd\s+vmsvc/snapshot\.removeall|\bsnapshot\.removeall\b
+  condition: sel
+falsepositives:
+- A clean-up by an administrator
+level: low
+---
+title: Snapshots of Many Virtual Machines Removed
+id: a317596d-8ba8-5a09-9993-0a4d98444414
+status: experimental
+description: 3 or more commands removed all snapshots of virtual machines within 10 minutes. Ransomware does this so that nobody can go back.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+correlation:
+  type: event_count
+  rules:
+  - intact_snapshots_of_many_virtual_machines_removed
+  group-by:
+  - Computer
+  timespan: 10m
+  condition:
+    gte: 3
+falsepositives:
+- A clean-up by an administrator
+level: high
+---
+title: Program Prepared to Encrypt Virtual Machines
+id: a0b8ddeb-c44c-5660-a11a-71f6acd5f39b
+status: experimental
+description: The log of the shell of a virtualization server shows the start of a program that encrypts virtual machines.
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/defending-vsphere-from-unc3944
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.execution
+- attack.t1486
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: shell\[\d+\].*(chmod\s+(\+x|0?777)\s+\S*(encrypt|locker|crypt)|nohup\s.{0,120}/vmfs/volumes|\s-skip_vms\s|/\S*encrypt\S*\s+-pass)
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Many Virtual Machines Switched Off by One User (counted event)
+name: intact_many_virtual_machines_switched_off_by_one
+id: eb1b014b-9ac6-5df9-b749-6b0c5b1728b3
+status: experimental
+description: 'Counted by: Many Virtual Machines Switched Off by One User'
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/VMWareESXi/Analytic%20Rules/ESXiMultipleVMStopped.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1529
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: 'vim\.event\.VmPoweredOffEvent|starting task UPID[: ]\S+:(qmstop|qmdestroy|vzstop|vzdestroy):\d+:'
+  condition: sel
+falsepositives:
+- A planned maintenance
+level: low
+---
+title: Many Virtual Machines Switched Off by One User
+id: 550cdc82-132d-5744-8cb7-dad2ae84fd7e
+status: experimental
+description: 6 or more virtual machines were switched off or deleted within 5 minutes. Ransomware does this before it encrypts the disks.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/VMWareESXi/Analytic%20Rules/ESXiMultipleVMStopped.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1529
+correlation:
+  type: event_count
+  rules:
+  - intact_many_virtual_machines_switched_off_by_one
+  group-by:
+  - intact.program
+  timespan: 5m
+  condition:
+    gte: 6
+falsepositives:
+- A planned maintenance
+level: high
+---
+title: Backups or Their Storage Deleted
+id: 0e2308a6-415e-5a80-ac70-c47cda29ea28
+status: experimental
+description: The backup server deleted a storage or backups. Ransomware does this first, so that nobody can restore the data.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Veeam/Analytic%20Rules
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+- attack.t1485
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: instanceId=\"?(28200|30200|32200|28980|29900|41402|32120|23632)\b
+  condition: sel
+falsepositives:
+- An administrator who replaces a storage
+level: high
+---
+title: Protection of the Backup Server Switched Off
+id: 5d0a9a97-36ff-58d6-8184-3178ec37f3bf
+status: experimental
+description: The second factor, or the approval by a second person, was switched off on the backup server.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Veeam/Analytic%20Rules
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1556.006
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: instanceId=\"?(40201|40204|42401)\b
+  condition: sel
+falsepositives:
+- A planned change of the sign-in
+level: high
+---
+title: Backup Server Refused to Delete Backups
+id: bdc7c127-e0a8-5e0e-b7ac-dbfc3187828e
+status: experimental
+description: Somebody tried to delete backups or their protection, and the backup server did not permit it. Find out who it was.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Veeam/Analytic%20Rules
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: instanceId=\"?(41800|41810)\b
+  condition: sel
+falsepositives:
+- An administrator who forgot the protection
+level: high
+---
+title: Backup Server Found Malware or Examines Less
+id: 5a3fae1b-283c-5b8c-af47-bc41ec5c3132
+status: experimental
+description: The backup server found malware in a backup, or somebody told it to examine fewer machines.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Veeam/Analytic%20Rules
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562.001
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: instanceId=\"?(42260|42290|40400|40600|41600|42220)\b
+  condition: sel
+falsepositives:
+- A machine that is excluded on purpose
+level: high
+---
+title: Command Hidden in the Log Text of a VPN Gateway
+id: 3d037aa9-5556-54be-ba59-796c1f8586c1
+status: experimental
+description: A sign-in holds the text of a crash message and a command. The gateway reads its own log and then runs the command (CVE-2026-88771).
+references:
+- https://labs.watchtowr.com/oh-look-the-foot-gun-went-off-again-citrix-netscaler-preauth-command-injection-cve-2026-88771/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059.004
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: (?i)pitboss.{0,40}ppe.{0,40}(missed too many heartbeats|unexpectedly died).{0,80}([;`|>]|\$\(|\$\{?IFS)
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Unknown Device Registered at the Firewall Manager
+id: 0cb5325d-bb16-5e87-934e-c4f742a88a02
+status: experimental
+description: A device that nobody knows signed in to the central manager of the firewalls. An attacker reads all firewall settings this way (CVE-2024-47575).
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/fortimanager-zero-day-exploitation-cve-2024-47575
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.persistence
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: Unregistered device localhost add succeeded|Edited device settings \(SN FMG-VM
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Command in the User Name of a Firewall Sign-in
+id: 31e6d900-0c23-5026-bd96-597a08fd6693
+status: experimental
+description: The user name in a sign-in to the firewall is a command. The firewall ran it when it wrote the name (CVE-2024-9474).
+references:
+- https://arcticwolf.com/resources/blog/arctic-wolf-observes-threat-campaign-targeting-palo-alto-networks-firewall-devices/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059.004
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: 'User .{0,10}([`;|]|\$\().{0,400}logged in via '
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: VPN Gateway Asked for Its Sign-in Service Without a Sign-in
+id: d3b00f44-6205-5abc-b695-121229bebfe1
+status: experimental
+description: A request without a sign-in reached the sign-in service of the VPN gateway, or that service crashed. An attack on it runs commands (CVE-2024-21893).
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/investigating-ivanti-exploitation-persistence
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: AUT31556.*(/dana-ws/saml\d*\.ws|/dana-ws/samlecp\.ws)|(ERR31093|ERR31903).*saml-server.*fail
+  condition: sel
+falsepositives:
+- A security scan of the own team
+level: high
+---
+title: Log Server Removed From a VPN Gateway
+id: bd05ca7c-7ba7-5b2c-9dd0-4b41bb1d4ae6
+status: experimental
+description: The gateway no longer sends its log to the log server.
+references:
+- https://attack.mitre.org/techniques/T1562/008/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: Syslog server \S+ .{0,80}removed from (Events|Access|Admin|Sensors) logs|CMD_EXECUTED.*Command \"(rm|unbind|disable|unset) .{0,60}(audit|syslog|nslog)
+  condition: sel
+falsepositives:
+- A move to another log server
+level: medium
+---
+title: Firewall Failed the Check of Its Start Program
+id: 6ce4fa76-77f0-5598-a5fc-0c88747ca9e9
+status: experimental
+description: The firewall found that its start program is not the original. Attackers changed it to stay after an update.
+references:
+- https://sec.cloudapps.cisco.com/security/center/resources/detection_guide_for_continued_attacks
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1542.004
+- attack.t1601
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: (Bootloader|ROMMON) verification failed at address
+  condition: sel
+falsepositives:
+- A damaged memory of the device
+level: high
+---
+title: Guest Shell of a Router Used
+id: 2aea4d9c-8575-56e5-8c4c-63fc5cc3d92e
+status: experimental
+description: The Linux part of a router was started, used or deleted. Attackers run their tools there, because the usual log does not show it.
+references:
+- https://www.cisa.gov/news-events/cybersecurity-advisories/aa25-239a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.008
+- attack.t1564.006
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: (:|command:)\s*guestshell (enable|destroy|run)\b|%VMAN-\d-GUESTSHELL_ENABLED|destroyed virtual service 'guestshell
+  condition: sel
+falsepositives:
+- An engineer who runs scripts on the router
+level: medium
+---
+title: Router Offers Its Configuration to Everybody
+id: e662e2c2-ed4c-5521-bb7c-cc8d9a3da28c
+status: experimental
+description: The router gives its configuration to everybody who asks. It holds passwords and the plan of the network.
+references:
+- https://blog.talosintelligence.com/static-tundra/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1602.002
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: (logged command:|:)\s*tftp-server\s+\S*(running-config|startup-config|nvram:)
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Command in the File Name of a Router Command
+id: ec0100b7-339a-5d04-b37f-b1dcf80c0492
+status: experimental
+description: The file name in a command of the router holds a second command. It runs as administrator of the Linux part.
+references:
+- https://www.cisa.gov/news-events/cybersecurity-advisories/aa25-239a
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.privilege-escalation
+- attack.t1059.008
+- attack.t1068
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: request platform software package (describe|install|expand) file .*(\$\(|`|;\s*\w)
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Attack on the VPN Key Exchange of a Firewall
+id: 26f7539e-2547-5e16-8544-03231e95d505
+status: experimental
+description: The other side sent more certificates than the VPN permits. This is the form of an attack on the firewall (CVE-2025-14733).
+references:
+- https://www.watchguard.com/wgrd-psirt/advisory/wgsa-2025-00027
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: iked\[\d+\].*peer certificate chain is longer than 8
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Logs of the Network Access Server Deleted
+id: f222d722-dc9c-5bb3-b9a8-b8e1f786f6a0
+status: experimental
+description: Logs of the server that lets devices into the network were deleted, or its log collector was stopped.
+references:
+- https://github.com/Azure/Azure-Sentinel/tree/master/Solutions/Cisco%20ISE/Analytic%20Rules
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070
+- attack.t1562.008
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: CISE_\S+ .* (58015|59101|59102|59103|59207) (NOTICE|INFO|WARN|ERROR)
+  condition: sel
+falsepositives:
+- An administrator who makes space
+level: high
+---
+title: Command in the Address of a Mail
+id: f8fdc638-fde1-503e-9a09-f7ab178decb5
+status: experimental
+description: The address of a mail holds a command. A mail server with an error runs it (CVE-2024-45519).
+references:
+- https://blog.projectdiscovery.io/zimbra-remote-code-execution/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059.004
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: (?i)(to=<|RCPT TO:\s*<|RCPT from .*to=<)\s*\"?[^>]{0,200}(\$\(|\$\{IFS\}|`|;\s*(curl|wget|touch|bash|sh)\b)
+  condition: sel
+falsepositives:
+- A security scan of the own team
+level: high

@@ -130,6 +130,49 @@ def _true_client(r):
 _ASKED = ("request_method", "method", "request", "http_method", "requestMethod", "request_uri", "request.method", "request.uri")
 
 
+# ModSecurity, in the forms it writes: the error log of Apache or nginx (one text), its JSON audit log
+# (version 3, version 2) and a table made of it. Each: messages, client, answer, request, site, agent.
+_MODSEC = (("message", "client_ip", None, None, None, None), ("_raw", None, None, None, None, None), ("text", None, None, None, None, None),
+           ("transaction.messages", "transaction.client_ip", "transaction.response.http_code", "transaction.request.uri",
+            "transaction.request.headers.Host", "transaction.request.headers.User-Agent"),
+           ("audit_data.messages", "transaction.remote_address", "response.status", "request.request_line", "request.headers.Host",
+            "request.headers.User-Agent"),
+           ("message_rule_id", "remote_address", "response_status", "request_line", "request_host", "request_useragent"))
+_MODSEC_ID = re.compile(r'(?:\[id |"ruleId": ?)"(\d+)"')
+_MODSEC_SAYS = re.compile(r'(?:\[msg |"message": ?)"([^"]+)"')
+_MODSEC_CLIENT = re.compile(r"\[client ([\d.]+|[0-9a-fA-F:]+)(?::\d+)?\]")
+_MODSEC_SITE = re.compile(r'\[hostname "([^"]+)"\]')
+_MODSEC_URI = re.compile(r'\[uri "([^"]+)"\]')
+
+
+def _modsecurity(r):
+    """Its rule, answer and client under the column names of the other web application firewalls. Its own
+    severity is that of the rule, not of the request: 60,000 requests of one scan were each CRITICAL."""
+    for says, *cols in _MODSEC:
+        said = r.get(says)
+        if not isinstance(said, str) or says in ("message", "_raw", "text") and "ModSecurity: " not in said \
+                or says == "message_rule_id" and "message_msg" not in r:
+            continue
+        client, status, uri, site, agent = (r.get(c) if c else None for c in cols)
+        ids = [said] if says == "message_rule_id" else _MODSEC_ID.findall(said)
+        kinds = [(m and _CRS_KIND[m.group(1)], i) for i in ids for m in [_CRS.fullmatch(i)]]
+        attack = next((i for k, i in kinds if k and k != "anomaly score"), "")
+        words = r.get("message_msg") if says == "message_rule_id" else (lambda w: w[ids.index(attack)] if attack and len(w) == len(ids) else (w or [""])[0])(
+            _MODSEC_SAYS.findall(said))
+        ip, status = client or (_MODSEC_CLIENT.search(said) or [None, None])[1], str(status or "")
+        stopped = "Access denied" in said or status in ("403", "406") or str(r.get("action") or "").startswith("Intercepted")
+        # "detected": the request reached the site. The score of all rules says no kind of attack.
+        did = "blocked" if stopped else "detected" if attack and status[:1] in ("2", "5") else "matched"
+        m = re.match(r"[A-Z]{3,10} (\S+)", str(uri or ""))
+        new = {"ruleId": attack or (ids or [""])[0], "ruleName": words, "clientIp": ip, "securityAction": did, "sc-status": status,
+               "requestUri": m[1] if m else uri or (_MODSEC_URI.search(said) or [None, None])[1],
+               "clientRequestHTTPHost": site or (_MODSEC_SITE.search(said) or [None, None])[1], "userAgent": agent}
+        for k, v in new.items():
+            if v not in (None, "", "-"):
+                r.setdefault(k, v)
+        return
+
+
 def web_row(r):
     """A request that Cloudflare or a Google Cloud load balancer logged, under the names of a web
     server log beside its own: no rule and no count found the path, so 90,000 attack requests gave
@@ -138,6 +181,7 @@ def web_row(r):
     ip = _true_client(r)
     if ip:
         r.setdefault("true_client_ip", ip)
+    _modsecurity(r)
     # "status": 401 in a web server's JSON is the answer's code; the columns took it for the action.
     if any(k in r for k in _ASKED) and re.fullmatch(r"[1-5]\d\d", str(r.get("status") or "")):
         r.setdefault("sc-status", r["status"])

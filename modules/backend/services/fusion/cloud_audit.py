@@ -276,7 +276,22 @@ def _azure(r, op):
         out["intact.act"], out["intact.role"] = "azure-role-added", ", ".join(top)
         out["intact.role_tier"] = "top" if top else "other"
         out["intact.stage"] = "access"
+    if op.lower().startswith("microsoft.storage/storageaccounts/") and op.lower().endswith("/write"):
+        body = re.sub(r"[\\\s]", "", " ".join(v for v in r.row.values() if isinstance(v, str) and "{" in v)).lower()
+        weak = [n for n, rx in _WEAK_STORAGE if rx.search(body)]
+        if weak:
+            out["intact.weakened"] = ", ".join(weak)
     return out
+
+
+# A protection of a storage account that the request switches off.
+_WEAK_STORAGE = [(n, re.compile(rx)) for n, rx in (
+    ("anonymous reading", r'"allowblobpublicaccess":"?true'),
+    ("requests without encryption", r'"supportshttpstrafficonly":"?false'),
+    ("no copies of deleted files", r'deleteretentionpolicy":\{"enabled":"?false'),
+    ("no old versions", r'"isversioningenabled":"?false'),
+    ("open to every network", r'"publicnetworkaccess":"enabled"|"defaultaction":"allow"'),
+    ("shared keys", r'"allowsharedkeyaccess":"?true'))]
 
 
 # Microsoft 365 says "Role" where Entra says "RoleManagement".

@@ -73,8 +73,40 @@ def _list(v):
     return v if isinstance(v, list) else ([] if v is None else [v])
 
 
+# Lists of words: a flattened row has them as one text.
+_WORDS = {"cidrs", "ipv6Cidrs", "publicAccessCidrs", "policyArns", "principals", "accountIdsToAdd", "valuesToAdd"}
+
+
+def _tree(rec, root):
+    """rec[root] as AWS wrote it. An uploaded file is flattened first: "root.a.b" columns, lists as text,
+    and without this none of the facts below was ever found in one."""
+    if isinstance(rec.get(root), dict):
+        return rec[root]
+    out, pre = {}, root + "."
+    for k, v in rec.items():
+        if not isinstance(k, str) or not k.startswith(pre) or v is None or v == "":
+            continue
+        if isinstance(v, str):
+            if v.lower() in ("true", "false"):
+                v = v.lower() == "true"
+            elif v.startswith("[{"):
+                try:
+                    v = json.loads(v)
+                except ValueError:
+                    pass
+        *path, last = k[len(pre):].split(".")
+        if last in _WORDS and isinstance(v, str):
+            v = v.split(", ")
+        at = out
+        for part in path:
+            at = at.setdefault(part, {}) if isinstance(at, dict) else None
+        if isinstance(at, dict):
+            at[last] = v
+    return out
+
+
 def _own_account(rec):
-    ui = rec.get("userIdentity") if isinstance(rec.get("userIdentity"), dict) else {}
+    ui = _tree(rec, "userIdentity")
     return str(rec.get("recipientAccountId") or ui.get("accountId") or "")
 
 
@@ -162,8 +194,7 @@ def enrich(rec):
 
 def _facts(rec, f):
     name = str(rec.get("eventName") or "")
-    rp = rec.get("requestParameters") if isinstance(rec.get("requestParameters"), dict) else {}
-    ui = rec.get("userIdentity") if isinstance(rec.get("userIdentity"), dict) else {}
+    rp, ui = _tree(rec, "requestParameters"), _tree(rec, "userIdentity")
     own = _own_account(rec)
 
     # -- exposure ------------------------------------------------------------------
@@ -306,7 +337,7 @@ def _facts(rec, f):
                 f["shared_external"] = "true"
         if str(rp.get("allowExternalPrincipals")).lower() == "true":
             f["shared_external"] = "true"
-        re_ = rec.get("responseElements") if isinstance(rec.get("responseElements"), dict) else {}
+        re_ = _tree(rec, "responseElements")
         if any(isinstance(a, dict) and str(a.get("external")).lower() == "true"
                for a in _list(re_.get("resourceShareAssociations"))):
             f["shared_external"] = "true"
@@ -394,6 +425,16 @@ def _facts(rec, f):
                 d = _int(exp.get("Days"))
                 if d is not None and d <= 7:
                     f["short_expiry"] = "true"
+    if name in ("CopyObject", "PutObject", "CompleteMultipartUpload") and own and str(ui.get("accountId") or "") == own:
+        res = rec.get("resources")
+        if isinstance(res, str) and res.startswith("[{"):
+            try:
+                res = json.loads(res)
+            except ValueError:
+                pass
+        for x in _list(res):                               # our own user, the bucket of somebody else
+            if isinstance(x, dict) and x.get("type") == "AWS::S3::Bucket" and str(x.get("accountId") or own) != own:
+                f["bucket_foreign"] = "true"
     if name in ("CopyObject",) and str(rp.get("x-amz-server-side-encryption", "")).lower() == "aws:kms":
         src = str(rp.get("x-amz-copy-source") or "")
         if rp.get("bucketName") and src.lstrip("/").startswith(f"{rp['bucketName']}/"):

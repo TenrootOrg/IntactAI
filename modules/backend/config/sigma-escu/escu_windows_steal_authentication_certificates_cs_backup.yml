@@ -18,7 +18,7 @@ detection:
   sel1:
     EventID: '4876'
   condition: sel1
-level: low
+level: medium
 x-escu:
   type: Anomaly
   tests:

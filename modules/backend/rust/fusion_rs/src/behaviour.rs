@@ -154,6 +154,9 @@ lazy_re!(MFA, r"\b(mfa|2fa|multi.?factor|push|verify|verification|duo|authentica
 lazy_re!(AUTH, r"\b(log ?(in|on)|sign.?in|auth|authenticat\w*|password|session[ .]start|credential|sso|mfa|4624|4625|4771|4776)\b", I);
 lazy_re!(MFA_AUTH, r"\b(mfa|2fa|multi.?factor|factor|push verification|verify push|verification push|otp|authenticator|duo push)\b", I);
 lazy_re!(pub(crate) TEXT_AUTH, r"(?:for|user)\s+(?:invalid user\s+)?([A-Za-z0-9._@\\$-]{1,64})(?:/[\w -]{1,64})?\s+from\s+((?:\d{1,3}\.){3}\d{1,3})", I);
+// sshd writes the name as the visitor typed it, so only the last address is true; behaviour.py `_TEXT_SSHD`
+lazy_re!(pub(crate) TEXT_SSHD, r"(?:^|\bsshd(?:-session|-auth)?(?:\[\d+\])?:\s+)(?:Failed \S+ for (?:invalid user )?|Invalid user )(.*) from ([\da-fA-F:.]+) port \d+(?: ssh2)?\s*$");
+lazy_re!(pub(crate) TEXT_BYE, r"(?:^|\bsshd(?:-session|-auth)?(?:\[\d+\])?:\s+)Received disconnect from ");
 lazy_re!(TEXT_AAA, r"user\s*=\s*([A-Za-z0-9._@\\$-]{1,64})\s*:\s*user IP\s*=\s*((?:\d{1,3}\.){3}\d{1,3})", I);
 lazy_re!(TEXT_VPN, r"\buser:?\s+[<'\[]?(?!agent\b|authentication\b|name\b|login\b|is\b)([A-Za-z0-9._@\\$-]{1,64})[>'\]]?.{0,200}?(?:\bclient_ip|\bIP|\bfrom:|\[Source:)\s+<?((?:\d{1,3}\.){3}\d{1,3})", I);
 lazy_re!(TEXT_ADMIN, r#"(?:\bfrom\s+|\bPeer IP=)((?:\d{1,3}\.){3}\d{1,3})(?:/\d+)? .{1,100}? for user ?["\[]([^"\]]{1,64})["\]]"#, I);
@@ -305,7 +308,11 @@ fn auth_event(r: &Item, is_auth: bool) -> Option<(String, Val, bool, bool)> {
     let line = LINE_KEYS.iter().find_map(|k| raw.get(k).filter(|v| v.truthy())).map_or(Default::default(), |v| v.to_text());
     if (!user.truthy() || !src.truthy()) && !line.is_empty() {
         // The address of the phrase, not the first one of the line: that is the gateway's own.
-        let said = TEXT_AUTH.search(&line).or_else(|| TEXT_AAA.search(&line)).or_else(|| TEXT_VPN.search(&line)).map(|m| (m.get(1), m.get(2)))
+        let ssh = TEXT_SSHD.search(&line);
+        if ssh.is_none() && TEXT_BYE.is_match(&line) {
+            return None;
+        }
+        let said = ssh.or_else(|| TEXT_AUTH.search(&line)).or_else(|| TEXT_AAA.search(&line)).or_else(|| TEXT_VPN.search(&line)).map(|m| (m.get(1), m.get(2)))
             .or_else(|| TEXT_ADMIN.search(&line).map(|m| (m.get(2), m.get(1))));
         if let Some((who, from)) = said {
             user = or(&user, &who.unwrap_or("").into()).clone();

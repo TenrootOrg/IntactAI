@@ -121,7 +121,7 @@ fn list_rows(s: &str, at: usize) -> Option<(Vec<Row>, usize)> {
     }
     let rows: Option<Vec<Vec<Row>>> = parts.par_iter().map(|&(mut i, to)| {
         let skip = |i: usize| i + b[i..to.max(i)].iter().take_while(|c| b" \t\n\r".contains(c)).count();
-        let (mut out, mut f) = (Vec::new(), Flattener::in_list());
+        let (mut out, mut f) = (Vec::new(), Flattener::default());
         loop {
             i = skip(i);
             match if b[i] == b'{' { f.object(s, i) } else { None } {
@@ -381,8 +381,13 @@ fn list_text(l: &[Val]) -> Val {
     t.into()
 }
 
-/// `_splunk_export`: {"preview": false, "result": {...}} is its result.
+/// `_splunk_export`: {"preview": false, "result": {...}} is its result, a hit of Elasticsearch its `_source`.
 fn splunk(d: &Row) -> &Row {
+    if let Some(Val::Dict(r)) = d.get("_source") {
+        if d.iter().all(|(k, _)| k.starts_with('_') || matches!(&**k, "sort" | "fields" | "highlight")) {
+            return r;
+        }
+    }
     match d.get("result") {
         Some(Val::Dict(r)) if d.iter().all(|(k, _)| matches!(&**k, "preview" | "offset" | "result" | "lastrow" | "lastRow")) => r,
         _ => d,
@@ -561,12 +566,21 @@ fn has_event(s: &str) -> bool {
 /// `_event_table`: the fields of a Windows event kept as XML text in EventData, beside what the row says.
 pub fn event_table(rows: &mut [Row]) {
     rows.par_iter_mut().for_each_init(Names::default, |names, r| {
-        let Some(Val::Str(x)) = r.get("EventData") else { return };
         let Some(log) = r.get("EventLog").filter(|v| v.truthy()).cloned() else { return };
-        if r.get("EventID").is_none_or(Val::blank) || !x.contains("<Data") {
+        if r.get("EventID").is_none_or(Val::blank) {
             return;
         }
-        let x = x.clone();
+        let x = match r.get("EventData") {
+            Some(Val::Str(x)) if x.contains("<Data") => x.clone(),
+            x => {                                          // a workspace that reads the fields itself has no EventData
+                let source = r.get("Source").filter(|v| v.truthy()).cloned();
+                if let (false, Some(source), false) = (x.is_some_and(Val::truthy), source, r.has("Channel")) {
+                    r.set(names.get("Channel"), log);
+                    r.set_default(names.get("Provider_Name"), source);
+                }
+                return;
+            }
+        };
         r.set_default(names.get("Channel"), log);
         let source = r.get("Source").cloned().unwrap_or(Val::Null);
         r.set_default(names.get("Provider_Name"), source);

@@ -144,6 +144,51 @@ fn ports(rp: &Row) -> Vec<(Val, Val, Vec<String>)> {
     out
 }
 
+/// Lists of words: a flattened row has them as one text.
+const WORDS: [&str; 7] = ["cidrs", "ipv6Cidrs", "publicAccessCidrs", "policyArns", "principals", "accountIdsToAdd", "valuesToAdd"];
+
+/// `_tree`: rec[root] as AWS wrote it. An uploaded file is flattened first: "root.a.b" columns, lists as text.
+fn tree(rec: &Row, root: &str) -> Result<Row, Raised> {
+    if let Some(d) = dict(rec.get(root)) {
+        return Ok(d.clone());
+    }
+    let mut out = Row::new();
+    for (k, v) in rec.iter() {
+        let Some(rest) = k.strip_prefix(root).and_then(|r| r.strip_prefix('.')) else { continue };
+        if matches!(v, Val::Null) || v.as_str() == Some("") {
+            continue;
+        }
+        let (path, last) = rest.rsplit_once('.').map_or((None, rest), |(p, l)| (Some(p), l));
+        let mut v = v.clone();
+        if let Val::Str(t) = &v {
+            let t = t.clone();
+            match &*lower(&t) {
+                "true" => v = Val::Bool(true),
+                "false" => v = Val::Bool(false),
+                _ if t.starts_with("[{") => v = loads(&t)?.unwrap_or(v),
+                _ => {}
+            }
+        }
+        if let (true, Val::Str(t)) = (WORDS.contains(&last), &v) {
+            v = Val::List(t.split(", ").map(Val::from).collect());
+        }
+        let mut at = Some(&mut out);
+        for part in path.into_iter().flat_map(|p| p.split('.')) {
+            at = at.and_then(|d| {
+                d.set_default(part, Val::Dict(Row::new()));
+                match d.get_mut(part) {
+                    Some(Val::Dict(d)) => Some(d),
+                    _ => None,
+                }
+            });
+        }
+        if let Some(d) = at {
+            d.set(last, v);
+        }
+    }
+    Ok(out)
+}
+
 fn statements(doc: &Row) -> Vec<&Row> {
     dicts(doc.get("Statement"))
 }
@@ -185,8 +230,8 @@ fn read(rec: &Row, f: &mut Row) -> Result<(), Raised> {
     let none = Row::new();
     let name = rec.text("eventName");
     let name = name.as_str();
-    let rp = dict(rec.get("requestParameters")).unwrap_or(&none);
-    let ui = dict(rec.get("userIdentity")).unwrap_or(&none);
+    let (rp, ui) = (tree(rec, "requestParameters")?, tree(rec, "userIdentity")?);
+    let (rp, ui) = (&rp, &ui);
     let own = or_empty(either(rec.get("recipientAccountId"), ui.get("accountId")));
     let own = &*own;
     let yes = |f: &mut Row, k: &str| f.set(k, "true".into());
@@ -342,7 +387,7 @@ fn read(rec: &Row, f: &mut Row) -> Result<(), Raised> {
         }
     }
     if or_none(rec.get("eventSource")).starts_with("ram.") && matches!(name, "CreateResourceShare" | "AssociateResourceShare" | "UpdateResourceShare") {
-        let made = dict(rec.get("responseElements")).unwrap_or(&none);
+        let made = tree(rec, "responseElements")?;
         if list(rp.get("principals")).iter().map(|p| p.to_text()).any(|p| TWELVE_DIGITS.is_full(&p) && p != own)
             || is(rp.get("allowExternalPrincipals"), "true")
             || dicts(made.get("resourceShareAssociations")).iter().any(|a| is(a.get("external"), "true")) {
@@ -446,6 +491,16 @@ fn read(rec: &Row, f: &mut Row) -> Result<(), Raised> {
             if int(dict(r.get("Expiration")).and_then(|e| e.get("Days")), None)?.is_some_and(|d| d <= 7) {
                 yes(f, "short_expiry");
             }
+        }
+    }
+    // Our own user, the bucket of somebody else
+    if matches!(name, "CopyObject" | "PutObject" | "CompleteMultipartUpload") && !own.is_empty() && or_empty(ui.get("accountId")) == own {
+        let said = match rec.get("resources") {
+            Some(Val::Str(s)) if s.starts_with("[{") => loads(s)?,
+            v => v.cloned(),
+        };
+        if dicts(said.as_ref()).into_iter().any(|x| or_none(x.get("type")) == "AWS::S3::Bucket" && ![own, ""].contains(&&*or_empty(x.get("accountId")))) {
+            yes(f, "bucket_foreign");
         }
     }
     if name == "CopyObject" && is(rp.get("x-amz-server-side-encryption"), "aws:kms") {

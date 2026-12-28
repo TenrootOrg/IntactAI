@@ -260,3 +260,478 @@ detection:
 falsepositives:
 - A cluster administrator who looks for a fault
 level: high
+---
+title: Program With Administrator Rights Started Without Its Name
+id: da1770c1-d032-5643-99eb-23806183f7a2
+status: experimental
+description: The kernel saw a program with administrator rights start a shell without any argument. This is the trace of an attack on a memory error in that program.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_binary_launched_process_with_null_argv.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1068
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: process '(\S*/)?(su|sudo|pkexec|passwd|mount|umount|newgrp|chsh|chfn|gpasswd|doas)' launched '[^']+' with NULL argv
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Kernel Refused a False Network Filter
+id: 8b2cfdcd-816d-5ab8-b040-a4c45c8963a6
+status: experimental
+description: A program gave the kernel a network filter that writes outside its data. Attacks on the kernel try this to become administrator.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_pedit_offset_out_of_bounds.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1068
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: tc action pedit offset -?\d+ out of bounds
+  condition: sel
+falsepositives:
+- A wrong setting of a network tool
+level: medium
+---
+title: Ordinary Account Has the Number of the Administrator
+id: 883be4e7-fd4b-51f0-a0e0-4d9cf1998340
+status: experimental
+description: A session was opened for an account that is not root but has the user number 0, so it has all rights. Somebody changed the account or the list of accounts.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_malformed_auth_entry.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1136.001
+- attack.t1068
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: session opened for user (?!root\(|toor\()[\w.@-]+\(uid=0\)
+  condition: sel
+falsepositives:
+- A second administrator account that the company made itself
+level: high
+---
+title: Server Told to Read Its Own File Through a Template
+id: 750d0200-b06c-500d-88bf-f66cb213c04d
+status: experimental
+description: A request to a file server holds the command INCLUDE with the name of a file. A server with this error answers with the file, for example the list of signed-in users (CVE-2024-4040).
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/application/crushftp_server_side_template_injection.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: (?i)\b(GET|POST|PUT|HEAD)\s\S*(%3C|<)INCLUDE(%3E|>)[^\s*]+(%3C|<)(/|%2F)INCLUDE
+  condition: sel
+falsepositives:
+- A test of the own security team
+level: high
+---
+title: Root Signed In to a Virtualization Server From a Public Address
+id: a9ca4d3d-ce7d-598c-a460-a878feeea9ab
+status: experimental
+description: The account root signed in to an ESXi server from an address on the internet. The administration of such a server must not be open to the internet.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/application/esxi_external_root_login_activity.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1078
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: 'User root@(?!10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)\d{1,3}(\.\d{1,3}){3} logged in as '
+  condition: sel
+falsepositives:
+- A company network that uses public addresses inside
+level: high
+---
+title: Service Account of a Server Changed to a User
+id: 3f41c39d-340d-52f4-889d-72c093574ff3
+status: experimental
+description: 'The account of a web or database server became another user with su. Nobody signs in as such an account: an attacker who controls the server did it.'
+references:
+- https://github.com/linux-pam/linux-pam/blob/master/modules/pam_unix/pam_unix_sess.c
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548
+- attack.t1078.003
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: 'Successful su for \S+ by (www-data|apache|nginx|httpd|tomcat\d*|postgres|mysql|redis|nobody|node|jenkins)\b|\bsu(\[\d+\])?: \(to \S+\) (www-data|apache|nginx|httpd|tomcat\d*|postgres|mysql|redis|nobody|node|jenkins) on |\bsu(-l)?:session\): session opened for user \S+ by (\(uid=(33|48)\)|(www-data|apache|nginx|httpd|tomcat\d*|postgres|mysql|redis|nobody|node|jenkins)\(uid)'
+  condition: sel
+falsepositives:
+- A start script that changes the user in the false direction
+level: high
+---
+title: Administrator Command Run in Another Root Folder
+id: fb30f008-28a7-5405-80fc-73212d9d45a4
+status: experimental
+description: sudo ran a command with a root folder that a user made. An error in sudo then runs the libraries of the user as root (CVE-2025-32463).
+references:
+- https://github.com/sudo-project/sudo/blob/main/lib/eventlog/eventlog.c
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548.003
+- attack.t1068
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: '\bsudo(\[\d+\])?: +\S+ : .*\bCHROOT=(/tmp|/var/tmp|/dev/shm|/home|\.)\S* ;'
+  condition: sel
+falsepositives:
+- A build machine
+level: medium
+---
+title: Program With Administrator Rights Crashed in the Loader
+id: 47603702-e9b7-5d73-ac63-48879e75ea18
+status: experimental
+description: A program with administrator rights crashed while Linux loaded it. Attacks on an error in the loader give many such crashes before they work (CVE-2023-4911).
+references:
+- https://github.com/crowdsecurity/hub/blob/master/scenarios/crowdsecurity/CVE-2023-4911.yaml
+author: CrowdSec (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1068
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: 'kernel: .*\b(su|sudo|passwd|mount|umount|chfn|chsh|newgrp|gpasswd|pkexec)\[\d+\]: segfault .* in ld-'
+  condition: sel
+falsepositives:
+- A failed update of the C library
+level: medium
+---
+title: Many Sign-ins to SSH Left Open Until They Ended (counted event)
+name: intact_many_sign_ins_to_ssh_left_open
+id: 3c6c0fdf-2a5c-5549-86ac-6b2dc37f7502
+status: experimental
+description: 'Counted by: Many Sign-ins to SSH Left Open Until They Ended'
+references:
+- https://github.com/crowdsecurity/hub/blob/master/scenarios/crowdsecurity/ssh-cve-2024-6387.yaml
+author: CrowdSec (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+- attack.t1110
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: 'sshd(-session)?(\[\d+\])?: (fatal: )?Timeout before authentication for '
+  condition: sel
+falsepositives:
+- A monitor that only opens the port
+level: low
+---
+title: Many Sign-ins to SSH Left Open Until They Ended
+id: 61f5f31e-5e54-5674-bd51-e0ee89cb81a1
+status: experimental
+description: One address opened 10 or more SSH connections within 10 minutes and did not sign in. An attack on an error in SSH needs many of them (CVE-2024-6387).
+references:
+- https://github.com/crowdsecurity/hub/blob/master/scenarios/crowdsecurity/ssh-cve-2024-6387.yaml
+author: CrowdSec (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+- attack.t1110
+correlation:
+  type: event_count
+  rules:
+  - intact_many_sign_ins_to_ssh_left_open
+  group-by:
+  - intact.client
+  timespan: 10m
+  condition:
+    gte: 10
+falsepositives:
+- A monitor that only opens the port
+level: medium
+---
+title: Schedule of a Service Account Replaced
+id: 4cecc197-ecf4-57ea-b1ab-6fdcbc4566ea
+status: experimental
+description: The account of a web or database server got a new list of scheduled commands. Attackers do this so that their program starts again.
+references:
+- https://github.com/cronie-crond/cronie/blob/master/src/crontab.c
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1053.003
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: 'crontab(\[\d+\])?: \((www-data|apache|nginx|httpd|tomcat\d*|postgres|mysql|redis|nobody|node|jenkins)\) (REPLACE|END EDIT) \('
+  condition: sel
+falsepositives:
+- An application that sets its own schedule when it is installed
+level: high
+---
+title: Web Application Started a Shell
+id: 7045d398-b8bf-5cb2-b17d-8f2f61763d98
+status: experimental
+description: The error text of a web application shows that it started a shell. After an attack through a request, the application runs the commands of the attacker.
+references:
+- https://hunt.io/blog/react2shell-cve-2025-55182-nextjs-nodejs-rce
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.initial-access
+- attack.t1059.004
+- attack.t1190
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: 'Error: (Command failed: echo [A-Za-z0-9+/]{20,}|spawnSync /bin/(ba)?sh)|syscall: ''spawn(Sync)? /bin/(ba)?sh'''
+  condition: sel
+falsepositives:
+- An application that uses a shell by itself
+level: high
+---
+title: Shell in an Application Log Does Not Find a Download Tool
+id: 93668b7c-ca85-556d-a105-ffa1d53892f8
+status: experimental
+description: A shell looked for a tool that downloads or starts a program, and the machine does not have it. In the log of a server this is most often a failed step of an attack.
+references:
+- https://hunt.io/blog/react2shell-cve-2025-55182-nextjs-nodejs-rce
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.command-and-control
+- attack.t1105
+- attack.t1059.004
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: '(?:^|[\s\"''\]:])(/bin/)?(ba)?sh: (line )?(\d+: )?(curl|wget|chattr|busybox|nohup|\./[\w.-]+|/tmp/[\w./-]+): (command )?not found'
+  condition: sel
+falsepositives:
+- A script of the health check in a small container
+level: medium
+---
+title: All Other Sessions of a Database Stopped
+id: adc5500a-a944-55f7-adc2-f9f297b9248a
+status: experimental
+description: One command ended all other sessions of a database. Attackers do this before they delete it.
+references:
+- https://dev.to/aws-builders/help-my-database-was-compromised-3o2j
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1485
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: (?i)pg_terminate_backend\s*\(.*from\s+pg_stat_activity
+  condition: sel
+falsepositives:
+- A script that restores a database
+level: medium
+---
+title: Many Search Indexes Deleted (counted event)
+name: intact_many_search_indexes_deleted
+id: cbf7bcf6-0b43-5292-964f-3306ba87fc2b
+status: experimental
+description: 'Counted by: Many Search Indexes Deleted'
+references:
+- https://github.com/elastic/elasticsearch/blob/v8.15.0/server/src/main/java/org/elasticsearch/cluster/metadata/MetadataDeleteIndexService.java
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: MetadataDeleteIndexService\s*\].*\] deleting index
+  own:
+    text|re: \[[^\]\s]*(\d{4}[.-]\d{2}([.-]\d{2})?|-\d{6})(/\S+)?\] deleting index
+  condition: sel and not own
+falsepositives:
+- An administrator who removes a test system
+level: low
+---
+title: Many Search Indexes Deleted
+id: f6196ada-3044-577c-979e-d87b0d63f6b1
+status: experimental
+description: 10 or more indexes of a search server were deleted within 5 minutes, and their names show no date. Attackers empty open servers and ask for money.
+references:
+- https://github.com/elastic/elasticsearch/blob/v8.15.0/server/src/main/java/org/elasticsearch/cluster/metadata/MetadataDeleteIndexService.java
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_many_search_indexes_deleted
+  group-by:
+  - intact.program
+  timespan: 5m
+  condition:
+    gte: 10
+falsepositives:
+- An administrator who removes a test system
+level: high
+---
+title: Scheduled Command Fetches and Starts a Program
+id: fc1b60fe-ba20-5814-a995-346d085e9775
+status: experimental
+description: The scheduler of Linux got a program from the internet and started it. Attackers use it to come back after a restart.
+references:
+- https://attack.mitre.org/techniques/T1053/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1053.003
+- attack.t1105
+logsource:
+  product: server
+  service: line
+detection:
+  cron:
+    _text|re: 'CRON?D?(\[\d+\])?: \([^)]+\) CMD \(.{0,400}\b(curl|wget)\s.{0,300}https?://'
+  run:
+    _text|re: \bchmod\s+(-\w+\s+)?([0-7]{3,4}|[ugoa]*\+[rws]*x)|https?://\d{1,3}(\.\d{1,3}){3}[:/].{0,200}(>|-o|-O|\|)\s*\S+.{0,40}(&&|;)\s*\S*/\S+
+  known:
+    _text|re: https://(get\.docker\.com|sh\.rustup\.rs|deb\.nodesource\.com|rpm\.nodesource\.com|get\.k3s\.io|raw\.githubusercontent\.com/(helm|Homebrew|nvm-sh)/)
+  condition: cron and run and not known
+falsepositives:
+- The own update script of an administrator
+level: high
+---
+title: Management Service Ran a Script From the Internet
+id: d1b7ea5c-57d8-5f4d-be21-f3944c6ada3d
+status: experimental
+description: The service that sets up all machines fetched text from the internet and ran it. An attacker who controls it reaches every machine.
+references:
+- https://attack.mitre.org/techniques/T1072/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1072
+- attack.t1059.004
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    _text|re: \b(puppet-agent|puppet|chef-client|cinc-client|salt-minion|cfagent)(\[\d+\])?:.{0,300}\b(curl|wget)\s[^|]{0,300}\|\s*(sudo\s+)?(/(usr/)?bin/)?(ba|da|z|k)?sh\b
+  known:
+    _text|re: https://(get\.docker\.com|sh\.rustup\.rs|deb\.nodesource\.com|rpm\.nodesource\.com|get\.k3s\.io|raw\.githubusercontent\.com/(helm|Homebrew|nvm-sh)/)
+  condition: sel and not known
+falsepositives:
+- An installer in the own configuration
+level: high
+---
+title: Names of the Own Domain Guessed at the Name Server (counted event)
+name: intact_names_of_the_own_domain_guessed_at
+id: 305ee5a9-6285-59fc-b33d-aa2b8fbf6024
+status: experimental
+description: 'Counted by: Names of the Own Domain Guessed at the Name Server'
+references:
+- https://attack.mitre.org/techniques/T1590/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.reconnaissance
+- attack.t1590.002
+- attack.t1595.003
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    _text|re: 'dnsmasq\[\d+\]: (\d+ \S+ )?auth \S+ is NXDOMAIN'
+  condition: sel
+falsepositives:
+- A wrong configuration that asks again and again
+level: low
+---
+title: Names of the Own Domain Guessed at the Name Server
+id: f5645695-fa62-5a49-b2e7-6d5101b24a9a
+status: experimental
+description: The name server got questions for 100 or more names that do not exist within 5 minutes. Somebody guesses the names of the servers.
+references:
+- https://attack.mitre.org/techniques/T1590/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.reconnaissance
+- attack.t1590.002
+- attack.t1595.003
+correlation:
+  type: event_count
+  rules:
+  - intact_names_of_the_own_domain_guessed_at
+  group-by:
+  - Computer
+  timespan: 5m
+  condition:
+    gte: 100
+falsepositives:
+- A wrong configuration that asks again and again
+level: medium

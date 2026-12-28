@@ -36,7 +36,7 @@ detection:
     - '*. (*'
     - '*IEX*'
   condition: (sel1 and sel2 and sel3 and sel4)
-level: low
+level: medium
 x-escu:
   type: Anomaly
   tests:

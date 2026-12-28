@@ -103,7 +103,8 @@ pub fn pool() {
 }
 
 fn is_cloudtrail(rows: &[Row]) -> bool {
-    !rows.is_empty() && rows.iter().take(20).all(|r| ["eventTime", "eventSource", "eventName", "userIdentity.type"].iter().all(|k| r.has(k)))
+    !rows.is_empty() && rows.iter().take(20).all(|r| ["eventTime", "eventSource", "eventName"].iter().all(|k| r.has(k))
+        && r.iter().any(|(k, _)| k.starts_with("userIdentity")))
 }
 
 pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, lines: &mut Lines) -> Result<(Vec<Item>, Row), Failed> {
@@ -149,7 +150,7 @@ pub fn read_piece(input: Input, known: &mut Known, o: &Options, sigma: &Rules, l
             (fmt, rows, left, text)
         }
     };
-    if rows.first().is_some_and(|r| r.has("EventLog")) {
+    if rows.iter().take(300).any(|r| r.has("EventLog")) {
         parse::event_table(&mut rows);
     }
     rows.par_iter_mut().with_min_len(256).for_each(columns::network_audit::web_row);

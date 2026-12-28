@@ -13,7 +13,7 @@ import re
 import struct
 import zlib
 
-from . import chat_files, external_logs
+from . import chat_files, external_logs, log_store
 
 # (bytes at the start, what it is: a type of file_readers.READERS, or one that _WHERE explains)
 _MAGIC = (
@@ -39,6 +39,8 @@ _MEMORY_EXT = (".raw", ".mem", ".vmem", ".dmp", ".lime", ".img", ".bin")
 _SKIP_DIR = re.compile(r"(^|[/\\])(\.git|node_modules|__MACOSX|__pycache__)[/\\]")
 _HISTORY = re.compile(r"(^|[/\\])(\.?\w*_history|consolehost_history\.txt|fish_history)$", re.I)
 # What a machine starts by itself: cron, systemd, launch scripts.
+# The task itself: an event about a new task (4698) quotes the whole task too
+_TASK = re.compile(r"(<\?xml[^>]*>\s*)?(<!--.*?-->\s*)?<Task\b[^>]*schemas\.microsoft\.com/windows/2004/02/mit/task", re.S)
 _AUTOSTART = re.compile(r"(^|[/\\])(crontab|anacrontab|rc\.local|cron\.(d|daily|hourly|weekly|monthly)[/\\][^/\\]+"
                         r"|(spool[/\\]cron|crontabs)[/\\](.*[/\\])?[^/\\]+|[^/\\]+\.service)$", re.I)
 _SCRIPT = re.compile(r"\.(ps[md]?1|bat|cmd|sh|bash)$", re.I)
@@ -145,7 +147,7 @@ def identify(name, size, head, tail=b"") -> dict:
         return _yes("mailbox" if start.startswith("From ") else "e-mail")
     if _HISTORY.search(str(name or "")):
         return _yes("shell history")
-    if _AUTOSTART.search(str(name or "")) or "schemas.microsoft.com/windows/2004/02/mit/task" in start[:1000]:
+    if _AUTOSTART.search(str(name or "")) or _TASK.match(start):
         return _yes("autostart file")
     if _SCRIPT.search(base):
         return _yes("script")
@@ -195,6 +197,7 @@ def _zip(head, tail) -> dict:
 def _has_log_rows(text, base, cut=False) -> bool:
     """The log reader's own test on the start of the file. Free text (sshd, a product's
     own format) has no columns: it is a log when its lines start with a time."""
+    text = log_store.lines(text)
     s, doc = text.lstrip(), False
     if s[:1] == "{" or s[:1] == "[" and external_logs._one_json_document(text):
         # Cut in the middle of the document: its first complete records say enough.

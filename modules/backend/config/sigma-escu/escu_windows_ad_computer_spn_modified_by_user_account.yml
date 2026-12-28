@@ -39,7 +39,7 @@ detection:
     - '*NT AUTHORITY*'
     - '*SYSTEM'
   condition: (sel1 and sel2 and sel3 and not (sel4) and not (sel5) and not (sel6))
-level: low
+level: medium
 x-escu:
   type: Anomaly
   tests:

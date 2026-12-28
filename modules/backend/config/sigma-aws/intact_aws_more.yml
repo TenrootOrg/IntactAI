@@ -1,0 +1,609 @@
+# # AWS CloudTrail: more acts of attackers, from published rules and labelled logs.
+# 
+---
+title: AWS Lambda Layer Added To A Function By A Person
+id: 3daaa2fc-8696-5bd6-898b-62a4821c628b
+status: experimental
+description: 'A person gave a function another layer: code that runs inside the function and does not show in it.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_add_malicious_lambda_extension.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1525
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName|startswith: UpdateFunctionConfiguration
+    requestParameters.layers|exists: true
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- A developer updates a function
+level: medium
+---
+title: AWS Bedrock Guardrail Or Call Log Removed
+id: bd45bf53-f31a-5698-834a-61ec83135e56
+status: experimental
+description: The limits of an AI model, or the log of its calls, were deleted.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_bedrock_guardrail_update_delete.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - DeleteGuardrail
+    - DeleteModelInvocationLoggingConfiguration
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: AWS EC2 Startup Script Changed
+id: 85bef6c4-3c0e-5a20-bc8e-0238a73161c4
+status: experimental
+description: 'The script that a machine runs at its start was changed: at the next start it runs as administrator.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_ec2_startup_script_change.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1059
+- attack.t1037
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: ModifyInstanceAttribute
+    requestParameters.userData|exists: true
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: AWS Leaked Access Key Quarantined By An Inline Policy
+id: aaef56cb-ffc1-5af2-8ee3-4566c1650ce1
+status: experimental
+description: AWS found the key of this user in public and blocked a part of its rights.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_key_compromised.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: PutUserPolicy
+    requestParameters.policyName|contains: AWSCompromisedKeyQuarantine
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- 'None known: AWS does this only after it finds the key'
+level: high
+---
+title: AWS Macie Findings Paused Or Hidden
+id: 42b3e4da-3347-56d2-97b2-8a42fe81b62f
+status: experimental
+description: The service that finds lost personal data was paused, or its findings come late or not at all.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_macie_evasion.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+  - eventName:
+    - DisableMacie
+    - DisassociateFromMasterAccount
+    - DisassociateFromAdministratorAccount
+    - CreateFindingsFilter
+    - DeleteClassificationExportConfiguration
+    eventSource: macie2.amazonaws.com
+  - eventName: UpdateMacieSession
+    requestParameters.status: PAUSED
+  - eventName: UpdateMacieSession
+    requestParameters.findingPublishingFrequency: SIX_HOURS
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: AWS Database Activity Log Stopped
+id: 77277d06-a167-57bb-8e68-eb896f372e5c
+status: experimental
+description: The live log of all statements of a database was stopped.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_rds_activity_stream_stopped.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: StopActivityStream
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: high
+---
+title: AWS Database Deleted Without A Last Copy
+id: 762b18f9-b384-5aa2-aaa4-f3af741905a6
+status: experimental
+description: A database or its automatic copies were deleted and no last copy was kept.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_rds_automated_backup_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1490
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+  - eventName:
+    - DeleteDBInstance
+    - DeleteDBCluster
+    requestParameters.skipFinalSnapshot:
+    - true
+    - 'true'
+  - eventName:
+    - DeleteDBInstanceAutomatedBackup
+    - DeleteDBClusterAutomatedBackup
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- A test database
+level: medium
+---
+title: AWS Database Connected To Storage By A New Role
+id: d406f906-041e-50bd-8c1b-4af0bd36837e
+status: experimental
+description: A database can now write its tables to a storage bucket.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_rds_iam_role_added.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.collection
+- attack.t1537
+- attack.t1530
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - AddRoleToDBInstance
+    - AddRoleToDBCluster
+    requestParameters.featureName|contains: Export
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- A planned export
+level: medium
+---
+title: AWS Database Log File Downloaded By A Person (counted event)
+name: intact_aws_database_log_file_downloaded_by_a
+id: 780a9f8e-f165-58ba-a8ea-baedebf6b6f8
+status: experimental
+description: 'Counted by: AWS Database Log File Downloaded By A Person'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_rds_log_file_downloaded.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1005
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - DownloadDBLogFilePortion
+    - DownloadCompleteDBLogFile
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- An administrator examines an error
+level: low
+---
+title: AWS Database Log File Downloaded By A Person
+id: ef0da0c4-81ca-51c1-a83f-21ebdbf573cc
+status: experimental
+description: A person downloaded the log of a database five or more times within an hour. It can hold passwords and data.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_rds_log_file_downloaded.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1005
+correlation:
+  type: event_count
+  rules:
+  - intact_aws_database_log_file_downloaded_by_a
+  group-by:
+  - userIdentity.arn
+  timespan: 1h
+  condition:
+    gte: 5
+falsepositives:
+- An administrator examines an error
+level: medium
+---
+title: AWS Protection Of A Bucket Removed
+id: 3e80a721-be6b-5c8c-8923-7465ae00896a
+status: experimental
+description: The encryption, the second copy or the old versions of a bucket were switched off. This comes before files are deleted or encrypted.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_s3_security_control_disabling.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562
+- attack.t1490
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+  - eventName:
+    - DeleteBucketEncryption
+    - DeleteBucketReplication
+    - DeleteObjectLockConfiguration
+  - eventName: PutBucketVersioning
+    requestParameters.VersioningConfiguration.Status: Suspended
+  - eventName: PutBucketVersioning
+    requestParameters.VersioningConfiguration.MfaDelete: Disabled
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: AWS Several Protections Of Buckets Removed By One User (counted event)
+name: intact_aws_several_protections_of_buckets_removed_by
+id: e50ba6d0-2af4-5f66-8a16-8a7bc73f5bfe
+status: experimental
+description: 'Counted by: AWS Several Protections Of Buckets Removed By One User'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_s3_security_control_disabling.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562
+- attack.t1490
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+  - eventName:
+    - DeleteBucketEncryption
+    - DeleteBucketReplication
+    - DeleteObjectLockConfiguration
+    - DeleteBucketPolicy
+    - DeleteBucketPublicAccessBlock
+    - PutBucketLogging
+  - eventName: PutBucketVersioning
+    requestParameters.VersioningConfiguration.Status: Suspended
+  - eventName: PutBucketVersioning
+    requestParameters.VersioningConfiguration.MfaDelete: Disabled
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- A bucket is prepared for its removal
+level: low
+---
+title: AWS Several Protections Of Buckets Removed By One User
+id: a79e2f83-8e4d-50ff-8537-5b363a99d8fa
+status: experimental
+description: One user switched off three or more different protections of storage buckets within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_s3_security_control_disabling.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562
+- attack.t1490
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_several_protections_of_buckets_removed_by
+  group-by:
+  - userIdentity.arn
+  timespan: 1h
+  condition:
+    gte: 3
+    field: eventName
+falsepositives:
+- A bucket is prepared for its removal
+level: high
+---
+title: AWS Ransom Note Written To A Bucket
+id: 92b7c37f-425d-510e-93eb-3a9a75d6fa2a
+status: experimental
+description: A file with the name of a ransom note was written to a bucket.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_s3_ransomware_note_upload.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - PutObject
+    - CopyObject
+    requestParameters.key|re: (?i)(how[_ -]?to[_ -]?(decrypt|recover|restore|get)|(decrypt|recover|restore)[_ -]?(your|my|all)?[_ -]?(files?|data|instructions?)|ransom[_ -]?note|readme[_ -]?(to|for)[_ -]?(decrypt|restore)|your[_ -]?files[_ -]?(are|have)|files[_ -]?encrypted)[^/]*\.(txt|html?|hta|md|rtf)$
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- None known
+level: high
+---
+title: AWS Sign-in Provider Deleted
+id: c08a2b81-8596-5dcb-b809-2c53f73fca3b
+status: experimental
+description: 'The central sign-in to the account was deleted: users cannot sign in, or an attacker removes the traces.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_saml_activity.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.defense-evasion
+- attack.t1531
+- attack.t1484.002
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - DeleteSAMLProvider
+    - DeleteOpenIDConnectProvider
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: AWS Object Copied To A Bucket Of Another Account
+id: a73a2add-df64-5689-9020-a12c0198a2d5
+status: experimental
+description: Somebody with an account of this organisation wrote a file to a bucket of another account.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_s3_copy_object_to_external_account_bucket.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1537
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+  - intact.bucket_foreign: 'true'
+    intact.person: 'true'
+  - intact.bucket_foreign: 'true'
+    userAgent|contains:
+    - aws-cli
+    - rclone
+    - s5cmd
+    - Cyberduck
+    - S3 Browser
+    - WinSCP
+    - MinIO
+    - Boto3
+  usual:
+    userIdentity.type: AWSService
+  failed:
+    errorCode|exists: true
+  condition: selection and not usual and not failed
+falsepositives:
+- A partner gets files on purpose
+level: medium
+---
+title: AWS Request Refused By A Network Endpoint
+id: 392e9d29-56b7-53f3-b810-22f13bcf9533
+status: experimental
+description: 'A machine of this network used an account or a bucket that the network does not permit: often a key of another account, used to send data out.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/aws_cloudtrail_rules/aws_vpce_access_denied.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1537
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    errorCode: VpceAccessDenied
+  condition: selection
+falsepositives:
+- A wrong setting of the endpoint
+level: medium
+---
+title: AWS Task Made That Runs On A Schedule Or An Event
+id: 6decc354-0083-514a-88ac-a7a07b954e30
+status: experimental
+description: A person connected a function to a schedule or to an event, or let another service start it.
+references:
+- https://attack.mitre.org/techniques/T1546/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1546
+- attack.t1053
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName|startswith:
+    - PutTargets
+    - CreateSchedule
+    - AddPermission
+    - CreateEventSourceMapping
+    eventSource:
+    - events.amazonaws.com
+    - scheduler.amazonaws.com
+    - lambda.amazonaws.com
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- A developer builds an application
+level: low
+---
+title: AWS Machine Image Or Disk Copy Made By A Person
+id: 3e748374-4c24-58ae-a8d5-9c0046c1e29a
+status: experimental
+description: A person made an image or a copy of a disk.
+references:
+- https://attack.mitre.org/techniques/T1525/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.collection
+- attack.t1525
+- attack.t1578.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - CreateImage
+    - CreateSnapshot
+    - CreateSnapshots
+    - ImportImage
+    - RegisterImage
+    eventSource: ec2.amazonaws.com
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- A backup
+level: low
+---
+title: AWS Disk Deleted By A Person
+id: 5ad26c66-f87a-51e4-a3ef-7b269d5a884d
+status: experimental
+description: A person deleted a disk.
+references:
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: DeleteVolume
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- The clean-up of old machines
+level: low
+---
+title: AWS Encryption Key Of A Bucket Changed By A Person
+id: 75d8e183-886b-5c60-a5fd-a56070cdeddd
+status: experimental
+description: A person gave a bucket another key. New files cannot be read without it.
+references:
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: PutBucketEncryption
+    requestParameters.ServerSideEncryptionConfiguration.Rule.ApplyServerSideEncryptionByDefault.KMSMasterKeyID|exists: true
+    intact.person: 'true'
+  failed:
+    errorCode|exists: true
+  condition: selection and not failed
+falsepositives:
+- A planned change of the encryption
+level: low

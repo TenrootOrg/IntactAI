@@ -110,7 +110,7 @@ class Case(unittest.TestCase):
 class EveryRuleLoads(Case):
     def test_all_load_with_their_own_id(self):
         import yaml
-        docs = [d for d in yaml.safe_load_all(open(os.path.join(S.AZURE_BUNDLED, "intact_azure_audit.yml"))) if d]
+        docs = [d for f in sorted(os.listdir(S.AZURE_BUNDLED)) for d in yaml.safe_load_all(open(os.path.join(S.AZURE_BUNDLED, f))) if d]
         self.assertEqual(len({d["id"] for d in docs}), len(docs))
         self.assertLessEqual(set(self.loaded["skipped"]), {"below level"}, "only the bases of the counts")
         self.assertEqual(len(self.loaded["correlations"]), sum("correlation" in d for d in docs))

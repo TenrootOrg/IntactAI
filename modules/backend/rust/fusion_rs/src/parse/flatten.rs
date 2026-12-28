@@ -90,8 +90,6 @@ pub struct Flattener {
     pub cells: Cells,
     /// The way to the member that is read: "a.b"
     path: String,
-    /// The objects are the entries of one JSON list.
-    in_list: bool,
 }
 
 /// The number of plain bytes in front: no quote, no backslash, no control character.
@@ -111,10 +109,6 @@ fn plain(b: &[u8]) -> usize {
 }
 
 impl Flattener {
-    pub fn in_list() -> Self {
-        Flattener { in_list: true, ..Default::default() }
-    }
-
     /// The object that starts at byte `at`: (its row, the place behind it).
     pub fn object(&mut self, s: &str, at: usize) -> Option<(Row, usize)> {
         let mut out = self.cells.start();
@@ -155,8 +149,8 @@ impl Flattener {
                 self.path.push('.');
             }
             self.path.push_str(key);
-            if depth == 0 && self.in_list && key == "_source" {
-                return None;                               // it stands for the whole record
+            if depth == 0 && key == "_source" {
+                return None;                               // it can stand for the whole record
             }
             let (n, true) = self.cells.way(&self.path)? else { return None };
             let c = *b.get(i)?;

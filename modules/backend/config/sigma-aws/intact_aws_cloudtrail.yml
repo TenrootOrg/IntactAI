@@ -1404,6 +1404,7 @@ detection:
     eventName:
     - CreateTrafficMirrorSession
     - CreateTrafficMirrorTarget
+    - CreateTrafficMirrorFilterRule
   filter:
     errorCode|exists: true
   condition: selection and not filter

@@ -44,7 +44,7 @@ detection:
     - '*C:\\Windows\\System32\\eventvwr.msc*'
     - '*C:\\Windows\\System32\\certmgr.msc*'
   condition: (sel1 and sel2 and sel3 and not (sel4))
-level: low
+level: medium
 x-escu:
   type: Anomaly
   tests:

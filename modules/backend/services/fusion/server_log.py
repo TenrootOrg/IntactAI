@@ -236,7 +236,9 @@ def of_line(s, row=()) -> dict:
     m = _SYSLOG_PROGRAM.match(s)
     if m:
         got["intact.program"] = m.group(1)
-    m = _IPV4.search(s)
+    from .behaviour import _TEXT_SSHD
+    m = _TEXT_SSHD.search(s)                               # the name before the address is the visitor's own text
+    m = _IPV4.search(s, m.start(2) if m else 0)
     if m:
         got["intact.client"] = m.group()
         m = _USER.search(s)
@@ -303,9 +305,12 @@ def joins(n, ev) -> None:
     elif kind == "falco":
         got = {"rule": ev["intact.alert"], "severity": ev["intact.level"]}
     elif kind == "text" and ev.get("intact.client"):
-        from .behaviour import _TEXT_AUTH, _TEXT_PAM
+        from .behaviour import _TEXT_AUTH, _TEXT_BYE, _TEXT_PAM, _TEXT_SSHD
         s = ev["_text"]
-        m = _TEXT_AUTH.search(s)
+        m = _TEXT_SSHD.search(s)
+        if not m and _TEXT_BYE.search(s):
+            return
+        m = m or _TEXT_AUTH.search(s)
         if m:
             got = {"user": m.group(1), "src_ip": m.group(2)}
         else:
@@ -342,6 +347,9 @@ def facts(row) -> dict:
         return {}
     if "org.keycloak.events" in str(row.get("syslog_header") or ""):   # a file of its lines alone: columns already
         return {"intact.line": "keycloak"}
+    m = _FALCO.search(str(row.get("syslog_header") or ""))   # its text form: the facts in brackets became the columns
+    if m:
+        return {"intact.line": "falco", "intact.level": _FALCO_LEVEL.get(m.group(1).lower(), "low"), "intact.alert": m.group(2)[:300]}
     if {"priority", "rule", "output"} <= tails.keys() and any("outputfields." in k for k in full):
         return {"intact.line": "falco", "intact.level": _FALCO_LEVEL.get(str(tails["priority"]).lower(), "low"), "intact.alert": str(tails["rule"])[:300]}
     out = _audit_columns(full, row) or _web_of_columns(look, row)

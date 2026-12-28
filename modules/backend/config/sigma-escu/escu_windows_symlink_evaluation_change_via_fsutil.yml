@@ -29,7 +29,7 @@ detection:
   sel5:
     CommandLine: '*SymlinkEvaluation*'
   condition: ((sel1 or sel2) and sel3 and sel4 and sel5)
-level: low
+level: medium
 x-escu:
   type: Anomaly
   tests:

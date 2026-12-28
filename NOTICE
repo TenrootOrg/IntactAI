@@ -57,8 +57,8 @@ Sigma rules
   Copyright (c) SigmaHQ contributors
   Source:  https://github.com/SigmaHQ/sigma
   License: Detection Rule License (DRL) 1.1
-  (rules adapted in modules/backend/config/sigma-gcp, modules/backend/config/sigma-cloud and
-  modules/backend/config/sigma-saas)
+  (rules adapted in modules/backend/config/sigma-gcp, modules/backend/config/sigma-cloud,
+  modules/backend/config/sigma-linux and modules/backend/config/sigma-saas)
 
 Splunk security_content (detections adapted to Sigma in modules/backend/config/sigma-escu,
 modules/backend/config/sigma-azure, modules/backend/config/sigma-gcp, modules/backend/config/sigma-network and
@@ -74,8 +74,10 @@ modules/backend/config/sigma-linux and modules/backend/config/sigma-saas)
   License: MIT
   Source:  https://github.com/Azure/Azure-Sentinel
 
-Panther panther-analysis (detections adapted to Sigma in modules/backend/config/sigma-gcp,
-modules/backend/config/sigma-network, modules/backend/config/sigma-cloud and modules/backend/config/sigma-saas)
+Panther panther-analysis (detections adapted to Sigma in modules/backend/config/sigma-aws,
+modules/backend/config/sigma-azure, modules/backend/config/sigma-gcp, modules/backend/config/sigma-network,
+modules/backend/config/sigma-cloud and modules/backend/config/sigma-saas; its test logs in
+tests/fixtures/rule_examples.jsonl)
   Copyright 2023 Panther Labs, Inc.
   License: Apache-2.0
   Source:  https://github.com/panther-labs/panther-analysis
@@ -84,6 +86,28 @@ Falco plugins (gcpaudit and k8saudit rules adapted to Sigma in modules/backend/c
   Copyright (c) The Falco Authors
   License: Apache-2.0
   Source:  https://github.com/falcosecurity/plugins
+
+Falco rules, Aqua Security Tracee and MITRE CAR (detections adapted in modules/backend/config/sigma-linux)
+  Copyright (c) The Falco Authors; Aqua Security Software Ltd.; The MITRE Corporation
+  License: Apache-2.0
+  Source:  https://github.com/falcosecurity/rules
+           https://github.com/aquasecurity/tracee
+           https://github.com/mitre-attack/car
+
+CrowdSec hub (scenarios adapted in modules/backend/config/sigma-linux)
+  Copyright (c) CrowdSec
+  License: MIT
+  Source:  https://github.com/crowdsecurity/hub
+
+FalconFriday (detections adapted in modules/backend/config/sigma-linux)
+  Copyright (c) FalconForce
+  License: BSD-3-Clause
+  Source:  https://github.com/FalconForceTeam/FalconFriday
+
+hayabusa-rules (rules adapted in modules/backend/config/sigma-linux/intact_windows.yml)
+  Copyright (c) Yamato Security and the rules' authors
+  License: Detection Rule License (DRL) 1.1
+  Source:  https://github.com/Yamato-Security/hayabusa-rules
 
 Google Security Operations detection-rules (adapted to Sigma in modules/backend/config/sigma-gcp
 and modules/backend/config/sigma-saas)

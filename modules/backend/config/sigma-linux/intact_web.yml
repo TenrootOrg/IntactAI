@@ -449,3 +449,172 @@ detection:
 falsepositives:
 - Any use
 level: low
+---
+title: Known Attack Path in a Web Request, Answered
+id: 6a4fa0e3-51a9-52f4-b7a1-2aaafdaa475b
+status: experimental
+description: The request has the exact form of an attack on a known error of a server product, and the server answered with success. Examine what the address did after it.
+references:
+- https://github.com/crowdsecurity/hub/tree/master/appsec-rules/crowdsecurity
+- https://github.com/splunk/security_content/tree/develop/detections/web
+author: CrowdSec, Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  sel:
+    intact.web|re: (?i)(/\.\.;/|;/\.\./|/;/(web-inf|meta-inf)/|/mifs/c/(app|aft)store/fob/.*(`|gpath\[|thevalue)|/api/v4/.*[?&]file\.(path|size)=|/bin/get/main/solrsearch.*execute\(|/bin/(ssx|jsx|skin)/.*\.\./|/webtools/control/(main|view|testservice|showdatetime|forgotpassword)[;/].*programexport|/api/v2\.0/cmdb/system/admin.*\.\./|/api/v2\.0/.{0,120}/cgi-bin/fwbcgi|/php/utils/createremoteappwebsession\.php/.*\.js\.map|/admin/ajax\.php.*module=freepbx\\+modules\\+endpoint.*['\"]|/admin/config\.php.*fwbrand=.*\.\.|/rest/id-pools/executecommand|/cgi-bin/nas_sharing\.cgi.*(cmd=15|system=)|/locales/locale\.json\?.*locale=\.\./|/toolbox-resource/\.\./|/static/link/\.\./|/app\?service=page/setupcompleted|[?&][^=&]*--env=|/dana-cached/hc/hc_launcher\.[\d.]+\.jar.*\.\./|/api/v1/totp/user-backup-code/(\.\./)+|/v1/postgres/recovery/(backup|restore)|/ctcwebservice/ctcwebservicebean|/servlet/taskmanager/\.\.|/clients/mycrl.*(\.\./){2})
+    intact.web_ok: 'true'
+  condition: sel
+falsepositives:
+- A security scan of the own team, a page that answers 200 for each address
+level: high
+---
+title: Options of the Program in a PHP Request
+id: 2f0109f8-f633-5e50-8b2d-3dfa2f0e838e
+status: experimental
+description: The request gives the PHP program options through a hidden character. On Windows, PHP then runs the code of the attacker (CVE-2024-4577).
+references:
+- https://github.com/crowdsecurity/hub/blob/master/appsec-rules/crowdsecurity/vpatch-CVE-2024-4577.yaml
+author: CrowdSec (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  sel:
+    cs-uri-query|re: (?i)(^|[& +])%AD[a-z]\+|(^|[& +])%ADd
+    intact.web_ok: 'true'
+  condition: sel
+falsepositives:
+- A security scan of the own team
+level: high
+---
+title: Unsigned Sign-in Token in a Web Request
+id: 83669869-0df3-5ebf-9931-84a5ac1465fb
+status: experimental
+description: The request holds a sign-in token that says it has no signature. A server that takes it lets everybody in as each user.
+references:
+- https://datatracker.ietf.org/doc/html/rfc8725
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1550.001
+logsource:
+  product: server
+  service: web
+detection:
+  sel:
+    cs-uri-query|re: eyJ(hbGciOiJ|0eXAiOiJKV1QiLCJhbGciOiJ)(ub25l|Tm9uZ|OT05F)
+  condition: sel
+falsepositives:
+- A test of the developers
+level: medium
+---
+title: Settings of an AI Assistant Served by the Web Server
+id: cca40d75-b8ef-58f8-adf9-6c3582f1970c
+status: experimental
+description: The web server gave out the settings of an assistant for programmers. They often hold keys for other services.
+references:
+- https://github.com/crowdsecurity/hub/blob/master/appsec-rules/crowdsecurity/generic-ai-assistant-config-probe.yaml
+author: CrowdSec (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  product: server
+  service: web
+detection:
+  sel:
+    intact.web|re: (?i)/\.(claude|cursor|codex|continue|aider|windsurf|gemini|kiro|cline)/[\w.-]+|/\.mcp\.json|/\.vscode/mcp\.json|/\.config/claude/
+    intact.web_ok: 'true'
+  condition: sel
+falsepositives:
+- A site that answers 200 for each address
+level: medium
+---
+title: Archive Import of the Mail Server Used
+id: 598e81f2-2eea-51da-ac98-9e5919252461
+status: experimental
+description: The request gives the mail server an archive that it unpacks. Attackers write a web shell this way. The attack also works when the answer is an error.
+references:
+- https://github.com/crowdsecurity/hub/blob/master/scenarios/crowdsecurity/CVE-2022-37042.yaml
+author: CrowdSec (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.persistence
+- attack.t1190
+- attack.t1505.003
+logsource:
+  product: server
+  service: web
+detection:
+  sel:
+    intact.web|re: (?i)/service/extension/backup/mboximport\?\S*account-name=
+    cs-method: POST
+  condition: sel
+falsepositives:
+- An administrator who imports a mailbox
+level: high
+---
+title: Certificate Asked For Through the Web Page of the Authority
+id: a94ff581-e1a5-5122-9053-448eaddfbf6d
+status: experimental
+description: Somebody asked the certificate authority for a certificate through its web page. In a relay attack, the attacker gets a certificate of a server this way and signs in with it.
+references:
+- https://github.com/FalconForceTeam/FalconFriday/blob/main/0xFF-0294-ADCS_Certificate_Requested_via_Web_Interface.md
+author: FalconForce (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1649
+logsource:
+  product: server
+  service: web
+detection:
+  sel:
+    intact.web|re: (?i)/certsrv/certfnsh\.asp
+    cs-method: POST
+    intact.web_ok: 'true'
+  condition: sel
+falsepositives:
+- A user who needs a certificate
+level: medium
+---
+title: Code Interface of an AI Application Called
+id: 4f9e34b2-e61d-5bf7-8006-a8843650a4f8
+status: experimental
+description: The request sends program code to an application for AI workflows, and the server took it. Without a sign-in, everybody can run programs there (CVE-2025-3248).
+references:
+- https://github.com/crowdsecurity/hub/blob/master/appsec-rules/crowdsecurity/vpatch-CVE-2025-3248.yaml
+author: CrowdSec (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059
+logsource:
+  product: server
+  service: web
+detection:
+  sel:
+    intact.web|re: (?i)/api/v1/(validate/code|node-load-method/custommcp)|/mcp-rest/test/|/easyuse/save/\S*custom_nodes
+    cs-method: POST
+    intact.web_ok: 'true'
+  condition: sel
+falsepositives:
+- The own users of the application
+level: medium

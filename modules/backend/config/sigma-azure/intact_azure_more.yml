@@ -1,0 +1,558 @@
+# # Azure, Entra and Intune: more acts of attackers, from published rules and labelled logs.
+# 
+---
+title: Azure Storage Account Protection Switched Off
+id: 0a1bac0c-1f51-57a4-a107-e31d628f1659
+status: experimental
+description: A storage account now permits anonymous reading or requests without encryption, or it keeps no copies of deleted files.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_storage_blob_anonymous_access_enabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.collection
+- attack.t1562.007
+- attack.t1530
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op|startswith: microsoft.storage/storageaccounts/
+    intact.weakened|re: anonymous|without encryption|no copies|no old versions
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A new storage account for a public web site
+level: medium
+---
+title: Azure Place Of The Logs Deleted
+id: 49f43514-8c64-52d0-9dad-83d5dd681be0
+status: experimental
+description: The place that logs are sent to or kept in was deleted.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_log_analytics_workspace_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+- attack.t1070
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.eventhub/namespaces/eventhubs/delete
+    - microsoft.eventhub/namespaces/delete
+    - microsoft.operationalinsights/workspaces/delete
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Azure Alarm Rules Deleted or Muted
+id: 29b9b04d-b24a-5930-9c2c-53aa503ddd39
+status: experimental
+description: Rules that report an attack were deleted, or their alarms are hidden.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_alert_rules_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.insights/alertrules/delete
+    - microsoft.insights/metricalerts/delete
+    - microsoft.insights/scheduledqueryrules/delete
+    - microsoft.insights/activitylogalerts/delete
+    - microsoft.insights/actiongroups/delete
+    - microsoft.security/alertssuppressionrules/write
+    - microsoft.securityinsights/alertrules/delete
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Azure Copies For A Recovery Deleted
+id: 7dd2984a-2f70-5cc7-be09-ea1923be67c1
+status: experimental
+description: The backup of machines or files, or the rule that protects it from deletion, was deleted.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_recovery_services_container_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.recoveryservices/vaults/delete
+    - microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/delete
+    - microsoft.recoveryservices/vaults/backupfabrics/protectioncontainers/protecteditems/delete
+    - microsoft.compute/restorepointcollections/delete
+    - microsoft.storage/storageaccounts/blobservices/containers/immutabilitypolicies/delete
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- An old system is removed
+level: high
+---
+title: Azure Network Traffic Recorded
+id: 6abbfb42-55eb-5969-8fb0-c3c88f7266e2
+status: experimental
+description: Somebody records the network traffic of a machine.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_network_packet_capture_enabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1040
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.network/networkwatchers/startpacketcapture/action
+    - microsoft.network/networkwatchers/packetcaptures/write
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- An administrator examines an error
+level: medium
+---
+title: Azure Network Watcher Deleted
+id: e0993fe4-965a-548a-a7cd-418e9172a52b
+status: experimental
+description: The service that records the network traffic was deleted.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_network_watcher_deleted.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.network/networkwatchers/delete
+    - microsoft.network/networkwatchers/flowlogs/delete
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Azure Vault Emptied For Ever
+id: ec489cc6-4847-5c30-b73c-b15d142a52d7
+status: experimental
+description: 'A deleted vault was removed for ever: its keys and secrets cannot come back.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_keyvault_purged.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.keyvault/locations/deletedvaults/purge/action
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A test vault
+level: medium
+---
+title: Azure Files Locked With A Key Of The Attacker
+id: de03e267-2b8a-5c89-96e6-da42af2d3d3b
+status: experimental
+description: Files of a storage account cannot be read any more, because somebody encrypted them with an own key.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_storage_blob_cpk_encryption_detected.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  product: azure
+  service: activitylogs
+detection:
+  selection:
+    statusText: BlobUsesCustomerSpecifiedEncryption
+  condition: selection
+falsepositives:
+- An application that uses own keys and has lost one
+level: high
+---
+title: Azure Many Files Deleted From Storage (counted event)
+name: intact_azure_many_files_deleted_from_storage
+id: b5bfb0fd-b983-5ce5-b548-5dceb0f4c9e1
+status: experimental
+description: 'Counted by: Azure Many Files Deleted From Storage'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_storage_blob_bulk_deletion.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: azure
+  service: activitylogs
+detection:
+  selection:
+    operationName:
+    - DeleteBlob
+    - DeleteContainer
+    - DeleteFile
+    category:
+    - StorageDelete
+    - StorageWrite
+  condition: selection
+falsepositives:
+- A rule of the storage account removes old files
+level: low
+---
+title: Azure Many Files Deleted From Storage
+id: 4a23b57b-a5f5-560b-ad86-ee69d0b8541d
+status: experimental
+description: 100 or more files of one storage account were deleted within 10 minutes.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_activity_rules/azure_storage_blob_bulk_deletion.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_azure_many_files_deleted_from_storage
+  group-by:
+  - resourceId
+  timespan: 10m
+  condition:
+    gte: 100
+falsepositives:
+- A rule of the storage account removes old files
+level: medium
+---
+title: Azure AD Administrator Took The Right Over All Subscriptions
+id: b69ab0c1-ecff-5793-887c-1073975b48f9
+status: experimental
+description: An administrator of the directory gave himself the right over all Azure resources.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/azure_signin_rules/azure_elevate_user_access_admin.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1098.003
+- attack.t1548.005
+logsource:
+  product: azure
+  service: auditlogs
+detection:
+  selection:
+    operationName|contains: has elevated their access to User Access Administrator
+  condition: selection
+falsepositives:
+- The first set-up of a subscription
+level: high
+---
+title: Intune Script Sent To Devices
+id: dad5709f-1b4f-597a-b716-af30ae56f860
+status: experimental
+description: A script that runs on the devices of the organisation was made, changed or sent.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/intune_rules/intune_new_device_management_script.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1072
+- attack.t1059.001
+logsource:
+  product: azure
+detection:
+  selection:
+    operationName|re: (?i)^(create|patch|assign)\w* ?Device(Management|Shell|Compliance|Health|Custom)\w*Script
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Intune Many Devices Wiped or Removed (counted event)
+name: intact_intune_many_devices_wiped_or_removed
+id: 14002c96-34b7-5b96-9840-ca9912e2af23
+status: experimental
+description: 'Counted by: Intune Many Devices Wiped or Removed'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/microsoft_intune_bulk_wipe.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1561
+logsource:
+  product: azure
+detection:
+  selection:
+    operationName|re: (?i)^(wipe|retire|delete|cleanWindowsDevice|remove) ?ManagedDevice
+  condition: selection
+falsepositives:
+- Old devices are removed
+level: low
+---
+title: Intune Many Devices Wiped or Removed
+id: d7349223-9093-5c0f-a737-a263d84e3ddf
+status: experimental
+description: One user wiped or removed five or more devices within an hour.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/cloud/microsoft_intune_bulk_wipe.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+- attack.t1561
+correlation:
+  type: event_count
+  rules:
+  - intact_intune_many_devices_wiped_or_removed
+  group-by:
+  - identity
+  timespan: 1h
+  condition:
+    gte: 5
+falsepositives:
+- Old devices are removed
+level: critical
+---
+title: Intune Program Sent To Devices (counted event)
+name: intact_intune_program_sent_to_devices
+id: d4e516e4-80e3-5cd3-a614-5e9892d91e6a
+status: experimental
+description: 'Counted by: Intune Program Sent To Devices'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/intune_rules/intune_create_modify_client_app.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1072
+logsource:
+  product: azure
+detection:
+  selection:
+    operationName|re: (?i)^(create|assign) ?MobileApp( |$|Assignment)
+  condition: selection
+falsepositives:
+- New programs are prepared
+level: low
+---
+title: Intune Program Sent To Devices
+id: 8fbb6dea-e476-5141-a053-4ad37e5cd99b
+status: experimental
+description: One user made or sent three or more programs to the devices within an hour.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/intune_rules/intune_create_modify_client_app.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1072
+correlation:
+  type: event_count
+  rules:
+  - intact_intune_program_sent_to_devices
+  group-by:
+  - identity
+  timespan: 1h
+  condition:
+    gte: 3
+falsepositives:
+- New programs are prepared
+level: medium
+---
+title: Azure Task Made That Runs On A Schedule Or An Event
+id: e2eac751-21a7-5247-8a1c-b3e082f3ec75
+status: experimental
+description: A workflow or a function was made or changed. It starts by itself and can copy or send data.
+references:
+- https://attack.mitre.org/techniques/T1546/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1546
+- attack.t1053
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.logic/workflows/write
+    - microsoft.eventgrid/eventsubscriptions/write
+    - microsoft.web/sites/functions/write
+    - microsoft.web/sites/write
+    - microsoft.automation/automationaccounts/jobschedules/write
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A developer builds an application
+level: low
+---
+title: Azure Role Taken From An Account
+id: 0db916d4-3177-5073-8347-1fbf5004f54a
+status: experimental
+description: An account lost a role. Attackers lock out the administrators this way.
+references:
+- https://attack.mitre.org/techniques/T1531/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1531
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.authorization/roleassignments/delete
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A user changes to another team
+level: low
+---
+title: Azure Disk Deleted
+id: 10cbd719-aec9-5b19-9772-c63ddf3768bc
+status: experimental
+description: A disk was deleted.
+references:
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.compute/disks/delete
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The clean-up of old machines
+level: low
+---
+title: Azure Access Key Of A Storage Account Made New
+id: 1e960801-0ff6-5ab4-8c03-92f6979dbb95
+status: experimental
+description: The access key of a storage account was made new. Programs with the old key lose access.
+references:
+- https://attack.mitre.org/techniques/T1098/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1098
+- attack.t1552
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.storage/storageaccounts/regeneratekey/action
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A planned change of the key
+level: low
+---
+title: Azure Encryption Key Of A Storage Account Changed
+id: 31e41edf-41be-5d52-8b51-3a3cf1e077cd
+status: experimental
+description: A storage account got another key for new files.
+references:
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.storage/storageaccounts/encryptionscopes/write
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A planned change of the encryption
+level: low
+---
+title: Azure Settings Of The Stored Files Changed
+id: 5f22c6c0-5281-5bcb-9429-68d4112224c6
+status: experimental
+description: The settings that keep old and deleted versions of files were changed. The log does not say to what.
+references:
+- https://attack.mitre.org/techniques/T1490/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.defense-evasion
+- attack.t1490
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.op:
+    - microsoft.storage/storageaccounts/blobservices/write
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A planned change of the storage
+level: low

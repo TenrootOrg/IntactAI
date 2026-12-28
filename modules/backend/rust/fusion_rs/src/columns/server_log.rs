@@ -5,7 +5,7 @@ use super::cloudtrail::unquote;
 use super::event::loads;
 use super::text::find_ipv4;
 use super::{or_empty, Raised};
-use crate::behaviour::{TEXT_AUTH, TEXT_PAM};
+use crate::behaviour::{TEXT_AUTH, TEXT_BYE, TEXT_PAM, TEXT_SSHD};
 use crate::parse::{kv_row, syscall, Cells};
 use crate::pyre::{I, S};
 use crate::sigma::engine::not_served;
@@ -265,7 +265,8 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
     if let Some(m) = SYSLOG_PROGRAM.begin(s) {
         out.set("intact.program", m.get(1).unwrap_or("").into());
     }
-    if let Some(ip) = find_ipv4(s) {
+    let said = TEXT_SSHD.search(s);                        // the name before the address is the visitor's own text
+    if let Some(ip) = said.as_ref().map_or_else(|| find_ipv4(s), |m| m.get(2).and_then(find_ipv4)) {
         out.set("intact.client", ip.into());
         if let Some(m) = USER.search(s) {
             out.set("intact.user", lower(m.get(1).or(m.get(2)).unwrap_or("")).into());
@@ -396,7 +397,11 @@ pub fn joins(n: &mut Row, ev: &Row) {
         Some("text") if ev.has("intact.client") => {
             let Some(s) = text("_text") else { return };
             let own = |v: Option<&str>| v.map(String::from);
-            if let Some(m) = TEXT_AUTH.search(&s) {
+            let ssh = TEXT_SSHD.search(&s);
+            if ssh.is_none() && TEXT_BYE.is_match(&s) {
+                return;
+            }
+            if let Some(m) = ssh.or_else(|| TEXT_AUTH.search(&s)) {
                 got.extend([("user", own(m.get(1))), ("src_ip", own(m.get(2)))]);
             } else if let Some(m) = TEXT_PAM.search(&s) {
                 got.extend([("user", own(m.get(2))), ("src_ip", own(m.get(1)))]);
@@ -431,6 +436,9 @@ fn facts<'a>(r: &Fields<'a>, own: Own<'_, 'a>) -> Result<Row, Raised> {
     }
     if or_empty(own("syslog_header")).contains("org.keycloak.events") {   // a file of its lines alone: columns already
         return Ok(Row(vec![("intact.line".into(), "keycloak".into())]));
+    }
+    if let Some(m) = FALCO.search(or_empty(own("syslog_header")).as_ref()) {   // its text form: the facts in brackets became the columns
+        return Ok(falco(m.get(1).unwrap_or(""), m.get(2).unwrap_or("")));
     }
     if let (Some(p), Some(rule), true) = (look(r, &["priority"]), look(r, &["rule"]), look(r, &["output"]).is_some()) {
         if r.keys.iter().any(|(k, _)| k.contains("outputfields.")) {

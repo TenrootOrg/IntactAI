@@ -2,7 +2,7 @@
 //! one set of names. Facts, never a verdict: levels live in the rules.
 use super::event::loads;
 use super::{chars, gcp_audit, or_empty};
-use crate::value::{digit, head, lower, strip, Row, Str, Val};
+use crate::value::{digit, head, is_space, lower, strip, Row, Str, Val};
 use crate::{json, lazy_re};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
@@ -458,9 +458,27 @@ fn azure<'a>(r: &Fields, op: &str, cells: impl Iterator<Item = (&'a Str, &'a Val
         out.set("intact.role", top.join(", ").into());
         out.set("intact.role_tier", if top.is_empty() { "other" } else { "top" }.into());
         out.set("intact.stage", "access".into());
+    } else if low.starts_with("microsoft.storage/storageaccounts/") && low.ends_with("/write") {
+        let body: String = lower(&cells.filter_map(|(_, v)| v.as_str()).filter(|v| v.contains('{')).collect::<Vec<_>>().join(" "))
+            .chars().filter(|c| *c != '\\' && !is_space(*c)).collect();
+        let weak: Vec<&str> = [("anonymous reading", ANONYMOUS.is_match(&body)), ("requests without encryption", PLAIN_HTTP.is_match(&body)),
+            ("no copies of deleted files", NO_COPIES.is_match(&body)), ("no old versions", NO_VERSIONS.is_match(&body)),
+            ("open to every network", EVERY_NETWORK.is_match(&body)), ("shared keys", SHARED_KEYS.is_match(&body))]
+            .into_iter().filter(|(_, hit)| *hit).map(|(n, _)| n).collect();
+        if !weak.is_empty() {
+            out.set("intact.weakened", weak.join(", ").into());
+        }
     }
     out
 }
+
+// A protection of a storage account that the request switches off.
+lazy_re!(ANONYMOUS, r#""allowblobpublicaccess":"?true"#);
+lazy_re!(PLAIN_HTTP, r#""supportshttpstrafficonly":"?false"#);
+lazy_re!(NO_COPIES, r#"deleteretentionpolicy":\{"enabled":"?false"#);
+lazy_re!(NO_VERSIONS, r#""isversioningenabled":"?false"#);
+lazy_re!(EVERY_NETWORK, r#""publicnetworkaccess":"enabled"|"defaultaction":"allow""#);
+lazy_re!(SHARED_KEYS, r#""allowsharedkeyaccess":"?true"#);
 
 /// Microsoft 365 says "Role" where Entra says "RoleManagement".
 fn category_of(k: &str) -> &'static str {

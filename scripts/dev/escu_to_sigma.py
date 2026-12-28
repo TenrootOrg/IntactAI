@@ -246,6 +246,21 @@ PROMOTE = {
     "Linux Auditd Insert Kernel Module Using Insmod Utility", "Linux Auditd Nopasswd Entry In Sudoers File",
     "Linux Auditd Possible Access To Credential Files", "Linux Auditd Possible Setuid Execve Privesc",
     "Linux Auditd Setuid Using Chmod Utility", "Linux Auditd Find Ssh Private Keys",
+    # 2026-12-28: the only sign of an attack in Splunk's recordings, no hit in 1.24 M ordinary events
+    "Linux Shell Pseudo Device Reverse Shell", "Socat Remote TCP Connection with Local Echo Disabled",
+    "Linux Suspicious Staging of Alternate System Files", "Linux Possible GSM Privilege Escalation",
+    "Windows AppCertDLL Modification Via Command Line", "Windows AD Computer SPN Modified By User Account",
+    "Windows Get-Variable.EXE Execution from WindowsApps Folder", "Windows InProcServer32 New Outlook Form",
+    "Windows Execution of Microsoft MSC File In Suspicious Path",
+    "Windows FFmpeg Audio and Video Device Discovery", "Windows FFmpeg DirectShow Video Capture",
+    "Windows Modify Registry AuthenticationLevelOverride", "Windows NetSupport RMM DLL Loaded By Uncommon Process",
+    "Windows Netspy Network Scanner Execution", "Windows Powershell Commands from DNS TXT",
+    "Windows Process Accessing Windows Recall Directory", "Windows Steal Authentication Certificates CS Backup",
+    "Windows Symlink Evaluation Change via Fsutil", "Windows Theme File Creation in Unusual Location",
+    "Windows WinSCP Configuration Security Access", "Windows Linked Policies In ADSI Discovery",
+    "Windows Root Domain linked policies Discovery", "Windows PowerShell IIS Components WebGlobalModule Usage",
+    "Windows Powershell Import Applocker Policy", "Windows Apache Benchmark Binary",
+    "Windows Enable Win32 ScheduledJob via Registry",
 }
 
 

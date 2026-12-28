@@ -1,0 +1,481 @@
+# # GitHub, Okta, Auth0, Duo, Slack and Salesforce: more acts of attackers.
+# 
+---
+title: GitHub Command Hidden in a Title, Comment or Branch Name
+id: 19d2a1fe-f9e5-50ce-9223-b9e66acef09e
+status: experimental
+description: A title, a branch name or an author name holds a shell command. A workflow that puts this text in a script runs it with the secrets of the repository.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/github_rules/github_malicious_pr_titles.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.initial-access
+- attack.t1195.002
+- attack.t1059.004
+logsource:
+  product: github_webhook
+  service: intact
+detection:
+  selection:
+  - saas.pullrequesttitle|re: (\$\([^)]*\b(curl|wget|bash|sh|nc|python3?|perl|echo|cat|env|printenv|base64|node|eval|id|whoami)\b[^)]*\)|\$\{IFS\}|(curl|wget)\s[^\n]{4,200}\|\s*(sudo\s+)?(ba|z)?sh\b)
+  - saas.pullrequestheadref|re: (\$\([^)]*\b(curl|wget|bash|sh|nc|python3?|perl|echo|cat|env|printenv|base64|node|eval|id|whoami)\b[^)]*\)|\$\{IFS\}|(curl|wget)\s[^\n]{4,200}\|\s*(sudo\s+)?(ba|z)?sh\b)
+  - saas.issuetitle|re: (\$\([^)]*\b(curl|wget|bash|sh|nc|python3?|perl|echo|cat|env|printenv|base64|node|eval|id|whoami)\b[^)]*\)|\$\{IFS\}|(curl|wget)\s[^\n]{4,200}\|\s*(sudo\s+)?(ba|z)?sh\b)
+  - saas.pagespagename|re: (\$\([^)]*\b(curl|wget|bash|sh|nc|python3?|perl|echo|cat|env|printenv|base64|node|eval|id|whoami)\b[^)]*\)|\$\{IFS\}|(curl|wget)\s[^\n]{4,200}\|\s*(sudo\s+)?(ba|z)?sh\b)
+  - saas.headcommitauthorname|re: (\$\([^)]*\b(curl|wget|bash|sh|nc|python3?|perl|echo|cat|env|printenv|base64|node|eval|id|whoami)\b[^)]*\)|\$\{IFS\}|(curl|wget)\s[^\n]{4,200}\|\s*(sudo\s+)?(ba|z)?sh\b)
+  - saas.headcommitauthoremail|re: (\$\([^)]*\b(curl|wget|bash|sh|nc|python3?|perl|echo|cat|env|printenv|base64|node|eval|id|whoami)\b[^)]*\)|\$\{IFS\}|(curl|wget)\s[^\n]{4,200}\|\s*(sudo\s+)?(ba|z)?sh\b)
+  condition: selection
+falsepositives:
+- A person writes about a shell command in a title
+level: high
+---
+title: GitHub Repository Made by a Self-spreading Worm
+id: f1012854-95fc-5897-a3b1-3f443b3c79e5
+status: experimental
+description: The description of this repository is the mark of a worm that publishes stolen secrets.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/github_rules/github_shai_hulud_repo_created.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.credential-access
+- attack.t1567.001
+- attack.t1195.002
+logsource:
+  product: github_webhook
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - created
+    - edited
+    - publicized
+    saas.repositorydescription|re: (?i)sha[i1]-?hulud
+  condition: selection
+falsepositives:
+- A security team tests with this name
+level: critical
+---
+title: GitHub Two Factors No Longer Necessary
+id: aa4a3c45-fb53-5346-a8ee-10895d9bd38e
+status: experimental
+description: The organisation permits members without a second factor again.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/github_rules/github_org_auth_modified.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556.006
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - org.disable_two_factor_requirement
+    - business.disable_two_factor_requirement
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: high
+---
+title: GitHub Security Function Turned Off
+id: 543068bc-c1cb-5d3d-8792-ad870136eb7d
+status: experimental
+description: The search for secrets or weak packages in the code was switched off.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/github_rules/github_advanced_security_change.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event|re: ^(repository_secret_scanning(_push_protection)?|repository_vulnerability_alerts?|repository_dependency_graph|repository_advisory|repository_code_scanning|business_secret_scanning(_push_protection)?|org_secret_scanning(_push_protection)?|business_advanced_security|dependabot_alerts|dependabot_security_updates|advanced_security)\.(disable|disabled|disable_for_new_repos)$|^(org|repo|business)\.(advanced_security_(disabled|policy_selected_member_disabled)|codeql_disabled|secret_scanning_disabled)$
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: GitHub Branch Protection Removed
+id: be3fe88d-abd5-544c-ae7c-b7c7fac23be6
+status: experimental
+description: The rule that asks for a review before a change was removed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/github_rules/github_branch_protection_disabled.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - protected_branch.destroy
+    - repository_ruleset.destroy
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: GitHub Repository Moved to Another Owner
+id: 2d68c197-5ac8-51b5-8434-8640ed0ad642
+status: experimental
+description: A repository with its history was given to another account or organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/github_rules/github_repository_transfer.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.001
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - repo.transfer
+    - repo.transfer_outgoing
+    - repo.transfer_start
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: GitHub Own Machine for Workflows Added
+id: 2eda753d-bf95-50d5-90cc-9cea50b02dc4
+status: experimental
+description: A machine was connected that runs the workflows. An attacker who controls it keeps a way in and reads the secrets.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/application/github/audit/github_self_hosted_runner_changes_detected.yml
+author: SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1543
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - org.register_self_hosted_runner
+    - repo.register_self_hosted_runner
+    - enterprise.register_self_hosted_runner
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: GitHub Address Allowed or Blocked
+id: 129d5b32-ecc1-56d0-9d10-fc91f388ce20
+status: experimental
+description: The list of addresses that can reach the organisation was changed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/github_rules/github_org_ip_allowlist.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.007
+logsource:
+  product: github
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - ip_allow_list_entry.create
+    - ip_allow_list_entry.update
+    - ip_allow_list_entry.destroy
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Okta Support Can Enter the Organisation
+id: 8232791a-8c53-5385-92ca-dc7e0fa2e7f7
+status: experimental
+description: A person of the Okta support can act in the organisation, or did so.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/okta_rules/okta_account_support_access.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.persistence
+- attack.t1199
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user.session.impersonation.grant
+    - user.session.impersonation.initiate
+  condition: selection
+falsepositives:
+- An open support case
+level: medium
+---
+title: Okta Second Factor Turned Off for Everybody
+id: a869bbfd-c548-56a8-80ea-85af6f17e9b5
+status: experimental
+description: A kind of second factor was switched off for the whole organisation.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/okta_rules/okta_admin_disabled_mfa.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1556.006
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: system.mfa.factor.deactivate
+  condition: selection
+falsepositives:
+- A weak factor is replaced by a strong one
+level: high
+---
+title: Okta Password Reset by the Support
+id: d72f6d51-44cb-55ac-89f1-4026537d0d85
+status: experimental
+description: The support reset the password or the second factor of a user.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/okta_rules/okta_support_reset.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - user.account.reset_password
+    - user.mfa.factor.update
+    - user.mfa.factor.deactivate
+    intact.actor: system@okta.com
+    saas.transactionid: unknown
+  condition: selection
+falsepositives:
+- An open support case
+level: medium
+---
+title: Okta Stored Password of an Application Shown
+id: 28d46d27-ab33-57bf-bb14-e521ad75370e
+status: experimental
+description: A person made the stored password of an application visible.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/okta_rules/okta_password_accessed.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+logsource:
+  product: okta
+  service: intact
+detection:
+  selection:
+    intact.event: application.user_membership.show_password
+  condition: selection
+falsepositives:
+- A user looks up an own password
+level: medium
+---
+title: Auth0 Leaked Password Used
+id: 75db86e6-15c1-537b-8199-973648b5f28f
+status: experimental
+description: A sign-in used a password that is known from a leak.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/auth0_rules/auth0_leaked_password_login_attempt.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1110.004
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - pwd_leak
+    - signup_pwd_leak
+    - reset_pwd_leak
+  condition: selection
+falsepositives:
+- A user with an old password
+level: medium
+---
+title: Auth0 Address or Account Blocked After an Attack
+id: c8fa7990-aca4-544e-b02a-d3dbdc642d6f
+status: experimental
+description: Auth0 blocked an address or an account after too many failed sign-ins.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/auth0_rules/auth0_limits.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110
+logsource:
+  product: auth0
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - limit_wc
+    - limit_mu
+    - limit_sul
+    - limit_delegation
+  condition: selection
+falsepositives:
+- A user who forgot the password
+level: medium
+---
+title: Duo User Reported a Request as Fraud
+id: b835f82f-c668-59a5-b259-fdd1e84f2a61
+status: experimental
+description: 'A user got a request for a second factor without a sign-in of their own: somebody has the password.'
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/duo_rules/duo_user_action_fraudulent.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.initial-access
+- attack.t1621
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event: authentication
+    saas.result:
+    - fraud
+    - FRAUD
+  condition: selection
+falsepositives:
+- A user pressed the wrong button
+level: high
+---
+title: Duo Code Without a Second Factor Shown
+id: 61176a8a-7353-5b44-a4d5-4c573152b961
+status: experimental
+description: An administrator opened the code that lets a user sign in without a device.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/duo_rules/duo_admin_bypass_code_viewed.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event: bypass_view
+  condition: selection
+falsepositives:
+- The help desk helps a user
+level: medium
+---
+title: Duo Rules Changed or Deleted
+id: 6479b8a0-e1f5-582f-8c5e-a965ba882205
+status: experimental
+description: The rules that say when a second factor is necessary were changed.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/duo_rules/duo_admin_policy_updated.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: duo
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - policy_update
+    - policy_delete
+    - policy_bulk_delete
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Slack Organisation or Wall Between Teams Deleted
+id: 308a0482-4ec1-5403-9346-b0c482be40ba
+status: experimental
+description: A workspace or the wall that keeps two groups apart was deleted.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/slack_rules/slack_information_barrier_modified.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.defense-evasion
+- attack.t1485
+- attack.t1562
+logsource:
+  product: slack
+  service: intact
+detection:
+  selection:
+    intact.event:
+    - organization_deleted
+    - workspace_deleted
+    - barrier_deleted
+  condition: selection
+falsepositives:
+- 'An administrator does this on purpose: confirm who and why'
+level: medium
+---
+title: Salesforce Very Many Records Taken in One Bulk Job
+id: f1fb9415-4de3-5ff3-95bb-3bdb62b77d8e
+status: experimental
+description: One job took 100,000 or more records out.
+references:
+- https://github.com/panther-labs/panther-analysis/blob/main/rules/salesforce_rules/salesforce_bulk_data_exfiltration.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.collection
+- attack.t1213.004
+- attack.t1567
+logsource:
+  product: salesforce
+  service: intact
+detection:
+  selection:
+    intact.event|contains: BulkApi
+    saas.operationtype|re: (?i)^query
+    saas.recordsprocessed|gte: 100000
+  condition: selection
+falsepositives:
+- The nightly copy of a data warehouse
+level: medium

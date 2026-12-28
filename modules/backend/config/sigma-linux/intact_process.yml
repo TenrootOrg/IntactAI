@@ -434,3 +434,1145 @@ detection:
 falsepositives:
 - A cleanup program
 level: medium
+---
+title: Administrator Rights Used to Open a Shell Through Another Program
+id: b17d2010-d9b5-5e24-8db0-97afb9557637
+status: experimental
+description: A user with the right to run one program as administrator used that program to open a shell. The shell has administrator rights, so the limit in the sudo settings has no effect.
+references:
+- https://gtfobins.github.io/
+- https://research.splunk.com/stories/linux_privilege_escalation/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  tool:
+    CommandLine|re: \bsudo\s+(-[ugpCTRD]\s+\S+\s+|-\S+\s+)*(\S*/)?(busybox|c[89]9|gcc|composer|cpulimit|csvtool|emacs|gdb|gem|make|mysql|octave(-cli)?|openvpn|php\d*|puppet|rpm|ruby|sqlite3|find|g?awk|mawk|nawk|node|python[\d.]*|perl|lua|vim?|view|nano|less|more|man|ed|ftp|tar|zip|nmap|tcpdump|env|nice|ionice|time|timeout|taskset|stdbuf|expect|script|screen|socat|xargs|pip3?|git|journalctl|systemctl|wget|rsync|scp|ssh|capsh|flock|setarch|unshare|strace|ltrace|watch)\s
+  shell:
+  - CommandLine|re: (?i)(system|term|spawn\w*|exec\w*|os\.\w+|popen|passthru|pty)\s*(\(|=)?\s*[(\"' ]*(/usr)?/bin/(ba|da|z|k)?sh\b(?!\s+-\w*c\b)
+  - CommandLine|re: (-e|-c|-b|--eval|--up|--command|--rsh|call|\.shell|\\!|!)[ =\"':!]*(/usr)?(/bin/)?(ba|da|z)?sh[\"']?(\s|;|$)
+  - CommandLine|re: \bsudo\s+(-[ugpCTRD]\s+\S+\s+|-\S+\s+)*(\S*/)?busybox\s+(a|ba)?sh\b
+  - CommandLine|re: -(exec|ok)\s+(/usr)?/bin/(ba|da|z)?sh\s*(-p\s*)?\\?;?( -quit)?\s*$
+  usual:
+    CommandLine|re: \bsudo\s+(-[ugpCTRD]\s+\S+\s+|-\S+\s+)*(\S*/)?(ssh|env|timeout|flock|xargs|nice|ionice|time|screen|script|watch|unshare|setarch)\s.*\b(ba|da|z)?sh\s+(-\w*c\b|\S+\.sh\b)
+  condition: tool and shell and not usual
+falsepositives:
+- An administrator who opens a shell in an unusual way
+level: medium
+---
+title: Start File Written by a Program That Is No Installer
+id: 594b8e3e-6163-5bf3-8ca2-25b302d3d8b4
+status: experimental
+description: 'A program wrote a file that Linux runs by itself: at the start, at a sign-in, or when a device appears. The program was no installer of packages.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_udev_rule_created.yml
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_motd_script_added.yml
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_file_creation_in_system_generator_directory.yml
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_suspicious_xdg_autostart.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1546
+- attack.t1547
+- attack.t1037
+logsource:
+  product: linux
+  category: file_event
+detection:
+  file:
+    TargetFilename|re: ^(/etc/udev/rules\.d/|/(usr/)?lib/udev/rules\.d/|/etc/update-motd\.d/|/(usr/|etc/|usr/local/)?(lib/)?systemd/(system|user)-generators/|/etc/xdg/autostart/.*\.desktop|/etc/rc\.local|/etc/init\.d/|/etc/ld\.so\.preload|/etc/NetworkManager/dispatcher\.d/|/etc/apt/apt\.conf\.d/)|/\.config/autostart/[^/]*\.desktop
+  installer:
+    Image|endswith:
+    - /dpkg
+    - /rpm
+    - /yum
+    - /dnf
+    - /apt
+    - /apt-get
+    - /snapd
+    - /zypper
+    - /pacman
+    - /apk
+    - /packagekitd
+    - /unattended-upgrade
+    - /dpkg-deb
+    - /tar
+    - /rsync
+    - /cloud-init
+  condition: file and not installer
+falsepositives:
+- An administrator or a configuration tool that adds such a file
+level: medium
+---
+title: Basic Program of Linux Replaced
+id: ffc8e97d-3f53-503a-a4c5-b5761f7c597a
+status: experimental
+description: A program that is no installer of packages wrote over a basic program of Linux. A changed ps, ls or sshd hides the attacker or collects passwords.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_possible_system_binary_backdoor.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1036.005
+- attack.t1554
+logsource:
+  product: linux
+  category: file_event
+detection:
+  file:
+    TargetFilename|re: ^(/usr)?/s?bin/(cat|cp|ls|lsof|mv|netstat|ps|ss|top|login|sshd|sudo|su|passwd|find|grep|id|who|w|last|ifconfig|ip|kill|crontab)$
+  installer:
+    Image|endswith:
+    - /dpkg
+    - /rpm
+    - /yum
+    - /dnf
+    - /apt
+    - /apt-get
+    - /snapd
+    - /zypper
+    - /pacman
+    - /apk
+    - /packagekitd
+    - /unattended-upgrade
+    - /dpkg-deb
+    - /tar
+    - /rsync
+    - /cloud-init
+  condition: file and not installer
+falsepositives:
+- The build of a system image
+level: high
+---
+title: Container Started With the Whole Disk of the Machine
+id: c4cb1a23-2cf8-58d3-bdbf-396835b5d0c7
+status: experimental
+description: A container was started with the disk of the machine inside. Who is administrator in the container can change every file of the machine.
+references:
+- https://attack.mitre.org/techniques/T1611/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+- attack.t1610
+logsource:
+  category: process_creation
+detection:
+  run:
+    CommandLine|re: \b(docker|podman|nerdctl|crictl|ctr)\b.*\b(run|create)\b
+  disk:
+    CommandLine|re: ((-v|--volume)[ =]?[\"']?/:/|type=bind,(src|source)=/,)
+  condition: run and disk
+falsepositives:
+- A monitoring agent that reads the machine from a container
+level: high
+---
+title: Shell Opened in the Machine From a Container
+id: af7cb28e-885d-5381-8b34-64aaa3c3f794
+status: experimental
+description: nsenter entered the first process of the machine. From a container with too many rights, this gives a shell on the machine itself.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/cisco_isovalent___potential_escape_to_host.yml
+- https://attack.mitre.org/techniques/T1611/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bnsenter\b.*(-t|--target)[ =]?1(\s|$)
+  kube:
+    ParentCommandLine|contains:
+    - kubelet
+    - node-shell
+  condition: sel and not kube
+falsepositives:
+- A maintenance tool for cluster nodes
+level: high
+---
+title: Program Got a Right Close to Administrator With setcap
+id: 39e6797b-eb98-50b4-bf25-6c8af83cd544
+status: experimental
+description: A program file got a right with which every user can become administrator or read every file. Attackers leave such a file as a way back.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_setuid_using_setcap_utility.yml
+- https://gtfobins.github.io/#+capabilities
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1548.001
+- attack.t1548
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bsetcap\b.*cap_(setuid|setgid|dac_override|dac_read_search|sys_admin|sys_ptrace|sys_module|chown|fowner|setfcap)
+  condition: sel
+falsepositives:
+- The setup of a program that needs the right
+level: medium
+---
+title: Netcat or Socat Connected to a Public Address
+id: 06019ef9-fe0a-5436-82f1-374fae93c238
+status: experimental
+description: Netcat or socat opened a connection to an address on the internet. Attackers use them for a remote shell and to send files out.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_netcat_outbound_connection.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1095
+- attack.t1059.004
+logsource:
+  product: linux
+  category: network_connection
+detection:
+  tool:
+    Image|re: /(nc|ncat|netcat|nc\.(openbsd|traditional)|socat)$
+  inside:
+    DestinationIp|cidr:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 224.0.0.0/3
+    - fc00::/7
+    - fe80::/10
+    - ::1/128
+  condition: tool and not inside
+falsepositives:
+- A test of a connection by an administrator
+level: medium
+---
+title: Container Changes the Release Program of the Machine
+id: e7d7307e-ef57-5c46-a652-a9e1835b5a73
+status: experimental
+description: A command wrote the name of a program that the machine starts when a group of processes ends. A container breaks out this way.
+references:
+- https://github.com/falcosecurity/rules/blob/main/rules/falco_rules.yaml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: (echo|printf|tee|cat)\b.*release_agent|>\s*\S*release_agent
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Crash Program of the Kernel Changed
+id: 749678c1-fbdb-5cfe-8c1c-f230ab263bd2
+status: experimental
+description: The kernel now starts another program as administrator when a process crashes. Attackers use it to leave a container or to come back.
+references:
+- https://github.com/aquasecurity/tracee/blob/main/detectors/core_pattern_modification.go
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1611
+- attack.t1546
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: (>\s*|tee\s+(-a\s+)?)/proc/sys/kernel/core_pattern|kernel\.core_pattern\s*=\s*[\"']?\|
+  usual:
+    CommandLine|re: apport|systemd-coredump|abrt
+  condition: sel and not usual
+falsepositives:
+- A tool for crash reports
+level: high
+---
+title: Control Socket of Docker Used by Hand
+id: 89133626-6713-5b13-bf15-a4538e9e776e
+status: experimental
+description: A command spoke directly with the control socket of Docker. Who reaches it can start a container with the whole machine inside.
+references:
+- https://github.com/aquasecurity/tracee/blob/main/detectors/docker_abuse.go
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+- attack.t1610
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \b(curl|nc|ncat|socat)\b.*(--unix-socket|unix-connect:|UNIX-CONNECT:|-U)\s*\S*(docker|containerd)\.sock
+  condition: sel
+falsepositives:
+- An administrator who tests the interface
+level: medium
+---
+title: Process Hidden With a Mount
+id: b3584555-b73d-57e8-b69b-6ca946c7bedf
+status: experimental
+description: A folder was mounted over the facts of a process. The process no longer shows in ps and top.
+references:
+- https://attack.mitre.org/techniques/T1564/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1564
+- attack.t1014
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bmount\b.*(--bind|-o\s*bind|-B\b).*\s/proc/\d+\b
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Loader Setting Used With a Program That Has Administrator Rights
+id: efa702a5-d206-53cd-98c5-81b9d3a034f7
+status: experimental
+description: A command gives the loader of Linux an own library or a false setting. With it, an attacker becomes administrator or hides in other programs.
+references:
+- https://github.com/crowdsecurity/hub/blob/master/scenarios/crowdsecurity/CVE-2023-4911.yaml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1574.006
+- attack.t1068
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  tune:
+    CommandLine|re: GLIBC_TUNABLES=\S*.*\b(su|sudo|passwd|pkexec|mount|chfn|chsh)\b
+  own:
+    CommandLine|re: \b(LD_AUDIT|LD_PRELOAD)=[\"']?(/tmp|/dev/shm|/var/tmp|\./)
+  condition: tune or own
+falsepositives:
+- A developer who tests a library
+level: high
+---
+title: Kernel Settings Changed for Mining
+id: 11be1127-bb8e-598d-b1a0-e772b7a4123a
+status: experimental
+description: The settings of the processor or of the memory were changed in the way that programs for mining need.
+references:
+- https://xmrig.com/docs/miner/randomx-optimization-guide/msr
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: /sys/module/msr/parameters/allow_writes|\bwrmsr\s+(-a\s+)?0x|\bmodprobe\s+msr\s+allow_writes=on|--randomx-1gb-pages|vm\.nr_hugepages=\d{4,}
+  condition: sel
+falsepositives:
+- Performance settings for a database or a virtual machine
+level: medium
+---
+title: File Fetched From a Bare Public Address
+id: 5a8ce4fa-ac11-50ea-9b8d-02806db7df7b
+status: experimental
+description: A command got a file from an internet address that has a number and no name. Software makers use names; attackers often use a rented server without one.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_curl_download_direct_ip_exec.yml
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_wget_download_direct_ip.yml
+author: Nasreddine Bencherchali (Nextron Systems) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.execution
+- attack.t1105
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  get:
+    CommandLine|re: \b(curl|wget|aria2c|axel|lwp-download)\b.*https?://\d{1,3}(\.\d{1,3}){3}(:\d+)?(/|\s|[\"']|$)
+  inner:
+    CommandLine|re: https?://(10\.|127\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|1\.1\.1\.1|1\.0\.0\.1|8\.8\.8\.8|8\.8\.4\.4|9\.9\.9\.9)
+  test:
+    CommandLine|re: /dev/null|\s(-I|--head|--spider)\b
+  condition: get and not inner and not test
+falsepositives:
+- A server of the own organisation in a data centre
+level: medium
+---
+title: Program Fetched, Made Runnable and Started in One Command
+id: e8221f02-b1c7-50ea-9650-6139f482881b
+status: experimental
+description: One command gets a program from the internet, makes it runnable and starts it.
+references:
+- https://attack.mitre.org/techniques/T1105/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.command-and-control
+- attack.t1105
+- attack.t1059.004
+- attack.t1222.002
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \b(curl|wget)\s.{0,400}(&&|;|\|\|)\s*(sudo\s+)?chmod\s+(-\w+\s+)?([0-7]{3,4}|[ugoa]*\+[rws]*x[rws]*)\s+\S+\s*(&&|;)\s*((sudo|nohup|exec|setsid)\s+)*(\./|/)\S+
+  condition: sel
+falsepositives:
+- An installer from the manual of a product
+level: medium
+---
+title: Scheduled Task That Fetches a Program Written by a Command
+id: fe74ab48-44f0-5df2-837c-f2fb64faeb25
+status: experimental
+description: A command writes a line for the scheduler (cron) that gets a program from the internet and starts it again and again.
+references:
+- https://attack.mitre.org/techniques/T1053/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1053.003
+- attack.t1105
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \b(echo|printf|crontab|tee)\b.{0,80}([\d*/,-]+\s+){4}[\d*/,-]+\s.{0,300}\b(curl|wget)\b.{0,300}https?://.{0,300}(\|\s*\S*sh\b|chmod|\.sh\b|/tmp/|/dev/shm/)
+  known:
+    CommandLine|re: https://(get\.docker\.com|sh\.rustup\.rs|deb\.nodesource\.com|rpm\.nodesource\.com|get\.k3s\.io|raw\.githubusercontent\.com/(helm|Homebrew|nvm-sh)/)
+  condition: sel and not known
+falsepositives:
+- The own script of an administrator
+level: high
+---
+title: Private Key Read or Copied by a Command
+id: 5b0a9cca-c374-5b3a-af83-b80546b5e2d9
+status: experimental
+description: A command read or copied a private SSH key or the key of a certificate authority. Who has it signs in as that user, or makes certificates that all machines trust.
+references:
+- https://github.com/falcosecurity/rules/blob/main/rules/falco_rules.yaml
+author: The Falco Authors (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.004
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  tool:
+    CommandLine|re: ^\S*\b(cat|less|more|head|tail|cp|scp|mv|base64|xxd|od|strings|tar|zip|curl|wget|nc|openssl|gpg|install|dd)\s
+  key:
+    CommandLine|re: /\.ssh/id_(rsa|dsa|ecdsa|ed25519)(\s|[\"';|]|$)|/etc/ssh/ssh_host_\w+_key(\s|[\"';|]|$)|/ca/\S*key\.pem|\bca[_-]?key\.pem|/pki/(ca-trust/)?\S*private/\S*ca\S*\.key|/etc/kubernetes/pki/(ca|sa)\.key
+  use:
+    CommandLine|re: \s-i\s*\S*id_(rsa|dsa|ecdsa|ed25519)
+  condition: tool and key and not use
+falsepositives:
+- The set-up or the backup of a server
+level: medium
+---
+title: Program Started Through the Loader of the System
+id: 0e6a22c0-3287-5c90-b590-ef9bb78dabe6
+status: experimental
+description: The system's own loader started a program. That works also when the file is not marked as runnable or its folder does not permit programs. A person who starts a program does not do this.
+references:
+- https://man7.org/linux/man-pages/man8/ld.so.8.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.execution
+- attack.t1218
+- attack.t1564
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: ^\S*/ld(-linux[\w.-]*|-musl[\w.-]*|-[\d.]+)?\.so(\.\d+)?\s+(/opt/|/tmp/|/var/tmp/|/dev/shm/|/home/|/root/|/media/|/mnt/|/run/|\./)
+  condition: sel
+falsepositives:
+- A test of a developer
+level: medium
+---
+title: Control Group Mounted Outside Its Folder
+id: 1ccdd0a1-9137-5aef-a65b-717d7e4424eb
+status: experimental
+description: A command mounted a control group of the kernel at another place than /sys/fs/cgroup. An attacker in a container does this to run a program on the machine itself.
+references:
+- https://attack.mitre.org/techniques/T1611/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bmount\s(.*\s)?-t\s*cgroup2?\s
+  condition: sel and not usual
+  usual:
+    CommandLine|re: /sys/fs/cgroup|/cgroup\s*$
+falsepositives:
+- A test of a developer of containers
+level: high
+---
+title: Control Group Told to Start a Program
+id: e06edfc2-c56a-58de-99a9-8b758438d0be
+status: experimental
+description: A command set the program that the kernel starts when a control group is empty. The program runs outside the container with all rights.
+references:
+- https://attack.mitre.org/techniques/T1611/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: '>\s*\S*/(release_agent|notify_on_release)\b|\btee\s+(-\w+\s+)*\S*/(release_agent|notify_on_release)\b'
+  condition: sel
+falsepositives:
+- A test of a developer of containers
+level: high
+---
+title: File System Opened With a Debug Tool
+id: d592f583-b50f-5944-9de5-c4310f19e4de
+status: experimental
+description: debugfs reads and changes the files of a disk without their access rights.
+references:
+- https://attack.mitre.org/techniques/T1611/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1611
+- attack.t1006
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bdebugfs\s(.*\s)?/dev/\S+
+  condition: sel
+falsepositives:
+- The repair of a file system
+level: medium
+---
+title: Container Service of Another Machine Used Without a Password
+id: 9dd5d061-0cd3-5db8-b9e6-fcc73fa02b2e
+status: experimental
+description: A command used the Docker service of a machine through its open port. Who reaches this port controls the machine.
+references:
+- https://attack.mitre.org/techniques/T1610/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1610
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bdocker\s(.*\s)?(-H|--host)[ =]?tcp://\S+:2375\b
+  condition: sel
+falsepositives:
+- An old build server
+level: medium
+---
+title: Secrets of a Cluster Read by a Command
+id: b5b307e9-f2e2-5adc-811f-c1e6a04eadfb
+status: experimental
+description: A command read the secrets of a Kubernetes cluster, of all namespaces or directly from its API.
+references:
+- https://attack.mitre.org/techniques/T1552/007/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.007
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bkubectl\s.*\bget\s+secrets?\s(.*\s)?(-A|--all-namespaces)|\b(curl|wget)\s.*/api/v1/(namespaces/[^/\s]+/)?secrets\b
+  condition: sel
+falsepositives:
+- An administrator looks for a secret
+level: medium
+---
+title: Account Token of a Container Read by a Command
+id: 4963d499-1284-58c7-89e2-80a0ca30c285
+status: experimental
+description: A command read the token of the container. With it, the cluster takes the reader for this application.
+references:
+- https://github.com/falcosecurity/rules/blob/main/rules/falco_rules.yaml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1528
+- attack.t1552.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \b(cat|head|tail|cp|base64|curl|wget|less|xxd)\s.*/secrets/kubernetes\.io/serviceaccount
+  condition: sel
+falsepositives:
+- The start script of an application
+level: medium
+---
+title: Kernel Module Loaded From a Folder of Users
+id: cb5b4326-5895-5a07-b134-002652af3cba
+status: experimental
+description: A part of the kernel was loaded from a folder where users write files. Programs that hide an attacker work this way.
+references:
+- https://attack.mitre.org/techniques/T1547/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1547.006
+- attack.t1014
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \b(insmod|modprobe|kmod\s+load)\s(.*\s)?(/tmp/|/var/tmp/|/dev/shm/|/home/|\./)\S*\.ko\b
+  condition: sel
+falsepositives:
+- A developer of drivers
+level: high
+---
+title: Shell Copied to a New Name
+id: ab68c46e-2067-5b1c-b1b0-260fff03bcc7
+status: experimental
+description: A command copied the shell to another place. With the right mark on the copy, everyone who starts it has all rights.
+references:
+- https://attack.mitre.org/techniques/T1548/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.defense-evasion
+- attack.t1548.001
+- attack.t1036.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: ^\S*\b(cp|mv|install)\s+(-\S+\s+)*(/usr)?/bin/(ba|da|z|k|tc)?sh\s+\S+
+  condition: sel and not usual
+  usual:
+    CommandLine|re: /s?bin/\S*\s*$|\.(bak|orig|old|save)\s*$
+falsepositives:
+- A folder for an isolated program is set up
+level: medium
+---
+title: Network Connection Joined to a Shell
+id: a697cd57-4a43-5f2d-bb46-8eb4127f7d0f
+status: experimental
+description: socat joined a network connection to a shell. The other side gives commands to this machine.
+references:
+- https://attack.mitre.org/techniques/T1059/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.command-and-control
+- attack.t1059.004
+- attack.t1095
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: (?i)\bsocat\s.*\b(exec|system):['\"]?\S*(sh|bash|zsh)\b
+  condition: sel
+falsepositives:
+- A test of an administrator
+level: high
+---
+title: SSH Used as a Tunnel Into the Network
+id: 746c5e2a-3013-57d3-92f5-5420d5ff94f1
+status: experimental
+description: The SSH program opened a tunnel (-R or -D). Through it, somebody outside reaches the network or the traffic of others leaves here.
+references:
+- https://attack.mitre.org/techniques/T1572/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1572
+- attack.t1090.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bssh\s(.*\s)?-\w*[RD]\s*(\S+:)?\d{2,5}\b
+  condition: sel
+falsepositives:
+- An administrator reaches a system through a jump server
+level: medium
+---
+title: Tunnel Program Started
+id: b3bfa3e3-d614-5494-8125-44590df61275
+status: experimental
+description: A program that attackers use to carry traffic through the firewall was started.
+references:
+- https://attack.mitre.org/techniques/T1572/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1572
+- attack.t1090
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: (^|/|\s)(chisel\s+(client|server)\b|(ligolo\S*|agent|proxy)\s.*-connect\s+\S+:\d+.*(-ignore-cert|-retry|-accept-fingerprint)|revsocks\s|frpc\s+(-c\b|tcp\b|stcp\b|socks5\b)|(gost|iox|earthworm|ew_for_linux64|rathole|bore|dnscat2?|iodine|ptunnel(-ng)?|stowaway_\S+|suo5)\s.*(-L|-F|fwd|proxy|-s\s|--server|client|local|-r\s|-d\s|\S+\.\S+))
+  condition: sel
+falsepositives:
+- An administrator who uses the same program
+level: high
+---
+title: File Got the Date of a Program of the System
+id: 943a4419-0640-5ae7-8e08-cec5238f05d9
+status: experimental
+description: A file got the date of an old file of the system. It does not show in a search for new files.
+references:
+- https://attack.mitre.org/techniques/T1070/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070.006
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \btouch\s(.*\s)?(-\w*r|--reference)[ =]?(/usr)?/(s?bin|lib|lib64|etc)/
+  condition: sel
+falsepositives:
+- A script that installs software
+level: medium
+---
+title: Firewall of the Machine Emptied
+id: 450db4e8-95c7-5e28-9d5f-c1eb6e2645ee
+status: experimental
+description: A command removed the rules of the firewall of this machine. Each connection is permitted.
+references:
+- https://attack.mitre.org/techniques/T1562/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.004
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \b(ip6?tables)\s+(-t\s+filter\s+)?(-F|--flush)(\s+(INPUT|OUTPUT|FORWARD))?\s*($|;|&)|\bip6?tables\s+(-P|--policy)\s+(INPUT|FORWARD)\s+ACCEPT|\bnft\s+flush\s+ruleset
+  condition: sel
+falsepositives:
+- An administrator looks for a fault
+level: medium
+---
+title: Second Account With the Rights of Root Made
+id: 3d5c9739-25d2-5581-be5c-502ce3982856
+status: experimental
+description: An account got the number 0. Linux takes it for root, with another name.
+references:
+- https://attack.mitre.org/techniques/T1136/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1136.001
+- attack.t1098
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \b(useradd|adduser|usermod)\s(.*\s)?(-\w*u|--uid)[ =]?0\b
+  condition: sel
+falsepositives:
+- A set-up of the past
+level: high
+---
+title: Account Added to a Group With All Rights
+id: e89f1571-75e2-565d-9410-62efa9032343
+status: experimental
+description: An account came into a group whose members get all rights on this machine.
+references:
+- https://attack.mitre.org/techniques/T1098/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098
+- attack.t1078.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \busermod\s(.*\s)?(-\w*G|--groups)[ =]?\S*\b(sudo|wheel|root|docker|lxd|admin|disk|shadow)\b|\b(gpasswd\s+(-a|--add)\s+\S+|adduser\s+[^-\s]\S*|addgroup\s+[^-\s]\S*)\s+(sudo|wheel|root|docker|lxd|admin|disk|shadow)\b
+  condition: sel
+falsepositives:
+- A new administrator
+level: medium
+---
+title: Password of an Account Removed
+id: 753c572c-7837-56b1-90e5-9fcd01383d46
+status: experimental
+description: An account needs no password now, or the root account got one from a command.
+references:
+- https://attack.mitre.org/techniques/T1098/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bpasswd\s+(-\w*d|--delete)\s|\bchpasswd\b.*\broot:|\broot:\S+.*\|\s*\S*chpasswd\b
+  condition: sel
+falsepositives:
+- The set-up of a test machine
+level: medium
+---
+title: Whole Database Written to a Folder of Temporary Files
+id: fa048c8b-dc0f-5e59-bdab-57b428f63a3f
+status: experimental
+description: A copy of a database was written to a folder of temporary files or of the web server. From there it leaves the machine.
+references:
+- https://attack.mitre.org/techniques/T1005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1005
+- attack.t1074.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \b(mysqldump|mariadb-dump|pg_dump(all)?|mongodump|redis-cli\s.*--rdb|sqlite3)\s.*(/tmp/|/var/tmp/|/dev/shm/|/var/www/|/usr/share/nginx/)
+  condition: sel
+falsepositives:
+- An administrator moves a database
+level: medium
+---
+title: Folders Packed Into a Temporary Folder
+id: 8423b32a-afa0-5a4b-bd17-aa4956376281
+status: experimental
+description: The folders of users or of the system were packed into one file in a folder of temporary files. Attackers prepare what they steal this way.
+references:
+- https://attack.mitre.org/techniques/T1560/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1560.001
+- attack.t1074.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \b(tar\s+(-?[a-zA-Z]*c|--create|-\S+\s+-\w*c)|zip\s|(7z[ar]?|rar)\s+a\s).*(/tmp/|/var/tmp/|/dev/shm/)\S*\.(tgz|tar|gz|zip|7z|rar|xz|bz2|zst)\b.*\s/(etc|home|root|srv|opt|var/www|var/lib|data|mnt|backup)\b
+  condition: sel
+falsepositives:
+- A backup script
+level: medium
+---
+title: Files Copied to a Cloud With rclone
+id: 4695890d-f062-5f0f-a53f-c66c831092c8
+status: experimental
+description: rclone copied files to a storage outside. It is the most used program for stolen data.
+references:
+- https://attack.mitre.org/techniques/T1567/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1567.002
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: '\brclone\s(.*\s)?(copy|copyto|sync|move|moveto)\s.*\w+:'
+  condition: sel
+falsepositives:
+- The backup of the organization
+level: medium
+---
+title: Passwords of Linux Accounts Prepared for Guessing
+id: b7031652-f579-5559-b734-f8c1d06fd903
+status: experimental
+description: The files with the accounts and their passwords were joined, or a program guesses passwords from their stored form.
+references:
+- https://attack.mitre.org/techniques/T1110/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.002
+- attack.t1003.008
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bunshadow\s+\S+\s+\S+|\bhashcat\s.*-m\s*(1800|500|7400|1000|5600|13100|18200|22000)\b
+  condition: sel
+falsepositives:
+- An ordered test of the passwords
+level: high
+---
+title: Fast Network Scanner Started
+id: 08c332ac-9395-52b4-8970-7561a415940b
+status: experimental
+description: A program that asks many machines for open ports was started.
+references:
+- https://attack.mitre.org/techniques/T1046/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.reconnaissance
+- attack.t1046
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: (^|/|\s)(masscan|zmap|rustscan|naabu|fscan\S*|unicornscan|kscan|netspy)\s+(-\S+|\d)
+  condition: sel
+falsepositives:
+- A scan by the security team
+level: medium
+---
+title: Memory of a Running Program Read
+id: a99ea428-f5cb-501c-ad29-879d742b021b
+status: experimental
+description: A command read the memory or the settings of a running program. Passwords stand there in clear text.
+references:
+- https://attack.mitre.org/techniques/T1003/007/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003.007
+- attack.t1056
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bgcore\s|\bgdb\s.*(gcore|generate-core|dump\s+(binary\s+)?memory)|\bstrace\s.*-p\s*\d+.*(read|write|-s\s*\d{3,})|\b(cat|strings|xxd|grep|dd)\s.*/proc/(\d+|self|\*)/(mem|environ)\b
+  condition: sel
+falsepositives:
+- A developer looks for a fault
+level: medium
+---
+title: Key Added to the SSH Sign-in Keys by a Command
+id: 77513622-a9a7-586c-8b3b-93de6e4a0ea0
+status: experimental
+description: A command wrote a key that opens this account with SSH. The owner of the key signs in without a password.
+references:
+- https://github.com/falcosecurity/rules/blob/main/rules/falco_rules.yaml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.004
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: '>>?\s*\S*/authorized_keys2?\b|\btee\s+(-\w+\s+)*\S*/authorized_keys2?\b|\b(cp|mv|curl|wget|install)\s.*\s\S*/authorized_keys2?\b'
+  condition: sel
+falsepositives:
+- The set-up of a server
+level: medium
+---
+title: Whole Disk Ordered to Be Deleted
+id: dc463ddc-913b-5a3a-85c2-a3b3d2be915e
+status: experimental
+description: A command deletes all files of the machine.
+references:
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \brm\s.*--no-preserve-root|\brm\s+(-\w+\s+)*-\w*r\w*\s+(-\w+\s+)*(/|/\*)\s*($|;|&|\|)|\brm\s+(-\w+\s+)*-\w*r\w*\s+.*(\s/(etc|usr|boot|var|home|lib)/?(\*)?){2}
+  condition: sel
+falsepositives:
+- None is known
+level: high
+---
+title: Disk Overwritten by a Command
+id: ff8a58a2-a485-59df-8e12-46f13f03ff77
+status: experimental
+description: A command wrote over a whole disk. What was on it is lost.
+references:
+- https://attack.mitre.org/techniques/T1561/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1561.001
+- attack.t1561.002
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bwipefs\s(.*\s)?(-\w*a|--all)\b|\bdd\s.*\bof=/dev/(sd|nvme|vd|xvd|mapper|dm-|mmcblk)|\bshred\s.*/dev/(sd|nvme|vd|xvd|mapper|dm-)|\bblkdiscard\s|\bsgdisk\s.*(-Z|--zap-all)
+  condition: sel
+falsepositives:
+- A new disk is prepared
+level: medium
+---
+title: Many Files Encrypted by One Command
+id: 6c6e7435-80f9-541a-9667-5a151b1a3b94
+status: experimental
+description: One command looked for files and encrypted each. Ransomware on Linux works this way.
+references:
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bfind\s.*(-exec|xargs).*\b(openssl\s+(enc|aes|smime)|gpg2?\s.*(-c\b|--symmetric|-e\b|--encrypt)|7z[ar]?\s+a\s.*-p|zip\s.*(-P|--password))
+  condition: sel
+falsepositives:
+- A backup that encrypts each file
+level: high
+---
+title: Files Encrypted With a Password in the Command
+id: 0e30137f-c0d4-59ce-b23b-a18b89300e72
+status: experimental
+description: A command encrypted files with a password that stands in the command. Attackers do it before they copy files out, or to demand money.
+references:
+- https://attack.mitre.org/techniques/T1486/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.collection
+- attack.t1486
+- attack.t1560.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bgpg2?\s.*--passphrase\b.*(-\w*c\b|--symmetric)|\bopenssl\s+enc\s.*-(k|pass)\s.*-in\s|\b(7z[ar]?|rar)\s+a\s.*-h?p\S+
+  condition: sel
+falsepositives:
+- A backup script
+level: medium
+---
+title: Virtual Machines Switched Off or Removed by a Command
+id: 81faf3da-969a-5525-a28c-36ebfaae7568
+status: experimental
+description: A command switched off or removed a virtual machine. Ransomware does it so that it can encrypt the disks.
+references:
+- https://attack.mitre.org/techniques/T1489/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1489
+- attack.t1529
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bvim-cmd\s+vmsvc/(power\.(off|shutdown)|destroy|unregister|snapshot\.removeall)|\b(virsh|qm|pct)\s+(destroy|undefine|stop)\s
+  condition: sel
+falsepositives:
+- The work of an administrator
+level: medium

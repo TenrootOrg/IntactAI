@@ -131,6 +131,50 @@ pub fn profiles(ev: &Event) -> Profiles {
             add!(o, "duo", -, "intact");
             add!(o, "cisco", -, "duo");
         }),
+        Some("onelogin") => return only(|o| {
+            add!(o, "onelogin", -, "intact");
+            add!(o, "onelogin", -, "onelogin.events");
+        }),
+        Some("alibaba_cloud") => return only(|o| add!(o, "alibaba_cloud", -, "intact")),
+        Some("anthropic") => return only(|o| add!(o, "anthropic", -, "intact")),
+        Some("asana") => return only(|o| add!(o, "asana", -, "intact")),
+        Some("atlassian") => return only(|o| add!(o, "atlassian", -, "intact")),
+        Some("azure_devops") => return only(|o| add!(o, "azure_devops", -, "intact")),
+        Some("bitwarden") => return only(|o| add!(o, "bitwarden", -, "intact")),
+        Some("box") => return only(|o| add!(o, "box", -, "intact")),
+        Some("canary") => return only(|o| add!(o, "canary", -, "intact")),
+        Some("carbonblack_audit") => return only(|o| add!(o, "carbonblack_audit", -, "intact")),
+        Some("circleci") => return only(|o| add!(o, "circleci", -, "intact")),
+        Some("crowdstrike_audit") => return only(|o| add!(o, "crowdstrike_audit", -, "intact")),
+        Some("databricks") => return only(|o| add!(o, "databricks", -, "intact")),
+        Some("docker_hub") => return only(|o| add!(o, "docker_hub", -, "intact")),
+        Some("dropbox") => return only(|o| add!(o, "dropbox", -, "intact")),
+        Some("github_webhook") => return only(|o| add!(o, "github_webhook", -, "intact")),
+        Some("gitlab") => return only(|o| add!(o, "gitlab", -, "intact")),
+        Some("gmail") => return only(|o| add!(o, "gmail", -, "intact")),
+        Some("mongodb_atlas") => return only(|o| add!(o, "mongodb_atlas", -, "intact")),
+        Some("netskope") => return only(|o| add!(o, "netskope", -, "intact")),
+        Some("notion") => return only(|o| add!(o, "notion", -, "intact")),
+        Some("onepassword") => return only(|o| add!(o, "onepassword", -, "intact")),
+        Some("openai") => return only(|o| add!(o, "openai", -, "intact")),
+        Some("oracle_cloud") => return only(|o| add!(o, "oracle_cloud", -, "intact")),
+        Some("pingid") => return only(|o| add!(o, "pingid", -, "intact")),
+        Some("proofpoint") => return only(|o| add!(o, "proofpoint", -, "intact")),
+        Some("push_security") => return only(|o| add!(o, "push_security", -, "intact")),
+        Some("snyk") => return only(|o| add!(o, "snyk", -, "intact")),
+        Some("sublime") => return only(|o| add!(o, "sublime", -, "intact")),
+        Some("tailscale") => return only(|o| add!(o, "tailscale", -, "intact")),
+        Some("teleport") => return only(|o| add!(o, "teleport", -, "intact")),
+        Some("terraform_cloud") => return only(|o| add!(o, "terraform_cloud", -, "intact")),
+        Some("tines") => return only(|o| add!(o, "tines", -, "intact")),
+        Some("vault") => return only(|o| add!(o, "vault", -, "intact")),
+        Some("wiz") => return only(|o| add!(o, "wiz", -, "intact")),
+        Some("zendesk") => return only(|o| add!(o, "zendesk", -, "intact")),
+        Some("zoom") => return only(|o| add!(o, "zoom", -, "intact")),
+        Some("zscaler") => return only(|o| {
+            add!(o, "zscaler", -, "intact");
+            add!(o, "network_device", -, -);
+        }),
         Some("okta") => add!(out, "okta", -, "intact"),
         Some("github") => add!(out, "github", -, "intact"),
         Some("slack") => add!(out, "slack", -, "intact"),
@@ -266,7 +310,7 @@ pub fn profiles(ev: &Event) -> Profiles {
         zeek(ev, &mut out);
     }
     web(ev, &mut out);
-    if has!(ev, "query", "dns.question.name", "queryname", "qname") && !has!(ev, "c-uri", "url") {
+    if has!(ev, "query", "dns.question.name", "queryname", "qname", "dns.rrname", "query_name") && !has!(ev, "c-uri", "url") {
         add!(out, -, "dns", -);
     }
     if has!(ev, "src_ip", "srcip", "source.ip", "src", "sourceaddress", "source address", "srcaddr")

@@ -29,7 +29,7 @@ detection:
     - '*/dev/tcp/*'
     - '*/dev/udp/*'
   condition: (sel1 and sel2)
-level: low
+level: medium
 x-escu:
   type: Anomaly
   tests:

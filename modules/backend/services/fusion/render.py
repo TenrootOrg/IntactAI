@@ -130,6 +130,24 @@ _TECH_TACTIC = {
     # sign-ins read "[Lateral Movement]").
     "T1078.004": "Initial Access",
 }
+# Asked only when no technique of the row is in the table above, so a row that also has a clearer one
+# keeps its phase. There is no phase for collection: data that is gathered stands with data that leaves.
+# (2026-12-28: a public calendar, mail forwarding and a container attach read "[Unclassified]".)
+_TECH_TACTIC_2 = {
+    **{t: "Initial Access" for t in ("T1200", "T1091", "T1598", "T1584")},
+    **{t: "Execution" for t in ("T1072", "T1559", "T1609", "T1610", "T1651", "T1673")},
+    **{t: "Persistence" for t in ("T1137", "T1176", "T1542", "T1554", "T1671", "T1653")},
+    **{t: "Defense Evasion" for t in ("T1127", "T1216", "T1220", "T1221", "T1211", "T1014", "T1006", "T1207", "T1578", "T1599",
+                                      "T1601", "T1622", "T1626", "T1480", "T1656", "T1688", "T1689", "T1690")},
+    **{t: "Credential Access" for t in ("T1056", "T1187", "T1606", "T1649")},
+    **{t: "Discovery" for t in ("T1010", "T1120", "T1124", "T1201", "T1217", "T1613", "T1614", "T1619", "T1654",
+                                "T1589", "T1590", "T1591", "T1592", "T1593", "T1595")},
+    **{t: "Lateral Movement" for t in ("T1080",)},
+    **{t: "Command & Control" for t in ("T1001", "T1008")},
+    **{t: "Exfiltration" for t in ("T1005", "T1039", "T1074", "T1113", "T1114", "T1115", "T1119", "T1123", "T1125", "T1213",
+                                   "T1560", "T1602")},
+    **{t: "Impact" for t in ("T1495", "T1498", "T1499", "T1561")},
+}
 # Fallback keywords, matched as WHOLE words on the detection name only.
 _KW_TACTIC = (
     ("Exposure", r"^vulnerability"),
@@ -162,10 +180,11 @@ def _phase(f) -> str:
     # name, and made every 32-bit process start "Exfiltration" (FIX D4). f.mitre holds
     # a title's id only when the row is high (correlate._maps_technique).
     techs = list(f.mitre or []) + _techniques_for_title(f.title or "")
-    for t in techs:
-        tactic = _TECH_TACTIC.get(str(t).upper()) or _TECH_TACTIC.get(str(t).upper().split(".")[0])
-        if tactic:
-            return tactic
+    for table in (_TECH_TACTIC, _TECH_TACTIC_2):
+        for t in techs:
+            tactic = table.get(str(t).upper()) or table.get(str(t).upper().split(".")[0])
+            if tactic:
+                return tactic
     for tactic, pat in _KW_TACTIC:
         if _re.search(pat, name):
             return tactic

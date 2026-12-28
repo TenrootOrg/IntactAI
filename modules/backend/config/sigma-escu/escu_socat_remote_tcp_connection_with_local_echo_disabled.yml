@@ -29,7 +29,7 @@ detection:
     - '*tcp4:*'
     - '*tcp6:*'
   condition: (sel1 and sel2 and sel3)
-level: low
+level: medium
 x-escu:
   type: Anomaly
   tests:

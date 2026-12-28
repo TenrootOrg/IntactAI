@@ -1,0 +1,1865 @@
+# Windows events that no installed SigmaHQ or Splunk rule names, or that one only calls context (2026-12-28).
+# Measured on Splunk's recorded attacks. One act that is also ordinary work is medium.
+---
+title: Program Written Into an Administrator Share
+id: ffd1012e-3bf3-5bdc-8e93-017d6bc01a14
+status: experimental
+description: A program or a script was written over the network into a share that only administrators can use. Attackers copy their tools to other machines this way.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/executable_file_written_in_administrative_smb_share.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.t1021.002
+- attack.t1570
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5145
+    ShareName|endswith:
+    - \ADMIN$
+    - \C$
+    - \D$
+    RelativeTargetName|endswith:
+    - .exe
+    - .dll
+    - .bat
+    - .cmd
+    - .ps1
+    - .vbs
+    - .sys
+    - .scr
+    - .msi
+    - .hta
+    AccessList|contains:
+    - '%%4417'
+    - WriteData
+  condition: sel
+falsepositives:
+- Software distribution that uses the administrator shares
+level: medium
+---
+title: Many Files Written Into an Administrator Share (counted event)
+name: intact_many_files_written_into_an_administrator_share
+id: 13813c1a-528e-5e84-94c8-dd88a2eab720
+status: experimental
+description: 'Counted by: Many Files Written Into an Administrator Share'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/high_frequency_copy_of_files_in_network_share.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.exfiltration
+- attack.t1021.002
+- attack.t1537
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5145
+    ShareName|endswith:
+    - \ADMIN$
+    - \C$
+    - \D$
+    AccessList|contains:
+    - '%%4417'
+    - WriteData
+  own:
+    SubjectUserName|endswith: $
+  condition: sel and not own
+falsepositives:
+- Software distribution or a backup
+level: low
+---
+title: Many Files Written Into an Administrator Share
+id: 57da840c-ef9d-5f94-b358-d0a4649ff470
+status: experimental
+description: One account wrote 20 or more different files into an administrator share within 5 minutes.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/high_frequency_copy_of_files_in_network_share.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.exfiltration
+- attack.t1021.002
+- attack.t1537
+correlation:
+  type: value_count
+  rules:
+  - intact_many_files_written_into_an_administrator_share
+  group-by:
+  - SubjectUserName
+  - Computer
+  timespan: 5m
+  condition:
+    gte: 20
+    field: RelativeTargetName
+falsepositives:
+- Software distribution or a backup
+level: medium
+---
+title: Result of a Remote Command Written to an Administrator Share
+id: fcfec649-5235-5c36-8628-2884425a7152
+status: experimental
+description: A file with a name like __1700000000.12 was used in an administrator share. Tools that run commands on other machines over WMI or SMB keep the result in such a file and read it from there.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/file/file_event/file_event_win_wmiexec_default_filename.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1047
+- attack.t1021.002
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5145
+    ShareName|endswith:
+    - \ADMIN$
+    - \C$
+  name:
+    RelativeTargetName|re: (?i)^(\\?(windows\\)?temp\\)?__(\d{6,}\.\d+|output\w*)$
+  condition: sel and name
+falsepositives:
+- Not known
+level: high
+---
+title: Scheduled Task Created and Deleted Within Minutes (counted event)
+name: intact_scheduled_task_created_and_deleted_within_minutes
+id: 82e2f73e-5ae6-5edf-aaf8-b7f84f6ad1a4
+status: experimental
+description: 'Counted by: Scheduled Task Created and Deleted Within Minutes'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/short_lived_scheduled_task.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.lateral-movement
+- attack.t1053.005
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID:
+    - 4698
+    - 4699
+  usual:
+    TaskName|contains:
+    - \Microsoft\
+    - CreateExplorerShellUnelevatedTask
+    - \OneDrive
+    - \Google
+    - \Mozilla
+    - \Adobe
+  condition: sel and not usual
+falsepositives:
+- An installer that starts a step as another account
+level: low
+---
+title: Scheduled Task Created and Deleted Within Minutes
+id: 24027269-dd02-5367-9e05-5c2061d58efc
+status: experimental
+description: The same scheduled task was created and deleted within 5 minutes. Attackers use a task for one command on another machine and then remove it.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/short_lived_scheduled_task.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.lateral-movement
+- attack.t1053.005
+correlation:
+  type: value_count
+  rules:
+  - intact_scheduled_task_created_and_deleted_within_minutes
+  group-by:
+  - Computer
+  - TaskName
+  timespan: 5m
+  condition:
+    gte: 2
+    field: EventID
+falsepositives:
+- An installer that starts a step as another account
+level: medium
+---
+title: Domain Controller Registered and Removed Within Minutes (counted event)
+name: intact_domain_controller_registered_and_removed_within_minutes
+id: dddf5474-b649-5e2d-a1da-d50c300503bd
+status: experimental
+description: 'Counted by: Domain Controller Registered and Removed Within Minutes'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_ad_short_lived_server_object.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1207
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID:
+    - 5137
+    - 5141
+    ObjectDN|contains|all:
+    - CN=Servers,
+    - CN=Sites,CN=Configuration,
+    ObjectClass:
+    - server
+    - nTDSDSA
+  condition: sel
+falsepositives:
+- A failed promotion of a new domain controller
+level: low
+---
+title: Domain Controller Registered and Removed Within Minutes
+id: aa1cf7a0-7091-5d6b-b831-25edd24a479a
+status: experimental
+description: An account added a server to the list of domain controllers and removed one within 5 minutes. With a false domain controller, an attacker writes changes into the directory that no log shows.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_ad_short_lived_server_object.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1207
+correlation:
+  type: value_count
+  rules:
+  - intact_domain_controller_registered_and_removed_within_minutes
+  group-by:
+  - SubjectUserName
+  timespan: 5m
+  condition:
+    gte: 2
+    field: EventID
+falsepositives:
+- A failed promotion of a new domain controller
+level: high
+---
+title: Many Services Disabled Within Minutes (counted event)
+name: intact_many_services_disabled_within_minutes
+id: c61126d9-be5c-5805-8d7b-daf2a7779b2a
+status: experimental
+description: 'Counted by: Many Services Disabled Within Minutes'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_excessive_disabled_services_event.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1489
+- attack.t1562.001
+logsource:
+  product: windows
+  service: system
+detection:
+  sel:
+    EventID: 7040
+  'off':
+  - param2: disabled
+  - param3: disabled
+  was:
+    param2: disabled
+    param3|contains:
+    - start
+    - boot
+    - system
+  condition: sel and off and not was
+falsepositives:
+- A hardening script, a preparation of a server image
+level: low
+---
+title: Many Services Disabled Within Minutes
+id: d5d050ce-d478-5805-9342-74a96c06cadb
+status: experimental
+description: 10 or more services were set to disabled on one machine within 10 minutes. Ransomware does this before it encrypts, so that no program holds the files open.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_excessive_disabled_services_event.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1489
+- attack.t1562.001
+correlation:
+  type: value_count
+  rules:
+  - intact_many_services_disabled_within_minutes
+  group-by:
+  - Computer
+  timespan: 10m
+  condition:
+    gte: 10
+    field: param1
+falsepositives:
+- A hardening script, a preparation of a server image
+level: medium
+---
+title: Many Accounts Locked Out Within Minutes (counted event)
+name: intact_many_accounts_locked_out_within_minutes
+id: 59db68eb-6c1c-584a-81ec-d063c787b147
+status: experimental
+description: 'Counted by: Many Accounts Locked Out Within Minutes'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/detect_excessive_account_lockouts_from_endpoint.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.impact
+- attack.t1110.003
+- attack.t1531
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4740
+  condition: sel
+falsepositives:
+- A server with old passwords of many accounts
+level: low
+---
+title: Many Accounts Locked Out Within Minutes
+id: 3413891e-032b-5ef3-a97a-69650e5da9b2
+status: experimental
+description: 5 or more different accounts were locked out within 10 minutes. Somebody tries passwords on many accounts.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/detect_excessive_account_lockouts_from_endpoint.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.impact
+- attack.t1110.003
+- attack.t1531
+correlation:
+  type: value_count
+  rules:
+  - intact_many_accounts_locked_out_within_minutes
+  group-by:
+  - Computer
+  timespan: 10m
+  condition:
+    gte: 5
+    field: TargetUserName
+falsepositives:
+- A server with old passwords of many accounts
+level: medium
+---
+title: Service Starts a Program With a Random Name From the Windows Folder
+id: aeb143a8-053c-5b62-a1b2-8dedf6a20c1a
+status: experimental
+description: The service manager started a program with a name of eight random letters directly in C:\Windows. Tools that run commands on other machines install their service with such a name.
+references:
+- https://attack.mitre.org/techniques/T1569/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1569.002
+- attack.t1021.002
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  sel:
+    ParentImage|endswith: \services.exe
+  eight:
+    Image|re: ^[A-Za-z]:\\Windows\\[A-Za-z]{8}\.exe$
+  mixed:
+    Image|re: \\[A-Za-z]*[a-z][A-Z][A-Za-z]*\.exe$
+  condition: sel and eight and mixed
+falsepositives:
+- A management program with such a name
+level: high
+---
+title: Program in a User Folder Opens a Program That Windows Raises Without a Question
+id: f2dc557f-dcfb-5ee9-b027-d36d7934a183
+status: experimental
+description: A program in a folder that every user can write to took hold of a Windows program that starts with administrator rights and does not ask the user. With it, a program becomes administrator without a question.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_handle_duplication_in_known_uac_bypass_binaries.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.defense-evasion
+- attack.t1548.002
+- attack.t1134.001
+logsource:
+  product: windows
+  category: process_access
+detection:
+  target:
+    TargetImage|endswith:
+    - \ComputerDefaults.exe
+    - \fodhelper.exe
+    - \eventvwr.exe
+    - \sdclt.exe
+    - \slui.exe
+    - \wsreset.exe
+    - \SilentCleanup.exe
+    - \dccw.exe
+    - \perfmon.exe
+    - \msconfig.exe
+  from:
+    SourceImage|re: (?i)\\(users\\public|programdata|windows\\temp|temp|perflogs|downloads|desktop|appdata\\local\\temp)\\
+  condition: target and from
+falsepositives:
+- A help tool that looks at all programs
+level: medium
+---
+title: Program in a User Folder Asks for a Chat or AI Service
+id: 1b2f5e40-7725-5c2b-872b-3a4e1d68d124
+status: experimental
+description: A program in Downloads, on the desktop or in a folder for temporary files asked for the address of a chat or AI service. Malware takes its orders from such services, because companies permit them.
+references:
+- https://attack.mitre.org/techniques/T1102/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.exfiltration
+- attack.t1102
+- attack.t1567
+logsource:
+  product: windows
+  category: dns_query
+detection:
+  name:
+    QueryName:
+    - slack.com
+    - api.slack.com
+    - files.slack.com
+    - api.openai.com
+    - api.anthropic.com
+    - generativelanguage.googleapis.com
+    - api.telegram.org
+    - discord.com
+    - discordapp.com
+    - cdn.discordapp.com
+    - graph.facebook.com
+    - api.notion.com
+    - api.trello.com
+  from:
+    Image|re: (?i)\\(users\\public|programdata|windows\\temp|temp|perflogs|downloads|desktop|\$recycle\.bin)\\[^\\]+\.exe$
+  usual:
+    Image|re: (?i)\\(slack|discord|telegram|chrome|firefox|msedge|opera|brave)[^\\]*\.exe$
+  condition: name and from and not usual
+falsepositives:
+- A tool that the user downloaded and that uses the service
+level: medium
+---
+title: Stored Certificates of an Account Changed by PowerShell
+id: de41d369-c514-5bde-b787-b4c0e87af497
+status: experimental
+description: A script writes the roaming credentials of an account in the directory. A false value there makes each computer of the user write a file of the attacker (CVE-2022-30170).
+references:
+- https://cloud.google.com/blog/topics/threat-intelligence/apt29-windows-credential-roaming/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098
+- attack.t1037
+logsource:
+  product: windows
+  category: ps_script
+detection:
+  sel:
+    ScriptBlockText|contains|all:
+    - Set-AD
+    - msPKIAccountCredentials
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Performance Library of a Service Set to a User Folder
+id: 8f9d02d8-9c89-5820-bb99-6d4783e72505
+status: experimental
+description: The performance library of a Windows service points to a file in a folder that users can write to. Windows loads that file with system rights when somebody reads the performance counters.
+references:
+- https://itm4n.github.io/windows-registry-rpceptmapper-eop/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1574.011
+logsource:
+  product: windows
+  category: registry_set
+detection:
+  sel:
+    TargetObject|re: (?i)\\Services\\[^\\]+\\Performance\\Library$
+  to:
+    Details|re: (?i)\\(users|programdata|temp)\\
+  condition: sel and to
+falsepositives:
+- Not known
+level: high
+---
+title: Program Started From the Shared Folder of the Domain
+id: 8e78da39-eaff-5d85-8c1c-11ff84528e17
+status: experimental
+description: A program ran directly from SYSVOL or NETLOGON. Each computer of the domain can read these folders, so attackers put ransomware there and start it everywhere with a group policy.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.execution
+- attack.t1570
+- attack.t1484.001
+logsource:
+  product: windows
+detection:
+  sel:
+    Image|re: (?i)^\\\\[^\\]+\\(sysvol|netlogon)\\.*\.(exe|scr|com)$
+  condition: sel
+falsepositives:
+- A tool of the logon script
+level: medium
+---
+title: Protection of the Password Store Deleted From the Registry
+id: 4c619176-4a11-523f-b9c5-86f1124f8079
+status: experimental
+description: The setting that protects the LSASS process was deleted. After a restart, a program with administrator rights can read the passwords in memory.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/disabling_windows_local_security_authority_defences_via_registry.yml
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_lsa_ppl_protection_setting_modification_via_cli.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.credential-access
+- attack.t1562.001
+- attack.t1003.001
+logsource:
+  product: windows
+  category: registry_delete
+detection:
+  sel:
+    TargetObject|endswith:
+    - \Control\Lsa\RunAsPPL
+    - \Control\Lsa\RunAsPPLBoot
+  condition: sel
+falsepositives:
+- A change of the security baseline
+level: high
+---
+title: SQL Server Option That Runs Outside Code Changed
+id: 39176d05-16dd-5d98-b300-4ceed288f449
+status: experimental
+description: Somebody changed an option of SQL Server that lets a query run programs or read other servers. It is off by default.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/builtin/application/mssqlserver/win_mssql_xp_cmdshell_change.yml
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_sql_server_configuration_option_hunt.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1505.001
+- attack.t1059.003
+logsource:
+  product: windows
+  service: application
+detection:
+  sel:
+    EventID: 15457
+  option:
+    Data|contains:
+    - Ad Hoc Distributed Queries
+    - Ole Automation Procedures
+    - clr enabled
+    - clr strict security
+    - external scripts enabled
+    - SMO and DMO XPs
+  condition: sel and option
+falsepositives:
+- The setup of an application that needs the option
+level: medium
+---
+title: SQL Server Loaded the Library for OLE Automation
+id: 0133f06a-03d3-5ad5-a9aa-2abef064669e
+status: experimental
+description: A query used sp_OACreate. With it, SQL Server creates objects of Windows and can run programs, also when xp_cmdshell is off.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_sql_server_extended_procedure_dll_loading_hunt.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1505.001
+logsource:
+  product: windows
+  service: application
+detection:
+  sel:
+    EventID: 8128
+    Data|contains:
+    - odsole70.dll
+    - sp_OACreate
+  condition: sel
+falsepositives:
+- An old application that uses OLE automation
+level: medium
+---
+title: Shell Opened Through the Emergency Console of the Server
+id: 1bd4bac1-3862-57a0-a447-0154490e7183
+status: experimental
+description: The Special Administration Console opened a shell. It gives access without the network and without the usual logs, for example through the serial console of a cloud provider.
+references:
+- https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-machines/windows/serial-console-windows
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.execution
+- attack.t1505
+- attack.t1059.003
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  sel:
+    ParentImage|endswith: \sacsess.exe
+  condition: sel
+falsepositives:
+- An administrator who repairs a server through the serial console
+level: medium
+---
+title: File Written Into a False Windows Folder
+id: 89296f53-7968-5655-b73d-4375491ac03d
+status: experimental
+description: A program wrote a file into a folder that is called Windows with a blank at the end. Windows takes it for its own folder and starts programs there with administrator rights.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/image_load/image_load_win_trusted_path_bypass.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.defense-evasion
+- attack.t1548.002
+- attack.t1036.005
+logsource:
+  product: windows
+  category: file_event
+detection:
+  sel:
+    TargetFilename|re: (?i)^[a-z]:\\Windows \\
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Downloaded Link File That Opens a File of Another Computer
+id: a50ed9c3-11fc-5cc7-9a76-7b5cf48d706d
+status: experimental
+description: A link file from the internet opens a file on another computer. Attackers use it to start a script without the warning of Windows.
+references:
+- https://attack.mitre.org/techniques/T1204/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1204.002
+- attack.t1218
+logsource:
+  product: windows
+  category: create_stream_hash
+detection:
+  sel:
+    TargetFilename|contains:
+    - .url
+    - .website
+    Contents|re: (?i)URL\s*=\s*(file://|\\\\)[^\s\\/]
+  condition: sel
+falsepositives:
+- A link to a file server of the company that somebody downloaded
+level: high
+---
+title: MSBuild Runs a Project That Looks Like Another File
+id: 062c7ed5-116e-58f8-b701-38a427192750
+status: experimental
+description: MSBuild was started with a file that is not a project by its name, in a folder that users can write to. MSBuild runs the program code in it.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_msbuild_susp_parent_process.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.execution
+- attack.t1127.001
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: (?i)msbuild(\.exe)?[\"']?\s+[\"']?[a-z]:\\\\?(programdata|users|windows\\temp|temp|perflogs)\\\\?[^\"']*\.(txt|log|dat|tmp|jpe?g|png|gif|css|js|html?)\b
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Disk Read Directly by a Script Program
+id: 8ae8ec6c-3c54-534a-b23c-1f0486565fc2
+status: experimental
+description: A script program or rundll32 read the disk itself and not a file. In this way a program reads files that Windows locks, for example the stored passwords.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/raw_access_thread/raw_access_thread_susp_disk_access_using_uncommon_tools.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.defense-evasion
+- attack.t1006
+- attack.t1003.002
+logsource:
+  product: windows
+  category: raw_access_thread
+detection:
+  sel:
+    Image|endswith:
+    - \rundll32.exe
+    - \powershell.exe
+    - \pwsh.exe
+    - \wscript.exe
+    - \cscript.exe
+    - \mshta.exe
+    - \regsvr32.exe
+    - \python.exe
+  condition: sel
+falsepositives:
+- A backup script
+level: medium
+---
+title: Repair or Signature Check of the Start Changed With bcdedit
+id: 74cf88b8-0772-5b89-97bb-13335430d078
+status: experimental
+description: bcdedit changed whether Windows repairs itself, starts in safe mode or accepts drivers without a signature. Ransomware does this so that nobody can repair the machine.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_bcdedit_boot_conf_tamper.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.defense-evasion
+- attack.t1490
+- attack.t1562.009
+- attack.t1553.006
+logsource:
+  product: windows
+detection:
+  sel:
+    Image|endswith: \bcdedit.exe
+    TargetObject|contains: \BCD00000000\Objects\
+  what:
+    TargetObject|re: (?i)\\Elements\\(16000009|250000e0|25000080|16000049|16000048)(\\|$)
+  condition: sel and what
+falsepositives:
+- A technician who works on the start of the machine
+level: medium
+---
+title: Group Policy Switched Off
+id: 15a9922c-a721-509e-947e-ca77fc7cf3a5
+status: experimental
+description: A group policy was switched off for computers, for users or for both. The settings in it, also those for security, no longer apply.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_ad_gpo_disabled.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1484.001
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5136
+    ObjectClass: groupPolicyContainer
+    AttributeLDAPDisplayName: flags
+    AttributeValue:
+    - '1'
+    - '2'
+    - '3'
+    OperationType:
+    - '%%14674'
+    - Value Added
+  condition: sel
+falsepositives:
+- An administrator who retires a policy
+level: medium
+---
+title: Saved Cloud Sign-in Read by a Program in a User Folder
+id: 517b8649-cf87-54b5-b1d4-cd6622dbe416
+status: experimental
+description: A program in Downloads, on the desktop or in a folder for temporary files read the saved sign-in of a cloud command line. With it, somebody can act in the cloud as the user.
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_cloud_sensitive_file_read_access_by_uncommon_process.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1528
+- attack.t1552.001
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4663
+  file:
+    ObjectName|re: (?i)(\\TokenCache\.dat|\\\.azure\\[^\\]+|\\\.aws\\credentials|\\gcloud\\(credentials|access_tokens)\.db|\\\.kube\\config)$
+  from:
+    ProcessName|re: (?i)\\(users\\public|programdata|windows\\temp|temp|perflogs|downloads|desktop)\\[^\\]+\.exe$
+  condition: sel and file and from
+falsepositives:
+- A tool of the user for the cloud
+level: high
+---
+title: Many Documents Written by a Script Program (counted event)
+name: intact_many_documents_written_by_a_script_program
+id: 2b6a9249-f21e-5790-8804-bfa17b9e0474
+status: experimental
+description: 'Counted by: Many Documents Written by a Script Program'
+references:
+- https://attack.mitre.org/techniques/T1074/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1074.001
+- attack.t1048.003
+logsource:
+  product: windows
+  category: file_event
+detection:
+  from:
+    Image|endswith:
+    - \powershell.exe
+    - \pwsh.exe
+    - \cmd.exe
+    - \wscript.exe
+    - \cscript.exe
+    - \robocopy.exe
+  what:
+    TargetFilename|re: (?i)\.(docx?|xlsx?|pptx?|pdf|csv|mdb|accdb|pst|msg|dwg|vsdx?)$
+  condition: from and what
+falsepositives:
+- A script that makes reports or moves files
+level: low
+---
+title: Many Documents Written by a Script Program
+id: 0330570e-c011-5fe9-8500-94d9524a1325
+status: experimental
+description: A script wrote 50 or more documents within a minute. Attackers collect documents in one place before they take them away.
+references:
+- https://attack.mitre.org/techniques/T1074/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1074.001
+- attack.t1048.003
+correlation:
+  type: value_count
+  rules:
+  - intact_many_documents_written_by_a_script_program
+  group-by:
+  - Computer
+  - Image
+  timespan: 1m
+  condition:
+    gte: 50
+    field: TargetFilename
+falsepositives:
+- A script that makes reports or moves files
+level: medium
+---
+title: Copy of the Domain's Password Database Opened With ntdsutil
+id: d8836130-6e9f-5448-ac8e-9caae10bc074
+status: experimental
+description: ntdsutil opened a copy of the disk of a domain controller or wrote the directory database. The database holds the password hashes of all accounts.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_ntdsutil_usage.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1003.003
+logsource:
+  product: windows
+  category: file_event
+detection:
+  sel:
+    Image|endswith: \ntdsutil.exe
+  what:
+    TargetFilename|re: (?i)(\\\$SNAP_\d+_VOLUME|\\ntds\.(dit|jfm)$)
+  condition: sel and what
+falsepositives:
+- The preparation of a new domain controller from a medium
+level: medium
+---
+title: Managed Service Account Linked to an Account It Replaces
+id: 5ffdd34b-77c0-500e-a7f8-4e92286c4e38
+status: experimental
+description: A delegated managed service account was linked to another account. It then has all rights of that account, also those of a domain administrator (BadSuccessor).
+references:
+- https://unit42.paloaltonetworks.com/badsuccessor-attack-vector/
+- https://www.akamai.com/blog/security-research/abusing-dmsa-for-privilege-escalation-in-active-directory
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5136
+    AttributeLDAPDisplayName: msDS-ManagedAccountPrecededByLink
+    OperationType:
+    - '%%14674'
+    - Value Added
+  condition: sel
+falsepositives:
+- A planned change from an old service account to a managed one
+level: high
+---
+title: Delegated Managed Service Account Created
+id: df24d4d2-274f-55f4-ac5a-9b427c856e55
+status: experimental
+description: A delegated managed service account was created. Who may create one can take the rights of any account of the domain.
+references:
+- https://unit42.paloaltonetworks.com/badsuccessor-attack-vector/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1136.002
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5137
+    ObjectClass: msDS-DelegatedManagedServiceAccount
+  condition: sel
+falsepositives:
+- A planned use of such accounts
+level: medium
+---
+title: Master Key of the Managed Service Accounts Read
+id: bab097ae-0a38-5a54-a83a-06e4625cec42
+status: experimental
+description: An account read the key from which the domain makes the passwords of all group managed service accounts. With it, an attacker knows these passwords now and later.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555
+- attack.t1003
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4662
+    ObjectServer: DS
+  key:
+    ObjectType|contains:
+    - msKds-ProvRootKey
+    - aa02fd41-17e0-4f18-8687-b2239649736b
+  own:
+    SubjectUserSid:
+    - S-1-5-18
+    - NT AUTHORITY\SYSTEM
+  condition: sel and key and not own
+falsepositives:
+- A backup of the directory
+level: high
+---
+title: Computer or Account Trusted for Delegation to All Services
+id: 4749492b-ccd2-53b8-ba52-1d6527a2adfb
+status: experimental
+description: An account may now act as each user that signs in to it, for all services. Who controls it can take over the domain.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098
+- attack.t1558
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID:
+    - 4738
+    - 4742
+    UserAccountControl|contains: '%%2093'
+  condition: sel
+falsepositives:
+- The promotion of a domain controller
+level: high
+---
+title: Permissions in the Directory Changed by a Computer Account
+id: 24195e7c-f278-5156-a266-fc1574a50396
+status: experimental
+description: A computer account changed who has which rights in the directory. In a relay attack, the attacker acts as a computer and gives rights to an own account.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1222.001
+- attack.t1098
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5136
+    AttributeLDAPDisplayName: nTSecurityDescriptor
+    OperationType:
+    - '%%14674'
+    - Value Added
+    SubjectUserName|endswith: $
+  condition: sel
+falsepositives:
+- Exchange servers, domain controllers and the synchronisation with the cloud
+level: medium
+---
+title: Account Created by a Computer Account
+id: 6105386b-913e-522c-8c29-3617b034f760
+status: experimental
+description: A computer account created an account in the domain. In a relay attack, the attacker acts as a computer and makes an own account.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1136.002
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID:
+    - 4720
+    - 4741
+    SubjectUserName|endswith: $
+    SubjectUserSid|startswith: S-1-5-21-
+  condition: sel
+falsepositives:
+- A service that joins computers to the domain
+level: medium
+---
+title: Group Taken Out of the Protection of Administrators
+id: 9b87d707-d423-5b6d-a0f8-407589cae649
+status: experimental
+description: A setting of the directory removes groups of operators from the protection that repairs their permissions each hour. False permissions then stay.
+references:
+- https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/e5899be4-862e-496f-9a38-33950617d2c5
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1098
+- attack.t1562.001
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5136
+    AttributeLDAPDisplayName: dSHeuristics
+    OperationType:
+    - '%%14674'
+    - Value Added
+  what:
+    AttributeValue|re: ^[0-9]{15}[1-9a-fA-F]
+  condition: sel and what
+falsepositives:
+- A permission model that a consultant made on purpose
+level: high
+---
+title: Name of a Permission Changed to Hide It
+id: 3dbe020f-3fbe-5341-852a-b674df818b9b
+status: experimental
+description: The name that Windows shows for a permission was changed. An administrator who looks at the permissions then sees a harmless name.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1222.001
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5136
+    AttributeLDAPDisplayName: localizationDisplayId
+    ObjectDN|contains: CN=Extended-Rights,CN=Configuration
+  own:
+    SubjectUserName|endswith: $
+  condition: sel and not own
+falsepositives:
+- Not known
+level: high
+---
+title: Account May Have No Password or May Be Delegated Again
+id: 1e1b6adf-d0a8-539c-aa6e-0984ed85c4bb
+status: experimental
+description: The account no longer needs a password, or it lost the mark that keeps other services from acting in its name.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4738
+    UserAccountControl|contains:
+    - '%%2082'
+    - '%%2062'
+  condition: sel
+falsepositives:
+- A management tool that makes accounts in two steps
+level: medium
+---
+title: Ticket for the Ticket Service Through Delegation
+id: 58707dfd-0809-5249-8c4d-7b3726533f77
+status: experimental
+description: A service got a ticket for the ticket service itself in the name of another user. With it, the service can act as each user of the domain.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1558
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4769
+    ServiceSid|endswith: '-502'
+    TransmittedServices|contains: '@'
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Password of the Ticket Service Changed
+id: 14160ac3-1c86-5c1a-a190-4b4eca8f4be7
+status: experimental
+description: The password of krbtgt was set. After an attack this is a repair. If nobody planned it, somebody has full control of the domain.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.impact
+- attack.t1558.001
+- attack.t1531
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4724
+    TargetSid|endswith: '-502'
+  condition: sel
+falsepositives:
+- The planned change of this password
+level: medium
+---
+title: Permissions of a Group Policy Changed
+id: 6fa031ce-a68a-50de-841d-82c753d7d7eb
+status: experimental
+description: Another account may now change a group policy. Who can change it can run programs on all computers that it applies to.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1484.001
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5136
+    AttributeLDAPDisplayName: nTSecurityDescriptor
+    ObjectClass: groupPolicyContainer
+    OperationType:
+    - '%%14674'
+    - Value Added
+  condition: sel
+falsepositives:
+- An administrator who gives work on policies to a team
+level: medium
+---
+title: Administration of the Directory Synchronisation Changed
+id: 991d2a3a-9aeb-57dc-9c07-a5a3a5e2ca99
+status: experimental
+description: Somebody changed the sign-in method, a rule, an account or a password of the server that connects the domain with the cloud. Who controls it controls both.
+references:
+- https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/admin-audit-logging
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1098
+- attack.t1556.007
+logsource:
+  product: windows
+  service: application
+detection:
+  sel:
+    Provider|contains: Entra Connect Admin Actions
+    EventID:
+    - 2610
+    - 2613
+    - 2615
+    - 2617
+    - 2618
+    - 2619
+    - 2622
+    - 2623
+    - 2624
+    - 2625
+    - 2626
+  condition: sel
+falsepositives:
+- A planned change or an update of the program
+level: medium
+---
+title: Saved Passwords Read Through an Administrator Share
+id: 232dfb7d-ed28-5e8d-9300-722ab8cc56de
+status: experimental
+description: Somebody read the files with saved passwords of a user over the network, through a share for administrators. Password tools do this on many machines.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-os
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1555
+- attack.t1021.002
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5145
+    ShareName|endswith:
+    - \C$
+    - \ADMIN$
+  what:
+    RelativeTargetName|re: (?i)\\Microsoft\\(Credentials|Protect|Vault)\\|\\Wlansvc\\Profiles\\Interfaces\\|\\User Data\\([^\\]+\\)?(Login Data|Local State|Network\\Cookies)|\\Firefox\\Profiles\\[^\\]+\\(logins\.json|key4\.db)|\\ADSync\\AppData\\Local\\Microsoft\\Credentials
+  condition: sel and what
+falsepositives:
+- A backup or a move of user profiles over the network
+level: high
+---
+title: Many Personal Files Read Through an Administrator Share (counted event)
+name: intact_many_personal_files_read_through_an_administrator
+id: a7ed9c13-7297-5ccc-8319-ca85f6da6d87
+status: experimental
+description: 'Counted by: Many Personal Files Read Through an Administrator Share'
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-os
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1039
+- attack.t1021.002
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 5145
+    ShareName|endswith: \C$
+  what:
+    RelativeTargetName|re: (?i)^\\?Users\\[^\\]+\\(Desktop|Documents|Downloads|Recent)\\.
+  condition: sel and what
+falsepositives:
+- A backup or a move of user profiles over the network
+level: low
+---
+title: Many Personal Files Read Through an Administrator Share
+id: f4476bf5-0ea1-54b1-bf01-1a790a882b15
+status: experimental
+description: One address read 15 or more different files of users through the share for administrators within 5 minutes.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-os
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.credential-access
+- attack.t1039
+- attack.t1021.002
+correlation:
+  type: value_count
+  rules:
+  - intact_many_personal_files_read_through_an_administrator
+  group-by:
+  - Computer
+  - IpAddress
+  timespan: 5m
+  condition:
+    gte: 15
+    field: RelativeTargetName
+falsepositives:
+- A backup or a move of user profiles over the network
+level: medium
+---
+title: Remote Desktop Through a Tunnel
+id: c9a66e6b-6794-5d52-b06e-8370c5772728
+status: experimental
+description: A remote desktop session came from the machine itself. The attacker sends the connection through a tunnel, so that the firewall does not see it.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-rdp
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.lateral-movement
+- attack.t1572
+- attack.t1021.001
+logsource:
+  product: windows
+detection:
+  net:
+    EventID: 1149
+    Channel|contains: RemoteConnectionManager
+    Param3:
+    - 127.0.0.1
+    - ::1
+  local:
+    EventID:
+    - 21
+    - 25
+    Channel|contains: LocalSessionManager
+    Address:
+    - 127.0.0.1
+    - ::1
+  condition: net or local
+falsepositives:
+- A program for remote access that forwards the session on the machine
+level: high
+---
+title: Scheduled Task Created From Another Machine
+id: 3e7385cc-5a7b-5302-b90c-1db4d4bb539b
+status: experimental
+description: A scheduled task was created over the network. Attackers start their program on other machines this way.
+references:
+- https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4698
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.execution
+- attack.t1053.005
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4698
+    RpcCallClientLocality:
+    - '0'
+    - 0
+    ClientProcessId:
+    - '0'
+    - 0
+  condition: sel
+falsepositives:
+- Central management of tasks
+level: medium
+---
+title: Unknown Security Package Loaded
+id: d0801590-2634-5869-8e09-dab522cd682d
+status: experimental
+description: LSASS loaded a security package that is not from Windows. Such a package sees each password at the sign-in.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-os
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1547.005
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4622
+  usual:
+    SecurityPackageName|re: (?i)\\(cloudap|kerberos|lsasrv|msv1_0|negoexts|pku2u|schannel|tspkg|wdigest|wsauth|livessp|sfapm)\.dll
+  condition: sel and not usual
+falsepositives:
+- Sign-in software of another maker, for example for smart cards
+level: medium
+---
+title: Sign-in With Other Credentials by an Unusual Program
+id: 5c94ce24-bbe2-5aa5-a3e6-3e8e7c6b93a1
+status: experimental
+description: A program opened a session that uses other credentials for the network. Tools for stolen hashes and tokens do this.
+references:
+- https://github.com/Yamato-Security/hayabusa-rules/blob/main/hayabusa/builtin/Security/LogonLogoff/Logon/Sec_4624_Med_Logon-Type9-NewInteractive_SuspProc.yml
+author: Zach Mathis (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.lateral-movement
+- attack.t1134.001
+- attack.t1550.002
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4624
+    LogonType:
+    - 9
+    - '9'
+  usual:
+    ProcessName|re: (?i)\\windows\\system32\\(svchost|services|lsass|taskhostw|inetsrv\\w3wp)\.exe$|^-?$
+  has:
+    ProcessName|contains: \
+  condition: sel and has and not usual
+falsepositives:
+- A management console that signs in with another account
+level: medium
+---
+title: Program Started From the Folder of the Default Domain Policy
+id: 93eed24a-5284-5db4-870b-01a5716066af
+status: experimental
+description: A program ran from the folder of the default policy of the domain. Each computer reads this folder, so one file there reaches all of them.
+references:
+- https://github.com/Azure/Azure-Sentinel/blob/master/Solutions/Windows%20Security%20Events/Analytic%20Rules/NewEXEdeployedviaDefaultDomainorDefaultDomainControllerPolicies.yaml
+author: Microsoft Sentinel (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.lateral-movement
+- attack.t1484.001
+logsource:
+  product: windows
+detection:
+  sel:
+    Image|contains:
+    - Policies\{6AC1786C-016F-11D2-945F-00C04FB984F9}
+    - Policies\{31B2F340-016D-11D2-945F-00C04FB984F9}
+  condition: sel
+falsepositives:
+- Not known
+level: high
+---
+title: Web Site Compiled Code Out of a Request
+id: 5de652d4-4e7c-5bd6-a6f2-59de6b6a2222
+status: experimental
+description: ASP.NET failed when it compiled a text that came with a web request. Somebody tries to run own code in the site.
+references:
+- https://github.com/Yamato-Security/hayabusa-rules/tree/main/hayabusa/builtin/Application
+author: Zach Mathis (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: windows
+  service: application
+detection:
+  sel:
+    EventID:
+    - 1309
+    - 1310
+    Provider|startswith: ASP.NET
+  what:
+    Data|re: (?i)\b300[157]\b[\s\S]*https?://\S*(aspnet_webadmin|shared sub new|\(x\(a\)\)|#const p=1|#if p=0|createobject\(|/\.\./|<script)
+  condition: sel and what
+falsepositives:
+- A security scan of the own team
+level: medium
+---
+title: Many Forged Page States Refused by a Web Site (counted event)
+name: intact_many_forged_page_states_refused_by_a
+id: 14637af6-e287-5827-9ef0-f9937fdcfb0d
+status: experimental
+description: 'Counted by: Many Forged Page States Refused by a Web Site'
+references:
+- https://github.com/Yamato-Security/hayabusa-rules/tree/main/hayabusa/builtin/Application
+author: Zach Mathis (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+logsource:
+  product: windows
+  service: application
+detection:
+  sel:
+    EventID: 1316
+    Data|contains: iewstate
+  condition: sel
+falsepositives:
+- Several servers for one site that do not have the same key
+level: low
+---
+title: Many Forged Page States Refused by a Web Site
+id: 84cf5a41-bcab-585a-94dd-4da0bcf7c94a
+status: experimental
+description: The web site refused 5 or more false page states (ViewState) within an hour. With the key of the site, such a state runs a program on the server.
+references:
+- https://github.com/Yamato-Security/hayabusa-rules/tree/main/hayabusa/builtin/Application
+author: Zach Mathis (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1190
+correlation:
+  type: event_count
+  rules:
+  - intact_many_forged_page_states_refused_by_a
+  group-by:
+  - Computer
+  timespan: 1h
+  condition:
+    gte: 5
+falsepositives:
+- Several servers for one site that do not have the same key
+level: medium
+---
+title: Web Server Process Looks for the Key of the Site
+id: 84ea28db-1e3f-5d3e-8c3a-dc70a247b5dc
+status: experimental
+description: A command looks for the key with which a web site signs its page states. With the key, an attacker can come back at any time, also after the update.
+references:
+- https://github.com/Yamato-Security/hayabusa-rules/tree/main/hayabusa/builtin/Application
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+- attack.t1505.003
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  sel:
+    ParentImage|endswith:
+    - \w3wp.exe
+    - \cmd.exe
+    - \powershell.exe
+  what:
+    CommandLine|re: (?i)(findstr|find|select-string|type|reg)\b.*(machineKey|validationKey|decryptionKey|AutoGenKey)|list config\b.*section:\s*machineKey|aspnet_regiis(\.exe)?\b.*\s-pdf?\s
+  condition: sel and what
+falsepositives:
+- An administrator who moves a web site
+level: high
+---
+title: Windows Started in Safe Mode
+id: 9b4edc5c-7af3-51d9-a298-a358b76d5bf0
+status: experimental
+description: Windows started in safe mode, where most protection programs do not run. Ransomware does this before it encrypts.
+references:
+- https://github.com/Yamato-Security/hayabusa-rules/blob/main/hayabusa/builtin/System/Sys_12_Med_ComputerStartupInSafeMode.yml
+author: Zach Mathis (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562.009
+logsource:
+  product: windows
+  service: system
+detection:
+  sel:
+    EventID: 12
+    Provider: Microsoft-Windows-Kernel-General
+    BootMode:
+    - '1'
+    - '2'
+    - 1
+    - 2
+  condition: sel
+falsepositives:
+- A technician who repairs the machine
+level: medium
+---
+title: Account Created and Deleted Within Minutes (counted event)
+name: intact_account_created_and_deleted_within_minutes
+id: dbd42a71-c454-5e15-aa3b-bfbab9b99f8c
+status: experimental
+description: 'Counted by: Account Created and Deleted Within Minutes'
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1136
+- attack.t1070
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID:
+    - 4720
+    - 4726
+  condition: sel
+falsepositives:
+- A test of the administrators
+level: low
+---
+title: Account Created and Deleted Within Minutes
+id: 43b15c68-ca5a-5a4d-bd85-5c9532df76c2
+status: experimental
+description: The same account was created and deleted within 10 minutes. An attacker uses such an account for one step and removes the trace.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1136
+- attack.t1070
+correlation:
+  type: value_count
+  rules:
+  - intact_account_created_and_deleted_within_minutes
+  group-by:
+  - Computer
+  - TargetSid
+  timespan: 10m
+  condition:
+    gte: 2
+    field: EventID
+falsepositives:
+- A test of the administrators
+level: medium
+---
+title: Many Accounts Tried From One Session With Their Passwords (counted event)
+name: intact_many_accounts_tried_from_one_session_with
+id: 60370f88-9822-5aa6-8c24-6de4f3872912
+status: experimental
+description: 'Counted by: Many Accounts Tried From One Session With Their Passwords'
+references:
+- https://github.com/Yamato-Security/hayabusa-rules/blob/main/hayabusa/builtin/Security/LogonLogoff/Logon/Sec_4648_Med_ExplicitLogon_PW-Spray_Correlation.yml
+author: Zach Mathis (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4648
+  own:
+  - TargetUserName|endswith: $
+  - TargetUserName|startswith:
+    - DWM-
+    - UMFD-
+  condition: sel and not own
+falsepositives:
+- A management server that works with many service accounts
+level: low
+---
+title: Many Accounts Tried From One Session With Their Passwords
+id: 0aee737c-5034-5c74-9658-6d2600d4a013
+status: experimental
+description: One account used the passwords of 5 or more other accounts within 5 minutes.
+references:
+- https://github.com/Yamato-Security/hayabusa-rules/blob/main/hayabusa/builtin/Security/LogonLogoff/Logon/Sec_4648_Med_ExplicitLogon_PW-Spray_Correlation.yml
+author: Zach Mathis (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.003
+correlation:
+  type: value_count
+  rules:
+  - intact_many_accounts_tried_from_one_session_with
+  group-by:
+  - Computer
+  - SubjectUserName
+  timespan: 5m
+  condition:
+    gte: 5
+    field: TargetUserName
+falsepositives:
+- A management server that works with many service accounts
+level: medium
+---
+title: Administrators of Many Machines Listed Over the Network (counted event)
+name: intact_administrators_of_many_machines_listed_over_the
+id: 644afde0-b021-5525-b53b-cf5eca748964
+status: experimental
+description: 'Counted by: Administrators of Many Machines Listed Over the Network'
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1069.001
+- attack.t1087.001
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID: 4799
+    CallerProcessName: '-'
+  own:
+    SubjectUserName|endswith: $
+  condition: sel and not own
+falsepositives:
+- An inventory of the company
+level: low
+---
+title: Administrators of Many Machines Listed Over the Network
+id: 2f599a93-8eb3-5a04-88ee-e5d7aa5e5b65
+status: experimental
+description: One account asked 10 or more machines for the members of a local group within 15 minutes. Tools that draw a map of the domain do this.
+references:
+- https://github.com/mdecrevoisier/SIGMA-detection-rules/tree/main/windows-active_directory
+author: mdecrevoisier (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1069.001
+- attack.t1087.001
+correlation:
+  type: value_count
+  rules:
+  - intact_administrators_of_many_machines_listed_over_the
+  group-by:
+  - SubjectUserName
+  timespan: 15m
+  condition:
+    gte: 10
+    field: Computer
+falsepositives:
+- An inventory of the company
+level: medium
+---
+title: Many Different Commands That Look Around the Machine (counted event)
+name: intact_many_different_commands_that_look_around_the
+id: 9a11da49-5f8a-5c86-9f58-93f30a8af02f
+status: experimental
+description: 'Counted by: Many Different Commands That Look Around the Machine'
+references:
+- https://github.com/mitre-attack/car/blob/master/analytics/CAR-2013-04-002.yaml
+author: MITRE CAR (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1082
+- attack.t1033
+- attack.t1016
+- attack.t1057
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  sel:
+    Image|re: (?i)\\(hostname|ipconfig|net|quser|qwinsta|systeminfo|tasklist|whoami|nltest|arp|route|nslookup|dsquery|netstat|klist|query|cmdkey|qprocess|driverquery)\.exe$
+  condition: sel
+falsepositives:
+- A script for support or for an inventory
+level: low
+---
+title: Many Different Commands That Look Around the Machine
+id: 4cbf4889-3ff8-574d-b8c8-6c1e22e30e8e
+status: experimental
+description: 6 or more different programs that show facts about the machine, the network or the domain ran within 5 minutes. A person who does not know the machine looks around.
+references:
+- https://github.com/mitre-attack/car/blob/master/analytics/CAR-2013-04-002.yaml
+author: MITRE CAR (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1082
+- attack.t1033
+- attack.t1016
+- attack.t1057
+correlation:
+  type: value_count
+  rules:
+  - intact_many_different_commands_that_look_around_the
+  group-by:
+  - Computer
+  timespan: 5m
+  condition:
+    gte: 6
+    field: Image
+falsepositives:
+- A script for support or for an inventory
+level: medium
