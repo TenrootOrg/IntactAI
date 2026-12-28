@@ -1459,3 +1459,34 @@ detection:
 falsepositives:
 - An administrator who signs in to command-line programs with a code
 level: low
+---
+title: Azure Vault Secret Read by a Person
+id: 5844e591-32c3-5bd0-bc2a-71abe6470ba4
+status: experimental
+description: A person read a secret, or took the key of a certificate, from a vault.
+references:
+- https://attack.mitre.org/techniques/T1555/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.006
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: keyvault
+    intact.op:
+    - SecretGet
+    - CertificateBackup
+    - SecretBackup
+    - KeyBackup
+    intact.ok: 'true'
+    intact.app: 'false'
+  named:
+    intact.actor|contains: '@'
+  condition: selection and named
+falsepositives:
+- Work with this application
+level: low

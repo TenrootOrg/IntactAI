@@ -494,6 +494,7 @@ fn gke<'a>(out: &mut Row, k: &Part, method: &str, res: &str, who: &str, ok: &str
         ("annotations.authorization.k8s.io/decision", if ok == "true" { "allow" } else if refused { "forbid" } else { "" })] {
         out.set(n, v.into());
     }
+    out.set("intact.from_internet", flag(from_internet(&k.text(&["requestmetadata.callerip"]))));
     let own = out.len();
     for (n, v) in cells.iter().copied().filter(|(n, _)| n.contains(".request")) {
         if let Some(m) = REQUEST.search(n) {
@@ -531,6 +532,7 @@ fn kubernetes_row<'a>(keys: &[(Str, &'a Val)], p: &str, cells: impl Iterator<Ite
         ("intact.routine", flag(kind == "platform")), ("intact.by_hand", flag(matches!(kind, "person" | "anonymous")))] {
         out.set(n, v);
     }
+    out.set("intact.from_internet", flag(from_internet(&k.0.iter().filter(|(n, _)| n.starts_with("sourceips")).map(|(_, v)| v.to_text()).collect::<Vec<_>>().join(" "))));
     let req = k.under("requestobject.");
     if what == "ingresses" {
         out.set("intact.ingress", ingress(&req, emptied(cells.iter().copied(), "requestobject."), k.get("requestobject"), &verb, &format!("{ns}/{name}"),
@@ -538,6 +540,12 @@ fn kubernetes_row<'a>(keys: &[(Str, &'a Val)], p: &str, cells: impl Iterator<Ite
     }
     request(&mut out, &req, &verb, &what, &sub, &ns, &name, &who);
     full(out)
+}
+
+/// Each address of the caller is one of the internet (a proxy inside the cluster adds its own)
+fn from_internet(ips: &str) -> bool {
+    let mut seen = ips.split(|c: char| !c.is_ascii_hexdigit() && c != '.' && c != ':').filter_map(crate::keys::public_ip).peekable();
+    seen.peek().is_some() && seen.all(|p| p)
 }
 
 #[allow(clippy::too_many_arguments)]

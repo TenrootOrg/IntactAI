@@ -120,6 +120,9 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
             };
             if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure" | "kubernetes" | "m365")) || row.get("intact.saas").is_some_and(Val::truthy) {
                 rows.cloud_who(n, &row);
+            } else if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("keyvault" | "storage")) && row.text("intact.actor").contains('@') {
+                // A person of a vault: the name is in one of five columns. (Without one the actor is an application or an address.)
+                rows.cloud_who(n, &row);
             } else if row.has("intact.line") || row.has("intact.web") {
                 rows.line_joins(n, &row);
             }

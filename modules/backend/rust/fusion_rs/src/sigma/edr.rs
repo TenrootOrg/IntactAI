@@ -2,6 +2,7 @@
 //! own way (Defender's FolderPath is the new process in one table and the file in another), so its
 //! events are read here per event type.
 use super::event::{text, Event, Name};
+use crate::keys::public_ip;
 use crate::json;
 use crate::sigma_name as n;
 use crate::value::{digit, is_space, lower, Row, Val};
@@ -855,6 +856,7 @@ fn seen(ev: &Event) -> Option<View> {
         let line: Val = if s.system.is_some() { line.to_text().replace(", ", " ").into() } else { line.clone() };
         let image = match image {
             Some(i) if i.to_text().contains('\\') => Some(join(&i.to_text(), &text(get(s.name))).into()),
+            Some(i) if lower(&i.to_text()).ends_with(".exe") && !i.to_text().contains('/') => Some(format!("\\{}", i.to_text()).into()),
             i => i,
         };
         let image = first(image, || named(ev, get(s.name)));
@@ -1028,10 +1030,63 @@ fn sysmon_number(category: &str) -> Option<&'static str> {
     })
 }
 
+/// A table of no known product, under the names that people give: process, cmdline, file_path, registry_key. Each product
+/// has its reader above; a plain table had none, and a hidden PowerShell in it met no rule about processes.
+/// (A name with a space, "Command Line", comes without it: `key`.)
+fn plain(ev: &Event) -> Option<View> {
+    if own!(ev, "EventID", "EventCode", "winlog.event_id", "event.category", "ActionType", "event_simpleName", "type_id").is_some() {
+        return None;                                       // an event with a reader of its own
+    }
+    let program = own!(ev, "process_path", "process_image", "image_path", "executable", "exe", "image", "process", "process_name", "processpath", "processimage", "imagepath", "processname");
+    let parent = own!(ev, "parent_process_path", "parent_image", "parent_process", "parent_process_name", "parent_name", "parent", "parentprocesspath", "parentimage", "parentprocess", "parentprocessname", "parentname");
+    let user = own!(ev, "user", "username", "user_name", "account", "account_name", "accountname");
+    let act = lower(&text(own!(ev, "event_type", "action", "activity", "operation", "event", "event_name", "eventtype", "eventname")));
+    let line = own!(ev, "command_line", "cmdline", "process_command_line", "process_cmdline", "commandline", "processcommandline", "processcmdline").or_else(|| own!(ev, "command", "cmd").filter(|_| program.or(parent).is_some()));
+    // Its own command says which program ran, where only the parent has a column.
+    let first_word = text(line).split(is_space).next().unwrap_or("").trim_matches(['"', '\'']).to_owned();
+    let program = program.cloned().or_else(|| Some(Val::from(first_word)).filter(|v| v.truthy() && parent.is_some()));
+    let windows = match row_os(ev) {
+        Some(os) => os == "windows",
+        // (A Linux program that fetches a .exe is no Windows computer.)
+        None => {
+            let (p, by) = (text(program.as_ref()), text(parent));
+            !p.starts_with('/') && !by.starts_with('/') && [p, by, text(line)].iter().any(|t| t.contains('\\') || lower(t).contains(".exe"))
+        }
+    };
+    // A program without its folder, as the end of a path: rules ask for it in this way.
+    let end = |v: Option<&Val>| -> Option<Val> {
+        let t = text(v);
+        if t.is_empty() || t.contains(['\\', '/']) { path(v) } else { Some(format!("{}{t}", if windows { '\\' } else { '/' }).into()) }
+    };
+    let (image, from) = (end(program.as_ref()), end(parent));
+    let gone = has_any(&act, &["delet", "remov"]);
+    let mut v = if let Some(key) = own!(ev, "registry_key", "registry_path", "registry_key_path", "reg_key", "reg_path", "registrykey", "registrypath", "registrykeypath", "regkey", "regpath") {
+        let cat = if gone { "registry_delete" } else if act.contains("create") && act.contains("key") { "registry_add" } else { "registry_set" };
+        return view!(ev, cat, WIN, TargetObject: reg_key(&text(Some(key)), own!(ev, "registry_value_name", "value_name", "registryvaluename", "valuename")),
+            Details: reg_data(own!(ev, "registry_value_data", "registry_data", "value_data", "registry_value", "registryvaluedata", "registrydata", "valuedata", "registryvalue"), own!(ev, "registry_value_type", "value_type", "registryvaluetype", "valuetype")), Image: image, User: user);
+    } else if line.is_some() {
+        image.as_ref()?;                                   // (one that ended ran too)
+        view!(ev, "process_creation", os_text(&image), Image: image.clone(), CommandLine: line, ParentImage: from, ParentCommandLine: own!(ev, "parent_command_line", "parent_cmdline", "parentcommandline", "parentcmdline"), User: user)
+    } else if let Some(f) = own!(ev, "file_path", "target_filename", "target_file", "filename", "file", "filepath", "targetfilename", "targetfile").filter(|f| text(Some(f)).contains(['\\', '/']))
+        .filter(|_| !has_any(&act, &["process", "exec", "start"]) && (gone || has_any(&act, &["creat", "writ", "modif", "renam", "drop"]))) {
+        return view!(ev, if gone { "file_delete" } else { "file_event" }, text(Some(f)), TargetFilename: Some(f), Image: image, User: user);
+    } else if let (Some(_), Some(ip)) = (&image, own!(ev, "dst_ip", "dest_ip", "destination_ip", "remote_ip", "remote_address", "dstip", "destip", "destinationip", "remoteip", "remoteaddress")) {
+        let out = public_ip(&text(Some(ip))) == Some(true) && !lower(&text(own!(ev, "direction"))).starts_with("in");
+        view!(ev, "network_connection", os_text(&image), DestinationIp: Some(ip), DestinationPort: own!(ev, "dst_port", "dest_port", "destination_port", "remote_port", "dstport", "destport", "destinationport", "remoteport"),
+            DestinationHostname: own!(ev, "dst_host", "dest_host", "remote_host", "remote_domain", "domain", "dsthost", "desthost", "remotehost", "remotedomain"), Initiated: Some(Val::from(is(out))).filter(|_| out), Image: image.clone(), User: user)
+    } else if let (Some(_), Some(q)) = (&image, own!(ev, "query", "query_name", "dns_query", "qname", "queryname", "dnsquery")) {
+        view!(ev, "dns_query", os_text(&image), QueryName: Some(q), Image: image.clone(), User: user)
+    } else {
+        None
+    }?;
+    v.os = if row_os(ev).is_some() { v.os } else { Some(if windows { "windows" } else { "linux" }) };
+    Some(v)
+}
+
 /// The row's Sigma view if it is an EDR export's event
 pub fn view(ev: &Event) -> Option<View> {
     let own: [fn(&Event) -> Option<View>; 10] = [defender, crowdstrike, carbon_black, sentinelone, cortex, trend, elastic, tetragon, flow, rdr];
-    let mut v = own.iter().find_map(|f| f(ev)).or_else(|| seen(ev).filter(|_| !not_a_process(ev)))?;
+    let mut v = own.iter().find_map(|f| f(ev)).or_else(|| seen(ev).filter(|_| !not_a_process(ev))).or_else(|| plain(ev))?;
     if let Some(n) = sysmon_number(v.category) {
         // (Trend's eventId is its own.)
         if v.os == Some("windows") && (truthy(own!(ev, "eventSubId")) || own!(ev, "EventID", "EventCode", "winlog.event_id").is_none()) {

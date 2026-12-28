@@ -1368,3 +1368,84 @@ detection:
 falsepositives:
 - 'An administrator does this on purpose: confirm who and why'
 level: low
+---
+title: AWS Secret Read By A Person
+id: 16963742-2476-5525-bfb1-1df5dc892877
+status: experimental
+description: A person or a script with the key of a user read a secret.
+references:
+- https://attack.mitre.org/techniques/T1555/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.006
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  secret:
+    eventSource: secretsmanager.amazonaws.com
+    eventName: GetSecretValue
+  param:
+    eventSource: ssm.amazonaws.com
+    eventName|startswith: GetParameter
+    requestParameters.withDecryption:
+    - 'true'
+    - true
+  user:
+    userIdentity.type:
+    - IAMUser
+    - Root
+  cli:
+    userAgent|contains:
+    - aws-cli
+    - Boto3
+    - boto3
+    - PowerShell
+  console:
+    intact.console: 'true'
+  failed:
+    errorCode|exists: true
+  condition: (secret or param) and user and (cli or console) and not failed
+falsepositives:
+- Work with this application
+level: low
+---
+title: AWS Secret Or Key Refused To A User
+id: a9c7737c-7067-5246-a515-846a50a12374
+status: experimental
+description: A user or its key asked for a secret, a password or a key, and AWS refused it.
+references:
+- https://attack.mitre.org/techniques/T1555/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.006
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - GetSecretValue
+    - BatchGetSecretValue
+    - GetPasswordData
+    - GetApiKeys
+    - GetApiKey
+    - GetAuthorizationToken
+    - GetParametersByPath
+    - GetParameter
+    - GetParameters
+    errorCode|contains:
+    - AccessDenied
+    - Unauthorized
+  user:
+    userIdentity.type:
+    - IAMUser
+    - Root
+  condition: selection and user
+falsepositives:
+- A new application without its rights
+level: low

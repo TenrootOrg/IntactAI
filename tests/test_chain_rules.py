@@ -120,6 +120,17 @@ RULES = {
          [{**TAKEOVER[0], "userAgent": "APN/1.0 HashiCorp/1.0 Terraform/1.9"}, *TAKEOVER[1:]],
          [TAKEOVER[0], {**TAKEOVER[1], "errorCode": "AccessDenied"}, TAKEOVER[2]],
          [TAKEOVER[0], TAKEOVER[1], aws("CreateAccessKey", "15:02", req={"userName": "help"}, resp=KEY)]]),
+    "AWS Keys of Another User Swapped": (
+        [aws("DeleteAccessKey", req={"userName": "bob", "accessKeyId": "AKIA1"}), aws("CreateAccessKey", "10:01", req={"userName": "bob"})],
+        [[aws("CreateAccessKey", req={"userName": "bob"}), aws("DeleteAccessKey", "10:05", req={"userName": "bob", "accessKeyId": "AKIA1"})],       # an ordinary change
+         [aws("DeleteAccessKey", req={"userName": "ann", "accessKeyId": "AKIA1"}), aws("CreateAccessKey", "10:01", req={"userName": "ann"})],       # her own key
+         [aws("DeleteAccessKey", req={"userName": "bob", "accessKeyId": "AKIA1"}), aws("CreateAccessKey", "10:01", req={"userName": "carl"})],      # another user
+         [aws(n, at, req={"userName": "bob"}, userAgent="APN/1.0 Terraform/1.9") for n, at in (("DeleteAccessKey", "10:00"), ("CreateAccessKey", "10:01"))]]),
+    "AWS User Tagged, Then Got a New Key or Password": (
+        [aws("TagUser", req={"userName": "bob", "tags": [{"key": "team", "value": "x"}]}), aws("CreateAccessKey", "10:20", req={"userName": "bob"})],
+        [[aws("TagUser", req={"userName": "bob"}), aws("CreateAccessKey", "12:20", req={"userName": "bob"})],
+         [aws("TagUser", req={"userName": "bob"}), aws("CreateAccessKey", "10:20", req={"userName": "carl"})],
+         [aws("TagUser", req={"userName": "bob"}, errorCode="AccessDenied"), aws("CreateAccessKey", "10:20", req={"userName": "bob"})]]),
     "AWS User Asked What It May Do": (
         [aws("ListUserPolicies", req={"userName": "ann"}), aws("ListAttachedUserPolicies", "10:01", req={"userName": "ann"})],
         [[aws("ListUserPolicies", req={"userName": "ann"}), aws("ListUserPolicies", "10:01", req={"userName": "ann"})],          # one question

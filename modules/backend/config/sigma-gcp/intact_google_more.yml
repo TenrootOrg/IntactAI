@@ -526,3 +526,57 @@ detection:
 falsepositives:
 - The build of an image
 level: low
+---
+title: GCP Log Deleted
+id: b1e91201-b557-55e6-ae30-75aa74c1d4cb
+status: experimental
+description: Somebody deleted all entries of a log. Attackers remove their traces in this way; ordinary logs end by their retention time.
+references:
+- https://attack.mitre.org/techniques/T1562/008/
+- https://github.com/trufflesecurity/logwarden/blob/main/policy/gcp/mitre/mitre_evasion.rego
+author: Truffle Security (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1070
+- attack.t1562.008
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith: LoggingServiceV2.DeleteLog
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The clean-up of a test log
+level: medium
+---
+title: GCP Message Topic Or Subscription Deleted By Hand
+id: 5e93ea56-2825-5f7d-a0e9-2a1e9ca6468a
+status: experimental
+description: A person deleted a topic or a subscription. Logs that go to another system often go through one, and then stop.
+references:
+- https://attack.mitre.org/techniques/T1562/008/
+- https://github.com/trufflesecurity/logwarden/blob/main/policy/gcp/mitre/mitre_evasion.rego
+author: Truffle Security (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.impact
+- attack.t1562.008
+- attack.t1489
+logsource:
+  product: gcp
+  service: gcp.audit
+detection:
+  selection:
+    intact.op|endswith:
+    - Publisher.DeleteTopic
+    - Subscriber.DeleteSubscription
+    intact.by_hand: 'true'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- The clean-up of an old application
+level: low

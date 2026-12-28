@@ -332,7 +332,8 @@ pub fn profiles(ev: &Event) -> Profiles {
         zeek(ev, &mut out);
     }
     web(ev, &mut out);
-    if has!(ev, "query", "dns.question.name", "queryname", "qname", "dns.rrname", "query_name") && !has!(ev, "c-uri", "url") {
+    if has!(ev, "query", "dns.question.name", "queryname", "qname", "dns.rrname", "query_name") && !has!(ev, "c-uri", "url")
+        || has!(ev, "domain") && has!(ev, "record_type", "query_type", "qtype", "rrtype") {
         add!(out, -, "dns", -);
     }
     if has!(ev, "src_ip", "srcip", "source.ip", "src", "sourceaddress", "source address", "srcaddr")

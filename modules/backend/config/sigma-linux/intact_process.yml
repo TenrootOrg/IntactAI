@@ -2636,3 +2636,25 @@ correlation:
 falsepositives:
 - A developer who tests the sign-in page
 level: medium
+---
+title: Program That Makes Cryptocurrency Started
+id: 875337a2-4cf3-5533-980b-7dbce4546910
+status: experimental
+description: A known mining program ran. Attackers put one on a computer to use its processor for money.
+references:
+- https://attack.mitre.org/techniques/T1496/
+- https://github.com/panther-labs/panther-analysis/blob/develop/rules/crowdstrike_rules/crowdstrike_cryptomining_tools.yml
+author: Panther Labs (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496
+logsource:
+  category: process_creation
+detection:
+  selection:
+    Image|re: (?i)(^|[\\/])(ethminer|nbminer|xmrig|xmr-stak|phoenixminer|lolminer|t-rex|teamredminer|nanominer|gminer|ccminer|cpuminer|minerd|minergate-cli|bzminer|srbminer-multi|wildrig-multi)(-(cuda|opencl|notls|avx2?|sse2))?(\.exe)?$
+  condition: selection
+falsepositives:
+- A computer that the owner uses for mining
+level: high

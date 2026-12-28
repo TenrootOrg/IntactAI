@@ -1181,3 +1181,152 @@ correlation:
 falsepositives:
 - A new shared computer that was set up with a code
 level: high
+---
+title: AWS Access Key of Another User Deleted
+name: chain_aws_key_gone
+id: dc39da23-1634-5b26-b17b-8786417600ad
+status: experimental
+description: 'Joined by: AWS Keys of Another User Swapped'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  own:
+    requestParameters.userName|fieldref: userIdentity.userName
+  tool:
+    userAgent|contains:
+    - Terraform
+    - Pulumi
+    - CloudFormation
+  failed:
+    errorCode|exists: true
+  named:
+    requestParameters.userName|exists: true
+  gone:
+    eventSource: iam.amazonaws.com
+    eventName: DeleteAccessKey
+  condition: gone and named and not own and not tool and not failed
+level: informational
+---
+title: AWS User Got a Tag
+name: chain_aws_user_tag
+id: 656c68b0-1629-559f-b74a-b6d0258b1992
+status: experimental
+description: 'Joined by: AWS User Tagged, Then Got a New Key or Password'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1098
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  own:
+    requestParameters.userName|fieldref: userIdentity.userName
+  tool:
+    userAgent|contains:
+    - Terraform
+    - Pulumi
+    - CloudFormation
+  failed:
+    errorCode|exists: true
+  named:
+    requestParameters.userName|exists: true
+  tag:
+    eventSource: iam.amazonaws.com
+    eventName: TagUser
+  condition: tag and named and not own and not tool and not failed
+level: informational
+---
+title: AWS Key or Password Made for Another User
+name: chain_aws_key_made
+id: d31cc600-f092-5b44-ad7b-e062104105cb
+status: experimental
+description: 'Joined by: AWS Keys of Another User Swapped'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  made:
+    eventSource: iam.amazonaws.com
+    eventName:
+    - CreateAccessKey
+    - CreateLoginProfile
+    - UpdateLoginProfile
+  own:
+    requestParameters.userName|fieldref: userIdentity.userName
+  tool:
+    userAgent|contains:
+    - Terraform
+    - Pulumi
+    - CloudFormation
+  failed:
+    errorCode|exists: true
+  named:
+    requestParameters.userName|exists: true
+  condition: made and named and not own and not tool and not failed
+level: informational
+---
+title: AWS Keys of Another User Swapped
+id: 76b8c285-e038-56ab-bf7a-8e9cf8a18717
+status: experimental
+description: Somebody deleted a key of another user, and made a new one for the same user within 10 minutes. An ordinary change makes the new key first and deletes the old key days later. AWS permits two
+  keys, so a thief must delete one to make a new one.
+references:
+- https://attack.mitre.org/techniques/T1098/001/
+- https://docs.aws.amazon.com/IAM/latest/UserGuide/id-credentials-access-keys-update.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.001
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_aws_key_gone
+  - chain_aws_key_made
+  group-by:
+  - userIdentity.arn
+  - requestParameters.userName
+  timespan: 10m
+falsepositives:
+- 'A lost key that the help desk replaces: confirm with the owner of the key'
+level: medium
+---
+title: AWS User Tagged, Then Got a New Key or Password
+id: 5d8f8fdc-975a-578e-970d-fb508cc480a3
+status: experimental
+description: 'Somebody put a tag on another user, and within an hour made a key or a password for the same user. Many accounts give rights by tag: the tag can open a user that was closed for this person.'
+references:
+- https://attack.mitre.org/techniques/T1098/001/
+- https://docs.aws.amazon.com/IAM/latest/UserGuide/access_tags.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.001
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_aws_user_tag
+  - chain_aws_key_made
+  group-by:
+  - userIdentity.arn
+  - requestParameters.userName
+  timespan: 1h
+falsepositives:
+- An administrator who sets up a new user by hand
+level: medium

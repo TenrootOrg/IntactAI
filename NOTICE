@@ -87,6 +87,11 @@ Falco plugins (gcpaudit and k8saudit rules adapted to Sigma in modules/backend/c
   License: Apache-2.0
   Source:  https://github.com/falcosecurity/plugins
 
+Logwarden (GCP policies adapted to Sigma in modules/backend/config/sigma-gcp)
+  Copyright (c) Truffle Security Co.
+  License: Apache-2.0
+  Source:  https://github.com/trufflesecurity/logwarden
+
 Falco rules, Aqua Security Tracee and MITRE CAR (detections adapted in modules/backend/config/sigma-linux)
   Copyright (c) The Falco Authors; Aqua Security Software Ltd.; The MITRE Corporation
   License: Apache-2.0

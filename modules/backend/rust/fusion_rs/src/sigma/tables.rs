@@ -34,10 +34,11 @@ pub const ALIASES: &[(&str, &[&str])] = &[
     ("awsregion", &["cloud.region"]),
     ("image", &[
         "newprocessname", "folderpath", "imagefilename", "process.executable", "processpath", "actor_process_image_path", "exe", "columns.path",
-        "processname",
+        "processname", "processimage", "imagepath", "process",
     ]),
     ("parentimage", &[
         "parentprocessname", "initiatingprocessfolderpath", "process.parent.executable", "parentimagefilename", "causality_actor_process_image_path",
+        "parentprocesspath", "parentprocess",
     ]),
     ("commandline", &["processcommandline", "process.command_line", "actor_process_command_line", "cmdline"]),
     ("parentcommandline", &["initiatingprocesscommandline", "process.parent.command_line", "parentcommandline"]),

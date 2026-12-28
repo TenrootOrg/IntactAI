@@ -801,7 +801,9 @@ detection:
   part:
     protoPayload.request.sink.exclusions|contains: filter
   new:
-    intact.op|endswith: ConfigServiceV2.CreateExclusion
+    intact.op|endswith:
+    - ConfigServiceV2.CreateExclusion
+    - ConfigServiceV2.UpdateExclusion
     intact.ok: 'true'
   condition: new or (selection and (off or part))
 falsepositives:

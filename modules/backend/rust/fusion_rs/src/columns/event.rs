@@ -592,14 +592,30 @@ fn cloud_api(raw: &Row) -> bool {
             && ["operationName", "operationName.value", "OperationNameValue", "OperationName"].iter().any(|k| raw.has(k))
 }
 
+/// Logs with fixed columns say what they are: 1 the sign-ins and the directory of Entra, 4 a cloud log. By its filled columns
+/// a sign-in log was a firewall, the audit log of Kubernetes "other" and the one of Microsoft 365 a proxy.
+fn says_type(raw: &Row) -> Option<usize> {
+    let get = |k: &str| raw.iter().find(|(n, v)| n.eq_ignore_ascii_case(k) && v.truthy()).map(|(_, v)| v);
+    let has = |k: &str| get(k).is_some();
+    // InitiatedBy.user.userPrincipalName, TargetResources[0].id
+    let group = |k: &str| raw.iter().any(|(n, _)| n.get(..k.len()).is_some_and(|h| h.eq_ignore_ascii_case(k)));
+    let sign_ins = |k: &str| get(k).is_some_and(|v| crate::value::lower(&v.to_text()).ends_with("signinlogs"));
+    if sign_ins("Category") || sign_ins("Type") || has("conditionalAccessStatus") && (has("userPrincipalName") || has("servicePrincipalId"))
+        || group("initiatedBy") && group("targetResources") {
+        return Some(1);
+    }
+    (cloud_api(raw) || has("auditID") && has("verb") || has("operation") && has("recordType") && (has("workload") || has("officeWorkload"))
+        || get("requestUri").is_some_and(|v| v.to_text().contains("://graph.microsoft.com/"))).then_some(4)
+}
+
 pub fn guess_type(rows: &[Item]) -> &'static str {
     let mut score = [("edr", 0usize), ("idp", 0), ("proxy", 0), ("firewall", 0), ("cloud", 0)];
     for r in rows.iter().take(5000) {
         let has = |k: &str| r.n.get(k).is_some_and(Val::truthy);
         // (In a line of text, "process" is only the program that wrote the line.)
         let line = || r.raw.len() == 2 && is_text_line(&r.raw);
-        let i = if cloud_api(&r.raw) {
-            4                                              // (the address of its API is no visited site)
+        let i = if let Some(i) = says_type(&r.raw) {
+            i                                              // (the address of its API is no visited site)
         } else if has("hash") || has("cmdline") || has("hashes") || has("process") && !line() {
             0
         } else if has("url") || has("domain") {
