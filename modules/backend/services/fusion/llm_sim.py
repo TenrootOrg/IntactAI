@@ -19,7 +19,7 @@ import re
 import threading
 import time
 
-from . import render, budget, severity as sev
+from . import attack_path, render, budget, severity as sev
 from .correlate import _assets_of, _host_label
 
 # FP-triage intent detection (deterministic, grounded).
@@ -1814,11 +1814,15 @@ SYNTHESIS_SYSTEM_PROMPT = (
     "\n"
     "## Executive Summary\n"
     "Two or three short paragraphs. What happened, across how many hosts, over what "
-    "period, as which accounts, with what tooling; how the attacker got in, or that the "
-    "evidence does not show it; what it reached that matters "
-    "(domain controllers, certificate services, management infrastructure); and "
+    "period, as which accounts, with what tooling; how the attacker got in; what it reached that matters "
+    "(domain controllers, certificate services, management infrastructure, the cloud tenant), with the exact "
+    "name of the highest role or group it got; which data left or was read; what it left behind that lets it "
+    "come back; and "
     "whether this reads as ONE campaign, SEVERAL unrelated issues, or mostly benign "
-    "administrative activity. End with a line of exactly this form:\n"
+    "administrative activity. For the way in, and for the way to each further machine, name the "
+    "best supported one and how sure you are ('most likely', with the request and the server command that "
+    "match in time). Write 'undetermined' only when nothing in the evidence points to one. "
+    "A manager reads this part: no names of rules in it. End with a line of exactly this form:\n"
     "  **Risk: CRITICAL|HIGH|MEDIUM|LOW** — one clause saying what drives it.\n"
     "Choose that level yourself from the evidence and JUSTIFY it. Reserve CRITICAL "
     "for active adversary access or tier-zero compromise; do not inflate it because "
@@ -1839,7 +1843,10 @@ SYNTHESIS_SYSTEM_PROMPT = (
     "single question that opening it would answer. Rank on what most changes the "
     "picture — active access, tier-zero reach, and unresolved questions outrank "
     "volume. It is correct and useful to rank a phase last and say it only "
-    "corroborates what another already establishes. This section is why the report "
+    "corroborates what another already establishes. A phase whose commands only prove that "
+    "something can run (a marker is echoed, a name says check or test) goes last, as activity to "
+    "confirm with its owner: it opens neither the summary nor the actions of the first 24 hours. "
+    "This section is why the report "
     "exists: commit.\n"
     "\n"
     "## Other severe findings\n"
@@ -2534,7 +2541,9 @@ def _phase_sections(graph, zt, *, window, min_severity, me, bc, max_identities,
                              "host_count": len(z.get("host_labels") or []),
                              "hosts": render.compact_hosts(z.get("host_labels") or [])[:12],
                              "critical": z.get("critical_count", 0)}}
-        if (_sf3 := render.settled_facts(graph)):
+        # The facts of this phase's own findings: a phase that held no such step was told that the domain
+        # key is lost, and reported it (2026-12-28).
+        if (_sf3 := attack_path.facts(_g, attack_path._story_of(z) or {}) + render.settled_facts(_g, lead=False)):
             p = {**p, "settled_facts": _sf3}
         if z.get("links"):
             # What ties this phase's hosts together (render._episode_link_labels): the model
@@ -3423,6 +3432,7 @@ def generate_report(graph, *, window=None, min_severity="informational",
             # the LLM; the operator's report is reverted (narrative) + never-masked facts.
             # Nothing the model left out goes missing: groups of related activity its
             # narrative never mentions are listed under it, from the case data.
+            narrative = attack_path.with_open_actions(graph, narrative)
             _uncov = render.uncovered_groups_md(graph, narrative, window=window, min_severity=min_severity)
             md = (f"# Incident Case Report — {case_name}\n\n"
                   f"{render.report_header(graph, window=window, min_severity=min_severity)}\n\n"

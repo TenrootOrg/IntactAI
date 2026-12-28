@@ -10,8 +10,12 @@ from . import render, story
 from .correlate import _host_label
 
 ROWS_MAX, ROWS_MIN = 80, 5        # below ROWS_MIN the phase's timeline says it all
+CLOUD_COMMAND = "T1651"
+ACT_BELIEF = 0.45                 # a machine of a weaker step alone needs no action
+_APP_ID = re.compile(r"(?i)[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}")
 SAME_ACT_SECONDS = 10             # rules that fire this close on one machine name one act
 ACCOUNTS_MAX, FILES_MAX = 12, 20
+QUIET_HOURS, EARLIER_SHARE = 4, 1 / 3     # a longer silence divides a chain; more than this share before it is part of the attack
 # Where Windows, installed programs and the cloud agent keep their own files. Temp folders are nobody's.
 _OWN_FILES = re.compile(r"(?i)^[a-z]:\\(?:windows\\(?!temp\\|tasks\\)|program files|programdata\\microsoft\\|packages\\plugins\\)")
 _OWN_COLUMN = ("User:", "SHA256:", "Parent:", "Recorded as:")
@@ -92,6 +96,52 @@ def _acts(graph, st) -> list:
     return out
 
 
+def main_start(st):
+    """The start of the main run of a chain, when a few steps lie apart before it; else None. Tests of a web site
+    and the owner's own work of the day before were told as the start of an attack (2026-12-28)."""
+    runs = []
+    for t, b in sorted((story._hour(s["start"])[2], s.get("belief") or 0) for s in st.get("steps") or [] if story._hour(s.get("start"))[2]):
+        if not runs or (t - runs[-1][1]).total_seconds() > QUIET_HOURS * 3600:
+            runs.append([t, t, 0])
+        runs[-1][1], runs[-1][2] = t, runs[-1][2] + b
+    if not runs:
+        return None
+    main = max(range(len(runs)), key=lambda i: runs[i][2])
+    before = sum(r[2] for r in runs[:main])
+    return runs[main][0] if 0 < before <= EARLIER_SHARE * sum(r[2] for r in runs) else None
+
+
+def facts(graph, st) -> list:
+    """What the model must say of a chain: when its main run starts, and which machines the cloud's management opened.
+    Not in Threat Hunting, where a chain is a question."""
+    if render._CALM.get():
+        return []
+    out, start = [], main_start(st)
+    if start:
+        first = min(s["start"] for s in st["steps"] if s.get("start"))
+        n = sum(1 for s in st["steps"] if (t := story._hour(s.get("start"))[2]) and t < start)
+        out.append(f"The main run of the attack starts at {start:%Y-%m-%d %H:%M} UTC. {n} linked step(s) from {str(first)[:16].replace('T', ' ')} "
+                   "are earlier and apart from it: name them as earlier traces (preparation, a test or the work of someone else), "
+                   "never as the start of the attack.")
+    by_id = {f.id: f for f in graph.findings}
+    ways = defaultdict(lambda: [set(), []])
+    for s in st.get("steps") or []:
+        fs = [by_id[i] for i in s.get("finding_ids") or [] if i in by_id]
+        if not s.get("foe") or not any(str(t).upper() == CLOUD_COMMAND for f in fs for t in f.mitre or []):
+            continue
+        for f in fs:
+            who = next((a["ev_user"] for i in f.entity_ids or [] if (a := getattr(graph.entities.get(i), "attrs", None) or {}).get("ev_user")), "")
+            hosts, times = ways[(who, ", ".join(s["foe"]))]
+            hosts |= {_host_label(graph, a) for a in f.asset_ids or [] if not story._is_log(a)}
+            times.append(s["start"])
+    for (who, foe), (hosts, times) in sorted(ways.items(), key=lambda x: min(x[1][1])):
+        if hosts:
+            out.append(f"From {str(min(times))[:16].replace('T', ' ')} UTC, commands ran inside {', '.join(render.compact_hosts(sorted(hosts))[:15])} through the "
+                       f"management of the cloud{f', as the identity {who}' if who else ''}, from {foe}: such a command has the highest rights on the machine and needs no "
+                       "sign-in to it. Say this as the way to control these machines.")
+    return out[:4]
+
+
 def attack_steps_md(graph, z) -> str:
     """The table of a phase that is a chain: when, where, who, what and the log row."""
     st = _story_of(z)
@@ -102,7 +152,13 @@ def attack_steps_md(graph, z) -> str:
     out = [f"**{'Linked' if render._CALM.get() else 'Attack'} steps — this phase**\n",
            "_The linked steps in order, from the evidence. Each step names the log and the row that prove it._\n",
            "| Time (UTC) | Machine | Account | What happened |", "|---|---|---|---|"]
+    start, apart = main_start(st), False
     for a in sorted(keep, key=lambda a: (a["start"], a["machines"])):
+        if start and not apart and a["t"] and a["t"] >= start:
+            apart = True
+            if len(out) > 4:
+                out.append("| | | | _Above: earlier traces, apart from the rest. They can be preparation, a test or other work. "
+                           f"The main run starts here, {start:%Y-%m-%d %H:%M}._ |")
         more = f" (+{len(a['rules']) - 1} more)" if len(a["rules"]) > 1 else ""
         out.append(f"| {str(a['start'])[:16].replace('T', ' ')} | {_cell(', '.join(render.compact_hosts(a['machines'])[:3])) or '—'} | "
                    f"{_cell(', '.join(a['who'][:2])) or '—'} | **[{a['severity']}]** {_cell(a['rules'][0])}{more}"
@@ -126,13 +182,10 @@ def _files(graph, f):
             yield digest.lower(), name
 
 
-def used_md(graph) -> str:
-    """What the linked attack used. Not in Threat Hunting: there a chain is a question, and an account in
-    this table reads as guilty."""
-    if render._CALM.get():
-        return ""
+def _used(graph) -> tuple:
+    """(addresses, accounts, cloud identities, files, machines) of the linked attack"""
     by_id = {f.id: f for f in graph.findings}
-    ips, people, files = {}, {}, {}
+    ips, people, apps, files, hit = {}, {}, {}, {}, {}
 
     def note(d, key, s, machines, why):
         r = d.setdefault(key, {"start": s["start"], "machines": set(), "why": why, "n": 0})
@@ -148,8 +201,15 @@ def used_md(graph) -> str:
             foe = s.get("foe") or []
             for a in foe:
                 note(ips, a, s, machines, "attacked the case from outside, or read secrets with an address that did")
+            # An application that acts in the cloud has a number for a name, and is no account of the directory.
+            for a in {str((getattr(graph.entities.get(i), "attrs", None) or {}).get("ev_user") or "") for f in fs for i in f.entity_ids or []} if foe else ():
+                if _APP_ID.fullmatch(a):
+                    note(apps, a.lower(), s, machines, "acted in the cloud from an attacking address")
             if not render.sev.at_least(s.get("severity") or "medium", "high"):
                 continue
+            if (s.get("belief") or 0) >= ACT_BELIEF:
+                for m in machines:
+                    note(hit, m, s, {m}, "")
             for a in s.get("accounts") or []:
                 if _person(a) and (foe or s.get("belief_word") in ("likely", "very likely", "confirmed")):
                     note(people, story._user("account:domain:" + a)[5:], s, machines, "")
@@ -160,11 +220,45 @@ def used_md(graph) -> str:
                     note(files, digest, s, machines, story._bare(str(s.get("rule") or f.title)))
                     files[digest]["name"] = name
     people = {a: r for a, r in people.items() if r["why"] or r["n"] > 1}
+    return ips, people, apps, files, hit
+
+
+def act_on(graph) -> dict:
+    """What a responder must do something about: the machines, identities and addresses of the attack."""
+    if render._CALM.get():
+        return {}
+    ips, people, apps, _files_, hit = _used(graph)
+    return {k: v for k, v in (("machines", render.compact_hosts(sorted(hit))[:30]), ("accounts", list(people)[:ACCOUNTS_MAX]),
+                              ("cloud identities", list(apps)[:ACCOUNTS_MAX]), ("addresses", list(ips)[:ACCOUNTS_MAX])) if v}
+
+
+def with_open_actions(graph, text) -> str:
+    """The report's text; what the attack touched and no action names is added under its actions. The first list of
+    actions left out a file server, a workstation and the application that opened every machine (2026-12-28)."""
+    m = re.search(r"(?ms)^## Recommended Next Steps[^\n]*\n(.*?)(?=^## |\Z)", text or "")
+    if not m:
+        return text
+    said = m[1].lower()
+    left = {k: [x for x in l if not re.search(r"(?<![\w-])" + re.escape(x.rsplit("\\", 1)[-1].lower()) + r"(?![\w-])", said)] for k, l in act_on(graph).items()}
+    if not any(left.values()):
+        return text
+    line = "- **Also part of the attack, and in no action above** — contain or examine each: " + "; ".join(
+        f"{k} {', '.join(f'`{_cell(x)}`' for x in l)}" for k, l in left.items() if l) + ".\n\n"
+    return text[:m.end(1)].rstrip() + "\n" + line + text[m.end(1):]
+
+
+def used_md(graph) -> str:
+    """What the linked attack used. Not in Threat Hunting: there a chain is a question, and an account in
+    this table reads as guilty."""
+    if render._CALM.get():
+        return ""
+    ips, people, apps, files, _hit = _used(graph)
     if not ips and not files:
         return ""                                            # accounts alone are no indicators
     rows = [(f"`{a}`", "IP address", r["why"], r) for a, r in ips.items()]
     rows += [(f"`{a}`", "account", r["why"] or f"in {r['n']} strong steps of the attack", r)
              for a, r in sorted(people.items(), key=lambda x: (not x[1]["why"], -x[1]["n"]))[:ACCOUNTS_MAX]]
+    rows += [(f"`{a}`", "cloud identity", r["why"], r) for a, r in list(apps.items())[:ACCOUNTS_MAX]]
     rows += [(f"`{d}` ({r['name']})", "file (SHA256)", r["why"], r)
              for d, r in sorted(files.items(), key=lambda x: x[1]["start"])[:FILES_MAX]]
     out = ["_What the linked attack steps used. An account here can belong to a victim, and a file can be a system tool under a new "

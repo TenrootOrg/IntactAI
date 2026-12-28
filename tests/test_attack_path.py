@@ -58,6 +58,51 @@ class AttackPath(unittest.TestCase):
         self.assertTrue(all(r.count("|") == 5 for r in rows), "a pipe in a command breaks the table")
         self.assertIn("| — |", rows[-1], "a log file is no machine")
 
+    def test_earlier_traces_are_not_the_start(self):
+        """A test of the web site the day before was told as the start of the attack."""
+        self.step("Proxy / DNS: Web Shell", "asset:h1", "2025-12-31T00:22:00")
+        self.assertIsNone(A.main_start({"steps": self.steps}), "one step alone is the attack")
+        self.chain()
+        steps, _ = self.both()
+        rows = [r for r in steps.split("\n") if r.startswith("|")][2:]
+        self.assertIn("The main run starts here, 2026-01-01 10:00", rows[1])
+        self.assertEqual(steps.count("earlier traces"), 1)
+        said = A.facts(self.g, {"steps": self.steps})
+        self.assertIn("starts at 2026-01-01 10:00 UTC. 1 linked step(s) from 2025-12-31 00:22 are earlier", said[0])
+        self.assertEqual(A.main_start({"steps": self.steps[1:]}), None, "no silence in it")
+        for m in range(3):                                 # as much before the silence as after it: one long attack
+            self.step("EDR: Theft", "asset:h2", f"2025-12-31T00:3{m}:00", "critical", .9)
+        self.assertIsNone(A.main_start({"steps": self.steps}))
+
+    def test_commands_through_the_cloud_are_the_way_in(self):
+        self.step("Cloud audit log: Command Run", "asset:h1", "2026-01-01T10:00:00", "medium", foe=[FOE], mitre=["T1651"], ev_user="app-1")
+        self.step("Cloud audit log: Command Run", "asset:h2", "2026-01-01T09:00:00", "medium", foe=[FOE], mitre=["T1651"], ev_user="app-1")
+        self.step("Cloud audit log: Command Run", "asset:h2", "2026-01-01T08:00:00", "medium", mitre=["T1651"], ev_user="owner")
+        said = A.facts(self.g, {"steps": self.steps})
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("From 2026-01-01 09:00 UTC, commands ran inside dc1, web1 through the management of the cloud, as the identity app-1, from " + FOE, said[0])
+        with render.calm_wording(True):
+            self.assertEqual(A.facts(self.g, {"steps": self.steps}), [])
+
+    def test_every_machine_and_identity_of_the_attack_has_an_action(self):
+        app = "12345678-1234-1234-1234-123456789abc"
+        self.chain()
+        self.step("Cloud audit log: Command Run", LOG, "2026-01-01T12:10:00", foe=[FOE], ev_user=app)
+        md = "## Recommended Next Steps\n\n- **Immediate** — contain `web1` and reset `ann`.\n\n## Phases\nx dc1"
+        with render.with_stories({"stories": [{"id": "s", "steps": self.steps, "hosts": ["web1"]}]}), mock.patch.object(render, "stories_engine", return_value=True):
+            got = A.with_open_actions(self.g, md)
+            left = got.split("no action above")[1].split("\n")[0]
+            for x in ("dc1", FOE, app):
+                self.assertIn(f"`{x}`", left)
+            self.assertNotIn("web1", left)
+            self.assertNotIn("ann", left)
+            self.assertTrue(got.endswith("\n\n## Phases\nx dc1"), got)
+            self.assertIn(app, A.used_md(self.g))
+            self.assertEqual(A.with_open_actions(self.g, "no such part"), "no such part")
+            self.assertTrue(any("must cover each of them" in x and app in x for x in render.settled_facts(self.g)))
+            with render.calm_wording(True):
+                self.assertEqual(A.with_open_actions(self.g, md), md)
+
     def test_the_weak_and_loud_steps_go_first_when_it_is_full(self):
         self.chain()
         for i in range(6):

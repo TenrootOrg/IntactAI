@@ -77,6 +77,19 @@ class Levels(unittest.TestCase):
         v = verdict(("Mimikatz Use", "high", ["T1003.001"], True))
         self.assertEqual("none", v["level"])
 
+    def test_the_line_gives_the_numbers_first_and_names_the_strongest_once(self):
+        v = verdict(("Some Service Installation", "critical", []), ("LSASS Dump", "critical", ["T1003.001"]),
+                    ("Mimikatz Use", "high", ["T1003.001"]))
+        self.assertIn("2 critical finding(s); 2 high-impact on their own. The", v["line"])
+        self.assertTrue(v["line"].endswith("The strongest: LSASS Dump, and Some Service Installation."), v["line"])
+
+    def test_a_phase_gets_the_domain_key_fact_only_with_such_a_finding(self):
+        g = graph(("Dump", "critical", ["T1003.006"]), ("Some Service Installation", "critical", []))
+        g.findings[0].summary = "a domain-level compromise"
+        self.assertTrue(any("krbtgt" in x for x in render.settled_facts(g, lead=False)))
+        g.findings.pop(0)
+        self.assertFalse(any("krbtgt" in x for x in render.settled_facts(g, lead=False)))
+
 
 class Enforced(unittest.TestCase):
     def test_the_ai_report_risk_is_held_and_the_assessment_opens_the_summary(self):

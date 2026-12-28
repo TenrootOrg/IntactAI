@@ -117,7 +117,7 @@ _TECH_TACTIC = {
     **{t: "Discovery" for t in ("T1087", "T1018", "T1082", "T1016", "T1049", "T1057", "T1069",
                                 "T1482", "T1083", "T1135", "T1046", "T1033", "T1007", "T1012",
                                 "T1518", "T1615", "T1526", "T1580")},
-    **{t: "Lateral Movement" for t in ("T1021", "T1570", "T1210", "T1550", "T1563", "T1078")},
+    **{t: "Lateral Movement" for t in ("T1021", "T1570", "T1210", "T1550", "T1563", "T1534", "T1078")},
     **{t: "Command & Control" for t in ("T1071", "T1105", "T1219", "T1572", "T1090", "T1095",
                                         "T1102", "T1573", "T1571", "T1132", "T1568")},
     **{t: "Exfiltration" for t in ("T1041", "T1048", "T1567", "T1537", "T1020", "T1030",
@@ -3051,8 +3051,9 @@ def host_roles(graph) -> dict:
     return out
 
 
-def settled_facts(graph) -> list:
-    """Facts the deterministic layer established, for the model to state and never weaken:
+def settled_facts(graph, lead=True) -> list:
+    """Facts the deterministic layer established, for the model to state and never weaken
+    (`lead`: with the chain that the whole report opens with):
     the AI made the krbtgt reset conditional and called a logged forged ticket a "string"
     while the evidence showed both (#69)."""
     out = []
@@ -3071,15 +3072,20 @@ def settled_facts(graph) -> list:
     try:
         sp = _STORIES.get() if stories_engine() else None
         st = ((sp or {}).get("stories") or [None])[0]
-        if st and st.get("hosts"):
+        if lead and st and st.get("hosts"):
             hs = compact_hosts(list(st["hosts"]))
             out.insert(0, f"The most strongly linked chain is on {', '.join(hs[:6])}"
                           + (f" (+{len(hs) - 6} more)" if len(hs) > 6 else "")
                           + ": lead the summary, the risk and the impact with it. A severity alone, "
                           "on hosts outside it, does not outrank it; say those after it.")
+            from .attack_path import act_on, facts
+            out[1:1] = facts(graph, st)
+            if (todo := act_on(graph)):
+                out.append("The attack touched or used these; the actions of the first 24 hours must cover each of them: "
+                           + "; ".join(f"{k} {', '.join(v)}" for k, v in todo.items()) + ".")
     except Exception:                                        # noqa: BLE001
         pass
-    return out[:8]
+    return out[:12]
 
 
 def host_roles_payload(graph) -> list:
@@ -3120,6 +3126,7 @@ def case_verdict(graph, findings) -> dict:
     mapped = [f for f in hi if f.mitre or _phase(f) != "Unclassified"]
 
     named: set = set()
+    calm = _CALM.get()      # Threat Hunting: the same reasons in plain words
 
     def short(t, n=60):                     # cut at a word, never mid-word ("Certi")
         return t if len(t) <= n else t[:n].rsplit(" ", 1)[0].rstrip(" —-,:(") + "…"
@@ -3137,22 +3144,25 @@ def case_verdict(graph, findings) -> dict:
         return (_join_nat(shown) + (f" (+{len(fresh) - 3})" if len(fresh) > 3 else "")) if shown else ""
 
     def why(label, fs):
-        n = names(fs)
+        n = names(fs) if calm else ""       # an incident report names the strongest once, at the end
         return label + (f": {n}" if n else "")
-    calm = _CALM.get()      # Threat Hunting: the same reasons in plain words
     reasons = []
     if crit:
         reasons.append(why(f"{len(crit)} critical finding(s)", crit))
     if impact:
-        reasons.append(why("items that stand out on their own" if calm else "high-impact activity on its own", impact))
+        reasons.append(why("items that stand out on their own" if calm else f"{len(impact)} high-impact on their own", impact))
     if tools:
-        reasons.append(why("known testing or admin tools" if calm else "offensive tooling", tools))
+        reasons.append(why("known testing or admin tools" if calm else f"{len(tools)} that name an attack tool", tools))
     if spread:
         reasons.append(why(f"{len(spread)} high finding(s) spanning hosts", spread))
     if len(techs) >= VERDICT_BREADTH_TECHNIQUES:
         reasons.append(f"{len(techs)} distinct " + ("ATT&CK technique types" if calm else "attack techniques")
                        + " across the high findings")
     if reasons:
+        # Nine rule names in the first sentence hid the three numbers a manager reads (2026-12-28).
+        strong = [] if calm else sorted(crit or impact or tools or spread, key=lambda f: (f not in impact, f not in tools))
+        if strong:
+            reasons[-1] += f". The strongest: {names(strong)}"
         return {"level": "corroborated", "ceiling": None, "reasons": reasons,
                 "line": ("**Assessment:** findings that need review: " if _CALM.get() else
                          "**Assessment:** corroborated attacker activity: ") + "; ".join(reasons) + "."}
@@ -5150,6 +5160,7 @@ def report_header(graph, *, window=None, min_severity="informational") -> str:
     """
     from datetime import datetime, timezone
     assets, findings = scope(graph, window=window, min_severity=min_severity)
+    logs = sum(1 for a in assets if str(getattr(a, "id", a)).startswith("asset:log_source:"))
     dets = _distinct(findings)
     sev = _sev_tally(dets)
     ts = [f.ts for f in findings if f.ts]
@@ -5164,7 +5175,7 @@ def report_header(graph, *, window=None, min_severity="informational") -> str:
         f"| | |",
         f"|---|---|",
         f"| **Report generated** | {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')} |",
-        f"| **Hosts in scope** | {len(assets)} |",
+        f"| **Machines in scope** | {len(assets) - logs}{f' (and {logs} log file(s) that name no machine)' if logs else ''} |",
         f"| **Detections** | {len(dets)} distinct "
         f"({sev.get('critical',0)} critical, {sev.get('high',0)} high, "
         f"{sev.get('medium',0)} medium), across {len(findings)} Timeline rows |",
@@ -5772,7 +5783,7 @@ _MITRE_NAMES = {
     "T1021": "Remote Services", "T1078": "Valid Accounts",
     "T1543": "Create/Modify System Process", "T1053": "Scheduled Task/Job",
     "T1547": "Boot/Logon Autostart", "T1059": "Command & Scripting Interpreter",
-    "T1570": "Lateral Tool Transfer", "T1574": "Hijack Execution Flow",
+    "T1534": "Internal Spearphishing", "T1570": "Lateral Tool Transfer", "T1574": "Hijack Execution Flow",
     "T1003": "OS Credential Dumping", "T1558": "Steal or Forge Kerberos Tickets",
     "T1562": "Impair Defenses", "T1070": "Indicator Removal", "T1105": "Ingress Tool Transfer",
     "T1082": "System Information Discovery", "T1087": "Account Discovery",
