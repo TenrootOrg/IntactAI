@@ -36,6 +36,8 @@ lazy_re!(VAULT_ITEM, r"(?i)https?://[^?]*?/(?:secrets|keys|certificates)/[^/?]+"
 lazy_re!(HIDING_FOLDER, r"(?i)(^|[\\/:])(rss|conversation history|archive)");
 // users/<id>/members/$ref -> (users, members); applications(appId='...')/addPassword -> (applications, addPassword)
 lazy_re!(GRAPH_PATH, r"(?i)https?://[^/]+/(?:v1\.0|beta)/+([A-Za-z0-9]+)(?:\([^)]*\)|/+[^/?]+)?(?:/+([A-Za-z0-9.]+))?");
+// users/<id>/messages, users('<id>')/mailFolders/...: whose mail is read
+lazy_re!(GRAPH_MAILBOX, r"(?i)https?://[^/]+/(?:v1\.0|beta)/+users(?:/+|\(')([^/?')]+)(?:'\))?/+(?:messages|mailfolders)(?![\w.])");
 // Microsoft's own portals (Microsoft 365, Entra, Azure): the server of the portal asks for the person who has it open, and names no browser.
 const PORTALS: [&str; 3] = ["00000006-0000-0ff1-ce00-000000000000", "74658136-14ec-4630-ad9b-26e160ff0fc6", "c44b4083-3bb0-49c1-b47d-974e53cbdf3c"];   // gitleaks:allow (public application ids)
 // A program that is no Azure library: what is typed or written on a machine that was broken into.
@@ -341,10 +343,13 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
         let code = r.text(&["responsestatuscode", "properties.responsestatuscode", "response.statuscode", "resultsignature"]);
         let code = strip(&code);
         let app = r.text(&["properties.appid", "appid"]);
+        let agent = r.text(&["useragent", "useragent.original"]);
+        let script = SCRIPT.is_begin(&agent);              // PowerShell names itself Mozilla/5.0 too
         let mut out = row(vec![("intact.cloud", "graph".into()), ("intact.op", if word.is_empty() { "other" } else { &word }.into()),
             ("intact.actor", format!("{app}|{}", if user.is_empty() { &service } else { &user }).into()),
             ("intact.ok", outcome_of(Some(&code.into())).into()),
-            ("intact.browser", truth(PORTALS.contains(&app.as_str()) || r.text(&["useragent", "useragent.original"]).starts_with("Mozilla/"))),
+            ("intact.browser", truth(PORTALS.contains(&app.as_str()) || agent.starts_with("Mozilla/") && !script)),
+            ("intact.script", truth(script)),
             ("intact.app", truth(user.is_empty() && !service.is_empty())),
             // 401 / 403: not permitted. A 404 or a 400 is a question that was wrong.
             ("intact.refused", truth(matches!(code, "401" | "403")))]);
@@ -353,6 +358,9 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
             if matches!(method.as_str(), "POST" | "PATCH" | "PUT" | "DELETE") {
                 out.set("intact.change", format!("{word}/{}", part(2)).into());
             }
+        }
+        if let Some(who) = GRAPH_MAILBOX.begin(&uri).and_then(|m| m.get(1).map(lower)) {
+            out.set("intact.mailbox", who.into());
         }
         return out;
     }

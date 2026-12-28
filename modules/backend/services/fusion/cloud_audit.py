@@ -47,6 +47,8 @@ _GRAPH_MAP = {"users", "groups", "applications", "serviceprincipals", "directory
               "contacts", "policies", "identity"}
 # users/<id>/members/$ref -> (users, members); applications(appId='...')/addPassword -> (applications, addPassword)
 _GRAPH_PATH = re.compile(r"(?i)https?://[^/]+/(?:v1\.0|beta)/+([A-Za-z0-9]+)(?:\([^)]*\)|/+[^/?]+)?(?:/+([A-Za-z0-9.]+))?")
+# users/<id>/messages, users('<id>')/mailFolders/...: whose mail is read
+_GRAPH_MAILBOX = re.compile(r"(?i)https?://[^/]+/(?:v1\.0|beta)/+users(?:/+|\(')([^/?')]+)(?:'\))?/+(?:messages|mailfolders)(?![\w.])")
 # Microsoft's own portals: the server of the portal asks for the person who has it open, and names no browser.
 _PORTALS = {"00000006-0000-0ff1-ce00-000000000000": "Microsoft 365 admin center", "74658136-14ec-4630-ad9b-26e160ff0fc6": "Entra admin center",
             "c44b4083-3bb0-49c1-b47d-974e53cbdf3c": "Azure portal"}   # gitleaks:allow (public application ids)
@@ -185,10 +187,13 @@ def facts(row) -> dict:
         method = str(r.get("requestmethod", "properties.requestmethod", "http.request.method") or "").upper()
         code = str(r.get("responsestatuscode", "properties.responsestatuscode", "response.statuscode", "resultsignature") or "").strip()
         app = str(r.get("properties.appid", "appid") or "")
+        agent = str(r.get("useragent", "useragent.original") or "")
+        script = bool(_SCRIPT.match(agent))                # PowerShell names itself Mozilla/5.0 too
         out = {"intact.cloud": "graph", "intact.op": word or "other",
                "intact.actor": app + "|" + str(user or r.get("serviceprincipalid") or ""),
                "intact.ok": _outcome(code),
-               "intact.browser": str(app in _PORTALS or str(r.get("useragent", "useragent.original") or "").startswith("Mozilla/")).lower(),
+               "intact.browser": str(app in _PORTALS or agent.startswith("Mozilla/") and not script).lower(),
+               "intact.script": str(script).lower(),
                "intact.app": str(not user and bool(r.get("serviceprincipalid"))).lower(),
                # 401 / 403: not permitted. A 404 or a 400 is a question that was wrong.
                "intact.refused": str(code in ("401", "403")).lower()}
@@ -196,6 +201,9 @@ def facts(row) -> dict:
             out["intact.graph_map"] = word
             if method in ("POST", "PATCH", "PUT", "DELETE"):
                 out["intact.change"] = word + "/" + (m.group(2) or "").lower()
+        m = _GRAPH_MAILBOX.match(uri)
+        if m:
+            out["intact.mailbox"] = m.group(1).lower()
         return out
     elastic365 = any(k.startswith("o365.") for k in r.keys)
     op = r.get("activitydisplayname")

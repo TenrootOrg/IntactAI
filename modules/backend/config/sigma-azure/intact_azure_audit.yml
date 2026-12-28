@@ -1373,3 +1373,170 @@ correlation:
 falsepositives:
 - 'A server that runs several jobs, after all their secrets were changed on one day'
 level: medium
+---
+title: Mailboxes of Several People Read by a Script as an Application (counted event)
+name: intact_mailboxes_of_several_people_read_by_a
+id: 61a3e72a-7d47-5ed1-8654-77af109c37a7
+status: experimental
+description: 'Counted by: Mailboxes of Several People Read by a Script as an Application'
+references:
+- https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview
+- https://attack.mitre.org/techniques/T1114/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.002
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: graph
+    intact.mailbox|re: .+
+    intact.app: 'true'
+    intact.ok: 'true'
+    intact.script: 'true'
+  condition: selection
+falsepositives:
+- A script of the administrators that moves or searches mail
+level: low
+---
+title: Mailboxes of Several People Read by a Script as an Application
+id: 9e99f48c-c85e-54bf-80ba-6b8bdb624c40
+status: experimental
+description: An application read the mail of 3 or more people through Microsoft Graph within 10 minutes, and the program was curl, PowerShell or a bare Python request. A product that reads mail for a company uses its own program. This is what a person does who holds the secret of the application.
+references:
+- https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview
+- https://attack.mitre.org/techniques/T1114/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.002
+correlation:
+  type: value_count
+  rules:
+  - intact_mailboxes_of_several_people_read_by_a
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 3
+    field: intact.mailbox
+falsepositives:
+- A script of the administrators that moves or searches mail
+level: high
+---
+title: Mailboxes of Many People Read by One Application (counted event)
+name: intact_mailboxes_of_many_people_read_by_one
+id: 96f85024-d0d9-5476-94b4-a9d0234e0535
+status: experimental
+description: 'Counted by: Mailboxes of Many People Read by One Application'
+references:
+- https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview
+- https://attack.mitre.org/techniques/T1114/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.002
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: graph
+    intact.mailbox|re: .+
+    intact.app: 'true'
+    intact.ok: 'true'
+    intact.script: 'false'
+  condition: selection
+falsepositives:
+- Backup, archive, signature or mail protection products
+level: low
+---
+title: Mailboxes of Many People Read by One Application
+id: e848bd85-6f7e-534c-ba30-0ef1eaa28956
+status: experimental
+description: An application read the mail of 10 or more people through Microsoft Graph within 10 minutes. Make sure that the company knows this application and that it needs the mail of everybody.
+references:
+- https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview
+- https://attack.mitre.org/techniques/T1114/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.002
+correlation:
+  type: value_count
+  rules:
+  - intact_mailboxes_of_many_people_read_by_one
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 10
+    field: intact.mailbox
+falsepositives:
+- Backup, archive, signature or mail protection products
+level: medium
+---
+title: Several Vault Secrets Read by a Script as an Application (counted event)
+name: intact_several_vault_secrets_read_by_a_script
+id: 067e278d-7421-5601-b450-208356c35426
+status: experimental
+description: 'Counted by: Several Vault Secrets Read by a Script as an Application'
+references:
+- https://cortex-docs.paloaltonetworks.com/analytics-alerts/alerts-by-name/remote-usage-of-an-azure-managed-identity-token
+- https://attack.mitre.org/techniques/T1555/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.006
+- attack.t1552.005
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: keyvault
+    intact.op:
+    - SecretGet
+    - KeyGet
+    - CertificateGet
+    intact.app: 'true'
+    intact.script: 'true'
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A start script on a server that reads all secrets of its application
+level: low
+---
+title: Several Vault Secrets Read by a Script as an Application
+id: 294b94bd-fa8a-5dbc-8c38-4defe309c07e
+status: experimental
+description: An application or the identity of a machine read 3 or more different secrets from a vault within 10 minutes with curl, wget, PowerShell or a bare Python request. A script on a server asks for its own secret; an application uses an Azure library. A person who is on the machine, or holds its token, takes all of them this way.
+references:
+- https://cortex-docs.paloaltonetworks.com/analytics-alerts/alerts-by-name/remote-usage-of-an-azure-managed-identity-token
+- https://attack.mitre.org/techniques/T1555/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1555.006
+- attack.t1552.005
+correlation:
+  type: value_count
+  rules:
+  - intact_several_vault_secrets_read_by_a_script
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 3
+    field: intact.object
+falsepositives:
+- A start script on a server that reads all secrets of its application
+level: medium
