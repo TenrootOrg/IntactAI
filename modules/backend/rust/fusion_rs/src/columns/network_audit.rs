@@ -48,7 +48,7 @@ lazy_re!(MODSEC_SAYS, r#"(?:\[msg |"message": ?)"([^"]+)""#);
 lazy_re!(MODSEC_CLIENT, r"\[client ([\d.]+|[0-9a-fA-F:]+)(?::\d+)?\]");
 lazy_re!(MODSEC_SITE, r#"\[hostname "([^"]+)"\]"#);
 lazy_re!(MODSEC_URI, r#"\[uri "([^"]+)"\]"#);
-lazy_re!(ASKS, r"[A-Z]{3,10} (\S+)");
+lazy_re!(ASKS, r"([A-Z]{3,10}) (\S+)");
 lazy_re!(ACTION_MARKS, r#"[\["\s]"#);
 lazy_re!(HOST_HEADER, r#""name": ?"host", ?"value": ?"([^"]+)""#, I);
 
@@ -249,10 +249,14 @@ fn modsecurity(r: &mut Row) {
         // "detected": the request reached the site. The score of all rules says no kind of attack.
         let did = if stopped { "blocked" } else if attack.is_some() && status.starts_with(['2', '5']) { "detected" } else { "matched" };
         let uri = at(cols[2]);
-        let uri = ASKS.begin(&uri).and_then(|m| m.get(1).map(String::from)).unwrap_or(uri);
+        let asked = ASKS.begin(&uri).map(|m| (m.get(1).unwrap_or("").to_string(), m.get(2).unwrap_or("").to_string()));
+        let uri = asked.as_ref().map_or(uri, |(_, u)| u.clone());
+        let site = at(cols[3]);
+        // The request itself: the counts of web_behaviour.py read these.
+        let (method, url) = asked.map_or_else(Default::default, |(m, u)| (m, format!("{site}{u}")));
         let new = [("ruleId", ids.get(attack.unwrap_or(0)).cloned().unwrap_or_default()), ("ruleName", words), ("clientIp", or(at(cols[0]), &|| find(&MODSEC_CLIENT))),
             ("securityAction", did.to_string()), ("sc-status", status), ("requestUri", or(uri, &|| find(&MODSEC_URI))),
-            ("clientRequestHTTPHost", or(at(cols[3]), &|| find(&MODSEC_SITE))), ("userAgent", at(cols[4]))];
+            ("clientRequestHTTPHost", or(site, &|| find(&MODSEC_SITE))), ("userAgent", at(cols[4])), ("url", url), ("cs-method", method)];
         for (k, v) in new {
             if !v.is_empty() && v != "-" {
                 r.set_default(k, v.into());

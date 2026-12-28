@@ -426,6 +426,16 @@ class Web(_Read):
         self.assertEqual((n["src_ip"], n["domain"], n["message"]),
                          (OUT, "shop.example.com", f"{OUT} read within 60 min from shop.example.com: 250 different objects of /apps/#/channels"))
 
+    def test_guessed_passwords_in_a_table_of_modsecurity(self):
+        """The request is one column there ("POST /wp-login.php HTTP/1.1"), and no count read its path."""
+        def seen(method, path, i):
+            return {"transaction_id": str(i), "event_time": f"20/Dec/2026:10:{i // 60:02d}:{i % 60:02d} +0000", "remote_address": OUT, "request_host": "shop.example.com", "request_useragent": BROWSER,
+                    "request_line": f"{method} {path} HTTP/1.1", "response_status": "200", "action": "-", "message_rule_id": "920350", "message_msg": "Host header is a numeric IP address"}
+        name = "Web login brute force"
+        found = lambda rows: [r["n"]["message"] for r in self.read(rows) if r["n"].get("rule") == name]
+        self.assertEqual(found([seen("POST", "/wp-login.php", i) for i in range(40)]), [f"{OUT} posted 40 times to shop.example.com/wp-login.php"])
+        self.assertEqual(found([seen("GET", "/wp-login.php", i) for i in range(40)] + [seen("POST", "/cart", i) for i in range(40)]), [])
+
     def test_an_address_that_many_share_gives_no_finding(self):
         cdn = "172.68.1.2"
         self.assertEqual(self.web(guess(12, ip=cdn)), {})

@@ -1863,3 +1863,71 @@ correlation:
 falsepositives:
 - A script for support or for an inventory
 level: medium
+---
+title: Account Name With Letters of Two Alphabets
+id: 0f71bb94-510a-5c56-812c-c4092f9a5c6a
+status: experimental
+description: The name of an account mixes Latin letters with Greek or Cyrillic ones that look the same. The account looks like another one to a reader.
+references:
+- https://attack.mitre.org/techniques/T1036/010/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1136
+- attack.t1036.010
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID:
+    - 4720
+    - 4722
+    - 4728
+    - 4732
+    - 4756
+    - 4781
+    - 4741
+  mix:
+  - TargetUserName|re: '[A-Za-z].*[\u0370-\u03ff\u0400-\u04ff]|[\u0370-\u03ff\u0400-\u04ff].*[A-Za-z]'
+  - MemberName|re: (?i)CN=([A-Za-z0-9._ -]*[A-Za-z][A-Za-z0-9._ -]*[\u0370-\u03ff\u0400-\u04ff]|[\u0370-\u03ff\u0400-\u04ff][^,]*[A-Za-z])[^,]*,
+  - NewTargetUserName|re: '[A-Za-z].*[\u0370-\u03ff\u0400-\u04ff]|[\u0370-\u03ff\u0400-\u04ff].*[A-Za-z]'
+  condition: sel and mix
+falsepositives:
+- A company name in two alphabets
+level: high
+---
+title: Account Name That Copies a Built-in Account
+id: 1af305d0-3d85-55b2-b947-4fad1e91f390
+status: experimental
+description: A new account has nearly the name of an account that Windows brings. Attackers hide in this way between real accounts.
+references:
+- https://attack.mitre.org/techniques/T1036/010/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1136
+- attack.t1036.010
+logsource:
+  product: windows
+  service: security
+detection:
+  sel:
+    EventID:
+    - 4720
+    - 4781
+    - 4741
+  name:
+  - TargetUserName|re: (?i)^(admin[1il]strat[o0]r|adm[1il]n[i1l]strat[o0]r|administratr|administrater|administartor|adminstrator|admininstrator|adminisrator|administrator[s_.-]|gu[e3]st[s_.-]?|guesst|krbtg[t7][_.-]|krbtqt|krbgtt|krbtgr|defaultaccount[s_.-]|defau1taccount|wdagutilityaccounts?[_.-]?)$
+  - NewTargetUserName|re: (?i)^(adm[1l]n[i1l]strat[o0]r|admin[1l]strat[o0]r|administrat0r|administratr|administrater|administartor|adminstrator|admininstrator|adminisrator|administrator[s_.-]|guesst|krbtg[t7][_.-]|krbtqt|krbgtt|defaultaccount[s_.-])$
+  real:
+    TargetUserName|re: (?i)^(administrator|guest|krbtgt|defaultaccount|wdagutilityaccount)$
+    EventID: 4720
+  condition: sel and name and not real
+falsepositives:
+- A second administrator with a poor name
+level: high

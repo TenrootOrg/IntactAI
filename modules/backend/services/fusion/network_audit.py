@@ -163,10 +163,12 @@ def _modsecurity(r):
         stopped = "Access denied" in said or status in ("403", "406") or str(r.get("action") or "").startswith("Intercepted")
         # "detected": the request reached the site. The score of all rules says no kind of attack.
         did = "blocked" if stopped else "detected" if attack and status[:1] in ("2", "5") else "matched"
-        m = re.match(r"[A-Z]{3,10} (\S+)", str(uri or ""))
+        m = re.match(r"([A-Z]{3,10}) (\S+)", str(uri or ""))
         new = {"ruleId": attack or (ids or [""])[0], "ruleName": words, "clientIp": ip, "securityAction": did, "sc-status": status,
-               "requestUri": m[1] if m else uri or (_MODSEC_URI.search(said) or [None, None])[1],
+               "requestUri": m[2] if m else uri or (_MODSEC_URI.search(said) or [None, None])[1],
                "clientRequestHTTPHost": site or (_MODSEC_SITE.search(said) or [None, None])[1], "userAgent": agent}
+        if m:                                              # the request itself: the counts of web_behaviour.py read these
+            new.update({"url": f"{site or ''}{m[2]}", "cs-method": m[1]})
         for k, v in new.items():
             if v not in (None, "", "-"):
                 r.setdefault(k, v)

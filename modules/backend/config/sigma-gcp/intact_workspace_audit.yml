@@ -447,3 +447,129 @@ correlation:
 falsepositives:
 - A person who makes a local copy of a folder
 level: medium
+---
+title: Google Workspace Mailbox Opened to Another Person
+id: 94aa27ce-b53c-5655-8002-befd3656a9be
+status: experimental
+description: A user let another person read the mailbox and send mail from it.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.persistence
+- attack.t1098.002
+- attack.t1114.002
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - delegate_grant
+  condition: selection
+falsepositives:
+- A manager gives an assistant access
+level: medium
+---
+title: Google Workspace Risky Act Allowed in a Suspicious Session
+id: 4b0166ba-8d95-5840-b8eb-f0e2db34ec30
+status: experimental
+description: Google let a sensitive act pass although the session looked suspicious.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1078.004
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - risky_sensitive_action_allowed
+  condition: selection
+falsepositives:
+- A user on a journey
+level: medium
+---
+title: Google Workspace Security Key of a User Removed by an Administrator
+id: dd82623e-40a5-559a-9dad-cab92dfa5efd
+status: experimental
+description: An administrator took away the strong sign-in of a user. The next sign-in can come from somebody else.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1556.006
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - passkey_revoked
+    - user_created_passkey_revoke
+    - revoke_security_key
+    - turn_off_2_step_verification
+  condition: selection
+falsepositives:
+- A user lost the key
+level: medium
+---
+title: Google Workspace Recovery Address of a User Changed by an Administrator
+id: be339647-da36-51f4-b2da-b483e6ed6d29
+status: experimental
+description: An administrator changed the address or telephone that resets the password of a user.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event:
+    - change_recovery_email
+    - change_recovery_phone
+  condition: selection
+falsepositives:
+- A new telephone number
+level: medium
+---
+title: Google Workspace Error Mails Blocked
+id: 5c5b0854-5745-5d5d-84f7-f8fe5d37603e
+status: experimental
+description: A user blocked the sender of error mails. Who sends spam from a stolen mailbox does this, so that the owner does not see it.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1564.008
+- attack.t1070.008
+logsource:
+  product: google_workspace
+  service: google_workspace.admin
+detection:
+  selection:
+    intact.event: blocked_sender
+  who:
+    affected_email_address|contains:
+    - mailer-daemon
+    - postmaster
+  condition: selection and who
+falsepositives:
+- A user who dislikes these mails
+level: high

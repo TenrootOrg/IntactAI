@@ -1170,3 +1170,113 @@ detection:
 falsepositives:
 - 'A planned change: confirm who asked for it'
 level: low
+---
+title: M365 Copilot Read a Text With a Hidden Instruction
+id: 1eb146cb-871d-5d1e-84c2-e9b72ba016f8
+status: experimental
+description: Copilot itself reported that a document or mail it used holds an instruction for the assistant (a prompt injection). The sender of the text tries to steer the assistant of the reader.
+references:
+- https://learn.microsoft.com/en-us/office/office-365-management-api/copilot-schema
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1566
+- attack.t1059
+logsource:
+  product: m365
+  service: audit
+detection:
+  op:
+    Operation|re: (?i)^(CopilotInteraction|AIAppInteraction)$
+  mark:
+  - CopilotEventData.AccessedResources|re: (?i)\"?XPIADetected\"?\s*:\s*\"?true
+  - CopilotEventData|re: (?i)\"?XPIADetected\"?\s*:\s*\"?true
+  - LLMEventData|re: (?i)\"?XPIADetected\"?\s*:\s*\"?true
+  condition: op and mark
+falsepositives:
+- A test of the security team
+level: high
+---
+title: M365 Copilot Asked to Break Its Rules
+id: ad1ff2d9-aa1c-54fc-9256-104eb31ff374
+status: experimental
+description: Copilot itself reported that a question tried to switch off its protection (a jailbreak).
+references:
+- https://learn.microsoft.com/en-us/office/office-365-management-api/copilot-schema
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1078.004
+logsource:
+  product: m365
+  service: audit
+detection:
+  op:
+    Operation|re: (?i)^(CopilotInteraction|AIAppInteraction)$
+  mark:
+  - CopilotEventData.Messages|re: (?i)\"?JailbreakDetected\"?\s*:\s*\"?true
+  - CopilotEventData|re: (?i)\"?JailbreakDetected\"?\s*:\s*\"?true
+  - LLMEventData|re: (?i)\"?JailbreakDetected\"?\s*:\s*\"?true
+  condition: op and mark
+falsepositives:
+- A user who plays with the assistant
+level: medium
+---
+title: M365 Old Ways to Read Mail Changed for a Mailbox
+id: f843f442-002d-5f94-aa78-e939eb4e5ca9
+status: experimental
+description: The ways into a mailbox changed (POP, IMAP, mail programs). The old ones ask for no second factor.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1556
+- attack.t1114.002
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: Set-CASMailbox
+    intact.ok: 'true'
+  'on':
+  - Parameters.PopEnabled|exists: true
+  - Parameters.ImapEnabled|exists: true
+  - Parameters.SmtpClientAuthenticationDisabled|exists: true
+  - Parameters.ActiveSyncEnabled|exists: true
+  - Parameters.EwsEnabled|exists: true
+  - Parameters.MAPIEnabled|exists: true
+  condition: selection and on
+falsepositives:
+- An old printer or program needs this
+level: medium
+---
+title: M365 Mailbox Log Kept for a Shorter Time
+id: ccf6a643-d968-5a87-a97c-41af8c7f7687
+status: experimental
+description: The log of a mailbox is kept for less than the usual 90 days.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: m365
+  service: audit
+detection:
+  selection:
+    Operation: Set-Mailbox
+    intact.ok: 'true'
+    Parameters.AuditLogAgeLimit|re: ^\s*(\d|[1-7]\d|8\d)(\.\d\d?:|:|\s*$)
+  condition: selection
+falsepositives:
+- None known
+level: medium

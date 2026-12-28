@@ -2,6 +2,7 @@
 //! one set of names. Facts, never a verdict: levels live in the rules.
 use super::event::loads;
 use super::{chars, gcp_audit, or_empty};
+use crate::keys::public_ip;
 use crate::value::{digit, head, is_space, lower, strip, Row, Str, Val};
 use crate::{json, lazy_re};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -379,6 +380,9 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
     if !m365 && ARM.is_begin(op) {
         return azure(&r, op, cells());
     }
+    if let Some(m) = STORAGE.begin(&r.text(&["uri"])).filter(|_| !m365) {
+        return storage(&r, op, m.get(1).unwrap_or(""), m.get(2).unwrap_or(""));
+    }
     if !m365 && VAULT.is_begin(op) && OF_VAULT.is_match(&(r.text(&["resourceprovider", "resource.provider"]) + &r.text(&["category"]) + &r.text(&["resourceid"]))) {
         // Sentinel's identity_claim_appid_g, ..._claims_upn_s; the portal's identity.claim.appid
         let who = ["upns", "upn", "appidg", "appid"].iter().find_map(|end| r.keys.iter().find(|(k, _)|
@@ -419,6 +423,25 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
         return with_named(entra(&r, op, &said));
     }
     Row::new()
+}
+
+lazy_re!(STORAGE, r"(?i)https?://([\w-]+)\.(?:blob|dfs|file|queue|table)\.(?:core|storage)\.[\w.-]+(?::\d+)?/([^/?]*)");
+lazy_re!(WITH_PORT, r"^(\d{1,3}(?:\.\d{1,3}){3}):\d+$");
+
+/// A request to an Azure storage account (StorageBlobLogs, or the diagnostic JSON of the portal)
+fn storage(r: &Fields, op: &str, account: &str, container: &str) -> Row {
+    let ip = r.text(&["calleripaddress", "source.ip"]);
+    let ip = WITH_PORT.begin(&ip).and_then(|m| m.get(1).map(String::from)).unwrap_or(ip);
+    let mut out = row(vec![("intact.cloud", "storage".into()), ("intact.op", op.into()), ("intact.actor", r.text(&["requesterupn", "requesterobjectid"]).into()),
+        ("intact.object", lower(&format!("{account}/{container}")).into()), ("intact.ip", ip.as_str().into())]);
+    if let Some(public) = public_ip(&ip) {
+        out.set("intact.from", if public { "internet" } else { "inside" }.into());
+    }
+    out.set("intact.ok", outcome(r, &["statuscode", "statustext"]).into());
+    out.set("intact.said", r.text(&["statustext"]).into());
+    // accountkey, sas (a link), anonymous, oauth (a person or an application)
+    out.set("intact.auth", lower(&r.text(&["authenticationtype", "identity.type"])).into());
+    out
 }
 
 /// An application's own sign-in. A person's belongs to the sign-in rules.
@@ -515,6 +538,11 @@ fn entra(r: &Fields, op: &str, said: &str) -> Row {
         ("intact.ok", outcome(r, &["properties.result", "resultstatus", "result", "event.outcome", "outcome"]).into())]);
     // Azure renews a managed identity's certificate itself: a new credential nobody added.
     let auto = who_low == "managed service identity";
+    // A person's act names the person. An application that gives itself or others rights is what an attacker with its secret does.
+    if !r.has(&["initiatedby.user.userprincipalname", "initiatedby.user.id"]) && !auto && !matches!(who_low.as_str(), "ms-pim" | "azure ad pim")
+        && (r.has(&["initiatedby.app.serviceprincipalid", "initiatedby.app.displayname"]) || who_low.starts_with("serviceprincipal_")) {
+        out.set("intact.by_app", truth(true));
+    }
     let new = |k: &str| new_of(&ch, k);
     let change = |k: &str| ch.iter().find(|(n, _)| n == k).map(|(_, v)| v);
     let permissions = |scopes: &str| {

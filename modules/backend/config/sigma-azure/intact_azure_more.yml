@@ -556,3 +556,315 @@ detection:
 falsepositives:
 - A planned change of the storage
 level: low
+---
+title: Application Gave a Directory Role
+id: 5da2dfea-3d62-51d1-8448-0128e55c659f
+status: experimental
+description: An application, not a person, gave somebody a role in Entra. An attacker with the secret of an application does this to get an account with rights.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/08-agentic-orchestration/entra_role_member_added_by_app.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+- attack.t1078.004
+logsource:
+  product: azure
+  service: intact
+detection:
+  sel:
+    intact.act: role-added
+    intact.by_app: 'true'
+    intact.ok: 'true'
+  condition: sel
+falsepositives:
+- A tool of the organisation that manages accounts
+level: high
+---
+title: Application Got a New Secret From an Application
+id: 3d388918-6cb7-5d42-bd9b-f4d855aa4563
+status: experimental
+description: An application, not a person, added a secret or a certificate to an application. This keeps the way in open when the first secret is changed.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/08-agentic-orchestration/entra_app_credential_added_by_app.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.001
+logsource:
+  product: azure
+  service: intact
+detection:
+  sel:
+    intact.act:
+    - credential-added
+    - federated-credential-added
+    intact.by_app: 'true'
+    intact.ok: 'true'
+  condition: sel
+falsepositives:
+- A program that renews secrets
+level: medium
+---
+title: Second Factor of a User No Longer Required
+id: fdacdd30-1dcf-5673-a876-75a94c17f435
+status: experimental
+description: The setting that a user must give a second factor was emptied. The password alone is enough after that, unless another policy asks.
+references:
+- https://attack.mitre.org/techniques/T1556/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1556.006
+logsource:
+  product: azure
+  service: intact
+detection:
+  sel:
+    intact.cloud: entra
+    TargetResources|re: '\"displayName\": \"strongauthenticationrequirement\", \"newValue\": \"\", \"oldValue\": \"[^\"]'
+  condition: sel
+falsepositives:
+- A change to Conditional Access policies
+level: medium
+---
+title: Detailed Audit Log of a User Switched Off
+id: 717899d7-00ef-5fb0-b8b4-f9cea5acf159
+status: experimental
+description: The licence part that logs which mails were read was switched off for a user. Attackers do this before they read a mailbox.
+references:
+- https://attack.mitre.org/techniques/T1562/008/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: azure
+  service: intact
+detection:
+  sel:
+    intact.cloud: entra
+    TargetResources|re: (?i)DisabledPlans=\[[^\]]*(M365_ADVANCED_AUDITING|2f442157-a11c-46b9-ae5b-6e39ff4e5849)
+  condition: sel
+falsepositives:
+- A new licence plan without this part
+level: medium
+---
+title: Names of Azure Storage Containers Guessed (counted event)
+name: intact_names_of_azure_storage_containers_guessed
+id: 1f557030-9bcf-5407-be65-aed7b686d4d7
+status: experimental
+description: 'Counted by: Names of Azure Storage Containers Guessed'
+references:
+- https://attack.mitre.org/techniques/T1619/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.reconnaissance
+- attack.t1619
+- attack.t1580
+logsource:
+  product: azure
+  service: intact
+detection:
+  sel:
+    intact.cloud: storage
+    intact.said|re: (?i)^(ContainerNotFound|ResourceNotFound|ShareNotFound)$
+  condition: sel
+falsepositives:
+- A program with a wrong setting asks for one name, not for many
+level: low
+---
+title: Names of Azure Storage Containers Guessed
+id: 9c234ba4-05e7-574e-821d-87f329eaa316
+status: experimental
+description: One address asked for ten or more containers that do not exist within ten minutes. A tool tries a list of names.
+references:
+- https://attack.mitre.org/techniques/T1619/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.reconnaissance
+- attack.t1619
+- attack.t1580
+correlation:
+  type: value_count
+  rules:
+  - intact_names_of_azure_storage_containers_guessed
+  group-by:
+  - intact.ip
+  timespan: 10m
+  condition:
+    gte: 10
+    field: intact.object
+falsepositives:
+- A program with a wrong setting asks for one name, not for many
+level: medium
+---
+title: Azure Storage Container Listed Without a Sign-in
+id: 127cb3d8-2ec7-57f3-8061-993bb3dfce9d
+status: experimental
+description: Somebody who did not sign in got the list of files of a storage container. It is open to everybody.
+references:
+- https://attack.mitre.org/techniques/T1619/
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.collection
+- attack.t1619
+- attack.t1530
+logsource:
+  product: azure
+  service: intact
+detection:
+  sel:
+    intact.cloud: storage
+    intact.op|re: (?i)^(ListBlobs|ListContainers|GetContainerProperties|GetContainerACL)$
+    intact.auth: anonymous
+    intact.ok: 'true'
+  condition: sel
+falsepositives:
+- A container that is public on purpose
+level: medium
+---
+title: Many Azure Storage Files Read From the Internet With a Key or a Link (counted event)
+name: intact_many_azure_storage_files_read_from_the
+id: d92e2181-2fe8-5c57-b076-0a9cfddc9481
+status: experimental
+description: 'Counted by: Many Azure Storage Files Read From the Internet With a Key or a Link'
+references:
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1567.002
+logsource:
+  product: azure
+  service: intact
+detection:
+  sel:
+    intact.cloud: storage
+    intact.op|re: (?i)^(GetBlob|GetFile|ReadFile)$
+    intact.auth:
+    - accountkey
+    - sas
+    intact.from: internet
+    intact.ok: 'true'
+  condition: sel
+falsepositives:
+- A backup or an application that runs outside Azure
+level: low
+---
+title: Many Azure Storage Files Read From the Internet With a Key or a Link
+id: 693cb126-37ec-51a9-98fa-8675a39cf9aa
+status: experimental
+description: One address on the internet read 500 or more files of a storage account within an hour with the key of the account or a link. Who has the key needs no account.
+references:
+- https://attack.mitre.org/techniques/T1530/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.exfiltration
+- attack.t1530
+- attack.t1567.002
+correlation:
+  type: event_count
+  rules:
+  - intact_many_azure_storage_files_read_from_the
+  group-by:
+  - intact.ip
+  timespan: 1h
+  condition:
+    gte: 500
+falsepositives:
+- A backup or an application that runs outside Azure
+level: medium
+---
+title: Many Azure Storage Files Deleted (counted event)
+name: intact_many_azure_storage_files_deleted
+id: 313fa346-0ae4-51a6-ae6f-c484dbf43a80
+status: experimental
+description: 'Counted by: Many Azure Storage Files Deleted'
+references:
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+logsource:
+  product: azure
+  service: intact
+detection:
+  sel:
+    intact.cloud: storage
+    intact.op|re: (?i)^(DeleteBlob|DeleteFile|DeleteContainer)$
+    intact.ok: 'true'
+  condition: sel
+falsepositives:
+- A clean-up job
+level: low
+---
+title: Many Azure Storage Files Deleted
+id: 54a5341b-7207-56c8-bf83-7ae3e63db078
+status: experimental
+description: One address deleted 200 or more files of a storage account within ten minutes.
+references:
+- https://attack.mitre.org/techniques/T1485/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1485
+correlation:
+  type: event_count
+  rules:
+  - intact_many_azure_storage_files_deleted
+  group-by:
+  - intact.ip
+  timespan: 10m
+  condition:
+    gte: 200
+falsepositives:
+- A clean-up job
+level: medium
+---
+title: M365 Rules for All Users of the Directory Changed
+id: df3511c6-4cc3-5e80-8bd2-c7c1e353a9c8
+status: experimental
+description: 'The policy changed that says what each user and guest may do: read the directory, invite guests, permit applications.'
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.defense-evasion
+- attack.t1484
+- attack.t1556
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^update authorization policy$
+    intact.ok: 'true'
+  condition: selection
+falsepositives:
+- A planned change
+level: medium

@@ -28,6 +28,8 @@ CONFIG = os.path.join(os.path.dirname(S.SAAS_BUNDLED))
 with open(os.path.join(_HERE, "fixtures", "rule_examples.jsonl"), encoding="utf-8") as _h:
     EXAMPLES = [json.loads(line) for line in _h]
 FILES = sorted({e["file"] for e in EXAMPLES})
+# Files with older rules, whose examples are in the tests of their products.
+PARTLY = {"sigma-gcp/intact_workspace_audit.yml", "sigma-linux/intact_process.yml", "sigma-linux/intact_windows.yml", "sigma-saas/intact_m365_audit.yml"}
 
 
 def rows_of(e) -> list:
@@ -51,10 +53,10 @@ class Python(unittest.TestCase):
     def setUpClass(cls):
         if cls.fast and native.lib is None:
             raise unittest.SkipTest("the fast reader is not built")
-        cls.docs = {}
+        cls.docs, titles = {}, {e["title"] for e in EXAMPLES}
         for f in FILES:
             with open(os.path.join(CONFIG, f), encoding="utf-8") as h:
-                cls.docs.update({d["title"]: d for d in yaml.safe_load_all(h) if d})
+                cls.docs.update({d["title"]: d for d in yaml.safe_load_all(h) if d and (f not in PARTLY or d["title"] in titles)})
         cls.old = S.load, S.RULE_DIRS, native.lib
         dirs = tuple(sorted({os.path.dirname(os.path.join(CONFIG, f)) for f in FILES}))
         S._CACHE["key"] = None

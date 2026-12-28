@@ -109,6 +109,19 @@ hayabusa-rules (rules adapted in modules/backend/config/sigma-linux/intact_windo
   License: Detection Rule License (DRL) 1.1
   Source:  https://github.com/Yamato-Security/hayabusa-rules
 
+suzaku-rules (rules adapted in modules/backend/config/sigma-aws/intact_aws_more.yml,
+modules/backend/config/sigma-azure/intact_azure_more.yml, modules/backend/config/sigma-gcp/intact_workspace_audit.yml
+and modules/backend/config/sigma-saas/intact_m365_audit.yml)
+  Copyright (c) Yamato Security and the rules' authors
+  License: Detection Rule License (DRL) 1.1
+  Source:  https://github.com/Yamato-Security/suzaku-rules
+
+ai-dfir-toolkit (detections adapted in modules/backend/config/sigma-linux/intact_ai.yml and
+modules/backend/config/sigma-azure/intact_azure_more.yml)
+  Copyright (c) Raymond DePalma and the toolkit's contributors
+  License: Apache-2.0
+  Source:  https://github.com/depalmar/ai-dfir-toolkit
+
 Google Security Operations detection-rules (adapted to Sigma in modules/backend/config/sigma-gcp
 and modules/backend/config/sigma-saas)
   Copyright (c) Google LLC

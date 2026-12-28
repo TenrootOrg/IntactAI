@@ -1,5 +1,6 @@
 //! mappers/external.py. A file has up to 2 million rows, so a row is never made into values: it stays the
 //! text it is, checked as json.loads checks it, and what is met again (an address, a user) is looked up by its text.
+use crate::lazy_re;
 use super::{account_key, before, distinct, items, last, time, Contribution, Failed};
 use crate::json::{self, Names};
 use crate::schema::{order, same, Dict, Entity, Evidence, EvidenceRef, Raises, Relationship, Skips};
@@ -24,6 +25,7 @@ const LEVELS: [(&str, i64); 3] = [("medium", 10), ("high", 40), ("critical", 100
 const LOCS: usize = 6;
 /// Addresses whose deeds a finding tells
 const TOLD: usize = 6;
+lazy_re!(COUNTED, r"\d+ (?:events|different .+?) within \d+ (?:h|min|s) for (.+)");
 const ANCHOR: u32 = u32::MAX;
 
 // ---- one row, as text ------------------------------------------------------------------------
@@ -876,6 +878,19 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
                 let more = told.len().saturating_sub(TOLD);
                 let l: Vec<&str> = told.values().take(TOLD).map(|m| &**m).collect();
                 a.set("message", format!("{}{}", l.join("; "), if more > 0 { format!("; and {} more address(es)", thousands(more)) } else { String::new() }).into());
+            }
+            // A count rule says how many and about what ("36 events within 1 h for ..."): one entry for each "what".
+            let mut numbers: Dict<String, String> = Dict::default();
+            for h in ep.iter().filter(|_| told.is_empty()) {
+                let m = h.fields.get(F::Message).map_or_else(String::new, |m| m.to_text().into_owned());
+                if let Some(about) = COUNTED.begin(&m).and_then(|x| x.get(1).map(String::from)) {
+                    numbers.entry(about).or_insert_with(|| head(&m, 300).to_owned());
+                }
+            }
+            if numbers.len() > 1 {
+                let more = numbers.len().saturating_sub(TOLD);
+                let l: Vec<&str> = numbers.values().take(TOLD).map(|m| &**m).collect();
+                a.set("message", format!("{}{}", l.join("; "), if more > 0 { format!("; and {} more", thousands(more)) } else { String::new() }).into());
             }
             if !apart.is_empty() {
                 let from = counts(once.values().rev().filter_map(|h| said(h, F::SrcIp)), 5);

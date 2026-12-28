@@ -1576,3 +1576,75 @@ detection:
 falsepositives:
 - The work of an administrator
 level: medium
+---
+title: Root Shell Through an Ordinary Program With sudo
+id: 2462aba6-ed9f-5a2f-99c0-1551feeb845a
+status: experimental
+description: sudo started a program that opens a shell by a side door. Somebody with the right to run only this one program became root.
+references:
+- https://gtfobins.github.io/
+- https://attack.mitre.org/techniques/T1548/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sudo:
+    CommandLine|re: ^\S*\bsudo\s
+  way:
+    CommandLine|re: \bfind\s.*-exec\s+(/usr)?(/bin/)?(ba|da|z|k|a|c|tc)?sh\b|\b(vim?|view|less|man|nano|ed)\s.*[!:]\s*!?(/usr)?(/bin/)?(ba|da|z|k|a|c|tc)?sh\b|\b[gmn]?awk\s.*\b(system|exec)\s*\(\s*['\"]*(/usr)?(/bin/)?(ba|da|z|k|a|c|tc)?sh\b|\b(python[\d.]*|perl|ruby|lua|php)\s.*\b(system|exec|spawn|popen)\b.*(/usr)?(/bin/)?(ba|da|z|k|a|c|tc)?sh\b|\btar\s.*--checkpoint-action=exec=|\b(nmap|ftp|gdb|git|mysql|sqlite3)\s.*(-ex|--script|-e|!)\S*\s*['\"]*!?(/usr)?(/bin/)?(ba|da|z|k|a|c|tc)?sh\b
+  condition: sudo and way
+falsepositives:
+- A script of an administrator that uses find with a shell
+level: high
+---
+title: Program in a User Folder Marked to Run as Its Owner
+id: 5e86b337-7948-5b13-9cf7-c6697ff99668
+status: experimental
+description: A file in a folder of users or of temporary files got the mark that starts it with the rights of its owner. When root owns it, each user becomes root with it.
+references:
+- https://attack.mitre.org/techniques/T1548/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1548.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bchmod\s+(-\w+\s+)*([ugoa]*\+[rwx]*s[rwxt]*|0?[4-7][0-7]{3})\s+(\S+\s+)*(/tmp/|/var/tmp/|/dev/shm/|/home/|/run/user/)\S+
+  folder:
+    CommandLine|re: /$|\s(1|2|3)[0-7]{3}\s
+  condition: sel and not folder
+falsepositives:
+- A shared folder for a group of users
+level: high
+---
+title: Hidden Copy of a Shell Used With the Rights of Its Owner
+id: 2de24f7e-6a65-5306-8b10-200c60cafbd3
+status: experimental
+description: A program outside the folders of the system started with -p, which keeps the rights of its owner in a shell. This is a copy of the shell that makes the user root.
+references:
+- https://attack.mitre.org/techniques/T1548/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1548.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: ^(/tmp/|/var/tmp/|/dev/shm/|/home/|\./)\S+\s+-p(\s+-[ci]\b|\s*$)
+  condition: sel
+falsepositives:
+- A program of a developer with an option -p
+level: high

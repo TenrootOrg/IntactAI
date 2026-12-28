@@ -26,6 +26,7 @@ MODULE = "external"
 ALERT_LEVELS = ("medium", "high", "critical")
 _RW = {"critical": 100, "high": 40, "medium": 10}
 _TOLD = 6                      # addresses whose deeds a finding tells
+_COUNTED = re.compile(r"\d+ (?:events|different .+?) within \d+ (?:h|min|s) for (.+)")   # external_logs._count_row
 _LOCS = 6                      # evidence rows kept per entity (the drill-down shows them)
 
 
@@ -199,6 +200,14 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
                     told.setdefault(str(h[2].get("src_ip")), str(h[2]["message"])[:300])
             if len(told) > 1:
                 attrs["message"] = "; ".join(list(told.values())[:_TOLD]) + (f"; and {len(told) - _TOLD:,} more address(es)" if len(told) > _TOLD else "")
+            # A count rule says how many and about what ("36 events within 1 h for ..."): one entry for each "what".
+            counts: dict = {}
+            for h in ep:
+                m = _COUNTED.match(str(h[2].get("message") or "")) if not told else None
+                if m:
+                    counts.setdefault(m.group(1), str(h[2]["message"])[:300])
+            if len(counts) > 1:
+                attrs["message"] = "; ".join(list(counts.values())[:_TOLD]) + (f"; and {len(counts) - _TOLD:,} more" if len(counts) > _TOLD else "")
             from_ = [str(h[2]["src_ip"]) for h in ep if h[2].get("src_ip")]
             people = [str(h[2]["user"]) for h in ep if h[2].get("user")]
             if apart:

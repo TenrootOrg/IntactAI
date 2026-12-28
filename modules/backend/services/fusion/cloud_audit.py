@@ -18,6 +18,8 @@ import functools
 import json
 import re
 
+from .keys import _public_ip
+
 # Microsoft's published role template ids and names. "top": can take the whole tenant.
 _TOP_ROLES = {"62e90394-69f5-4237-9190-012177145e10": "Global Administrator",
               "e8611ab8-c189-46e8-94e1-60213ab1f814": "Privileged Role Administrator",
@@ -212,6 +214,9 @@ def facts(row) -> dict:
         op = "Sign-in activity"
     if _ARM.match(op) and not m365:
         return _azure(r, op)
+    m = None if m365 else _STORAGE.match(str(r.get("uri") or ""))
+    if m:
+        return _storage(r, op, m)
     if not m365 and _VAULT.match(op) and re.search(r"(?i)keyvault|auditevent", str(r.get("resourceprovider", "resource.provider") or "")
                                                    + str(r.get("category") or "") + str(r.get("resourceid") or "")):
         # Sentinel's identity_claim_appid_g, ..._claims_upn_s; the portal's identity.claim.appid
@@ -240,6 +245,21 @@ def facts(row) -> dict:
                      "initiatedby.app.displayname"):
         return _entra(r, op, said)
     return {}
+
+
+_STORAGE = re.compile(r"(?i)https?://([\w-]+)\.(?:blob|dfs|file|queue|table)\.(?:core|storage)\.[\w.-]+(?::\d+)?/([^/?]*)")
+
+
+def _storage(r, op, m):
+    """A request to an Azure storage account (StorageBlobLogs, or the diagnostic JSON of the portal)."""
+    ip = re.sub(r"^(\d{1,3}(?:\.\d{1,3}){3}):\d+$", r"\1", str(r.get("calleripaddress", "source.ip") or ""))
+    public = _public_ip(ip)
+    return {"intact.cloud": "storage", "intact.op": op, "intact.actor": str(r.get("requesterupn", "requesterobjectid") or ""),
+            "intact.object": f"{m.group(1)}/{m.group(2)}".lower(), "intact.ip": ip,
+            **({} if public is None else {"intact.from": "internet" if public else "inside"}),
+            "intact.ok": _outcome(r.get("statuscode", "statustext")), "intact.said": str(r.get("statustext") or ""),
+            # accountkey, sas (a link), anonymous, oauth (a person or an application)
+            "intact.auth": str(r.get("authenticationtype", "identity.type") or "").lower()}
 
 
 def _app_sign_in(r):
@@ -315,6 +335,10 @@ def _entra(r, op, said):
     out = {"intact.cloud": "entra", "intact.op": op, "intact.actor": who, "intact.object": str(name or ""),
            "intact.ok": _outcome(r.get("properties.result", "resultstatus", "result", "event.outcome", "outcome"))}
     auto, act = who.lower() in _AUTOMATIC, ""
+    # A person's act names the person. An application that gives itself or others rights is what an attacker with its secret does.
+    if not r.get("initiatedby.user.userprincipalname", "initiatedby.user.id") and who.lower() not in _AUTOMATIC | _PIM \
+            and (r.get("initiatedby.app.serviceprincipalid", "initiatedby.app.displayname") or who.lower().startswith("serviceprincipal_")):
+        out["intact.by_app"] = "true"
     if "member to role" in low and low.startswith("add") and "requested" not in low and "approval" not in low:
         act = "role-activated" if who.lower() in _PIM or "activation" in low else "role-added"
         role = ch.get("roledisplayname", ("", ""))[0] or next((str(t.get("displayname")) for t in ts

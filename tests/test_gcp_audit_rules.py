@@ -273,6 +273,8 @@ RULES = {
 }
 _RANK = {"low": 1, "medium": 2, "high": 3}
 
+import test_rule_examples as more  # noqa: E402
+
 
 class Rules(unittest.TestCase):
     """With the Python reader. `Fast` runs the same with the library."""
@@ -314,7 +316,7 @@ class Rules(unittest.TestCase):
 
     def test_each_rule_has_its_two_examples_and_fires(self):
         shown = {t for t in self.docs if not t.endswith("(counted event)")}
-        self.assertEqual(shown, set(RULES))
+        self.assertEqual(shown - {e["title"] for e in more.EXAMPLES}, set(RULES))     # tests/test_rule_examples.py runs the others
         for title, (hits, _) in RULES.items():
             level = self.docs[title]["level"]
             counted = "correlation" in self.docs[title]
@@ -452,7 +454,7 @@ class Reading(unittest.TestCase):
                 docs = list(yaml.safe_load_all(h))
             self.assertEqual(len({d["id"] for d in docs}), len(docs))
             for d in docs:
-                rules = [r for r in d.get("references") or [] if "stratus-red-team" not in r]
+                rules = [r for r in d.get("references") or [] if "stratus-red-team" not in r and "attack.mitre.org" not in r]
                 self.assertEqual("condition adapted" in d["author"], bool(rules), d["title"])
                 self.assertFalse(re.search(r"stratus|(?<![\w.])\d{10,}", json.dumps(d.get("detection") or {})), d["title"])
 

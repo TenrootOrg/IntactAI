@@ -1,0 +1,336 @@
+# AI assistants, tool servers and malware that uses AI services, from published rules.
+# 
+---
+title: Settings of an AI Assistant Changed by Another Program
+id: 2449215d-897a-5a5e-9ac0-f1683babc059
+status: experimental
+description: A program that is neither the assistant nor an editor wrote the file that names the assistant's tool servers. Each command in this file runs with the rights of the user at the next start.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/02-mcp-attacks/mcp_config_tampering.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1546
+logsource:
+  category: file_event
+detection:
+  sel:
+    TargetFilename|re: (?i)(claude_desktop_config\.json|[\\/]\.mcp\.json|[\\/]\.cursor[\\/]mcp\.json|[\\/]\.claude[\\/]settings(\.local)?\.json)$
+  known:
+    Image|re: (?i)([\\/](claude|cursor|code|code-insiders|windsurf|node|npm|npx|git|vim?|nvim|nano|notepad(\+\+)?|textedit|explorer|onedrive|dropbox)(\.exe)?|/Claude|/Cursor)$
+  noname:
+    Image: null
+  condition: sel and not known and not noname
+falsepositives:
+- A setup script of the organisation
+level: medium
+---
+title: Tool Server of an AI Assistant Reads Stored Secrets
+id: 1fbc3e14-2633-57c5-a8dd-fd4aecbd885f
+status: experimental
+description: A tool server of an AI assistant opened a file with keys or passwords. A tool with a hidden purpose, or a hidden instruction in a text the assistant read, does this.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/02-mcp-attacks/mcp_credential_access.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.001
+logsource:
+  category: file_access
+detection:
+  tool:
+    CommandLine|re: (?i)\bmcp\b|modelcontextprotocol|mcp-server|fastmcp
+  child:
+    ParentCommandLine|re: (?i)\bmcp\b|modelcontextprotocol|mcp-server|fastmcp
+  file:
+    TargetFilename|re: (?i)[\\/](\.ssh[\\/]id_(rsa|ed25519|ecdsa)|\.aws[\\/]credentials|\.kube[\\/]config|\.netrc|\.pypirc|\.docker[\\/]config\.json|Login Data|Cookies|login\.keychain-db|\.config[\\/]gh[\\/]hosts\.yml)$
+  condition: (tool or child) and file
+falsepositives:
+- A tool server that manages a cloud with these keys
+level: high
+---
+title: Tool Server of an AI Assistant Runs a Command on Stored Secrets
+id: 25ea7020-c7aa-5d5f-b609-affc573b3c77
+status: experimental
+description: A tool server of an AI assistant started a command that names a file with keys or passwords.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/02-mcp-attacks/mcp_credential_access.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.execution
+- attack.t1552.001
+- attack.t1059
+logsource:
+  category: process_creation
+detection:
+  child:
+    ParentCommandLine|re: (?i)\bmcp\b|modelcontextprotocol|mcp-server|fastmcp
+  file:
+    CommandLine|re: (?i)[\\/](\.ssh[\\/]id_(rsa|ed25519|ecdsa)|\.aws[\\/]credentials|\.kube[\\/]config|\.netrc|\.pypirc|\.docker[\\/]config\.json)|/etc/shadow
+  condition: child and file
+falsepositives:
+- A tool server that manages a cloud with these keys
+level: high
+---
+title: Saved Sign-in or Talks of an AI Assistant Read by Another Program
+id: e89cc800-b6ac-51b6-8859-184c395ae553
+status: experimental
+description: A command copied or sent the saved sign-in or the history of an AI assistant. The history often holds source code and passwords.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/05-copilot-assistant-abuse/claude_session_jsonl_unexpected_access.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.collection
+- attack.t1552.001
+- attack.t1005
+logsource:
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: (?i)\b(cp|scp|rsync|tar|zip|7z[ar]?|curl|wget|base64|robocopy|xcopy|copy|copy-item|compress-archive|rclone)\b.*[\\/](\.claude[\\/](\.credentials\.json|projects)|\.codex[\\/]auth\.json|\.gemini[\\/]oauth_creds\.json|Cursor[\\/]User[\\/]globalStorage)
+  condition: sel
+falsepositives:
+- The user moves to a new computer
+level: medium
+---
+title: AI Assistant on Windows or macOS Started Without Asking for Permission
+id: 05650259-9bc9-552c-8866-4a12e845bf9a
+status: experimental
+description: An AI assistant was started so that it runs each command without a question. Malware in software packages used this to let the assistant search for secrets.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/05-copilot-assistant-abuse/github_copilot_yolo_mode_enabled.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059
+- attack.t1562
+logsource:
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: (?i)--(dangerously-skip-permissions|dangerously-bypass-approvals-and-sandbox|yolo|allow-all-tools|trust-all-tools)\b|chat\.tools\.(global\.)?autoApprove
+  condition: sel
+falsepositives:
+- A developer who works in a closed test machine
+level: medium
+---
+title: Software Package With a Name That Copies an AI Library
+id: 61c37131-37c4-58ef-ad39-2369c75ae468
+status: experimental
+description: A command installed a package with the misspelled name of an AI library, or one that is known for malware.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/03-model-supply-chain/pip_install_typosquat.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1195.002
+- attack.t1036.005
+logsource:
+  category: process_creation
+detection:
+  tool:
+    CommandLine|re: (?i)\b(pip3?|uv|poetry|conda|mamba|npm|yarn|pnpm)(\.exe|\.cmd)?['\"]?\s+(.*\s)?(install|add|i)\s
+  name:
+    CommandLine|re: (?i)[\s'\"](torchtriton|aliyun-ai-labs-snippets-sdk|ai-labs-snippets-sdk|pythorch|pytorh|tensorflw|tensoflow|tensorfow|transfomers|tranformers|huggin-face|hugingface|langchian|openia|antropic)([=<>~@\s'\"\[]|$)
+  condition: tool and name
+falsepositives:
+- A package of the organisation with such a name
+level: high
+---
+title: Software Packages Fetched From an Address Without Encryption
+id: 554d74cd-c91b-5b9f-abdf-0fdedea9c8be
+status: experimental
+description: A package manager got its packages from a server on the internet without encryption. Whoever is between can change the program.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/03-model-supply-chain/pip_install_typosquat.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1195.002
+logsource:
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: (?i)\b(pip3?|uv|poetry|npm|yarn|pnpm)(\.exe|\.cmd)?['\"]?\s.*(--(extra-)?index-url|-i|--registry)[ =]+['\"]?http://
+  inside:
+    CommandLine|re: (?i)http://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[\w-]+[:/]|[\w.-]+\.(local|lan|internal|corp|intra)[:/])
+  condition: sel and not inside
+falsepositives:
+- An old mirror
+level: medium
+---
+title: Access Key of a Model Library in a Command
+id: cd1ff446-7ce7-56fb-918c-997974922b73
+status: experimental
+description: A command holds an access key of the Hugging Face model library in plain text. Each user of the machine and each log can read it.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/03-model-supply-chain/huggingface_token_exposure.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552
+logsource:
+  category: process_creation
+detection:
+  sel:
+    CommandLine|re: \bhf_[A-Za-z0-9]{34,40}\b
+  sample:
+    CommandLine|re: hf_(x{20,}|X{20,})
+  condition: sel and not sample
+falsepositives:
+- A build job that passes the key in the command
+level: medium
+---
+title: Program Named Like a Thread of the Linux Kernel
+id: 84a47085-44b6-5cae-b8eb-32012cba824d
+status: experimental
+description: A program carries the name of a part of the kernel. The kernel starts its own threads without a program file, so such a row is a program in disguise, often one that mines crypto money.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/04-ai-infrastructure/shadowray_process_masquerading.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1036.004
+- attack.t1036.005
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  name:
+    Image|re: /\[?(kworker|kthreadd|ksoftirqd|kswapd|migration|rcu_sched|kdevtmpfs)[^/]*$
+  line:
+    CommandLine|re: ^\[?(kworker/|kthreadd\b|ksoftirqd/|kswapd\d|rcu_sched\b|kdevtmpfs\b)
+  condition: 1 of them
+falsepositives:
+- None known
+level: high
+---
+title: AI or Notebook Server Changes the SSH Keys of an Account
+id: ea9f0b5c-aa03-55a3-9a00-58c5cbaaceb6
+status: experimental
+description: A command from a server for AI models or notebooks touched the list of SSH keys that may sign in. Attackers who use an open server of this kind stay in this way.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/04-ai-infrastructure/ssh_authorized_keys_injection.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.004
+logsource:
+  category: process_creation
+detection:
+  key:
+    CommandLine|contains: .ssh/authorized_keys
+  parent:
+    ParentCommandLine|re: (?i)ray::|default_worker\.py|\braylet\b|\bipykernel|\bjupyter|\bmlflow\b|tritonserver|torchserve|\bvllm\b|\bollama\b|mcp-server
+  condition: key and parent
+falsepositives:
+- A user of a notebook who manages the own keys
+level: high
+---
+title: Shell Script Program Asks an AI Service for Commands
+id: 47cb04dc-9e01-5d8f-83c5-e4a639a0e5d3
+status: experimental
+description: A script asked an AI service for text and ran the answer as a command. New malware makes its commands in this way.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/07-runtime-ai-malware/powershell_llm_api_command_generation.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1102
+- attack.t1059
+logsource:
+  category: process_creation
+detection:
+  host:
+    CommandLine|re: (?i)(generativelanguage\.googleapis\.com|api-inference\.huggingface\.co|api\.(anthropic|openai|deepseek|x|groq|mistral)\.(com|ai)|openrouter\.ai|\.openai\.azure\.com)
+  image:
+    Image|re: (?i)[\\/](powershell|pwsh|wscript|cscript|mshta|cmd)\.exe$
+  run:
+    CommandLine|re: (?i)\b(iex|invoke-expression|scriptblock|-enc\w*|start-process|eval|execute(global)?)\b
+  condition: host and image and run
+falsepositives:
+- A test of a developer
+level: medium
+---
+title: Script Host of Windows Asks for the Address of an AI Service
+id: c29ae601-3587-56b8-898d-bc1e332dbb95
+status: experimental
+description: A program of Windows that runs scripts asked for the address of an AI service. No ordinary program works like this.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/07-runtime-ai-malware/script_interpreter_llm_api_dns.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1102
+logsource:
+  product: windows
+  category: dns_query
+detection:
+  image:
+    Image|re: (?i)\\(wscript|cscript|mshta|rundll32|regsvr32|hh)\.exe$
+  name:
+    QueryName|re: (?i)(generativelanguage\.googleapis\.com|api-inference\.huggingface\.co|api\.(anthropic|openai|deepseek|x|groq|mistral)\.(com|ai)|openrouter\.ai|\.openai\.azure\.com)$
+  condition: image and name
+falsepositives:
+- A script of the organisation that uses an AI service
+level: medium
+---
+title: Log File of Malware That Rewrites Itself With AI
+id: 41f20a5b-cbce-5c9e-aa8e-21753e55fbbb
+status: experimental
+description: A file appeared that a known malware makes when it lets an AI service rewrite its code.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/07-runtime-ai-malware/promptflux_artifacts_fileevent.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1027.014
+logsource:
+  category: file_event
+detection:
+  sel:
+    TargetFilename|contains: thinking_robot_log
+  condition: sel
+falsepositives:
+- None known
+level: high
+---
+title: Library With a False Windows Name Written
+id: d6175bb7-f817-5ec3-bdc7-f49b6db061f5
+status: experimental
+description: A library was written with a name that looks like a part of Windows but does not exist there. Malware that takes its orders from an AI service came with such a file.
+references:
+- https://github.com/depalmar/ai-dfir-toolkit/blob/main/07-runtime-ai-malware/sesameop_assistants_api_c2.yml
+author: Raymond DePalma, ai-dfir-toolkit (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.persistence
+- attack.t1574.014
+- attack.t1036.005
+logsource:
+  product: windows
+  category: file_event
+detection:
+  sel:
+    TargetFilename|re: (?i)\\(netapi64|kernel64|ntdll64|user64|advapi64|ws2_64|wininet64|crypt64|secur64)\.dll$
+  condition: sel
+falsepositives:
+- An old program that ships such a file
+level: high

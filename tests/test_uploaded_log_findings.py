@@ -44,6 +44,16 @@ class Text(unittest.TestCase):
         got = self.messages([row(i, f"203.0.113.{i % 2}", "SQL Injection", "sigma: SQL Injection", message="GET /?q=1", user="bob") for i in range(3)])
         self.assertEqual(got, ["GET /?q=1 | Addresses: 203.0.113.0 x2, 203.0.113.1 x1"])
 
+    def test_each_counted_thing_is_named(self):
+        """Eight kinds of attack that a firewall let through were one line about the first of them: 69,631
+        requests with SQL injection were not named."""
+        said = [f"{n} events within 1 h for intact.site shop.example.org, intact.attack {k}" for n, k in ((91, "file inclusion"), (9993, "sql injection"), (12, "sql injection"))]
+        got = self.messages([row(i, "203.0.113.9", "Web Attacks Let Through", "sigma: Web Attacks Let Through", message=m) for i, m in enumerate(said)])
+        self.assertEqual(got, ["; ".join(said[:2])])
+        many = [f"{n} different host within 10 min for user u{n}" for n in range(3, 11)]
+        got = self.messages([row(i, "203.0.113.9", "R", "sigma: R", message=m) for i, m in enumerate(many)])
+        self.assertTrue(got[0].endswith("for user u8; and 2 more"), got[0])
+
     def test_the_summary_says_it(self):
         ents, _ = M.map_external({"External.web": [row(i, f"203.0.113.{i}", message=f"203.0.113.{i} did it") for i in (1, 2)]}, run_id="r", data_type="web", label="x")
         g = correlate.assemble("c", [(ents, [])], [])

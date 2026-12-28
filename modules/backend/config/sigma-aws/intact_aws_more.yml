@@ -607,3 +607,213 @@ detection:
 falsepositives:
 - A planned change of the encryption
 level: low
+---
+title: AWS Shared Disk Copy Taken by Another Account
+id: 0312d696-8b1a-5782-8f6a-f0122a850ca0
+status: experimental
+description: Another AWS account copied a disk copy that this account shares, or made a disk from it. All data on the disk left the account.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1537
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  sel:
+    eventSource: ec2.amazonaws.com
+    eventName:
+    - SharedSnapshotCopyInitiated
+    - SharedSnapshotVolumeCreated
+  error:
+    errorCode|exists: true
+  condition: sel and who and not error and not self
+  who:
+    userIdentity.accountId|exists: true
+  self:
+    userIdentity.accountId|fieldref: recipientAccountId
+falsepositives:
+- Another account of the same organisation
+level: medium
+---
+title: AWS Account Invited to Another Organization
+id: 8f7ff7b2-8283-5486-ad2b-7d44c6f1b533
+status: experimental
+description: An account was invited to an organization. Its owner can control each account that joins.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098
+- attack.t1484
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  sel:
+    eventSource: organizations.amazonaws.com
+    eventName:
+    - InviteAccountToOrganization
+  error:
+    errorCode|exists: true
+  condition: sel and not error
+falsepositives:
+- The organisation takes over an account
+level: medium
+---
+title: AWS GuardDuty Members Separated
+id: 25b2a5db-cf2d-5b3e-a987-a47e777f5f23
+status: experimental
+description: The central account no longer sees the alerts of GuardDuty from other accounts.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.001
+- attack.t1562.008
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  sel:
+    eventSource: guardduty.amazonaws.com
+    eventName:
+    - DisassociateMembers
+    - DeleteMembers
+    - StopMonitoringMembers
+    - DisassociateFromMasterAccount
+    - DisassociateFromAdministratorAccount
+    - DeleteInvitations
+  error:
+    errorCode|exists: true
+  condition: sel and not error
+falsepositives:
+- A change of the central account
+level: medium
+---
+title: AWS Account Got a Way Into a Kubernetes Cluster
+id: c00a271e-8184-5474-abc2-8499a7df2139
+status: experimental
+description: A user or role of AWS got an entry that opens a Kubernetes cluster.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.006
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  sel:
+    eventSource: eks.amazonaws.com
+    eventName:
+    - CreateAccessEntry
+  error:
+    errorCode|exists: true
+  condition: sel and not error
+falsepositives:
+- An administrator gives a colleague access
+level: medium
+---
+title: AWS Central Sign-in Gave Rights on an Account
+id: 6e749902-91e8-5524-8bf3-16f224a0ba42
+status: experimental
+description: Somebody got rights on an AWS account through the central sign-in, or its set of rights grew.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1098.003
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  sel:
+    eventSource: sso.amazonaws.com
+    eventName:
+    - CreateAccountAssignment
+    - AttachManagedPolicyToPermissionSet
+    - PutInlinePolicyToPermissionSet
+    - AttachCustomerManagedPolicyReferenceToPermissionSet
+  error:
+    errorCode|exists: true
+  condition: sel and not error
+falsepositives:
+- An administrator gives a colleague access
+level: medium
+---
+title: AWS Alarms Deleted or Silenced
+id: 413f4ec0-a39a-5608-b607-a720dd24093f
+status: experimental
+description: Alarms that watch the account were deleted or no longer tell anybody.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1562.008
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  sel:
+    eventSource: monitoring.amazonaws.com
+    eventName:
+    - DeleteAlarms
+    - DisableAlarmActions
+  error:
+    errorCode|exists: true
+  condition: sel and not error and not service and not scale
+  service:
+    userIdentity.invokedBy|endswith: .amazonaws.com
+  scale:
+    userAgent|contains:
+    - autoscaling
+    - cloudformation
+    - Terraform
+    - ecs.
+falsepositives:
+- An administrator removes an old application
+level: medium
+---
+title: AWS Server for File Transfer Created
+id: f973c837-ec4b-54b6-a487-4c9529f99c19
+status: experimental
+description: A server that gives files of the account to the outside (SFTP, FTP) was made.
+references:
+- https://github.com/Yamato-Security/suzaku-rules
+author: Zach Mathis (@YamatoSecurity) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.persistence
+- attack.t1048
+- attack.t1133
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  sel:
+    eventSource: transfer.amazonaws.com
+    eventName:
+    - CreateServer
+  error:
+    errorCode|exists: true
+  condition: sel and not error
+falsepositives:
+- A new way to exchange files with a partner
+level: medium
