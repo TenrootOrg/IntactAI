@@ -57,6 +57,50 @@ class Text(unittest.TestCase):
         got = self.messages([row(i, f"203.0.113.{i % 2}", "SQL Injection", "sigma: SQL Injection", message="GET /?q=1", user="bob") for i in range(3)])
         self.assertEqual(got, ["GET /?q=1 | Addresses: 203.0.113.0 x2, 203.0.113.1 x1"])
 
+    def test_a_few_people_in_a_cloud_log_get_a_finding_each(self):
+        """The owner's commands on a machine and the intruder's were one finding, with the owner's name and start."""
+        rows = [row(i, f"203.0.113.{i % 2}", "Command Run", "sigma: Command Run", message="run", user=("Owner", "app-1")[i % 2]) for i in range(6)]
+        rows += [row(6, "", "Command Run", "sigma: Command Run", message="run")]
+        def found(rows, kind):
+            ents, _ = M.map_external({f"External.{kind}": rows}, run_id="r", data_type=kind, label="x")
+            e = [e for e in ents if e.type == "event"]
+            self.assertEqual(len({x.id for x in e}), len(e))
+            return [(x.attrs["ev_user"], x.attrs["occurrences"], x.first_seen) for x in e]
+        self.assertEqual([x[:2] for x in found(rows, "cloud")], [("Owner", 4), ("app-1", 3)])
+        self.assertGreater(found(rows, "cloud")[1][2], found(rows, "cloud")[0][2])
+        self.assertEqual(len(found(rows, "edr")), 1)
+        rows_of = lambda l: [(f.id, f.title, f.occ_count) for f in correlate.assemble("c", [M.map_external({"External.cloud": l}, run_id="r", data_type="cloud", label="x")], ["r"]).findings]  # noqa: E731
+        rows = [row(i * 9, "203.0.113.9", "Command Run", "sigma: Command Run", message="run", user="Owner" if i < 4 else "app-1") for i in range(7)]
+        both, alone = rows_of(rows), rows_of(rows[:4])
+        self.assertEqual([(t.split(" on ")[0], n) for _, t, n in both], [("Cloud audit log: Command Run by owner", 4), ("Cloud audit log: Command Run by app-1", 3)])
+        self.assertEqual(both[0][0], alone[0][0], "a verdict of before the two were apart stays on the first one")
+        self.assertNotEqual(both[0][0], both[1][0])
+        many = [row(i, "203.0.113.9", "Command Run", "sigma: Command Run", message="run", user=f"u{i}") for i in range(4)]
+        self.assertEqual(len(found(many, "cloud")), 1, "more than a few: one finding for all of them")
+
+    def test_an_address_has_the_time_of_its_own_first_row(self):
+        rows = [row(i * 9, "203.0.113.9" if i > 3 else "198.51.100.7", "Command Run", "sigma: Command Run", message="run", user="Owner") for i in range(6)]
+        _, rels = M.map_external({"External.edr": rows}, run_id="r", data_type="edr", label="x")
+        self.assertEqual({r.dst: r.ts[11:16] for r in rels if r.dst.startswith("ioc:ip:")}, {"ioc:ip:198.51.100.7": "10:00", "ioc:ip:203.0.113.9": "10:36"})
+
+    def test_a_web_finding_names_its_page(self):
+        rows = [row(i, "203.0.113.9", "Script Called in a Folder for Uploads or Pictures", "sigma: x", url="/up/a.ashx?c=whoami&p=Secret1" if i else "/up/b.php#x") for i in range(3)]
+        self.assertEqual(self.messages(rows), ["Pages: /up/a.ashx x2, /up/b.php x1"])
+        self.assertEqual(self.messages([row(0, "203.0.113.9", "x", "sigma: x", url="/up/a.ashx", message="GET /up/a.ashx 200")]), ["GET /up/a.ashx 200"])
+
+    def test_one_word_of_the_product_is_no_name(self):
+        """"Logs: High" and "Logs: Phish" were the names of severe findings (2026-12-28)."""
+        def got(rule, *by):
+            r = row(0, "203.0.113.9", rule, message="x")
+            r["n"]["detected_by"] = list(by)
+            e = [e for e in M.map_external({"External.web": [r]}, run_id="r", data_type="web", label="x")[0] if e.type == "event"][0]
+            return e.id, e.attrs["detection"], e.label.split(": ", 1)[1]
+        self.assertEqual(got("anonymizedIPAddress", "identity-risk-event", "identity-risk-state")[1:],
+                         ("anonymizedIPAddress", "Sign-in that the identity provider calls risky: anonymizedIPAddress"))
+        self.assertEqual(got("Phish", "malicious-verdict")[2], "Called malicious by the product: Phish")
+        self.assertEqual(got("Phish", "malicious-verdict")[0], got("Phish", "sigma: x")[0], "an analyst's verdict stays with its finding")
+        self.assertEqual(got("Password spray", "nested-severity")[2], "Password spray")
+
     def test_each_counted_thing_is_named(self):
         """Eight kinds of attack that a firewall let through were one line about the first of them: 69,631
         requests with SQL injection were not named."""
@@ -66,6 +110,18 @@ class Text(unittest.TestCase):
         many = [f"{n} different host within 10 min for user u{n}" for n in range(3, 11)]
         got = self.messages([row(i, "203.0.113.9", "R", "sigma: R", message=m) for i, m in enumerate(many)])
         self.assertTrue(got[0].endswith("for user u8; and 2 more"), got[0])
+
+    def test_one_count_names_the_address_and_the_machines(self):
+        """An application ran 222 commands on eleven machines, and the finding named neither them nor the address:
+        the end of an Azure operation does not say who called (2026-12-28)."""
+        ms = [{"host": f"srv{i % 3}", "src_ip": "203.0.113.9" if i % 2 else ""} for i in range(8)]
+        h = {"rule": {"timespan": 3600, "type": "event_count", "title": "R", "level": "high", "id": "1", "burst": True, "mitre": []},
+             "count": 8, "group": {"who": "app"}, "first": 0, "last": 60, "members": []}
+        n = X._count_row(h, ms)["n"]
+        self.assertEqual((n["src_ip"], n["message"]), ("203.0.113.9", "8 events within 1 h for who app | Machines: srv0, srv1, srv2"))
+        ms[1]["src_ip"] = "203.0.113.10"
+        self.assertNotIn("src_ip", X._count_row(h, ms)["n"])
+        self.assertNotIn("src_ip", X._count_row(h, [{"host": "a", "src_ip": x} for x in ("203.0.113.9", "", "", "")])["n"], "one of four")
 
     def test_the_summary_says_it(self):
         ents, _ = M.map_external({"External.web": [row(i, f"203.0.113.{i}", message=f"203.0.113.{i} did it") for i in (1, 2)]}, run_id="r", data_type="web", label="x")

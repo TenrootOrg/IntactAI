@@ -817,3 +817,94 @@ detection:
 falsepositives:
 - A new way to exchange files with a partner
 level: medium
+---
+title: AWS GPU Or Very Large Instance Launch Refused
+id: 91a0b9a3-b56e-51db-bde9-4cf8a464a729
+status: experimental
+description: 'Somebody tried to launch a GPU, accelerator or very large instance, and AWS refused it: a limit of the account or a missing right. Stolen keys that are used for crypto mining or paid AI look like this first.'
+references:
+- https://attack.mitre.org/techniques/T1496/001/
+- https://stratus-red-team.cloud/attack-techniques/AWS/aws.execution.ec2-launch-unusual-instances/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1496
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - RunInstances
+    - CreateFleet
+    - RequestSpotInstances
+    intact.large_instance: 'true'
+    errorCode|exists: true
+  condition: selection
+falsepositives:
+- A team that runs machine learning and is at the limit of its account
+level: medium
+---
+title: AWS Startup Scripts Of Many Instances Read (counted event)
+name: intact_aws_startup_scripts_of_many_instances_read
+id: 266076be-e26d-5c39-8bc0-9cbbb1bffce8
+status: experimental
+description: 'Counted by: AWS Startup Scripts Of Many Instances Read'
+references:
+- https://attack.mitre.org/techniques/T1552/005/
+- https://stratus-red-team.cloud/attack-techniques/AWS/aws.discovery.ec2-download-user-data/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.005
+- attack.discovery
+- attack.t1580
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName: DescribeInstanceAttribute
+    requestParameters.attribute: userData
+  console:
+    intact.console: 'true'
+  tool:
+    userAgent|contains:
+    - Terraform
+    - Pulumi
+    - aws-internal
+    - AWS Internal
+  condition: selection and not console and not tool
+falsepositives:
+- An inventory or security scanner of the company
+level: low
+---
+title: AWS Startup Scripts Of Many Instances Read
+id: ba249bb7-8723-5379-9bad-49e54397ad9a
+status: experimental
+description: 'One user or key asked for the startup script of 8 or more instances within 10 minutes. These scripts often hold passwords and keys. A refused request counts also: the person tried.'
+references:
+- https://attack.mitre.org/techniques/T1552/005/
+- https://stratus-red-team.cloud/attack-techniques/AWS/aws.discovery.ec2-download-user-data/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1552.005
+- attack.discovery
+- attack.t1580
+correlation:
+  type: value_count
+  rules:
+  - intact_aws_startup_scripts_of_many_instances_read
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 8
+    field: requestParameters.instanceId
+falsepositives:
+- An inventory or security scanner of the company
+level: medium

@@ -436,6 +436,22 @@ class Reading(unittest.TestCase):
         self.assertEqual(X.read("\n".join(json.dumps(x) for x in a))[0], "jsonl")
         self.assertEqual(X.read(json.dumps(a) + "\nnot json")[1], [], "never half of a broken file, said to be all")
 
+    def test_defender_cloud_app_event_says_who_did_what(self):
+        """The finding was tied to the address that the attacker's mail rule forwards to, not to the owner of the
+        mailbox, and a command on a machine to the portal's own application (2026-12-28)."""
+        upn = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn"
+        base = {"ActivityObjects": "[]", "IsAnonymousProxy": "True", "IPTags": '["Tor","Anonymous proxy"]', "AccountDisplayName": "Ann B"}
+        for act, on, raw, said in (
+                ("New-InboxRule", "clean", {"Workload": "Exchange", "Operation": "New-InboxRule", "UserId": "ann@corp.example", "ResultStatus": "True"}, "New-InboxRule clean"),
+                ("MailItemsAccessed", "MailItemsAccessed", {"Workload": "Exchange", "Operation": "MailItemsAccessed", "UserId": "ann@corp.example"}, "MailItemsAccessed"),
+                ("RunCommand VirtualMachines", "DC1", {"operationName": "Microsoft.Compute/virtualMachines/runCommand/action", "EventId": "400", "ProviderName": "Frontdoor",
+                                                       "status": "Started", "claims": {"appid": "c44b4083-3bb0-49c1-b47d-974e53cbdf3c", upn: "ann@corp.example"}},
+                 "RunCommand VirtualMachines DC1")):
+            out = [{"n": {"ts": T % (0, 0)}, "raw": {**base, "ActionType": act, "ObjectName": on, "RawEventData": json.dumps(raw)}}]
+            X.sigma_pass(out)
+            self.assertEqual((out[0]["n"].get("user"), out[0]["n"].get("message")), ("ann@corp.example", said))
+            self.assertIn("sigma: Microsoft Cloud Used Through the Tor Network", out[0]["n"]["detected_by"], act)
+
     def test_other_rows_get_no_cloud_facts(self):
         from services.fusion.cloud_audit import facts
         for row in ({"eventName": "x", "eventSource": "iam.amazonaws.com"}, {"OperationName": "ApplicationGatewayFirewall", "ClientIp": "1.2.3.4"},

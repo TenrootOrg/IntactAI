@@ -3048,19 +3048,21 @@ def _derive_findings(g: FusionGraph, *, baseline=None, window=None, errs=None) -
         logged = extra
         host = _host_label(g, asset_id) + (f" (logged as {logged})" if logged else "")
         _key = f"{asset_id}:{title}" + (f":{logged}" if logged else "")
-        # One row per episode, as for SIGMA above (first episode keeps the old id).
-        for i, eps in enumerate(keys.split_episodes(evs, lambda e: e.first_seen,
-                                                    end_of=lambda e: e.last_seen or e.first_seen)):
+        # One row per episode, as for SIGMA above (first episode keeps the old id), and for each
+        # person that the mapper names: the owner and an intruder ran the same command.
+        rows = [(j, name, part) for ep in keys.split_episodes(evs, lambda e: e.first_seen, end_of=lambda e: e.last_seen or e.first_seen)
+                for j, (name, part) in enumerate(_by_name(ep))]
+        for i, (j, name, eps) in enumerate(rows):
             top = max(eps, key=lambda x: x.anomaly)
             first, latest = _ep_bounds(eps)
             n = _ep_hits(eps)
-            _did = _fid("det", _key) if i == 0 else _fid("det", _key, str(first))
+            _did = _fid("det", _key) if i == 0 else _fid("det", _key, str(first), *([name] if j else []))
             _grouping[_did] = (asset_id, logged)
             # The title already names the source ("SIGMA: …", "MFT: …"), so
             # wrapping it in "Detection '…'" reads as a source inside a source.
             # "matched", not "fired": for a file found on disk "fired 4×" read as
             # "ran 4 times" (TASK-12666).
-            rtitle, summary, parts = f"{title} on {host}", f"{title} matched {n:,}× on {host}.", []
+            rtitle, summary, parts = f"{name or title} on {host}", f"{name or title} matched {n:,}× on {host}.", []
             if all((e.attrs or {}).get("on_disk") for e in eps):
                 rtitle, summary, parts = _on_disk_row(g, asset_id, title, host, eps)
             g.add_finding(Finding(
@@ -3170,6 +3172,14 @@ def _ep_bounds(evs):
     first = min(firsts, key=lambda t: keys.to_utc_dt(t) or t, default=None)
     latest = max(lasts, key=lambda t: keys.to_utc_dt(t) or t, default=first)
     return first, latest
+
+
+def _by_name(evs) -> list:
+    """[(shown name or "", events)] of one episode, in the order of their first event."""
+    out: dict = {}
+    for e in evs:
+        out.setdefault(str((e.attrs or {}).get("named") or ""), []).append(e)
+    return list(out.items())
 
 
 def _ep_hits(evs) -> int:

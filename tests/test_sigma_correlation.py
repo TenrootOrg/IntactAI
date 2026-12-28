@@ -177,6 +177,19 @@ class IngestPass(unittest.TestCase):
         self.assertEqual(["Many failed logons for one account"], [f["n"]["rule"] for f in found])
         self.assertEqual("alice", found[0]["n"]["user"])
 
+    def test_the_machines_and_an_address_that_only_some_rows_name(self):
+        """The end of an Azure operation does not say who called; its start does."""
+        for named, said in ((2, "10.0.0.9"), (4, None)):
+            rows = self.rows(["alice"] * 10)
+            for i, r in enumerate(rows):
+                r["n"]["host"], r["n"]["src_ip"] = f"srv{i % 4}", "" if i % named else r["n"]["src_ip"]
+            n = self.X.correlation_pass(rows)[0]["n"]
+            self.assertEqual((said, None), (n.get("src_ip"), n.get("host")))
+            self.assertTrue(n["message"].endswith(" for TargetUserName alice | Machines: srv0, srv1, srv2, srv3"), n["message"])
+        for i, r in enumerate(rows := self.rows(["alice"] * 20)):
+            r["n"]["host"] = f"srv{i}"
+        self.assertTrue(self.X.correlation_pass(rows)[0]["n"]["message"].endswith("srv14 and more"))
+
     def test_a_count_that_only_the_parts_of_a_file_reach_together(self):
         all_, joined = self.rows([f"user{i}" for i in range(6)]), self.X._Counts()
         for part in (all_[:3], all_[3:]):

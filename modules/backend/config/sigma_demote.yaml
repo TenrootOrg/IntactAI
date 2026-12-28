@@ -58,3 +58,9 @@ fd435618-981e-4a7c-81f8-f78ce480d616: "Django Framework Exceptions -- every requ
 16c86189-b556-4ee8-b4c7-7e350a195a4f: "Potential Server Side Template Injection In Velocity -- every template with a fault"
 0d2c3d4c-4b48-4ac3-8f23-ea845746bb1a: "Ruby on Rails Framework Exceptions -- every form that was open too long"
 1da8ce0b-855d-4004-8860-7d64d42063b1: "Apache Segmentation Fault -- a crash of a module"
+# What every management, monitoring and synchronisation program does that has PowerShell inside, on each machine
+# (a company of 15 machines watched for a week, 2026-12-28). What the script itself does is judged by its own rules:
+1027d292-dd87-4a1a-8701-2abe04d7783c: "PSScriptPolicyTest Creation By Uncommon Process -- 330 hits of directory sync, monitoring and Intune agents"
+092bc4b9-3d1d-43b4-a6b4-8c8acd83522f: "PowerShell Core DLL Loaded By Non PowerShell Process -- the same agents and management consoles"
+ad1f4bb9-8dfb-4765-adb6-2a7cfb6c0f94: "Suspicious WSMAN Provider Image Loads -- the same agents, SQL Server jobs"
+7047d730-036f-4f40-b9d8-1c63e36d5e62: "Potential Binary Or Script Dropper Via PowerShell -- each script that writes or unpacks a script"

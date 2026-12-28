@@ -311,6 +311,7 @@ class Parse(unittest.TestCase):
         lines = [mutated(RND.choice(LINES["text"] if RND.random() < .6 else pool)) for _ in range(6000)]
         self.compare("indicators", lines[:3000])
         self.compare("indicators", [out_of(["a", "bc", "Z9", "-", ".", "_", "/", "\\", "@", ":", " ", "$", "%", "x" * 40, "com", "1.2.3.4", "é"], 14) for _ in range(20000)])
+        self.compare("indicators", [out_of(["C:", "\\", "\\", " ", " ", "Windows Defender", "User Data", "CORP", "ann", ".txt", "Hklm", "HKEY_A", "u0026", "(x86)", "/", "--ca ", "/config=", "\"", "'", ":", "é", "a" * 41, "b.hiv", "$"], 12) for _ in range(20000)])      # accounts beside paths
         self.compare("indicator_rows", [["Dec  7 10:00:01 " + out_of(["a", "1.2", ".3.4", " ", "sshd", "[1]", ":", ": ", "<x> ", "%A-1", "- ", "7 ", "z "], 10) for _ in range(8000)]])
         self.compare("indicator_rows", [lines, [], ["", " ", "x"], ["y" * 5000]])
         said = []

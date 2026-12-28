@@ -256,7 +256,7 @@ impl Table {
 lazy_re!(GCP_AUDIT, r"(?:^|\.)protoPayload\.methodName$");
 lazy_re!(GCP_BODY, r"(?:^|\.)(?:protoPayload\.(?:request|response|serviceData|resourceLocation|serviceName)|operation)(?:\.|$)");
 // An ID of 32 hex digits (Cloudflare's ruleId) is no hash of a file, a type ("dns.record") no web site.
-lazy_re!(PLACE, r"^(?:(?:us|eu|ap|sa|ca|me|af|il|mx|cn|europe|asia|australia|northamerica|southamerica|africa)-(?:gov-)?[a-z]+-?\d(?:-?[a-f])?|(?:north|south|east|west|central)[a-z]+\d?|[a-z]+(?:north|south|east|west|central)\d?|.*\S\s+\S.*)$", I);
+lazy_re!(PLACE, r"^(?:(?:us|eu|ap|sa|ca|me|af|il|mx|cn|europe|asia|australia|northamerica|southamerica|africa)-(?:gov-)?[a-z]+-?\d(?:-?[a-f])?|(?:north|south|east|west|central)[a-z]+\d?|[a-z]+(?:north|south|east|west|central)\d?|\{.*|.*\S\s+\S.*)$", I);
 lazy_re!(NO_HASH, r"(?:Id|ID|_id|\.id|^id)s?$");
 lazy_re!(NO_DOMAIN, r"[Tt]ype$");
 lazy_re!(TRANSLATED, "nat|egress|xlat|translated", I);

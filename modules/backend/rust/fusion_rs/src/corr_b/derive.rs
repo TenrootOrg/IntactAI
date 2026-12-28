@@ -407,6 +407,15 @@ fn sigma(g: &FusionGraph, base: &Baseline, seen: &mut Seen, out: &mut Vec<Findin
     Ok(())
 }
 
+/// `_by_name`: the events of one episode by the name that a screen shows
+fn by_name(evs: Vec<&Ent>) -> Vec<(String, Vec<&Ent>)> {
+    let mut out: Dict<String, Vec<&Ent>> = Dict::default();
+    for e in evs {
+        out.entry(some(&e.attrs, "named").map_or_else(String::new, |n| n.to_text().into_owned())).or_default().push(e);
+    }
+    out.into_iter().collect()
+}
+
 /// Every other detection at medium and above, by host and name; a renamed program by its hash
 fn detections(g: &FusionGraph, fleet: i64, cfg: &Phases, seen: &mut Seen, out: &mut Vec<Finding>) -> Raises<()> {
     let mut groups = Groups::default();
@@ -428,18 +437,21 @@ fn detections(g: &FusionGraph, fleet: i64, cfg: &Phases, seen: &mut Seen, out: &
             continue;
         }
         let (host, id) = named(g, &asset_id, &t);
-        for (i, eps) in episodes(t.evs).into_iter().enumerate() {
+        // ... and for each person that the mapper names: the owner and an intruder ran the same command.
+        let rows = episodes(t.evs).into_iter().flat_map(|ep| by_name(ep).into_iter().enumerate());
+        for (i, (j, (name, eps))) in rows.enumerate() {
             let top = loudest(&eps);
             let (first, latest) = ep_bounds(&eps)?;
             let n = ep_hits(&eps)?;
-            let did = episode_id("det", &id, i, first.as_ref());
+            let did = if i > 0 && j > 0 { fid(&["det", &id, first.as_ref().map_or("None", |t| t), &name]) } else { episode_id("det", &id, i, first.as_ref()) };
+            let name = if name.is_empty() { t.title.to_string() } else { name };
             seen.grouping.insert(did.clone(), (asset_id.clone(), t.logged.clone()));
             // "matched", not "fired": a file on disk that "fired 4×" read as "ran 4 times".
             let (title, summary, parts) = if eps.iter().all(|e| some(&e.attrs, "on_disk").is_some()) {
                 let names = paths_of(&eps).iter().map(|p| lower(file_name(p))).collect();
                 on_disk_row(&t.title, &host, &eps, &records.get_or_insert_with(|| ExecutionRecords::read(g)).of(&asset_id, &names))?
             } else {
-                (format!("{} on {host}", t.title), format!("{} matched {}× on {host}.", t.title, commas(n)), Vec::new())
+                (format!("{name} on {host}"), format!("{name} matched {}× on {host}.", commas(n)), Vec::new())
             };
             let mut mitre = Vec::new();                    // ids that a mapper read off the detection itself
             for e in &eps {

@@ -23,9 +23,11 @@ pub const SHARED_NAMES: &[&str] = &["administrator", "admin", "guest", "user", "
     "local system", "localsystem"];
 const LEVELS: [(&str, i64); 3] = [("medium", 10), ("high", 40), ("critical", 100)];
 const LOCS: usize = 6;
+/// People of one episode in a cloud log that get a finding each
+const ACTORS_MAX: usize = 3;
 /// Addresses whose deeds a finding tells
 const TOLD: usize = 6;
-lazy_re!(COUNTED, r"\d+ (?:events|different .+?) within \d+ (?:h|min|s) for (.+)");
+lazy_re!(COUNTED, r"\d+ (?:events|different .+?) within \d+ (?:h|min|s) for (.+?)(?: \| |$)");
 const ANCHOR: u32 = u32::MAX;
 
 // ---- one row, as text ------------------------------------------------------------------------
@@ -137,13 +139,13 @@ fn array(b: &[u8], i: usize, mut f: impl FnMut(usize) -> Checked<usize>) -> Chec
     }
 }
 
-/// The fields of `n` that are read. The first twelve are kept for an alert.
+/// The fields of `n` that are read. The first ones, to `Url`, are kept for an alert.
 #[derive(Clone, Copy)]
 enum F {
-    User, DstIp, Process, Cmdline, Hash, Message, Mitre, DetectedBy, SrcIp, Opened, Session, Until,
-    Ts, Host, Domain, Ips, Domains, Hashes, Url, Users, Severity, Rule, Action,
+    User, DstIp, Process, Cmdline, Hash, Message, Mitre, DetectedBy, SrcIp, Opened, Session, Until, Url,
+    Ts, Host, Domain, Ips, Domains, Hashes, Users, Severity, Rule, Action,
 }
-const KEPT: usize = 12;
+const KEPT: usize = F::Url as usize + 1;
 const FIELDS: usize = 23;
 /// The JSON text of each field, None where it is absent
 type Fields<'a> = [Option<&'a str>; FIELDS];
@@ -554,6 +556,7 @@ impl Kept {
     /// `h.get(f)`, None when it is false
     fn get(&self, f: F) -> Option<Val> {
         let i = f as usize;
+        debug_assert!(i < KEPT);
         let from = if i == 0 { 0 } else { self.1[i - 1] };
         let raw = &self.0[from as usize..self.1[i] as usize];
         (!raw.is_empty()).then(|| value(raw))
@@ -738,12 +741,47 @@ fn counts(l: impl Iterator<Item = String>, top: usize) -> String {
     format!("{}{}", shown.join(", "), if more > 0 { format!(" and {} more", thousands(more)) } else { String::new() })
 }
 
-/// `_findings`: (hits, what tells it apart), one for each episode of a rule. The sessions of one person in one workload
+/// `_SAID`: what a product's own word means as the name of a finding
+const SAID: [(&str, &str); 4] = [("identity-risk-event", "Sign-in that the identity provider calls risky"),
+    ("identity-risk-state", "Account that the identity provider calls at risk"), ("malicious-verdict", "Called malicious by the product"),
+    ("nested-severity", "Rated dangerous inside the event")];
+
+/// `_shown_rule`
+fn shown_rule(rule: &str, by: Option<Val>) -> Raises<String> {
+    if !rule.is_empty() && rule.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        let by = by.map_or(Ok(Vec::new()), |v| items(&v).map(|l| l.iter().map(|x| x.to_text().into_owned()).collect::<Vec<_>>()))?;
+        if let Some((_, said)) = SAID.iter().find(|(k, _)| by.iter().any(|b| b == k)) {
+            return Ok(format!("{said}: {rule}"));
+        }
+    }
+    Ok(rule.to_owned())
+}
+
+/// `_by_actor`: the hits of each person, when only a few did it
+fn by_actor(ep: Vec<Alert>) -> Vec<(Vec<Alert>, String)> {
+    let who: Vec<String> = ep.iter().map(|h| lower(&said(h, F::User).unwrap_or_default())).collect();
+    let mut groups: Dict<String, Vec<Alert>> = Dict::default();
+    for w in who.iter().filter(|w| !w.is_empty()) {
+        groups.entry(w.clone()).or_default();
+    }
+    if !(2..=ACTORS_MAX).contains(&groups.len()) {
+        return vec![(ep, String::new())];
+    }
+    let first = groups.keys().next().cloned().unwrap_or_default();
+    for (h, w) in ep.into_iter().zip(who) {
+        groups.entry(if w.is_empty() { first.clone() } else { w }).or_default().push(h);
+    }
+    groups.into_iter().map(|(w, l)| (l, w)).collect()
+}
+
+/// `_findings`: (hits, what tells it apart, who), one for each episode of a rule. The sessions of one person in one workload
 /// (gcp_audit.session) are one finding however long it goes on; from a new address they are another one.
-fn findings(hits: Vec<Alert>) -> Vec<(Vec<Alert>, String)> {
+fn findings(hits: Vec<Alert>, cloud: bool) -> Vec<(Vec<Alert>, String, String)> {
     let episodes = |l: Vec<Alert>| keys::split_episodes(l, |h: &Alert| h.ts.1, keys::EPISODE_GAP_HOURS, None);
     let (mine, rest): (Vec<Alert>, Vec<Alert>) = hits.into_iter().partition(|h| h.fields.get(F::Opened).is_some());
-    let mut out: Vec<(Vec<Alert>, String)> = episodes(rest).into_iter().map(|ep| (ep, String::new())).collect();
+    let mut out: Vec<(Vec<Alert>, String, String)> = episodes(rest).into_iter()
+        .flat_map(|ep| if cloud { by_actor(ep) } else { vec![(ep, String::new())] })
+        .map(|(ep, who)| (ep, String::new(), who)).collect();
     if mine.is_empty() {
         return out;
     }
@@ -757,7 +795,7 @@ fn findings(hits: Vec<Alert>) -> Vec<(Vec<Alert>, String)> {
         }
         groups.entry(apart).or_default().push(h);
     }
-    out.extend(groups.into_iter().map(|(apart, ep)| (ep, apart)));
+    out.extend(groups.into_iter().map(|(apart, ep)| (ep, apart, String::new())));
     out
 }
 
@@ -821,7 +859,7 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
     let events: Vec<Raises<Vec<Event>>> = groups.into_par_iter().map(|((asset, rule, level), hits)| {
         let asset = if asset == ANCHOR { &anchor } else { &ids[asset as usize] };
         let (level, weight) = LEVELS[level as usize];
-        findings(hits).into_iter().map(|(ep, apart)| {
+        findings(hits, o.data_type == "cloud").into_iter().map(|(ep, apart, who)| {
             // sorted(): only its two ends are used
             let mut span: Option<(&Val, &Val)> = None;
             for t in ep.iter().map(|h| &h.ts.0).filter(|t| t.truthy()) {
@@ -841,23 +879,32 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
             let first = span.map_or("".into(), |s| s.0.to_text());
             let mut parts: Vec<&str> = vec!["external", o.data_type, &*rule, level, &*first];
             let mut title = format!("{}: {rule}", o.dt);
+            let mut named = format!("{}: {}", o.dt, shown_rule(&rule, ep.first().and_then(|h| h.fields.get(F::DetectedBy)))?);
             // A session is logged at its start and at its end.
             let mut once: Dict<String, &Alert> = Dict::default();
             if !apart.is_empty() {
                 parts.push(&apart);
                 title += &format!(" ({apart})");
+                named += &format!(" ({apart})");
                 for h in ep.iter().rev() {
                     once.insert(said(h, F::Session).unwrap_or_else(|| format!("{}/row={}", o.art, h.row)), h);
                 }
             }
+            if !who.is_empty() {
+                parts.push(&who);
+                named += &format!(" by {who}");
+            }
             let id: Str = keys::event_key(asset, &parts).into();
-            let title: Str = title.into();
+            let (title, named): (Str, Str) = (title.into(), named.into());
             let mut a = Row::new();
             a.0.push((assets.clone(), Val::List(vec![Val::Str(asset.clone())])));
             a.set("title", Val::Str(title.clone()));
             a.set(alert.clone(), Val::Str(rule.clone()));
             a.set("occurrences", Val::Int(if once.is_empty() { ep.len() } else { once.len() } as i64));
             a.set("data_type", o.data_type.into());
+            if named != title {
+                a.set("named", Val::Str(named.clone()));
+            }
             for (k, f) in [("ev_user", F::User), ("ev_tgtip", F::DstIp), ("ev_proc", F::Process), ("ev_cmdline", F::Cmdline), ("ev_sha256", F::Hash)] {
                 if let Some(v) = ep.iter().find_map(|h| h.fields.get(f)) {
                     a.set(k, v);
@@ -904,6 +951,12 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
                         a.set("message", all.trim_start_matches([' ', '|']).into());
                     }
                 }
+                // Which page was called. Without the query: it can hold a password.
+                let pages: Vec<String> = ep.iter().filter_map(|h| said(h, F::Url)).map(|u| head(u.split(['?', '#']).next().unwrap_or(""), 150).to_owned()).collect();
+                let old = a.text("message");
+                if told.is_empty() && pages.first().is_some_and(|p| !old.contains(&**p)) {
+                    a.set("message", format!("{old} | Pages: {}", counts(pages.into_iter(), 5)).trim_start_matches([' ', '|']).into());
+                }
             }
             let all = |f: F| -> Raises<Vec<Val>> {
                 let l = ep.iter().filter_map(|h| h.fields.get(f)).map(|v| items(&v).map(Cow::into_owned)).collect::<Raises<Vec<_>>>()?;
@@ -933,14 +986,25 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
                 a.set("also_matched", also.into());
             }
             let ts = span.and_then(|s| time(s.0));
-            let mut seen = FxHashSet::default();
-            // Python takes them in the order of a set, another one in each process.
-            let rels = ep.iter().flat_map(|h| &h.joins).filter(|j| seen.insert(**j)).map(|j| {
-                let j = &ids[*j as usize];
+            // Each address and person with the time of its own first row.
+            let mut when: Dict<u32, Option<&Val>> = Dict::default();
+            for h in &ep {
+                let t = Some(&h.ts.0).filter(|t| t.truthy());
+                for j in &h.joins {
+                    let old = when.entry(*j).or_default();
+                    if let Some(t) = t {
+                        if old.map_or(Ok(true), |o| earlier(t, o).map(|x| x.is_lt()))? {
+                            *old = Some(t);
+                        }
+                    }
+                }
+            }
+            let rels = when.into_iter().map(|(j, t)| {
+                let j = &ids[j as usize];
                 let r = if j.starts_with("account:") { Relationship::new(j.clone(), id.clone(), "executed") } else { Relationship::new(id.clone(), j.clone(), "event_about") };
-                Relationship { sources: vec![module.clone()], ts: ts.clone(), ..r }
+                Relationship { sources: vec![module.clone()], ts: t.and_then(time).or_else(|| ts.clone()), ..r }
             }).collect();
-            let e = Entity { kind: kinds[3].clone(), label: title, attrs: a, sources: vec![module.clone()], evidence: evidence(&mut ep.iter().map(|h| h.row)),
+            let e = Entity { kind: kinds[3].clone(), label: named, attrs: a, sources: vec![module.clone()], evidence: evidence(&mut ep.iter().map(|h| h.row)),
                              severity: severity::shared(level), anomaly: weight, flags: vec![alert.clone()], last_seen: end.as_ref().and_then(time), first_seen: ts, id };
             Ok((e, rels))
         }).collect()

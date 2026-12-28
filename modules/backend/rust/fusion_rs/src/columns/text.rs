@@ -203,6 +203,33 @@ fn mails(b: &[u8], ats: &[usize], mut f: impl FnMut(&[u8])) {
     }
 }
 
+/// `_no_account`: DOMAIN\user at `p` that is a piece of a path, of the registry or of a web address in JSON
+pub fn no_account(b: &[u8], p: usize, domain: &[u8], user: &[u8]) -> bool {
+    let is_hive = |h: &str| domain.eq_ignore_ascii_case(h.as_bytes());
+    if ["hklm", "hkcu", "hkcr", "hku", "hkcc"].into_iter().any(is_hive)
+        || domain.len() > 5 && domain[..5].eq_ignore_ascii_case(b"hkey_") && domain[5..].iter().all(|c| c.is_ascii_alphabetic() || *c == b'_')
+        || user.len() > 4 && user.starts_with(b"u00") && user[3..5].iter().all(u8::is_ascii_hexdigit) {
+        return true;
+    }
+    // "--ca ca1.corp.example\Corp-Root-CA": a certificate service
+    let before = b[..p].strip_suffix(b"\"").or(b[..p].strip_suffix(b"'")).map_or(&b[..p], |x| x.strip_suffix(b"\\").unwrap_or(x));
+    if let Some((b' ' | b':' | b'=', word)) = before.split_last() {
+        if ["-ca", "/ca", "-config", "/config"].iter().any(|w| word.len() >= w.len() && word[word.len() - w.len()..].eq_ignore_ascii_case(w.as_bytes())) {
+            return true;
+        }
+    }
+    if p == 0 || b[p - 1] != b' ' {
+        return false;
+    }
+    let folder = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b' ' | b'(' | b')' | b'$' | b'-');
+    // The end of a folder's name, back to its \ ...
+    let n = b[..p - 1].iter().rev().take_while(|c| folder(c)).count();
+    let Some(q) = (p - 1 - n).checked_sub(1).filter(|q| (1..=40).contains(&n) && b[*q] == b'\\') else { return false };
+    // ... and one more \ or a drive before that: CORP\ann CORP\bob are two accounts
+    let m = b[..q].iter().rev().take_while(|c| folder(c) || **c == b'.').count();
+    m <= 80 && q > m && matches!(b[q - m - 1], b'\\' | b':')
+}
+
 /// `(?<![\\/\w:.%$}-])([A-Za-z][A-Za-z0-9_.-]{0,40})\\([A-Za-z0-9_.$-]{1,64})(?![\w\\])`
 fn domain_users(b: &[u8], slashes: &[usize], mut f: impl FnMut(&[u8], &[u8])) {
     let mut last = 0;
@@ -218,7 +245,9 @@ fn domain_users(b: &[u8], slashes: &[usize], mut f: impl FnMut(&[u8], &[u8])) {
         let n = run(b, q + 1, USER).min(64);
         if let Some(k) = (1..=n).rev().find(|k| !word_at(b, q + 1 + k) && b.get(q + 1 + k) != Some(&b'\\')) {
             last = q + 1 + k;
-            f(&b[p..q], &b[q + 1..last]);
+            if !no_account(b, p, &b[p..q], &b[q + 1..last]) {
+                f(&b[p..q], &b[q + 1..last]);
+            }
         }
     }
 }
@@ -257,7 +286,7 @@ fn names(b: &[u8], dots: &[usize], mut f: impl FnMut(&[u8])) {
 /// `_FILE_NAME`
 fn is_file_name(u: &str) -> bool {
     u.rsplit_once('.').is_some_and(|(_, e)| matches!(e.to_ascii_lowercase().as_str(), "exe" | "dll" | "ps1" | "bat" | "cmd" | "vbs" | "js" | "lnk"
-        | "txt" | "log" | "sys" | "tmp" | "zip" | "msi" | "dat" | "ini" | "xml" | "json" | "doc" | "docx" | "xls" | "xlsx" | "pdf"))
+        | "txt" | "log" | "sys" | "tmp" | "zip" | "msi" | "dat" | "ini" | "xml" | "json" | "doc" | "docx" | "xls" | "xlsx" | "pdf" | "hiv" | "dit" | "jfm" | "pma"))
 }
 
 pub const LISTS: [&str; 4] = ["ips", "users", "hashes", "domains"];

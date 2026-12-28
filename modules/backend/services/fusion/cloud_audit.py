@@ -293,8 +293,10 @@ def _app_sign_in(r):
 def _azure(r, op):
     res = str(r.get("resourceid", "resource.id", "authorization.scope", "properties.entity") or "")
     out = {"intact.cloud": "azure", "intact.op": op.lower(), "intact.object": res.lower(),
-           "intact.actor": str(r.get("caller", "initiatedby.user.name", "identity.claims.upn", "claims.upn",
-                                     "claimsinitiatedbyuser.fullname", "identity.claims.appid", "claims.appid", "identity") or ""),
+           # A token names the person under a whole address: "http://schemas.xmlsoap.org/.../claims/upn".
+           "intact.actor": str(r.get("caller", "initiatedby.user.name", "identity.claims.upn", "claims.upn")
+                               or next((v for k, v in r.keys.items() if k.endswith("claimsupn") and v), None)
+                               or r.get("claimsinitiatedbyuser.fullname", "identity.claims.appid", "claims.appid", "identity") or ""),
            "intact.ok": _outcome(r.get("activitystatusvalue", "status", "properties.statuscode", "resulttype", "event.outcome")),
            # The rules written for the portal's own name read operationName; Sentinel keeps
            # it beside a localized one ("Create role assignment").

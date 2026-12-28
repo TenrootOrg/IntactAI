@@ -272,6 +272,17 @@ class FreeText(unittest.TestCase):
     """Not recognized -> the case's model reads it, and nothing it says is kept
     unless the line it cites says it too. No model -> indicator lines."""
 
+    def test_a_piece_of_a_path_is_no_account(self):
+        """2026-12-28: "Windows Defender\\Definition Updates" was an account of eleven machines, and tied their
+        updates into an attack."""
+        for text in (r"TargetFilename: C:\ProgramData\Microsoft\Windows Defender\Definition Updates\{4F}\a.dll", r"C:\Users\a\AppData\Local\X\User Data\Last Version",
+                     r"C:\Program Files\Vendor", r"C:\Program Files (x86)\Vendor", r"\\srv\d$\Year End\Finance", r"reg save HKLM\SAM", r"HKEY_LOCAL_MACHINE\Security",
+                     r'{"uri":"/exec?c=db\u0026command=ls"}', r"ntdsutil copies NTDS\ntds.dit", r'tool --ca ca1.corp.example\Corp-Root-CA', r"req /config \"ca1.corp.example\Corp-Root-CA"):
+            self.assertEqual(X.indicators(text)["users"], [], text)
+        for text, want in ((r"CORP\ann CORP\bob", [r"CORP\ann", r"CORP\bob"]), (r"copy C:\t\x.txt CORP\bob", [r"CORP\bob"]), (r"icacls C:\data /grant CORP\bob:F", [r"CORP\bob"]),
+                           (r"User: CORP\ann Host: CORP\bob", [r"CORP\ann", r"CORP\bob"]), (r"by CORP\bob at 10:00", [r"CORP\bob"]), (r"C:\a\b.exe ran as CORP\bob", [r"CORP\bob"])):
+            self.assertEqual(X.indicators(text)["users"], want, text)
+
     def test_without_a_model_every_line_is_kept_with_its_indicators(self):
         rows = X.indicator_rows(FREE.splitlines())
         self.assertEqual([1, 2, 3], [r["raw"]["line"] for r in rows], "a line with no IP is kept for the rules")

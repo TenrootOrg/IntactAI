@@ -119,7 +119,7 @@ _VAGUE = {"name", "type", "id", "value", "ip", "source", "status", "time", "port
 _IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 _HASH = re.compile(r"\b(?:[a-fA-F0-9]{64}|[a-fA-F0-9]{40}|[a-fA-F0-9]{32})\b")
 _UPN = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b")
-_FILE_NAME = re.compile(r"\.(exe|dll|ps1|bat|cmd|vbs|js|lnk|txt|log|sys|tmp|zip|msi|dat|ini|xml|json|docx?|xlsx?|pdf)$", re.I)
+_FILE_NAME = re.compile(r"\.(exe|dll|ps1|bat|cmd|vbs|js|lnk|txt|log|sys|tmp|zip|msi|dat|ini|xml|json|docx?|xlsx?|pdf|hiv|dit|jfm|pma)$", re.I)
 # (Not a piece of a path: "C:\\Windows\\System32" and "$env:TEMP\\p.exe" name no account.)
 _DOMUSER = re.compile(r"(?<![\\/\w:.%$}-])([A-Za-z][A-Za-z0-9_.-]{0,40})\\([A-Za-z0-9_.$-]{1,64})(?![\w\\])")
 # (Not a piece of a web path: "http://203.0.113.5/x.sh" names no domain.)
@@ -1327,7 +1327,7 @@ def _shape_of(v) -> str | None:
             or re.fullmatch(r"\d{10}(\d{3}|\d{6}|\d{9})?(\.\d+)?", s)
             or (re.search(r"\b(19|20)\d\d\b", s) and ":" in s and len(s) <= 40)) and _ts(s):
         return "time"
-    if _UPN.fullmatch(s) or _DOMUSER.fullmatch(s):
+    if _UPN.fullmatch(s) or (m := _DOMUSER.fullmatch(s)) and not _no_account(s, 0, m[1], m[2]):
         return "user"
     if s.lower() in _SEV_WORDS:
         return "severity"
@@ -1336,7 +1336,7 @@ def _shape_of(v) -> str | None:
     return None
 
 
-_PLACE = re.compile(r"(?i)(?:(?:us|eu|ap|sa|ca|me|af|il|mx|cn|europe|asia|australia|northamerica|southamerica|africa)-(?:gov-)?[a-z]+-?\d(?:-?[a-f])?|(?:north|south|east|west|central)[a-z]+\d?|[a-z]+(?:north|south|east|west|central)\d?|.*\S\s+\S.*)")
+_PLACE = re.compile(r"(?i)(?:(?:us|eu|ap|sa|ca|me|af|il|mx|cn|europe|asia|australia|northamerica|southamerica|africa)-(?:gov-)?[a-z]+-?\d(?:-?[a-f])?|(?:north|south|east|west|central)[a-z]+\d?|[a-z]+(?:north|south|east|west|central)\d?|\{.*|.*\S\s+\S.*)")
 
 
 def _fits(field, vals, col) -> bool:
@@ -1364,7 +1364,7 @@ def _fits_values(field, vals, col) -> bool:
     if field == "severity":
         return sum(1 for v in vals if _severity(v, _sev_scale(col, vals))) >= 0.5 * k
     if field == "host":
-        # "Southeast Asia", eu-west-1: where the cloud answered, not a machine
+        # "Southeast Asia", eu-west-1, {"city": ...}: where the cloud or a person was, not a machine
         if _norm_name(col).endswith("location") and any(_PLACE.fullmatch(str(v).strip()) for v in vals):
             return False
         # CORP\\WS01 (Carbon Black) is a machine, unless the column may as well name an account
@@ -2011,9 +2011,22 @@ def _norm_row(r, mapping, alt, scale, tcol, mapped):
 _API_NAME = re.compile(r"(?:io|com)\..*\.v\d+(?:(?:alpha|beta)\d+)?\.")   # "io.k8s.batch.v1.jobs.delete": a method, no site
 
 
+_HIVE = re.compile(r"(?i)^(?:hklm|hkcu|hkcr|hku|hkcc|hkey_[a-z_]+)$")
+_ESCAPED = re.compile(r"^u00[0-9a-fA-F]{2}")           # "db\u0026command=": a web address inside JSON
+_CA_NAME = re.compile(r"""(?i)[-/](?:ca|config)[ :=](?:\\?["'])?$""")      # "--ca ca1.corp.example\Corp-Root-CA": a certificate service
+# ... "C:\ProgramData\Microsoft\Windows |Defender\Definition Updates": the end of a folder's name, before the bar
+_IN_PATH = re.compile(r"[\\:][A-Za-z0-9_. ()$-]{0,80}\\[A-Za-z0-9_ ()$-]{1,40} $")
+
+
+def _no_account(text, at, domain, user) -> bool:
+    """DOMAIN\\user that is a piece of a path or of the registry. "Windows Defender\\Definition Updates" was the
+    account defender\\definition of eleven machines, and tied their updates into an attack (2026-12-28)."""
+    return bool(_HIVE.match(domain) or _CA_NAME.search(text, max(0, at - 10), at) or _ESCAPED.match(user) or text[at - 1:at] == " " and _IN_PATH.search(text, max(0, at - 130), at))
+
+
 def indicators(text) -> dict:
     """Every IP, account, hash and domain in a piece of text."""
-    users = {f"{d}\\{u}" for d, u in _DOMUSER.findall(text) if not _FILE_NAME.search(u)} | set(_UPN.findall(text))
+    users = {m[0] for m in _DOMUSER.finditer(text) if not _FILE_NAME.search(m[2]) and not _no_account(text, m.start(), m[1], m[2])} | set(_UPN.findall(text))
     hashes = set(h.lower() for h in _HASH.findall(text))
     doms = {d.lower() for d in _FQDN.findall(text)
             if keys.classify_indicator(d) == "domain" and not _API_NAME.match(d) and not any(d.lower() in u.lower() for u in users)}
@@ -2642,6 +2655,9 @@ def _cloud_who(n, ev):
     m = _VM_COMMAND.search(what) if "/runcommand" in str(ev.get("intact.op") or "") else None
     if m and not n.get("host"):
         n["host"] = m.group(1)
+    # Defender's CloudAppEvents keeps what was done in ActionType, which no other table uses as its text.
+    if "ActivityObjects" in ev and not n.get("message"):
+        n["message"] = " ".join(dict.fromkeys(str(ev[k]) for k in ("ActionType", "ObjectName") if ev.get(k)))
 
 
 def sigma_pass(out, log=None, events=None) -> dict:
@@ -2672,7 +2688,7 @@ def sigma_pass(out, log=None, events=None) -> dict:
             log(f"Sigma: {i:,} of {len(out):,} row(s) checked", "info")
         try:
             ev = sigma_event(raw)
-            if ev.get("intact.cloud") in ("entra", "azure", "kubernetes"):
+            if ev.get("intact.cloud") in ("entra", "azure", "kubernetes", "m365"):
                 _cloud_who(r["n"], ev)
             elif ev.get("intact.saas"):
                 saas_audit.who(r["n"], ev)
@@ -2722,6 +2738,7 @@ def sigma_pass(out, log=None, events=None) -> dict:
 
 
 _ABOUT = ("host", "user", "src_ip", "dst_ip", "domain", "url")
+_MACHINES = 15                                             # named in the finding of one count
 
 
 def _count_row(h, ms) -> dict:
@@ -2733,6 +2750,12 @@ def _count_row(h, ms) -> dict:
     # the source spraying); a field that varies across members is the counted one.
     shared = {f: ms[0].get(f) for f in _ABOUT
               if ms[0].get(f) and all(m.get(f) == ms[0].get(f) for m in ms)}
+    # Azure writes who called on the start of an operation, not on its end: rows without an address say nothing
+    # against the one that the others name.
+    from_ = [m["src_ip"] for m in ms if m.get("src_ip")]
+    if from_ and 3 * len(from_) >= len(ms) and all(a == from_[0] for a in from_):
+        shared["src_ip"] = from_[0]
+    machines = list(dict.fromkeys(str(m["host"]) for m in ms if m.get("host")))
     span = c["timespan"]
     span_text = f"{span // 3600} h" if span % 3600 == 0 else f"{span // 60} min" if span % 60 == 0 else f"{span} s"
     what = f"{h['count']} different {c['field']}" if c["type"] == "value_count" else f"{h['count']} events"
@@ -2740,7 +2763,9 @@ def _count_row(h, ms) -> dict:
     summary = f"{what} within {span_text}" + (f" for {grp}" if grp else "")
     n = {"ts": iso(h["first"]), "severity": c["level"], "rule": c["title"],
          "detected_by": [f"sigma{'' if c['burst'] else ' (context)'}: {c['title']}"],
-         "message": summary, **({"mitre": c["mitre"]} if c["mitre"] else {}), **shared}
+         "message": summary + (f" | Machines: {', '.join(machines[:_MACHINES])}" + (" and more" if len(machines) > _MACHINES else "")
+                               if len(machines) > 1 else ""),
+         **({"mitre": c["mitre"]} if c["mitre"] else {}), **shared}
     if h["last"] > h["first"]:
         n["until"] = iso(h["last"])
     return {"n": n, "raw": {"correlation": c["id"], "summary": summary, "first": iso(h["first"]),

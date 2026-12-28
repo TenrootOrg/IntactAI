@@ -2015,3 +2015,29 @@ detection:
 falsepositives:
 - A tool for passwords that runs as the system on a domain controller
 level: medium
+---
+title: Administrators Added to the SID History of an Account
+id: dd7e9ec7-9383-5545-87a2-bba3e1522a61
+status: experimental
+description: 'The SID history of an account now names a group of administrators: the account has their rights and is in no such group.'
+references:
+- https://github.com/splunk/security_content/blob/develop/detections/endpoint/windows_ad_privileged_account_sid_history_addition.yml
+author: Splunk (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1134.005
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID:
+    - 4738
+    - 4765
+    - 4742
+    SidHistory|re: S-1-5-(?:32-544|21-[\d-]+-(?:500|512|516|518|519))(?!\d)
+  condition: selection
+falsepositives:
+- Accounts of administrators moved from another domain
+level: high

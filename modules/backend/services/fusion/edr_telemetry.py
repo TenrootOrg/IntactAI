@@ -79,8 +79,8 @@ def _named(name):
 
 
 def _pipe(p):
-    """\\Device\\NamedPipe\\x and \\\\.\\pipe\\x are \\x to Sysmon."""
-    return re.sub(r"^(?:\\Device\\NamedPipe|\\\\[^\\]+\\pipe)(?=\\)", "", str(p), flags=re.I) if p else p
+    """\\Device\\NamedPipe\\x, \\\\.\\pipe\\x and \\Device\\Mup\\server\\pipe\\x (of another computer) are \\x to Sysmon."""
+    return re.sub(r"^(?:\\Device\\NamedPipe|(?:\\|\\Device\\Mup)\\[^\\]+\\pipe)(?=\\)", "", str(p), flags=re.I) if p else p
 
 
 def _who(domain, name):
@@ -118,6 +118,20 @@ def _script(text):
     """A PowerShell script the product saw run (PowerShell's own log has it as event 4104)."""
     return _windows("Microsoft-Windows-PowerShell/Operational", "4104", "Microsoft-Windows-PowerShell",
                     ScriptBlockText=text) if text else None
+
+
+# Who asks the directory for its users and groups all day: Windows itself, its agents, the products of the company.
+# A script program does so only when somebody types it.
+_ASKS_DAILY = re.compile(r"(?i)^[a-z]:\\(?:windows|windowsazure|program files(?: \(x86\))?|programdata\\microsoft)\\"
+                         r"(?!.*\\(?:powershell|powershell_ise|pwsh|cmd|wscript|cscript|mshta|rundll32|regsvr32|python\w*)\.exe$)")
+
+
+def _directory(actor, asked, below):
+    """A question to the directory (the LDAP client's own log has it as event 30)."""
+    if not asked or _ASKS_DAILY.search(str(actor or "")):
+        return None
+    return _windows("Microsoft-Windows-LDAP-Client/Debug", "30", "Microsoft-Windows-LDAP-Client", SearchFilter=asked,
+                    DistinguishedName=below, Image=actor)
 
 
 def path_os(path) -> str:
@@ -185,9 +199,12 @@ def _join(folder, name):
 
 
 def _full(folder, name):
-    """A program's path: Defender's FolderPath has the file name in it, but not in every row."""
+    """A program's path: Defender's FolderPath has the file name in it, but not in every row. A last part such as
+    126.0.2592.87 is the folder of a version, no file with the ending "87"."""
     folder = str(folder or "")
-    return _join(folder, name) if not folder or "\\" in folder and "." not in folder.rsplit("\\", 1)[-1] else folder
+    last = folder.rsplit("\\", 1)[-1]
+    file = "." in last and (last.lower() == str(name or "").lower() or not re.search(r"\.[0-9]+$", last))
+    return _join(folder, name) if not folder or "\\" in folder and not file else folder
 
 
 def _defender(own):
@@ -210,9 +227,26 @@ def _defender(own):
                          MemberSid=own("AccountSid"), SubjectUserName=own("InitiatingProcessAccountName"))
     if act in ("PowerShellCommand", "ScriptContent"):
         return _script(_extra(own, "Command") or _extra(own, "ScriptContent"))
+    # What Defender for Identity saw on the domain controllers (IdentityDirectoryEvents). Domain controllers copy the
+    # directory among themselves all day, without an account name.
+    if act == "Directory Services replication" and own("AccountName"):
+        return _security("4662", SubjectUserName=own("AccountName"), AccessMask="0x100",
+                         Properties="Replicating Directory Changes All {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2}")
+    if act == "Service creation":
+        return _service(_extra(own, "ServiceName"), _extra(own, "ServiceCommand"))
+    if act == "SID-History changed":
+        return _security("4765", TargetUserName=_extra(own, "TARGET_OBJECT.USER"), SubjectUserName=own("AccountName"),
+                         SidHistory=_extra(own, "TO SID-History"))
+    if act == "User Account Created":
+        return _security("4720", TargetUserName=_extra(own, "TARGET_OBJECT.USER"), SubjectUserName=own("AccountName"))
+    if act == "Group Membership changed" and _extra(own, "TO.GROUP"):
+        return _security("4728", TargetUserName=_extra(own, "TO.GROUP"), MemberName=_extra(own, "TARGET_OBJECT.USER"),
+                         SubjectUserName=own("AccountName"))
     actor = _full(own("InitiatingProcessFolderPath"), own("InitiatingProcessFileName"))
     if not act or not actor:
         return None
+    if act == "LdapSearch":
+        return _directory(actor, _extra(own, "SearchFilter"), _extra(own, "DistinguishedName"))
     common = {"Image": actor, "User": _who(own("InitiatingProcessAccountDomain"), own("InitiatingProcessAccountName", "AccountName"))}
     if act == "ProcessCreated" and own("FolderPath"):
         image = _full(own("FolderPath"), own("FileName"))

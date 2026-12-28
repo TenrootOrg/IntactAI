@@ -202,6 +202,8 @@ class Columns(unittest.TestCase):
         texts = [str(v) for v in ODD] + [odd_text() for _ in range(6000)]
         texts += ["".join(RND.choice("ab1.-_@\\/ :F") for _ in range(RND.randint(3, 60))) for _ in range(6000)]
         texts += ["".join(RND.choice("aé٣.-_@\\/ 1") for _ in range(RND.randint(3, 60))) for _ in range(3000)]
+        path = ["C:", "\\", "\\", " ", " ", "Windows Defender", "User Data", "CORP", "ann", ".txt", "Hklm", "HKEY_A", "u0026", "(x86)", "/", "--ca ", "/config=", "\"", "'", ":", "é", "a" * 41, "b.hiv", "$"]
+        texts += ["".join(RND.choice(path) for _ in range(RND.randint(3, 12))) for _ in range(12000)]       # accounts beside paths
         for t, (shape, ind, ip, has) in zip(texts, rs._look(texts)):
             want = X._shape(t), list(X.indicators(t).values()), (X._IPV4.search(t) or [None])[0], bool(X._HASH.search(t))
             self.assertEqual((shape, ind, ip, has), want, repr(t))

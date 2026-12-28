@@ -495,6 +495,12 @@ pub fn cloud_who(n: &mut Row, ev: &Row) {
             n.set("host", vm.into());
         }
     }
+    // Defender's CloudAppEvents keeps what was done in ActionType, which no other table uses as its text.
+    if ev.has("ActivityObjects") && !n.get("message").is_some_and(Val::truthy) {
+        let (act, on) = (ev.text("ActionType"), ev.text("ObjectName"));
+        let said = if act.is_empty() || act == on { on } else if on.is_empty() { act } else { format!("{act} {on}") };
+        n.set("message", said.into());
+    }
 }
 
 /// `_aws_who`: an IAM user, the person of an SSO session, a role, or root

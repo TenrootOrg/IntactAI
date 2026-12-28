@@ -169,7 +169,9 @@ VALUES = [None, "", "-", 0, 1, 4688, 4104, "4663", 12, 13, 22, "4688.0", 1.0, Tr
           "/usr/bin/id", "/Users/a/b", "sudo: al : TTY=pts/0 ; PWD=/home/al ; USER=#-1 ; COMMAND=/bin/sh", "https://a.example/x?y=1", "a.example:80/x",
           "a..b/x", "a.example/", "10.0.0.1", "::1", "%ASA-4-106023: Deny", "audit(1.2:3): x", "CreateKey", "DeleteKey", "RegistryValueSet", "ProcessCreated",
           "FileRenamed", "FileDeleted", "ImageLoaded", "InboundConnectionAccepted", "ConnectionSuccess", "NamedPipeEvent", "DnsQueryResponse",
-          "OpenProcessApiCall", "LogonSuccess", "ProcessRollup2", "FileDeleteInfo", "AsepValueUpdate", "NetworkConnectIP4", "DnsRequest", "PeFileWritten",
+          "OpenProcessApiCall", "LdapSearch", "Directory Services replication", "Service creation", "SID-History changed", "User Account Created",
+          "Group Membership changed", '{"TARGET_OBJECT.USER": "ann", "TO.GROUP": "Domain Admins", "TO SID-History": "S-1-5-32-544", "SearchFilter": "(a=b)"}',
+          "\\Device\\Mup\\dc1\\PIPE\\samr", "\\\\dc1\\pipe\\x", "C:\\App\\126.0.2592.87", "C:\\App\\7.0", "C:\\App\\a.\u0661", "7.0", "LogonSuccess", "ProcessRollup2", "FileDeleteInfo", "AsepValueUpdate", "NetworkConnectIP4", "DnsRequest", "PeFileWritten",
           "endpoint.event.procstart", "endpoint.event.filemod", "endpoint.event.netconn", "endpoint.event.regmod", "ACTION_CREATE_KEY", "ACTION_FILE_DELETE",
           "Process Creation", "File Rename", "Registry Value Create", "IP Connect", "DNS Resolved", "Module Load", "Named Pipe Creation", "file", "registry",
           "process", "start", "library", "network", "rename", "deletion", "creation", "connection accepted", "\\REGISTRY\\MACHINE\\Software\\A",
@@ -292,7 +294,7 @@ class Sigma(unittest.TestCase):
             if set(raw) <= {"line", "text"} and "text" in raw and not n.get("detected_by"):
                 X._verdict(n, X.native_hits({"text": raw["text"]}, {}))
             ev = X.sigma_event(raw)
-            if ev.get("intact.cloud") in ("entra", "azure"):
+            if ev.get("intact.cloud") in ("entra", "azure", "m365"):
                 X._cloud_who(n, ev)
             ready.append({"n": n, "raw": ev})
         lines = []

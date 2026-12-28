@@ -103,12 +103,12 @@ fn named(ev: &Event, name: Option<&Val>) -> Option<Val> {
     Some(format!("{}{n}", if matches!(row_os(ev), None | Some("windows")) { '\\' } else { '/' }).into())
 }
 
-/// \Device\NamedPipe\x and \\.\pipe\x are \x to Sysmon.
+/// \Device\NamedPipe\x, \\.\pipe\x and \Device\Mup\server\pipe\x (of another computer) are \x to Sysmon.
 fn pipe(p: Option<&Val>) -> Option<Val> {
     let p = p.filter(|p| p.truthy())?;
     let t = p.to_text();
     let rest = after(&t, "\\Device\\NamedPipe").or_else(|| {
-        let r = t.strip_prefix("\\\\")?;
+        let r = after(&t, "\\Device\\Mup\\").or_else(|| t.strip_prefix("\\\\"))?;
         r.find('\\').filter(|at| *at > 0).and_then(|at| after(&r[at..], "\\pipe"))
     });
     Some(rest.filter(|r| r.starts_with('\\')).unwrap_or(&t).into())
@@ -284,8 +284,23 @@ fn join(folder: &str, name: &str) -> String {
 /// A program's path: Defender's FolderPath has the file name in it, but not in every row.
 fn full(folder: Option<&Val>, name: Option<&Val>) -> Option<Val> {
     let f = text(folder);
-    let bare = f.rsplit_once('\\').is_some_and(|(_, last)| !last.contains('.'));
+    // "126.0.2592.87" is the folder of a version, no file with the ending "87".
+    let bare = f.rsplit_once('\\').is_some_and(|(_, last)| {
+        let end = last.rsplit_once('.').map(|(_, e)| e.strip_suffix('\n').unwrap_or(e));
+        end.is_none_or(|e| !e.is_empty() && e.bytes().all(|c| c.is_ascii_digit()) && lower(last) != lower(&text(name)))
+    });
     Some(if f.is_empty() || bare { join(&f, &text(name)) } else { f.into_owned() }.into())
+}
+
+/// Who asks the directory for its users and groups all day: `_ASKS_DAILY`
+fn asks_daily(actor: &str) -> bool {
+    let a = lower(actor);
+    let root = a.as_bytes().first().is_some_and(u8::is_ascii_lowercase) && a.get(1..3) == Some(":\\")
+        && starts(&a[3..], &["windows\\", "windowsazure\\", "program files\\", "program files (x86)\\", "programdata\\microsoft\\"]);
+    let name = a.rsplit('\\').next().and_then(|n| n.strip_suffix(".exe")).unwrap_or("");
+    let script = matches!(name, "powershell" | "powershell_ise" | "pwsh" | "cmd" | "wscript" | "cscript" | "mshta" | "rundll32" | "regsvr32")
+        || name.strip_prefix("python").is_some_and(|r| r.chars().all(|c| c.is_alphanumeric() || c == '_'));
+    root && !script
 }
 
 fn truthy(v: Option<&Val>) -> bool {
@@ -336,11 +351,36 @@ fn defender(ev: &Event) -> Option<View> {
                 MemberSid: own!(ev, "AccountSid"), SubjectUserName: own!(ev, "InitiatingProcessAccountName"));
         }
         "PowerShellCommand" | "ScriptContent" => return script(first(extra(ev, "Command"), || extra(ev, "ScriptContent"))),
+        // What Defender for Identity saw on the domain controllers (IdentityDirectoryEvents).
+        "Directory Services replication" if truthy(own!(ev, "AccountName")) => {
+            return security!("4662", SubjectUserName: own!(ev, "AccountName"), AccessMask: Some(Val::from("0x100")),
+                Properties: Some(Val::from("Replicating Directory Changes All {1131f6ad-9c07-11d1-f79f-00c04fc2dcd2}")));
+        }
+        "Service creation" => return service(extra(ev, "ServiceName"), extra(ev, "ServiceCommand")),
+        "SID-History changed" => {
+            return security!("4765", TargetUserName: extra(ev, "TARGET_OBJECT.USER"), SubjectUserName: own!(ev, "AccountName"),
+                SidHistory: extra(ev, "TO SID-History"));
+        }
+        "User Account Created" => {
+            return security!("4720", TargetUserName: extra(ev, "TARGET_OBJECT.USER"), SubjectUserName: own!(ev, "AccountName"));
+        }
+        "Group Membership changed" if truthy(extra(ev, "TO.GROUP").as_ref()) => {
+            return security!("4728", TargetUserName: extra(ev, "TO.GROUP"), MemberName: extra(ev, "TARGET_OBJECT.USER"),
+                SubjectUserName: own!(ev, "AccountName"));
+        }
         _ => {}
     }
     let actor = full(own!(ev, "InitiatingProcessFolderPath"), own!(ev, "InitiatingProcessFileName"));
     if act.is_empty() || !truthy(actor.as_ref()) {
         return None;
+    }
+    if act == "LdapSearch" {
+        let asked = extra(ev, "SearchFilter");
+        if !truthy(asked.as_ref()) || asks_daily(&os_text(&actor)) {
+            return None;
+        }
+        return windows!("Microsoft-Windows-LDAP-Client/Debug", "30", "Microsoft-Windows-LDAP-Client", SearchFilter: asked,
+            DistinguishedName: extra(ev, "DistinguishedName"), Image: actor);
     }
     let folder = own!(ev, "FolderPath");
     let is_path = truthy(folder);

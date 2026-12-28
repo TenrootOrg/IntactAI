@@ -1,5 +1,6 @@
 //! Free text: the addresses, accounts, hashes and names in a line, without a model; and THOR's own log.
 use super::table::is_domain;
+use crate::columns::text::no_account;
 use super::{blank, chunk, concat, MAX_ROWS};
 use crate::json::{dumps, loads, Names};
 use crate::lazy_re;
@@ -14,7 +15,7 @@ use std::sync::LazyLock;
 lazy_re!(IPV4, r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])");
 lazy_re!(HASH, r"\b(?:[a-fA-F0-9]{64}|[a-fA-F0-9]{40}|[a-fA-F0-9]{32})\b");
 lazy_re!(UPN, r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b");
-lazy_re!(FILE_NAME, r"\.(exe|dll|ps1|bat|cmd|vbs|js|lnk|txt|log|sys|tmp|zip|msi|dat|ini|xml|json|docx?|xlsx?|pdf)$", I);
+lazy_re!(FILE_NAME, r"\.(exe|dll|ps1|bat|cmd|vbs|js|lnk|txt|log|sys|tmp|zip|msi|dat|ini|xml|json|docx?|xlsx?|pdf|hiv|dit|jfm|pma)$", I);
 lazy_re!(DOMUSER, r"(?<![\\/\w:.%$}-])([A-Za-z][A-Za-z0-9_.-]{0,40})\\([A-Za-z0-9_.$-]{1,64})(?![\w\\])");
 lazy_re!(FQDN, r"(?<![^/]/)(?<![\w-]\.)\b(?:[A-Za-z0-9-]{1,63}\.)+[A-Za-z]{2,24}\b");
 
@@ -42,7 +43,8 @@ pub fn indicators(text: &str) -> Found {
     let b = text.as_bytes();
     let mut users: BTreeSet<String> = BTreeSet::new();
     if b.contains(&b'\\') {
-        let found = if text.is_ascii() { domain_users(text) } else { DOMUSER.all(text).iter().map(|c| (c.get(0).unwrap(), c.get(2).unwrap())).collect() };
+        let found = if text.is_ascii() { domain_users(text) } else { DOMUSER.all(text).iter().filter(|c| !no_account(b, c.spans[1].unwrap().0, c.get(1).unwrap().as_bytes(), c.get(2).unwrap().as_bytes()))
+            .map(|c| (c.get(0).unwrap(), c.get(2).unwrap())).collect() };
         users.extend(found.into_iter().filter(|(_, u)| !(u.contains('.') && FILE_NAME.is_match(u))).map(|(a, _)| a.to_string()));
     }
     let dots = b.contains(&b'.');
@@ -97,7 +99,9 @@ fn domain_users(text: &str) -> Vec<(&str, &str)> {
             t -= 1;
         }
         if t > at {
-            out.push((&text[s..t], &text[at..t]));
+            if !no_account(b, s, &b[s..e], &b[at..t]) {
+                out.push((&text[s..t], &text[at..t]));
+            }
             from = t;
             at = t;
         }

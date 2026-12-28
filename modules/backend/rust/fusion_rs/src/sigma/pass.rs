@@ -118,7 +118,7 @@ pub fn sigma_pass(items: &mut [Item], rules: &Rules, rows: &dyn Rows, log: Log, 
                 Ok(r) => r,
                 Err(e) => return (Vec::new(), Err(e)),
             };
-            if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure" | "kubernetes")) || row.get("intact.saas").is_some_and(Val::truthy) {
+            if matches!(row.get("intact.cloud").and_then(Val::as_str), Some("entra" | "azure" | "kubernetes" | "m365")) || row.get("intact.saas").is_some_and(Val::truthy) {
                 rows.cloud_who(n, &row);
             } else if row.has("intact.line") || row.has("intact.web") {
                 rows.line_joins(n, &row);
@@ -168,6 +168,8 @@ fn iso(t: f64) -> String {
 /// the groups that have one ([rule, None, group, None, []]). `_Counts` in external_logs.py joins them.
 const MOST: usize = 20_000;
 const ABOUT: [&str; 6] = ["host", "user", "src_ip", "dst_ip", "domain", "url"];
+/// named in the finding of one count: `_MACHINES`
+const MACHINES: usize = 15;
 fn left(items: &[Item], rules: &Rules, rows: &[(Option<f64>, &[Seen])], done: Vec<(u32, Vec<Box<str>>)>) -> Val {
     let texts = |l: &[Box<str>]| Val::List(l.iter().map(|x| (&**x).into()).collect());
     let mut of: Vec<(Vec<Val>, Vec<Val>)> = rules.correlations.iter().map(|_| Default::default()).collect();
@@ -219,7 +221,17 @@ pub fn correlation_pass(items: &[Item], rules: &Rules, counted: &[Counted], log:
         n.set("severity", c.level.as_str().into());
         n.set("rule", c.title.as_str().into());
         n.set("detected_by", Val::List(vec![format!("sigma{}: {}", if c.burst { "" } else { " (context)" }, c.title).into()]));
-        n.set("message", summary.as_str().into());
+        let mut machines: Vec<String> = Vec::new();
+        for h in ms.iter().filter_map(|m| m.get("host")).filter(|v| v.truthy()).map(|v| v.to_text()) {
+            if !machines.iter().any(|m| **m == *h) {
+                machines.push(h.into_owned());
+            }
+        }
+        n.set("message", if machines.len() > 1 {
+            let more = if machines.len() > MACHINES { " and more" } else { "" };
+            machines.truncate(MACHINES);
+            format!("{summary} | Machines: {}{more}", machines.join(", "))
+        } else { summary.clone() }.into());
         if !c.mitre.is_empty() {
             n.set("mitre", Val::List(c.mitre.iter().map(|m| m.as_str().into()).collect()));
         }
@@ -230,6 +242,11 @@ pub fn correlation_pass(items: &[Item], rules: &Rules, counted: &[Counted], log:
                     n.set(f, v.clone());
                 }
             }
+        }
+        // Azure writes who called on the start of an operation, not on its end: a row without an address says nothing.
+        let from: Vec<&Val> = ms.iter().filter_map(|m| m.get("src_ip")).filter(|v| v.truthy()).collect();
+        if !from.is_empty() && 3 * from.len() >= ms.len() && from.iter().all(|a| a.equals(from[0])) {
+            n.set("src_ip", from[0].clone());
         }
         if h.last > h.first {
             n.set("until", iso(h.last).into());

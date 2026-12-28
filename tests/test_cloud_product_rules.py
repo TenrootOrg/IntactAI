@@ -452,10 +452,17 @@ class Sessions(Rules):
         self.assertEqual([x[1] for x in self.findings(rows)], [5])
 
     def test_a_new_person_is_not_lost_in_a_count(self):
-        rows = [G.gke("create", f"core/v1/namespaces/shop/pods/p{i}", G.pod(G.PRIV), at=i, who="eve@example.org" if i == 9 else "bob@example.org") for i in range(10)]
-        got = [m for t, _, _, m in self.findings(rows) if t == "Kubernetes Privileged Pod Deployed"]
-        self.assertEqual(len(got), 1)
-        self.assertTrue(got[0].endswith("Accounts: bob@example.org x9, eve@example.org x1"), got)
+        """Up to three people: a finding each. More: one finding that names them."""
+        for others, want in (([], 2), (["ann", "carl"], 1)):
+            who = lambda i: ("eve" if i == 9 else others[i] if i < len(others) else "bob") + "@example.org"      # noqa: E731, B023
+            rows = [G.gke("create", f"core/v1/namespaces/shop/pods/p{i}", G.pod(G.PRIV), at=i, who=who(i)) for i in range(10)]
+            got = [(n, m) for t, n, _, m in self.findings(rows) if t == "Kubernetes Privileged Pod Deployed"]
+            self.assertEqual(len(got), want, got)
+            if want == 1:
+                self.assertIn("Accounts: bob@example.org x7", got[0][1])
+                self.assertIn("eve@example.org x1", got[0][1])
+            else:
+                self.assertEqual(sorted(n for n, _ in got), [1, 9])
 
     def test_the_platforms_and_the_internets_noise_is_context(self):
         kube = "system:serviceaccount:kube-system:cronjob-controller"

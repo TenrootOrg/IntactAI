@@ -26,7 +26,8 @@ MODULE = "external"
 ALERT_LEVELS = ("medium", "high", "critical")
 _RW = {"critical": 100, "high": 40, "medium": 10}
 _TOLD = 6                      # addresses whose deeds a finding tells
-_COUNTED = re.compile(r"\d+ (?:events|different .+?) within \d+ (?:h|min|s) for (.+)")   # external_logs._count_row
+_COUNTED = re.compile(r"\d+ (?:events|different .+?) within \d+ (?:h|min|s) for (.+?)(?: \| |$)")   # external_logs._count_row
+ACTORS_MAX = 3
 _LOCS = 6                      # evidence rows kept per entity (the drill-down shows them)
 
 
@@ -73,17 +74,40 @@ def _counts(l, top) -> str:
     return ", ".join(f"{v} x{n:,}" for v, n in c[:top]) + (f" and {len(c) - top:,} more" if len(c) > top else "")
 
 
-def _findings(hits) -> list:
-    """[(hits, what tells it apart)]: one for each episode of a rule. The sessions of one person in one workload
-    (gcp_audit.session) are one finding however long it goes on; from a new address they are another one."""
+# "Phish", "atRisk", "High": the product's own word names the row, and as the name of a finding it says nothing.
+# In "named" only, what a screen shows: the title is part of the finding's id, and an analyst's verdict hangs on that.
+_SAID = (("identity-risk-event", "Sign-in that the identity provider calls risky"), ("identity-risk-state", "Account that the identity provider calls at risk"),
+         ("malicious-verdict", "Called malicious by the product"), ("nested-severity", "Rated dangerous inside the event"))
+
+
+def _shown_rule(rule, by) -> str:
+    said = next((w for k, w in _SAID if k in by), "") if re.fullmatch(r"\w+", rule) else ""
+    return f"{said}: {rule}" if said else rule
+
+
+def _by_actor(ep) -> list:
+    """[(hits, who)]: the commands that the owner and an intruder each ran on one machine through the cloud were one
+    finding, with the owner's name and start (2026-12-28). More people than ACTORS_MAX: one finding, as before."""
+    who = [str(h[2].get("user") or "").lower() for h in ep]
+    names = list(dict.fromkeys(w for w in who if w))
+    if not 2 <= len(names) <= ACTORS_MAX:
+        return [(ep, "")]
+    return [([h for h, w in zip(ep, who) if (w or names[0]) == name], name) for name in names]
+
+
+def _findings(hits, cloud=False) -> list:
+    """[(hits, what tells it apart, who)]: one for each episode of a rule, and of a cloud log for each of a few people. The
+    sessions of one person in one workload (gcp_audit.session) are one finding however long it goes on; from a new address
+    they are another one."""
     mine = [h for h in hits if h[2].get("opened")]
-    out = [(ep, "") for ep in keys.split_episodes([h for h in hits if not h[2].get("opened")], lambda h: h[0])]
+    out = [(part, "", who) for ep in keys.split_episodes([h for h in hits if not h[2].get("opened")], lambda h: h[0])
+           for part, who in (_by_actor(ep) if cloud else [(ep, "")])]
     mine = [h for ep in keys.split_episodes(mine, lambda h: h[0]) for h in ep]             # by time
     new, groups = _new_addresses(mine), {}
     for h in mine:
         n = h[2]
         groups.setdefault(str(n["opened"]) + (f", new address {n['src_ip']}" if (n.get("user"), n.get("src_ip")) in new else ""), []).append(h)
-    return out + [(ep, apart) for apart, ep in groups.items()]
+    return out + [(ep, apart, "") for apart, ep in groups.items()]
 
 
 def map_external(collected: dict, *, run_id: str, data_type: str, label: str) -> tuple[list, list]:
@@ -176,16 +200,19 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
                            first_seen=first, last_seen=last, flags=["detection"] if eid in named else []))
 
     for (asset, rule, sev), hits in alerts.items():
-        for ep, apart in _findings(hits):
+        for ep, apart, who in _findings(hits, data_type == "cloud"):
             tss = sorted(h[0] for h in ep if h[0])
             ends = [h[2].get("until") or h[0] for h in ep if h[0]]
             n0 = ep[0][2]
-            eid = keys.event_key(asset, MODULE, data_type, rule, sev, tss[0] if tss else "", *([apart] if apart else []))
+            eid = keys.event_key(asset, MODULE, data_type, rule, sev, tss[0] if tss else "", *([apart or who] if apart or who else []))
             title = f"{dt}: {rule}" + (f" ({apart})" if apart else "")
+            named = f"{dt}: {_shown_rule(rule, n0.get('detected_by') or [])}" + (f" ({apart})" if apart else f" by {who}" if who else "")
             # A session is logged at its start and at its end.
             once = {h[2].get("session") or h[1]: h[2] for h in reversed(ep)} if apart else {}
             attrs = {"_assets": [asset], "title": title, "detection": rule, "occurrences": len(once) or len(ep),
                      "data_type": data_type}
+            if named != title:
+                attrs["named"] = named
             for k, f in (("ev_user", "user"), ("ev_tgtip", "dst_ip"), ("ev_proc", "process"),
                          ("ev_cmdline", "cmdline"), ("ev_sha256", "hash")):
                 v = next((h[2].get(f) for h in ep if h[2].get(f)), None)
@@ -216,6 +243,10 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
                 for what, l, many in (("Addresses", from_, not told), ("Accounts", people, True)):
                     if many and len(set(l)) > 1:
                         attrs["message"] = (attrs.get("message", "") + f" | {what}: " + _counts(l, 5)).lstrip(" |")
+                # 104 calls of a web shell, and the finding did not say of which page (2026-12-28). Without the query: it can hold a password.
+                pages = [re.split(r"[?#]", str(h[2]["url"]), maxsplit=1)[0][:150] for h in ep if h[2].get("url")]
+                if pages and not told and pages[0] not in attrs.get("message", ""):
+                    attrs["message"] = (attrs.get("message", "") + " | Pages: " + _counts(pages, 5)).lstrip(" |")
             mitre = list(dict.fromkeys(t for h in ep for t in (h[2].get("mitre") or [])))
             if mitre:                          # a THOR log names its ATT&CK ids
                 attrs["mitre"] = mitre
@@ -225,13 +256,18 @@ def map_external(collected: dict, *, run_id: str, data_type: str, label: str) ->
             also = _counts([str(x)[7:] for h in ep for x in (h[2].get("detected_by") or []) if str(x).startswith("sigma: ") and str(x)[7:] != rule], 5)
             if also:
                 attrs["also_matched"] = also
-            ents.append(Entity(id=eid, type="event", label=title, attrs=attrs, sources=[MODULE],
+            ents.append(Entity(id=eid, type="event", label=named, attrs=attrs, sources=[MODULE],
                                evidence=[EvidenceRef(MODULE, run_id, h[1]) for h in ep[:_LOCS]],
                                severity=sev, anomaly=_RW[sev], flags=["detection"],
                                first_seen=tss[0] if tss else None, last_seen=max(ends) if ends else None))
-            for j in {x for h in ep for x in h[3]}:
+            # Each address and person with the time of its own first row: an intruder came six hours into a finding (2026-12-28).
+            when: dict = {}
+            for h in ep:
+                for j in h[3]:
+                    when[j] = min(filter(None, (when.get(j), h[0])), default=None)
+            for j, t in when.items():
                 kind = "executed" if j.startswith("account:") else "event_about"
                 src, dst = (j, eid) if kind == "executed" else (eid, j)
                 rels[(src, dst, kind)] = Relationship(src, dst, kind, sources=[MODULE],
-                                                      ts=tss[0] if tss else None)
+                                                      ts=t or (tss[0] if tss else None))
     return ents, list(rels.values())

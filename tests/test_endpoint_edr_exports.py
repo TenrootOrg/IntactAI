@@ -106,6 +106,48 @@ class EveryEdr(unittest.TestCase):
             self.assertEqual(("2026-05-02T02:55:56", "ws01"), (n.get("ts"), n.get("host")))
 
 
+I = {"Timestamp": D["Timestamp"], "Application": "Active Directory", "AccountName": "bob", "DestinationDeviceName": "dc1"}
+
+
+class WhatTheDirectorySaw(unittest.TestCase):
+    """Defender for Identity (IdentityDirectoryEvents) and the LDAP questions of a program: Windows has an event for
+    each, so its rules read them."""
+
+    def ids(self, act, more, **k):
+        e = S.Event(X.sigma_event({**I, "ActionType": act, "AdditionalFields": json.dumps(more), **k}))
+        return e, str(e.get("EventID") or "")
+
+    def test_each_act_is_windows_own_event(self):
+        for act, more, eid, field, value in (
+                ("Directory Services replication", {}, "4662", "SubjectUserName", "bob"),
+                ("Service creation", {"ServiceName": "upd", "ServiceCommand": SVC}, "7045", "ImagePath", SVC),
+                ("SID-History changed", {"TARGET_OBJECT.USER": "ann", "TO SID-History": "S-1-5-32-544"}, "4765", "SidHistory", "S-1-5-32-544"),
+                ("User Account Created", {"TARGET_OBJECT.USER": "ann"}, "4720", "TargetUserName", "ann"),
+                ("Group Membership changed", {"TARGET_OBJECT.USER": "ann", "TO.GROUP": "Domain Admins"}, "4728", "TargetUserName", "Domain Admins")):
+            e, got = self.ids(act, more)
+            self.assertEqual((got, e.get(field)), (eid, value), act)
+
+    def test_domain_controllers_copy_the_directory_all_day(self):
+        self.assertEqual(self.ids("Directory Services replication", {}, AccountName="")[1], "")
+        self.assertEqual(self.ids("Group Membership changed", {"TARGET_OBJECT.DEVICE": "ws01"})[1], "")
+
+    def test_a_script_that_asks_the_directory_counts_and_an_agent_does_not(self):
+        q = {"SearchFilter": "(objectCategory=computer)", "DistinguishedName": "DC=corp"}
+        for program, eid in ((PS, "30"), ("C:\\Users\\bob\\a.exe", "30"), ("C:\\Program Files\\Agent\\agent.exe", ""),
+                             ("C:\\Windows\\System32\\svchost.exe", "")):
+            self.assertEqual(self.ids("LdapSearch", q, InitiatingProcessFolderPath=program, DeviceName="ws01")[1], eid, program)
+
+    def test_a_version_folder_is_no_file(self):
+        for folder, whole in (("C:\\App\\126.0.2592.87", "C:\\App\\126.0.2592.87\\a.exe"), ("C:\\App\\a.exe", "C:\\App\\a.exe"), ("C:\\App", "C:\\App\\a.exe")):
+            e = S.Event(X.sigma_event({**D, "ActionType": "ProcessCreated", "FolderPath": folder, "FileName": "a.exe", "ProcessCommandLine": "a.exe"}))
+            self.assertEqual(e.get("Image"), whole)
+
+    def test_a_pipe_of_another_computer_has_its_short_name(self):
+        for pipe in ("\\Device\\Mup\\dc1.corp.example\\PIPE\\samr", "\\Device\\NamedPipe\\samr"):
+            e, _ = self.ids("NamedPipeEvent", {"PipeName": pipe}, InitiatingProcessFolderPath=PS, DeviceName="ws01")
+            self.assertEqual(e.get("PipeName"), "\\samr")
+
+
 class NotAnEdr(unittest.TestCase):
     def test_rows_that_name_no_process(self):
         for row in ({"path": "/index.html", "name": "x", "method": "GET", "status": "200"}, {"filename": "a.pdf", "filepath": "C:\\a.pdf", "action": "blocked"},

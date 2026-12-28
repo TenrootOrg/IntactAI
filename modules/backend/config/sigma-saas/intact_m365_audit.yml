@@ -1280,3 +1280,141 @@ detection:
 falsepositives:
 - None known
 level: medium
+---
+title: Microsoft Cloud Used Through the Tor Network
+id: 63dd7895-1e68-5622-816b-5dd06b4069f9
+status: experimental
+description: A mailbox was read, mail was sent, a setting was changed or a command was run on a machine from an address of the Tor network, which hides who is behind it.
+references:
+- https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-cloudappevents-table
+- https://github.com/Azure/Azure-Sentinel/tree/master/Hunting%20Queries/Microsoft%20365%20Defender
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1078.004
+- attack.command-and-control
+- attack.t1090.003
+logsource:
+  product: m365
+  service: cloud_app
+detection:
+  tor:
+    IPTags|contains: Tor"
+  act:
+    ActionType:
+    - New-InboxRule
+    - Set-InboxRule
+    - UpdateInboxRules
+    - Set-Mailbox
+    - Add-MailboxPermission
+    - Add-RecipientPermission
+    - Consent to application.
+    - RunCommand VirtualMachines
+    - Send
+    - SendAs
+    - SendOnBehalf
+    - MailItemsAccessed
+    - HardDelete
+    - MoveToDeletedItems
+    - FileDownloaded
+  condition: tor and act
+falsepositives:
+- A person who uses Tor for private reasons with the account of the company
+level: high
+---
+title: M365 Rule, Permission or Command Set Through an Anonymous Proxy
+id: 65f0fc67-def2-53aa-9de3-a4688866b5a7
+status: experimental
+description: An inbox rule, a mailbox permission, a consent or a command on a virtual machine came from an address that hides who is behind it.
+references:
+- https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-cloudappevents-table
+- https://github.com/Azure/Azure-Sentinel/tree/master/Hunting%20Queries/Microsoft%20365%20Defender
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.t1564.008
+- attack.command-and-control
+- attack.t1090
+logsource:
+  product: m365
+  service: cloud_app
+detection:
+  proxy:
+    IsAnonymousProxy: 'True'
+  act:
+    ActionType:
+    - New-InboxRule
+    - Set-InboxRule
+    - UpdateInboxRules
+    - Set-Mailbox
+    - Add-MailboxPermission
+    - Add-RecipientPermission
+    - Consent to application.
+    - RunCommand VirtualMachines
+  tor:
+    IPTags|contains: Tor"
+  condition: proxy and act and not tor
+falsepositives:
+- An employee with a private VPN
+level: medium
+---
+title: M365 Malicious Mail Sent From a Mailbox of the Company
+id: 7eca1434-1b6b-5dcd-b973-9aa27814ef44
+status: experimental
+description: 'Defender judged a mail to be phishing or malware, and an own mailbox sent it: the mailbox can be taken over.'
+references:
+- https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-emailevents-table
+- https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-urlclickevents-table
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.t1534
+logsource:
+  product: m365
+  service: defender_mail
+detection:
+  own:
+    EmailDirection:
+    - Intra-org
+    - Outbound
+  bad:
+    ThreatTypes|contains:
+    - Phish
+    - Malware
+  condition: own and bad
+falsepositives:
+- A test of the mail filter, or a user who forwards a bad mail to the help desk
+level: medium
+---
+title: M365 Link Known as Malicious Opened From a Mail
+id: b6537b29-fe7b-5c73-b64b-7f24335030bf
+status: experimental
+description: A user opened a link that Defender knows as malicious, or clicked through the warning page.
+references:
+- https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-emailevents-table
+- https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-urlclickevents-table
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566.002
+logsource:
+  product: m365
+  service: defender_mail
+detection:
+  bad:
+    ActionType: ClickAllowed
+    ThreatTypes|contains:
+    - Phish
+    - Malware
+  through:
+    IsClickedThrough:
+    - 'True'
+    - '1'
+  condition: bad or through
+falsepositives:
+- A user who opens a blocked page of a known partner
+level: medium

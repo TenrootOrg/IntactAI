@@ -1131,7 +1131,11 @@ def profiles(row) -> set:
     eid = ev.get("EventID") or ev.get("EventCode") or (ev.get("Id") if _has(ev, "LogName", "ProviderName") else None)
     # Google Cloud Logging has a logName (projects/x/logs/y) and an operation.id or an eventId too: read as a
     # Windows event, not one Google or Kubernetes rule ran on such a row (2026-12-27).
-    if "/logs/" in chan:
+    # So does Defender's CloudAppEvents, whose raw event of Azure has an EventId and a ProviderName (2026-12-28).
+    cloud_app = _has(ev, "IsAnonymousProxy") and _has(ev, "ActivityObjects")
+    if cloud_app:
+        out.add(("m365", None, "cloud_app"))
+    if "/logs/" in chan or cloud_app:
         eid = None
     prov = str(ev.get("Provider") or ev.get("Provider.#attributes.Name") or ev.get("Provider_Name")
                or ev.get("SourceName") or ev.get("ProviderName") or ev.get("provider_name")
@@ -1241,6 +1245,8 @@ def profiles(row) -> set:
         out.add(("m365", None, "audit"))
         out.add(("m365", None, "exchange"))              # Add-FederatedDomain and the like
         out.add(("m365", None, "threat_detection"))      # S&C "Activity from suspicious IP addresses"
+    if _has(ev, "NetworkMessageId") and _has(ev, "EmailDirection", "IsClickedThrough"):
+        out.add(("m365", None, "defender_mail"))         # Defender XDR EmailEvents and UrlClickEvents
     if _has(ev, "protoPayload.methodName", "protoPayload.serviceName"):
         out.add(("gcp", None, "gcp.audit"))
         out.add(("gcp", None, "google_workspace.login"))   # Workspace logs exported to Cloud Logging

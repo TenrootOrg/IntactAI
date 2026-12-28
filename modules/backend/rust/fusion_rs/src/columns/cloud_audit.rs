@@ -474,10 +474,17 @@ fn app_sign_in(r: &Fields) -> Row {
 
 fn azure<'a>(r: &Fields, op: &str, cells: impl Iterator<Item = (&'a Str, &'a Val)>) -> Row {
     let low = lower(op);
+    // A token names the person under a whole address: "http://schemas.xmlsoap.org/.../claims/upn".
+    let mut who = r.text(&["caller", "initiatedby.user.name", "identity.claims.upn", "claims.upn"]);
+    if who.is_empty() {
+        who = r.keys.iter().find(|(k, v)| k.ends_with("claimsupn") && v.truthy()).map_or_else(String::new, |(_, v)| v.to_text().into_owned());
+    }
+    if who.is_empty() {
+        who = r.text(&["claimsinitiatedbyuser.fullname", "identity.claims.appid", "claims.appid", "identity"]);
+    }
     let mut out = row(vec![("intact.cloud", "azure".into()), ("intact.op", low.as_str().into()),
         ("intact.object", lower(&r.text(&["resourceid", "resource.id", "authorization.scope", "properties.entity"])).into()),
-        ("intact.actor", r.text(&["caller", "initiatedby.user.name", "identity.claims.upn", "claims.upn", "claimsinitiatedbyuser.fullname",
-                                  "identity.claims.appid", "claims.appid", "identity"]).into()),
+        ("intact.actor", who.into()),
         ("intact.ok", outcome(r, &["activitystatusvalue", "status", "properties.statuscode", "resulttype", "event.outcome"]).into()),
         // The rules written for the portal's own name read operationName; Sentinel keeps it beside a localized one.
         ("operationName", op.into())]);
