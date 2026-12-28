@@ -897,9 +897,94 @@ fn flow(ev: &Event) -> Option<View> {
         DestinationIp: own!(ev, "da"), DestinationPort: own!(ev, "dp"), DestinationHostname: own!(ev, "dh"), SourceIp: own!(ev, "sa"), Initiated: "true")
 }
 
+/// A path of WithSecure (F-Secure) Elements EDR: Windows' folders by a name in lower case
+fn rdr_path(p: Option<&Val>) -> Option<Val> {
+    const FOLDERS: [(&str, &str); 7] = [("%systemroot%", "C:\\Windows"), ("%program files%", "C:\\Program Files"), ("%program files (x86)%", "C:\\Program Files (x86)"),
+        ("%container volume%", "C:"), ("%systemdrive%", "C:"), ("%programdata%", "C:\\ProgramData"), ("%temp%", "C:\\Users\\user\\AppData\\Local\\Temp")];
+    let t = p?.to_text();
+    Some(match FOLDERS.iter().find_map(|(n, d)| after(&t, n).map(|rest| format!("{d}{rest}"))) {
+        Some(t) => t.into(),
+        None => path(p)?,
+    })
+}
+
+/// WithSecure (F-Secure) Elements EDR, Rapid Detection & Response: `event_type` and one object for each program in the event
+fn rdr(ev: &Event) -> Option<View> {
+    let kind = text(own!(ev, "event_type"));
+    let proc = rdr_path(own!(ev, "event.process_details.fnam"));
+    let user = own!(ev, "event.process_details.user");
+    if &*kind == "new_process" {
+        let image = rdr_path(own!(ev, "event.new_process_details.fnam"))?;
+        return view!(ev, "process_creation", image.to_text(), Image: Some(image.clone()), CommandLine: own!(ev, "event.new_process_details.cmdl"),
+            OriginalFileName: own!(ev, "event.new_process_details.onam"), User: own!(ev, "event.new_process_details.user"),
+            ParentImage: rdr_path(own!(ev, "event.parent_process_details.fnam")), ParentCommandLine: own!(ev, "event.parent_process_details.cmdl"));
+    }
+    let proc = proc?;
+    let of = proc.to_text();
+    let target = || rdr_path(own!(ev, "event.target_process_details.fnam"));
+    match &*kind {
+        "file_access" => {
+            let file = rdr_path(own!(ev, "event.file_full_path"))?;
+            let mode = text(own!(ev, "event.access_mode")).to_uppercase();
+            let what = if mode.contains("DELETE") { "file_delete" } else if mode.contains("WRITE") || mode.contains("CREATE") { "file_event" } else { "file_access" };
+            view!(ev, what, of, TargetFilename: Some(file.clone()), FileName: Some(file), Image: Some(proc.clone()), User: user)
+        }
+        "registry_write" => view!(ev, "registry_set", WIN, TargetObject: reg_key(&text(own!(ev, "event.registry_key")), own!(ev, "event.value_name")),
+            Details: reg_data(own!(ev, "event.value_value.valv"), own!(ev, "event.value_value.valt")), Image: Some(proc.clone()), User: user),
+        "network_connection" => {
+            let inward = &*text(own!(ev, "event.direction")) == "in";
+            let (there, here) = ((own!(ev, "event.remote_ip"), own!(ev, "event.remote_port")), (own!(ev, "event.local_ip"), own!(ev, "event.local_port")));
+            let (from, to) = if inward { (there, here) } else { (here, there) };
+            view!(ev, "network_connection", of, DestinationIp: to.0, DestinationPort: to.1, SourceIp: from.0, SourcePort: from.1, User: user,
+                DestinationHostname: own!(ev, "event.destination_host.domain_name").filter(|_| !inward), Image: Some(proc.clone()), Initiated: is(!inward))
+        }
+        "open_process" => view!(ev, "process_access", WIN, SourceImage: Some(proc.clone()), TargetImage: target(),
+            GrantedAccess: own!(ev, "event.desired_access").and_then(|v| v.to_text().parse::<u32>().ok()).map(|n| Val::from(format!("0x{n:x}")))),
+        "create_thread" if &*lower(&text(own!(ev, "event.remote"))) == "true" =>
+            view!(ev, "create_remote_thread", WIN, SourceImage: Some(proc.clone()), TargetImage: target()),
+        "module_load" => view!(ev, "image_load", WIN, ImageLoaded: rdr_path(own!(ev, "event.loaded_module_name", "event.loaded_module_path")), Image: Some(proc.clone())),
+        "powershell" => view!(ev, "ps_script", WIN, ScriptBlockText: own!(ev, "event.scrbl"), Path: rdr_path(own!(ev, "event.script_path"))),
+        _ => None,
+    }
+}
+
+// The names of a Windows event's values, which this product writes in lower case after "ed_"
+const EVENT_DATA: &str = "SubjectUserSid SubjectUserName SubjectDomainName SubjectLogonId TargetUserSid TargetUserName TargetDomainName TargetLogonId TargetSid \
+    LogonType LogonProcessName AuthenticationPackageName WorkstationName LogonGuid LmPackageName KeyLength IpAddress IpPort ImpersonationLevel ElevatedToken \
+    PrivilegeList ServiceName ServiceSid ServiceFileName ServiceType ServiceStartType ServiceAccount ImagePath StartType AccountName TicketOptions \
+    TicketEncryptionType Status SubStatus FailureReason PreAuthType ObjectServer ObjectType ObjectName HandleId AccessList AccessMask Properties OperationType \
+    ProcessName CallerProcessName MemberName MemberSid SamAccountName TaskName TaskContent ShareName ShareLocalPath RelativeTargetName AttributeLDAPDisplayName \
+    AttributeValue ObjectDN NewProcessName CommandLine ParentProcessName";
+
+fn rdr_row(r: &Row) -> Vec<(&'static str, Val)> {
+    let mut more: Vec<(&str, Val)> = Vec::new();
+    let mut add = |name: &'static str, from: &[&str]| {
+        if let Some(v) = from.iter().find_map(|k| r.get(k).filter(|v| !v.blank())) {
+            more.push((name, v.clone()));
+        }
+    };
+    add("ComputerName", &["host.fqdn"]);
+    add("ProcessName", &["event.new_process_details.name", "event.process_details.name"]);
+    add("UserName", &["event.new_process_details.user", "event.process_details.user"]);
+    add("CommandLine", &["event.new_process_details.cmdl", "event.process_details.cmdl"]);
+    if r.has("event.sys_channel") {
+        for (to, from) in [("EventID", "event.event_id"), ("Channel", "event.sys_channel"), ("Provider_Name", "event.sys_provider_name"), ("Computer", "event.sys_computer")] {
+            add(to, &[from]);
+        }
+        for name in EVENT_DATA.split_whitespace() {
+            add(name, &[&format!("event.ed_{}", lower(name))]);
+        }
+    }
+    more
+}
+
 /// `named` of edr_telemetry.py: the machine, the program and the account of these two forms, under names that the
 /// column reader knows: theirs ("binary", "pn", "udid") say nothing without the product.
 pub fn name_rows(rows: &mut [Row]) {
+    if rows.iter().take(50).any(|r| r.has("event_type") && r.iter().any(|(k, _)| starts(k, &["event.process_details.", "event.new_process_details."]))) {
+        rows.par_iter_mut().with_min_len(64).for_each(|r| rdr_row(r).into_iter().for_each(|(k, v)| r.set_default(k, v)));
+        return;
+    }
     if !rows.iter().take(50).any(|r| r.iter().any(|(k, _)| &**k == "fv" || starts(k, &["process_exec.", "process_connect."]))) {
         return;
     }
@@ -945,7 +1030,7 @@ fn sysmon_number(category: &str) -> Option<&'static str> {
 
 /// The row's Sigma view if it is an EDR export's event
 pub fn view(ev: &Event) -> Option<View> {
-    let own: [fn(&Event) -> Option<View>; 9] = [defender, crowdstrike, carbon_black, sentinelone, cortex, trend, elastic, tetragon, flow];
+    let own: [fn(&Event) -> Option<View>; 10] = [defender, crowdstrike, carbon_black, sentinelone, cortex, trend, elastic, tetragon, flow, rdr];
     let mut v = own.iter().find_map(|f| f(ev)).or_else(|| seen(ev).filter(|_| !not_a_process(ev)))?;
     if let Some(n) = sysmon_number(v.category) {
         // (Trend's eventId is its own.)

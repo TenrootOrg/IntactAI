@@ -481,8 +481,8 @@ native:
 # tests/test_external_log_behaviour.py on attack AND clean streams.
 behaviour:
   brute-force:      {failures: 10, window_s: 600, success_within_s: 1800, period_s: 3600, severity: medium, severity_with_success: high}
-  password-spray:   {users: 10, window_s: 1800, severity: high}
-  distributed-spray: {users: 20, sources: 3, window_s: 3600, recover_s: 1800, severity: high}
+  password-spray:   {users: 10, window_s: 1800, fast_users: 6, fast_window_s: 60, severity: high}
+  distributed-spray: {users: 20, sources: 3, window_s: 3600, recover_s: 1800, severity: high, slow_users: 40, slow_sources: 10, slow_window_s: 86400, slow_tries: 3, slow_severity: medium}
   mfa-fatigue:      {denials: 5, window_s: 900, severity: medium, severity_with_success: high}
   port-scan:        {ports: 25, window_s: 300, severity: medium}
   host-sweep:       {hosts: 25, window_s: 300, severity: medium}
@@ -509,6 +509,7 @@ behaviour:
   web-file-taken:   {severity: medium, severity_database: high}   # an address that did nothing else: low; a database copy: medium
   web-much-taken:   {bytes: 50000000, window_s: 3600, severity: medium}   # only an address that attacked the site
   dns-ptr-sweep:    {lookups: 100, window_s: 600, severity: medium}
+  mail-look-alike:  {known_mails: 20, times_more: 5, severity: medium}   # a sender's domain that reads like a well known one
   dns-tunnel:       {subdomains: 100, window_s: 3600, long_label: 40, long_queries: 20, severity: medium}
 
 # layouts: header-less exports whose column ORDER the vendor documents. A line

@@ -92,11 +92,11 @@ fn correlation_to<'p>(py: Python<'p>, c: &Correlation, bases: Vec<&Rule>) -> PyR
     d.set_item("title", &c.title)?;
     d.set_item("level", &c.level)?;
     d.set_item("mitre", &c.mitre)?;
-    d.set_item("type", if c.distinct { "value_count" } else { "event_count" })?;
+    d.set_item("type", match (c.chain, c.distinct) { (Some(true), _) => "temporal_ordered", (Some(false), _) => "temporal", (_, true) => "value_count", _ => "event_count" })?;
     d.set_item("op", if c.gte { "gte" } else { "gt" })?;
     d.set_item("n", c.n)?;
     d.set_item("field", c.field.map(|f| &*f.raw))?;
-    d.set_item("group_by", c.group_by.iter().map(|f| &*f.raw).collect::<Vec<_>>())?;
+    d.set_item("group_by", &c.group_names)?;
     d.set_item("timespan", c.timespan)?;
     d.set_item("bases", bases.into_iter().map(|b| rule_to(py, b)).collect::<PyResult<Vec<_>>>()?)?;
     d.set_item("generate", c.generate)?;

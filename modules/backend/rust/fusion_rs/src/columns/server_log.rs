@@ -44,13 +44,17 @@ const SQL_COLUMN: &[&str] = &["sqltext", "statement", "statements", "sqlstatemen
     "textdata", "batchtext", "sqlbind", "query"];
 
 lazy_re!(REQUEST, r"([A-Z]{3,10}) (\S+)(?: HTTP/\d(?:\.\d)?)?");
-lazy_re!(NCSA, concat!(r#"(?:^|\s)(\S+) \S+ (\S+) \[\d\d/[A-Z][a-z]{2}/\d{4}[: ][^\]]+\] "([A-Z]{3,10}) ([^"\s]+)[^"]*" (\d{3})"#,
+lazy_re!(NCSA, concat!(r#"(?:^|\s)(\S+) \S+ (\S+) \[\d\d/[A-Z][a-z]{2}/\d{4}[: ][^\]]+\] (?:[\w.:-]+ )?"([A-Z]{3,10}) ([^"\s]+)[^"]*" (\d{3})"#,
     r#"(?: (?:\d+|-)(?: "([^"]*)" "([^"]*)"(?: "([\da-fA-F.:, ]+)")?)?)?"#));
 lazy_re!(ENVOY, r#"\[\d{4}-\d\d-\d\dT[^\]]+\] "([A-Z]{3,10}) ([^"\s]+)[^"]*" (\d{3}) .*? \d+ \d+ (?:\d+|-) (?:\d+|-) "([^"]*)" "([^"]*)" ""#);
 lazy_re!(HAPROXY, r#"(\S+):\d+ \[\d\d/[A-Z][a-z]{2}/\d{4}:[^\]]+\] \S+ \S+/\S+ [\d/+-]+ (\d{3}) \+?\d+ .*"([A-Z]{3,10}) ([^"\s]+)"#);
 lazy_re!(UVICORN, r#"(?:^|\s)(\[?[0-9a-fA-F.:]+?\]?)(?::\d{1,5})? - "([A-Z]{3,10}) ([^"\s]+) HTTP/[\d.]+" (\d{3})\b"#);
 lazy_re!(PAIR, r#"(\w+)=(?:"([^"]*)"|([^,"\s]*))(?=,|\s|$)"#);
 lazy_re!(FALCO, r"\b\d\d:\d\d:\d\d\.\d{9}: (Emergency|Alert|Critical|Error|Warning|Notice|Informational|Debug) (.+)");
+// Snort's and Suricata's alert line, also inside syslog
+lazy_re!(IDS, concat!(r#"\[\d+:\d+:\d+\] "?(.+?)"? (?:\[\*\*\] )?(?:\[Classification: [^\]]*\] )?\[Priority: (\d+)\](?: \[AppID: [^\]]*\])? \{[\w-]+\} "#,
+    r"(\d+\.\d+\.\d+\.\d+|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})(?::\d+)? -> (\d+\.\d+\.\d+\.\d+|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})(?::(\d+))?"));
+lazy_re!(NEW_USER, r"\bnew user: name=([^,\s]+), UID=\d+");
 lazy_re!(NO_ANSWER_NEEDED, r"\$\{|\(\)\s*\{");
 lazy_re!(SUDO, r"\bsudo(?:\[\d+\])?:.*?\bCOMMAND=(.+)$");
 lazy_re!(CRON, r"\bcron[a-z]*(?:\[\d+\])?: ?\([^)]*\) CMD \((.+)\)\s*$", I);
@@ -259,6 +263,19 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
     if let Some(m) = FALCO.search(s) {
         return Ok(falco(m.get(1).unwrap_or(""), m.get(2).unwrap_or("")));
     }
+    if let Some(m) = IDS.search(s) {
+        let level = match m.get(2) {
+            Some("1") => "high",
+            Some("2") => "medium",
+            _ => "low",
+        };
+        let of = |i: usize| m.get(i).unwrap_or("").into();
+        let mut out = Row::new();
+        for (k, v) in [("intact.line", "ids".into()), ("intact.alert", of(1)), ("intact.level", level.into()), ("intact.client", of(3)), ("intact.server", of(4)), ("intact.port", of(5))] {
+            out.set(k, v);
+        }
+        return Ok(out);
+    }
     let mut out = Row::new();
     out.set("intact.line", "text".into());
     if let Some(m) = SUDO.search(s).or_else(|| CRON.search(s)) {
@@ -277,6 +294,9 @@ pub fn of_line(s: &str, has: Has) -> Result<Row, Raised> {
         if let Some(m) = USER.search(s) {
             out.set("intact.user", lower(m.get(1).or(m.get(2)).unwrap_or("")).into());
         }
+    }
+    if let Some(m) = NEW_USER.search(s) {
+        out.set("intact.new_user", lower(m.get(1).unwrap_or("")).into());
     }
     if let Some(m) = SQL_LINE.search(s) {
         let said = m.get(1).unwrap_or("");
@@ -400,6 +420,8 @@ pub fn joins(n: &mut Row, ev: &Row) {
             }
         }
         Some("falco") => got.extend([("rule", text("intact.alert")), ("severity", text("intact.level"))]),
+        Some("ids") => got.extend([("rule", text("intact.alert")), ("severity", text("intact.level")), ("src_ip", text("intact.client")), ("dst_ip", text("intact.server")),
+                                   ("dst_port", text("intact.port"))]),
         Some("text") if ev.has("intact.client") => {
             let Some(s) = text("_text") else { return };
             let own = |v: Option<&str>| v.map(String::from);

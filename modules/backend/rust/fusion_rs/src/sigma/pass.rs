@@ -177,9 +177,14 @@ fn left(items: &[Item], rules: &Rules, rows: &[(Option<f64>, &[Seen])], done: Ve
         of[*k as usize].0.push(Val::List(vec![rules.correlations[*k as usize].id.as_str().into(), Val::Null, texts(g), Val::Null, Val::List(Vec::new())]));
     }
     let done: rustc_hash::FxHashSet<(u32, Vec<Box<str>>)> = done.into_iter().collect();
+    let mut had: rustc_hash::FxHashSet<(&Seen, i64)> = Default::default();
     for (x, (t, l)) in items.iter().zip(rows) {
         let Some(t) = t else { continue };
         for s in l.iter() {
+            // One link of a chain can be each call with a key: one for each hour says the same.
+            if rules.correlations[s.rule as usize].chain.is_some() && !had.insert((s, *t as i64 / 3600)) {
+                continue;
+            }
             let to = &mut of[s.rule as usize].1;
             if to.len() < MOST && !done.contains(&(s.rule, s.group.clone())) {
                 to.push(Val::List(vec![rules.correlations[s.rule as usize].id.as_str().into(), Val::Float(*t), texts(&s.group), s.value.as_deref().map_or(Val::Null, Val::from),
@@ -194,10 +199,12 @@ fn left(items: &[Item], rules: &Rules, rows: &[(Option<f64>, &[Seen])], done: Ve
 pub fn count_row(h: &Hit, ms: &[&Row]) -> Item {
     let c = h.rule;
     let what = match c.field {
+        _ if c.chain.is_some() => c.parts.join(if c.chain == Some(true) { ", then " } else { " + " }),
         Some(f) if c.distinct => format!("{} different {}", h.count, f.raw),
         _ => format!("{} events", h.count),
     };
     let within = match c.timespan {
+        s if s % 86_400 == 0 && s > 86_400 => format!("{} days", s / 86_400),
         s if s % 3600 == 0 => format!("{} h", s / 3600),
         s if s % 60 == 0 => format!("{} min", s / 60),
         s => format!("{s} s"),
@@ -226,8 +233,10 @@ pub fn count_row(h: &Hit, ms: &[&Row]) -> Item {
     }
     // What every member agrees on is what the hit is about; what varies is the counted field.
     for f in ABOUT {
-        if let Some(v) = ms[0].get(f).filter(|v| v.truthy()) {
-            if ms.iter().all(|m| m.get(f).is_some_and(|w| w.equals(v))) {
+        // The links of a chain come from different logs: one that has no user or address does not deny the others'.
+        let mut said = ms.iter().filter_map(|m| m.get(f)).filter(|v| v.truthy());
+        if let Some(v) = if c.chain.is_some() { said.next() } else { ms[0].get(f).filter(|v| v.truthy()) } {
+            if if c.chain.is_some() { said.all(|w| w.equals(v)) } else { ms.iter().all(|m| m.get(f).is_some_and(|w| w.equals(v))) } {
                 n.set(f, v.clone());
             }
         }

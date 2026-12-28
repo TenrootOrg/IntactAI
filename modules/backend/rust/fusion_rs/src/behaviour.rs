@@ -111,8 +111,9 @@ impl P {
 
 fn defaults() -> Row {
     let text = r#"{"brute-force": {"failures": 10, "window_s": 600, "success_within_s": 1800, "period_s": 3600, "severity": "medium", "severity_with_success": "high"},
-    "password-spray": {"users": 10, "window_s": 1800, "severity": "high"},
-    "distributed-spray": {"users": 20, "sources": 3, "window_s": 3600, "recover_s": 1800, "severity": "high"},
+    "password-spray": {"users": 10, "window_s": 1800, "fast_users": 6, "fast_window_s": 60, "severity": "high"},
+    "distributed-spray": {"users": 20, "sources": 3, "window_s": 3600, "recover_s": 1800, "severity": "high",
+        "slow_users": 40, "slow_sources": 10, "slow_window_s": 86400, "slow_tries": 3, "slow_severity": "medium"},
     "mfa-fatigue": {"denials": 5, "window_s": 900, "severity": "medium", "severity_with_success": "high"},
     "port-scan": {"ports": 25, "window_s": 300, "severity": "medium"},
     "host-sweep": {"hosts": 25, "window_s": 300, "severity": "medium"},
@@ -136,6 +137,7 @@ fn defaults() -> Row {
     "web-mapped": {"pages": 3, "window_s": 3600, "severity": "medium"},
     "dns-ptr-sweep": {"lookups": 100, "window_s": 600, "severity": "medium"},
     "suspicious-burst": {"distinct": 3, "window_s": 3600, "severity": "medium"},
+    "mail-look-alike": {"known_mails": 20, "times_more": 5, "severity": "medium"},
     "ad-acl-change": {"severity": "medium"},
     "kerberos-ticket-burst": {"services": 10, "window_s": 600, "severity": "medium"},
     "kerberos-user-enum": {"names": 10, "window_s": 600, "severity": "medium"},
@@ -169,7 +171,7 @@ lazy_re!(ABOUT_AUTH, r"(?i)(?<![a-z])(sign|log|failed)[ _-]?(in|on)s?(?![a-z])|a
 
 const OUTCOME_KEYS: &[&str] = &["outcome", "result", "status", "resulttype", "errorcode", "action", "disposition", "reason", "eventid", "eventtype", "type",
     "message", "displaymessage"];
-const ENTRA_STEP: &[&str] = &["16000", "16001", "16003", "50058", "50072", "50078", "50079", "50097", "50125", "50127", "50129", "50132", "50133", "50140", "50143",
+pub(crate) const ENTRA_STEP: &[&str] = &["16000", "16001", "16003", "50058", "50072", "50078", "50079", "50097", "50125", "50127", "50129", "50132", "50133", "50140", "50143",
     "50173", "50199", "50207", "51006", "65001", "70008", "70043", "70044", "81010", "81012", "81014", "90014", "700081", "700082", "700084"];
 
 /// What a column's name says: (an outcome, a sign-in code). Remembered for each name.
@@ -610,6 +612,20 @@ fn one_per_source(found: Vec<Item>, period: f64) -> Vec<Item> {
     out
 }
 
+/// Who got in from the addresses of a spray, in it or up to a day later. An address where people signed in
+/// before it is an office: there it says nothing.
+fn opened<'a>(auth: &'a [Auth], srcs: &BTreeSet<Cow<str>>, from: f64, end: f64) -> Vec<&'a str> {
+    let ok = |a: &&Auth| a.ok && srcs.contains(&a.src.to_text());
+    let known: BTreeSet<Cow<str>> = auth.iter().filter(ok).filter(|a| a.t.is_some_and(|t| t < from)).map(|a| a.src.to_text()).collect();
+    let users: BTreeSet<&str> = auth.iter().filter(ok).filter(|a| a.t.is_some_and(|t| (from..=end + 86400.0).contains(&t)) && !known.contains(&a.src.to_text()))
+        .map(|a| &*a.user).collect();
+    if users.len() > 3 { vec![] } else { users.into_iter().collect() }
+}
+
+fn then_in(users: &[&str]) -> String {
+    if users.is_empty() { String::new() } else { format!(". {} signed in from there", users.join(", ")) }
+}
+
 fn password_spray(auth: &[Auth], p: &P) -> Res<Vec<Item>> {
     let mut groups = Groups::new();
     for a in auth {
@@ -619,11 +635,20 @@ fn password_spray(auth: &[Auth], p: &P) -> Res<Vec<Item>> {
     }
     let mut out = Vec::new();
     for (src, mut items) in groups.1 {
-        if let Some((n, win)) = densest(&mut items, p.num("window_s")?, p.num("users")?, |a| &*a.user) {
+        let slow = densest(&mut items, p.num("window_s")?, p.num("users")?, |a| &*a.user);
+        // A small organisation has no ten accounts: a program tries the few that it has within a minute
+        let fast = slow.is_none();
+        let found = if fast { densest(&mut items, p.num("fast_window_s")?, p.num("fast_users")?, |a| &*a.user) } else { slow };
+        if let Some((n, win)) = found {
             let win = &items[win];
             let users: BTreeSet<&str> = win.iter().map(|w| &*w.1.user).collect();
-            out.push(row("password-spray", "Password spray", p.val("severity"), &members(win), vec![("src_ip", src.0.clone()), ("users", list(users, 50))],
-                format!("{} failed against {n} different accounts", src.0.to_text())));
+            let got = opened(auth, &BTreeSet::from([src.0.to_text()]), win[0].0, win[win.len() - 1].0);
+            out.push(row("password-spray", if got.is_empty() { "Password spray" } else { "Password spray then success" }, p.val("severity"), &members(win),
+                vec![("src_ip", src.0.clone()), ("users", list(got.iter().copied().chain(users).collect::<Vec<_>>(), 50))],
+                format!("{} failed against {n} different accounts{}", src.0.to_text(), then_in(&got))));
+            if fast {
+                out.last_mut().expect("just pushed").raw.set("fast", Val::Bool(true));
+            }
         }
     }
     Ok(out)
@@ -657,6 +682,35 @@ fn distributed_spray(auth: &[Auth], p: &P, spray: &[Val]) -> Res<Vec<Item>> {
             let why = format!("{} accounts failed without a later success, from {} addresses", users.len(), srcs.len());
             out.push(row("distributed-spray", "Distributed password spray", p.val("severity"), &members(win), vec![("users", list(users, 50)),
                 ("ips", list(srcs.iter().filter(|s| shared_address(s) != Some(Shared::Cdn)), 50))], why));
+        }
+    }
+    if !out.is_empty() {
+        return Ok(out);
+    }
+    // A few tries in each hour. Only addresses count whose first sign-in here failed, and accounts tried up to three
+    // times: a phone with an old password tries all day, and an office has colleagues who get in.
+    let mut first: FxHashMap<Cow<str>, (f64, bool)> = FxHashMap::default();
+    for a in auth.iter().filter(|a| a.src.truthy()) {
+        let Some(t) = a.t else { continue };
+        let e = first.entry(a.src.to_text()).or_insert((t, a.ok));
+        if t < e.0 {
+            *e = (t, a.ok);
+        }
+    }
+    let mut tries: FxHashMap<&str, usize> = FxHashMap::default();
+    failed.iter().for_each(|w| *tries.entry(&w.1.user).or_default() += 1);
+    let most = p.num("slow_tries")?;
+    failed.retain(|w| tries[&*w.1.user] as f64 <= most && first.get(&w.1.src.to_text()).is_some_and(|f| !f.1));
+    if let Some((n, win)) = densest(&mut failed, p.num("slow_window_s")?, p.num("slow_users")?, |a| &*a.user) {
+        let win = &failed[win];
+        let srcs: BTreeSet<Cow<str>> = win.iter().map(|w| w.1.src.to_text()).collect();
+        if srcs.len() as f64 >= p.num("slow_sources")? {
+            let users: BTreeSet<&str> = win.iter().map(|w| &*w.1.user).collect();
+            let got = opened(auth, &srcs, win[0].0, win[win.len() - 1].0);
+            out.push(row("distributed-spray", if got.is_empty() { "Slow password spray" } else { "Slow password spray then success" },
+                p.val(if got.is_empty() { "slow_severity" } else { "severity" }), &members(win),
+                vec![("users", list(got.iter().copied().chain(users).collect::<Vec<_>>(), 50)), ("ips", list(srcs.iter().filter(|s| shared_address(s) != Some(Shared::Cdn)), 50))],
+                format!("{n} accounts failed once or a few times each within a day, from {} new addresses{}", srcs.len(), then_in(&got))));
         }
     }
     Ok(out)
@@ -1030,6 +1084,104 @@ fn dns_ptr_sweep(rows: &Rows, p: &P) -> Res<Vec<Item>> {
     Ok(out)
 }
 
+// -- the rules: mail ---------------------------------------------------------------------------------
+/// What a column of a mail log holds: 1 the sender, 2 a recipient, else 0. Remembered for each name.
+fn mail_column(name: &Str) -> u8 {
+    thread_local!(static SEEN: RefCell<FxHashMap<Str, u8>> = RefCell::default());
+    SEEN.with_borrow_mut(|seen| {
+        if let Some(c) = seen.get(name) {
+            return *c;
+        }
+        let l: String = lower(name).chars().filter(char::is_ascii_lowercase).collect();
+        let c = match l.as_str() {
+            "sender" | "senderaddress" | "senderfromaddress" | "sendermailfromaddress" | "from" | "fromaddress" | "mailfrom" | "headerfrom" | "envelopefrom" | "senderemail" => 1,
+            "rcpt" | "rcpts" | "rcptto" | "recipient" | "recipients" | "recipientaddress" | "recipientemailaddress" | "to" | "toaddress" | "toaddresses" | "envelopeto" => 2,
+            _ => 0,
+        };
+        if seen.len() < 100_000 {
+            seen.insert(name.clone(), c);
+        }
+        c
+    })
+}
+
+/// The domains of the mail addresses in a value
+fn mail_domains(v: &Val, out: &mut Vec<String>) {
+    match v {
+        Val::List(l) => l.iter().for_each(|v| mail_domains(v, out)),
+        _ => out.extend(v.as_str().filter(|s| s.contains('@')).into_iter().flat_map(|s| s.split([',', ';', ' '])).filter_map(|a| a.rsplit_once('@'))
+            .map(|(_, d)| lower(d.trim_end_matches(['>', '"', '.', ']'])).to_string()).filter(|d| d.contains('.') && !d.contains('/'))),
+    }
+}
+
+/// The name that somebody registered: "example" of "mail.example.co.uk"
+fn registered(domain: &str) -> &str {
+    let mut l: Vec<&str> = domain.split('.').collect();
+    l.pop();
+    if l.len() > 1 && matches!(l[l.len() - 1], "co" | "com" | "org" | "net" | "gov" | "ac" | "edu") {
+        l.pop();
+    }
+    l.last().copied().unwrap_or("")
+}
+
+/// A name as the eye reads it
+fn seen_as(name: &str) -> String {
+    name.replace('-', "").replace("rn", "m").replace("vv", "w").replace('0', "o").replace(['1', 'i'], "l").replace('3', "e").replace('5', "s")
+}
+
+/// One letter more, less, other or two letters changed over. "web1" and "web2" are two machines, not a trick.
+fn one_letter(a: &str, b: &str) -> bool {
+    let (a, b) = if a.len() > b.len() { (b.as_bytes(), a.as_bytes()) } else { (a.as_bytes(), b.as_bytes()) };
+    if b.len() - a.len() > 1 || a == b {
+        return false;
+    }
+    let i = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    if b[i].is_ascii_digit() || a.get(i).is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    if a.len() < b.len() {
+        return a[i..] == b[i + 1..];
+    }
+    a[i + 1..] == b[i + 1..] || i + 1 < a.len() && a[i] == b[i + 1] && a[i + 1] == b[i] && a[i + 2..] == b[i + 2..]
+}
+
+/// A few mails from a domain that reads like one the organisation often gets mail from, or like its own
+fn mail_look_alike(rows: &Rows, p: &P) -> Res<Vec<Item>> {
+    let mails: Vec<(usize, String, Vec<String>)> = rows.par_iter().enumerate().filter_map(|(i, (r, _))| {
+        let (mut from, mut to) = (Vec::new(), Vec::new());
+        for (k, v) in r.raw.iter() {
+            match mail_column(k) {
+                1 => mail_domains(v, &mut from),
+                2 => mail_domains(v, &mut to),
+                _ => {}
+            }
+        }
+        (!to.is_empty() && !from.is_empty()).then(|| (i, from.swap_remove(0), to))
+    }).collect();
+    let mut sent: FxHashMap<&str, Vec<usize>> = FxHashMap::default();
+    let mut known: FxHashMap<&str, usize> = FxHashMap::default();
+    for (at, (_, from, to)) in mails.iter().enumerate() {
+        sent.entry(from).or_default().push(at);
+        *known.entry(from).or_default() += 1;
+        to.iter().for_each(|d| *known.entry(d).or_default() += 1);
+    }
+    let (often, times) = (p.num("known_mails")?, p.num("times_more")?);
+    let mut usual: Vec<(&str, usize, String)> = known.iter().filter(|k| *k.1 as f64 >= often).map(|(d, n)| (registered(d), *n, seen_as(registered(d)))).collect();
+    usual.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let mut out = Vec::new();
+    let mut senders: Vec<(&str, Vec<usize>)> = sent.into_iter().collect();
+    senders.sort_by_key(|s| s.1[0]);
+    for (domain, at) in senders {
+        let (name, read) = (registered(domain), seen_as(registered(domain)));
+        let most = at.len() as f64 * times;
+        let Some(real) = usual.iter().find(|u| u.0 != name && u.1 as f64 >= most && name.len() >= 6 && (u.2 == read || name.len() >= 8 && one_letter(u.0, name))) else { continue };
+        let members: Vec<Member> = at.iter().map(|a| (get(&rows[mails[*a].0].0.n, "ts"), mails[*a].0)).collect();
+        out.push(row("mail-look-alike", "Mail from a look-alike domain", p.val("severity"), &members, vec![("domain", domain.into())],
+            format!("{} mail{} from {domain}, a name that reads like {} ({} mails in this log)", at.len(), if at.len() == 1 { "" } else { "s" }, real.0, real.1)));
+    }
+    Ok(out)
+}
+
 // -- the rules: Active Directory and Microsoft 365 ---------------------------------------------------
 lazy_re!(ACE, r"\(([^()]*)\)");
 lazy_re!(CONTROL, r"GA|WD|WO");
@@ -1347,15 +1499,17 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
         }
     }
     let spray: Vec<Val> = found.iter().map(|f| get(&f.n, "src_ip").clone()).collect();
+    // A few accounts from each of many addresses is one act, not a spray of each address
+    let alone: Vec<Val> = found.iter().filter(|f| !f.raw.has("fast")).map(|f| get(&f.n, "src_ip").clone()).collect();
     const RULES: &[&str] = &["brute-force", "distributed-spray", "mfa-fatigue", "port-scan", "host-sweep", "beaconing", "outbound-flood", "inbound-remote-admin",
         "c2-retry", "cloud-launch-storm", "dns-ptr-sweep", "suspicious-burst", "ad-acl-change", "ad-account-abuse",
-        "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel"];
+        "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike"];
     let flood = || outbound_flood(&flows, &settings["outbound-flood"]);
     let got: Vec<Option<Res<Vec<Item>>>> = RULES.par_iter().map(|name| {
         let p = &settings[*name];
         on(name).then(|| match *name {
             "brute-force" => brute_force(&auth, p, &spray),
-            "distributed-spray" => distributed_spray(&signs, p, &spray),
+            "distributed-spray" => distributed_spray(&signs, p, &alone),
             "mfa-fatigue" => mfa_fatigue(&auth, p),
             "port-scan" => port_scan(&flows, p),
             "host-sweep" => host_sweep(&flows, p),
@@ -1370,6 +1524,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
             }
             "cloud-launch-storm" => cloud_launch_storm(&timed, p),
             "dns-ptr-sweep" => dns_ptr_sweep(&timed, p),
+            "mail-look-alike" => mail_look_alike(&timed, p),
             "suspicious-burst" => suspicious_burst(&timed, p),
             "ad-acl-change" => ad_acl_change(&timed, p),
             "ad-account-abuse" => ad_account_abuse(&timed, p),
@@ -1381,6 +1536,11 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
     }).collect();
     for (name, got) in RULES.iter().zip(got) {
         match got {
+            Some(Ok(got)) if *name == "distributed-spray" => {
+                let many: Vec<&Val> = got.iter().filter_map(|g| if let Val::List(l) = get(&g.n, "ips") { Some(l) } else { None }).flatten().collect();
+                found.retain(|f| !f.raw.has("fast") || !many.iter().any(|m| m.equals(get(&f.n, "src_ip"))));
+                found.extend(got);
+            }
             Some(Ok(got)) => found.extend(got),
             Some(Err(e)) => log.push((format!("behaviour rule {name} failed: {e}"), "warning")),
             None => {}

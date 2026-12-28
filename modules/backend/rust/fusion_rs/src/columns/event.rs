@@ -468,6 +468,15 @@ pub fn cloud_who(n: &mut Row, ev: &Row) {
     if ev.has("intact.saas") && !matches!(ev.text("intact.cloud").as_str(), "entra" | "azure") {
         return saas_audit::who(n, ev);
     }
+    // Purview's CSV has the address and the outcome only in its AuditData column.
+    let ip = ev.text("intact.ip");
+    if !ip.is_empty() && matches!(ev.text("intact.cloud").as_str(), "entra" | "m365") && !n.get("src_ip").is_some_and(Val::truthy) {
+        n.set("src_ip", ip.into());
+        let sign = ev.text("intact.sign_in");
+        if !sign.is_empty() && !n.get("action").is_some_and(Val::truthy) {
+            n.set("action", format!("sign-in {}", if sign == "ok" { "succeeded" } else { "failed" }).into());
+        }
+    }
     if let Some(who) = ev.get("intact.actor").filter(|v| v.truthy()) {
         if !n.get("user").is_some_and(Val::truthy) {
             n.set("user", who.clone());

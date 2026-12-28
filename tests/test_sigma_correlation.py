@@ -53,7 +53,7 @@ RULES = textwrap.dedent("""\
       timespan: 30m
       condition: {gte: 5, field: TargetUserName}
     ---
-    title: Ordered pair (not supported)
+    title: A chain with one link (refused)
     id: 11111111-0000-0000-0000-000000000004
     level: high
     correlation:
@@ -95,7 +95,7 @@ class Correlations(unittest.TestCase):
     def test_load_from_a_multi_document_file(self):
         self.assertEqual(["Many failed logons for one account", "One source failing against many accounts"],
                          sorted(c["title"] for c in self.loaded["correlations"]))
-        self.assertEqual(1, self.loaded["skipped"].get("correlation-temporal"), self.loaded["skipped"])
+        self.assertEqual(1, self.loaded["skipped"].get("correlation-chain"), self.loaded["skipped"])
         c = next(c for c in self.loaded["correlations"] if c["type"] == "value_count")
         self.assertEqual((c["timespan"], c["n"], c["field"], c["mitre"]), (1800, 5, "TargetUserName", ["T1110.003"]))
 

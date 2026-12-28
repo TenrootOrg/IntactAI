@@ -7,7 +7,7 @@ use crate::value::lower;
 use rustc_hash::FxHashMap;
 
 /// What a row is for one correlation: its group, and its value of the counted field.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Seen {
     pub rule: u32,
     pub group: Vec<Box<str>>,
@@ -16,18 +16,30 @@ pub struct Seen {
 
 /// The correlations a row counts for. Taken when its Sigma rules run: the row's index is made once.
 pub fn seen(rules: &Rules, ev: &Event, p: Profiles) -> Vec<Seen> {
-    let mut l: Vec<u32> = rules.bases.matching(ev, p).into_iter().map(|i| rules.owners[i as usize]).collect();
-    l.dedup();
-    l.into_iter().filter_map(|i| {
+    let mut l: Vec<(u32, usize)> = rules.bases.matching(ev, p).into_iter().map(|i| {
+        let owner = rules.owners[i as usize];
+        (owner, i as usize - rules.owners.partition_point(|o| *o < owner))
+    }).collect();
+    // A row counts once, but in a chain it can be two of the links.
+    l.dedup_by(|a, b| a.0 == b.0 && rules.correlations[a.0 as usize].chain.is_none());
+    l.into_iter().filter_map(|(i, base)| {
         let c = &rules.correlations[i as usize];
         let value = match c.field {
+            None if c.chain.is_some() => Some(base.to_string().into()),
             None => None,
             Some(f) => {
                 let v = ev.get(f).filter(|v| !v.blank() && v.as_str() != Some("-"))?;
                 Some(lower(&v.to_text()).into())
             }
         };
-        let group = c.group_by.iter().map(|f| ev.get(f).map_or("".into(), |v| v.to_text().into())).collect();
+        let mut group: Vec<Box<str>> = c.group_by[base].iter().map(|f| ev.get(f).map_or("".into(), |v| v.to_text().into())).collect();
+        if c.chain.is_some() {
+            // Rows that name nothing have nothing in common.
+            if group.iter().any(|g| g.is_empty() || &**g == "-") {
+                return None;
+            }
+            group.iter_mut().for_each(|g| *g = lower(g).into());
+        }
         Some(Seen { rule: i, group, value })
     }).collect()
 }
@@ -67,21 +79,41 @@ pub fn correlate<'r>(rules: &'r Rules, rows: &[(Option<f64>, &[Seen])]) -> Vec<H
             groups[g].push(x);
         }
         for g in groups {
-            let (count, lo, hi) = densest(&g, c.timespan as f64, c.distinct);
+            let (count, lo, hi) = match c.chain {
+                Some(true) => in_order(&g, c.timespan as f64, c.n as usize),
+                _ => densest(&g, c.timespan as f64, c.distinct),
+            };
             if (count as i64) < c.n || !c.gte && count as i64 == c.n {
                 continue;
             }
             let mut group: Vec<(&str, Box<str>)> = Vec::new();
-            for (f, v) in c.group_by.iter().zip(&g[0].2.group) {
-                match group.iter_mut().find(|(k, _)| **k == *f.raw) {
+            for (f, v) in c.group_names.iter().zip(&g[0].2.group) {
+                match group.iter_mut().find(|(k, _)| *k == f) {
                     Some(o) => o.1 = v.clone(),
-                    None => group.push((&f.raw, v.clone())),
+                    None => group.push((f, v.clone())),
                 }
             }
             hits.push(Hit { rule: c, group, key: (k as u32, g[0].2.group.clone()), count, first: g[lo].0, last: g[hi].0, members: g[lo..=hi].iter().take(50).map(|x| x.1).collect() });
         }
     }
     hits
+}
+
+/// (n, first, last) of the first window with one event of each base rule in the order of the rules, else (0, 0, 0).
+fn in_order(l: &[(f64, usize, &Seen)], span: f64, n: usize) -> (usize, usize, usize) {
+    // For each link: the latest start of a chain that reached it
+    let mut from: Vec<Option<usize>> = vec![None; n];
+    for (i, (t, _, s)) in l.iter().enumerate() {
+        let Some(k) = s.value.as_deref().and_then(|v| v.parse::<usize>().ok()).filter(|k| *k < n) else { continue };
+        let start = if k == 0 { Some(i) } else { from[k - 1].filter(|lo| t - l[*lo].0 <= span) };
+        if start.is_some() {
+            from[k] = start;
+        }
+        if let (true, Some(lo)) = (k == n - 1, start) {
+            return (n, lo, i);
+        }
+    }
+    (0, 0, 0)
 }
 
 /// (count, first, last) of the window with the most events, or the most different values. `l` is not empty.

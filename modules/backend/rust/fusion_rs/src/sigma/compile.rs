@@ -670,10 +670,16 @@ pub struct Correlation {
     pub mitre: Vec<String>,
     /// value_count: the different values of `field` are counted, else the events.
     pub distinct: bool,
+    /// temporal, and temporal_ordered (true): one event of each base rule, about the same thing
+    pub chain: Option<bool>,
+    /// The titles of the base rules, for the text of a chain
+    pub parts: Vec<String>,
     pub gte: bool,
     pub n: i64,
     pub field: Option<&'static Name>,
-    pub group_by: Vec<&'static Name>,
+    /// For each base rule: `aliases` can give the group another field name in each log
+    pub group_by: Vec<Vec<&'static Name>>,
+    pub group_names: Vec<String>,
     pub timespan: i64,
     pub bases: Vec<Rule>,
     pub generate: bool,
@@ -718,19 +724,23 @@ fn whole(v: &Y) -> R<i64> {
 /// `find` gives the document of a base rule by its name or id.
 pub fn compile_correlation<'d>(doc: &Y, find: impl Fn(&str) -> Option<&'d Y>) -> R<Correlation> {
     let c = map_of(doc, "correlation")?;
-    let distinct = match c.get("type") {
-        Some(Y::Str(t)) if &**t == "event_count" => false,
-        Some(Y::Str(t)) if &**t == "value_count" => true,
+    let (distinct, chain) = match c.get("type") {
+        Some(Y::Str(t)) if &**t == "event_count" => (false, None),
+        Some(Y::Str(t)) if &**t == "value_count" => (true, None),
+        Some(Y::Str(t)) if &**t == "temporal" => (true, Some(false)),
+        Some(Y::Str(t)) if &**t == "temporal_ordered" => (true, Some(true)),
         t => return no(format!("correlation-{}", t.map_or("None".into(), |t| t.text()))),
     };
-    let cond = map_of(c, "condition")?;
+    let none = Y::Map(Default::default());
+    let cond = if chain.is_some() { &none } else { map_of(c, "condition")? };
     let (gte, n) = match (cond.get("gte"), cond.get("gt")) {
+        _ if chain.is_some() => (true, &Y::Int(0)),
         (Some(n), _) => (true, n),
         (_, Some(n)) => (false, n),
         _ => return no("correlation-condition"),
     };
     let field = if distinct { cond.get("field").filter(|f| f.truthy()) } else { None };
-    if distinct && field.is_none() {
+    if distinct && chain.is_none() && field.is_none() {
         return no("correlation-field");
     }
     let names = match c.get("rules") {
@@ -754,21 +764,32 @@ pub fn compile_correlation<'d>(doc: &Y, find: impl Fn(&str) -> Option<&'d Y>) ->
     for d in docs {
         tags.extend(texts(d.get("tags"))?);
     }
-    let n = whole(n)?;
-    let group_by = match c.get("group-by") {
-        Some(Y::Str(s)) if !s.is_empty() => vec![name(s)],
-        v => texts(v)?.iter().map(|f| name(f)).collect(),
+    let n = if chain.is_some() { bases.len() as i64 } else { whole(n)? };
+    let group_names = match c.get("group-by") {
+        Some(Y::Str(s)) if !s.is_empty() => vec![s.to_string()],
+        v => texts(v)?,
     };
+    if chain.is_some() && (group_names.is_empty() || bases.len() < 2) {
+        return no("correlation-chain");
+    }
+    let aliases = c.get("aliases");
+    let group_by = names.iter().map(|base| group_names.iter().map(|g| match aliases.and_then(|a| a.get(g)).and_then(|a| a.get(base)) {
+        Some(f) => name(&f.text()),
+        None => name(g),
+    }).collect()).collect();
     Ok(Correlation {
         id: first(doc, &["id", "name"], &doc.get("title").map_or("None".into(), |t| t.text())),
         title: first(doc, &["title"], "Sigma correlation"),
         level: lower(&first(doc, &["level"], "medium")),
         mitre: mitre(&tags),
         distinct,
+        chain,
+        parts: bases.iter().map(|b| b.title.clone()).collect(),
         gte,
         n,
         field: field.map(|f| name(&f.text())),
         group_by,
+        group_names,
         timespan: span_seconds(c.get("timespan"))?,
         bases,
         generate: [doc, c].iter().any(|d| d.get("generate").is_some_and(Y::truthy)),

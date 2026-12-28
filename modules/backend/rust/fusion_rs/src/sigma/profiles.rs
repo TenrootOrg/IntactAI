@@ -189,6 +189,8 @@ pub fn profiles(ev: &Event) -> Profiles {
     let chan = first(&[n!("Channel"), n!("LogName"), n!("log_name")]);
     let id = or(or(ev.get(n!("EventID")), || ev.get(n!("EventCode"))), || if has!(ev, "LogName", "ProviderName") { ev.get(n!("Id")) } else { None });
     let prov = first(&[n!("Provider"), n!("Provider.#attributes.Name"), n!("Provider_Name"), n!("SourceName"), n!("ProviderName"), n!("provider_name")]);
+    // Endpoint Protection, before it was Defender, wrote the same events into the System log.
+    let chan = if prov == "microsoft antimalware" { "microsoft-windows-windows defender/operational".into() } else { chan };
     let view = ev.edr();
     let numbered = view.is_some_and(|v| v.numbered);       // Sysmon's number for an EDR's event: it has no Windows log
     // Google Cloud Logging has a logName (projects/x/logs/y) and an operation.id or an eventId too: no Windows event
@@ -287,8 +289,8 @@ pub fn profiles(ev: &Event) -> Profiles {
         add!(out, "m365", -, "exchange");
         add!(out, "m365", -, "threat_detection");
     }
-    if has!(ev, "NetworkMessageId") && has!(ev, "EmailDirection", "IsClickedThrough") {
-        // Defender XDR EmailEvents and UrlClickEvents
+    if has!(ev, "NetworkMessageId") && has!(ev, "EmailDirection", "IsClickedThrough", "ActionTrigger") {
+        // Defender XDR EmailEvents, UrlClickEvents and EmailPostDeliveryEvents
         add!(out, "m365", -, "defender_mail");
     }
     if has!(ev, "protoPayload.methodName", "protoPayload.serviceName") {

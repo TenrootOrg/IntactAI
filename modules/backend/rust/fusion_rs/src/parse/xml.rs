@@ -387,7 +387,11 @@ fn event_row(nodes: &[Node], at: usize, names: &mut Names) -> Option<Row> {
         } else if &*el.tag == "TimeCreated" {
             r.set(names.get("SystemTime"), el.time.clone().map_or(Val::Null, Val::Str));
         } else if &*el.tag == "Provider" {
-            r.set(names.get("Provider"), el.name.clone().map_or(Val::Null, Val::Str));
+            // A forwarded event names it again, empty, in its RenderingInfo.
+            match &el.name {
+                Some(n) => r.set(names.get("Provider"), Val::Str(n.clone())),
+                None => r.set_default(names.get("Provider"), Val::Null),
+            }
         } else if el.end == i + 1 && !strip(&el.text).is_empty() {
             r.set_default(el.tag.clone(), strip(&el.text).into());
         }

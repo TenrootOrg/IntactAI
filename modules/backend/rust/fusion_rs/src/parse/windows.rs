@@ -388,6 +388,15 @@ pub fn fields(rows: &mut [Row]) {
     if named(rows, &["_raw"]) {
         splunk_raw(rows);
     }
+    let xml = |v: &Val| v.as_str().is_some_and(|s| s.starts_with("<Event ") && s.contains("</Event>"));
+    if let Some(cell) = rows.iter().take(50).find_map(|r| r.iter().find(|(_, v)| xml(v)).map(|(k, _)| k.clone())) {
+        // The event itself in one field of a collector's row
+        rows.par_iter_mut().with_min_len(64).for_each(|r| {
+            let Some(event) = r.get(&cell).filter(|v| xml(v)).and_then(|v| super::xml::rows(v.as_str()?).into_iter().next()) else { return };
+            r.pop(&cell);
+            event.0.into_iter().for_each(|(k, v)| r.set(k, v));
+        });
+    }
     if !named(rows, &ASKED) {
         return;
     }

@@ -1,6 +1,7 @@
 //! services/fusion/saas_audit.py: SaaS and sign-in products (Okta, Auth0, GitHub, ...), what happened under
 //! one set of names. Facts, never a verdict: levels live in the rules.
 use super::cloud_audit::{objects, outcome_of};
+use super::text::find_ip;
 use crate::lazy_re;
 use crate::pyre::{Re, I};
 use crate::value::{head, lower, strip, Row, Str, Val};
@@ -641,14 +642,12 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
     out
 }
 
-lazy_re!(IPV4, r"(\d{1,3}\.){3}\d{1,3}");
-
 /// `who`: the account, the address and the outcome of a sign-in under the names that the behaviour rules read
 pub fn who(n: &mut Row, ev: &Row) {
     let sign = ev.text("intact.sign_in");
     for (k, f) in [("user", "intact.actor"), ("src_ip", "intact.ip")] {
         let v = ev.text(f);
-        if !v.is_empty() && (!sign.is_empty() || !n.get(k).is_some_and(Val::truthy)) && (k == "user" || IPV4.is_full(&v)) {
+        if !v.is_empty() && (!sign.is_empty() || !n.get(k).is_some_and(Val::truthy)) && (k == "user" || find_ip(&v).is_some_and(|ip| ip == v)) {
             n.set(k, v.into());
         }
     }

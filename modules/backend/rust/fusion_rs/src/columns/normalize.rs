@@ -2,7 +2,7 @@
 use super::detect::Mapping;
 use super::names::{asked, last_part, leaf_bits, norm};
 use super::rules::{self, rank, Rule, Rules};
-use super::text::{find_ipv4, indicators, is_domain, is_epoch, severity_word, syslog_ts, ts_text, LISTS};
+use super::text::{find_ip, indicators, is_domain, is_epoch, severity_word, syslog_ts, ts_text, LISTS};
 use super::{chars, is_blank, or_empty, or_none, Raised};
 use crate::pyre::I;
 use crate::value::{head, lower, parse_float, parse_int, strip, Item, Row, Str, Val};
@@ -524,7 +524,7 @@ fn norm_row(r: &Row, plan: &Plan, names: &Names) -> Result<Row, Raised> {
                 }.map(Val::from)
             }
             Kind::Severity => severity(&text, plan.scale)?.map(Val::from),
-            Kind::Ip => find_ipv4(&text).map(Val::from),
+            Kind::Ip => find_ip(&text).map(Val::from),
             Kind::Host => Some(strip(&text)).map(|t| t.rsplit_once('\\').map_or(t, |(_, h)| h).into()),
             Kind::Domain => Some(strip(&text).trim_end_matches('.').into()),
             Kind::Rule if NO_RULE.is_full(&text) => None,

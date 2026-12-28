@@ -229,6 +229,7 @@ struct Chars {
     raw: Vec<u8>,
     next: String,           // decoded, not given yet
     end: bool,
+    stack: Option<Stack>,
 }
 
 impl Chars {
@@ -236,10 +237,14 @@ impl Chars {
         let mut src = Source::open(path)?;
         let mut raw = vec![0; 1 << 20];
         let n = src.fill(&mut raw)?;
-        let mut c = Chars { src, dec: Decoder::new(encoding_of(&raw[..n])), next: String::new(), end: n < raw.len(), raw };
+        let mut c = Chars { src, dec: Decoder::new(encoding_of(&raw[..n])), next: String::new(), end: n < raw.len(), raw, stack: None };
         // A file that is only the start of a mark: Python's reader gives nothing for it.
         if !(c.dec.enc == Encoding::Utf8 && n < 3 && b"\xef\xbb\xbf".starts_with(&c.raw[..n])) {
             c.dec.add(&c.raw[..n], c.end, &mut c.next);
+        }
+        c.stack = Stack::of(&c.next);
+        if let Some(s) = &mut c.stack {
+            c.next = s.lines(&c.next);
         }
         Ok(c)
     }
@@ -253,6 +258,11 @@ impl Chars {
             self.end = got < self.raw.len();
             let from = out.len();
             self.dec.add(&self.raw[..got], self.end, out);
+            if let Some(s) = &mut self.stack {
+                let part = s.lines(&out[from..]);
+                out.truncate(from);
+                out.push_str(&part);
+            }
             have += count(&out[from..]);
         }
         if have > n {
@@ -288,8 +298,78 @@ pub fn read_text(path: &str, limit: Option<usize>) -> Res<String> {
         let last = n < want;
         dec.get_or_insert_with(|| Decoder::new(encoding_of(&raw[..n]))).add(&raw[..n], last, &mut out);
         if last {
-            return Ok(out);
+            return Ok(match Stack::of(head(&out, 1 << 20)) {
+                Some(mut s) => s.lines(&out),
+                None => out,
+            });
         }
+    }
+}
+
+/// JSON objects one after the other that are no JSON lines: each over many lines (jq, a command of a cloud CLI for
+/// each page), or all of them in one line (Firehose). Every object gets a line of its own.
+#[derive(Default)]
+struct Stack {
+    depth: usize,
+    text: bool,                    // in a string
+    escaped: bool,
+}
+
+impl Stack {
+    fn of(start: &str) -> Option<Stack> {
+        let s = start.trim_start_matches(is_space);
+        let end = s.starts_with('{').then(|| json_end(s.as_bytes(), 0, 0))??;
+        let rest = &s[end..];
+        let next = rest.trim_start_matches(is_space);
+        // An object on each line is what the reader has already.
+        (next.starts_with('{') && (s[..end].contains('\n') || !rest[..rest.len() - next.len()].contains('\n'))).then(Stack::default)
+    }
+
+    fn lines(&mut self, s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        let mut from = 0;
+        let b = s.as_bytes();
+        for (i, c) in b.iter().enumerate() {
+            if *c == b'\n' && b.get(i + 1) == Some(&b'{') && self.depth > 0 && !s[..i].trim_end_matches(is_space).ends_with(['[', ',', ':']) {
+                *self = Stack::default();                  // the object before it is cut: this one is whole
+                out.push_str(&s[from..=i]);
+                from = i + 1;
+                continue;
+            }
+            if self.text {
+                match c {
+                    _ if self.escaped => self.escaped = false,
+                    b'\\' => self.escaped = true,
+                    b'"' => self.text = false,
+                    _ => {}
+                }
+                continue;
+            }
+            match c {
+                b'"' => self.text = true,
+                b'{' | b'[' => self.depth += 1,
+                b'}' | b']' => {
+                    self.depth = self.depth.saturating_sub(1);
+                    if self.depth == 0 {
+                        out.push_str(&s[from..=i]);
+                        out.push('\n');
+                        from = i + 1;
+                    }
+                }
+                b'\n' | b'\r' => {
+                    out.push_str(&s[from..i]);
+                    if self.depth > 0 {
+                        out.push(' ');
+                    } else if *c == b'\n' && !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    from = i + 1;
+                }
+                _ => {}
+            }
+        }
+        out.push_str(&s[from..]);
+        out
     }
 }
 

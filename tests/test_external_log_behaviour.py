@@ -453,5 +453,25 @@ class TheBoxDecides(unittest.TestCase):
         self.assertFalse(B.run(norm, {"port-scan": {"enabled": False}}))
 
 
+class LookAlikeMail(unittest.TestCase):
+    """A supplier's name with one sign moved: the start of a payment fraud."""
+    @staticmethod
+    def log(*few):
+        def mail(i, sender):
+            return json.dumps({"ts": iso(BASE + i * 60), "event": "message", "msgid": f"<{i}@x>", "sender": sender, "rcpts": ["ann@example.org"], "subject": "Statement", "verdict": "clean"})
+        return "\n".join([mail(i, ("post@harbour-steel-supply.com", "news@web1services.net")[i % 2]) for i in range(80)] + [mail(100 + i, s) for i, s in enumerate(few)])
+
+    def hits(self, *few):
+        return [r["n"].get("domain") for r in behaviour_rows(self.log(*few)) if "behaviour: mail-look-alike" in r["n"]["detected_by"]]
+
+    def test_attack(self):
+        for sender in ("post@harbour-steelsupply.com", "post@harbour-stee1-supply.com", "post@harbour-steel-suply.com", "post@harbuor-steel-supply.co.uk", "boss@examp1e.org"):
+            self.assertEqual(self.hits(sender, sender), [sender.split("@")[1]], sender)
+
+    def test_clean(self):
+        # the supplier's own other country, its mail server, another machine's number, another company
+        self.assertEqual(self.hits("post@harbour-steel-supply.co.uk", "post@mail.harbour-steel-supply.com", "news@web2services.net", "post@harbour-steel-group.com"), [])
+
+
 if __name__ == "__main__":
     unittest.main()

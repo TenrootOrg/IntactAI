@@ -1,7 +1,9 @@
 //! services/fusion/cloud_audit.py: Azure, Entra ID and Microsoft 365 audit rows, what happened under
 //! one set of names. Facts, never a verdict: levels live in the rules.
 use super::event::loads;
+use super::text::find_ip;
 use super::{chars, gcp_audit, or_empty};
+use crate::behaviour::ENTRA_STEP;
 use crate::keys::public_ip;
 use crate::value::{digit, head, is_space, lower, strip, Row, Str, Val};
 use crate::{json, lazy_re};
@@ -30,7 +32,7 @@ lazy_re!(DATA_PERM, concat!(r"(?i)(?<![\w.])(mail\.(read|readwrite|send)(\.share
 lazy_re!(GUID, r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 lazy_re!(CIDR, r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b");
 lazy_re!(ARM, r"(?i)^microsoft\.[\w.]+/[\w./ -]+$");
-lazy_re!(VAULT, r"^(Secret|Key|Certificate|Vault)[A-Z][A-Za-z]+$");
+lazy_re!(VAULT, r"^(Secret|Key|Certificate|Vault|AccessPolicy)[A-Z][A-Za-z]+$");
 lazy_re!(OF_VAULT, r"(?i)keyvault|auditevent");
 lazy_re!(VAULT_ITEM, r"(?i)https?://[^?]*?/(?:secrets|keys|certificates)/[^/?]+");
 lazy_re!(HIDING_FOLDER, r"(?i)(^|[\\/:])(rss|conversation history|archive)");
@@ -405,7 +407,11 @@ pub fn facts_of<'a, C: Iterator<Item = (&'a Str, &'a Val)>>(cells: impl Fn() -> 
         let item = VAULT_ITEM.find(&what).map_or(&*what, |(a, b)| &what[a..b]);       // without its version
         let who = or_empty(who);
         let said = r.text(&["resultsignature", "resulttype"]);
-        return row(vec![("intact.cloud", "keyvault".into()), ("intact.op", op.into()), ("intact.actor", who.as_ref().into()),
+        // An access policy with the caller's own object id: the account let itself in
+        let given = lower(&r.text(&["addedaccesspolicyobjectidg", "addedaccesspolicyobjectid", "properties.addedaccesspolicy.objectid"]));
+        let own = !given.is_empty() && r.keys.iter().any(|(k, v)| k.contains("claim") && ["objectidentifierg", "objectidentifier", "oidg", "oid"].iter().any(|end| k.ends_with(end))
+            && v.as_str().is_some_and(|v| v.eq_ignore_ascii_case(&given)));
+        return row(vec![("intact.cloud", "keyvault".into()), ("intact.self_access", truth(own)), ("intact.op", op.into()), ("intact.actor", who.as_ref().into()),
                         ("intact.object", lower(item).into()), ("intact.ok", outcome_of(Some(&said.as_str().into())).into()),
                         ("intact.ip", r.text(&["calleripaddress", "source.ip"]).into()),
                         // A person's row has a user name. "Unauthorized" is the vault's normal first answer, before the token.
@@ -457,9 +463,16 @@ fn storage(r: &Fields, op: &str, account: &str, container: &str) -> Row {
     out
 }
 
-/// An application's own sign-in. A person's belongs to the sign-in rules.
+/// An application's own sign-in, or a person's.
 fn app_sign_in(r: &Fields) -> Row {
-    if !r.has(&["serviceprincipalid"]) || r.has(&["userprincipalname"]) {
+    let person = r.text(&["userprincipalname"]);
+    if !person.is_empty() && r.has(&["appdisplayname"]) && r.has(&["risklevelduringsignin"]) {
+        // What joins it with the audit log (config/sigma-cloud/intact_chains.yml). The act itself belongs to the sign-in rules.
+        let code = r.text(&["status.errorcode", "errorcode", "resulttype"]);
+        return row(vec![("intact.cloud", "user-sign-in".into()), ("intact.actor", person.into()), ("intact.ip", r.text(&["ipaddress", "calleripaddress"]).into()),
+                        ("intact.ok", truth(matches!(strip(&code), "" | "0"))), ("intact.risk", lower(&r.text(&["risklevelduringsignin"])).into())]);
+    }
+    if !r.has(&["serviceprincipalid"]) || !person.is_empty() {
         return Row::new();
     }
     let kind = r.text(&["signineventtypes"]) + &r.text(&["category"]) + &r.text(&["type"]);
@@ -467,6 +480,7 @@ fn app_sign_in(r: &Fields) -> Row {
     let code = if code.is_empty() { "0" } else { strip(&code) };
     row(vec![("intact.cloud", "app-sign-in".into()), ("intact.op", "Sign-in activity".into()), ("intact.managed", truth(lower(&kind).contains("managedidentity"))),
              ("intact.actor", r.text(&["appid", "serviceprincipalid"]).into()), ("intact.object", r.text(&["resourcedisplayname"]).into()),
+             ("intact.app_name", r.text(&["serviceprincipalname"]).into()),
              ("intact.ok", truth(code == "0")), ("intact.ip", r.text(&["ipaddress", "calleripaddress", "source.ip"]).into()),
              // 7000215: a WRONG secret. (7000222, an expired one, is every forgotten job.)
              ("intact.secret", match code { "0" => "right", "7000215" => "wrong", _ => "" }.into())])
@@ -555,6 +569,7 @@ fn entra(r: &Fields, op: &str, said: &str) -> Row {
     }
     let name = ts.iter().flat_map(|t| ["userprincipalname", "displayname"].map(|k| t.text(k))).find(|s| !s.is_empty()).unwrap_or(object);
     let mut out = row(vec![("intact.cloud", "entra".into()), ("intact.op", op.into()), ("intact.actor", who.as_str().into()), ("intact.object", name.into()),
+        ("intact.ip", find_ip(&r.text(&["initiatedby.user.ipaddress", "initiatedby.app.ipaddress", "clientip", "actoripaddress"])).unwrap_or_default().into()),
         ("intact.ok", outcome(r, &["properties.result", "resultstatus", "result", "event.outcome", "outcome"]).into())]);
     // Azure renews a managed identity's certificate itself: a new credential nobody added.
     let auto = who_low == "managed service identity";
@@ -616,6 +631,16 @@ fn entra(r: &Fields, op: &str, said: &str) -> Row {
         set("intact.permission_tier", if got.is_empty() { "other" } else { "data" }.into());
     } else if low == "update user" && change("usertype").is_some_and(|(n, o)| lower(n) == "member" && lower(o) == "guest") {
         act = "guest-made-member";
+    } else if low == "remove member from role" && !matches!(who_low.as_str(), "ms-pim" | "azure ad pim") {
+        let old = |k: &str| change(k).map_or("", |(_, o)| o.as_str());
+        let role = old("roledisplayname");
+        act = "role-removed";
+        set("intact.role", role.into());
+        let top = TOP_ROLES.iter().any(|(i, _)| *i == lower(old("roletemplateid"))) || TOP_NAMES.contains(&lower(role).as_str());
+        set("intact.role_tier", if top { "top" } else { "other" }.into());
+    } else if low == "userloggedin" || low == "userloginfailed" && !ENTRA_STEP.contains(&r.text(&["errornumber"]).as_str()) {
+        // The unified audit log: the behaviour rules read these names, and find nothing in Purview's AuditData column
+        set("intact.sign_in", if low == "userloggedin" { "ok" } else { "fail" }.into());
     } else if low == "enable account" {
         act = "account-enabled";
         set("intact.reset", "enabled".into());
@@ -673,7 +698,13 @@ fn entra(r: &Fields, op: &str, said: &str) -> Row {
 fn office(r: &Fields, op: &str) -> Row {
     let low = lower(op);
     let mut out = row(vec![("intact.cloud", "m365".into()), ("intact.op", op.into()), ("intact.actor", r.text(&["userid", "user.id"]).into()),
+                           ("intact.ip", find_ip(&r.text(&["clientip", "clientipaddress", "actoripaddress"])).unwrap_or_default().into()),
                            ("intact.ok", outcome(r, &["resultstatus", "event.outcome"]).into())]);
+    if low.starts_with("searchqueryinitiated") {           // what somebody looked for, a field or a parameter
+        let own = r.text(&["querytext"]);
+        let given = || objects(r.get(&["parameters"]), false).into_iter().find(|p| p.text("Name") == "QueryText").map(|p| p.text("Value")).unwrap_or_default();
+        out.set("intact.query", lower(&if own.is_empty() { given() } else { own }).into());
+    }
     let mail = matches!(low.as_str(), "new-inboxrule" | "set-inboxrule" | "updateinboxrules");
     if !mail && !matches!(low.as_str(), "new-transportrule" | "set-transportrule") {
         return out;

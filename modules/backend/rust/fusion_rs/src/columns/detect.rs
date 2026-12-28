@@ -1,7 +1,7 @@
 //! Which column holds which field: `detect_columns`, `_fits_values`, `_spread`, `_same_columns`.
 use super::names::{asked, cands, field, last_part, leaf_bits, norm, FIELDS};
 use super::normalize::{severity, severity_scale};
-use super::text::{find_ipv4, has_hash, is_digit, shape, ts_of, ts_text, Shape};
+use super::text::{find_ip, has_hash, is_digit, shape, ts_of, ts_text, Shape};
 use super::{chars, or_none, Raised};
 use crate::lazy_re;
 use crate::pyre::I;
@@ -129,7 +129,7 @@ impl Col<'_> {
         }
         let half = |n: usize| 2 * n >= k;
         Ok(match field {
-            "src_ip" | "dst_ip" => half(self.count(|t| find_ipv4(t).is_some())),
+            "src_ip" | "dst_ip" => half(self.count(|t| find_ip(t).is_some())),
             "ts" => {
                 let mut n = 0;
                 for v in &self.vals {
@@ -358,7 +358,8 @@ pub fn detect_columns(rows: &[Row], sample: usize) -> Result<Mapping, Raised> {
             out.push((f, *i));
         }
     }
-    let mut ips = by_shape[0].iter();
+    // The address of the machine that sent the log is no end of a connection.
+    let mut ips = by_shape[0].iter().filter(|i| !matches!(cols[**i].leaf.as_str(), "hostip" | "fromhostip"));
     for f in [const { field("src_ip") }, const { field("dst_ip") }] {
         if !has(&out, f) {
             if let Some(i) = ips.next() {
@@ -381,6 +382,11 @@ pub fn detect_columns(rows: &[Row], sample: usize) -> Result<Mapping, Raised> {
                 alt.retain(|(f, _)| *f != SEVERITY);
             }
         }
+    }
+    // rsyslog as JSON: the level of a log line (6 is information) is no severity.
+    if leaf(&["facility"]) && leaf(&["program", "programname", "facilitylabel", "appname", "procid", "syslogtag", "syslogmessage"]) {
+        out.retain(|(f, _)| *f != SEVERITY);
+        alt.retain(|(f, _)| *f != SEVERITY);
     }
     // The name a client ASKED for is a site, not the machine the row is about.
     let bits = cols.iter().fold(0, |b, c| b | leaf_bits(&c.leaf));

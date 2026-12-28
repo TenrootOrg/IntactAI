@@ -127,6 +127,16 @@ pub fn find_ipv4(s: &str) -> Option<String> {
     (0..b.len()).filter(|i| b[*i] == b'.').find_map(|d| ipv4_at(&b, d)).map(|(x, y)| text(&b[x..y]))
 }
 
+/// The address in a cell: IPv4 anywhere in it, else the cell itself as IPv6 ("[2001:db8::9]:443" too)
+pub fn find_ip(s: &str) -> Option<String> {
+    find_ipv4(s).or_else(|| {
+        let t = strip(s);
+        let t = t.strip_prefix('[').and_then(|t| t.split(']').next()).unwrap_or(t);
+        let t = t.split('%').next().unwrap_or("");
+        (t.matches(':').count() > 1).then(|| t.parse::<std::net::Ipv6Addr>().ok()).flatten().map(|_| lower(t).to_string())
+    })
+}
+
 /// Where a text has the characters that each search starts from; and its hashes, words that are
 /// `\b(?:[a-fA-F0-9]{64}|[a-fA-F0-9]{40}|[a-fA-F0-9]{32})\b`. One walk over the text for all of them.
 #[derive(Default)]
@@ -457,6 +467,9 @@ pub fn shape(v: &str) -> Shape {
     let b = s.as_bytes();
     let dot = s.find('.');
     if dot.is_some_and(|d| if s.is_ascii() { ipv4_at(b, d) == Some((0, b.len())) } else { IPV4.is_full(s) }) {
+        return Shape::Ip;
+    }
+    if s.contains(':') && dot.is_none() && find_ip(s).is_some() {
         return Shape::Ip;
     }
     if is_hash(s) {
