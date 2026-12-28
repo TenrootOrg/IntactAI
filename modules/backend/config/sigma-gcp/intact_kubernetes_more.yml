@@ -89,3 +89,37 @@ detection:
 falsepositives:
 - The set-up of an application
 level: low
+---
+title: Kubernetes Workload Asked for a Role With All Rights
+id: c5416890-f23b-5620-b292-ea612bc226b5
+status: experimental
+description: A program inside the cluster asked for a role that may do everything. This rule tells it also when the cluster refused it or the role was there before. An attacker does this from a container
+  to stay in the cluster.
+references:
+- https://attack.mitre.org/techniques/T1098/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1098.006
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    objectRef.resource:
+    - roles
+    - clusterroles
+    verb:
+    - create
+    - update
+    - patch
+    intact.actor_kind: workload
+    intact.role_gives|contains: everything
+  system:
+    objectRef.namespace: kube-system
+  condition: selection and not system
+falsepositives:
+- A program that installs applications
+level: medium

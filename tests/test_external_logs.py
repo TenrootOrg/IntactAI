@@ -17,7 +17,7 @@ for _p in (os.path.dirname(os.path.abspath(__file__)),
         sys.path.insert(0, _p)
 
 import _optional_deps  # noqa: F401,E402
-from _engine import S, X  # noqa: E402
+from _engine import S, X, lib  # noqa: E402
 from services.fusion import correlate, schema  # noqa: E402
 from services.fusion.mappers import map_external  # noqa: E402
 
@@ -330,6 +330,41 @@ class Shapes(unittest.TestCase):
                          {k: rows[1][k] for k in ("src_ip", "action", "status", "method", "url", "hierarchy")})
         self.assertNotIn("dst_ip", rows[1])                 # "-" is empty
         self.assertNotIn("user", rows[1])
+
+
+class SignInExport(unittest.TestCase):
+    """The sign-in table that the Azure portal gives as a CSV: a country was a machine, a service of Azure a web site,
+    and each right of an application (mail.send) a domain. The file was called "Proxy / DNS"."""
+
+    def test_the_portal_csv(self):
+        head = "TimeGenerated [UTC],IPAddress,OperationName,Category,ResultType,Resource,Location,AppDisplayName,UserPrincipalName,AuthenticationProcessingDetails"
+        text = "\n".join([head] + [f'"6/15/2026, 3:5{i}:19.200 PM",198.51.100.{i},Sign-in activity,SignInLogs,0,Microsoft.aadiam,{c},Office,ann@example.org,'
+                                   '"[{""key"":""Oauth Scope Info"",""value"":""[\'Mail.Send\',\'User.Read.All\',\'Files.ReadWrite\']""}]"' for i, c in enumerate(("US", "DE", "US"))])
+        rows = X.read(text)[1]
+        out = X.normalize(rows, X.detect_columns(rows))
+        self.assertEqual("idp", X.guess_type(out))
+        for r in out:
+            self.assertEqual((None, None, None), tuple(r["n"].get(k) for k in ("host", "domain", "domains")))
+            self.assertEqual("ann@example.org", r["n"]["user"])
+
+    def test_a_service_of_azure_is_no_site_and_no_machine(self):
+        """".network" is a real ending: MICROSOFT.NETWORK made the column one of web sites, and MICROSOFT.KEYVAULT the machine "MICROSOFT"."""
+        rows = X.read("\n".join(json.dumps({"TimeGenerated": f"2026-12-06T10:0{i}:00Z", "ResourceProvider": p, "CallerIPAddress": f"198.51.100.{i}", "OperationName": "SecretGet"})
+                                for i, p in enumerate(("MICROSOFT.NETWORK", "MICROSOFT.NETWORK", "MICROSOFT.NETWORK", "MICROSOFT.NETWORK", "MICROSOFT.KEYVAULT"))))[1]
+        for r in X.normalize(rows, X.detect_columns(rows)):
+            self.assertEqual((None, None), (r["n"].get("domain"), r["n"].get("host")))
+
+    def test_an_api_group_of_kubernetes_is_no_site(self):
+        """An API server that asks authentication.k8s.io every two minutes was "Beaconing"."""
+        rows = X.read("\n".join(json.dumps({"requestReceivedTimestamp": f"2026-12-06T10:0{i}:00Z", "verb": "create", "sourceIPs": ["10.0.0.9"], "user": {"username": "ann"},
+                                            "objectRef": {"apiGroup": "authentication.k8s.io", "resource": "tokenreviews"}}) for i in range(5)))[1]
+        self.assertEqual({None}, {r["n"].get("domain") for r in X.normalize(rows, X.detect_columns(rows))})
+
+    def test_a_site_ends_in_a_name_of_the_internet(self):
+        for good in ("evil.example.org", "shop.co.uk", "a.b.xyz", "c2.top", "abcdefghij.onion", "files.zip.io"):
+            self.assertEqual("domain", lib._classify(good), good)
+        for bad in ("mail.send", "user.read.all", "microsoft.aadiam", "files.readwrite", "srv01.corp", "setup.zip", "java.lang.string"):
+            self.assertIsNone(lib._classify(bad), bad)
 
 
 class FreeText(unittest.TestCase):

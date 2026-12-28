@@ -1027,6 +1027,17 @@ fn items(v: Val) -> Raises<Vec<Val>> {
     })
 }
 
+/// What the checks behind a finding say: who, where, how many. At most three sentences, each with a space before it.
+pub fn told<'a>(attrs: impl Iterator<Item = &'a Row>) -> String {
+    let mut said: Vec<String> = Vec::new();
+    for t in attrs.filter_map(|a| a.get("told")).map(|t| t.to_text().into_owned()) {
+        if said.len() < 3 && !said.contains(&t) {
+            said.push(t);
+        }
+    }
+    said.iter().map(|t| format!(" {}.", t.trim_end_matches('.'))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

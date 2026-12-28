@@ -1,5 +1,6 @@
 """Rules that join two or more events about the same thing (Sigma `temporal`, `temporal_ordered`, `aliases`)
 and the rules of config/sigma-cloud/intact_chains.yml: each has an attack and an everyday example."""
+import glob
 import json
 import os
 import sys
@@ -91,6 +92,9 @@ KEY = {"accessKey": {"accessKeyId": "AKIAEXAMPLENEW", "userName": "help", "statu
 TAKEOVER = [aws("CreateUser", "10:00", req={"userName": "help"}), aws("AttachUserPolicy", "10:01", req=ADMIN), aws("CreateAccessKey", "10:02", req={"userName": "help"}, resp=KEY)]
 METHOD = "User registered security info"
 
+BROKER = {**user_in(risk="none"), "AppId": "29d9ed98-a469-4536-ade2-f981bc1d605e", "AppDisplayName": "Microsoft Authentication Broker", "OriginalTransferMethod": "none"}
+BROWSER = {**user_in(at="10:05", risk="none"), "AppDisplayName": "OfficeHome", "IncomingTokenType": "primaryRefreshToken", "OriginalTransferMethod": "deviceCodeFlow", "UserAgent": "Mozilla/5.0 (Windows NT 10.0)"}
+
 # rule: (attack, [everyday, ...])
 RULES = {
     "M365 Link Opened Before Defender Took the Mail Back": (
@@ -116,6 +120,16 @@ RULES = {
          [{**TAKEOVER[0], "userAgent": "APN/1.0 HashiCorp/1.0 Terraform/1.9"}, *TAKEOVER[1:]],
          [TAKEOVER[0], {**TAKEOVER[1], "errorCode": "AccessDenied"}, TAKEOVER[2]],
          [TAKEOVER[0], TAKEOVER[1], aws("CreateAccessKey", "15:02", req={"userName": "help"}, resp=KEY)]]),
+    "AWS User Asked What It May Do": (
+        [aws("ListUserPolicies", req={"userName": "ann"}), aws("ListAttachedUserPolicies", "10:01", req={"userName": "ann"})],
+        [[aws("ListUserPolicies", req={"userName": "ann"}), aws("ListUserPolicies", "10:01", req={"userName": "ann"})],          # one question
+         [aws("ListUserPolicies", req={"userName": "bob"}), aws("ListAttachedUserPolicies", "10:01", req={"userName": "bob"})],   # an administrator
+         [aws(n, req={"userName": "ann"}, sessionCredentialFromConsole="true") for n in ("ListUserPolicies", "ListAttachedUserPolicies")],
+         [aws(n, req={"userName": "ann"}, userAgent="APN/1.0 Terraform/1.9") for n in ("ListUserPolicies", "ListAttachedUserPolicies")]]),
+    "AWS User Asked What It May Do, Then Reached a Secret or Ran Code": (
+        [aws("GetUserPolicy", req={"userName": "ann", "policyName": "p"}), aws("GetSecretValue", "10:05", req={"secretId": "s"})],
+        [[aws("GetSecretValue", "09:55", req={"secretId": "s"}), aws("GetUserPolicy", req={"userName": "ann", "policyName": "p"})],
+         [aws("GetUserPolicy", req={"userName": "ann", "policyName": "p"}), aws("GetSecretValue", "10:05", req={"secretId": "s"}, errorCode="AccessDenied")]]),
     "AWS Key of Another User Made and Used From One Address": (
         [TAKEOVER[2], aws("GetUser", "10:09", who="AKIAEXAMPLENEW")],
         [[TAKEOVER[2], aws("GetUser", "10:09", who="AKIAEXAMPLENEW", ip=OFFICE)],                     # the program that got the key
@@ -125,6 +139,11 @@ RULES = {
         [[user_in(risk="none"), audit("Register device", "PC-1", "10:05")],                           # an ordinary sign-in
          [{**user_in(risk="none"), "AuthenticationProtocol": "deviceCode"}, audit("Register device", "PC-1", "10:05", ip=OFFICE)],
          [{**user_in(risk="none", code="50199"), "AuthenticationProtocol": "deviceCode"}, audit("Register device", "PC-1", "10:05")]]),
+    "Entra Device Code Used to Register, Then a Browser Opened the Account": (
+        [{**BROKER, "AuthenticationProtocol": "deviceCode"}, BROWSER],
+        [[{**BROKER, "AppId": "1", "AppDisplayName": "Microsoft Azure PowerShell", "AuthenticationProtocol": "deviceCode"}, BROWSER],     # an administrator at the command line
+         [BROKER, BROWSER], [{**BROKER, "AuthenticationProtocol": "deviceCode"}, {**BROWSER, "OriginalTransferMethod": "none"}],
+         [{**BROKER, "AuthenticationProtocol": "deviceCode"}, {**BROWSER, "UserPrincipalName": "bob@example.org"}]]),
     "Entra Device Registered and Removed Again Within an Hour": (
         [audit("Register device", "PC-1"), audit("Unregister device", "PC-1", "10:05")],
         [[audit("Register device", "PC-1"), audit("Unregister device", "PC-2", "10:05")],
@@ -186,6 +205,17 @@ class Chains(unittest.TestCase):
                 for d in self.docs:
                     if "name" in d:
                         self.assertNotIn(d["title"], said)
+
+    def test_a_rule_of_its_own_is_not_silent_because_a_count_uses_it(self):
+        """A base rule of a count reports nothing itself, unless the count says `generate`: "Startup Script Read By A Person" was silent."""
+        rules, heard, bases = {}, set(), set()
+        for path in glob.glob(os.path.join(_HERE, "../modules/backend/config/sigma-*/intact*.yml")):
+            with open(path) as fh:
+                for d in filter(None, yaml.safe_load_all(fh)):
+                    rules[d.get("name")] = d
+                    c = d.get("correlation") or {}
+                    (heard if c.get("generate") or d.get("generate") else bases).update(c.get("rules") or [])
+        self.assertEqual([], [rules[n]["title"] for n in bases - heard if n in rules and rules[n]["level"] != "informational" and "(counted event)" not in rules[n]["title"]])
 
     def test_the_finding_names_its_links_and_who(self):
         n = found(RULES["M365 Link Opened Before Defender Took the Mail Back"][0])["M365 Link Opened Before Defender Took the Mail Back"]

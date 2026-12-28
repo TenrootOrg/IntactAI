@@ -195,12 +195,33 @@ fn left(items: &[Item], rules: &Rules, rows: &[(Option<f64>, &[Seen])], done: Ve
     Val::List(of.into_iter().flat_map(|(a, b)| a.into_iter().chain(b)).collect())
 }
 
+/// A field of a log in the words of a person, for one and for many
+fn plain(field: &str) -> (&str, &str) {
+    match &*field.to_ascii_lowercase() {
+        "intact.actor" | "useridentity.arn" | "useridentity.username" | "user" | "userid" | "subjectusername" | "targetusername" | "account" | "actor" | "identity" | "username" | "userprincipalname"
+        | "actor.user.uid" | "actor.alternateid" | "actor.email" | "caller_user_name" | "saas.userid" | "intact.db_user" | "requestparameters.username" => ("account", "accounts"),
+        "intact.ip" | "ipaddress" | "sourceipaddress" | "sourceips" | "src_ip" | "c-ip" | "clientip" | "address" | "initiatorip" | "src_endpoint.ip" => ("address", "addresses"),
+        "dst_ip" | "responderip" => ("target address", "target addresses"),
+        "computer" | "workstation" | "device" | "host" | "requestparameters.instanceid" => ("machine", "machines"),
+        "eventname" | "intact.op" | "intact.event" | "operation" | "intact.change" => ("act", "acts"),
+        "intact.object" | "objectid" => ("object", "objects"),
+        "intact.mailbox" | "mailbox" | "mailboxownerupn" => ("mailbox", "mailboxes"),
+        "commandline" => ("command", "commands"),
+        "targetfilename" | "relativetargetname" => ("file", "files"),
+        "image" | "intact.program" | "processname" => ("program", "programs"),
+        "awsregion" => ("region", "regions"),
+        "requestparameters.secretid" | "intact.secret" => ("secret", "secrets"),
+        "objectref.resource" => ("kind of object", "kinds of objects"),
+        _ => (field, field),
+    }
+}
+
 /// The detection row of one count over a time window; `ms`: what its members say
 pub fn count_row(h: &Hit, ms: &[&Row]) -> Item {
     let c = h.rule;
     let what = match c.field {
         _ if c.chain.is_some() => c.parts.join(if c.chain == Some(true) { ", then " } else { " + " }),
-        Some(f) if c.distinct => format!("{} different {}", h.count, f.raw),
+        Some(f) if c.distinct => format!("{} different {}", h.count, plain(&f.raw).1),
         _ => format!("{} events", h.count),
     };
     let within = match c.timespan {
@@ -209,7 +230,7 @@ pub fn count_row(h: &Hit, ms: &[&Row]) -> Item {
         s if s % 60 == 0 => format!("{} min", s / 60),
         s => format!("{s} s"),
     };
-    let group: Vec<String> = h.group.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k} {v}")).collect();
+    let group: Vec<String> = h.group.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{} {v}", plain(k).0)).collect();
     let about = if group.is_empty() { String::new() } else { format!(" for {}", group.join(", ")) };
     let summary = format!("{what} within {within}{about}");
     let mut n = Row::new();

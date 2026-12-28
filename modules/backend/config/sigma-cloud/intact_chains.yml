@@ -967,3 +967,217 @@ correlation:
 falsepositives:
 - A user who connects a known application with the mailbox
 level: medium
+---
+title: AWS User Read Its Own Rights
+name: chain_aws_own_rights
+id: f4a0cb15-2364-523b-b1d6-e71c43e85c6a
+status: experimental
+description: 'Counted by: AWS User Asked What It May Do'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1087.004
+- attack.t1069.003
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName:
+    - ListUserPolicies
+    - ListAttachedUserPolicies
+    - GetUserPolicy
+    - ListGroupsForUser
+    requestParameters.userName|fieldref: userIdentity.userName
+  console:
+    intact.console: 'true'
+  tool:
+    userAgent|contains:
+    - Terraform
+    - Pulumi
+    - CloudFormation
+    - aws-internal
+    - AWS Internal
+  failed:
+    errorCode|exists: true
+  condition: selection and not console and not tool and not failed
+level: informational
+---
+title: AWS User Asked What It May Do
+id: 109de739-f788-573c-9581-4c33512a8259
+status: experimental
+description: A user or its key read its own rights in two or more ways within an hour, outside the console. A person usually knows the rights of the account. The first thing that a thief does with a stolen
+  key is to ask this.
+references:
+- https://attack.mitre.org/techniques/T1087/004/
+- https://attack.mitre.org/techniques/T1069/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1087.004
+- attack.t1069.003
+correlation:
+  type: value_count
+  rules:
+  - chain_aws_own_rights
+  group-by:
+  - userIdentity.arn
+  timespan: 1h
+  condition:
+    gte: 2
+    field: eventName
+falsepositives:
+- A developer who looks for the reason of a refused request
+level: medium
+---
+title: AWS Secret, Code or Function Reached
+name: chain_aws_reach
+id: 9f4b9bf2-1d44-5771-b4b2-2cfc7454560f
+status: experimental
+description: 'Joined by: AWS User Asked What It May Do, Then Reached a Secret or Ran Code'
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.execution
+- attack.t1555.006
+- attack.t1648
+logsource:
+  product: aws
+  service: cloudtrail
+detection:
+  selection:
+    eventName|startswith:
+    - GetSecretValue
+    - GetFunction2
+    - Invoke2
+    - CreateFunction2
+    - SendCommand
+    - StartSession
+    - AssumeRole
+    - CreateAccessKey
+    - SetDefaultPolicyVersion
+    - CreateStack
+    - RunInstances
+    - PassRole
+  invoke:
+    eventName: Invoke
+  console:
+    intact.console: 'true'
+  failed:
+    errorCode|exists: true
+  condition: (selection or invoke) and not console and not failed
+level: informational
+---
+title: AWS User Asked What It May Do, Then Reached a Secret or Ran Code
+id: e9202a75-dd59-516a-b80a-a553788c8699
+status: experimental
+description: A user or its key read its own rights outside the console. Within an hour it read a secret or the code of a function, ran code, took a role, or made a new key.
+references:
+- https://attack.mitre.org/techniques/T1087/004/
+- https://attack.mitre.org/techniques/T1555/006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.credential-access
+- attack.t1087.004
+- attack.t1555.006
+- attack.t1648
+- attack.t1548.005
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_aws_own_rights
+  - chain_aws_reach
+  group-by:
+  - userIdentity.arn
+  timespan: 1h
+falsepositives:
+- 'A developer who tests new rights: confirm with this person'
+level: medium
+---
+title: Entra Device Code for the Program That Registers Devices
+name: chain_entra_code_broker
+id: 57e03ae0-476c-5f69-9027-5228486768d0
+status: experimental
+description: A sign-in with a code from another computer went to the program that registers devices.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1528
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  code:
+    intact.cloud: user-sign-in
+    intact.ok: 'true'
+  now:
+    AuthenticationProtocol: deviceCode
+  moved:
+    OriginalTransferMethod: deviceCodeFlow
+  broker:
+    AppId: 29d9ed98-a469-4536-ade2-f981bc1d605e
+  name:
+    AppDisplayName: Microsoft Authentication Broker
+  condition: code and (now or moved) and (broker or name)
+level: informational
+---
+title: Entra Browser With a Token From a Device Code
+name: chain_entra_code_browser
+id: ef3205df-d9dc-5397-b45c-967f02b9b99d
+status: experimental
+description: A browser opened a service with a token that began with a device code.
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1550.001
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  code:
+    intact.cloud: user-sign-in
+    intact.ok: 'true'
+  now:
+    AuthenticationProtocol: deviceCode
+  moved:
+    OriginalTransferMethod: deviceCodeFlow
+  token:
+    IncomingTokenType|contains: primaryRefreshToken
+    UserAgent|startswith: Mozilla/
+  condition: code and moved and token and not now
+level: informational
+---
+title: Entra Device Code Used to Register, Then a Browser Opened the Account
+id: 1aa158bb-1dee-59dd-bac1-ce03f1aec3dc
+status: experimental
+description: 'A code from another computer gave a token for the program that registers devices. Within a day a browser opened the account with this token. Tools for stolen codes work in this way: the attacker
+  then reads the mail with no password and no second factor.'
+references:
+- https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-authentication-flows
+- https://attack.mitre.org/techniques/T1528/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1528
+- attack.t1550.001
+- attack.t1098.005
+correlation:
+  type: temporal_ordered
+  rules:
+  - chain_entra_code_broker
+  - chain_entra_code_browser
+  group-by:
+  - intact.actor
+  timespan: 1d
+falsepositives:
+- A new shared computer that was set up with a code
+level: high

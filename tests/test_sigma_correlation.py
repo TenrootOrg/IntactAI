@@ -173,7 +173,7 @@ class IngestPass(unittest.TestCase):
         self.assertNotIn("user", n, "the users vary: they are what was counted")
         self.assertEqual(["sigma: One source failing against many accounts"], n["detected_by"])
         self.assertEqual(["T1110.003"], n["mitre"])
-        self.assertEqual("6 different TargetUserName within 30 min for IpAddress 10.0.0.9", n["message"])
+        self.assertEqual("6 different accounts within 30 min for address 10.0.0.9", n["message"])
         self.assertEqual((6, "2026-10-20T10:00:00Z", "2026-10-20T10:02:30Z", [0, 1, 2, 3, 4, 5]),
                          (raw["count"], raw["first"], raw["last"], raw["example_rows"]))
 
@@ -190,7 +190,7 @@ class IngestPass(unittest.TestCase):
                 r["n"]["host"], r["n"]["src_ip"] = f"srv{i % 4}", "" if i % named else r["n"]["src_ip"]
             n = self.X.correlation_pass(rows)[0]["n"]
             self.assertEqual((said, None), (n.get("src_ip"), n.get("host")))
-            self.assertTrue(n["message"].endswith(" for TargetUserName alice | Machines: srv0, srv1, srv2, srv3"), n["message"])
+            self.assertTrue(n["message"].endswith(" for account alice | Machines: srv0, srv1, srv2, srv3"), n["message"])
         for i, r in enumerate(rows := self.rows(["alice"] * 20)):
             r["n"]["host"] = f"srv{i}"
         self.assertTrue(self.X.correlation_pass(rows)[0]["n"]["message"].endswith("srv14 and more"))

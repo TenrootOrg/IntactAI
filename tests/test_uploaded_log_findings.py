@@ -111,6 +111,17 @@ class Text(unittest.TestCase):
         got = self.messages([row(i, "203.0.113.9", "R", "sigma: R", message=m) for i, m in enumerate(many)])
         self.assertTrue(got[0].endswith("for user u8; and 2 more"), got[0])
 
+    def test_the_summary_tells_the_sentence_of_a_check_but_not_a_log_line(self):
+        """The finding said "matched 1x"; who, where and what stood only on its event. A log line can hold a password."""
+        from services.fusion import correlate
+        for by, said, told in (("behaviour: new-network", "ann worked from other networks on 4 earlier days, then from 203.0.113.0/24: copied mail folders", True),
+                               ("sigma: R", "6 different accounts within 30 min for address 203.0.113.9", True),
+                               ("sigma: R", "A read, then B sent within 1 h for account ann", True),
+                               ("sigma: R", "login within reach for ann password=hunter2", False)):
+            ents, rels = M.map_external({"External.web": [row(1, "203.0.113.9", "R", by, message=said)]}, run_id="r", data_type="web", label="x")[:2]
+            f = [f for f in correlate.assemble("c", [(ents, rels)], ["r"]).findings if " R" in f.title]
+            self.assertEqual([told], [said in x.summary for x in f], said)
+
     def test_one_count_names_the_address_and_the_machines(self):
         """An application ran 222 commands on eleven machines, and the finding named neither them nor the address:
         the end of an Azure operation does not say who called (2026-12-28)."""

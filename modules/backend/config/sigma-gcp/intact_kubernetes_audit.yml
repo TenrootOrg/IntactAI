@@ -1305,3 +1305,93 @@ detection:
 falsepositives:
 - An administrator who looks for an error on a node
 level: medium
+---
+title: Kubernetes Administrator Act Refused
+name: intact_kubernetes_admin_act_refused
+id: b8b7a3b1-a856-5713-a8ad-e3e47bff995b
+status: experimental
+description: A caller asked for cluster rights, a new account or its token, a command inside a container or a control of all machines, and the cluster refused it.
+references:
+- https://attack.mitre.org/techniques/T1098/006/
+- https://attack.mitre.org/techniques/T1528/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.t1098.006
+- attack.t1528
+logsource:
+  product: kubernetes
+  service: audit
+detection:
+  selection:
+    intact.ok: 'false'
+    responseStatus.code:
+    - 401
+    - 403
+  platform:
+    intact.routine: 'true'
+  scanner:
+    intact.actor_kind: anonymous
+  cluster:
+    objectRef.resource:
+    - clusterroles
+    - clusterrolebindings
+    verb:
+    - create
+    - update
+    - patch
+    - bind
+    - escalate
+  token:
+    objectRef.resource: serviceaccounts
+    verb: create
+  inside:
+    objectRef.subresource:
+    - exec
+    - attach
+    - ephemeralcontainers
+    - proxy
+  as:
+    verb: impersonate
+  machine:
+    objectRef.resource:
+    - daemonsets
+    - mutatingwebhookconfigurations
+    - validatingwebhookconfigurations
+    verb: create
+  condition: selection and (cluster or token or inside or as or machine) and not platform and not scanner
+falsepositives:
+- A new program without its rights
+level: low
+---
+title: Kubernetes Different Administrator Acts Refused
+id: c8bc4e92-26fe-5ea0-ab7c-981f8dcaff92
+status: experimental
+description: One caller asked for two or more different administrator acts within 10 minutes, for example cluster rights and the token of an account, and the cluster refused them. A program without its
+  rights asks for the same thing again and again. A person who tests a stolen token asks for different things.
+references:
+- https://attack.mitre.org/techniques/T1098/006/
+- https://attack.mitre.org/techniques/T1613/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.discovery
+- attack.t1098.006
+- attack.t1528
+- attack.t1613
+correlation:
+  generate: true
+  type: value_count
+  rules:
+  - intact_kubernetes_admin_act_refused
+  group-by:
+  - intact.actor
+  timespan: 10m
+  condition:
+    gte: 2
+    field: intact.what
+falsepositives:
+- The set-up of an application without its rights
+level: medium

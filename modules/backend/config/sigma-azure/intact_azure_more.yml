@@ -1390,3 +1390,72 @@ detection:
 falsepositives:
 - A test system is no longer necessary
 level: low
+---
+title: Entra Code Sign-in for the Program That Registers Devices
+id: 1a3ebe1c-e0bd-5718-bc8e-276feadda423
+status: experimental
+description: A sign-in with a code from another computer went to the Microsoft Authentication Broker. Its token can register a device and then open each service of the account. Attackers send such codes
+  in mails and chats.
+references:
+- https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-authentication-flows
+- https://attack.mitre.org/techniques/T1528/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.persistence
+- attack.t1528
+- attack.t1098.005
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  code:
+    intact.cloud: user-sign-in
+    intact.ok: 'true'
+  now:
+    AuthenticationProtocol: deviceCode
+  moved:
+    OriginalTransferMethod: deviceCodeFlow
+  broker:
+    AppId: 29d9ed98-a469-4536-ade2-f981bc1d605e
+  name:
+    AppDisplayName: Microsoft Authentication Broker
+  condition: code and (now or moved) and (broker or name)
+falsepositives:
+- A new meeting room device or a computer without a keyboard
+level: medium
+---
+title: Entra Browser Opened With a Token That Began With a Device Code
+id: 235aba06-2a45-507c-a39d-de2866b06619
+status: experimental
+description: A browser opened a service with the lasting token of a device, and this token began with a code that was typed on another computer. An administrator who uses codes for command-line programs
+  has this too. An attacker who got the code from a mail works in this way.
+references:
+- https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-authentication-flows
+- https://attack.mitre.org/techniques/T1528/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.lateral-movement
+- attack.t1528
+- attack.t1550.001
+logsource:
+  product: azure
+  service: signinlogs
+detection:
+  code:
+    intact.cloud: user-sign-in
+    intact.ok: 'true'
+  now:
+    AuthenticationProtocol: deviceCode
+  moved:
+    OriginalTransferMethod: deviceCodeFlow
+  token:
+    IncomingTokenType|contains: primaryRefreshToken
+    UserAgent|startswith: Mozilla/
+  condition: code and moved and token and not now
+falsepositives:
+- An administrator who signs in to command-line programs with a code
+level: low

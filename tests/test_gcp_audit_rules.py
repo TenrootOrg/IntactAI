@@ -247,6 +247,10 @@ RULES = {
         [gke("patch", "core/v1/namespaces/shop/configmaps/app", {}, who=SCHEDULER), gke("patch", "apps/v1/namespaces/shop/deployments/web/status", {}), gke("patch", "core/v1/namespaces/shop/pods/p", {})]),
     "Kubernetes All Events of a Namespace Deleted": ([gke("deletecollection", "core/v1/namespaces/shop/events")], [gke("deletecollection", "core/v1/namespaces/shop/events", who="system:serviceaccount:kube-system:namespace-controller")]),
     "Kubernetes Many Different Requests Denied": (many(10, lambda i: gke("list", f"apps/v1/x{i}", at=i, code=7, allow=False)), many(40, lambda i: gke("list", "apps/v1/x", at=i, code=7, allow=False))),
+    "Kubernetes Different Administrator Acts Refused": (
+        [gke("create", "rbac.authorization.k8s.io/v1/clusterroles/r", {}, who=POD, code=7, allow=False), gke("create", "core/v1/namespaces/shop/serviceaccounts/s/token", {}, who=POD, at=1, code=7, allow=False)],
+        many(9, lambda i: gke("create", "rbac.authorization.k8s.io/v1/clusterroles/r", {}, who=POD, at=i, code=7, allow=False))                                  # a program that tries again
+        + [gke("list", "core/v1/pods", who=POD, at=10, code=7, allow=False)]),
     "Kubernetes Many Workloads or Namespaces Deleted by a Person": (many(10, lambda i: gke("delete", f"apps/v1/namespaces/shop/deployments/d{i}", at=i)), many(30, lambda i: gke("delete", f"apps/v1/namespaces/shop/deployments/d{i}", at=i, who=SA))),
     "Kubernetes Workload Account Tries What It May List": (many(3, lambda i: gke("list", f"core/v1/namespaces/n{i}/secrets", who=POD, at=i, code=7, allow=False)),
                                                            many(9, lambda i: gke("list", f"core/v1/namespaces/n{i}/secrets", who=POD, at=i, code=7, allow=False, agent="operator/v2 client-go")) + many(9, lambda i: gke("list", "core/v1/secrets", who=POD, at=i, code=7, allow=False))),

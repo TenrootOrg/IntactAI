@@ -299,8 +299,8 @@ pub fn group_simultaneous_detections(g: &mut FusionGraph, grouping: &Grouping) -
             occ_count: fs.iter().map(|f| hits(f)).sum(), occ_latest: fs.iter().filter_map(|f| or(&f.occ_latest, &f.ts).clone()).max(), aliases,
             parts: by_time.iter().map(|f| part_of(f, rule_part(&f.title))).collect(), lowered_by: top.lowered_by.clone(),
             ..Finding::new(fid(&["grp", asset, logged, &first.id]), format!("{} (+{} related) on {host}", rule_part(&top.title), fs.len() - 1), &top.severity,
-                           "high", format!("{} detections matched the same event at {second}Z on {host}: {}.", fs.len(),
-                                           rules.into_iter().collect::<Vec<_>>().join("; ")))
+                           "high", format!("{} detections matched the same event at {second}Z on {host}: {}.{}", fs.len(),
+                                           rules.into_iter().collect::<Vec<_>>().join("; "), schema::told(fs.iter().flat_map(|f| &f.entity_ids).filter_map(|e| Some(&g.entities.get(e)?.attrs)))))
         });
         merged.extend(fs.iter().map(|f| f.id.clone()));
     }

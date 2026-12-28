@@ -135,26 +135,9 @@ pub fn shape(v: &str) -> Option<Shape> {
         || is_domain(s.trim_end_matches('.')) && !CODE_NAME.is_match(s)).then_some(Shape::Other)
 }
 
-const NOT_PUBLIC: [&str; 13] = ["local", "internal", "lan", "intranet", "corp", "home", "localdomain", "localhost", "test", "example", "invalid",
-                                "ad", "dmz"];
-const FILE_ENDS: [&str; 46] = ["exe", "dll", "sys", "txt", "log", "dat", "tmp", "bin", "ini", "xml", "json", "db", "lnk", "bat", "ps1", "vbs", "js",
-    "msi", "cab", "zip", "png", "jpg", "jpeg", "ico", "mui", "config", "manifest", "etl", "evtx", "pf", "old", "bak", "rs", "py", "html", "css",
-    "node", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "rar"];
-const BENIGN: [&str; 4] = ["live.com", "google.com", "azureedge.net", "akamaized.net"];
-const BENIGN_TREE: [&str; 9] = ["microsoft.com", "windows.com", "msftncsi.com", "windowsupdate.com", "office.com", "office365.com", "msn.com",
-                                "bing.com", "gstatic.com"];
 
-/// `keys.classify_indicator(s) == "domain"`
 pub fn is_domain(s: &str) -> bool {
-    if !s.contains('.') {
-        return false;
-    }
-    let s = lower(strip(s));
-    let (front, last) = s.rsplit_once('.').unwrap_or(("", ""));
-    (2..25).contains(&last.len()) && last.bytes().all(|c| c.is_ascii_lowercase())
-        && front.split('.').all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'))
-        && !NOT_PUBLIC.contains(&last) && !FILE_ENDS.contains(&last) && !BENIGN.contains(&&*s)
-        && !BENIGN_TREE.iter().any(|d| s.strip_suffix(d).is_some_and(|r| r.is_empty() || r.ends_with('.')))
+    s.contains('.') && crate::keys::is_domain(&lower(strip(s)))
 }
 
 /// `_is_header`: a second header in the middle of a CSV. The cheap questions are asked first.

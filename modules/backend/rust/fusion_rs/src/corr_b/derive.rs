@@ -451,7 +451,8 @@ fn detections(g: &FusionGraph, fleet: i64, cfg: &Phases, seen: &mut Seen, out: &
                 let names = paths_of(&eps).iter().map(|p| lower(file_name(p))).collect();
                 on_disk_row(&t.title, &host, &eps, &records.get_or_insert_with(|| ExecutionRecords::read(g)).of(&asset_id, &names))?
             } else {
-                (format!("{name} on {host}"), format!("{name} matched {}× on {host}.", commas(n)), Vec::new())
+                let told = crate::schema::told(eps.iter().map(|e| &e.attrs));
+                (format!("{name} on {host}"), format!("{name} matched {}× on {host}.{told}", commas(n)), Vec::new())
             };
             let mut mitre = Vec::new();                    // ids that a mapper read off the detection itself
             for e in &eps {

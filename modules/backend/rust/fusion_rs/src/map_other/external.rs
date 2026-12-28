@@ -27,7 +27,8 @@ const LOCS: usize = 6;
 const ACTORS_MAX: usize = 3;
 /// Addresses whose deeds a finding tells
 const TOLD: usize = 6;
-lazy_re!(COUNTED, r"\d+ (?:events|different .+?) within \d+ (?:h|min|s) for (.+?)(?: \| |$)");
+lazy_re!(CHAINED, r".+?, then .+? within \d+ (?:days|h|min|s) for |.+? \+ .+? within \d+ (?:days|h|min|s) for ");
+lazy_re!(COUNTED, r"\d+ (?:events|different .+?) within \d+ (?:days|h|min|s) for (.+?)(?: \| |$)");
 const ANCHOR: u32 = u32::MAX;
 
 // ---- one row, as text ------------------------------------------------------------------------
@@ -938,6 +939,10 @@ fn finish(d: Done, o: &About) -> Result<Contribution, Failed> {
                 let more = numbers.len().saturating_sub(TOLD);
                 let l: Vec<&str> = numbers.values().take(TOLD).map(|m| &**m).collect();
                 a.set("message", format!("{}{}", l.join("; "), if more > 0 { format!("; and {} more", thousands(more)) } else { String::new() }).into());
+            }
+            // The sentence of a check goes into the summary of the finding. The text of a log line does not: it can hold a password.
+            if !told.is_empty() || !numbers.is_empty() || CHAINED.begin(&a.text("message")).is_some() {
+                a.set("told", a.text("message").into());
             }
             if !apart.is_empty() {
                 let from = counts(once.values().rev().filter_map(|h| said(h, F::SrcIp)), 5);

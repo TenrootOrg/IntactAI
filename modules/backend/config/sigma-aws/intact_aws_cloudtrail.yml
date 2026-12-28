@@ -2897,6 +2897,7 @@ tags:
 - attack.credential-access
 - attack.t1552.005
 correlation:
+  generate: true
   type: value_count
   rules:
   - intact_aws_userdata_read

@@ -336,31 +336,9 @@ pub fn indicators(s: &str) -> [Vec<String>; 4] {
     out
 }
 
-/// keys.classify_indicator(s) == "domain"
 pub fn is_domain(s: &str) -> bool {
     let s = strip(s);
-    let s = if s.bytes().any(|c| !c.is_ascii() || c.is_ascii_uppercase()) { Cow::Owned(lower(s)) } else { Cow::Borrowed(s) };
-    let Some((labels, last)) = s.rsplit_once('.') else { return false };
-    if !(2..=24).contains(&last.len()) || !last.bytes().all(|c| c.is_ascii_lowercase())
-        || !labels.split('.').all(|l| !l.is_empty() && l.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')) {
-        return false;
-    }
-    if matches!(last, "local" | "internal" | "lan" | "intranet" | "corp" | "home" | "localdomain" | "localhost" | "test" | "example" | "invalid"
-        | "ad" | "dmz") {
-        return false;
-    }
-    // A file's ending (one with a digit in it is no last label anyway)
-    if matches!(last, "exe" | "dll" | "sys" | "txt" | "log" | "dat" | "tmp" | "bin" | "ini" | "xml" | "json" | "db" | "lnk" | "bat" | "vbs" | "js"
-        | "msi" | "cab" | "zip" | "png" | "jpg" | "jpeg" | "ico" | "mui" | "config" | "manifest" | "etl" | "evtx" | "pf" | "old" | "bak" | "rs"
-        | "py" | "html" | "css" | "node" | "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "rtf" | "rar" | "gz") {
-        return false;
-    }
-    if matches!(&*s, "live.com" | "google.com" | "azureedge.net" | "akamaized.net") {
-        return false;
-    }
-    // With their subdomains
-    !["microsoft.com", "windows.com", "msftncsi.com", "windowsupdate.com", "office.com", "office365.com", "msn.com", "bing.com", "gstatic.com"]
-        .iter().any(|d| s.strip_suffix(d).is_some_and(|h| h.is_empty() || h.ends_with('.')))
+    if s.bytes().any(|c| !c.is_ascii() || c.is_ascii_uppercase()) { crate::keys::is_domain(&lower(s)) } else { crate::keys::is_domain(s) }
 }
 
 /// `_SEV_WORDS`

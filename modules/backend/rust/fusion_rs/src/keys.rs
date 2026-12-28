@@ -4,11 +4,15 @@ use crate::lazy_re;
 use crate::schema::{add, order, same, type_name, Dict, Entity, Raises};
 use crate::ts::{self, Moment};
 use crate::value::{digit, head, is_space, lower, parse_int, strip, Row, Str, Val};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use sha1::{Digest, Sha1};
 use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::LazyLock;
 
+/// The last part of each real name on the internet (data.iana.org, 2026-12-28), and three of hidden networks.
+/// Without it `mail.send`, a right of an application, and `Microsoft.aadiam`, a service of Azure, were web sites.
+static ENDINGS: LazyLock<FxHashSet<&str>> = LazyLock::new(|| include_str!("endings.txt").lines().collect());
 const FILE_EXT: &[&str] = &["exe", "dll", "sys", "txt", "log", "dat", "tmp", "bin", "ini", "xml", "json", "db", "lnk", "bat", "ps1", "vbs", "js", "msi", "cab",
     "zip", "png", "jpg", "jpeg", "ico", "mui", "config", "manifest", "etl", "evtx", "pf", "old", "bak", "rs", "py", "html", "css", "node", "pdf", "doc", "docx",
     "xls", "xlsx", "ppt", "pptx", "rtf", "7z", "rar", "gz"];
@@ -68,10 +72,12 @@ pub fn dotted_quad(s: &str) -> bool {
     }) && n == 4
 }
 
-fn domain(s: &str) -> Option<&str> {
-    let (head, last) = s.rsplit_once('.')?;
+/// The name of a site on the internet, in lower case, that is no everyday one of Microsoft or Google?
+pub fn is_domain(s: &str) -> bool {
+    let Some((head, last)) = s.rsplit_once('.') else { return false };
     let label = |l: &str| !l.is_empty() && l.bytes().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-'));
-    ((2..=24).contains(&last.len()) && last.bytes().all(|c| c.is_ascii_lowercase()) && head.split('.').all(label)).then_some(last)
+    head.split('.').all(label) && ENDINGS.contains(last) && !INTERNAL_TLD.contains(&last) && !FILE_EXT.contains(&last) && !BENIGN_DOM.contains(&s)
+        && !BENIGN_DOM_TREE.iter().any(|d| s.strip_suffix(*d).is_some_and(|h| h.ends_with('.')))
 }
 
 /// `classify_indicator`
@@ -90,12 +96,7 @@ pub fn classify(value: &str) -> Option<Kind> {
     if matches!(s.len(), 32 | 40 | 64) && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
         return Some(Kind::Hash);
     }
-    let last = domain(&s)?;
-    let benign = |d: &&str| s.strip_suffix(*d).is_some_and(|h| h.ends_with('.'));
-    if INTERNAL_TLD.contains(&last) || FILE_EXT.contains(&last) || BENIGN_DOM.contains(&&*s) || BENIGN_DOM_TREE.iter().any(benign) {
-        return None;
-    }
-    Some(Kind::Domain)
+    is_domain(&s).then_some(Kind::Domain)
 }
 
 // ---- names, times and ids --------------------------------------------------------------------
