@@ -163,6 +163,11 @@ pub fn not_served(status: &str) -> bool {
         || matches!(status, "301" | "308" | "502" | "503" | "504")
 }
 
+/// A command in which Ansible does nothing else than make, start and delete its own module: each word must be one of these.
+const ANSIBLE_WORDS: &str = r#"[\w./@~-]+/\.ansible/tmp(?:/ansible-tmp-[\w.-]+)?(?:/(?:AnsiballZ_\w+\.py|source))?/?|ansible-tmp-[\d.-]+=|sudo(?: -[HSn])+ +-u [\w-]+|(?:/usr)?/bin/sh -c|/usr/(?:libexec/|local/)?(?:bin/)?(?:platform-)?python[\d.]*|BECOME-SUCCESS-[a-z]{32}|echo|umask 77|mkdir(?: -p)?|chmod u\+x|rm -f -r|sleep 0|> /dev/null 2>&1|&&|[;()"'`]"#;
+static ANSIBLE: std::sync::LazyLock<crate::pyre::Re> =
+    std::sync::LazyLock::new(|| crate::pyre::re(&format!(r"(?:^|COMMAND=)(?:/usr)?(?:/bin/)?(?:sh -c )?'?(?:(?:{ANSIBLE_WORDS})\s*)+'?$"), 0));
+
 /// The highest level that is only context on this row, 0 for none. What is medium when a person does it is
 /// context when the platform's own controllers do (gcp_audit.rs); high stays. One request that a web
 /// application firewall judged is context at any level: the count rules of config/sigma-network say when it matters.
@@ -174,6 +179,17 @@ pub fn lowered(ev: &Event, p: Profiles) -> i32 {
         return 4;
     }
     if ev.row.get("intact.routine").and_then(Val::as_str) == Some("true") {
+        return 2;
+    }
+    // auditd's rules for changed settings match every record that names the file, also each plain read of /etc/profile.
+    if ev.row.get("intact.opened").and_then(Val::as_str) == Some("read") {
+        let file = ev.row.text("full_path");
+        if file.starts_with("/etc/") || file.contains("/.") {
+            return 3;
+        }
+    }
+    // Ansible copies its own module and starts it: each task of each machine.
+    if ["CommandLine", "text", "_text"].iter().any(|k| ev.row.get(k).and_then(Val::as_str).is_some_and(|t| t.contains("/.ansible/tmp") && ANSIBLE.is_match(t))) {
         return 2;
     }
     let status = ev.get(n!("sc-status")).map_or(String::new(), |v| v.to_text().into_owned());

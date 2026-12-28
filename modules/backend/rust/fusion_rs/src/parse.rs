@@ -552,7 +552,7 @@ pub fn read(text: &str, names: &mut Names) -> Read {
     }
     if share(|r| matches!(r, Ok(Some(_)))) >= 0.6 {
         let (mut rows, left) = by_line(&lines, lines::kv_row);
-        lines::auditd_paths(&mut rows);
+        lines::auditd_events(&mut rows);
         return ("kv".into(), rows, left);
     }
     if tried { None } else { table::delimited(&lines) }.unwrap_or_default()

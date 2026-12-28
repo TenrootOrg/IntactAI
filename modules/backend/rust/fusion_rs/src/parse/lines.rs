@@ -301,19 +301,84 @@ fn auditd(row: &mut Row, names: &mut Names) -> Result<(), ()> {
     Ok(())
 }
 
-/// `_auditd_paths`: each PATH record gets the full path, by its event's CWD record.
-pub fn auditd_paths(rows: &mut [Row]) {
+/// Did this open or look at a file without the right to change it? `None`: another kind of call
+fn only_read(r: &Row) -> Option<bool> {
+    let flags = match (r.text("arch").to_ascii_lowercase().as_str(), &*r.text("syscall")) {
+        ("c000003e", "4" | "5" | "6" | "21" | "44" | "89" | "191" | "262" | "267" | "269" | "332") | ("c00000b7", "48" | "78" | "79" | "80" | "206" | "291")
+            | (_, "stat" | "lstat" | "fstat" | "newfstatat" | "statx" | "access" | "faccessat" | "readlink" | "readlinkat" | "getxattr" | "sendto") => return Some(true),   // sendto: auditctl names the file that it will watch
+        ("c000003e", "2") | (_, "open") => r.text("a1"),
+        ("c000003e", "257") | ("c00000b7", "56") | (_, "openat") => r.text("a2"),
+        _ => return None,
+    };
+    match i64::from_str_radix(flags.trim_start_matches("0x"), 16) {
+        Ok(f) => Some(f & 0o1103 == 0),                     // O_WRONLY, O_RDWR, O_CREAT, O_TRUNC
+        Err(_) => Some(flags.contains("O_RDONLY") && !flags.contains("O_CREAT") && !flags.contains("O_TRUNC")),
+    }
+}
+
+/// auditd writes one event as several records. The command (EXECVE) learns who ran it and at which terminal, a
+/// PATH record gets its full path (by the CWD record), who ran it as a program, and if it was only read. PROCTITLE
+/// repeats the command for each file that a program touches (one `find /` 4,008 times): it counts once for a process.
+pub fn auditd_events(rows: &mut [Row]) {
     let is = |r: &Row, t: &str| r.get("type").and_then(Val::as_str) == Some(t);
     let id = |r: &Row| r.get("msg").map_or_else(|| "None".into(), |m| m.to_text().into_owned());
     let mut cwd: FxHashMap<String, String> = FxHashMap::default();
-    for r in rows.iter().filter(|r| is(r, "CWD") && r.get("cwd").is_some_and(Val::truthy)) {
-        cwd.insert(id(r), r.text("cwd"));
+    let mut calls: FxHashMap<String, Vec<(Str, Val)>> = FxHashMap::default();
+    let (mut pids, mut said): (FxHashMap<String, String>, FxHashSet<(String, String)>) = Default::default();
+    let mut again = vec![false; rows.len()];
+    let commands: FxHashSet<String> = rows.iter().filter(|r| is(r, "EXECVE") && r.has("CommandLine")).map(id).collect();
+    for (i, r) in rows.iter().enumerate() {
+        if is(r, "SYSCALL") {
+            pids.insert(id(r), r.text("pid"));
+        } else if is(r, "PROCTITLE") {
+            let at = id(r);
+            // Under load auditd loses the record with the process: then once an hour. (`audit(<seconds>.<ms>:<event>)`)
+            let hour = || at.trim_start_matches("audit(").split('.').next().and_then(|t| t.parse::<i64>().ok()).map_or(0, |t| t / 3600);
+            let who = pids.get(&at).filter(|p| !p.is_empty()).cloned().unwrap_or_else(|| format!("hour {}", hour()));
+            again[i] = commands.contains(&at) || !pids.is_empty() && !said.insert((who, r.text("CommandLine")));
+        }
     }
-    let key: Str = "full_path".into();
-    rows.par_iter_mut().with_min_len(CHUNK).for_each(|r| {
+    for r in rows.iter() {
+        if is(r, "CWD") && r.get("cwd").is_some_and(Val::truthy) {
+            cwd.insert(id(r), r.text("cwd"));
+        } else if is(r, "SYSCALL") {
+            let runs = r.text("SYSCALL").starts_with("execve");
+            let facts: Vec<(Str, Val)> = if runs {
+                ["uid", "euid", "auid", "tty", "UID", "AUID"].iter().filter_map(|k| Some((Str::from(*k), r.get(k)?.clone())))
+                    .chain([("intact.opened".into(), "run".into())]).collect()
+            } else if only_read(r) == Some(true) {
+                vec![("intact.opened".into(), "read".into())]
+            } else {
+                continue;
+            };
+            calls.insert(id(r), facts);
+        }
+    }
+    let (key, user): (Str, Str) = ("full_path".into(), "user".into());
+    rows.par_iter_mut().zip(again).with_min_len(CHUNK).for_each(|(r, again)| {
+        if again {
+            for k in ["CommandLine", "Image", "proctitle"] {
+                r.pop(k);
+            }
+            r.set("intact.repeats", "command".into());
+        }
+        let (path, command) = (is(r, "PATH"), is(r, "EXECVE"));
+        if !path && !command {
+            return;
+        }
+        let at = id(r);
+        for (k, v) in calls.get(&at).into_iter().flatten().filter(|(k, _)| path || &**k != "intact.opened") {
+            r.set_default(k.clone(), v.clone());
+        }
+        if command && r.has("CommandLine") {
+            r.set_default("proctitle", r.text("CommandLine").into());   // Splunk's rules read the command there
+        }
+        if command && r.text("UID") != "" {
+            r.set_default(user.clone(), r.text("UID").into());
+        }
         let name = r.text("name");
-        if is(r, "PATH") && !name.is_empty() && name != "(null)" {
-            let full = match cwd.get(&id(r)) {
+        if path && !name.is_empty() && name != "(null)" {
+            let full = match cwd.get(&at) {
                 Some(base) if !name.starts_with('/') => format!("{}/{name}", base.trim_end_matches('/')),
                 _ => name,
             };

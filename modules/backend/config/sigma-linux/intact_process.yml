@@ -599,7 +599,9 @@ detection:
     ParentCommandLine|contains:
     - kubelet
     - node-shell
-  condition: sel and not kube
+  ask:
+    CommandLine|re: \bsystemctl\s+(is-active|is-enabled|is-system-running|show|status|list-)|\bsnap\s+(model|list|version)\b
+  condition: sel and not kube and not ask
 falsepositives:
 - A maintenance tool for cluster nodes
 level: high
@@ -1436,7 +1438,9 @@ logsource:
 detection:
   sel:
     CommandLine|re: \bgcore\s|\bgdb\s.*(gcore|generate-core|dump\s+(binary\s+)?memory)|\bstrace\s.*-p\s*\d+.*(read|write|-s\s*\d{3,})|\b(cat|strings|xxd|grep|dd)\s.*/proc/(\d+|self|\*)/(mem|environ)\b
-  condition: sel
+  own:
+    CommandLine|re: grep\s.*\bcontainer=.*/proc/1/environ
+  condition: sel and not own
 falsepositives:
 - A developer looks for a fault
 level: medium
@@ -2054,4 +2058,581 @@ detection:
   condition: read and not 1 of own* and not opt
 falsepositives:
 - An administrator who looks at the file or prepares it for a colleague
+level: medium
+---
+title: Web Server Account Works at a Terminal Without a Sign-in
+id: dfe53664-bdb0-593b-9234-d01c1246f1ca
+status: experimental
+description: 'A command of the web server''s account ran at a terminal, and nobody had signed in. A web server has no terminal: an attacker got a shell through the web site and gave it a terminal.'
+references:
+- https://attack.mitre.org/techniques/T1505/003/
+- https://attack.mitre.org/techniques/T1059/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.persistence
+- attack.t1190
+- attack.t1059.004
+- attack.t1505.003
+logsource:
+  product: linux
+  service: auditd
+detection:
+  command:
+    type: EXECVE
+    user|re: (?i)^(www-data|apache|nginx|httpd|http|tomcat\d*|wwwrun|jetty|jboss|33|48)$
+    tty|startswith: pts
+  nobody:
+    auid:
+    - '4294967295'
+    - '-1'
+    - unset
+  condition: command and nobody
+falsepositives:
+- A container in which the web server runs with a terminal
+level: high
+---
+title: Root Ran a File That the Web Server Account Can Change
+id: 54e5d94b-657a-543f-9234-8253a35115a3
+status: experimental
+description: The administrator account ran a program file that belongs to the web server's account. Whoever controls the web site can write own commands into this file and gets the rights of the administrator.
+references:
+- https://attack.mitre.org/techniques/T1574/010/
+- https://attack.mitre.org/techniques/T1053/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.persistence
+- attack.t1053.003
+- attack.t1574.010
+logsource:
+  product: linux
+  service: auditd
+detection:
+  run:
+    type: PATH
+    item: '0'
+    intact.opened: run
+    euid:
+    - '0'
+    - root
+  number:
+    ouid:
+    - '33'
+    - '48'
+  name:
+    OUID|re: (?i)^(www-data|apache|nginx|httpd|http|tomcat\d*|wwwrun|jetty|jboss|33|48)$
+  condition: run and (number or name)
+falsepositives:
+- A web application with an own maintenance program that the administrator starts
+level: medium
+---
+title: Web Server Account Changed a File of the System
+id: 0d9470f0-de9b-5853-8186-ea03a0b3b508
+status: experimental
+description: A command of the web server's account wrote into the folders of the system or opened a file there in an editor. A web site writes into its own folders only.
+references:
+- https://attack.mitre.org/techniques/T1574/010/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.privilege-escalation
+- attack.t1543
+- attack.t1574.010
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  user:
+    User|re: (?i)^(www-data|apache|nginx|httpd|http|tomcat\d*|wwwrun|jetty|jboss|33|48)$
+  write:
+    CommandLine|re: ^(\S*/)?((ba|da)?sh -c .*)?(\S*/)?((cp|mv|install|ln)\s.*\s/(usr|etc|lib|lib64|bin|sbin|boot|root)/[^\s;|&]+\s*$|(tee|sed\s.*(-i|--in-place)|vim?(\.\w+)?|nano|ed|emacs|pico)\s(.*\s)?/(usr|etc|lib|lib64|bin|sbin|boot|root)/\S+)
+  condition: user and write
+falsepositives:
+- A web application that manages the computer, for example a control panel
+level: medium
+---
+title: Web Server Account Fetched a Program
+id: 551d267f-2313-5ff8-81f1-44be41356907
+status: experimental
+description: A command of the web server's account got a file from an address without a name, or got a file and started it. This is the usual second step after a break-in through the web site.
+references:
+- https://attack.mitre.org/techniques/T1105/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.execution
+- attack.t1105
+- attack.t1190
+- attack.t1505.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  user:
+    User|re: (?i)^(www-data|apache|nginx|httpd|http|tomcat\d*|wwwrun|jetty|jboss|33|48)$
+  get:
+    CommandLine|re: (?i)\b(curl|wget|fetch)\b.*(https?://(\d{1,3}\.){3}\d{1,3}\b(?!\S*\b(health|status|metrics)\b)|\|\s*(sudo\s+)?(\S*/)?(ba|da|z)?sh\b|chmod\s\S*[+7]\S*\s)
+  own:
+    CommandLine|re: https?://(127\.|169\.254\.)
+  condition: user and get and not own
+falsepositives:
+- A web application that calls a neighbour server by its address with a command
+level: high
+---
+title: Web Server Account Asked Who It Is
+id: 68cf5235-d368-5665-8918-fc8eee98088d
+status: experimental
+description: A command of the web server's account asked for its own name, its rights or the accounts of the computer. A web site has no use for this. An attacker does it first after a break-in.
+references:
+- https://attack.mitre.org/techniques/T1033/
+- https://github.com/SigmaHQ/sigma/blob/master/rules/linux/auditd/syscall/lnx_auditd_web_rce.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.persistence
+- attack.t1033
+- attack.t1087.001
+- attack.t1505.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  user:
+    User|re: (?i)^(www-data|apache|nginx|httpd|http|tomcat\d*|wwwrun|jetty|jboss|33|48)$
+  ask:
+    CommandLine|re: ^((\S*/)?(ba|da)?sh -c ['\"]?)?(\S*/)?(id|whoami|sudo -l\S*|getcap -r .*|find / .*-perm.*|cat (\S+ )*/etc/(passwd|shadow|sudoers))(\s*2>\S+)?['\"]?\s*$
+  condition: user and ask
+falsepositives:
+- A start script of an application that examines its own rights
+level: high
+---
+title: SSH Told to Use a Password and to Accept Any Server
+id: 4e6b2c62-43db-5d1e-b990-ff2aa41c91f8
+status: experimental
+description: A command signs in to another computer with a password and does not look at the identity of that computer. Attack programs use these two options to go from server to server with a stolen password.
+references:
+- https://attack.mitre.org/techniques/T1021/004/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.t1021.004
+- attack.t1078.003
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  ssh:
+    CommandLine|re: (?i)\b(ssh|scp|sftp)\s
+  any:
+    CommandLine|re: (?i)StrictHostKeyChecking[= ](no|off|accept-new)\b
+  word:
+    CommandLine|re: (?i)(PreferredAuthentications[= ]\"?(password|keyboard-interactive)|PubkeyAuthentication[= ]no)\b
+  condition: ssh and any and word
+falsepositives:
+- A script that prepares new network devices or computers
+level: medium
+---
+title: Search for Programs That Run as Root
+id: 0164fb26-eba7-5fe8-a191-ed3fd03dd912
+status: experimental
+description: A command looked through the whole disk for programs that run with the rights of their owner, or for folders where everybody can write. An attacker with an ordinary account looks in this way
+  for a path to administrator rights.
+references:
+- https://attack.mitre.org/techniques/T1548/001/
+- https://github.com/SigmaHQ/sigma/blob/master/rules/linux/process_creation/proc_creation_lnx_susp_find_execution.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.privilege-escalation
+- attack.t1083
+- attack.t1548.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  find:
+    CommandLine|re: \bfind\s+/\s+(.*\s)?(-perm\s+[-/]?(u=s|g=s|u\+s|g\+s|u=s,g=s|\+?0?[2467]000|o\+?=?w|-?o=w|0?777|-?2|-?222)\b|-writable\b)|\bgetcap\s+(-\S+\s+)*-\w*r\w*\s+/(\s|$)
+  daily:
+    User:
+    - root
+    - '0'
+  condition: find and not daily
+falsepositives:
+- An administrator who examines the server with an ordinary account
+level: medium
+---
+title: Disk Read Past the File System
+id: ffd730ce-da4c-5b8a-9a0d-0c5552ead68e
+status: experimental
+description: A command read a disk device directly. In this way an account reads each file on the disk, also the files that it must not open, and no file shows it.
+references:
+- https://attack.mitre.org/techniques/T1006/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.stealth
+- attack.t1006
+- attack.t1003.008
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  read:
+    CommandLine|re: \b(cat|strings|grep|xxd|hexdump|od|less|more|head|tail|debugfs)\s(.*\s)?/dev/(sd[a-z]|vd[a-z]|xvd[a-z]|nvme\d+n\d+|dm-\d+|mapper/\w|root\b)
+  condition: read
+falsepositives:
+- An administrator who repairs a disk
+level: medium
+---
+title: Ordinary File Name Linked to Secret Files
+id: 23bb7a19-da13-59b3-a586-4f3b994b9a1f
+status: experimental
+description: A command made a link with an ordinary name to the password file, to the folder of the administrator or to the whole disk. If another program gives out or changes the file with this name, it
+  gives out or changes the secret file.
+references:
+- https://attack.mitre.org/techniques/T1003/008/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.credential-access
+- attack.t1003.008
+- attack.t1548
+- attack.t1574
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  link:
+    CommandLine|re: ^(\S*/)?((ba|da)?sh -c .*)?(\S*/)?ln\s+(-[a-zA-Z]*s\w*|--symbolic)\s+(-\S+\s+)*(/etc/(shadow|sudoers|gshadow)-?|/root(/\S*)?|/\.?|/home/[^/\s]+/\.ssh(/\S*)?)\s+[^/\s]\S*\s*$
+  condition: link
+falsepositives:
+- An administrator who makes a link to an own folder below /root
+level: high
+---
+title: Known Linux Attack Tool Used
+id: 21324fae-937a-52a2-924f-aa11fd66c647
+status: experimental
+description: A command names a program that looks for weak points, guesses passwords, attacks a domain or opens a hidden way through the network.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/linux/process_creation/proc_creation_lnx_susp_hktl_execution.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.privilege-escalation
+- attack.command-and-control
+- attack.t1588.002
+- attack.t1082
+- attack.t1068
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  tool:
+    CommandLine|re: (?i)(^|[\s/'\"=])(linpeas(_\w+)?(\.sh)?|linenum(\.sh)?|linux-(smart-enumeration|exploit-suggester(-2)?)(\.(sh|pl))?|lse\.sh|pspy(32|64)?s?|unix-privesc-check|traitor(-amd64)?|deepce(\.sh)?|cdk_linux_\w+|kerbrute(_linux_\w+)?|chisel(_\S+)?|ligolo\S*|frpc|crackmapexec|netexec|nxc|evil-winrm|impacket-\w+|secretsdump\.py|psexec\.py|wmiexec\.py|GetUserSPNs\.py|responder\.py|mimipenguin\S*|lazagne\S*|bloodhound-python|sqlmap(\.py)?|hydra|medusa|ncrack|patator|gobuster|feroxbuster|ffuf|wfuzz|nikto)(\s|$|['\"])
+  manage:
+    CommandLine|re: (?i)\b(apt|apt-get|dpkg|yum|dnf|man|which|whereis|locate|grep|egrep|snap|systemctl|command-not-found)\b
+  condition: tool and not manage
+falsepositives:
+- A test of the own network that somebody ordered
+level: high
+---
+title: Network Scan of an Address Range by Command
+id: a4ee947e-3ae4-59e5-9571-28495b70bc1b
+status: experimental
+description: A command looked for computers or open ports in a whole range of addresses.
+references:
+- https://attack.mitre.org/techniques/T1046/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1046
+- attack.t1018
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  scan:
+    CommandLine|re: (?i)(^|[\s/])(nmap|masscan|zmap|rustscan|naabu|fping|netdiscover|arp-scan|nbtscan)(\.exe)?\s(.*\s)?((\d{1,3}\.){3}(\d{1,3}/([89]|[12]\d)\b|\d{1,3}-\d{1,3}\b)|(\d{1,3}\.){3}\*|--?l(ocalnet)?\b)
+  condition: scan
+falsepositives:
+- An administrator or an inventory program that looks for computers
+level: medium
+---
+title: Netcat Waits for a Connection
+id: 7a250c01-2864-5bd0-8e13-26c5a23a989c
+status: experimental
+description: Netcat opened a port and waits. An attacker uses this to get files, to get a shell or to send connections on to another computer.
+references:
+- https://attack.mitre.org/techniques/T1095/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.execution
+- attack.t1095
+- attack.t1090.001
+- attack.t1059.004
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  wait:
+    CommandLine|re: ^(\S*/)?((ba|da)?sh -c ['\"]?)?(\S*/)?(nc|ncat|netcat|nc\.traditional|nc\.openbsd)\s+(\S+\s+)*(-\w*l\w*|--listen)(\s|$)
+  condition: wait
+falsepositives:
+- An administrator who tests a firewall
+level: medium
+---
+title: Search for the Socket or the Files of Docker
+id: b6c14e6e-d7c9-5152-9a0b-5638bd21b061
+status: experimental
+description: A command looked through the disk for the socket of Docker or for files that describe containers. With the socket, an account controls the whole computer.
+references:
+- https://attack.mitre.org/techniques/T1613/
+- https://attack.mitre.org/techniques/T1611/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.privilege-escalation
+- attack.t1613
+- attack.t1611
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  find:
+    CommandLine|re: \bfind\s+/\s(.*\s)?-i?name\s+['\"]?\*?(docker|containerd|crio|podman)\.sock\b
+  condition: find
+falsepositives:
+- An administrator who looks for the place of the socket
+level: medium
+---
+title: Mail of a User Read With a Command
+id: 19e20f28-836b-54ea-98f7-0e08e85a07d0
+status: experimental
+description: A command opened files in the mailbox of a user on the server. A user reads mail with a mail program.
+references:
+- https://attack.mitre.org/techniques/T1114/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1114.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  read:
+    CommandLine|re: ^(\S*/)?(cat|less|more|strings|grep|egrep|zgrep|head|tail|vim?|nano|cp|tar|scp|file)\s(.*\s)?(\S*/)?(\d{9,10}\.[VMP]\w+\.[\w.-]+(:2,\w*)?|(/var/(spool/)?mail|/home/[^/\s]+/(Maildir|mail))/\S+)(\s|$)
+  condition: read
+falsepositives:
+- An administrator who looks for a mail that did not arrive
+level: medium
+---
+title: Looks Around the Computer (counted event)
+name: intact_linux_looks_around
+id: 746230b2-dba4-51b8-a177-2fae3744730e
+status: experimental
+description: 'Counted by: One Account Looks Around the Computer With Many Commands'
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  ask:
+    CommandLine|re: ^(\S*/)?(id|whoami|w|who|last|groups|hostname|uname -a|cat /etc/(passwd|group|issue|os-release|hosts|resolv\.conf|crontab|fstab|shadow|sudoers)|ps\s+-?[aefuxwljFH]{2,6}|ss\s+-?\w+|netstat\s+-?\w+|ip\s+(-c\s+)?(a|addr|address|r|route|n|neigh)(\s.*)?|ifconfig(
+      -a)?|arp( -\w+)?|sudo -l\S*|getcap -\w*r .*|env|printenv|crontab -l|lsblk|df -h|find / .*|docker (ps|images)( -a)?|systemctl status|iptables -\w*L\w*|lsb_release -a|ls (-\S+ )*(/home|/root|/opt)/?)\s*$
+  condition: ask
+level: informational
+---
+title: One Account Looks Around the Computer With Many Commands
+id: c48eed97-5f95-5299-b1c4-20d5958568d5
+status: experimental
+description: One account ran 7 or more different commands within 15 minutes that ask who is signed in, which programs run, what the network is and which rights the account has. A person who does not know
+  the computer does this first after a break-in.
+references:
+- https://attack.mitre.org/tactics/TA0007/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.discovery
+- attack.t1033
+- attack.t1057
+- attack.t1082
+- attack.t1016
+- attack.t1049
+- attack.t1087.001
+correlation:
+  type: value_count
+  rules:
+  - intact_linux_looks_around
+  group-by:
+  - Computer
+  - User
+  timespan: 15m
+  condition:
+    gte: 7
+    field: CommandLine
+falsepositives:
+- An administrator who looks for a fault on an unknown server
+level: medium
+---
+title: Command Names an Exploit
+id: d5dce49b-b415-5248-9a58-d9668ec2c1c7
+status: experimental
+description: 'A command uses a file whose name says that it attacks a weak point or opens a way back in: the number of a known hole, ''exploit'', ''privesc'' or ''reverse shell''.'
+references:
+- https://attack.mitre.org/techniques/T1588/005/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.privilege-escalation
+- attack.resource-development
+- attack.t1068
+- attack.t1588.005
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  name:
+    CommandLine|re: (?i)(^|[\s/'\"=_.-])(CVE[-_]\d{4}[-_]\d{4,}|dirty_?(pipe|cow|cred|frag)|pwnkit|ovlcap|exploits?|privesc|get_?root|get_?shell|rev(erse)?_?shell|rootkit|bindshell|webshell)([\s/'\"_.-]|$)
+  care:
+    CommandLine|re: (?i)\b(trivy|grype|syft|clamscan|clamdscan|rkhunter|chkrootkit|lynis|oscap|debsecan|nuclei|yum|dnf|apt|apt-get|zypper|rpm|dpkg|updateinfo|grep|egrep|rg|journalctl|sigma|yara|kernelcare|kpatch|canonical-livepatch|falco|semgrep|bandit|pytest)\b
+  condition: name and not care
+falsepositives:
+- A security team that tests the own server
+level: medium
+---
+title: Other Account Taken With su (counted event)
+name: intact_linux_su_to_account
+id: 11a6a1aa-e268-517f-8663-5fcb02abf7a0
+status: experimental
+description: 'Counted by: One Account Tries to Become Many Other Accounts'
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  su:
+    CommandLine|re: ^(\S*/)?su\s+(-l?\s+|--login\s+)?[A-Za-z_][\w.@-]*(\s+-)?\s*$
+  daily:
+    User:
+    - root
+    - '0'
+  condition: su and not daily
+level: informational
+---
+title: One Account Tries to Become Many Other Accounts
+id: 4b1f0e4d-4d45-5566-989d-40d8d217e8a9
+status: experimental
+description: One ordinary account used su for 3 or more other accounts within 30 minutes. A person does this who found passwords and tries them.
+references:
+- https://attack.mitre.org/techniques/T1078/003/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.lateral-movement
+- attack.credential-access
+- attack.t1078.003
+- attack.t1110.004
+correlation:
+  type: value_count
+  rules:
+  - intact_linux_su_to_account
+  group-by:
+  - Computer
+  - User
+  timespan: 30m
+  condition:
+    gte: 3
+    field: CommandLine
+falsepositives:
+- An administrator who works with several service accounts
+level: medium
+---
+title: Web Request With an Attack Sent by a Command
+id: 0d564533-2d0a-5839-84d9-7054dd80b471
+status: experimental
+description: 'A command sent a web request whose address or data holds an attack: a command for the server, a way to files outside the web site, or a part of a database query. This computer attacks another
+  one, or somebody tests a web site.'
+references:
+- https://attack.mitre.org/techniques/T1210/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.lateral-movement
+- attack.t1190
+- attack.t1210
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  web:
+    CommandLine|re: ^(\S*/)?((ba|da)?sh -c .*)?(\S*/)?(curl|wget|httpie|https?)\s
+  attack:
+    CommandLine|re: (?i)child_process|\bexecSync\b|(\.\.(/|%2f)){3}|(/|%2f)etc(/|%2f)(passwd|shadow)\b|\bunion(\s|%20|\+)+(all(\s|%20|\+)+)?select\b|\$(\{|%7b)jndi:|\{\{\s*\d+\s*\*\s*\d+|getRuntime\(|__import__\(|/dev/tcp/|\bxp_cmdshell\b|php://(input|filter)|['=]\s*(or|and)\s+['\"]?\d+['\"]?\s*=\s*['\"]?\d
+  condition: web and attack
+falsepositives:
+- A security test of the own web site
+level: high
+---
+title: Password Sent to a Web Page by a Command (counted event)
+name: intact_linux_web_password
+id: e47e56fd-f92c-5fec-af3c-945bd7aeca5a
+status: experimental
+description: 'Counted by: Many Passwords Tried at a Web Page by Command'
+author: Intact.AI
+date: '2026-12-28'
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  web:
+    CommandLine|re: ^(\S*/)?(curl|wget|https?|httpie)\s.*(\b(pass(word|wd)?|pwd)=[^&\s]+|\s(-u|--user)[ =]\S+:\S+)
+  condition: web
+level: informational
+---
+title: Many Passwords Tried at a Web Page by Command
+id: af74f61e-3e04-59cf-838f-07145887f3f8
+status: experimental
+description: One account sent 4 or more different sign-ins to web pages with a command within 30 minutes. A script of the application sends the same sign-in each time; a person who tries stolen or common
+  passwords does this.
+references:
+- https://attack.mitre.org/techniques/T1110/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.t1110.001
+- attack.t1110.004
+correlation:
+  type: value_count
+  rules:
+  - intact_linux_web_password
+  group-by:
+  - Computer
+  - User
+  timespan: 30m
+  condition:
+    gte: 4
+    field: CommandLine
+falsepositives:
+- A developer who tests the sign-in page
 level: medium

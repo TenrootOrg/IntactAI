@@ -224,7 +224,8 @@ pub fn profiles(ev: &Event) -> Profiles {
         let proc = or(or(or(ev.get(n!("Image")), || ev.get(n!("FileName"))), || ev.get(n!("process.name"))), || ev.get(n!("ProcessName")));
         if !blank(&proc) && !not_a_process(ev) {
             let p = proc.as_ref().map_or("".into(), |v| v.to_text());
-            if p.contains('\\') || lower(&p).ends_with(".exe") || cmd.is_some_and(|c| lower(&c.to_text()).contains(".exe")) {
+            // A Linux server that fetches a .exe, or sends "child_process.execSync", is no Windows computer.
+            if p.contains('\\') || lower(&p).ends_with(".exe") || !p.starts_with('/') && cmd.is_some_and(|c| lower(&c.to_text()).contains(".exe")) {
                 add!(out, "windows", "process_creation", -);
             } else {
                 add!(out, "linux", "process_creation", -);

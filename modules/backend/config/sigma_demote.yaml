@@ -64,3 +64,9 @@ fd435618-981e-4a7c-81f8-f78ce480d616: "Django Framework Exceptions -- every requ
 092bc4b9-3d1d-43b4-a6b4-8c8acd83522f: "PowerShell Core DLL Loaded By Non PowerShell Process -- the same agents and management consoles"
 ad1f4bb9-8dfb-4765-adb6-2a7cfb6c0f94: "Suspicious WSMAN Provider Image Loads -- the same agents, SQL Server jobs"
 7047d730-036f-4f40-b9d8-1c63e36d5e62: "Potential Binary Or Script Dropper Via PowerShell -- each script that writes or unpacks a script"
+# Linux audit log: every command of the web server's account, whatever it is (2026-12-28). What matters in it (a
+# terminal, a download, whoami, a file of the system changed) is judged by config/sigma-linux/intact_process.yml.
+c0d3734d-330f-4a03-aae2-65dacc6a8222: "Webshell Remote Command Execution -- each program that a web application starts for its own work (269 on one camera server)"
+# It reads only a label of a public audit configuration that marks each curl, wget, base64, ssh and nc; the command itself is
+# judged by the process rules.
+f7158a64-6204-4d6d-868a-6e6378b467e0: "Suspicious C2 Activities -- each base64 of the package manager, each curl and each ssh of an administrator (252 of 482 on one test network were apt)"
