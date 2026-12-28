@@ -39,6 +39,25 @@ class Hide(unittest.TestCase):
             self.assertEqual((cmd, 0), sa.hide(cmd))
         self.assertIn("toby", sa.hide("net user /add toby pw1")[0], "the user name is not the password")
 
+    def test_the_forms_of_linux_and_of_scripts(self):
+        """2026-12-28: a report printed the password that a script took after the account's name. Eleven more
+        usual forms stood in clear too."""
+        pw = "Made-Up-Pass1!"
+        for cmd in (r"python3 /tmp/a.py 10.0.0.1:636 'DC=x' 'CORP\ann' '%s' | tr -d x", r'a.py "CORP\\ann" "%s"', r"tool.exe CORP\ann %s", "tool.py ann@corp.example.org '%s'",
+                    "psexec.py corp/ann:%s@10.0.0.1", "smbclient //srv/c -U ann%%%s", "curl -k -u ann:%s https://x/", "PGPASSWORD=%s psql -h db", "export PGPASSWORD='%s'; psql",
+                    "mysql -u root -p%s db", "psql postgresql://app:%s@db:5432/x", "tool --password=%s x", "tool --password %s x", "$pass = '%s'",
+                    "Server=db;User Id=sa;Password=%s;Encrypt=yes", "Server=db;Uid=sa;Pwd=%s;", "client_secret=%s&grant_type=x", "$env:DB_PASSWORD='%s'"):
+            out, n = sa.hide(cmd % pw)
+            self.assertEqual((pw in out, n), (False, 1), cmd)
+            self.assertEqual((out, 0), sa.hide(out), cmd)
+
+    def test_what_only_looks_like_one_stays(self):
+        for cmd in (r"icacls C:\data /grant CORP\bob:F", r"User: CORP\bob · Command: whoami", r"CORP\bob WS01-PROD", r"'CORP\bob' 'Domain Admins'",
+                    "docker pull repo/img:1.2.3@sha256:abcd", "https://host:8080/a@b", "cd x; PWD=/home/bob ls", "LimitBlankPasswordUse=1", "password=$DB_PASS",
+                    "--password=*** x", "mysql -P3306 -h db", "mailto:bob@example.org", "bob@example.org ann@example.org", "curl -u $U:$P https://x",
+                    "curl --user-agent 'Mozilla/5.0: x' https://y", "ms-Mcs-AdmPwd=*", "SELECT password FROM users", r"runas /user:CORP\bob cmd.exe"):
+            self.assertEqual((cmd, 0), sa.hide(cmd))
+
     def test_running_twice_changes_nothing_more(self):
         """The prompt is hidden, then the finished report (which quotes the model) again."""
         for cmd in (r"x -u a\b -p Secret1 -d", "net user toby pw1 /add", "7z a -pS3cret o.7z"):

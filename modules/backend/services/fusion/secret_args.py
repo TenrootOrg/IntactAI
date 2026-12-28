@@ -5,7 +5,7 @@ command line (`-u dmevals\\pbeesly -p <password>`) six times, including in "rota
 <password>" under next steps, in a TLP:AMBER deliverable meant to be mailed around.
 The evidence keeps it (the timeline is evidence); what the model reads and what a
 report prints do not. services/proc.redact_command covers the appliance's own
-commands; this covers the shapes attackers and admins type on Windows.
+commands; this covers the shapes attackers and admins type on Windows and Linux.
 
 Generic argument shapes only, never a tool's name. A value that is only digits
 stays (`-p 4444` is a port), and so does a value already hidden.
@@ -19,7 +19,7 @@ _PATTERNS = (
     # times in the WMI hold-out (round-3 review #88). 12+ characters, so GetBytes('abc') stays.
     re.compile(r'(?i)(\bGetBytes\(\s*[\'"])([^\'"\s]{12,})(?=[\'"])'),
     # -p <pw> / -pw <pw> / -password <pw> / /p <pw> / /password <pw> (PsExec, sc, PowerShell)
-    re.compile(r'(?i)((?:^|[\s"\'])(?:-|/)(?:p|pw|rp|pass|passwd|password|securepassword)\s+)'
+    re.compile(r'(?i)((?:^|[\s"\'])(?:--?|/)(?:p|pw|rp|pass|passwd|password|securepassword)\s+)'
                # Not a separator or the next switch: "svchost -k DcomLaunch -p · SHA256" lost its "·"
                # and read as a hidden password (round-4 review).
                r'(?!\d+(?:[\s"\']|$))(?![-/·¦|])("[^"]+"|\'[^\']+\'|[^\s"\']+)'),
@@ -42,6 +42,24 @@ _PATTERNS = (
                r'|des_cbc_md5|rc4_hmac(?:_nt)?)\b[^\n:]{0,16}:\s*)([0-9a-f]{16,})'),
     # ConvertTo-SecureString '<pw>' -AsPlainText
     re.compile(r'(?i)(ConvertTo-SecureString\s+(?:-String\s+)?)("[^"]+"|\'[^\']+\')'),
+    # 2026-12-28: a report printed the password that a script took after the account's name
+    # a script's own order of arguments: 'CORP\ann' '<pw>', ann@corp.example <pw>. shortcut: a value of small
+    # letters and digits only stays (it looks like a machine's name), widen it when one is seen in a report
+    re.compile(r'''((?<![\w\\/:.$-])(?:[\w.-]{1,64}\\{1,2}[\w.$-]{1,64}|[\w.+-]{1,64}@[\w-]{1,64}(?:\.[\w-]{1,64})+)["']?\s{1,4})("(?![-/(\\]|[A-Za-z]:)(?=[^"\s]*[A-Za-z])(?=[^"\s]*[!@#$%^&*+?~]|(?=[^"\s]*\d)(?=[^"\s]*[a-z])[^"\s]*[A-Z])[^"\s]{6,128}"|'(?![-/(\\]|[A-Za-z]:)(?=[^'\s]*[A-Za-z])(?=[^'\s]*[!@#$%^&*+?~]|(?=[^'\s]*\d)(?=[^'\s]*[a-z])[^'\s]*[A-Z])[^'\s]{6,128}'|(?![-/(\\|]|[A-Za-z]:)(?=\S*[a-z])(?=\S*[A-Z])(?=\S*\d)(?=\S*[!#$%^&*+?~])[^\s"'`]{8,128})'''),
+    # scheme://user:<pw>@host
+    re.compile(r'''(://[^\s/:@"'<>]{0,128}:)([^\s/"'<>]{1,256})(?=@)'''),
+    # corp/ann:<pw>@10.0.0.1; an image's name:tag@sha256 is none
+    re.compile(r'''((?<![\w/:.@-])[\w.-]{1,64}/[\w.$-]{1,64}:)([^\s"'<>]{3,256})(?=@(?!sha\d)[\w.\[-])'''),
+    # -U ann%<pw> (smbclient, rpcclient)
+    re.compile(r'''((?:^|[\s"'])-U[ =]?["']?[^\s%"']{1,128}%)([^\s"']+)'''),
+    # curl -u ann:<pw>
+    re.compile(r'''(?i)(\bcurl(?:\.exe)?\b[^\n|;]{0,400}?\s(?:-u|--user|--proxy-user)[ =]?["']?[^\s:"'$]{1,128}:)(?![$<])([^\s"']+)'''),
+    # PGPASSWORD=<pw>, --password=<pw>, $pass..., Password=<pw>; of a connection string
+    re.compile(r'''(?i)((?<![\w-])(?:--?)?\$?(?:env:)?[\w.-]{0,64}(?:password|passwd|passphrase|client_?secret|accountkey|sharedaccesskey)["']?[ \t]{0,3}=[ \t]{0,3})(?!["']?[$%*<(=\[{·¦|]|(?:true|false|yes|no|null|none|\d{1,2})\b)("[^"\n]+"|'[^'\n]+'|[^\s"';&,)|]+)'''),
+    # Pwd=<pw>; $pass = '<pw>'. PWD=/home alone is a folder
+    re.compile(r'''(?i)((?:[;"'][ \t]?pwd|\$(?:pwd|pass|pw|cred)\w{0,20})[ \t]?=[ \t]?)(?!["']?[$%*<(=\[{/])("[^"\n]+"|'[^'\n]+'|(?<![ \t])[^\s"';]+)'''),
+    # mysql -p<pw>; -P is its port
+    re.compile(r'''(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)(?:\.exe)?\b[^\n|;]{0,400}?\s-p)(?![$<])([^\s"'-][^\s"']*|"[^"\s]+"|'[^'\s]+')'''),
 )
 
 
