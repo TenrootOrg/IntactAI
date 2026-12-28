@@ -9,12 +9,15 @@
 #
 # Sidecars (<module>_<sidecar>) move only when their main module's own release
 # moves them. Values stay quoted: '9.4' unquoted would load as a float.
+# ELK goes only to a version RELEASED AFTER the installed one, whatever the number says
+# (Elastic's rule), and never back. 9.5.9 (2026-12-22) is younger than 9.6.0 (2026-12-07):
+# a box on 9.5.9 cannot take 9.6.0. So no later 9.5.x here; the next pin is 9.6.1 or higher.
 elk: '9.6.0'
 iris: v2.4.29
 plaso: '20261027'
-portainer: '2.45.5'
+portainer: '2.45.6'
 timesketch: '20261014'
-velociraptor: '0.77.4'
+velociraptor: '0.77.6'
 # Kept for older releases' packages and upgrade bookkeeping only: a release no
 # longer ships an aws_sigma asset (its rules are in the backend image, see
 # sigma_rules below), so an upgrade skips it as "not in this package".
@@ -117,7 +120,7 @@ iris_rabbitmq:         '3-management-alpine'
 # floating `nginx:alpine` default — pinned so install/upgrade are reproducible.
 # Independent from timesketch_nginx above (separate container + .env); pin each
 # to the version IT was tested with, not a shared one. Stock nginx alpine tag.
-nginx:                 '1.31.10-alpine'
+nginx:                 '1.31.11-alpine'
 # tusd resumable-upload sidecar (intact_tusd in the backend compose). Pinned
 # here so install/upgrade drive one reproducible tag; a bump recreates the
 # container (docker restart alone keeps the old image). Docker Hub:
