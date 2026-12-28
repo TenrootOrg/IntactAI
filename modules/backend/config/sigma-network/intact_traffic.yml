@@ -560,3 +560,75 @@ detection:
     - PUA-
   condition: selection and n and not download
 level: informational
+---
+title: Cloud Administrator Added to a Firewall
+id: 52f29fa0-ec56-50d3-a8d9-673418eb7388
+status: experimental
+description: A sign-in of the maker's cloud, or of a central sign-in, became an administrator of the firewall. After an attack on the sign-in of a firewall, the attacker comes back with such an account.
+references:
+- https://www.rapid7.com/blog/post/ve-fortigate-cve-2025-59718-exploitation-incident-response-ir-findings
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1136.003
+- attack.t1098
+logsource:
+  product: fortigate
+  service: event
+detection:
+  selection:
+    action: Add
+    cfgpath|contains:
+    - system.sso-forticloud-admin
+    - system.sso-admin
+    - system.sso-fortigate-cloud-admin
+  condition: selection
+falsepositives:
+- A new administrator
+level: medium
+---
+title: Many Backups of Virtual Machines Deleted (counted event)
+name: intact_many_backups_of_virtual_machines_deleted
+id: 50bd219e-785d-5d3a-9fff-4749c9390a5c
+status: experimental
+description: 'Counted by: Many Backups of Virtual Machines Deleted'
+references:
+- https://pve.proxmox.com/wiki/Backup_and_Restore
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+logsource:
+  product: server
+  service: line
+detection:
+  sel:
+    text|re: 'starting task UPID[: ]\S+:imgdel:\S*vzdump-'
+  condition: sel
+level: informational
+---
+title: Many Backups of Virtual Machines Deleted
+id: ecb8cf56-51b2-53f6-a073-f528ee75675f
+status: experimental
+description: 5 or more backups of virtual machines were deleted within 10 minutes. Ransomware does this first, so that nobody can restore the machines.
+references:
+- https://pve.proxmox.com/wiki/Backup_and_Restore
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1490
+correlation:
+  type: event_count
+  rules:
+  - intact_many_backups_of_virtual_machines_deleted
+  group-by:
+  - intact.program
+  timespan: 10m
+  condition:
+    gte: 5
+falsepositives:
+- An administrator who cleans up old backups by hand
+level: high

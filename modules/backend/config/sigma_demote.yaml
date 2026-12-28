@@ -82,3 +82,4 @@ c187c075-bb3e-4c62-b4fa-beae0ffc211f: "A Rule Has Been Deleted From The Windows 
 # It reports each folder, and a calendar that colleagues may read is ordinary. The inbox and the whole mailbox are
 # judged by "M365 Inbox of a Mailbox Opened to Another Account" (config/sigma-saas/intact_m365_audit.yml):
 1435475e-2128-4417-a34f-59770733b0d5: "O365 Mailbox Folder Read Permission Assigned -- also a shared calendar"
+a39d7fa7-3fbd-4dc2-97e1-d87f546b1bbc: "Program Executions in Suspicious Folders -- each program for the Linux desktop in one file runs from /tmp/.mount_*; the copy in config/sigma-linux leaves those out"

@@ -114,6 +114,11 @@ CrowdSec hub (scenarios adapted in modules/backend/config/sigma-linux)
   License: MIT
   Source:  https://github.com/crowdsecurity/hub
 
+nowait-detections (rules adapted in modules/backend/config/sigma-linux and sigma-azure)
+  Copyright (c) 2026 Mohamed Elnadi
+  License: MIT
+  Source:  https://github.com/elnady1bs/nowait-detections
+
 FalconFriday (detections adapted in modules/backend/config/sigma-linux)
   Copyright (c) FalconForce
   License: BSD-3-Clause

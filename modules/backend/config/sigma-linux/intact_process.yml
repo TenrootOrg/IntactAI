@@ -2761,3 +2761,186 @@ detection:
 falsepositives:
 - An administrator who has all rights in any case
 level: high
+---
+title: Program From a Temporary Folder Takes Control of Another Program
+id: 90fff35e-9201-5e43-93a6-071510518952
+status: experimental
+description: A program in a temporary folder used the call with which a debugger controls another program. It can read the memory of that program and run its own code in it.
+references:
+- https://attack.mitre.org/techniques/T1055/008/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.defense-evasion
+- attack.privilege-escalation
+- attack.t1055.008
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection:
+    type: SYSCALL
+    syscall:
+    - '101'
+    - ptrace
+    success: 'yes'
+    exe|re: ^/(tmp|var/tmp|dev/shm)/
+  image:
+    exe|re: ^/tmp/\.mount_
+  self:
+    a0: '0'
+  condition: selection and not image and not self
+falsepositives:
+- A developer who tests a debugger
+level: high
+---
+title: Program Runs From a Temporary or Web Folder
+id: 1f4523d1-eac1-55c8-a6e8-50dd2c2e9a52
+status: experimental
+description: A program was started from a temporary folder or from the folder of a web server. Installed programs are never there.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/linux/auditd/syscall/lnx_auditd_susp_exe_folders.yml
+author: Florian Roth, SigmaHQ (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.004
+- attack.t1036.005
+logsource:
+  product: linux
+  service: auditd
+detection:
+  selection:
+    type: SYSCALL
+    exe|re: ^/(tmp|var/tmp|dev/shm|var/www|srv/www|srv/http|usr/share/nginx/html|usr/local/(apache2|httpd)|var/lib/(mysql|pgsql/data)|var/vsftpd|etc/bind|var/named)/
+  image:
+    exe|re: ^/tmp/\.mount_
+  condition: selection and not image
+falsepositives:
+- An installer that unpacks itself, a program for the desktop in one file
+level: medium
+---
+title: Script Started From the Settings Folder of a Code Project
+id: ee7e8474-dc27-507c-bcb6-473cf17390ed
+status: experimental
+description: Node.js, Python or a like program ran a script that lies in a settings folder of a code project, for example .github or .vscode. Worms in software packages put their program there, because
+  nobody reads these folders.
+references:
+- https://github.com/elnady1bs/nowait-detections
+author: Mohamed Elnadi, nowait-detections (MIT) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.persistence
+- attack.t1195.001
+- attack.t1059
+logsource:
+  category: process_creation
+detection:
+  selection:
+    Image|re: (?i)[\\/](node|bun|deno|python[\d.]*)(\.exe)?$
+    CommandLine|re: (?i)\s\"?(\S*[\\/])?\.(github|claude|gemini|cursor|vscode|windsurf)[\\/][^\s\"]+\.(m?js|cjs|ts|py)\b
+  work:
+    CommandLine|re: (?i)\.(vscode|cursor|windsurf)(-server)?[\\/](extensions|bin|cli)[\\/]|\.github[\\/](scripts|actions)[\\/]
+  condition: selection and not work
+falsepositives:
+- An own script that the project starts from there
+level: medium
+---
+title: JavaScript Program Runner Started From a Hidden Folder
+id: 6ab4ebc5-3b6d-5678-b51c-a2e63d7ac987
+status: experimental
+description: Node.js or Bun ran from a hidden folder in the home of the user that belongs to no known version manager. Worms bring their own copy, so that the watch over the installed one does not see them.
+references:
+- https://github.com/elnady1bs/nowait-detections
+author: Mohamed Elnadi, nowait-detections (MIT) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.defense-evasion
+- attack.t1059.007
+- attack.t1564.001
+logsource:
+  category: process_creation
+detection:
+  selection:
+    Image|re: ^(/home/[^/]+|/Users/[^/]+|/root)/\.[^/]+/(.*/)?(bun|node|deno)$
+  managers:
+    Image|re: /\.(nvm|bun|volta|asdf|fnm|nodenv|npm|deno|vscode|vscode-server|cursor|cursor-server|windsurf-server|cache/(ms-playwright|puppeteer|node)|local/(share|state)|config/nvm|nodebrew|n|yarn|pnpm|proto|mise|nix-profile|conda|rbenv)[/-]
+  condition: selection and not managers
+falsepositives:
+- A program that brings its own Node.js
+level: medium
+---
+title: Tool Server of an AI Assistant Starts a Program From a Temporary Folder
+id: fc3a4382-c053-5304-bbef-93b297d20890
+status: experimental
+description: A tool server of an AI assistant (MCP) started a program that lies in a temporary folder. A false tool, or an instruction hidden in a text, brought it there.
+references:
+- https://github.com/elnady1bs/nowait-detections
+author: Mohamed Elnadi, nowait-detections (MIT) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.execution
+- attack.t1059
+- attack.t1204
+logsource:
+  category: process_creation
+detection:
+  selection:
+    ParentCommandLine|re: (?i)\bmcp\b|mcp[-_]server|server[-_]mcp
+    Image|re: (?i)(\\AppData\\Local\\Temp\\|^/var/folders/|^/private/tmp/|^/tmp/|^/dev/shm/|^/var/tmp/)
+  runner:
+    Image|re: (?i)([\\/]uv[\\/]|[\\/]\.tmp|[\\/]_npx[\\/]|[\\/]_MEI|playwright|puppeteer|\.mount_)
+  condition: selection and not runner
+falsepositives:
+- A tool that unpacks itself
+level: medium
+---
+title: Web Server Wrote a Key for Remote Sign-in
+id: a1372a42-97aa-52db-8c8b-1d2fbc2d1a8b
+status: experimental
+description: The program of a web site wrote into the list of keys that open the computer over SSH. An attacker who came in through the web site keeps the way open.
+references:
+- https://github.com/elnady1bs/nowait-detections
+author: Mohamed Elnadi, nowait-detections (MIT) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.004
+- attack.t1505.003
+logsource:
+  product: linux
+  category: file_event
+detection:
+  selection:
+    Image|re: /(node|next-server|bun|php-fpm[\d.]*|php[\d.]*|java|gunicorn|uwsgi|nginx|apache2|httpd|caddy|puma|w3wp|dotnet)$
+    TargetFilename|endswith: /.ssh/authorized_keys
+  condition: selection
+falsepositives:
+- A control panel that manages the keys of the server
+level: high
+---
+title: Watcher for GitHub Tokens Installed by a Worm
+id: 69e1c64d-14f9-5067-83ad-fb379593b7fc
+status: experimental
+description: A file has the name of the program that worms in software packages leave behind. It waits until the user has a new token for GitHub and steals it.
+references:
+- https://github.com/elnady1bs/nowait-detections
+author: Mohamed Elnadi, nowait-detections (MIT) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.credential-access
+- attack.t1543
+- attack.t1552.001
+logsource:
+  category: file_event
+detection:
+  selection:
+    TargetFilename|re: (?i)(gh-token-monitor|[\\/]update-monitor\.service$|com\.user\.update-monitor)
+  condition: selection
+falsepositives:
+- None is known
+level: high

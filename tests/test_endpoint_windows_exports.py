@@ -181,6 +181,29 @@ class NotWindows(unittest.TestCase):
         text = table([{"_raw": json.dumps(raw), "_time": "2026-05-02T02:55:56.000+0000", "host": "h", "source": "s3://b", "sourcetype": "aws:cloudtrail"}] * 2)
         self.assertEqual("Root", read(text)[0]["raw"]["userIdentity.type"])
 
+    # The log of another computer, opened where Sysmon is not installed and saved as text: values without names
+    NAMELESS = ('Information\t5/2/2026 2:55:56 AM\tMicrosoft-Windows-Sysmon\t{0}\t({0})\t"The description for Event ID {0} from source Microsoft-Windows-Sysmon cannot be found. '
+                'Either the component is not installed.\r\n\r\nThe following information was included with the event: \r\n\r\n{1}\r\n\r\nThe message resource is present but the '
+                'message was not found in the message table\r\n"\r\n')
+    START = ["-", "2026-05-02 02:55:56.157", "EV_RenderedValue_2.00", "4148", "C:\\Windows\\System32\\cmd.exe", "10.0", "Shell", "Windows", "Maker", "Cmd.Exe", 'cmd /c ""whoami /all""', "C:\\t\\",
+             "CORP\\alice", "EV_RenderedValue_13.00", "369341", "1", "High", "SHA256=0B", "EV_RenderedValue_18.00", "6452", "C:\\t\\a.exe", "C:\\t\\a.exe -x", "CORP\\alice"]
+    HEAD = "Level\tDate and Time\tSource\tEvent ID\tTask Category\r\n"
+
+    def nameless(self, *events, before=HEAD):
+        return [r["raw"] for r in read(before + "".join(self.NAMELESS.format(i, "\r\n".join(v)) for i, v in events))]
+
+    def test_values_without_names_get_the_names_of_sysmon(self):
+        file = ["-", "2026-05-02 02:55:57.157", "EV_RenderedValue_2.00", "4148", "C:\\t\\a.exe", "C:\\t\\b.dll", "2026-05-02 02:55:57.157", "CORP\\alice"]
+        for before in (self.HEAD, "C:\\t\\cut.off\r\n\r\nThe message resource is present\r\n\"\r\n"):          # also from the middle of an event
+            with self.subTest(before=before[:9]):
+                start, made = self.nameless((1, self.START), (11, file), before=before)[:2]
+                self.assertEqual(["C:\\Windows\\System32\\cmd.exe", 'cmd /c "whoami /all"', "CORP\\alice", "C:\\t\\a.exe", None], [start.get(k) for k in ("Image", "CommandLine", "User", "ParentImage", "RuleName")])
+                self.assertEqual("C:\\t\\b.dll", made["TargetFilename"])
+
+    def test_a_value_of_two_lines_gets_no_wrong_names(self):
+        both = self.START[:11] + ["second line of the command"] + self.START[11:]
+        self.assertNotIn("ParentImage", self.nameless((1, both), (1, both))[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1628,3 +1628,27 @@ correlation:
 falsepositives:
 - Accounts of people who left are cleaned up, or a script of the administrators
 level: medium
+---
+title: Entra Computer Registered Under the Name of an Attack Tool
+id: 549e8b8a-e286-5b0f-8e11-b342eb7dab66
+status: experimental
+description: A new computer has the kind of name that a known attack tool gives to its false computers. With a registered computer, an attacker keeps the sign-in of the person without the password.
+references:
+- https://github.com/elnady1bs/nowait-detections
+author: Mohamed Elnadi, nowait-detections (MIT) (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1098.005
+logsource:
+  product: azure
+  service: intact
+detection:
+  selection:
+    intact.cloud: entra
+    intact.op|re: (?i)^(add|register) (registered owner to )?device\.?$
+    intact.object|re: (?i)(^MH-[0-9A-F]{16}$|^GraphSpy)
+  condition: selection
+falsepositives:
+- None is usual
+level: high

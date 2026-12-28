@@ -784,3 +784,53 @@ detection:
 falsepositives:
 - A security test of the application
 level: medium
+---
+title: Command Hidden in the Address of an App Store Request
+id: 6c778fae-a64d-58f5-9ec1-85cc623e225a
+status: experimental
+description: The request holds a command between backticks in the address of the company app store of a phone management server. The server runs it and then answers 404, so the answer does not say if it
+  worked.
+references:
+- https://github.security.telekom.com/2026/03/ivanti-CVE-2026-1281-exploitation.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.execution
+- attack.t1190
+- attack.t1059.004
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: (?i)/mifs/c/(app|aft)store/fob/.*(`|gpath\[|\$\()
+  condition: selection
+falsepositives:
+- A scan of the internet, when the company has no such server
+level: medium
+---
+title: Data Sent to an Error Page, Answered
+id: 6f3619fd-bbe5-530b-90d0-65359fa78821
+status: experimental
+description: A page that only tells the visitor about an error (for example 403.jsp) got data and answered with success. Attackers hide a program for their commands in such a page, because nobody looks
+  at it.
+references:
+- https://github.security.telekom.com/2026/03/ivanti-CVE-2026-1281-exploitation.html
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.t1505.003
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    cs-method: POST
+    intact.web|re: (?i)/(40[0-9]|50[0-4])\.(jspx?|aspx?|ashx|php[3-7]?|cfm)([?;/ ]|$)
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- A server that sends each request to its error page by its own address
+level: high

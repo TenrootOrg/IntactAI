@@ -140,14 +140,24 @@ native:
       fires: [{application: "screenconnect"}, {app: "AnyDesk"}]
       quiet: [{application: "ms-rdp"}, {application: "ssh"}]
 
+  # One account: the help desk does it each day for a lost telephone. What makes it an attack is the sign-in after it:
+  # reset-then-new-place, below.
+  - id: mfa-removed-from-account
+    reason: "a second factor of one account was removed (Okta, AWS, Google)"
+    fields: [action, eventType, eventName, event.name, name, operationName, activityDisplayName]
+    match: 'user\.mfa\.factor\.(deactivate|reset_all)|DeactivateMFADevice|DeleteVirtualMFADevice|2sv_disable|turn_off_2sv'
+    severity: medium
+    examples:
+      fires: [{eventType: "user.mfa.factor.deactivate"}, {eventName: "DeactivateMFADevice"}, {"event.name": "2sv_disable"}]
+      quiet: [{eventType: "user.mfa.factor.activate"}, {eventName: "ListMFADevices"}]
+
   - id: mfa-weakened
     reason: "multi-factor authentication was switched off, bypassed or removed for an account (Duo, Okta, AWS, Google)"
     fields: [action, eventType, eventName, event.name, name, operationName, activityDisplayName, description, auth_status]
-    match: 'bypass_create|bypass_code.*|.*allow access without 2fa.*|user\.mfa\.factor\.(deactivate|reset_all)|system\.mfa\.factor\.deactivate|DeactivateMFADevice|DeleteVirtualMFADevice|2sv_disable|turn_off_2sv|.*disable.*(mfa|2fa|two[- ]?factor|2sv).*|Disable Strong Authentication'
+    match: 'bypass_create|bypass_code.*|.*allow access without 2fa.*|system\.mfa\.factor\.deactivate|.*disable.*(mfa|2fa|two[- ]?factor|2sv).*|Disable Strong Authentication'
     severity: high
     examples:
-      fires: [{action: "bypass_create"}, {eventType: "user.mfa.factor.deactivate"}, {eventName: "DeactivateMFADevice"},
-              {description: "Policy changed: Allow access without 2FA"}, {"event.name": "2sv_disable"}]
+      fires: [{action: "bypass_create"}, {eventType: "system.mfa.factor.deactivate"}, {description: "Policy changed: Allow access without 2FA"}]
       quiet: [{action: "user_update"}, {eventType: "user.mfa.factor.activate"}, {eventName: "ListMFADevices"}]
 
   - id: autostart-runs-downloaded-or-hidden-code
@@ -489,6 +499,7 @@ behaviour:
   beaconing:        {connections: 20, min_span_s: 1800, max_jitter: 0.2, min_interval_s: 10, max_interval_s: 1800, severity: medium}
   outbound-flood:   {connections: 1000, window_s: 60, severity: high}
   inbound-remote-admin: {ports: [3389, 5900, 5985, 5986, 445, 135, 139, 23], severity: medium}
+  reset-then-new-place: {window_s: 14400, before: 2, severity: medium, severity_new_country: high}   # another person reset the account, then it signs in from a place that is new for it
   large-upload:     {bytes: 10000000000, window_s: 86400, times_more: 5, severity: medium}   # on many days or from many computers: low
   c2-retry:         {attempts: 200, window_s: 3600, failed_share: 0.5, severity: medium}
   suspicious-burst: {distinct: 3, window_s: 3600, severity: medium}

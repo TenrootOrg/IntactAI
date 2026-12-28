@@ -115,6 +115,7 @@ fn defaults() -> Row {
     "distributed-spray": {"users": 20, "sources": 3, "window_s": 3600, "recover_s": 1800, "severity": "high",
         "slow_users": 40, "slow_sources": 10, "slow_window_s": 86400, "slow_tries": 3, "slow_severity": "medium"},
     "mfa-fatigue": {"denials": 5, "window_s": 900, "severity": "medium", "severity_with_success": "high"},
+    "reset-then-new-place": {"window_s": 14400, "before": 2, "severity": "medium", "severity_new_country": "high"},
     "port-scan": {"ports": 25, "window_s": 300, "severity": "medium"},
     "host-sweep": {"hosts": 25, "window_s": 300, "severity": "medium"},
     "beaconing": {"connections": 20, "min_span_s": 1800, "max_jitter": 0.2, "min_interval_s": 10, "max_interval_s": 1800, "severity": "medium"},
@@ -168,7 +169,7 @@ lazy_re!(TEXT_ADMIN, r#"(?:\bfrom\s+|\bPeer IP=)((?:\d{1,3}\.){3}\d{1,3})(?:/\d+
 const KUBE_KEYS: [&str; 6] = ["apiVersion", "k8s.audit.apiVersion", "kubernetes.audit.apiVersion", "protoPayload.serviceName",
     "_source.k8s.audit.apiVersion", "_source.kubernetes.audit.apiVersion"];
 const LINE_KEYS: [&str; 6] = ["text", "_line", "_raw", "SyslogMessage", "event.original", "description"];
-lazy_re!(pub(crate) TEXT_PAM, r"rhost=((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._@\\$-]{1,64}))?", I);
+lazy_re!(pub(crate) TEXT_PAM, r"rhost=(?:::ffff:)?((?:\d{1,3}\.){3}\d{1,3})(?:\s+user=([A-Za-z0-9._@\\$-]{1,64}))?", I);
 lazy_re!(ABOUT_AUTH, r"(?i)(?<![a-z])(sign|log|failed)[ _-]?(in|on)s?(?![a-z])|authentications?(?![a-z])");
 
 const OUTCOME_KEYS: &[&str] = &["outcome", "result", "status", "resulttype", "errorcode", "action", "disposition", "reason", "eventid", "eventtype", "type",
@@ -354,6 +355,13 @@ fn auth_event(r: &Item, is_auth: bool) -> Option<(String, Val, bool, bool)> {
             user = or(&user, &m.get(2).unwrap_or("(unknown)").into()).clone();
             phrase = true;
         }
+    }
+    // PAM's line in a file of key=value lines: what happened stands before the first pair, the address in "rhost"
+    let head = get(raw, "syslog_header").to_text();
+    if get(raw, "rhost").truthy() && head.contains("authentication failure") {
+        let from = get(raw, "rhost").to_text();
+        src = or(&src, &from.strip_prefix("::ffff:").unwrap_or(&from).into()).clone();
+        return Some((lower(&or(&user, &"(unknown)".into()).to_text()), src, false, false));
     }
     if !user.truthy() && raw.get("status").is_some_and(|s| matches!(&*lower(&s.to_text()), "success" | "failure"))
         && ["client", "server"].iter().any(|k| raw.get(k).is_some_and(|v| v.to_text().starts_with("SSH-"))) {
@@ -796,6 +804,58 @@ impl Flow<'_> {
     fn dst_public(&self) -> bool {
         self.dst_kind == Some(Kind::Ip)
     }
+}
+
+lazy_re!(RESET, concat!(r"^(user\.mfa\.factor\.(reset_all|deactivate)|user\.account\.(reset_password|expire_password)|admin (deleted|registered|updated) security info|",
+    r"(admin )?reset (user )?password( \(by admin\))?|disable strong authentication|change_password|unenroll_user_from_strong_auth|turn_off_2_step_verification|bypass_create|",
+    r"reset_password_for_user)\.?$"), I);
+const ACT_KEYS: &[&str] = &["eventType", "Operation", "activityDisplayName", "properties.activityDisplayName", "operationName", "event.name", "events.0.name", "events.name", "action", "eventName"];
+
+/// The country that the row gives for its address
+fn country(raw: &Row) -> String {
+    let named = |k: &str| matches!(&*lower(k.rsplit(['.', '_']).next().unwrap_or("")), "country" | "countryorregion" | "countrycode" | "countryname");
+    raw.iter().find(|(k, v)| v.truthy() && named(k)).map_or(String::new(), |(_, v)| lower(strip(&v.to_text())))
+}
+
+/// The call to the help desk: another person takes away the second factor or the password of an account, and then the account
+/// signs in from a place where neither it nor two of its colleagues were before. A reset alone is daily work.
+fn reset_then_new_place(rows: &Rows, auth: &[Auth], p: &P) -> Res<Vec<Item>> {
+    let (window, before) = (p.num("window_s")?, p.num("before")? as usize);
+    let mut resets: FxHashMap<String, Vec<(f64, usize, String)>> = FxHashMap::default();
+    for (i, (r, t)) in rows.iter().enumerate() {
+        let (Some(t), true) = (t, ACT_KEYS.iter().any(|k| r.raw.get(k).and_then(Val::as_str).is_some_and(|v| RESET.is_match(v)))) else { continue };
+        let (by, Val::List(of)) = (lower(&text_or(get(&r.n, "user"))), get(&r.n, "users")) else { continue };
+        for of in of.iter().map(|u| lower(&u.to_text())).filter(|u| *u != by) {
+            resets.entry(of).or_default().push((*t, i, by.clone()));
+        }
+    }
+    if resets.is_empty() {
+        return Ok(vec![]);
+    }
+    let ins: Vec<(f64, &Auth, String)> = auth.iter().filter(|a| a.ok).filter_map(|a| Some((a.t?, a, network(&a.src)?))).collect();
+    let mut out = Vec::new();
+    for (user, mut l) in resets {
+        l.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let first = l[0].0;
+        let own: Vec<_> = ins.iter().filter(|(t, a, _)| a.user == user && *t < first).collect();
+        if own.len() < before {
+            continue;                                      // nobody can say what is new for it
+        }
+        let known = |net: &String| own.iter().any(|(_, _, n)| n == net)
+            || ins.iter().filter(|(_, a, n)| n == net && a.user != user).map(|(_, a, _)| &a.user).collect::<BTreeSet<_>>().len() >= 2;
+        let last = l[l.len() - 1].0;
+        let Some((t, a, _)) = ins.iter().filter(|(t, a, n)| a.user == user && *t >= first && *t <= last + window && !known(n)).min_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+        let (now, had): (String, BTreeSet<String>) = (country(&rows[a.row].0.raw), own.iter().map(|(_, a, _)| country(&rows[a.row].0.raw)).filter(|c| !c.is_empty()).collect());
+        let abroad = !now.is_empty() && !had.is_empty() && !had.contains(&now);
+        let by: BTreeSet<&str> = l.iter().filter(|r| r.0 <= *t).map(|r| r.2.as_str()).collect();
+        let mut seen: Vec<Member> = l.iter().filter(|r| r.0 <= *t).map(|r| (get(&rows[r.1].0.n, "ts"), r.1)).collect();
+        seen.push((&a.ts, a.row));
+        out.push(row("reset-then-new-place", "Sign-in from a new place after another person reset the account", p.val(if abroad { "severity_new_country" } else { "severity" }), &seen,
+            vec![("user", user.as_str().into()), ("src_ip", a.src.clone())],
+            format!("{} reset the password or the second factor of {user}; {} minutes later the account signed in from {}, where it never was before{}. Ask the person if they called for the reset.",
+                by.into_iter().filter(|b| !b.is_empty()).collect::<Vec<_>>().join(", "), ((t - first) / 60.0).round(), a.src.to_text(), if abroad { format!(" (country: {now})") } else { String::new() })));
+    }
+    Ok(out)
 }
 
 /// A connection that never got through
@@ -1779,7 +1839,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
     let spray: Vec<Val> = found.iter().map(|f| get(&f.n, "src_ip").clone()).collect();
     // A few accounts from each of many addresses is one act, not a spray of each address
     let alone: Vec<Val> = found.iter().filter(|f| !f.raw.has("fast")).map(|f| get(&f.n, "src_ip").clone()).collect();
-    const RULES: &[&str] = &["brute-force", "distributed-spray", "mfa-fatigue", "port-scan", "host-sweep", "beaconing", "outbound-flood", "inbound-remote-admin",
+    const RULES: &[&str] = &["brute-force", "distributed-spray", "mfa-fatigue", "reset-then-new-place", "port-scan", "host-sweep", "beaconing", "outbound-flood", "inbound-remote-admin",
         "large-upload", "c2-retry", "cloud-launch-storm", "dns-ptr-sweep", "suspicious-burst", "ad-acl-change", "ad-account-abuse",
         "m365-persistence", "kerberos-ticket-burst", "kerberos-user-enum", "dns-tunnel", "mail-look-alike"];
     let flood = || outbound_flood(&flows, &settings["outbound-flood"]);
@@ -1789,6 +1849,7 @@ pub fn run(rows: &[Item], params: &Row, about: &str, fields: &(dyn Fn(&Row) -> R
             "brute-force" => brute_force(&auth, p, &spray),
             "distributed-spray" => distributed_spray(&signs, p, &alone),
             "mfa-fatigue" => mfa_fatigue(&auth, p),
+            "reset-then-new-place" => reset_then_new_place(&timed, &auth, p),
             "port-scan" => port_scan(&flows, p),
             "host-sweep" => host_sweep(&flows, p),
             "beaconing" => beaconing(&flows, p),

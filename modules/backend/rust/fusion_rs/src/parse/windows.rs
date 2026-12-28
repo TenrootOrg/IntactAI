@@ -72,6 +72,62 @@ static CHANNEL_OF: Table = LazyLock::new(|| [
     ("microsoft-windows-user profiles service", "Application"),
 ].into_iter().collect());
 
+/// Sysmon's values in their order. A computer without Sysmon that shows the log of another writes the values without
+/// their names ("the description for Event ID 1 ... cannot be found"), and the attack in it met no rule.
+static SYSMON: Table = LazyLock::new(|| [
+    ("1", "RuleName UtcTime ProcessGuid ProcessId Image FileVersion Description Product Company OriginalFileName CommandLine CurrentDirectory User LogonGuid LogonId TerminalSessionId IntegrityLevel Hashes ParentProcessGuid ParentProcessId ParentImage ParentCommandLine ParentUser"),
+    ("2", "RuleName UtcTime ProcessGuid ProcessId Image TargetFilename CreationUtcTime PreviousCreationUtcTime User"),
+    ("3", "RuleName UtcTime ProcessGuid ProcessId Image User Protocol Initiated SourceIsIpv6 SourceIp SourceHostname SourcePort SourcePortName DestinationIsIpv6 DestinationIp DestinationHostname DestinationPort DestinationPortName"),
+    ("5", "RuleName UtcTime ProcessGuid ProcessId Image User"),
+    ("6", "RuleName UtcTime ImageLoaded Hashes Signed Signature SignatureStatus"),
+    ("7", "RuleName UtcTime ProcessGuid ProcessId Image ImageLoaded FileVersion Description Product Company OriginalFileName Hashes Signed Signature SignatureStatus User"),
+    ("8", "RuleName UtcTime SourceProcessGuid SourceProcessId SourceImage TargetProcessGuid TargetProcessId TargetImage NewThreadId StartAddress StartModule StartFunction SourceUser TargetUser"),
+    ("9", "RuleName UtcTime ProcessGuid ProcessId Image Device User"),
+    ("10", "RuleName UtcTime SourceProcessGUID SourceProcessId SourceThreadId SourceImage TargetProcessGUID TargetProcessId TargetImage GrantedAccess CallTrace SourceUser TargetUser"),
+    ("11", "RuleName UtcTime ProcessGuid ProcessId Image TargetFilename CreationUtcTime User"),
+    ("12", "RuleName EventType UtcTime ProcessGuid ProcessId Image TargetObject User"),
+    ("13", "RuleName EventType UtcTime ProcessGuid ProcessId Image TargetObject Details User"),
+    ("14", "RuleName EventType UtcTime ProcessGuid ProcessId Image TargetObject NewName User"),
+    ("15", "RuleName UtcTime ProcessGuid ProcessId Image TargetFilename CreationUtcTime Hash Contents User"),
+    ("17", "RuleName EventType UtcTime ProcessGuid ProcessId PipeName Image User"),
+    ("18", "RuleName EventType UtcTime ProcessGuid ProcessId PipeName Image User"),
+    ("19", "RuleName EventType UtcTime Operation User EventNamespace Name Query"),
+    ("20", "RuleName EventType UtcTime Operation User Name Type Destination"),
+    ("21", "RuleName EventType UtcTime Operation User Consumer Filter"),
+    ("22", "RuleName UtcTime ProcessGuid ProcessId QueryName QueryStatus QueryResults Image User"),
+    ("23", "RuleName UtcTime ProcessGuid ProcessId User Image TargetFilename Hashes IsExecutable Archived"),
+    ("25", "RuleName UtcTime ProcessGuid ProcessId Image Type User"),
+    ("26", "RuleName UtcTime ProcessGuid ProcessId User Image TargetFilename Hashes IsExecutable"),
+].into_iter().collect());
+lazy_re!(UTC_LINE, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}\s*$");
+
+/// The place of UtcTime, the first value that looks like a time, says where the values begin in every language.
+fn nameless(said: &str, eid: &str) -> Option<Row> {
+    let mut names: Vec<&str> = SYSMON.get(eid)?.split(' ').collect();
+    let lines: Vec<&str> = said.lines().collect();
+    let time = lines.iter().position(|l| UTC_LINE.is_begin(l))?;
+    let before = names.iter().position(|n| *n == "UtcTime")?;
+    let mut from = time.checked_sub(before)?;
+    let above = strip(lines[from]);
+    if above.is_empty() || above.ends_with(':') {          // before version 8 there was no RuleName
+        names.remove(0);
+        from += 1;
+    }
+    let values: Vec<&str> = lines[from..].iter().map(|l| strip(l)).collect();       // a sentence of Windows follows them
+    if let Some(at) = names.iter().position(|n| *n == "Hashes") {
+        let hash = |at: usize| values.get(at).is_some_and(|v| v.contains('=') && !v.contains(' '));
+        if !hash(at) && at > 0 && hash(at - 1) {           // before version 10 there was no OriginalFileName
+            names.retain(|n| *n != "OriginalFileName");
+        } else if !hash(at) {
+            return None;                                   // a command of several lines: the places say nothing
+        }
+    }
+    let mut out = Row::new();
+    let known = |n: &str, v: &str| v != "-" && !v.is_empty() && !v.starts_with("EV_RenderedValue") && !(n.ends_with("User") && v.split(' ').count() > 4);
+    names.iter().zip(values).filter(|(n, v)| known(n, v)).for_each(|(n, v)| out.set(*n, v.into()));
+    Some(out)
+}
+
 lazy_re!(LABEL, r"^\s*([A-Z][\w /()-]{1,45}?)\s*:(?:\s+(.*))?$");
 lazy_re!(ONE_LINE, r"\s{2,}(?=[A-Z][\w/()-]*(?: [\w/()-]+){0,6}:\s|[A-Z][\w ]+ (?:indicates?|is generated) )");
 lazy_re!(SCRIPT, r"^Creating Scriptblock text \((\d+) of (\d+)\):\s*(.*?)\s*(?:ScriptBlock ID:\s*(\S*)\s*(?:Path:\s*(.*?)\s*)?)?$", S);
@@ -243,7 +299,7 @@ fn ecs(eid: &str) -> Option<(&'static str, &'static str)> {
     Some(match eid {
         "3" => ("DestinationHostname", "destination.domain"),
         "7" => ("ImageLoaded", "file.path"),
-        "10" => ("SourceImage", "process.executable"),
+        "8" | "10" => ("SourceImage", "process.executable"),
         "17" | "18" => ("PipeName", "file.name"),
         "2" | "11" | "15" | "23" | "26" | "27" | "28" | "29" => ("TargetFilename", "file.path"),
         _ => return None,
@@ -389,6 +445,11 @@ fn one(r: &Row, names: &mut Names) -> Row {
         more.set("Provider_Name", writer(&low, eid).map_or(Val::Null, Val::from));
     }
     if let Some(m) = more.get("Message").filter(|v| v.truthy()).map(|m| m.to_text().into_owned()) {
+        let sysmon = low.contains("sysmon") && !m.contains("UtcTime:");
+        if let Some(e) = sysmon.then(|| nameless(&m, eid)).flatten() {
+            e.0.into_iter().for_each(|(k, v)| more.set_default(k, v));
+            return said(more);
+        }
         for (k, v) in message_fields(&m, eid, low == "security").0 {
             more.set_default(k, v);
         }

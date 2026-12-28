@@ -590,5 +590,50 @@ class LargeUpload(unittest.TestCase):
         self.assertEqual({g[0] for g in self.told([self.sent(6_000_000_000, i=i, src=f"10.0.0.{s}") for s in range(5, 9) for i in range(2)])}, {"low"})
 
 
+class PamLines(unittest.TestCase):
+    """Proxmox: "authentication failure" stands before the first key=value pair, and the address is ::ffff:a.b.c.d."""
+
+    def text(self, n, rest):
+        fail = "Dec 20 03:{:02d}:{:02d} pve1 pvedaemon[5384]: authentication failure; rhost=::ffff:%s user=root@pam msg=Authentication failure" % ATK
+        return "\n".join([fail.format(i // 6, i * 10 % 60) for i in range(n)] + rest)
+
+    def test_many_failed_sign_ins_are_told(self):
+        words = ["Dec 20 04:00:%02d pve1 kernel: nothing of interest here" % (i % 60) for i in range(60)]
+        for rest in ([], words):                           # the file is a key=value file, or a file of lines
+            with self.subTest(rest=len(rest)):
+                self.assertTrue(any("brute" in r.lower() or "failed" in r.lower() for r, _ in found(self.text(40, rest))))
+
+    def test_a_forgotten_password_is_not(self):
+        self.assertEqual([], found(self.text(3, [])))
+
+
+class ResetThenNewPlace(unittest.TestCase):
+    """The call to the help desk: a reset by another person, then a sign-in from a place that is new for the account."""
+    HOME, NEW = "198.51.100.7", "203.0.113.77"
+
+    @staticmethod
+    def e(at, kind, who, ip, target, country="Germany"):
+        return {"published": iso(BASE + at), "eventType": kind, "displayMessage": kind, "actor": {"alternateId": who}, "client": {"ipAddress": ip, "geographicalContext": {"country": country}},
+                "outcome": {"result": "SUCCESS"}, "target": [{"type": "User", "alternateId": target}]}
+
+    def told(self, by="help@corp.com", ip=NEW, country="Moldova", days_before=3, wait=600, more=()):
+        ann = "ann@corp.com"
+        evs = [self.e(-86400 * d, "user.session.start", ann, self.HOME, ann) for d in range(days_before, 0, -1)]
+        evs += [self.e(0, "user.mfa.factor.reset_all", by, "198.51.100.9", ann), self.e(wait, "user.session.start", ann, ip, ann, country), *more]
+        return [f for f in found(jl(sorted(evs, key=lambda e: e["published"]))) if "another person reset" in f[0]]
+
+    def test_the_attack(self):
+        self.assertEqual(["high"], [s for _, s in self.told()])
+        self.assertEqual(["medium"], [s for _, s in self.told(country="Germany")])
+
+    def test_daily_work(self):
+        self.assertEqual([], self.told(ip=self.HOME, country="Germany"))         # the known place
+        self.assertEqual([], self.told(by="ann@corp.com"))                       # a new telephone: the person did it
+        self.assertEqual([], self.told(days_before=1))                           # nobody knows what is new for the account
+        self.assertEqual([], self.told(wait=5 * 3600))                           # much later
+        office = [self.e(-3600 + i, "user.session.start", f"c{i}@corp.com", self.NEW, f"c{i}@corp.com") for i in range(3)]
+        self.assertEqual([], self.told(country="Germany", more=office))          # another office of the company
+
+
 if __name__ == "__main__":
     unittest.main()

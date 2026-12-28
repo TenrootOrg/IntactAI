@@ -396,6 +396,7 @@ fn splunk(d: &Row) -> &Row {
     }
 }
 
+lazy_re!(VIEWER, r#"^[^\t,"]{3,20}([\t,])[^\t,"]*\d:\d\d:\d\d[^\t,"]*[\t,][^\t,"]+[\t,]\d{1,5}[\t,][^\t,"]*[\t,]""#);
 lazy_re!(BARE_DASH, r#"(":\s*)-(\s*[,}])"#);
 
 /// `_json_line`: the object on a line; None too where Python raises.
@@ -540,6 +541,17 @@ pub fn read(text: &str, names: &mut Names) -> Read {
         if !rows.is_empty() {
             rows.truncate(MAX_ROWS);
             return ("wineventlog-text".into(), rows, vec![]);
+        }
+    }
+    // Event Viewer's text without its first line: the part of a file that somebody cut, in the middle of an event
+    let event = |l: &&str| VIEWER.begin(l).map(|m| m.get(1).unwrap_or("\t").to_string());
+    if let Some((at, sep)) = lines.iter().take(200).enumerate().find_map(|(i, l)| event(&l).map(|s| (i, s))) {
+        if (at != 1 || lines[0].split(sep.as_str()).count() < 5) && lines[at..].iter().filter_map(|l| event(&l)).take(2).count() == 2 {
+            let head = ["Level", "Date and Time", "Source", "Event ID", "Task Category"].join(&sep);
+            let whole: Vec<&str> = std::iter::once(head.as_str()).chain(lines[at..].iter().copied()).collect();
+            if let Some(got) = table::delimited(&whole) {
+                return got;
+            }
         }
     }
     let first = &lines[..lines.len().min(20)];
