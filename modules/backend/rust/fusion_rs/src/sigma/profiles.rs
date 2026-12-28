@@ -366,6 +366,11 @@ pub fn profiles(ev: &Event) -> Profiles {
         && has!(ev, "recipient", "recipients", "recipient_address", "RecipientAddress", "to", "To", "rcpt") {
         add!(out, -, "email", -);
     }
+    // A log of what was plugged into a computer and what was copied to it
+    if has!(ev, "device_type", "devicetype", "device_class") && has!(ev, "device_id", "deviceid", "device_name", "devicename", "drive_letter", "driveletter")
+        && has!(ev, "files_copied", "filescopied", "file_name", "filename", "file_path", "filepath", "drive_letter", "driveletter") {
+        add!(out, -, "device_control", -);
+    }
     if ev.exact(n!("intact.sql")).is_some_and(Val::truthy) {
         add!(out, -, "database", -);
         add!(out, "server", -, "sql");

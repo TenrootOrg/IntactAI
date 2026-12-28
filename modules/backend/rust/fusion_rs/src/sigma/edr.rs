@@ -1092,10 +1092,12 @@ fn plain(ev: &Event) -> Option<View> {
     let parent = own!(ev, "parent_process_path", "parent_image", "parent_process", "parent_process_name", "parent_name", "parent", "parentprocesspath", "parentimage", "parentprocess", "parentprocessname", "parentname");
     let user = own!(ev, "user", "username", "user_name", "account", "account_name", "accountname");
     let act = lower(&text(own!(ev, "event_type", "action", "activity", "operation", "event", "event_name", "eventtype", "eventname")));
-    let line = own!(ev, "command_line", "cmdline", "process_command_line", "process_cmdline", "commandline", "processcommandline", "processcmdline").or_else(|| own!(ev, "command", "cmd").filter(|_| program.or(parent).is_some()));
-    // Its own command says which program ran, where only the parent has a column.
+    // A honeypot, a jump server or a recorded session: "exec_command", "Command executed"
+    let typed = act.contains("command") && has_any(&act, &["exec", "input", "enter", "run", "typed"]);
+    let line = own!(ev, "command_line", "cmdline", "process_command_line", "process_cmdline", "commandline", "processcommandline", "processcmdline").or_else(|| own!(ev, "command", "cmd").filter(|_| program.or(parent).is_some() || typed));
+    // Its own command says which program ran, where only the parent has a column, or the event is a typed command.
     let first_word = text(line).split(is_space).next().unwrap_or("").trim_matches(['"', '\'']).to_owned();
-    let program = program.cloned().or_else(|| Some(Val::from(first_word)).filter(|v| v.truthy() && parent.is_some()));
+    let program = program.cloned().or_else(|| Some(Val::from(first_word)).filter(|v| v.truthy() && (parent.is_some() || typed)));
     let windows = match row_os(ev) {
         Some(os) => os == "windows",
         // (A Linux program that fetches a .exe is no Windows computer.)

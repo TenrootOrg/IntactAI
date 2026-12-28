@@ -3376,3 +3376,103 @@ detection:
 falsepositives:
 - A file of an old program for Hebrew or Arabic text
 level: medium
+---
+title: Many Documents Got the Ending of Ransomware (counted event)
+name: intact_many_documents_got_the_ending_of_ransomware
+id: 50a8f59d-3a3c-5df1-9870-b7da2dcc8a8a
+status: experimental
+description: 'Counted by: Many Documents Got the Ending of Ransomware'
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/file/file_rename/file_rename_win_ransomware.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+logsource:
+  category: file_event
+detection:
+  selection:
+    TargetFilename|re: (?i)\.(docx?|xlsx?|pptx?|pdf|txt|csv|rtf|jpe?g|png|zip|bak|sql|mdb|accdb|pst|dwg|vmdk|vhdx?)\.(encrypted|encrypt|enc|crypted|crypt|crypto|locked|lockbit|lock[a-z0-9]{0,4}|wn?cry|wncryt?|ryk|conti|akira|blackcat|royal|play|medusa|hive|rhysida|phobos|dharma|cerber|locky|zepto)$
+  condition: selection
+level: informational
+---
+title: Many Documents Got the Ending of Ransomware
+id: eacbb0c4-51f6-526e-be5e-c06ac3d30862
+status: experimental
+description: One account wrote ten or more documents whose name now has a second ending such as .encrypted or .locked. Ransomware renames each file that it encrypts in this way. Isolate the machine first,
+  then look for the program that did it.
+references:
+- https://github.com/SigmaHQ/sigma/blob/master/rules/windows/file/file_rename/file_rename_win_ransomware.yml
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.impact
+- attack.t1486
+correlation:
+  type: value_count
+  rules:
+  - intact_many_documents_got_the_ending_of_ransomware
+  group-by:
+  - User
+  timespan: 1h
+  condition:
+    gte: 10
+    field: TargetFilename
+falsepositives:
+- A program of the company that encrypts files before it sends them
+level: high
+---
+title: Many Files Copied to a USB Drive (counted event)
+name: intact_many_files_copied_to_a_usb_drive
+id: d8d72bce-369b-597c-8af0-95db1146c09d
+status: experimental
+description: 'Counted by: Many Files Copied to a USB Drive'
+references:
+- https://attack.mitre.org/techniques/T1052/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1052.001
+logsource:
+  category: device_control
+detection:
+  kind:
+    device_type|re: (?i)usb|removable|mass storage|flash
+  kind2:
+    device_class|re: (?i)usb|removable|mass storage|flash
+  copied:
+    event|re: (?i)cop(y|ied)|writ|transfer
+  copied2:
+    action|re: (?i)cop(y|ied)|writ|transfer
+  copied3:
+    event_type|re: (?i)cop(y|ied)|writ|transfer
+  'no':
+    action|re: (?i)block|den
+  condition: (kind or kind2) and (copied or copied2 or copied3) and not no
+level: informational
+---
+title: Many Files Copied to a USB Drive
+id: f086ebbd-2b26-575a-8971-fa4930bf3af0
+status: experimental
+description: One person copied twenty or more files to a drive on USB within a day. Compare the names with what this person works on, and with a notice or a dismissal.
+references:
+- https://attack.mitre.org/techniques/T1052/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.exfiltration
+- attack.t1052.001
+correlation:
+  type: event_count
+  rules:
+  - intact_many_files_copied_to_a_usb_drive
+  group-by:
+  - user
+  timespan: 24h
+  condition:
+    gte: 20
+falsepositives:
+- A backup or a presentation that somebody takes along
+level: medium

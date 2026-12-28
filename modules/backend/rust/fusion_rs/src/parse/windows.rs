@@ -457,16 +457,30 @@ fn one(r: &Row, names: &mut Names) -> Row {
     said(more)
 }
 
-const PLAIN: [&str; 5] = ["servicename", "taskname", "group", "groupname", "targetgroup"];
+const PLAIN: [&str; 6] = ["servicename", "taskname", "group", "groupname", "targetgroup", "scriptblock"];
 lazy_re!(MADE, r"creat|install|regist|\bnew\b|\badd");
 lazy_re!(ADMINS, r"(?i)(?:.*\\)?(domain admins|enterprise admins|schema admins|(?:enterprise )?key admins|dnsadmins|account operators|backup operators|server operators|esx admins)");
+
+/// A table with the number of the event and column names of its own: the names that Windows gives its fields
+fn numbered(id: &str, get: &dyn Fn(&[&str]) -> Option<String>) -> Option<Vec<(&'static str, String)>> {
+    let (channel, by, more) = match id {
+        "7045" if get(&["imagepath", "servicefilename"]).is_none() => ("System", "Service Control Manager", vec![("ServiceName", get(&["servicename"])?),
+            ("ImagePath", get(&["servicebinary", "servicepath", "binarypath", "binpath"])?)]),
+        "4728" | "4732" | "4756" if get(&["targetusername"]).is_none() => ("Security", "Microsoft-Windows-Security-Auditing", vec![
+            ("TargetUserName", get(&["group", "groupname", "targetgroup"])?), ("MemberName", get(&["memberadded", "member", "membername", "addeduser", "targetuser"])?),
+            ("SubjectUserName", get(&["user", "username", "actor", "subjectusername"]).unwrap_or_default())]),
+        "4104" if get(&["scriptblocktext"]).is_none() => ("Microsoft-Windows-PowerShell/Operational", "Microsoft-Windows-PowerShell", vec![("ScriptBlockText", get(&["scriptblock"])?)]),
+        _ => return None,
+    };
+    Some([("Channel", channel.to_string()), ("Provider_Name", by.into()), ("EventID", id.into())].into_iter().chain(more).collect())
+}
 
 /// A service, a scheduled task or a member of an administrator group in a table that names no Windows event: the event that
 /// Windows writes for it. The public rules ask for these events, so such a table met none of them.
 fn plain(r: &[(String, String)]) -> Option<Vec<(&'static str, String)>> {
     let get = |l: &[&str]| l.iter().find_map(|n| r.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()));
-    if get(&["eventid", "eventcode", "winlogeventid"]).is_some() {
-        return None;
+    if let Some(id) = get(&["eventid", "eventcode", "winlogeventid"]) {
+        return numbered(strip(&id), &get);
     }
     let act = lower(&get(&["action", "event", "eventtype", "eventname", "eventaction", "activity", "operation"])?).replace('_', " ");
     if !MADE.is_match(&act) {

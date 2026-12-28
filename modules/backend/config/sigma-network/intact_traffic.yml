@@ -196,6 +196,7 @@ detection:
   selection:
   - rcode_name: NXDOMAIN
   - response_code: NXDOMAIN
+  - response: NXDOMAIN
   - dns.rcode: NXDOMAIN
   - dns.response_code: NXDOMAIN
   - rcode:
@@ -632,3 +633,93 @@ correlation:
 falsepositives:
 - An administrator who cleans up old backups by hand
 level: high
+---
+title: Mail Asks for a Sign-in and Has a Web Page Attached
+id: 6b605122-7309-5f2d-aa59-5c163835d6ec
+status: experimental
+description: A mail about a password, an account or a payment came with an HTML file. The page opens on the computer of the reader, shows a sign-in form and sends what is typed to the attacker. No link
+  is in the mail, so few filters stop it.
+references:
+- https://attack.mitre.org/techniques/T1566/001/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.initial-access
+- attack.t1566.001
+logsource:
+  category: email
+detection:
+  page:
+    attachment|re: (?i)\.(x?html?|svg|shtml)$
+  pages:
+    attachments|re: (?i)\.(x?html?|svg|shtml)\b
+  name:
+    attachment_name|re: (?i)\.(x?html?|svg|shtml)$
+  asks:
+    subject|re: (?i)password|passcode|your account|verif(y|ication)|sign[- ]?in|log[- ]?in|suspend|locked|expir|mfa|2fa|authenticat|voicemail|invoice|payment|payroll|remittance
+  stopped:
+    action|re: (?i)quarantin|block|reject|drop|delet|junk
+  condition: (page or pages or name) and asks and not stopped
+falsepositives:
+- A bank or a supplier that sends its notices as a page
+level: medium
+---
+title: Random Names That Do Not Exist Asked Over a Day (counted event)
+name: intact_random_names_that_do_not_exist_asked_over_a_day
+id: 0a0deb05-dfc1-5226-b6be-35163b5ba0c8
+status: experimental
+description: 'Counted by: Random Names That Do Not Exist Asked Over a Day'
+references:
+- https://attack.mitre.org/techniques/T1568/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1568.002
+logsource:
+  category: dns
+detection:
+  none:
+    response: NXDOMAIN
+  none2:
+    response_code: NXDOMAIN
+  none3:
+    rcode_name: NXDOMAIN
+  none4:
+    rcode:
+    - '3'
+    - NXDOMAIN
+  none5:
+    dns.response_code: NXDOMAIN
+  random:
+    query|re: (?i)^(www\.)?[a-z0-9]*[bcdfghjklmnpqrstvwxz]{4}[a-z0-9]*\.[a-z]{2,8}\.?$
+  long:
+    query|re: (?i)^(www\.)?[a-z0-9]{10,}\.
+  condition: (none or none2 or none3 or none4 or none5) and random and long
+level: informational
+---
+title: Random Names That Do Not Exist Asked Over a Day
+id: dfe47ab6-080a-5031-acd2-239fb5e773f1
+status: experimental
+description: One machine asked for fifteen or more made-up looking names that do not exist, spread over a day. Malware tries the names that its generator makes, and a slow one stays under the limits for
+  a burst.
+references:
+- https://attack.mitre.org/techniques/T1568/002/
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.command-and-control
+- attack.t1568.002
+correlation:
+  type: value_count
+  rules:
+  - intact_random_names_that_do_not_exist_asked_over_a_day
+  group-by:
+  - src_ip
+  timespan: 24h
+  condition:
+    gte: 15
+    field: query
+falsepositives:
+- A mail filter that asks for the names in spam
+level: medium

@@ -926,13 +926,17 @@ logsource:
   category: webserver
 detection:
   s0:
-    body|re: (^|[=|&;"\s])(O|C):\d{1,3}:("|%22|\[)
+    body|re: '(^|[=|&;\s]|[^\d]:\s?")[OCoc]:\d{1,3}:("|%22|\[)'
   s1:
-    post_body|re: (^|[=|&;"\s])(O|C):\d{1,3}:("|%22|\[)
+    post_body|re: '(^|[=|&;\s]|[^\d]:\s?")[OCoc]:\d{1,3}:("|%22|\[)'
   s2:
-    http.http_request_body_printable|re: (^|[=|&;"\s])(O|C):\d{1,3}:("|%22|\[)
+    http.http_request_body_printable|re: '(^|[=|&;\s]|[^\d]:\s?")[OCoc]:\d{1,3}:("|%22|\[)'
   s3:
-    request_body|re: (^|[=|&;"\s])(O|C):\d{1,3}:("|%22|\[)
+    request_body|re: '(^|[=|&;\s]|[^\d]:\s?")[OCoc]:\d{1,3}:("|%22|\[)'
+  s4:
+    intact.web_body|re: '(^|[=|&;\s]|[^\d]:\s?")[OCoc]:\d{1,3}:("|%22|\[)'
+  s5:
+    intact.web|re: '(^|[=|&;\s]|[^\d]:\s?")[OCoc]:\d{1,3}:("|%22|\[)'
   condition: 1 of s*
 falsepositives:
 - An old application that does this itself
@@ -1351,3 +1355,80 @@ detection:
 falsepositives:
 - A directory server of the company on such a port
 level: medium
+---
+title: PHP Program Sent to a Web Server
+id: 7a843002-f8a7-5fc2-81db-ad3503214d0a
+status: experimental
+description: The data of a request holds a PHP program, as text or in base64, and the server answered with success. If the server saves it in a folder that it serves, the sender can start it.
+references:
+- https://github.com/coreruleset/coreruleset/blob/main/rules/REQUEST-933-APPLICATION-ATTACK-PHP.conf
+author: OWASP Core Rule Set (condition adapted by Intact.AI)
+date: '2026-12-28'
+tags:
+- attack.persistence
+- attack.initial-access
+- attack.t1505.003
+- attack.t1190
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web_body|re: (?i)<\?php\s
+  coded:
+    intact.web_body|re: \bPD9waH(?:Ag|AK|AN|AJ)
+  ok:
+    intact.web_ok: 'true'
+  condition: (selection or coded) and ok
+falsepositives:
+- An administrator who changes a theme or a plugin on the pages of the site
+level: medium
+---
+title: User Records Read Through the Interface of Drupal
+id: dee17e20-643f-52fd-991e-c349e59580be
+status: experimental
+description: Somebody read the list of users through JSON:API of a Drupal site, and the server answered with success. A fault of December 2026 (CVE-2026-154269) gave this interface data that is not public.
+references:
+- https://www.drupal.org/sa-core-2026-020
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.collection
+- attack.t1190
+- attack.t1213
+logsource:
+  product: server
+  service: web
+detection:
+  selection:
+    intact.web|re: ^/(?:[a-z]{2}(?:-[a-z]+)?/)?jsonapi/user/user\b
+    intact.web_ok: 'true'
+  condition: selection
+falsepositives:
+- An application of the site that shows its authors
+level: medium
+---
+title: Address Banned After Many Bad Requests
+id: d04a61e7-cb83-5d30-8427-ef7831addad8
+status: experimental
+description: 'Fail2ban closed the door for an address, because its rules counted too many wrong passwords or bad requests. The step after this one is the important one: look for the same network before
+  the ban.'
+references:
+- https://github.com/fail2ban/fail2ban
+author: Intact.AI
+date: '2026-12-28'
+tags:
+- attack.credential-access
+- attack.reconnaissance
+- attack.t1110
+- attack.t1595
+logsource:
+  product: server
+  service: line
+detection:
+  selection:
+    text|re: (?i)\bfail2ban(?:\.actions|-server)?\b.{0,80}\bNOTICE\b.{0,20}\[[^\]]+\] Ban \S+
+  condition: selection
+falsepositives:
+- A person who forgot the password
+level: low

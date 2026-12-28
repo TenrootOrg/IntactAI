@@ -519,6 +519,7 @@ lazy_re!(FIELDS_LINE, r"#\s*fields:?\s", I);
 
 /// `read`: (format, rows, leftover lines); the format is "" when no structure was found.
 pub fn read(text: &str, names: &mut Names) -> Read {
+    let text = text.trim_start_matches('\u{feff}');
     let s = text.trim_start_matches(is_space);
     if s.starts_with(['[', '{']) {
         let mut rows = json_text(s, names);
@@ -590,7 +591,12 @@ pub fn read(text: &str, names: &mut Names) -> Read {
     }
     let formats: [(&str, Reader, f64); 5] = [("syslog-json", lines::json_in_line, 0.8), ("cef", lines::cef_row, 0.6), ("snare", windows::snare_row, 0.6),
                                              ("access-log", lines::clf_row, 0.6), ("colon-kv", lines::colon_row, 0.6)];
+    // EvtxECmd's table: its cells are full of "name: value".
+    let titled = table::names_columns(sample[0]);
     for (fmt, f, need) in formats {
+        if fmt == "colon-kv" && titled {
+            continue;
+        }
         if let Some((rows, left)) = by_format(&lines, &sample, need, f) {
             let fmt = if fmt == "cef" && !sample.concat().contains("CEF:") { "leef" } else { fmt };
             return (fmt.into(), rows, left);
@@ -605,7 +611,7 @@ pub fn read(text: &str, names: &mut Names) -> Read {
     };
     // Delimited before key=value: a CSV of URLs is full of "=".
     let mut tried = false;
-    if share(|r| matches!(r, Ok(None))) >= 0.5 || first.iter().any(|l| l.starts_with('#')) || table::names_columns(sample[0]) {
+    if share(|r| matches!(r, Ok(None))) >= 0.5 || first.iter().any(|l| l.starts_with('#')) || titled {
         if let Some(got) = table::delimited(&lines) {
             return got;
         }

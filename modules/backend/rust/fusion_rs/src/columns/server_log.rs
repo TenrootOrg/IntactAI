@@ -40,6 +40,8 @@ const AGENT: &[&str] = &["csuseragent", "useragent", "useragents", "useragent.or
 const CLIENT: &[&str] = &["cip", "clientip", "clientips", "clientipaddress", "remoteaddr", "remoteip", "httprequest.remoteip", "source.ip", "source.address",
     "clienthost", "srcip"];
 const REFERER: &[&str] = &["csreferer", "referer", "referrer", "httpreferer", "http.request.referrer", "requestreferer"];
+// What the visitor sent with a POST, where the log keeps it
+const BODY: &[&str] = &["requestbody", "postbody", "csbody", "postdata", "http.request.body.content", "http.httprequestbodyprintable", "httprequestbody", "formdata", "body"];
 const SQL_COLUMN: &[&str] = &["sqltext", "statement", "statements", "sqlstatement", "querytext", "commandtext", "generaldata.query", "auditrecord.sqltext", "argument",
     "textdata", "batchtext", "sqlbind", "query"];
 
@@ -55,7 +57,10 @@ lazy_re!(FALCO, r"\b\d\d:\d\d:\d\d\.\d{9}: (Emergency|Alert|Critical|Error|Warni
 lazy_re!(IDS, concat!(r#"\[\d+:\d+:\d+\] "?(.+?)"? (?:\[\*\*\] )?(?:\[Classification: [^\]]*\] )?\[Priority: (\d+)\](?: \[AppID: [^\]]*\])? \{[\w-]+\} "#,
     r"(\d+\.\d+\.\d+\.\d+|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})(?::\d+)? -> (\d+\.\d+\.\d+\.\d+|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4})(?::(\d+))?"));
 lazy_re!(NEW_USER, r"\bnew user: name=([^,\s]+), UID=\d+");
-lazy_re!(NO_ANSWER_NEEDED, r"\$\{|\(\)\s*\{");
+// Such text acts when the server reads it: also a request that ends in an error can have worked.
+lazy_re!(NO_ANSWER_NEEDED, r#"\$\{|\(\)\s*\{|[=;&][OC]:\d{1,3}:"[\w\\]+":\d"#);
+lazy_re!(FORM, r"^[\w.\[\]%$~-]{1,100}=");
+lazy_re!(PASSWORD_FIELD, r"((?:^|&)[^=&]*(?:pass|pwd|secret|token|pin|otp)[^=&\[]*=)([^&\s'\x22;<>()|]+)(?=&|$)", I);
 lazy_re!(SUDO, r"\bsudo(?:\[\d+\])?:.*?\bCOMMAND=(.+)$");
 lazy_re!(CRON, r"\bcron[a-z]*(?:\[\d+\])?: ?\([^)]*\) CMD \((.+)\)\s*$", I);
 lazy_re!(USER, r#"\bsasl_username=([^\s,]+)|\b(?:for|user)(?: invalid)?(?: user)?[ =:]+[<'"\[]?([\w.@$\\-]{2,64})"#, I);
@@ -139,6 +144,7 @@ struct Request {
     client: Option<Val>,
     referer: Option<Val>,
     forwarded: Option<Val>,
+    body: Option<String>,
 }
 
 fn web(r: Request, has: Has) -> Row {
@@ -153,17 +159,26 @@ fn web(r: Request, has: Has) -> Row {
         Some(v) => Some(v.to_text()).filter(|t| t != "-").map(|t| t.trim_start_matches('?').to_string()).unwrap_or_default(),
     };
     let whole = if q.is_empty() { path.to_string() } else { format!("{path}?{q}") };
-    let said = format!("{whole} {} {}", or_empty(r.agent.as_ref()), or_empty(r.referer.as_ref()));
+    let mut out = Row::new();
+    // A form's fields are read like the fields of the address: a rule for the one is a rule for the other.
+    let mut all = whole.clone();
+    if let Some(b) = r.body.as_deref().map(strip).filter(|b| b.len() > 1) {
+        let text = PASSWORD_FIELD.sub(&unquote(&unquote(head(&b.replace('+', if FORM.is_match(b) { " " } else { "+" }), 64_000))), |m| format!("{}***", m.get(1).unwrap_or("")));
+        if FORM.is_match(b) {
+            all = format!("{whole}{}{text}", if whole.contains('?') { '&' } else { '?' });
+        }
+        out.set("intact.web_body", text.into());
+    }
+    let said = format!("{all} {} {}", or_empty(r.agent.as_ref()), or_empty(r.referer.as_ref()));
     let who = r.forwarded.as_ref().filter(|f| f.truthy() && r.client.as_ref().is_some_and(|c| shared_address(&c.to_text()).is_some()))
         .and_then(|f| visitor(&f.to_text()));
-    let mut out = Row::new();
     for (k, v) in [("cs-method", r.method), ("cs-uri-stem", Some(path.into())), ("cs-uri-query", Some(q.into())), ("sc-status", Some(r.status.as_str().into())),
                    ("c-useragent", r.agent), ("c-ip", r.client), ("cs-referer", r.referer)] {
         if let Some(v) = v.filter(|v| !v.blank() && v.as_str() != Some("-") && !has(k)) {
             out.set(k, v);
         }
     }
-    out.set("intact.web", decoded(&whole).into());
+    out.set("intact.web", decoded(&all).into());
     out.set("intact.web_ok", if r.status.starts_with('2') { "true" } else { "false" }.into());
     if let Some(who) = who {
         out.set("c-ip", who.as_str().into());
@@ -197,7 +212,7 @@ fn web_of_line(s: &str, has: Has) -> Option<Row> {
     }
     let val = |v: Option<&str>| v.map(Val::from);
     let mut out = web(Request { method: val(method), target: target?.into(), query: None, status: status?.into(), agent: val(agent),
-                                client: val(client.map(|c| c.trim_matches(['[', ']']))), referer: val(referer), forwarded: val(forwarded) }, has);
+                                client: val(client.map(|c| c.trim_matches(['[', ']']))), referer: val(referer), forwarded: val(forwarded), body: None }, has);
     out.set("intact.line", "web".into());
     Some(out)
 }
@@ -244,7 +259,7 @@ fn web_of_columns(r: &Fields, own: Own, has: Has) -> Option<Row> {
             forwarded = NCSA.search(&line.to_text()).and_then(|m| m.get(8).map(Val::from));
         }
     }
-    Some(web(Request { method, target: target.into(), query: get(QUERY), status, agent: get(AGENT), client, referer: get(REFERER), forwarded }, has))
+    Some(web(Request { method, target: target.into(), query: get(QUERY), status, agent: get(AGENT), client, referer: get(REFERER), forwarded, body: look(r, BODY).filter(|v| v.truthy()).map(|v| v.to_text().into_owned()) }, has))
 }
 
 /// `of_line`: the facts of one line of text

@@ -154,8 +154,8 @@ fn defaults() -> Row {
 }
 
 // -- sign-ins -------------------------------------------------------------------------
-lazy_re!(FAIL, r"\b(fail(ed|ure|s)?|denied|deny|invalid|reject(ed)?|bad (password|credentials)|wrong|incorrect|unauthori[sz]ed|locked|lockout|not authenticated|authentication error|invalid_credentials|verification_error|fraud|timeout|timed out|4625|4771|4776|50126|50053|50055|50057|50074|50076|50079|50158|500121)\b", I);
-lazy_re!(OK, r"\b(success(ful(ly)?)?|succeeded|accepted|granted|approved|allowed|logged on|logon success|4624|session opened)\b", I);
+lazy_re!(FAIL, r"\b(fail(ed|ure|s)?|denied|deny|invalid|reject(ed)?|bad (password|credentials)|wrong|incorrect|unauthori[sz]ed|locked|lockout|not authenticated|authentication error|invalid_credentials|invalid_user|illegal_user|failed_(?:password|publickey)|verification_error|fraud|timeout|timed out|4625|4771|4776|50126|50053|50055|50057|50074|50076|50079|50158|500121)\b", I);
+lazy_re!(OK, r"\b(success(ful(ly)?)?|succeeded|accepted(?:_password|_publickey)?|granted|approved|allowed|logged on|logon success|4624|session opened)\b", I);
 lazy_re!(MFA, r"\b(mfa|2fa|multi.?factor|push|verify|verification|duo|authenticator|otp|factor)\b", I);
 lazy_re!(AUTH, r"\b(log ?(in|on)|sign.?in|auth|authenticat\w*|password|session[ .]start|credential|sso|mfa|4624|4625|4771|4776)\b", I);
 lazy_re!(MFA_AUTH, r"\b(mfa|2fa|multi.?factor|factor|push verification|verify push|verification push|otp|authenticator|duo push)\b", I);
@@ -262,7 +262,7 @@ fn windows_event(raw: &Row) -> bool {
     !get(raw, "EventID").blank() && ["Channel", "Provider", "SourceName", "ProviderName"].iter().any(|k| get(raw, k).truthy())
 }
 
-lazy_re!(ONLY_OUTCOME, r"^(fail(ed|ure)?|denied|rejected|invalid|unsuccessful|success(ful)?|succeeded|accepted|ok|true|false)$", I);
+lazy_re!(ONLY_OUTCOME, r"^((invalid|illegal)[ _]user|failed[ _](password|publickey)|accepted[ _](password|publickey)|fail(ed|ure)?|denied|rejected|invalid|unsuccessful|success(ful)?|succeeded|accepted|ok|true|false)$", I);
 /// Columns that say what was done: "delete file" with the result "failed" is no sign-in
 const ACT: &[&str] = &["action", "activity", "operation", "event", "eventtype", "eventname", "method", "command", "cmdline", "commandline", "api", "object", "resource",
     "target", "targetname", "rule", "url", "uri", "path", "file", "filename", "filepath", "process", "processname", "query", "statement", "message", "text", "description", "subject", "dstport", "destport",
@@ -1368,7 +1368,7 @@ fn mail_look_alike(rows: &Rows, p: &P) -> Res<Vec<Item>> {
         to.iter().for_each(|d| *known.entry(d).or_default() += 1);
     }
     let (often, times) = (p.num("known_mails")?, p.num("times_more")?);
-    let mut usual: Vec<(&str, usize, String)> = known.iter().filter(|k| *k.1 as f64 >= often).map(|(d, n)| (registered(d), *n, seen_as(registered(d)))).collect();
+    let mut usual: Vec<(&str, usize, String, &str)> = known.iter().filter(|k| *k.1 as f64 >= often).map(|(d, n)| (registered(d), *n, seen_as(registered(d)), *d)).collect();
     usual.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     let mut out = Vec::new();
     let mut senders: Vec<(&str, Vec<usize>)> = sent.into_iter().collect();
@@ -1376,7 +1376,9 @@ fn mail_look_alike(rows: &Rows, p: &P) -> Res<Vec<Item>> {
     for (domain, at) in senders {
         let (name, read) = (registered(domain), seen_as(registered(domain)));
         let most = at.len() as f64 * times;
-        let Some(real) = usual.iter().find(|u| u.0 != name && u.1 as f64 >= most && name.len() >= 6 && (u.2 == read || name.len() >= 8 && one_letter(u.0, name))) else { continue };
+        let Some(real) = usual.iter().find(|u| u.0 != name && u.1 as f64 >= most && name.len() >= 6 && (u.2 == read || name.len() >= 8 && one_letter(u.0, name))
+            // A name of the organisation in front of somebody else's: example.com.mail-check.net
+            || u.0 != name && u.1 as f64 >= most && domain.strip_prefix(u.3).is_some_and(|r| r.starts_with('.'))) else { continue };
         let members: Vec<Member> = at.iter().map(|a| (get(&rows[mails[*a].0].0.n, "ts"), mails[*a].0)).collect();
         out.push(row("mail-look-alike", "Mail from a look-alike domain", p.val("severity"), &members, vec![("domain", domain.into())],
             format!("{} mail{} from {domain}, a name that reads like {} ({} mails in this log)", at.len(), if at.len() == 1 { "" } else { "s" }, real.0, real.1)));

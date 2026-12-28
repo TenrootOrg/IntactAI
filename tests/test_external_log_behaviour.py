@@ -481,7 +481,7 @@ class LookAlikeMail(unittest.TestCase):
         return [r["n"].get("domain") for r in behaviour_rows(self.log(*few)) if "behaviour: mail-look-alike" in r["n"]["detected_by"]]
 
     def test_attack(self):
-        for sender in ("post@harbour-steelsupply.com", "post@harbour-stee1-supply.com", "post@harbour-steel-suply.com", "post@harbuor-steel-supply.co.uk", "boss@examp1e.org"):
+        for sender in ("post@harbour-steelsupply.com", "post@harbour-stee1-supply.com", "post@harbour-steel-suply.com", "post@harbuor-steel-supply.co.uk", "boss@examp1e.org", "boss@example.org.mail-check.net"):
             self.assertEqual(self.hits(sender, sender), [sender.split("@")[1]], sender)
 
     def test_clean(self):
